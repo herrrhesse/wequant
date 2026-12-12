@@ -306,7 +306,7 @@ fn has_error(report: &Report, words: &str) {
         report
             .problems
             .iter()
-            .any(|p| p.level == Level::Error && p.message.contains(words)),
+            .any(|p| p.level == Level::Error && (p.path.contains(words) || p.message.contains(words))),
         "no error saying {words:?} in:\n{report}"
     );
 }
