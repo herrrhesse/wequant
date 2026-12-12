@@ -158,10 +158,17 @@ def wait_url(url: str, seconds: float, child: subprocess.Popen) -> None:
     sys.exit(f"timed out waiting for {url}")
 
 
+def token(port: int) -> str:
+    """The token this start of serve drew (P0): every API request carries it in X-WeQuant-Token."""
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/token", timeout=10) as response:
+        return json.load(response)["token"]
+
+
 def post(port: int, operation: str, body: dict, timeout: float = 120) -> dict:
     data = json.dumps(body).encode()
     request = urllib.request.Request(f"http://127.0.0.1:{port}/api/{operation}", data=data, method="POST")
     request.add_header("Content-Type", "application/json")
+    request.add_header("X-WeQuant-Token", token(port))
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.load(response)
@@ -327,6 +334,8 @@ def main() -> None:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--app", type=Path, default=APP)
     args = parser.parse_args()
+    # Strategy titles are Chinese; a Windows console's code page (cp1252 on the CI runners) has no such characters.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if not WINDOWS and not os.environ.get("DISPLAY"):
         # Everything on one Xvfb screen: the app's window and the captures.
         xvfb = ["xvfb-run", "-a", "-s", f"-screen 0 {SCREEN[0]}x{SCREEN[1]}x24"]
