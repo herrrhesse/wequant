@@ -1,1 +1,29 @@
 //! The BaoStock TCP client and its recorded responses (P3).
+//!
+//! The protocol follows the baostock 0.9.4 Python package (see [`protocol`]). The client sends only the queries
+//! WeQuant uses ([`Query`]) and hands back their rows as text ([`Table`]); numbers and dates are wq-data's business.
+//!
+//! - [`Session`]: a login, one per process at a time ([`SessionLock`]); reads wait at most 60 seconds, a closed
+//!   connection fails at once, failed queries are retried 3 times with exponential backoff, and 10001001 (the session
+//!   was taken over) logs in again.
+//! - [`RawCache`]: every answer kept as received under `raw/baostock/`, so a request is never sent twice.
+//! - `fake` (feature `fake`): a stand-in server for tests, speaking the same wire format with synthetic numbers.
+
+pub mod cache;
+pub mod client;
+mod clock;
+pub mod error;
+#[cfg(feature = "fake")]
+pub mod fake;
+pub mod protocol;
+pub mod query;
+pub mod record;
+pub mod reply;
+pub mod table;
+
+pub use cache::{FetchOptions, RawCache, RawEntry};
+pub use client::{Attempt, Config, Connection, Fetched, Session, SessionLock, Stats, check_api_key};
+pub use error::{Error, NetworkKind, Result};
+pub use query::Query;
+pub use reply::table_from_frames;
+pub use table::{Record, Table};

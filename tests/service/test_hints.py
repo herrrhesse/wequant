@@ -1,5 +1,8 @@
 """S3.10: every rule a user can break carries a Chinese hint of its own, not just its code's general sentence."""
 
+import re
+import string
+
 import pytest
 
 from tests.service.conftest import DAYS, SCREENED
@@ -25,6 +28,7 @@ from wequant.service.backtest import BacktestRequest, backtest
 from wequant.service.details import to_data, to_execution, to_strategy, validated
 from wequant.service.explain import ExplainRequest, explain
 from wequant.service.expr import EvalRequest, expr_eval
+from wequant.service.hints import FORMATS
 from wequant.service.labels import ERROR_CODES
 from wequant.service.runs import RunDayRequest, RunRequest, runs_day
 from wequant.service.screen import ScreenRequest, screen
@@ -177,3 +181,10 @@ def test_a_broken_rule_has_a_hint_of_its_own(call):
 @pytest.mark.parametrize("call", ON_DATA.values(), ids=ON_DATA)
 def test_a_rule_broken_on_data_has_a_hint_of_its_own(market_home, call):
     assert_hinted(lambda: call(market_home))
+
+
+@pytest.mark.parametrize("rule", FORMATS, ids=[f"{code} {pattern}" for code, pattern in FORMATS])
+def test_a_formatted_hint_names_only_what_its_pattern_captures(rule):
+    """Its other braces are doubled, or str.format fails on the message it should explain."""
+    fields = {name for _, name, _, _ in string.Formatter().parse(FORMATS[rule]) if name is not None}
+    assert fields <= set(re.compile(rule[1]).groupindex) | {"unit", "what"}

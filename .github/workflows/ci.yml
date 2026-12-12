@@ -87,10 +87,12 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.12"
+      - name: The operator fixtures, generated rather than committed (D20)
+        run: uv run --frozen python -m tools.diff.kernel_fixtures
       # Until tools/fixtures (#28) registers it as store and caches it: wq-store's fixture, generated, not committed.
       - name: wq-store's test fixture, generated rather than committed (D20)
         run: uv run --frozen python -m tools.app_export.fixture
-      - run: cargo test
+      - run: cargo test -- --show-output  # prints how many LN cells differ from the fixtures here, for the record
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny

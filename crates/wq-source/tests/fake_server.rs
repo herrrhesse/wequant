@@ -1,0 +1,506 @@
+//! The client against the fake server: paging, zlib, CRC, timeouts, closed connections, lost sessions, retries, the
+//! one-session lock and the raw cache. Every number is synthetic.
+
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use wq_source::fake::{Action, FakeServer, Fault, MESSAGE_ERROR, STOCKS, Synthetic};
+use wq_source::protocol::{Cut, PAGE_ROWS, encode_request, msg_type, reply_body};
+use wq_source::query::HISTORY_FIELDS;
+use wq_source::{Config, Connection, Error, FetchOptions, NetworkKind, Query, RawCache, Session};
+
+fn session(server: &FakeServer) -> Session {
+    Session::open(server.config()).expect("login to the fake server")
+}
+
+/// The page numbers of every request of `method`, in order.
+fn pages(server: &FakeServer, method: &str) -> Vec<String> {
+    server
+        .requests()
+        .iter()
+        .filter(|r| r.method() == method)
+        .map(|r| r.fields[2].clone())
+        .collect()
+}
+
+fn calendar_days(start: &str, end: &str) -> usize {
+    Synthetic::default().answer(&Query::trade_dates(start, end)).rows.len()
+}
+
+#[test]
+fn pages_are_read_until_a_short_page() {
+    let server = FakeServer::start();
+    let mut s = session(&server);
+    let table = s.query(&Query::trade_dates("2010-01-01", "2021-03-24")).unwrap();
+    let days = calendar_days("2010-01-01", "2021-03-24");
+    assert!(days > 2 * PAGE_ROWS && days < 3 * PAGE_ROWS);
+    assert_eq!(table.len(), days);
+    assert_eq!(table.fields, ["calendar_date", "is_trading_day"]);
+    assert_eq!(table.rows[0][0], "2010-01-01");
+    assert_eq!(table.rows[days - 1][0], "2021-03-24");
+    assert_eq!(pages(&server, "query_trade_dates"), ["1", "2", "3"]);
+}
+
+#[test]
+fn a_full_last_page_asks_for_one_more() {
+    let server = FakeServer::start();
+    let mut s = session(&server);
+    let mut told = Vec::new();
+    let fetched = s.fetch(&Query::stock_basic(), &mut |rows| told.push(rows)).unwrap();
+    assert_eq!(fetched.table.len(), STOCKS + 3);
+    assert_eq!(fetched.table.len(), 2 * PAGE_ROWS);
+    assert_eq!(pages(&server, "query_stock_basic"), ["1", "2", "3"]);
+    assert_eq!(fetched.frames.len(), 3);
+    assert_eq!(told, [2000, 4000]);
+    // Requests: login, three pages.
+    assert_eq!(s.stats().requests, 4);
+}
+
+#[test]
+fn whole_market_replies_are_never_paged() {
+    let server = FakeServer::start();
+    let mut s = session(&server);
+    let snapshot = s.query(&Query::daily_snapshot("2024-03-01")).unwrap();
+    assert!(snapshot.len() > PAGE_ROWS, "{}", snapshot.len());
+    assert_eq!(snapshot.fields.len(), 18);
+    assert!(snapshot.records().all(|r| r.get("date") == Some("2024-03-01")));
+    let events = s.query(&Query::daily_adjust_factor("2024-03-01")).unwrap();
+    assert_eq!(
+        events.fields,
+        [
+            "code",
+            "dividOperateDate",
+            "foreAdjustFactor",
+            "backAdjustFactor",
+            "adjustFactor"
+        ]
+    );
+    assert_eq!(server.count("query_daily_history_k_AStock"), 1);
+    assert_eq!(server.count("query_daily_adjust_factor"), 1);
+}
+
+#[test]
+fn compressed_history_comes_in_pages() {
+    let server = FakeServer::start();
+    let mut s = session(&server);
+    let bars = s
+        .query(&Query::daily_bars(
+            "sh.600000",
+            HISTORY_FIELDS,
+            "2010-01-01",
+            "2021-12-31",
+        ))
+        .unwrap();
+    assert!(bars.len() > PAGE_ROWS && bars.len() < 2 * PAGE_ROWS, "{}", bars.len());
+    assert_eq!(pages(&server, "query_history_k_data_plus"), ["1", "2"]);
+    assert_eq!(bars.fields.join(","), HISTORY_FIELDS);
+    let dates: Vec<&str> = bars.records().map(|r| r.get("date").unwrap()).collect();
+    assert!(dates.windows(2).all(|w| w[0] < w[1]));
+    assert!(bars.records().all(|r| r.get("code") == Some("sh.600000")));
+    // A suspended day has no prices but keeps its preclose.
+    let halted = bars
+        .records()
+        .find(|r| r.get("tradestatus") == Some("0"))
+        .expect("a suspended day");
+    assert_eq!(halted.get("close"), Some(""));
+    assert_ne!(halted.get("preclose"), Some(""));
+    let index = s.query(&Query::daily_bars(
+        "sh.000300",
+        "date,code,open,high,low,close,volume,amount",
+        "2024-01-01",
+        "2024-12-31",
+    ));
+    assert!(index.unwrap().len() > 200);
+}
+
+#[test]
+fn whitespace_inside_names_goes_as_in_python() {
+    let server = FakeServer::start();
+    let mut s = session(&server);
+    let basic = s.query(&Query::stock_basic()).unwrap();
+    let name = |row: usize| basic.rows[row][1].as_str();
+    assert_eq!(name(0), "合成0A"); // a literal space is removed
+    assert_eq!(name(11), "*ST合成11"); // a literal U+3000 (odd row) is removed
+    assert_eq!(name(22), "*ST合成\u{3000}22"); // an escaped one (even row) stays
+    assert_eq!(name(13), "合成\"13\"");
+    assert_eq!(name(17), "合成\\17");
+    assert_eq!(basic.rows[STOCKS][0], "sh.000001");
+    assert_eq!(basic.rows[STOCKS][4], "2");
+}
+
+#[test]
+fn empty_answers() {
+    let server = FakeServer::start();
+    let mut s = session(&server);
+    // A day not yet published: blank data.
+    let later = s.query(&Query::daily_snapshot("2026-12-14")).unwrap();
+    assert!(later.is_empty());
+    assert_eq!(later.fields.len(), 18);
+    // A code without events: {"record": []}.
+    let none = s
+        .query(&Query::adjust_factor("sh.688001", "1990-12-19", "2026-12-11"))
+        .unwrap();
+    assert!(none.is_empty());
+    assert_eq!(none.fields.len(), 5);
+    let some = s
+        .query(&Query::adjust_factor("sh.600000", "1990-12-19", "2026-12-11"))
+        .unwrap();
+    assert!(!some.is_empty());
+}
+
+#[test]
+fn a_broken_zlib_stream_is_retried_on_a_new_connection() {
+    let server = FakeServer::start();
+    server.fault(Fault::new("query_history_k_data_plus", Action::CorruptZlib));
+    let mut s = session(&server);
+    let bars = s
+        .query(&Query::daily_bars(
+            "sh.600000",
+            HISTORY_FIELDS,
+            "2024-01-01",
+            "2024-12-31",
+        ))
+        .unwrap();
+    assert!(!bars.is_empty());
+    assert_eq!(s.stats().retries, 1);
+    assert_eq!(s.stats().logins, 2);
+    assert!(s.stats().errors[0].contains("zlib"), "{:?}", s.stats().errors);
+}
+
+#[test]
+fn retries_run_out() {
+    let server = FakeServer::start();
+    server.fault(Fault::new("query_history_k_data_plus", Action::CorruptZlib).times(4));
+    let config = Config {
+        backoff: Duration::from_millis(20),
+        ..server.config()
+    };
+    let mut s = Session::open(config).unwrap();
+    let started = Instant::now();
+    let error = s
+        .query(&Query::daily_bars(
+            "sh.600000",
+            HISTORY_FIELDS,
+            "2024-01-01",
+            "2024-12-31",
+        ))
+        .unwrap_err();
+    assert!(matches!(error, Error::Protocol(_)), "{error}");
+    // One try and three retries, after 20, 40 and 80 ms.
+    assert_eq!(server.count("query_history_k_data_plus"), 4);
+    assert!(started.elapsed() >= Duration::from_millis(140));
+    assert_eq!(s.stats().retries, 3);
+    assert_eq!(s.stats().errors.len(), 4);
+}
+
+#[test]
+fn a_silent_server_times_out() {
+    let server = FakeServer::start();
+    server.fault(Fault::new("query_trade_dates", Action::Stall));
+    let config = Config {
+        timeout: Duration::from_millis(300),
+        ..server.config()
+    };
+    let mut s = Session::open(config).unwrap();
+    let started = Instant::now();
+    let table = s.query(&Query::trade_dates("2024-01-01", "2024-12-31")).unwrap();
+    assert_eq!(table.len(), 366);
+    assert!(started.elapsed() >= Duration::from_millis(300));
+    assert!(s.stats().errors[0].contains("in time"), "{:?}", s.stats().errors);
+    assert_eq!(s.stats().logins, 2);
+
+    server.fault(Fault::new("query_trade_dates", Action::Stall).times(4));
+    let error = s.query(&Query::trade_dates("2024-01-01", "2024-12-31")).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            Error::Network {
+                kind: NetworkKind::Timeout,
+                ..
+            }
+        ),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_closed_connection_fails_at_once() {
+    let server = FakeServer::start();
+    let config = Config {
+        timeout: Duration::from_secs(30),
+        ..server.config()
+    };
+    let mut s = Session::open(config).unwrap();
+    server.fault(Fault::new("query_trade_dates", Action::Close));
+    server.fault(Fault::new("query_hs300_stocks", Action::CloseMidReply));
+    let started = Instant::now();
+    assert_eq!(
+        s.query(&Query::trade_dates("2024-01-01", "2024-12-31")).unwrap().len(),
+        366
+    );
+    assert_eq!(s.query(&Query::hs300_stocks("2024-03-01")).unwrap().len(), 300);
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(
+        s.stats().errors.iter().all(|e| e.contains("closed the connection")),
+        "{:?}",
+        s.stats().errors
+    );
+
+    server.fault(Fault::new("query_zz500_stocks", Action::Close).times(4));
+    let error = s.query(&Query::zz500_stocks("2024-03-01")).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            Error::Network {
+                kind: NetworkKind::Disconnected,
+                ..
+            }
+        ),
+        "{error}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn a_lost_session_logs_in_again() {
+    let server = FakeServer::start();
+    let mut s = session(&server);
+    server.fault(Fault::new("query_zz500_stocks", Action::Kick));
+    assert_eq!(s.query(&Query::zz500_stocks("2024-03-01")).unwrap().len(), 500);
+    assert_eq!(s.stats().logins, 2);
+
+    // Another client logs in with the same account: the server ends this session.
+    let mut other = Connection::open(&server.address(), Duration::from_secs(2)).unwrap();
+    let login = encode_request(msg_type::LOGIN_REQUEST, "login\x01anonymous\x01123456\x010");
+    other.exchange(&login).unwrap();
+    assert_eq!(s.query(&Query::hs300_stocks("2024-03-01")).unwrap().len(), 300);
+    assert_eq!(s.stats().logins, 3);
+    assert!(
+        s.stats().errors.iter().all(|e| e.contains("10001001")),
+        "{:?}",
+        s.stats().errors
+    );
+
+    server.fault(Fault::new("query_hs300_stocks", Action::Kick).times(4));
+    let error = s.query(&Query::hs300_stocks("2024-03-01")).unwrap_err();
+    assert!(matches!(error, Error::NotLoggedIn { .. }), "{error}");
+    assert_eq!(error.code(), Some("10001001"));
+}
+
+#[test]
+fn a_lost_page_starts_the_query_over() {
+    let server = FakeServer::start();
+    server.fault(Fault::new("query_stock_basic", Action::Kick).on_page(2));
+    let mut s = session(&server);
+    let mut told = Vec::new();
+    let fetched = s.fetch(&Query::stock_basic(), &mut |rows| told.push(rows)).unwrap();
+    assert_eq!(fetched.table.len(), 4000);
+    assert_eq!(fetched.frames.len(), 3);
+    assert_eq!(pages(&server, "query_stock_basic"), ["1", "2", "1", "2", "3"]);
+    assert_eq!(told, [2000, 2000, 4000]);
+    let mut codes: Vec<&str> = fetched.table.records().map(|r| r.get("code").unwrap()).collect();
+    codes.dedup();
+    assert_eq!(codes.len(), 4000);
+}
+
+#[test]
+fn error_codes_are_retried_on_the_same_connection() {
+    let server = FakeServer::start();
+    let invalid = Action::Error {
+        code: "10004011".into(),
+        message: "无效的证券代码".into(),
+    };
+    server.fault(Fault::new("query_adjust_factor", invalid.clone()));
+    let mut s = session(&server);
+    let query = Query::adjust_factor("sh.600000", "1990-12-19", "2026-12-11");
+    assert!(!s.query(&query).unwrap().is_empty());
+    assert_eq!(s.stats().logins, 1);
+
+    server.fault(Fault::new("query_adjust_factor", invalid).times(4));
+    let error = s.query(&query).unwrap_err();
+    assert_eq!(
+        error,
+        Error::Server {
+            method: "query_adjust_factor".into(),
+            code: "10004011".into(),
+            message: "无效的证券代码".into()
+        }
+    );
+    assert_eq!(error.to_string(), "query_adjust_factor: 10004011 无效的证券代码");
+
+    // An error in the query's own compressed reply type reads the same.
+    let packed = Action::ErrorInReplyType {
+        code: "10004012".into(),
+        message: "无效的指标".into(),
+    };
+    server.fault(Fault::new("query_daily_history_k_AStock", packed).times(4));
+    let error = s.query(&Query::daily_snapshot("2024-03-01")).unwrap_err();
+    assert_eq!(error.code(), Some("10004012"));
+}
+
+#[test]
+fn crc32() {
+    let server = FakeServer::start();
+    // The server checks every request's CRC32 (and header and length); a wrong one is refused.
+    let mut raw = Connection::open(&server.address(), Duration::from_secs(2)).unwrap();
+    let mut bad = encode_request(msg_type::LOGIN_REQUEST, "login\x01anonymous\x01123456\x010");
+    let at = bad.len() - 2;
+    bad[at] = if bad[at] == b'1' { b'2' } else { b'1' };
+    let reply = raw.exchange(&bad).unwrap();
+    let body = reply_body(&reply, Cut::DropLast).unwrap();
+    assert!(body.starts_with(&format!("{MESSAGE_ERROR}\x01")), "{body:?}");
+
+    // A refused CRC is an error code like any other: retried, then the query succeeds.
+    server.fault(Fault::new("query_trade_dates", Action::RejectCrc));
+    let mut s = session(&server);
+    s.query(&Query::trade_dates("2024-01-01", "2024-01-31")).unwrap();
+    assert!(s.stats().errors[0].starts_with(&format!("query_trade_dates: {MESSAGE_ERROR}")));
+    drop(s);
+    // Every request this client sent passed the server's checks.
+    let sent: Vec<_> = server.requests().into_iter().filter(|r| r.connection > 0).collect();
+    assert!(
+        sent.len() >= 4 && sent.iter().all(|r| !r.msg_type.is_empty()),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn a_refused_login_is_final() {
+    let server = FakeServer::start();
+    let expired = Action::Error {
+        code: "10001004".into(),
+        message: "客户端版本号过期".into(),
+    };
+    server.fault(Fault::new("login", expired));
+    let error = Session::open(server.config()).unwrap_err();
+    assert!(error.is_version_expired(), "{error}");
+    assert_eq!(server.count("login"), 1);
+}
+
+#[test]
+fn dropping_a_session_logs_out() {
+    let server = FakeServer::start();
+    let s = session(&server);
+    drop(s);
+    let last = server.requests().pop().unwrap();
+    assert_eq!(last.msg_type, msg_type::LOGOUT_REQUEST);
+    assert_eq!(last.fields[0], "logout");
+    assert_eq!(last.fields[2].len(), 14);
+    let s = session(&server);
+    s.logout().unwrap();
+    assert_eq!(server.count("logout"), 2);
+}
+
+#[test]
+fn one_session_per_process() {
+    let server = FakeServer::start();
+    let first = session(&server);
+    let (tx, rx) = mpsc::channel();
+    let config = server.config();
+    let waiter = thread::spawn(move || {
+        assert_eq!(Session::try_open(config.clone()).unwrap_err(), Error::Busy);
+        tx.send("refused").unwrap();
+        let second = Session::open(config).unwrap();
+        tx.send("opened").unwrap();
+        drop(second);
+    });
+    assert_eq!(rx.recv().unwrap(), "refused");
+    assert!(
+        rx.recv_timeout(Duration::from_millis(200)).is_err(),
+        "a second session opened beside the first"
+    );
+    drop(first);
+    assert_eq!(rx.recv_timeout(Duration::from_secs(60)).unwrap(), "opened");
+    waiter.join().unwrap();
+}
+
+#[test]
+fn invalid_requests_are_not_sent() {
+    let server = FakeServer::start();
+    let mut s = session(&server);
+    let error = s
+        .query(&Query::daily_bars(
+            "600000.SH",
+            HISTORY_FIELDS,
+            "2024-01-01",
+            "2024-12-31",
+        ))
+        .unwrap_err();
+    assert!(matches!(error, Error::InvalidRequest(_)), "{error}");
+    assert_eq!(server.count("query_history_k_data_plus"), 0);
+    let bad_key = Config {
+        api_key: Some("bs-123".into()),
+        ..server.config()
+    };
+    assert!(matches!(Session::open(bad_key), Err(Error::InvalidApiKey(_))));
+}
+
+fn temp_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("wq-source-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+#[test]
+fn the_cache_answers_a_request_it_has() {
+    let server = FakeServer::start();
+    let dir = temp_dir("cache");
+    let cache = RawCache::in_data_dir(&dir);
+    let mut s = session(&server);
+    let query = Query::daily_bars("sh.600000", HISTORY_FIELDS, "2010-01-01", "2021-12-31");
+    let fetched = cache.fetch(&mut s, &query, FetchOptions::default()).unwrap();
+    assert_eq!(server.count("query_history_k_data_plus"), 2);
+    let path = cache.path(&query);
+    assert!(path.starts_with(dir.join("raw").join("baostock").join("history").join("sh.600000")));
+    // Asked again: from the file, no request.
+    assert_eq!(cache.fetch(&mut s, &query, FetchOptions::default()).unwrap(), fetched);
+    assert_eq!(cache.get(&query).unwrap().unwrap(), fetched);
+    assert_eq!(server.count("query_history_k_data_plus"), 2);
+    // Refreshed: asked again and rewritten.
+    let refresh = FetchOptions {
+        refresh: true,
+        ..FetchOptions::default()
+    };
+    assert_eq!(cache.fetch(&mut s, &query, refresh).unwrap(), fetched);
+    assert_eq!(server.count("query_history_k_data_plus"), 4);
+    // The file keeps the replies as received, compressed pages and all.
+    let entry = cache.read(&path).unwrap().unwrap();
+    assert_eq!(entry.frames.len(), 2);
+    assert_eq!(entry.query().unwrap(), query);
+    assert_eq!(entry.client_version, "00.9.40");
+
+    // An empty answer is not kept unless asked; a later day is asked again.
+    let later = Query::daily_snapshot("2026-12-14");
+    assert!(cache.fetch(&mut s, &later, FetchOptions::default()).unwrap().is_empty());
+    assert!(!cache.path(&later).exists());
+    let keep = FetchOptions {
+        keep_empty: true,
+        ..FetchOptions::default()
+    };
+    assert!(cache.fetch(&mut s, &later, keep).unwrap().is_empty());
+    assert!(cache.path(&later).exists());
+
+    // No temporary file is left behind.
+    let mut leftovers = Vec::new();
+    let mut stack = vec![dir.clone()];
+    while let Some(d) = stack.pop() {
+        for entry in std::fs::read_dir(d).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|e| e == "tmp") {
+                leftovers.push(path);
+            }
+        }
+    }
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+
+    // A file that is not what it should be is an error, not a silent refetch.
+    std::fs::write(&path, b"garbage").unwrap();
+    assert!(matches!(cache.get(&query), Err(Error::Cache { .. })));
+    let other = Query::daily_bars("sh.600000", "date,code", "2010-01-01", "2021-12-31");
+    std::fs::copy(cache.path(&later), cache.path(&other)).unwrap();
+    assert!(matches!(cache.get(&other), Err(Error::Cache { .. })));
+    let _ = std::fs::remove_dir_all(&dir);
+}
