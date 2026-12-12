@@ -745,7 +745,7 @@ async function replayBuilds(page: Page) {
     jobs.set(j.id, j);
     return r.fulfill({ json: info(j) });
   });
-  await page.route(/\/api\/jobs\/88\d+\/events$/, (r) => {
+  await page.route(/\/api\/jobs\/88\d+\/events\?/, (r) => {
     const j = jobs.get(Number(r.request().url().match(/jobs\/(\d+)\//)![1]))!;
     return r.fulfill({ headers: { "content-type": "text/event-stream" }, body: `event: job\ndata: ${JSON.stringify(info(j))}\n\n` });
   });
@@ -1783,7 +1783,7 @@ test("status bar: a failed update says when it failed and why in short; 查看�
   };
   await page.route("**/api/data_status", async (r) => r.fulfill({ json: { ...(await (await r.fetch()).json()), update_due: true } }));
   await page.route("**/api/jobs_start", (r) => r.fulfill({ json: job }));
-  await page.route("**/api/jobs/990002/events", (r) => r.fulfill({ headers: { "content-type": "text/event-stream" }, body: `event: job\ndata: ${JSON.stringify(job)}\n\n` }));
+  await page.route("**/api/jobs/990002/events?*", (r) => r.fulfill({ headers: { "content-type": "text/event-stream" }, body: `event: job\ndata: ${JSON.stringify(job)}\n\n` }));
   await page.route("**/api/jobs_show", (r) => r.fulfill({ json: job }));
   await page.goto("#/");
   await page.getByRole("button", { name: "更新到今天" }).click();
@@ -1804,7 +1804,7 @@ test("status bar: a running update says its stage in the backend's words and how
   };
   await page.route("**/api/data_status", async (r) => r.fulfill({ json: { ...(await (await r.fetch()).json()), update_due: true } }));
   await page.route("**/api/jobs_start", (r) => r.fulfill({ json: job }));
-  await page.route("**/api/jobs/990003/events", (r) => r.fulfill({ headers: { "content-type": "text/event-stream" }, body: `event: job\ndata: ${JSON.stringify(job)}\n\n` }));
+  await page.route("**/api/jobs/990003/events?*", (r) => r.fulfill({ headers: { "content-type": "text/event-stream" }, body: `event: job\ndata: ${JSON.stringify(job)}\n\n` }));
   await page.route("**/api/jobs_show", (r) => r.fulfill({ json: job }));
   await page.goto("#/");
   await page.getByRole("button", { name: "更新到今天" }).click();
