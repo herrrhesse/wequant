@@ -1,0 +1,21 @@
+# The Python client's answers to the parity scenario of tests/python_parity.rs (tools/baostock_parity.py
+# against the fake server). Rewrite: WQ_SOURCE_PYTHON=<python> WQ_SOURCE_BLESS=1 cargo test -p wq-source \
+#   --test python_parity
+requests 38 6431925e4c5cce22
+1 query_trade_dates(start_date=2010-01-01, end_date=2021-03-24): rows 4101 fields 2 b9e26082781d3b40
+2 query_stock_basic(code=, code_name=): rows 4000 fields 6 e39439a233486d50
+3 query_stock_basic(code=sh.600000, code_name=): rows 1 fields 6 7022a29c34622f2d
+4 query_all_stock(day=2024-03-01): rows 3901 fields 3 32e718b01324f442
+5 query_history_k_data_plus(code=sh.600000, fields=date,code,open,high,low,close,preclose,volume,amount,turn,tradestatus,isST, start_date=2023-01-01, end_date=2025-12-31, frequency=d, adjustflag=3): rows 739 fields 12 c482620e92dc96f4
+6 query_history_k_data_plus(code=sh.600000, fields=date,code,open,high,low,close,preclose,volume,amount,turn,tradestatus,isST, start_date=2010-01-01, end_date=2021-12-31, frequency=d, adjustflag=3): rows 2970 fields 12 627cbc250d566aad
+7 query_history_k_data_plus(code=sh.000300, fields=date,code,open,high,low,close,volume,amount, start_date=2024-01-01, end_date=2024-12-31, frequency=d, adjustflag=3): rows 249 fields 8 0efca4071d4eb141
+8 query_daily_history_k_AStock(date=2024-03-01): rows 3898 fields 18 ab2c35f91a566237
+9 query_daily_history_k_AStock(date=2026-12-14): rows 0 fields 18 e6a4eae94676723b
+10 query_adjust_factor(code=sh.600000, start_date=1990-12-19, end_date=2026-12-11): rows 37 fields 5 4261d5e6620bd70b
+11 query_adjust_factor(code=sh.688001, start_date=1990-12-19, end_date=2026-12-11): rows 0 fields 5 7d14acc02cea6b99
+12 query_daily_adjust_factor(date=2024-03-01): rows 14 fields 5 e4dbf8ae3843b336
+13 query_daily_adjust_factor(date=2024-03-04): error 10004013 f48e8dd7aedee6c5
+14 query_hs300_stocks(date=2024-03-01): rows 300 fields 3 b5475f7b0590736d
+15 query_zz500_stocks(date=2024-03-01): rows 500 fields 3 a3ba4c2eac8ba3c4
+16 query_hs300_stocks(date=): rows 300 fields 3 d2ba432fe989f0b4
+17 query_trade_dates(start_date=2024-01-01, end_date=2024-01-31): error 10005001 8195ad38b488f4e7
