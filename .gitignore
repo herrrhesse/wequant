@@ -12,3 +12,5 @@ frontend/fixtures/
 target/
 crates/wq-kernels/tests/fixtures/
 crates/wq-service/tests/fixtures/
+.fixtures-new-*/
+.fixtures-old-*/
