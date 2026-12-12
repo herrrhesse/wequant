@@ -1,0 +1,86 @@
+//! The request and result types of wequant/service/jobs.py, field for field.
+
+#![allow(clippy::doc_markdown, clippy::doc_lazy_continuation)]
+
+use indexmap::IndexMap;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+#[allow(unused_imports)]
+use super::*;
+#[allow(unused_imports)]
+use crate::types::*;
+
+/// A job to start: its kind and its operation's request.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct JobStartRequest {
+    pub kind: JobKind,
+    /// The request the operation takes (backtest: a BacktestRequest, data_update: {}); a null data_version is pinned to
+    /// the version current now, so a version committed while the job waits or runs changes nothing. An update builds on
+    /// the version current when it plans and commits nothing if the store moved on meanwhile.
+    #[serde(default)]
+    pub request: IndexMap<String, JsonValue>,
+}
+
+/// Where one job is.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct JobInfo {
+    pub id: i64,
+    /// A code of labels.job_kinds.
+    pub kind: String,
+    pub state: JobState,
+    /// The request as the job runs it, data_version pinned.
+    pub request: IndexMap<String, JsonValue>,
+    pub data_version: Option<i64>,
+    /// Null once that version is no longer kept.
+    pub data_version_name: Option<String>,
+    /// Place in the queue, 1 = next to start; null unless queued.
+    pub position: Option<i64>,
+    /// Done, from 0 to 1.
+    pub fraction: f64,
+    /// A code of labels.job_stages; its template filled from params is text.
+    pub stage: String,
+    pub params: IndexMap<String, Option<Param>>,
+    /// The stage in one Chinese sentence.
+    pub text: String,
+    /// Expected seconds left, for the jobs that measure their own pace (a first build, a backfill); null otherwise
+    /// (F-33).
+    #[serde(default)]
+    pub eta_seconds: Option<f64>,
+    /// Why a failed or cancelled job has no result; null otherwise.
+    pub error: Option<ErrorBody>,
+    pub created_at: String,
+    pub started_at: Option<String>,
+    pub ended_at: Option<String>,
+    /// Counts the job's changes.
+    pub seq: i64,
+}
+
+/// Every job kept.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct JobsListRequest {}
+
+/// Running and queued jobs first, in queue order, then finished ones, newest first.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct JobList {
+    pub jobs: Vec<JobInfo>,
+    /// Jobs that run at a time; the others wait.
+    pub limit: i64,
+}
+
+/// One job.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct JobRef {
+    #[schemars(range(min = 1))]
+    pub id: i64,
+}
