@@ -6,8 +6,8 @@ import type { SavedStrategy, StrategySpec, SummaryPart } from "../../api/types.g
 import { localTime } from "../../format";
 import { st } from "./text";
 
-/** A saved version; a code strategy's has its text as written (S4.9). */
-type Version = SavedStrategy & { code?: string | null };
+/** A saved version; a code strategy's has its text as written. */
+type Version = SavedStrategy;
 
 /** spec: the draft's strategy; code: a code strategy's text (its versions restore their text, which can differ in
  * layout alone). */
@@ -24,7 +24,7 @@ export function History({ id, spec, code, onClose, onRestore }: { id: string; sp
   const after = new Map((b.data?.parts ?? []).map((p) => [key(p), p.text]));
   const changed = [...new Set([...before.keys(), ...after.keys()])].filter((k) => before.get(k) !== after.get(k)).map((k) => ({ k, was: before.get(k) ?? "", now: after.get(k) ?? "" }));
   const at = rows.find((r) => r.n === n)?.saved_at;
-  const thenV = then.data as Version | undefined;
+  const thenV = then.data;
   const textDiffers = code !== undefined && typeof thenV?.code === "string" && thenV.code !== code;
   return (
     <section className="card history" aria-label={st.history.title}>

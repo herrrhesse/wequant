@@ -63,7 +63,7 @@ function Loader({ id }: { id: string | null }) {
   if (id && saved.isError) return <main className="page"><StatusBar /><Problem error={saved.error} /></main>;
   const origin = saved.data ? { id: saved.data.id, name: saved.data.name } : null;
   // A code strategy opens in the code editor only (saved as code, or a new code draft); a form one in the form.
-  const v = saved.data as (typeof saved.data & { mode?: "form" | "code"; code?: string | null }) | undefined;
+  const v = saved.data;
   const draft = storedDraft(origin);
   const code = v ? (v.mode === "code" ? (v.code ?? "") : null) : draft?.code !== undefined ? "" : null;
   if (code !== null) {

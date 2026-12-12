@@ -6,7 +6,7 @@
 import { keepPreviousData } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useCall, useCallMutation } from "../../api/client";
-import type { SaveRequest, StrategySpec } from "../../api/types.gen";
+import type { StrategySpec } from "../../api/types.gen";
 import { CodeBox, type CodeBoxHandle } from "../../components/code/CodeBox";
 import { IssueList } from "../../components/code/IssueList";
 import { formatJson } from "../../components/code/json";
@@ -83,12 +83,7 @@ export function CodeEditor({ origin, savedCode, initial }: { origin: Origin | nu
   const save = useCallMutation("strategy_save", ["strategy_list", "strategy_versions", "strategy_show"]);
   const doSave = async (asNew: boolean) => {
     const n = asNew ? `${name}${st.copySuffix}` : name;
-    const req = {
-      code: text,
-      id: asNew ? null : (origin?.id ?? null),
-      name: n,
-    };
-    const r = await save.mutateAsync(req as unknown as SaveRequest);
+    const r = await save.mutateAsync({ code: text, id: asNew ? null : (origin?.id ?? null), name: n });
     try {
       localStorage.removeItem(PAGE_DRAFT);
       localStorage.setItem(LAST, r.id);
@@ -294,7 +289,7 @@ function FullResult({ result, running, old, error }: { result: CodeCheckResult |
       <ol className="code-layers" aria-label="检查的各层">
         {result.layers.map((x) => (
           <li key={x.layer} className={x.state} title={x.state === "skipped" ? st.code.fullSkipped : undefined}>
-            <span aria-hidden="true">{MARK[x.state]}</span> {LAYERS[x.layer] ?? x.layer}
+            <span aria-hidden="true">{MARK[x.state]}</span> {L.of("code_layers", x.layer) || LAYERS[x.layer]}
             {x.state === "skipped" && <span className="sr-only">：{st.code.fullSkipped}</span>}
           </li>
         ))}

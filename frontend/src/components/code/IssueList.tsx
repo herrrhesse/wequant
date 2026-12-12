@@ -58,15 +58,19 @@ function Group({ title, level, items, onPick, onReplace }: { title: string; leve
                 )}
               </span>
             </button>
-            {(i.fix || i.replacement != null) && (
+            {/* With a replacement the backend's fix words are the button; without one they are a hint. */}
+            {i.replacement != null && i.at ? (
               <span className="code-issue-fix">
-                {i.fix && <span className="small">{i.fix}</span>}
-                {i.replacement != null && i.at && (
-                  <button type="button" className="btn sm soft" onClick={() => onReplace(i)}>
-                    {replaceLabel(i.replacement, i.token)}
-                  </button>
-                )}
+                <button type="button" className="btn sm soft" onClick={() => onReplace(i)}>
+                  {i.fix || replaceLabel(i.replacement, i.token)}
+                </button>
               </span>
+            ) : (
+              i.fix && (
+                <span className="code-issue-fix">
+                  <span className="small">{i.fix}</span>
+                </span>
+              )
             )}
           </li>
         ))}

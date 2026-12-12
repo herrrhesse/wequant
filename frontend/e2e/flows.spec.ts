@@ -1571,3 +1571,142 @@ test("止损 10%: a backtest has stop-loss sells, said with the drop and the cos
   await page.goto(`#/backtest?run=${run}&day=${stops[0].date}`);
   await expect(page.getByTestId("day")).toContainText(/止损：较成本下跌 \d+\.\d%（成本 \d+\.\d{2}，\d{4}-\d{2}-\d{2} 收盘 \d+\.\d{2}）/);
 });
+
+// F11: code mode. The backend's own examples and words; a problem's place is checked by what its underline covers and
+// by what a click on it selects in the text.
+const codeBox = (page: Page) => page.getByRole("textbox", { name: "策略代码" });
+const codeState = (page: Page) => page.getByRole("status", { name: "代码检查结果" });
+const selected = (box: Locator) => box.evaluate((a: HTMLTextAreaElement) => a.value.slice(a.selectionStart, a.selectionEnd));
+let codeId = "";
+
+async function newCode(page: Page) {
+  await page.goto("#/strategy?new=pick");
+  await page.getByRole("group", { name: "代码模式" }).getByRole("button", { name: "从空对象 {} 开始" }).click();
+  await expect(codeBox(page)).toHaveValue("{}\n");
+}
+
+/** The first error whose words match: its underline covers token, and a click on it selects token in the text. */
+async function expectError(page: Page, words: RegExp, token: string) {
+  const item = page.getByRole("list", { name: "错误" }).getByRole("listitem").filter({ hasText: words }).first();
+  await expect(item).toBeVisible();
+  await expect.poll(() => page.getByTestId("code-underline-error").allTextContents()).toContain(token);
+  await item.getByRole("button").first().click();
+  expect(await selected(codeBox(page))).toBe(token);
+  return item;
+}
+
+test("代码模式: the weekly KDJ example pasted has no error and shows the live preview; saved, it reopens exactly as written, marked 代码 in 我的策略", async ({ page, request }) => {
+  const ref = await (await request.post("api/strategy_code_reference", { data: {} })).json();
+  const kdj = ref.examples.find((x: { id: string }) => x.id === "weekly-kdj-rules");
+  await newCode(page);
+  // Pasted with a layout of its own (a blank line, more spaces): it comes back byte for byte.
+  const text = kdj.code.replace("{\n", "{\n\n").replace('"top_n": ', '"top_n":   ');
+  await codeBox(page).fill(text);
+  await expect(codeState(page)).toHaveText(/^没有错误/);
+  await expect(page.locator(".strat-aside .funnel")).toBeVisible();
+  const name = `代码-${STAMP}`;
+  await page.getByLabel("策略名称").fill(name);
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(page).toHaveURL(/#\/strategy\?id=/);
+  await page.reload();
+  await expect(codeBox(page)).toHaveValue(text);
+  await expect(page.locator(".strat-bar .state")).toHaveText("已保存");
+  codeId = new URL(page.url()).hash.match(/id=([^&]+)/)![1]!;
+  const shown = await (await request.post("api/strategy_show", { data: { id: codeId } })).json();
+  expect(shown.mode).toBe("code");
+  expect(shown.code).toBe(text);
+  await page.goto("#/strategy?view=list");
+  await expect(page.locator(".list-grid .inner", { hasText: name }).locator(".code-tag")).toHaveText("代码");
+  await expect(page.locator(".list-grid .inner", { hasText: `e2e-preset-${STAMP}` }).locator(".code-tag")).toHaveCount(0);
+});
+
+test("代码模式: a trailing comma, a full-width comma, a code fence, top_m and a misspelt formula function are each underlined at their place and selected by a click; errors keep it from saving, warnings do not", async ({ page }) => {
+  await newCode(page);
+  const box = codeBox(page);
+  const save = page.getByRole("button", { name: "保存", exact: true });
+  const base = '{\n  "factors": [{"name": "动量", "expr": {"text": "C/REF(C,20)-1"}}],\n  "top_n": 10\n}\n';
+  await page.getByLabel("策略名称").fill(`代码错误-${STAMP}`);
+  await box.fill(base.replace('"top_n": 10', '"top_n": 10,'));
+  await expectError(page, /多了逗号/, ",");
+  await expect(save).toBeDisabled();
+  await expect(page.getByRole("note", { name: "保存说明" })).toHaveText("有 1 个错误，改好才能保存");
+  await box.fill(base.replace("}}],", "}}]，"));
+  await expectError(page, /全角/, "，");
+  await box.fill("```json\n" + base + "```\n");
+  await expectError(page, /代码块/, "```json");
+  await expect.poll(() => page.getByTestId("code-underline-error").allTextContents()).toContain("```");
+  // The backend's one-click fix: the field's right name in place of the wrong one, nothing else changed.
+  await box.fill(base.replace('"top_n"', '"top_m"'));
+  const unknown = await expectError(page, /top_n/, '"top_m"');
+  await unknown.getByRole("button", { name: /top_n/ }).last().click();
+  await expect(box).toHaveValue(base);
+  await expect(codeState(page)).toHaveText(/^没有错误/);
+  // In a formula: the place in the JSON text and in the formula's own text.
+  await box.fill(base.replace("REF(", "REFF("));
+  const formula = await expectError(page, /REFF/, "REFF");
+  await expect(formula).toContainText("公式第 1 行第 3 列");
+  await expect(save).toBeDisabled();
+  // Warnings only: it saves.
+  await box.fill(base.replace('"top_n": 10', '"top_n": 10,\n  "max_weight": 0.08'));
+  await expect(codeState(page)).toHaveText(/^没有错误 · \d+ 条提醒$/);
+  await expect(page.getByRole("list", { name: "提醒" })).toBeVisible();
+  await expect(save).toBeEnabled();
+});
+
+test("代码模式: 检查 runs the whole check with a trial on the latest day, each step's count and the picks; format re-indents without touching a formula and leaves broken text alone", async ({ page }) => {
+  await page.goto(`#/strategy?id=${codeId}`);
+  const box = codeBox(page);
+  await expect(codeState(page)).toHaveText(/^没有错误/);
+  await page.getByRole("button", { name: "检查", exact: true }).click();
+  const full = page.getByRole("region", { name: "完整检查" });
+  await expect(full.getByText(/最后入选 \d+ 只/)).toBeVisible({ timeout: 60_000 });
+  await expect(full.getByRole("list", { name: "检查的各层" }).getByRole("listitem")).toHaveCount(6);
+  await expect(full.getByText(/^在 \d{4}-\d{2}-\d{2} 试跑$/)).toBeVisible();
+  // Format: the formula text (with its \n and quotes) unchanged, the layout new.
+  const before = await box.inputValue();
+  const formulas = (t: string) => [...t.matchAll(/"text": ("(?:[^"\\]|\\.)*")/g)].map((m) => m[1]);
+  await page.getByRole("button", { name: "格式化" }).click();
+  const after = await box.inputValue();
+  expect(after).not.toBe(before);
+  expect(formulas(after)).toEqual(formulas(before));
+  expect(JSON.parse(after)).toEqual(JSON.parse(before));
+  await expect(full.getByText(/代码在检查以后改过/)).toBeVisible();
+  // Not JSON: nothing changes, and the page says why.
+  await box.fill(after.replace("{", "{,"));
+  await page.getByRole("button", { name: "格式化" }).click();
+  await expect(box).toHaveValue(after.replace("{", "{,"));
+  await expect(page.getByRole("status").filter({ hasText: "格式化不了" })).toBeVisible();
+  // While there is an error the preview stays on the last code without one, greyed, and says so.
+  await expect(page.locator(".strat-aside").getByRole("status").filter({ hasText: "预览停在上一次正确的版本" })).toBeVisible();
+  await expect(page.locator(".strat-aside .funnel.frozen")).toBeVisible();
+});
+
+test("代码模式: a code strategy picks and backtests like any other; its run is the run of a form strategy with the same settings", async ({ page, request }) => {
+  // The same settings saved as a form strategy (before the pages load the strategy list).
+  const shown = await (await request.post("api/strategy_show", { data: { id: codeId } })).json();
+  const form = await (await request.post("api/strategy_save", { data: { strategy: shown.strategy, name: `表单-${STAMP}` } })).json();
+  await page.goto(`#/picks?id=${codeId}`);
+  await expect(page.locator(".picks-funnel .funnel button").first()).toBeVisible();
+  await page.goto(`#/strategy?id=${codeId}`);
+  await expect(codeState(page)).toHaveText(/^没有错误/);
+  await page.locator(".strat-bar").getByRole("link", { name: "回测" }).click();
+  await expect(page.getByLabel("策略", { exact: true })).toHaveValue(codeId);
+  await page.getByRole("button", { name: "开始回测" }).click();
+  await expect(page).toHaveURL(/run=[0-9a-f]+/, { timeout: 90_000 });
+  const run = new URL(page.url()).hash.match(/run=([0-9a-f]+)/)![1];
+  // Its backtest with the same dates and money is the same run.
+  await page.goto("#/backtest");
+  await page.getByLabel("策略", { exact: true }).selectOption(form.id);
+  await page.getByRole("button", { name: "开始回测" }).click();
+  await expect(page).toHaveURL(new RegExp(`run=${run}`), { timeout: 90_000 });
+});
+
+test("公式: a comment with an emoji before a misspelt name: the place and the underline still land on the name (columns in UTF-16)", async ({ page }) => {
+  await page.goto("#/strategy?new=1");
+  await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();
+  await page.getByRole("button", { name: /自定义公式/ }).click();
+  const formula = page.getByLabel("公式", { exact: true });
+  await formula.fill("{📈}MA(AMOUT,5)>1");
+  await expect(page.getByRole("alert", { name: "公式有问题" })).toContainText(/第 1 行第 8 列：不认识 AMOUT/);
+  await expect(page.getByTestId("formula-underline")).toHaveText("AMOUT");
+});

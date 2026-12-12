@@ -72,7 +72,7 @@ function Item({ s, run, on }: { s: StrategyInfo; run: RunRow | null; on: boolean
         <a className="b big" href={href.strategy(s.id)}>
           {s.name}
         </a>
-        {(s as StrategyInfo & { mode?: string }).mode === "code" && (
+        {s.mode === "code" && (
           <span className="tag code-tag" title="代码策略：只在代码窗口里编辑">
             {st.code.tag}
           </span>
