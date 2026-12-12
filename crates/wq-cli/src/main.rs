@@ -2,7 +2,6 @@
 //! writes its result as JSON on stdout, or the ErrorBody of its failure, as `wequant <command> --json` does. The
 //! differential tests (tools/diff) run both and compare. `wq validate <dir>` checks an App data directory.
 
-mod failure;
 mod op;
 
 use std::io::Read;
@@ -32,8 +31,8 @@ enum Command {
         #[arg(long)]
         home: Option<PathBuf>,
     },
-    /// Check an App data directory (docs/app-format.md), its current and previous versions: print every problem and
-    /// a summary; exit 0 without errors, 1 with errors.
+    /// Check an App data directory (docs/app-format.md), every version its roles keep (current, previous, candidate,
+    /// reliable): print every problem and a summary; exit 0 without errors, 1 with errors.
     Validate {
         /// The App data directory.
         dir: PathBuf,
@@ -66,15 +65,13 @@ fn main() -> ExitCode {
 }
 
 fn op_main(name: &str, home: Option<PathBuf>) -> ExitCode {
-    let mut request = String::new();
-    if let Err(error) = std::io::stdin().read_to_string(&mut request) {
+    let mut request = Vec::new();
+    if let Err(error) = std::io::stdin().read_to_end(&mut request) {
         eprintln!("wq: cannot read stdin: {error}");
-        return ExitCode::from(failure::USAGE);
+        return ExitCode::from(wq_service::Exit::Usage.code());
     }
-    let (body, exit) = match op::run(name, &request, home) {
-        Ok(result) => (result, 0),
-        Err(failure) => (failure.body(), failure.exit),
-    };
-    println!("{body}");
+    let answer = op::run(name, &request, home);
+    let exit = op::exit_of(&answer);
+    println!("{}", answer.unwrap_or_else(|failure| failure));
     ExitCode::from(exit)
 }

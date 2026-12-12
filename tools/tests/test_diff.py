@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from tools.diff.__main__ import compare, main, python_answer
+from tools.diff.__main__ import compare, main, python_answer, schema_subset
 from tools.diff.compare import differences
 
 ONE_ULP_MORE = struct.unpack("<d", struct.pack("<q", struct.unpack("<q", struct.pack("<d", 0.1))[0] + 1))[0]
@@ -74,3 +74,30 @@ def test_python_answers_a_refused_request_with_its_error_body(tmp_path):
 def test_the_runner_needs_a_wq_binary(tmp_path, capsys):
     assert main(["labels", "--home", str(tmp_path), "--wq", str(tmp_path / "none")]) == 2
     assert "cargo build -p wq-cli" in capsys.readouterr().err
+
+
+def _schema(operations: dict[str, tuple[str, str]], models: dict[str, dict]) -> dict:
+    listed = [{"operation": k, "request": q, "result": r} for k, (q, r) in operations.items()]
+    return {"title": "t", "operations": listed, "$defs": models}
+
+
+SHARED = {"properties": {"x": {"type": "integer"}}}
+NESTED = {"properties": {"s": {"$ref": "#/$defs/Shared"}}}
+
+
+def test_the_schema_is_compared_on_the_operations_rust_lists():
+    python = _schema(
+        {"a": ("AReq", "Nested"), "b": ("BReq", "BRes")},
+        {"AReq": {}, "Nested": NESTED, "Shared": SHARED, "BReq": {}, "BRes": {}, "ErrorBody": {}},
+    )
+    rust = _schema({"a": ("AReq", "Nested")}, {"AReq": {}, "Nested": NESTED, "Shared": SHARED, "ErrorBody": {}})
+    cut, missing = schema_subset(python, rust)
+    assert (differences(cut, rust), missing) == ([], ["b"])
+
+
+def test_a_model_or_operation_only_one_side_has_still_differs():
+    python = _schema({"a": ("AReq", "Nested")}, {"AReq": {}, "Nested": NESTED, "Shared": SHARED})
+    short = _schema({"a": ("AReq", "Nested")}, {"AReq": {}, "Nested": NESTED})
+    assert differences(schema_subset(python, short)[0], short) == ["$.$defs.Shared: only in Python"]
+    more = _schema({"a": ("AReq", "Nested"), "c": ("AReq", "AReq")}, python["$defs"])
+    assert differences(schema_subset(python, more)[0], more) == ["$.operations: 1 items != 2 items"]

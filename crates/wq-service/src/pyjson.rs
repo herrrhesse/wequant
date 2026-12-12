@@ -1,0 +1,567 @@
+//! A request's body read as the Python version reads it (api/app.py _body: json.loads of the bytes): what it accepts
+//! (NaN, Infinity, integers of any size, repeated keys, the last one winning) and the message of what it refuses,
+//! "Expecting value: line 1 column 1 (char 0)" and the like, positions in characters.
+
+use std::fmt;
+
+/// A JSON value as Python holds it after json.loads.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PyValue {
+    Null,
+    Bool(bool),
+    Int(i64),
+    /// An int beyond i64, as its digits (Python's int has no limit).
+    BigInt(String),
+    Float(f64),
+    Str(String),
+    List(Vec<PyValue>),
+    /// Keys in their first place, each with its last value.
+    Dict(Vec<(String, PyValue)>),
+}
+
+impl PyValue {
+    /// Python's type name, as messages show it.
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            PyValue::Null => "NoneType",
+            PyValue::Bool(_) => "bool",
+            PyValue::Int(_) | PyValue::BigInt(_) => "int",
+            PyValue::Float(_) => "float",
+            PyValue::Str(_) => "str",
+            PyValue::List(_) => "list",
+            PyValue::Dict(_) => "dict",
+        }
+    }
+
+    pub fn get(&self, key: &str) -> Option<&PyValue> {
+        match self {
+            PyValue::Dict(pairs) => pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
+    /// The value as serde_json holds it: NaN and the infinities null, integers beyond 64 bits their float.
+    pub fn to_serde(&self) -> serde_json::Value {
+        use serde_json::Value;
+        match self {
+            PyValue::Null => Value::Null,
+            PyValue::Bool(b) => Value::Bool(*b),
+            PyValue::Int(i) => Value::from(*i),
+            PyValue::BigInt(digits) => digits.parse::<u64>().map(Value::from).unwrap_or_else(|_| {
+                serde_json::Number::from_f64(digits.parse().unwrap_or(f64::NAN)).map_or(Value::Null, Value::Number)
+            }),
+            PyValue::Float(f) => serde_json::Number::from_f64(*f).map_or(Value::Null, Value::Number),
+            PyValue::Str(s) => Value::String(s.clone()),
+            PyValue::List(items) => Value::Array(items.iter().map(PyValue::to_serde).collect()),
+            PyValue::Dict(pairs) => Value::Object(pairs.iter().map(|(k, v)| (k.clone(), v.to_serde())).collect()),
+        }
+    }
+}
+
+impl From<serde_json::Value> for PyValue {
+    /// A request given as a serde_json Value: its keys in the Value's order, an integer beyond i64 as its digits.
+    fn from(value: serde_json::Value) -> Self {
+        use serde_json::Value;
+        match value {
+            Value::Null => PyValue::Null,
+            Value::Bool(b) => PyValue::Bool(b),
+            Value::Number(n) => match (n.as_i64(), n.as_u64(), n.as_f64()) {
+                (Some(i), _, _) => PyValue::Int(i),
+                (None, Some(u), _) => PyValue::BigInt(u.to_string()),
+                (_, _, f) => PyValue::Float(f.unwrap_or(f64::NAN)),
+            },
+            Value::String(s) => PyValue::Str(s),
+            Value::Array(items) => PyValue::List(items.into_iter().map(PyValue::from).collect()),
+            Value::Object(map) => PyValue::Dict(map.into_iter().map(|(k, v)| (k, PyValue::from(v))).collect()),
+        }
+    }
+}
+
+/// json.JSONDecodeError: the message and where, as str() gives it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DecodeError {
+    pub msg: String,
+    pub pos: usize,
+    text: String,
+}
+
+impl fmt::Display for DecodeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let before: Vec<char> = self.text.chars().take(self.pos).collect();
+        let line = before.iter().filter(|c| **c == '\n').count() + 1;
+        let col = match before.iter().rposition(|c| *c == '\n') {
+            Some(at) => self.pos - at,
+            None => self.pos + 1,
+        };
+        write!(f, "{}: line {} column {} (char {})", self.msg, line, col, self.pos)
+    }
+}
+
+/// bytes.strip()'s whitespace.
+pub const BYTES_WHITESPACE: &[char] = &[' ', '\t', '\n', '\r', '\x0b', '\x0c'];
+
+/// The text of a body as json.loads(bytes) decodes it (json.detect_encoding): UTF-8, without a BOM, or UTF-16 or
+/// UTF-32 when a BOM or the zero bytes of an ASCII start say so; the message of a UnicodeDecodeError otherwise.
+///
+/// UTF-8 is decoded as Python decodes it, but for a surrogate (Python's surrogatepass keeps it, a Rust string
+/// cannot), which becomes U+FFFD; the messages of bad UTF-16 and UTF-32 are Python's in form only.
+pub fn decode(body: &[u8]) -> Result<String, String> {
+    let utf32 = |big: bool, rest: &[u8], name: &str| -> Result<String, String> {
+        let mut out = String::new();
+        for (i, chunk) in rest.chunks(4).enumerate() {
+            let at = i * 4;
+            if chunk.len() < 4 {
+                return Err(format!(
+                    "'{name}' codec can't decode bytes in position {at}-{}: truncated data",
+                    rest.len() - 1
+                ));
+            }
+            let bytes = [chunk[0], chunk[1], chunk[2], chunk[3]];
+            let code = if big {
+                u32::from_be_bytes(bytes)
+            } else {
+                u32::from_le_bytes(bytes)
+            };
+            match char::from_u32(code) {
+                Some(c) => out.push(c),
+                None => {
+                    return Err(format!(
+                        "'{name}' codec can't decode bytes in position {at}-{}: code point not in range(0x110000)",
+                        at + 3
+                    ));
+                }
+            }
+        }
+        Ok(out)
+    };
+    let utf16 = |big: bool, rest: &[u8], name: &str| -> Result<String, String> {
+        if rest.len() % 2 == 1 {
+            let at = rest.len() - 1;
+            return Err(format!(
+                "'{name}' codec can't decode byte 0x{:02x} in position {at}: truncated data",
+                rest[at]
+            ));
+        }
+        let units = rest.chunks(2).map(|c| {
+            if big {
+                u16::from_be_bytes([c[0], c[1]])
+            } else {
+                u16::from_le_bytes([c[0], c[1]])
+            }
+        });
+        char::decode_utf16(units)
+            .collect::<Result<String, _>>()
+            .map_err(|_| format!("'{name}' codec can't decode bytes: illegal UTF-16 surrogate"))
+    };
+    match body {
+        [0, 0, 0xfe, 0xff, rest @ ..] => utf32(true, rest, "utf-32"),
+        [0xff, 0xfe, 0, 0, rest @ ..] => utf32(false, rest, "utf-32"),
+        [0xfe, 0xff, rest @ ..] => utf16(true, rest, "utf-16"),
+        [0xff, 0xfe, rest @ ..] => utf16(false, rest, "utf-16"),
+        [0xef, 0xbb, 0xbf, rest @ ..] => utf8(rest),
+        [0, b1, ..] if body.len() >= 4 => {
+            if *b1 != 0 {
+                utf16(true, body, "utf-16-be")
+            } else {
+                utf32(true, body, "utf-32-be")
+            }
+        }
+        [_, 0, b2, b3, ..] => {
+            if *b2 != 0 || *b3 != 0 {
+                utf16(false, body, "utf-16-le")
+            } else {
+                utf32(false, body, "utf-32-le")
+            }
+        }
+        [0, _] => utf16(true, body, "utf-16-be"),
+        [_, 0] => utf16(false, body, "utf-16-le"),
+        _ => utf8(body),
+    }
+}
+
+/// UTF-8 as Python decodes it with surrogatepass, and its UnicodeDecodeError's message.
+fn utf8(mut bytes: &[u8]) -> Result<String, String> {
+    let mut out = String::new();
+    let mut offset = 0;
+    loop {
+        match std::str::from_utf8(bytes) {
+            Ok(text) => {
+                out.push_str(text);
+                return Ok(out);
+            }
+            Err(error) => {
+                let good = error.valid_up_to();
+                out.push_str(std::str::from_utf8(&bytes[..good]).expect("the valid part"));
+                let bad = &bytes[good..];
+                if let [0xed, 0xa0..=0xbf, 0x80..=0xbf, ..] = bad {
+                    out.push('\u{fffd}'); // an encoded surrogate, which surrogatepass lets through
+                    bytes = &bad[3..];
+                    offset += good + 3;
+                    continue;
+                }
+                let start = offset + good;
+                let (len, reason) = match error.error_len() {
+                    None => (bad.len(), "unexpected end of data"),
+                    Some(n) if matches!(bad[0], 0x80..=0xc1 | 0xf5..=0xff) => (n, "invalid start byte"),
+                    Some(n) => (n, "invalid continuation byte"),
+                };
+                return Err(if len == 1 {
+                    format!(
+                        "'utf-8' codec can't decode byte 0x{:02x} in position {start}: {reason}",
+                        bad[0]
+                    )
+                } else {
+                    format!(
+                        "'utf-8' codec can't decode bytes in position {start}-{}: {reason}",
+                        start + len - 1
+                    )
+                });
+            }
+        }
+    }
+}
+
+/// json.loads of a str (a body json.loads(bytes) decoded, see [`decode`]).
+pub fn loads(text: &str) -> Result<PyValue, DecodeError> {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.first() == Some(&'\u{feff}') {
+        let parser = Parser { s: &chars, text };
+        return Err(parser.error("Unexpected UTF-8 BOM (decode using utf-8-sig)", 0));
+    }
+    let parser = Parser { s: &chars, text };
+    let start = parser.ws(0);
+    let (value, end) = parser
+        .scan(start)?
+        .ok_or_else(|| parser.error("Expecting value", start))?;
+    let end = parser.ws(end);
+    if end != chars.len() {
+        return Err(parser.error("Extra data", end));
+    }
+    Ok(value)
+}
+
+struct Parser<'a> {
+    s: &'a [char],
+    text: &'a str,
+}
+
+type Scanned = Option<(PyValue, usize)>;
+
+impl Parser<'_> {
+    fn error(&self, msg: &str, pos: usize) -> DecodeError {
+        DecodeError {
+            msg: msg.to_string(),
+            pos,
+            text: self.text.to_string(),
+        }
+    }
+
+    fn at(&self, i: usize) -> Option<char> {
+        self.s.get(i).copied()
+    }
+
+    fn is_ws(c: Option<char>) -> bool {
+        matches!(c, Some(' ' | '\t' | '\n' | '\r'))
+    }
+
+    fn ws(&self, mut i: usize) -> usize {
+        while Self::is_ws(self.at(i)) {
+            i += 1;
+        }
+        i
+    }
+
+    fn starts(&self, i: usize, word: &str) -> bool {
+        let n = word.chars().count();
+        i + n <= self.s.len() && self.s[i..i + n].iter().copied().eq(word.chars())
+    }
+
+    /// scanner.scan_once: the value at idx and where it ends; None (StopIteration) when no value starts there.
+    fn scan(&self, idx: usize) -> Result<Scanned, DecodeError> {
+        let Some(c) = self.at(idx) else {
+            return Ok(None);
+        };
+        match c {
+            '"' => return self.string(idx + 1).map(|(s, end)| Some((PyValue::Str(s), end))),
+            '{' => return self.object(idx + 1).map(Some),
+            '[' => return self.array(idx + 1).map(Some),
+            'n' if self.starts(idx, "null") => return Ok(Some((PyValue::Null, idx + 4))),
+            't' if self.starts(idx, "true") => return Ok(Some((PyValue::Bool(true), idx + 4))),
+            'f' if self.starts(idx, "false") => return Ok(Some((PyValue::Bool(false), idx + 5))),
+            'N' if self.starts(idx, "NaN") => return Ok(Some((PyValue::Float(f64::NAN), idx + 3))),
+            'I' if self.starts(idx, "Infinity") => return Ok(Some((PyValue::Float(f64::INFINITY), idx + 8))),
+            '-' if self.starts(idx, "-Infinity") => {
+                return Ok(Some((PyValue::Float(f64::NEG_INFINITY), idx + 9)));
+            }
+            _ => {}
+        }
+        Ok(self.number(idx))
+    }
+
+    /// NUMBER_RE: -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?
+    fn number(&self, idx: usize) -> Scanned {
+        let digit = |i: usize| self.at(i).is_some_and(|c| c.is_ascii_digit());
+        let mut i = idx;
+        if self.at(i) == Some('-') {
+            i += 1;
+        }
+        match self.at(i) {
+            Some('0') => i += 1,
+            Some('1'..='9') => {
+                while digit(i) {
+                    i += 1;
+                }
+            }
+            _ => return None,
+        }
+        let int_end = i;
+        let mut float = false;
+        if self.at(i) == Some('.') && digit(i + 1) {
+            i += 1;
+            while digit(i) {
+                i += 1;
+            }
+            float = true;
+        }
+        if matches!(self.at(i), Some('e' | 'E')) {
+            let mut j = i + 1;
+            if matches!(self.at(j), Some('+' | '-')) {
+                j += 1;
+            }
+            if digit(j) {
+                while digit(j) {
+                    j += 1;
+                }
+                i = j;
+                float = true;
+            }
+        }
+        let text: String = self.s[idx..i].iter().collect();
+        let value = if float {
+            PyValue::Float(text.parse().unwrap_or(f64::NAN))
+        } else {
+            debug_assert_eq!(int_end, i);
+            match text.parse::<i64>() {
+                Ok(n) => PyValue::Int(n),
+                Err(_) => PyValue::BigInt(text.trim_start_matches('-').to_string()).negated(text.starts_with('-')),
+            }
+        };
+        Some((value, i))
+    }
+
+    /// scanstring: the string from end (just after its opening quote) and the index after its closing one.
+    fn string(&self, end: usize) -> Result<(String, usize), DecodeError> {
+        let begin = end - 1;
+        let mut out = String::new();
+        let mut i = end;
+        loop {
+            let Some(c) = self.at(i) else {
+                return Err(self.error("Unterminated string starting at", begin));
+            };
+            match c {
+                '"' => return Ok((out, i + 1)),
+                '\\' => {
+                    let Some(e) = self.at(i + 1) else {
+                        return Err(self.error("Unterminated string starting at", begin));
+                    };
+                    let simple = match e {
+                        '"' => Some('"'),
+                        '\\' => Some('\\'),
+                        '/' => Some('/'),
+                        'b' => Some('\u{8}'),
+                        'f' => Some('\u{c}'),
+                        'n' => Some('\n'),
+                        'r' => Some('\r'),
+                        't' => Some('\t'),
+                        _ => None,
+                    };
+                    if let Some(s) = simple {
+                        out.push(s);
+                        i += 2;
+                        continue;
+                    }
+                    if e != 'u' {
+                        return Err(self.error("Invalid \\escape", i));
+                    }
+                    // _json.c wants a character after the four digits, else it reports the escape
+                    let digits = if i + 6 < self.s.len() { self.hex4(i + 2) } else { None };
+                    let mut code = digits.ok_or_else(|| self.error("Invalid \\uXXXX escape", i + 1))?;
+                    i += 6;
+                    if (0xd800..=0xdbff).contains(&code)
+                        && self.at(i) == Some('\\')
+                        && self.at(i + 1) == Some('u')
+                        && let Some(low) = self.hex4(i + 2)
+                        && (0xdc00..=0xdfff).contains(&low)
+                    {
+                        code = 0x10000 + (((code - 0xd800) << 10) | (low - 0xdc00));
+                        i += 6;
+                    }
+                    // a lone surrogate, which Python's str keeps, has no Rust char: U+FFFD stands for it
+                    out.push(char::from_u32(code).unwrap_or('\u{fffd}'));
+                }
+                c if u32::from(c) < 0x20 => return Err(self.error("Invalid control character at", i)),
+                c => {
+                    out.push(c);
+                    i += 1;
+                }
+            }
+        }
+    }
+
+    fn hex4(&self, i: usize) -> Option<u32> {
+        if i + 4 > self.s.len() {
+            return None;
+        }
+        self.s[i..i + 4]
+            .iter()
+            .try_fold(0u32, |n, c| c.to_digit(16).map(|d| n * 16 + d))
+    }
+
+    fn object(&self, mut end: usize) -> Result<(PyValue, usize), DecodeError> {
+        let mut pairs: Vec<(String, PyValue)> = Vec::new();
+        let mut next = self.at(end);
+        if next != Some('"') {
+            if Self::is_ws(next) {
+                end = self.ws(end);
+                next = self.at(end);
+            }
+            if next == Some('}') {
+                return Ok((PyValue::Dict(pairs), end + 1));
+            } else if next != Some('"') {
+                return Err(self.error("Expecting property name enclosed in double quotes", end));
+            }
+        }
+        end += 1;
+        loop {
+            let (key, after) = self.string(end)?;
+            end = after;
+            if self.at(end) != Some(':') {
+                end = self.ws(end);
+                if self.at(end) != Some(':') {
+                    return Err(self.error("Expecting ':' delimiter", end));
+                }
+            }
+            end = self.ws(end + 1);
+            let (value, after) = self.scan(end)?.ok_or_else(|| self.error("Expecting value", end))?;
+            end = after;
+            match pairs.iter_mut().find(|(k, _)| *k == key) {
+                Some(pair) => pair.1 = value,
+                None => pairs.push((key, value)),
+            }
+            end = self.ws(end);
+            let next = self.at(end);
+            end += 1;
+            if next == Some('}') {
+                break;
+            } else if next != Some(',') {
+                return Err(self.error("Expecting ',' delimiter", end - 1));
+            }
+            end = self.ws(end);
+            let next = self.at(end);
+            end += 1;
+            if next != Some('"') {
+                return Err(self.error("Expecting property name enclosed in double quotes", end - 1));
+            }
+        }
+        Ok((PyValue::Dict(pairs), end))
+    }
+
+    fn array(&self, mut end: usize) -> Result<(PyValue, usize), DecodeError> {
+        let mut values = Vec::new();
+        end = self.ws(end);
+        if self.at(end) == Some(']') {
+            return Ok((PyValue::List(values), end + 1));
+        }
+        loop {
+            let (value, after) = self.scan(end)?.ok_or_else(|| self.error("Expecting value", end))?;
+            values.push(value);
+            end = self.ws(after);
+            let next = self.at(end);
+            end += 1;
+            if next == Some(']') {
+                break;
+            } else if next != Some(',') {
+                return Err(self.error("Expecting ',' delimiter", end - 1));
+            }
+            end = self.ws(end);
+        }
+        Ok((PyValue::List(values), end))
+    }
+}
+
+impl PyValue {
+    fn negated(self, negative: bool) -> PyValue {
+        match self {
+            PyValue::BigInt(digits) if negative => PyValue::BigInt(format!("-{digits}")),
+            other => other,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn message(text: &str) -> String {
+        loads(text).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn values_read_as_python_reads_them() {
+        assert_eq!(
+            loads(" {\"a\": 1, \"a\": 2.5} ").unwrap(),
+            PyValue::Dict(vec![("a".into(), PyValue::Float(2.5))])
+        );
+        assert!(matches!(loads("NaN").unwrap(), PyValue::Float(f) if f.is_nan()));
+        assert_eq!(loads("-Infinity").unwrap(), PyValue::Float(f64::NEG_INFINITY));
+        assert_eq!(
+            loads("123456789012345678901234567890").unwrap(),
+            PyValue::BigInt("123456789012345678901234567890".into())
+        );
+        assert_eq!(loads("\"\\ud83d\\ude00\"").unwrap(), PyValue::Str("😀".into()));
+        assert_eq!(
+            loads(&decode(b"\xef\xbb\xbf[]").unwrap()).unwrap(),
+            PyValue::List(vec![])
+        );
+        assert_eq!(decode(b"\xff\xfe{\x00}\x00").unwrap(), "{}");
+    }
+
+    #[test]
+    fn bad_bytes_say_what_python_says() {
+        assert_eq!(
+            decode(b"\xff{}").unwrap_err(),
+            "'utf-8' codec can't decode byte 0xff in position 0: invalid start byte"
+        );
+        assert_eq!(
+            decode(b"{}\xe4\xb8").unwrap_err(),
+            "'utf-8' codec can't decode bytes in position 2-3: unexpected end of data"
+        );
+        assert_eq!(
+            decode(b"\"\xe4\x41\"").unwrap_err(),
+            "'utf-8' codec can't decode byte 0xe4 in position 1: invalid continuation byte"
+        );
+    }
+
+    #[test]
+    fn refusals_say_what_python_says() {
+        assert_eq!(message(""), "Expecting value: line 1 column 1 (char 0)");
+        assert_eq!(
+            message("{"),
+            "Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"
+        );
+        assert_eq!(
+            message("{\"a\" 1}"),
+            "Expecting ':' delimiter: line 1 column 6 (char 5)"
+        );
+        assert_eq!(
+            message("{\"a\": 1,}"),
+            "Expecting property name enclosed in double quotes: line 1 column 9 (char 8)"
+        );
+        assert_eq!(message("[1,]"), "Expecting value: line 1 column 4 (char 3)");
+        assert_eq!(message("{}\n x"), "Extra data: line 2 column 2 (char 4)");
+        assert_eq!(
+            message("\"abc"),
+            "Unterminated string starting at: line 1 column 1 (char 0)"
+        );
+    }
+}

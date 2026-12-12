@@ -3,10 +3,10 @@ exported to the App format, and expected.json: what the Python panel reads over 
 as the sha256 of its cells column by column (little-endian float64, or int64 for integers and flags), so that the
 repository holds no table of values (D20) and the Rust test still compares every cell bit for bit.
 
-Run: uv run python -m tools.fixtures store (or python -m tools.app_export.fixture [--out DIR])
+Run: uv run python -m tools.fixtures store
 
-The fixture is generated, never committed (D20; the folder is in .gitignore): CI generates it before cargo test, and
-the Rust tests fail, naming this command, when it is missing.
+The fixture is generated, never committed (D20; the folder is in .gitignore): tools/fixtures registers build as store
+and CI caches its output under a key of the generators; the Rust tests fail, naming this command, when it is missing.
 
 Synthetic data only (tools/demo_home, seed 7). The days hold a bonus issue (000071.SZ), a dropped bar that reads as
 missing (000081.SZ), an ST stock (000031.SZ) and index membership. The same code writes the same bytes, on every

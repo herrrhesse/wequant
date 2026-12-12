@@ -1,10 +1,10 @@
-//! The Python exporter's output (tests/fixtures/demo-small, written by python -m tools.app_export.fixture from the
+//! The Python exporter's output (tests/fixtures/demo-small, written by python -m tools.fixtures store from the
 //! synthetic demo home) passes the validator, and the Rust reader reads from it exactly the values the Python panel
 //! reads from the home: floats bit for bit, integers equal. expected.json holds each matrix as the sha256 of its cells
 //! column by column (little-endian f64, or i64 for integers and flags): the repository keeps no table of values.
 //!
-//! The fixture is generated, not committed (D20): `uv run python -m tools.fixtures store` writes it (CI does before
-//! `cargo test`). Without it these tests fail; they never pass by skipping.
+//! The fixture is generated, not committed (D20): `uv run python -m tools.fixtures store` writes it (CI caches it under
+//! a key of its generators). Without it these tests fail; they never pass by skipping.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,8 +20,7 @@ fn fixture() -> &'static Path {
     for needed in ["data/manifest.json", "expected.json"] {
         assert!(
             root.join(needed).is_file(),
-            "the test fixture {} is missing ({needed}): generate it with `uv run python -m tools.fixtures store` \
-             (until tools/fixtures exists: `uv run python -m tools.app_export.fixture`)",
+            "the test fixture {} is missing ({needed}): generate it with `uv run python -m tools.fixtures store`",
             root.display(),
         );
     }
