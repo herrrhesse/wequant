@@ -42,6 +42,7 @@ from wequant.strategy import SpecError, SpecErrors, Strategy
 
 Layer = Literal["syntax", "structure", "rules", "formulas", "sanity", "trial"]  # as the page lists them
 LAYERS: tuple[Layer, ...] = get_args(Layer)
+IssueLayer = Literal["file", Layer]  # file: a strategy file's own shape, around its strategies (S4.10)
 ROLES = {  # an expression's place -> the role its formula is compiled for
     "universe": "universe",
     "filters[].expr": "condition",
@@ -76,7 +77,7 @@ class CodeIssue(Model):
 
     level: Literal["error", "warning"]
     """An error keeps the code from being saved; a warning does not."""
-    layer: Layer
+    layer: IssueLayer
     code: str
     """labels.code_issues, else labels.error_codes or labels.formula_warnings."""
     text: str
@@ -149,10 +150,16 @@ class Reading:
         return None
 
 
-def read_code(text: str) -> Reading:
-    """text through the static layers syntax, structure, formulas and rules; its strategy when none has an error."""
+def read_syntax(text: str) -> Reading:
+    """text through the syntax layer alone: its JSON value, and where each part of it is written."""
     reading = Reading(text, Lines(text), parse(text))
     reading.add("syntax", [_slip(reading, slip) for slip in reading.parsed.slips])
+    return reading
+
+
+def read_code(text: str) -> Reading:
+    """text through the static layers syntax, structure, formulas and rules; its strategy when none has an error."""
+    reading = read_syntax(text)
     if reading.errors:
         return reading
     value = reading.parsed.value
@@ -182,7 +189,7 @@ def code_strategy(text: str) -> Strategy:
     return reading.strategy
 
 
-def issue(level: str, layer: Layer, code: str, params: dict, **given) -> CodeIssue:
+def issue(level: str, layer: IssueLayer, code: str, params: dict, **given) -> CodeIssue:
     """An issue; its text is the code's sentence over params unless given."""
     return CodeIssue(
         level=level,

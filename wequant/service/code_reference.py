@@ -32,6 +32,17 @@ EXPRESSIONS = (  # how an expression is written, for the reference's expressions
     '或者写表达式树 ["GT", "close", ["MA", "close", 20]]，这是 wequant 内部的写法，一般不用手写。'
     "公式能用的函数和字段见公式说明（formula vocab）。"
 )
+FILES = (  # how a strategy file holds strategies (S4.10), for the reference's strategy files
+    "策略文件就是普通的 JSON 文件（扩展名 .json，UTF-8）。一个策略时，文件内容就是策略对象本身，和代码窗口里的文字一样，"
+    "导入后的名字取文件名。多个策略时写成一个数组，每一项是策略对象本身（名字是“文件名 #序号”），或者是一个包装对象："
+    '{"name": 名字, "strategy": 策略对象, "mode": "form" 或 "code", "note": 说明, "history": [{"note": …, "strategy": …}]}，'
+    "其中 mode、note、history 都可以不写，mode 不写就是 code，history 从旧到新排，不含当前版本。"
+    "导入时先列出文件里的每个策略和它的检查结果，再选导入哪些；选中的有一个有错，就一个都不保存。"
+    "一个文件最多 2 MB、500 个策略。以前导出的 .wqstrategy 文件照样能导入。"
+)
+FILE_ONE = "文件内容就是策略对象本身，可以直接拖进代码窗口，也可以发给 agent 改。"
+FILE_MANY = "第一项是策略对象本身；第二项是包装对象，带名字、模式、说明和一个历史版本。"
+JSON = {"ensure_ascii": False, "indent": 2}
 
 
 class CodeChoice(Model):
@@ -81,13 +92,17 @@ class CodeReferenceRequest(Model):
 
 
 class CodeReference(Model):
-    """A strategy's JSON in Chinese: its fields in the order a strategy has them, the ways to write an expression and
-    complete examples."""
+    """A strategy's JSON in Chinese: its fields in the order a strategy has them, the ways to write an expression,
+    complete examples, and how strategies are written to a file."""
 
     fields: list[CodeField]
     expressions: str
     """How an expression is written, in Chinese."""
     examples: list[CodeExample]
+    files: str
+    """How a strategy file holds one strategy or several (S4.10), in Chinese."""
+    file_examples: list[CodeExample]
+    """A file of one strategy and a file of several, each its whole text."""
 
 
 def strategy_code_reference(request: CodeReferenceRequest, context: Context = Context()) -> CodeReference:
@@ -96,7 +111,21 @@ def strategy_code_reference(request: CodeReferenceRequest, context: Context = Co
         fields=[_field(place) for place in STRATEGY_FIELDS],
         expressions=EXPRESSIONS,
         examples=examples(),
+        files=FILES,
+        file_examples=file_examples(),
     )
+
+
+def file_examples() -> list[CodeExample]:
+    """A file of one strategy and a file of several, built from the examples."""
+    found = {id: strategy for id, _, _, strategy in _EXAMPLES}
+    earlier = found["formula-weights"] | {"top_n": 5}
+    wrapper = {"name": "按成交额加权", "mode": "code", "note": "持有改成 20 只", "strategy": found["formula-weights"]}
+    many = [found["volume-price-any"], wrapper | {"history": [{"note": "第一版", "strategy": earlier}]}]
+    return [
+        CodeExample(id="file-one", title="一个策略", text=FILE_ONE, code=json.dumps(found["momentum-multi"], **JSON)),
+        CodeExample(id="file-many", title="多个策略", text=FILE_MANY, code=json.dumps(many, **JSON)),
+    ]
 
 
 def examples() -> list[CodeExample]:
@@ -134,6 +163,9 @@ def markdown(reference: CodeReference) -> str:
         lines.append("| " + " | ".join(cell.replace("|", "\\|") for cell in cells) + " |")
     for example in reference.examples:
         lines += ["", f"## 示例：{example.title}", "", example.text, "", "```json", example.code, "```"]
+    lines += ["", "## 策略文件", "", reference.files]
+    for example in reference.file_examples:
+        lines += ["", f"### {example.title}", "", example.text, "", "```json", example.code, "```"]
     return "\n".join(lines)
 
 
