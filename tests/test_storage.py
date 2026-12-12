@@ -4,6 +4,8 @@ files. Each test names its rule; synthetic data only."""
 import json
 from pathlib import Path
 
+import pytest
+
 from tests.service.conftest import market_home  # noqa: F401  a market with strategy m saved
 from wequant import service
 from wequant.data.store import Store, version_files, version_reason
@@ -126,8 +128,28 @@ def test_a_version_imported_elsewhere_reads_the_same_files_and_is_not_the_curren
 def test_a_strategy_imported_where_its_name_and_id_are_taken_gets_new_ones(market_home, tmp_path):  # noqa: F811
     library = Context(market_home).library()
     export_strategy(library, "m", tmp_path / "m.wqstrategy")
-    entry = import_strategy(library, tmp_path / "m.wqstrategy")
+    entry = import_strategy(library, tmp_path / "m.wqstrategy", lambda code: None)
     assert (entry.id != "m", entry.name, library.load(entry.id)[2].form) == (True, "m (2)", library.load("m")[2].form)
+
+
+def test_a_strategy_written_as_code_carries_its_text_through_a_file(market_home, tmp_path):  # noqa: F811
+    """S4.9: each version's code is in the file and comes back byte for byte."""
+    library = Context(market_home).library()
+    strategy = library.load("m")[2]
+    library.save(strategy, "c", code="{\r\n  ...the text\r\n}")
+    export_strategy(library, "c", tmp_path / "c.wqstrategy")
+    entry = import_strategy(library, tmp_path / "c.wqstrategy", lambda code: strategy)
+    assert library.code(entry.id, 1) == "{\r\n  ...the text\r\n}"
+
+
+def test_code_that_does_not_read_as_its_strategy_is_refused_before_anything_is_saved(market_home, tmp_path):  # noqa: F811
+    library = Context(market_home).library()
+    library.save(library.load("m")[2], "c", code="{}")
+    export_strategy(library, "c", tmp_path / "c.wqstrategy")
+    before = [e.id for e in library.entries()]
+    with pytest.raises(ValueError, match="code"):
+        import_strategy(library, tmp_path / "c.wqstrategy", lambda code: None)
+    assert [e.id for e in library.entries()] == before
 
 
 def test_a_file_or_folder_gone_while_usage_walks_the_cache_counts_nothing(tmp_path, monkeypatch):

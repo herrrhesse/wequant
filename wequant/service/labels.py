@@ -335,6 +335,7 @@ ERROR_CODES = {
     "bad_constant": ("常数不合法", "常数不是有限的数"),
     "bad_file": ("文件无法导入", "这个文件不是 WeQuant 导出的回测、数据版本或策略文件，或者内容被改过"),
     "bad_ref": ("引用无效", "引用的名称或编号不存在"),
+    "code_has_errors": ("策略代码有错", "策略代码还有错误，没有保存：先按检查结果改好"),
     "descriptive_field": ("不能用描述字段", "这个字段只用来展示，不能用在信号里，否则会用到未来信息"),
     "duplicate_name": ("名称重复", "同一层里的名称重复了"),
     "duplicate_value": ("取值重复", "列表里有重复的值"),
@@ -352,6 +353,10 @@ ERROR_CODES = {
     "hash_mismatch": ("文件被改动", "保存后的策略版本文件被手工改过"),
     "job_unfinished": ("任务还没完成", "任务完成后才有结果"),
     "missing_key": ("缺少字段", "缺少必填字段"),
+    "mode_mismatch": (
+        "编辑方式不同",
+        "这个策略是用另一种方式编辑的：表单和代码的策略不能互相保存为新版本，请另存为新策略",
+    ),
     "needs_condition": ("需要条件表达式", "这里需要一个真或假的条件"),
     "needs_integer": ("需要整数", "这里需要一个整数"),
     "needs_series": ("需要序列", "这里需要一个随日期变化的序列"),
@@ -386,6 +391,7 @@ ERROR_CODES = {
     "not_a_trading_day": ("不是交易日", "这一天不是交易日"),
     "not_available": ("暂不可用", "这个指标暂时还没有数据"),
     "not_json": ("不是 JSON", "内容不是合法的 JSON"),
+    "not_utf8": ("不是 UTF-8 文字", "文件不是 UTF-8 编码的文字"),
     "out_of_range": ("超出范围", "数值超出允许的范围"),
     "period_cross_section": ("周期里不能排名", "周线、月线里不能用横截面排名，排名要在决策日的股票池里排"),
     "period_field": ("周期里不能用这个字段", "周线、月线里只能用开高低收、昨收、成交量和成交额"),
@@ -643,6 +649,189 @@ UPDATE_STATUSES = {  # code -> (name, template over update_params)
 # ---------------------------------------------------------------- models and the operation
 
 
+STRATEGY_FIELDS = {  # a field's place ([] for any item of a list) -> (name, what it is, for someone new to it) (S4.9)
+    "universe": (
+        "股票全集",
+        "最外层的范围：一个条件，成立的股票才参与；不写就是沪深两市的全部股票（不含北交所）",
+    ),
+    "filters": ("筛选条件", "一项一项往下筛的条件和条件组，股票要全部通过；按写的顺序组成漏斗"),
+    "filters[]": ("条件或条件组", "一个条件写 name 和 expr；一个条件组写 name 和 conditions"),
+    "filters[].name": ("名字", "条件或条件组的名字，显示在漏斗和判断链里；整份策略里不能重名"),
+    "filters[].expr": ("条件", "这个条件的公式，结果要是成立或不成立，例如 CLOSE > MA(CLOSE, 20)"),
+    "filters[].enabled": ("启用", "false 时这一项保留在策略里，但不起作用"),
+    "filters[].conditions": ("组里的条件", "条件组里的条件，至少一个；按 mode 组合"),
+    "filters[].mode": ("组合方式", "all：组里的条件全部成立；any：任一成立就算通过"),
+    "filters[].conditions[]": ("组里的一个条件", "写 name 和 expr，可以加 enabled"),
+    "filters[].conditions[].name": ("名字", "组里这个条件的名字；整份策略里不能重名"),
+    "filters[].conditions[].expr": ("条件", "组里这个条件的公式，结果要是成立或不成立"),
+    "filters[].conditions[].enabled": ("启用", "false 时这个条件保留，但不参与组合"),
+    "factors": ("打分因子", "给通过筛选的股票排名用的数值；多个因子按权重合成总分"),
+    "factors[]": ("一个因子", "写 name 和 expr，可以加 prefer、weight 和 enabled"),
+    "factors[].name": ("名字", "因子的名字；整份策略里不能重名"),
+    "factors[].expr": ("因子公式", "算出一个数值，例如 20 日涨幅 C / REF(C, 20) - 1"),
+    "factors[].prefer": ("方向", "high：数值越大排名越前；low：越小越前"),
+    "factors[].weight": ("权重", "这个因子在总分里的相对权重，各个启用的因子按权重比例合成"),
+    "factors[].enabled": ("启用", "false 时这个因子保留，但不参与排名"),
+    "top_n": ("持有只数", "按排名买前几只；不写就是通过筛选的全部股票，这时不需要因子"),
+    "backups": ("备选只数", "排在持有只数后面的几只，前面的买不进（停牌、涨停）时顶上；要先设持有只数"),
+    "period": ("调仓周期", "多久调一次仓：每天、每周最后一个交易日或每月最后一个交易日"),
+    "every": ("调仓间隔", "每隔几个周期调一次，1 就是每个周期都调"),
+    "weighting": ("加权方式", "equal：等权；score：按总分加权；formula：按权重公式"),
+    "formula": ("权重公式", "只在 weighting 为 formula 时写：算出每只股票的权重数值，按比例分配"),
+    "band": ("偏离阈值", "已持有的股票，权重偏离目标超过这个比例才调整，例如 0.2 是偏离 20%；不写就是不调整"),
+    "anchor": ("调仓锚点日", "公式从这一天开始算（年-月-日）；不写就是数据的第一天"),
+    "hold_rank": ("持有缓冲", "已持有的股票排名在这个名次以内就继续持有，要大于持有只数，减少来回换手"),
+    "max_weight": ("单股上限", "一只股票最多占多少仓位，例如 0.1 是 10%；超出的部分分给其他股票"),
+    "pool": ("股票池", "在股票全集上再加的范围：指数成分、板块、剔除 ST 等"),
+    "pool.index": ("指数成分", "只留这个指数在决策日的成分股；不写就是不限"),
+    "pool.boards": ("板块", "只留这些板块的股票：main 主板、chinext 创业板、star 科创板；不写就是不限"),
+    "pool.exclude_st": ("剔除 ST", "true 时，决策日是 ST 的股票不参与"),
+    "pool.exclude_delisting": ("剔除退市整理期", "true 时，退市前最后一段交易日（简称里带“退”）的股票不参与"),
+    "pool.min_list_days": ("剔除次新股", "上市不足这么多个交易日的股票不参与，至少 2"),
+    "pool.stocks": ("自定义名单", "只在这份固定名单里选，和指数二选一"),
+    "pool.stocks.codes": ("代码", "股票代码，6 位数字加交易所，例如 600000.SH"),
+    "pool.stocks.pool_id": ("来自的股票池", "名单从哪个股票池复制来的，只用来显示"),
+    "pool.stocks.pool_name": ("股票池名字", "复制时那个股票池的名字，只用来显示"),
+    "sell": ("卖出规则", "什么时候卖：不写就是调仓时不再入选就卖"),
+    "sell.mode": ("卖出方式", "rebalance：调仓时不再入选就卖；rules：入选只决定买入，持仓只按卖出规则卖"),
+    "sell.stop_loss": ("止损", "收盘价比持仓成本跌了这个比例就卖，例如 0.08 是跌 8%"),
+    "sell.take_profit": ("止盈", "收盘价比持仓成本涨了这个比例就卖，例如 0.2 是涨 20%"),
+    "sell.trailing_stop": ("移动止损", "收盘价比买入以来的最高收盘回落这个比例就卖，例如 0.1 是回落 10%"),
+    "sell.max_hold_days": ("持满卖出", "持有满这么多个交易日就卖，买入那天算第 1 天"),
+    "sell.sell_when": ("卖出公式", "这个条件成立就卖，可以是周线公式"),
+    "sell.sell_when.name": ("名字", "卖出公式的名字，也是这笔卖出的原因"),
+    "sell.sell_when.expr": ("条件", "卖出公式，结果要是成立或不成立"),
+    "sell.sell_when.enabled": ("启用", "false 时卖出公式保留，但不起作用"),
+    "sell.keep_when": ("不卖公式", "这个条件成立时不卖：挡住卖出公式和调仓卖出"),
+    "sell.keep_when.name": ("名字", "不卖公式的名字"),
+    "sell.keep_when.expr": ("条件", "不卖公式，结果要是成立或不成立"),
+    "sell.keep_when.enabled": ("启用", "false 时不卖公式保留，但不起作用"),
+    "sell.keep_over_stops": ("也挡止损", "true 时不卖公式也挡住止损、止盈、移动止损和持满卖出"),
+    "sell.min_hold_days": ("最短持有", "持有不满这么多个交易日时调仓不卖；止损等规则照常"),
+    "sell.cooldown_days": ("冷却期", "卖出后这么多个交易日内不再买回，0 就是不冷却"),
+    "<formula>.text": ("公式文字", "通达信写法的公式，多行时换行写成 \\n"),
+    "<formula>.period": ("公式周期", "day、week 或 month：公式里的数据按日线、周线还是月线读，不写就是日线"),
+    "<formula>.tree": ("编译结果", "保存后带回的编译结果；写了也不用，按 text 重新编译"),
+}
+
+
+CODE_ISSUES = {  # code -> (name, template over the issue's params): strategy code-check's own codes (S4.9)
+    "json_empty": ("代码是空的", "代码是空的：策略要写成一个用大括号包起来的 JSON 对象，可以从示例开始"),
+    "json_code_fence": ("代码块标记", "{fence} 是聊天里代码块的标记，不是 JSON：请删掉这一行"),
+    "json_wide_punctuation": ("全角标点", "这里是全角的“{char}”，JSON 要用半角的“{ascii}”"),
+    "json_wide_space": ("全角空格", "这里是全角空格或不换行空格，JSON 只认普通空格"),
+    "json_comment": ("注释", "JSON 里不能写注释：请删掉；想留说明，可以写进条件的名字，或者写在公式文字的注释里"),
+    "json_trailing_comma": ("多余的逗号", "最后一项后面多了逗号：JSON 里最后一项后面不能有逗号，请删掉"),
+    "json_single_quote": ("单引号", "JSON 的文字要用双引号括起来，不能用单引号"),
+    "json_unquoted_key": ("字段名没加引号", '字段名要用双引号括起来：{word} 写成 "{word}"'),
+    "json_unquoted_text": ("文字没加引号", '文字要用双引号括起来：{word} 写成 "{word}"'),
+    "json_bad_literal": ("不是 JSON 的写法", "{word} 不是 JSON 的写法：{advice}"),
+    "json_missing_comma": ("少了逗号", "这一项前面少了逗号：两项之间要用 , 隔开"),
+    "json_missing_colon": ("少了冒号", '字段名 "{key}" 后面少了冒号 :'),
+    "json_raw_newline": (
+        "文字里直接换行",
+        "双引号里的文字在这里直接换行了：多行公式的换行要写成 \\n；如果是忘了写右边的双引号，请补上",
+    ),
+    "json_control_char": ("控制字符", "双引号里不能直接放制表符这类控制字符：请写成转义，例如制表符写成 \\t"),
+    "json_bad_escape": (
+        "反斜杠写法不对",
+        '{escape} 不是 JSON 的转义：反斜杠后面只能跟 " \\ / b f n r t 或 u 加 4 位十六进制；要写反斜杠本身，写两个 \\\\',
+    ),
+    "json_bad_number": ("数字写法不对", "{number} 不是 JSON 的数字写法：{advice}"),
+    "json_unclosed_string": ("文字没有结束", "这段文字没有结束：少了右边的双引号"),
+    "json_unclosed": ("括号没有配对", "这里的 {bracket} 一直没有配对的 {closer}：请在它结束的地方补上 {closer}"),
+    "json_unfinished": ("代码没写完", "代码在这里就结束了，还缺{wanted}"),
+    "json_mismatched": ("括号不配对", "这里应该是 {closer}，结束第 {line} 行的 {bracket}，写成了 {found}"),
+    "json_unexpected": ("看不懂的字符", "这里看不懂“{char}”：{advice}"),
+    "json_extra": ("多余的内容", "策略在第 {line} 行已经结束，后面还有内容：代码里只能有一个策略对象"),
+    "json_duplicate_key": ("字段名重复", "{key} 写了两次，第 {first_line} 行已经有了：同一层里只能留一个"),
+    "json_too_deep": ("嵌套太深", "括号嵌套超过了 {max} 层：请检查是不是多写了括号"),
+    "code_too_long": ("代码太长", "代码有 {n} 个字符，最多 {max} 个"),
+    "not_an_object": ("不是策略对象", "策略代码要是一个用大括号包起来的对象，这里写的是{value}"),
+    "weight_cap_cash": (
+        "永远满不了仓",
+        "单股上限 {max_weight:.1%} × 持有 {top_n} 只 = {invested:.1%}：永远满不了仓，至少 {cash:.1%} 一直是现金",
+    ),
+    "filters_all_disabled": ("条件都停用了", "{count} 个筛选条件全部停用了：等于不筛选"),
+    "group_all_disabled": ("组里的条件都停用了", "条件组“{name}”里的条件全部停用了：这个组不起作用"),
+    "factors_all_disabled": ("因子都停用了", "{count} 个因子全部停用了：没法排名"),
+    "period_slower_than_rebalance": (
+        "公式比调仓慢",
+        "“{name}”用的是{period_name}，调仓却是{rebalance_name}：它的值到{period_end}才变，中间几次调仓看到的是同一个值",
+    ),
+    "min_hold_not_below_max": (
+        "最短持有不起作用",
+        "最短持有 {min} 天不少于持满卖出 {max} 天：持满先卖了，最短持有不起作用",
+    ),
+    "keep_blocks_nothing": (
+        "不卖公式挡不住什么",
+        "按规则卖时，不卖公式“{name}”只挡卖出公式，这里没有启用的卖出公式；要它挡止损类规则，把 keep_over_stops 设为 true",
+    ),
+    "keep_over_stops_alone": ("也挡止损不起作用", "keep_over_stops 只在写了启用的不卖公式 keep_when 时起作用"),
+    "stop_tight": ("止损太近", "{rule_name} {value:.1%} 比一天的正常波动还小，大多数股票买进后几天内就会被卖掉"),
+    "stop_loose": ("止损太远", "{rule_name} {value:.1%}：要跌掉一半以上才卖，基本不起作用"),
+    "take_profit_tight": ("止盈太近", "止盈 {value:.1%}：涨一点就卖，手续费和滑点可能比赚的还多"),
+    "take_profit_as_percent": (
+        "止盈像百分数",
+        "止盈 {value} 表示涨 {value:.0%} 才卖：想涨 {value}% 卖，请写 {fixed}",
+    ),
+    "band_large": (
+        "偏离阈值太大",
+        "偏离阈值 {value} 表示偏离超过目标的 {value:.0%} 才调整，等于几乎不调：想偏离 {value}% 调整，请写 {fixed}",
+    ),
+    "bars_beyond_data": (
+        "数据不够长",
+        "“{name}”要 {needed} 个交易日的数据，这份数据只有 {have} 个交易日：它会一直是空值，一只股票也选不出来",
+    ),
+    "trial_none_left": ("一只不剩", "{date} 到“{step}”这一步一只股票都不剩：后面的条件和排名都没有股票可用"),
+    "trial_short": ("入选不足", "{date} 只选出 {chosen} 只，不到持有只数 {top_n}"),
+    "trial_no_effect": ("条件没剔除股票", "“{step}”在 {date} 一只都没剔除：看看是不是阈值太松，或者写反了"),
+    "trial_factor_missing": (
+        "因子缺值多",
+        "因子“{name}”在 {date} 有 {missing} / {scored} 只股票没有值：没有值的排在最后",
+    ),
+    "trial_failed": ("试跑没完成", "试跑没能完成：{reason}"),
+    "trial_no_data": ("没有数据", "这个数据目录里还没有数据，没法试跑；静态检查照常"),
+}
+
+CODE_LAYERS = {  # strategy code-check's layers, in their order (S4.9)
+    "syntax": ("语法", "是不是合法的 JSON"),
+    "structure": ("结构", "字段名、类型、取值范围和必填项"),
+    "rules": ("规则", "字段之间的规则，例如设了持有只数就要有启用的因子"),
+    "formulas": ("公式", "每段公式能不能编译"),
+    "sanity": ("合理性", "合法、但很可能不是本意的写法"),
+    "trial": ("试跑", "在数据的最后一天选一次股"),
+}
+
+WEIGHTINGS = {  # strategy weighting (S4.9)
+    "equal": ("等权", "每只股票一样多"),
+    "score": ("按总分加权", "总分越高买得越多"),
+    "formula": ("按公式", "按权重公式算出的数值分配"),
+}
+
+PREFERS = {  # a factor's prefer (S4.9)
+    "high": ("越大越好", "数值越大排名越前"),
+    "low": ("越小越好", "数值越小排名越前"),
+}
+
+GROUP_MODES = {  # a group's mode (S4.9)
+    "all": ("全部满足", "组里的条件全部成立才通过"),
+    "any": ("任一满足", "组里任一条件成立就通过"),
+}
+
+REBALANCE_PERIODS = {  # strategy period: when it rebalances (S4.9)
+    "day": ("每天", "每个交易日调仓"),
+    "week": ("每周", "每周最后一个交易日调仓"),
+    "month": ("每月", "每月最后一个交易日调仓"),
+}
+
+BOARDS = {  # pool boards (S4.9)
+    "main": ("主板", "沪深主板"),
+    "chinext": ("创业板", "深市创业板"),
+    "star": ("科创板", "沪市科创板"),
+}
+
+
 class LabelsRequest(Model):
     """Every label table."""
 
@@ -749,6 +938,24 @@ class Labels(Model):
     sell_rules: list[Label]
     """The sell rules (S4.2): stop_loss, take_profit, trailing_stop, max_hold, sell_formula (also the order causes
     of their sales), keep_formula, min_hold, cooldown."""
+    code_issues: list[TemplateLabel]
+    """strategy code-check's own codes (CodeIssue.code, syntax, sanity and trial); the structure, rules and formulas
+    layers use error_codes and formula_warnings (S4.9)."""
+    strategy_fields: list[Label]
+    """A strategy's JSON fields by their place (filters[].expr: the expr of any filter; <formula>.text: the text of any
+    formula object): a short name and what it is (S4.9)."""
+    code_layers: list[Label]
+    """strategy code-check's layers (LayerState.layer), in their order (S4.9)."""
+    weightings: list[Label]
+    """strategy weighting (S4.9)."""
+    prefers: list[Label]
+    """a factor's prefer (S4.9)."""
+    group_modes: list[Label]
+    """a group's mode (S4.9)."""
+    rebalance_periods: list[Label]
+    """strategy period, when it rebalances (S4.9)."""
+    boards: list[Label]
+    """pool boards (S4.9)."""
 
 
 def labels(request: LabelsRequest, context: Context = Context()) -> Labels:
@@ -789,7 +996,25 @@ def labels(request: LabelsRequest, context: Context = Context()) -> Labels:
         formula_categories=_labels(FORMULA_CATEGORIES),
         sell_modes=_labels(SELL_MODES),
         sell_rules=_labels(SELL_RULES),
+        code_issues=[_template(code, name, text) for code, (name, text) in CODE_ISSUES.items()],
+        strategy_fields=_labels(STRATEGY_FIELDS),
+        code_layers=_labels(CODE_LAYERS),
+        weightings=_labels(WEIGHTINGS),
+        prefers=_labels(PREFERS),
+        group_modes=_labels(GROUP_MODES),
+        rebalance_periods=_labels(REBALANCE_PERIODS),
+        boards=_labels(BOARDS),
     )
+
+
+def code_issue_text(code: str, params: Mapping) -> str:
+    """The Chinese sentence of one of strategy code-check's own codes (CODE_ISSUES) with params (S4.9)."""
+    return fill(_template(code, *CODE_ISSUES[code]), params)
+
+
+def warning_text(code: str, params: Mapping) -> str:
+    """The Chinese sentence of a warning (WARNINGS) with params, as the frontend renders it."""
+    return fill(_warning(code, *WARNINGS[code]), params)
 
 
 def fill(label: WarningLabel | TemplateLabel, params: Mapping) -> str:

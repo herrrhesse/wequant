@@ -22,6 +22,16 @@ from wequant.service.build import (
 )
 from wequant.service.calendar import Calendar, CalendarRequest, data_calendar
 from wequant.service.check import CheckReport, CheckRequest, data_check
+from wequant.service.code import CodeCheck, CodeCheckRequest, CodeTrial, strategy_code_check
+from wequant.service.code_read import CodeIssue, LayerState
+from wequant.service.code_reference import (
+    CodeChoice,
+    CodeExample,
+    CodeField,
+    CodeReference,
+    CodeReferenceRequest,
+    strategy_code_reference,
+)
 from wequant.service.contract import OperationModels, SchemaRequest, ServiceSchema, schema
 from wequant.service.delistings import (
     DelistingCounts,
@@ -500,6 +510,18 @@ __all__ = [
     "ScreenRequest",
     "ScreenResult",
     "screen",
+    "CodeCheck",
+    "CodeCheckRequest",
+    "CodeExample",
+    "CodeChoice",
+    "CodeField",
+    "CodeIssue",
+    "CodeReference",
+    "CodeReferenceRequest",
+    "CodeTrial",
+    "LayerState",
+    "strategy_code_check",
+    "strategy_code_reference",
     "ArchiveRequest",
     "SavedStrategy",
     "SavedVersion",

@@ -110,7 +110,9 @@ wequant expr eval --form JSON --codes C... [--start D] [--end D] [--data-version
 wequant strategy validate --strategy S
 wequant strategy summary --strategy S
 wequant strategy schema
-wequant strategy save FILE [--id ID] [--name NAME] [--note NOTE]
+wequant strategy save FILE [--id ID] [--name NAME] [--note NOTE] [--code]
+wequant strategy code-check FILE [--static]
+wequant strategy code-reference [--markdown]
 wequant strategy list [--archived]
 wequant strategy versions ID
 wequant strategy show ID[@N]
@@ -504,6 +506,38 @@ file, `exits.parquet`.
   explain on a holding-engine run gives the rules' states on the stock that day (`rules`).
 - **Not done:** buying a backup the day after a rule's sale (the cash waits for the next rebalance), which would need
   a ranking on every day.
+
+## Strategies as code (S4.9)
+
+A strategy can be written as its whole JSON text instead of in the form: the same `StrategySpec` the form edits, every
+field optional except the names and expressions of what is written. `docs/strategy-json.md` lists every field in
+Chinese with its type, default and choices, and four complete examples (`wequant strategy code-reference --markdown`
+writes it; a test keeps it in step).
+
+```bash
+uv run wequant strategy code-check my.json            # each issue with its line:column, Chinese text and fix
+uv run wequant strategy code-check my.json --static   # without the trial on the data's last day
+uv run wequant strategy save my.json --code --id kdj  # saved only without errors; the text kept byte for byte
+```
+
+- **Layers,** each with its state (`ok`, `errors`, `warnings`, `skipped`): `syntax` (strict JSON, with the slips of a
+  pasted chat answer named one by one: code fences, full-width punctuation, comments, trailing commas, single quotes,
+  `True`/`None`, raw line breaks in a string, `10%`...), `structure` (unknown keys with the closest one, also for a
+  key written as its Chinese name; types, choices and ranges; missing keys), `formulas` (each formula compiled on its
+  own, even when the structure has errors), `rules` (the core's checks across fields), `sanity` (valid but hardly
+  meant: a weight cap that never invests fully, a weekly formula on daily rebalances, a stop within a day's move, a
+  take profit of 20 meaning 2000%, an expression reading more days than the data has...) and `trial` (a screen on the
+  data's last day: a filter that leaves none or turns none away, fewer targets than `top_n`, a factor mostly without
+  a value). Errors block saving; warnings do not.
+- **Places:** lines and columns from 1, columns in UTF-16 code units as the editor counts (an emoji is 2); formula
+  positions use the same unit (`formula check`, `ErrorDetail.position`). An unknown key is placed on the key, a wrong
+  value on the value, a missing key on its object's `{`, a formula's error on its word through the string's escapes
+  (with `formula_position` inside the formula). `replacement` is JSON text to put in place of that span.
+- **Saving:** a code version keeps its text in `<n>.code.json` beside `<n>.json`, which is the canonical form as for
+  any strategy, so the hash, the run ids and the backtests are those of the same strategy saved from the form. A new
+  version is kept when the text changes even if the strategy does not. A strategy is all code or all form
+  (`mode_mismatch`); `show`, `list` and `versions` give its `mode`, `show` the `code`; a strategy file carries each
+  version's `code`, which must read as that version's strategy on import.
 
 ## Index bars, rebalance days and order causes
 

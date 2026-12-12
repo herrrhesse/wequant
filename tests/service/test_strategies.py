@@ -3,6 +3,7 @@
 import json
 
 import pytest
+from pydantic import ValidationError
 
 from tests.service.conftest import MOM
 from wequant.data.store import exclusive
@@ -15,11 +16,13 @@ from wequant.service import (
     ShowRequest,
     StrategyListRequest,
     StrategyRequest,
+    VersionsRequest,
     strategy_archive,
     strategy_list,
     strategy_save,
     strategy_show,
     strategy_validate,
+    strategy_versions,
 )
 from wequant.service.specs import StrategySpec
 
@@ -85,3 +88,45 @@ def test_the_list_leaves_out_archived_strategies_unless_asked(library_home):
     strategy_archive(ArchiveRequest(id="s"), context)
     assert [r.id for r in strategy_list(StrategyListRequest(), context).rows] == ["t"]
     assert [r.id for r in strategy_list(StrategyListRequest(archived=True), context).rows] == ["s", "t"]
+
+
+CODE = '{\r\n  "factors": [{"name": "mom", "expr": ["DIV", "close", ["REF", "close", 5]]}],\r\n  "top_n": 5\r\n}'
+
+
+def test_a_strategy_written_as_code_shows_its_text_byte_for_byte_and_its_mode(library_home):
+    """S4.9: show gives the text as saved, line breaks included; show, list and versions say code."""
+    context = Context(library_home)
+    version = strategy_save(SaveRequest(code=CODE, id="c"), context)
+    shown = strategy_show(ShowRequest(id="c"), context)
+    listed = {row.id: row.mode for row in strategy_list(StrategyListRequest(), context).rows}
+    assert (shown.code, shown.mode, listed) == (CODE, "code", {"s": "form", "c": "code"})
+    assert [row.mode for row in strategy_versions(VersionsRequest(id="c"), context).rows] == ["code"] and version.n == 1
+
+
+def test_code_and_the_form_of_the_same_strategy_save_the_same_version_file(library_home):
+    """S4.9: the code's text is kept beside the version; the version itself, and so its hash, is the form's."""
+    context = Context(library_home)
+    strategy_save(SaveRequest(code=CODE, id="c"), context)
+    strategy_save(SaveRequest(strategy=StrategySpec.model_validate(json.loads(CODE)), id="f"), context)
+    files = [(library_home / "strategies" / id / "1.json").read_bytes() for id in ("c", "f")]
+    assert files[0] == files[1]
+
+
+def test_code_with_an_error_is_not_saved(library_home):
+    context = Context(library_home)
+    with pytest.raises(ServiceError) as refused:
+        strategy_save(SaveRequest(code='{"top_n": 5,}', id="c"), context)
+    assert [(d.code, d.loc) for d in refused.value.detail] == [("code_has_errors", ["code"])]
+    assert not (library_home / "strategies" / "c").exists()
+
+
+def test_code_is_not_saved_as_a_version_of_a_form_strategy(library_home):
+    with pytest.raises(ServiceError) as refused:
+        strategy_save(SaveRequest(code=CODE, id="s"), Context(library_home))
+    assert [(d.code, d.loc) for d in refused.value.detail] == [("mode_mismatch", ["id"])]
+
+
+@pytest.mark.parametrize("given", [{}, {"strategy": MOM, "code": CODE}])
+def test_a_save_takes_exactly_one_of_strategy_and_code(given):
+    with pytest.raises(ValidationError, match="exactly one of strategy and code"):
+        SaveRequest.model_validate(given)

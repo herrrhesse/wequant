@@ -68,6 +68,12 @@ def read_text(path: Path) -> str:
     return _retried(lambda: Path(path).read_text("utf-8"), path)
 
 
+def read_bytes(path: Path) -> bytes:
+    """path's bytes, read again while the system refuses (as read_text): a text kept byte for byte, its line breaks
+    included."""
+    return _retried(lambda: Path(path).read_bytes(), path)
+
+
 def replace(source: Path, target: Path) -> None:
     """os.replace, tried again while the system refuses; FileInUse after the last try, target unchanged."""
     _retried(lambda: os.replace(source, target), target)

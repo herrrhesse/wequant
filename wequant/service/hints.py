@@ -54,6 +54,23 @@ HINTS: dict[tuple[str, str | None, str], str] = {
     ("requires", "", "^give exactly one of strategy and saved"): "请二选一：直接给出策略，或者选一个已保存的策略",
     ("requires", "", "^give exactly one of strategy, saved and run"): "请三选一：给出策略、选已保存的策略或选一次回测",
     ("requires", "", "^select entries"): "请用代码、日期、日期范围、种类或类别中的至少一个选出要处理的条目",
+    ("mode_mismatch", "id", "saved from the form"): "这是表单编辑的策略：代码只能另存为新策略",
+    (
+        "mode_mismatch",
+        "id",
+        "written as code",
+    ): "这是用代码写的策略：只能在代码窗口里保存新版本，表单里的修改请另存为新策略",
+    (
+        "not_utf8",
+        "code",
+        "UTF-16",
+    ): "这个文件是 UTF-16 编码（记事本里叫 Unicode）：请在记事本里另存为，编码选 UTF-8，再试",
+    (
+        "not_utf8",
+        "code",
+        "",
+    ): "文件不是 UTF-8 编码的文字：请在编辑器里用 UTF-8 编码另存后再试（记事本另存为时选 UTF-8）",
+    ("code_has_errors", "code", ""): "代码里还有错误，没有保存：先用代码检查（strategy code-check）把错误改好再保存",
     ("out_of_range", "top_n", ""): "持有只数至少为 1",
     ("out_of_range", "backups", ""): "备选只数不能是负数",
     ("out_of_range", "every", ""): "调仓间隔至少为 1 个周期",
