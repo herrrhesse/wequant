@@ -21,17 +21,20 @@ const code = async (r: APIResponse) => [r.status(), (await r.json()).detail[0].c
 const dataLoaded = (page: Page) => expect(page.getByRole("region", { name: "存储位置" })).toContainText("交易日历");
 
 /** From now on the server acts as restarted with the token next: GET /api/token answers next, a request carrying next
- * reaches the real server (the real token swapped in), and any other API request is refused as wrong_token. */
-async function restart(page: Page, next: string) {
+ * reaches the real server with the real token in its header (which the server reads before ?token=), and any other API
+ * request is refused as wrong_token. The URLs it sees, in order. */
+async function restart(page: Page, next: string): Promise<string[]> {
+  const seen: string[] = [];
   await page.route("**/api/**", (route) => {
     const request = route.request();
     const url = new URL(request.url());
+    seen.push(request.url());
     if (url.pathname.endsWith("/api/token")) return route.fulfill({ json: { token: next } });
     const given = request.headers()["x-wequant-token"] ?? url.searchParams.get("token");
     if (given !== next) return route.fulfill({ status: 403, json: refusal("wrong_token") });
-    if (url.searchParams.has("token")) url.searchParams.set("token", TOKEN);
-    return route.continue({ url: url.toString(), headers: { ...request.headers(), "x-wequant-token": TOKEN } });
+    return route.continue({ headers: { ...request.headers(), "x-wequant-token": TOKEN } });
   });
+  return seen;
 }
 
 /** Statuses of the job event streams the page opens, with the token in their URL. */
@@ -52,6 +55,7 @@ async function backtest(page: Page, id: string) {
 }
 
 let saved = "";
+let exported = { name: "", buffer: Buffer.alloc(0) };
 
 test("a request without the token, with a wrong one, or a write that is not JSON is refused", async ({ request }) => {
   expect(await code(await request.post("api/labels", { data: {} }))).toEqual([403, "wrong_token"]);
@@ -74,11 +78,11 @@ test("the page finds the token itself: data loads, a backtest follows its job's 
   const list = page.getByRole("region", { name: "运行记录" });
   const download = page.waitForEvent("download");
   await list.locator("tbody tr").first().getByRole("button", { name: "导出" }).click();
-  const file = await (await download).path();
   const name = (await download).suggestedFilename();
   expect(name).toMatch(/\.wqrun$/);
+  exported = { name, buffer: (await import("node:fs")).readFileSync(await (await download).path()) };
   const upload = page.waitForResponse((r) => r.url().includes("/api/imports/") && r.request().method() === "PUT");
-  await page.locator('input[type=file][accept=".wqrun"]').setInputFiles({ name, mimeType: "application/octet-stream", buffer: (await import("node:fs")).readFileSync(file) });
+  await page.locator('input[type=file][accept=".wqrun"]').setInputFiles({ ...exported, mimeType: "application/octet-stream" });
   expect((await upload).status()).toBe(200);
   await expect(list.getByRole("status")).toBeVisible();
 });
@@ -91,17 +95,24 @@ test("a wrong token the page holds is read again, without a reload", async ({ pa
   expect(reads).toBe(2);
 });
 
-test("after the server restarts with a new token the page carries on without a reload: data, a job's events, an export", async ({ page }) => {
+test("after the server restarts with a new token the page carries on without a reload: data, a job's events, an export and an import", async ({ page }) => {
   await page.goto("#/data");
   await dataLoaded(page);
   await page.evaluate(() => Object.assign(window, { stayed: true }));
-  await restart(page, "restarted");
+  const seen = await restart(page, "restarted");
   const opened = streams(page);
   await page.getByRole("navigation", { name: "主导航" }).getByRole("link", { name: "回测" }).click();
   await backtest(page, saved);
   expect(opened).toContain(200);
+  // The link carries the token read after the restart. Chrome sends a download past the routes, so the real server
+  // refuses this simulated token; the file itself was checked in the test before.
   const download = page.waitForEvent("download");
   await page.getByRole("region", { name: "运行记录" }).locator("tbody tr").first().getByRole("button", { name: "导出" }).click();
-  expect((await download).suggestedFilename()).toMatch(/\.wqrun$/);
+  expect(new URL((await download).url()).searchParams.get("token")).toBe("restarted");
+  expect(seen.some((u) => u.includes("/api/runs_export"))).toBe(true);
+  await restart(page, "restarted-again"); // the upload is the first request to meet the new token
+  const upload = page.waitForResponse((r) => r.url().includes("/api/imports/") && r.request().method() === "PUT" && r.status() === 200);
+  await page.locator('input[type=file][accept=".wqrun"]').setInputFiles({ ...exported, mimeType: "application/octet-stream" });
+  await upload;
   expect(await page.evaluate(() => (window as unknown as { stayed?: boolean }).stayed)).toBe(true);
 });

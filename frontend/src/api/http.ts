@@ -108,47 +108,48 @@ export async function withToken(path: string): Promise<string> {
   return `${path}${path.includes("?") ? "&" : "?"}token=${encodeURIComponent(await apiToken())}`;
 }
 
-/** One request with the current token: its status and reply, and the token it carried. */
-async function send(method: string, path: string, body: string, signal?: AbortSignal) {
-  const used = apiToken();
-  const headers = { "content-type": "application/json", [TOKEN_HEADER]: await used };
-  const response = await fetch(path, { method, headers, body, signal });
-  return { status: response.status, reply: classify(response.status, await response.text()), used };
-}
-
 const refusedToken = (reply: Reply) => reply.kind === "error" && reply.body.detail?.some((d) => d.code === "wrong_token");
 
-/** Call one operation. Rejects with ApiError or Unreachable. A refused token (the server restarted) is read again and
- * the request sent once more. */
+/** fetch with this start's token in X-WeQuant-Token. A refused token (the server restarted) is read again and the
+ * request sent once more. Rejects with NoToken when there is no token to read. */
+export async function authorized(path: string, init: RequestInit): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    const used = apiToken();
+    const response = await fetch(path, { ...init, headers: { ...init.headers, [TOKEN_HEADER]: await used } });
+    if (attempt > 0 || response.status !== 403 || !refusedToken(classify(403, await response.clone().text()))) return response;
+    forget(used);
+  }
+}
+
+/** Call one operation. Rejects with ApiError or Unreachable. */
 export async function call<O extends Operation>(op: O, request: Operations[O]["request"], signal?: AbortSignal): Promise<Operations[O]["result"]> {
   // Every service operation is POST /api/<name>; one newer than the generated routes still goes there.
   const { method, path } = ROUTES[op] ?? { method: "POST", path: `/api/${op}` };
-  const body = JSON.stringify(request);
-  let status: number;
-  let reply: Reply;
+  let response: Response;
   try {
-    let sent = await send(method, path, body, signal);
-    if (refusedToken(sent.reply)) {
-      forget(sent.used);
-      sent = await send(method, path, body, signal);
-    }
-    ({ status, reply } = sent);
+    response = await authorized(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(request), signal });
   } catch (e) {
     if (signal?.aborted) throw e;
-    if (e instanceof NoToken && e.reply.kind === "error") {
-      setDown(false);
-      throw new ApiError(e.status, e.reply.body, op);
-    }
-    setDown(true);
-    throw new Unreachable(op);
+    throw noBackend(e, op);
   }
+  const reply = classify(response.status, await response.text());
   if (reply.kind === "unreachable") {
     setDown(true);
     throw new Unreachable(op);
   }
   setDown(false);
-  if (reply.kind === "error") throw new ApiError(status, reply.body, op);
+  if (reply.kind === "error") throw new ApiError(response.status, reply.body, op);
   return reply.value as Operations[O]["result"];
+}
+
+/** Why a request could not be sent: the server's ErrorBody instead of a token (e.g. wrong_host), else no backend. */
+export function noBackend(e: unknown, op: Operation): ApiError | Unreachable {
+  if (e instanceof NoToken && e.reply.kind === "error") {
+    setDown(false);
+    return new ApiError(e.status, e.reply.body, op);
+  }
+  setDown(true);
+  return new Unreachable(op);
 }
 
 /** The same request as a shell command, for the "equivalent command" shown next to each result; the token is the one
