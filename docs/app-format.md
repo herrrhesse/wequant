@@ -1,0 +1,215 @@
+# App 本地数据格式（格式 1）
+
+App 的数据目录按计算时的形状存放：每个字段一个“交易日 × 股票”矩阵，按年分块，用 mmap 只读打开。读写和校验的实现在 `crates/wq-store`，Python 专家管线的导出器在 `tools/app_export`，两边写出的字节相同。内置 BaoStock 更新、自备数据导入和专家管线导出，三者都写这一种格式，都必须通过同一个校验器（`wq validate`，现在是 `cargo run -p wq-store --example validate -- <目录>`）。
+
+所有整数和浮点数都是小端序。日期一律存为 i32“1970-01-01 以来的天数”（numpy 的 `datetime64[D]`），JSON 里写成 `YYYY-MM-DD`。
+
+## 目录布局
+
+```
+<数据目录>/
+  manifest.json                     当前版本和上一个版本；提交的最后一步原子替换
+  versions/<id>.json                每个版本：文件清单、sha256、形状、来源、原因
+  axis/calendar.<sha256>.bin        交易日（表文件，一列 date）
+  axis/codes.<sha256>.bin           代码轴：代码 → 列号，只追加（表文件，一列 code）
+  grid/<字段>/<年>.<sha256>.bin     一个字段一年：当年交易日数 × 列数（网格文件）
+  meta/securities.<sha256>.json     名称、交易所、板块、上市退市日期，按代码轴的列排列
+  meta/factors.<sha256>.bin         复权事件：列号、除权日、因子（表文件）
+  meta/members.<sha256>.bin         指数成分区间（表文件）
+  meta/index_bars.<sha256>.bin      指数日线（表文件）
+  issues/<sha256>.jsonl             data_issues，一行一条
+  .lock                             写锁
+  readers/<id>.lock                 读者锁：打开某个版本的进程对它持共享锁
+  tmp/                              写入中的临时文件；只有写锁的持有者会动它
+  raw/baostock/...                  原始响应缓存（P3），可随时删除，不属于任何版本
+```
+
+数据文件名里的 sha256 是整个文件内容（含文件头）的 sha256，64 位小写十六进制。同样的内容永远是同一个文件名，所以两个版本共用没变的文件。
+
+## .bin 文件头
+
+每个 .bin 文件以 64 字节的文件头开始：
+
+| 偏移 | 长度 | 类型 | 内容 |
+| ---: | ---: | --- | --- |
+| 0 | 8 | 字节 | 魔数 `WQSTORE\0` |
+| 8 | 2 | u16 | 格式版本，现在是 1 |
+| 10 | 1 | u8 | 种类：1 网格，2 表 |
+| 11 | 1 | u8 | 网格的数据类型代码；表为 0 |
+| 12 | 4 | | 0 |
+| 16 | 8 | u64 | 行数：网格是当年交易日数，表是记录数 |
+| 24 | 8 | u64 | 列数：网格是代码数，表是列数 |
+| 32 | 8 | i64 | 起始日：网格是本块第一个交易日（1970-01-01 以来的天数）；表为 0 |
+| 40 | 8 | u64 | 文件头之后的字节数 |
+| 48 | 16 | | 0 |
+
+数据类型代码：1 `i8`，2 `i16`，3 `i32`，4 `i64`，5 `f64`，6 `u32`，7 `s16`（16 字节 ASCII，右侧补 0，用于代码）。
+
+起始日存的是日期本身而不是日历行号：日历向前补历史时，已有的年块内容不变，文件名和 sha256 也不变，可以直接复用。读者用日历把起始日换成行号。
+
+### 网格文件
+
+文件头之后是 行数 × 列数 个元素，列优先：第 c 列第 r 行在第 `c × 行数 + r` 个元素。同一只股票一年的各天在文件里连续，时间序列算子按列读正好顺序访问。数据从第 64 字节开始，mmap 的基址按页对齐，所以 8 字节类型也是对齐的。
+
+### 表文件
+
+文件头之后是列目录，每列 32 字节：列名（16 字节 ASCII，右侧补 0）、数据类型代码（1 字节）、7 字节 0、该列数据从文件开头算起的偏移（u64）。列目录之后依次是各列的数据，每列从 8 的倍数开始，末尾补 0 到 8 的倍数，文件在最后一列补齐处结束。偏移必须正好是这个排法算出的值，所以同样内容的表只有一种写法。
+
+## 网格字段
+
+一个版本有下面 16 个字段，每个字段覆盖整个日历和整个代码轴。“无值”是没有数据的格子读出的值，也是块外的列读出的值。
+
+| 字段 | 类型 | 单位 | 无值 | 其余取值 | 来源 |
+| --- | --- | --- | --- | --- | --- |
+| open, high, low, close | i32 | 厘（0.001 元） | i32::MIN | > 0 | bars |
+| preclose | i32 | 厘 | i32::MIN | > 0 | bars；首日等没有昨收时无值 |
+| volume | i64 | 股 | i64::MIN | ≥ 0 | bars |
+| amount | f64 | 元 | NaN | ≥ 0，有限 | bars；未知记 NaN，绝不记 0 |
+| turn | f64 | 流通股的百分比 | NaN | ≥ 0，有限 | bars；没有来源时 NaN |
+| tradestatus | i8 | | -1 | 1 交易，0 停牌 | daily_status；-1 是没有来源说明 |
+| st | i8 | | -1 | 1 是 ST，0 不是 | daily_status；-1 是没有来源说明 |
+| status | i8 | | 0 | 1 交易，2 停牌，3 缺数据 | 提交时算好；0 是未上市或已退市 |
+| list_days | i16 | 交易日 | 0 | ≥ 0 | 提交时算好：上市当天记 1，停牌日也计数 |
+| delisting | i16 | 交易日 | 0 | ≥ 0 | 提交时算好：退市整理期的第几天 |
+| limit_state | i8 | | 0 | 1 有涨跌幅，2 无涨跌幅，3 未知 | 提交时算好；0 是当天没有行情 |
+| limit_up, limit_down | i32 | 厘 | i32::MIN | > 0 | 提交时算好；只在 limit_state 为 1 时有值 |
+
+有行情的格子：close 有值，open、high、low、volume 也一定有值，status 为 1，limit_state 不为 0。没有行情的格子：这些价格和成交量都是无值，amount、turn 是 NaN，preclose 无值。校验器逐格检查这几条。
+
+以上字段是 Python panel（`wequant/panel`）实际读到的全部逐格数据：`Panel.raw` 的 7 个字段、`status` 及其派生的掩码、`st` 和 `st_known`、`list_days`、`delisting`、涨跌停价（由 `load_limits` 得来），再加 panel 还没用但计划要求的 `turn` 和 `tradestatus`。bars 表里的 `preclose_derived`、`source` 和 bars 自带的 `tradestatus`、`is_st` 不存：panel 不读它们，涨跌停在提交时已经用它们算完。
+
+### 按年分块和代码轴
+
+- 每个字段每个日历年一个块，块的行数是当年的交易日数，起始日是当年第一个交易日。块按年份连续排列，正好覆盖整个日历。
+- 代码轴只追加：新股拿到下一个列号，已有代码的列号永远不变。一个块只存从第 0 列到当年最后一个有值的列，后面的列按无值读。写入方必须这样裁剪（校验器对没裁剪的块给出警告），这样同样的数据总是同样的字节。
+- 首次导出时，代码轴按 (first_date, code) 排列，即按首次有数据的日期，日期相同再按代码。早年的块因此只有当时已有的代码，宽度随年份增长。之后的版本只在末尾追加新代码。注意：这和 Python panel 按代码排序的列序不同，按列序取值的地方（排序并列时的次序等）要在 P4 按代码对齐。
+- 一个版本不再持有的代码（比如被剔除的股票）仍留在代码轴上，`meta/securities` 里该位置为 null，各字段该列全是无值。
+
+### 存盘与按需计算的分界
+
+需要交易规则或多张表才能得到的结果，在提交版本时算好存盘：
+
+- status：由 bars、daily_status、被剔除的行情（data_issues 的 row_dropped）和数据区间决定（`wequant.panel.status.classify`）。
+- list_days：由上市日（list_date，未知时用 first_date）和日历决定；上市早于日历时加上下界估计（`earlier_days`）。
+- delisting：由名称里的“退”、退市日期和 `delisting.toml` 的整理期天数决定。
+- limit_state、limit_up、limit_down：由规则书（`rules.toml`）的涨跌幅、最小价位、新股规则，板块、ST、上市第几天、昨收，以及 limit_breach 作废记录决定。计划原文把“涨跌停价”列为按需计算，但它需要规则书和四张表，按计划自己的分界标准属于存盘一类，所以存厘价；按需的只是换成元以及无涨跌幅时的 ±inf。
+- 每只股票的退市整理期天数（delisting_days），以及 list_days 是否只是下界（list_days_bound：上市日未知或早于算 list_days 时的日历首日），存进 `meta/securities`。list_days_bound 和 list_days 一起算：日历向前延长后两者都要重算。
+
+版本文件的 `derived` 记录这些结果用什么算的：规则书摘要、涨跌停格式号、panel 缓存格式号、`delisting.toml` 的 sha256。其中任何一项变了，就要重新提交一个版本。
+
+逐格换算的结果在读取时计算，`crates/wq-store/src/views.rs` 给出与 Python panel 逐位相同的算法：
+
+| 读取结果 | 算法 | 对应的 Python |
+| --- | --- | --- |
+| 价格（元） | 无值为 NaN，否则 `f64::from(v) / 1000.0` | `Panel.raw(price)` |
+| 成交量（f64） | 无值为 NaN，否则 `v as f64` | `Panel.raw("volume")` |
+| 涨跌停价（元） | limit_state 1：价格 / 1000.0；2：+inf / -inf；其余 NaN | `limit_up_price`、`limit_down_price` |
+| 复权因子 | 每只股票的事件按除权日排序，除权日不是交易日时从下一个交易日起生效，同一天的多个事件取最后一个，第一个事件之前为 1.0 | `Panel.factor` |
+| 复权价 | 价格（元）× 复权因子 | `Panel.adjusted` |
+| 指数成分 | 区间内为 1，指数已存区间内的其他日子为 0，区间外为 -1；不在本版本的代码不计 | `Panel.member` |
+| 指数收盘（点） | 收盘 / 1000.0，没有行情的日子 NaN | `Panel.index_close` |
+| named | name 不为空 | `Panel.named` |
+
+## 其他文件
+
+### axis/calendar、axis/codes
+
+表文件，各一列：`date`（i32，严格递增）、`code`（s16，不重复）。
+
+### meta/securities
+
+```json
+{"format":1,"securities":[{"code":"000001.SZ","exchange":"SZ","board":"main","first_date":"2000-01-04","last_date":"2026-11-06","list_date":"1991-04-03","delist_date":null,"name":"平安银行","source":"investment_data@2026-11-08","delisting_days":0,"list_days_bound":true}, null, ...]}
+```
+
+数组与代码轴一一对应，null 表示本版本不持有该代码。字段与 Python 的 securities 表相同，外加提交时算好的 `delisting_days` 和 `list_days_bound`。
+
+### meta/factors
+
+表文件：`col`（u32，代码轴列号）、`ex_date`（i32）、`factor`（f64，有限且大于 0）。按 (col, ex_date) 严格递增。包括每只股票第一天的那一行。
+
+### meta/members
+
+表文件：`index`（s16，指数代码）、`code`（s16，成分代码）、`start`、`end`（i32，两端都含）。按 (index, code, start) 严格递增。保留全部区间，包括代码轴上没有的代码：指数的已存区间由它的全部成分决定。
+
+### meta/index_bars
+
+表文件：`code`（s16）、`date`（i32，必须是交易日）、`open`、`high`、`low`、`close`（i32，0.001 点）、`volume`（i64）、`amount`（f64）。按 (code, date) 严格递增。计划的目录图里没有这一项，但 panel 的 `index_close` 和 `data_index_bars` 要用，所以加上。
+
+### issues
+
+data_issues 的 JSON 行：`{"table","code","date","kind","action","detail","source"}`，`detail` 是 JSON 文本或 null，按 (table, code, date, kind) 严格递增。
+
+## 版本
+
+`manifest.json`：
+
+```json
+{"format": 1, "current": 7, "previous": 6}
+```
+
+`versions/<id>.json`：
+
+```json
+{
+ "format": 1, "id": 7, "parent": 6, "created_at": "2026-12-12T20:00:00+00:00",
+ "reason": {"code": "pipeline_export", "params": {"store_version": 4}},
+ "source": {"kind": "wequant", "manifest": {...}, "tables_digest": "...", "code_version": "..."},
+ "derived": {"rules": "...", "limits_format": 1, "panel_format": 2, "delisting_toml": "..."},
+ "calendar": {"days": 6504, "first": "2000-01-04", "last": "2026-11-06"},
+ "codes": 6168,
+ "files": {"axis/calendar": {"path": "axis/calendar.<sha>.bin", "sha256": "...", "bytes": 26176, "rows": 6504}, "...": {}},
+ "grid": {"close": {"dtype": "i32", "blocks": [{"year": 2000, "start": "2000-01-04", "rows": 239, "cols": 1086, "path": "grid/close/2000.<sha>.bin", "sha256": "...", "bytes": 1038280}]}}
+}
+```
+
+版本号是正整数，每次提交取已用过的最大号加 1。`parent` 是提交时的当前版本。`source` 和 `derived` 由写入方填写，读者不解释。
+
+## 写入
+
+### 不可变文件和原子提交
+
+数据文件写入后不再修改。一次提交按这个顺序进行：
+
+1. 取得写锁 `.lock`（独占文件锁：Linux 上是 flock，Windows 上是 LockFileEx），拿不到就报“被占用”，不排队。
+2. 清理上次中断留下的东西（见下面的清理）。
+3. 每个新文件先写到 `tmp/`，fsync，再改名为 `<名字>.<sha256>.<扩展名>`，再 fsync 所在目录。同名同大小的文件已经存在就不再写。
+4. 写 `versions/<id>.json`（同样：临时文件、fsync、改名、fsync 目录）。
+5. 最后替换 `manifest.json`：`current` 为新版本，`previous` 为原来的当前版本。这一步之前读者看到的都是旧版本。
+6. 清理，释放写锁。
+
+在第 5 步之前任何地方中断，`manifest.json` 不变，留下的只是没有版本引用的文件，下一个写入方在第 2 步删掉。不会留下半个版本。
+
+### 只留两个版本和回滚
+
+- 只保留 `manifest.json` 里的当前版本和上一个版本。提交新版本后，再早的版本在没有读者时删除。
+- 回滚：在写锁下把当前版本和上一个版本互换。再回滚一次就换回来。回滚后的下一次提交，保留回滚到的那个版本，丢掉回滚掉的那个。
+- 读者打开一个版本时，对 `readers/<id>.lock` 持共享锁，直到关闭。清理只删除拿得到这个文件独占锁（即没有读者）的版本；有读者的版本连同它的文件一起留到下次清理。正在跑的回测因此一直能读它打开的版本。读者拿到共享锁后再读 `versions/<id>.json`，读不到就说明清理刚删掉它，重新读 `manifest.json`。
+- 在只读介质上建不了锁文件时，读者不加锁照常读取。
+
+### 清理
+
+在写锁下进行：
+
+1. 读当前和上一个版本的文件清单；读不出来就停止清理，什么都不删。
+2. 其他版本里，没有读者的删除 `versions/<id>.json`，有读者的保留，并把它的文件算作仍被引用。
+3. 删除 `axis/`、`grid/`、`meta/`、`issues/` 下没有被引用的文件（Windows 上被映射的文件删不掉，留到下次）。
+4. 清空 `tmp/`，删除已删版本的读者锁文件。
+
+## 校验
+
+`validate` 检查当前版本和上一个版本：
+
+- 文件：存在，大小与版本记录一致，sha256 一致（可关），文件名就是内容的 sha256；
+- 文件头：魔数、格式版本、种类、数据类型、保留字节为 0、行列数和起始日与版本记录一致、长度与形状一致；表文件的列名、类型和偏移是规范排法；
+- 版本：必需的文件和 16 个字段都在，字段类型对，每个字段的块正好是日历的各年，块宽不超过代码轴；
+- 轴：日历严格递增并与版本记录的首尾日一致；代码不重复、格式合法；两个版本之间代码轴只追加；
+- 取值：每个格子都在字段的取值范围内；本版本不持有的代码没有值；
+- 字段之间：有行情的格子各价格、成交量、status、limit_state 一致，涨跌停价只在 limit_state 为 1 时有值；
+- 表：复权事件的列号在轴内、排序、因子有限且为正；成分区间代码合法、起止有序、排序；指数日线排序且都在交易日；securities 与代码轴对齐、日期合法；issues 每行是一条 data_issues 并且排序；
+- 警告（不算错误）：没有版本引用的文件、`tmp/` 里的文件、不再保留但仍有读者的版本、没裁剪的块。
+
+## 待定
+
+- 只留两个版本是否够用（计划“待确认 4”）：现在按计划只留两个。
+- 体积实测见 P2 报告；计划的备选方案“每个块只存当年有行情的代码”在报告里给出对比数字，格式 1 没有采用。

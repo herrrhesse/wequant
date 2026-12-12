@@ -1,0 +1,2 @@
+# The fixtures are byte-exact (their names hold their sha256): never convert line endings.
+* -text

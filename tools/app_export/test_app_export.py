@@ -1,0 +1,99 @@
+"""The App format exporter: what it writes reads back as the Python panel's values, the committed Rust fixture is what
+it writes today, and its versions follow the protocol crates/wq-store implements (two kept, axis only appended, one
+writer)."""
+
+import json
+
+import numpy as np
+import pytest
+
+from tools import demo_home
+from tools.app_export import appfmt, fixture
+from tools.app_export.export import export
+from wequant.data.store import Store
+from wequant.panel import load_panel
+
+STAMP = "2026-01-01T00:00:00+00:00"
+
+
+@pytest.fixture(scope="module")
+def demo(tmp_path_factory):
+    root = tmp_path_factory.mktemp("app")
+    demo_home.build(root / "home")
+    export(root / "home", root / "app", cache=root / "cache", created_at=STAMP)
+    return root
+
+
+def bits(values):
+    return np.asarray(values, dtype=np.float64).view(np.uint64)
+
+
+def test_the_export_reads_back_as_the_python_panel_bit_for_bit(demo):
+    panel = load_panel(store=Store(demo / "home"), cache_dir=demo / "cache")
+    app = demo / "app"
+    doc = appfmt.read_version(app, appfmt.read_manifest(app)["current"])
+    axis = appfmt.read_codes(app, doc)
+    cols = [axis.index(c) for c in panel.codes]
+    assert np.array_equal(appfmt.read_table(app, doc, "axis/calendar")["date"], appfmt.days(panel.dates))
+
+    def grid(name):
+        return appfmt.read_grid(app, doc, name)[:, cols]
+
+    for price in ("open", "high", "low", "close", "preclose"):
+        raw = grid(price)
+        yuan = np.where(raw == appfmt.NA_I32, np.nan, raw / 1000.0)
+        assert np.array_equal(bits(yuan), bits(panel.raw(price))), price
+    volume = grid("volume")
+    assert np.array_equal(bits(np.where(volume == appfmt.NA_I64, np.nan, volume)), bits(panel.raw("volume")))
+    assert np.array_equal(bits(grid("amount")), bits(panel.raw("amount")))
+    for name in ("status", "list_days", "delisting"):
+        assert np.array_equal(grid(name), getattr(panel, name)), name
+    st = grid("st")
+    assert np.array_equal(st == 1, panel.st) and np.array_equal(st != -1, panel.st_known)
+    state, up = grid("limit_state"), grid("limit_up")
+    limited = np.where(up == appfmt.NA_I32, np.nan, up / 1000.0)
+    up_yuan = np.where(state == 1, limited, np.where(state == 2, np.inf, np.nan))
+    assert np.array_equal(bits(up_yuan), bits(panel.limit_up_price))
+
+
+def test_the_committed_rust_fixture_is_what_the_exporter_writes_today(tmp_path):
+    fixture.build(tmp_path / "fixture")
+
+    def files(root):
+        found = {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+        found.pop(".gitattributes", None)
+        doc = json.loads(found.pop("data/versions/1.json"))
+        doc.pop("source")  # names the commit that wrote it
+        return found, doc
+
+    assert files(tmp_path / "fixture") == files(fixture.OUT), "regenerate: python -m tools.app_export.fixture"
+
+
+def test_a_new_version_appends_to_the_code_axis_and_only_two_versions_stay(demo, tmp_path):
+    home, out = demo / "home", tmp_path / "app"
+    first = ["000031.SZ", "600030.SH"]
+    export(home, out, cache=demo / "cache", codes=first, created_at=STAMP)
+    export(home, out, cache=demo / "cache", created_at=STAMP)
+    manifest = appfmt.read_manifest(out)
+    assert (manifest["current"], manifest["previous"]) == (2, 1)
+    second = appfmt.read_version(out, 2)
+    axis = appfmt.read_codes(out, second)
+    assert axis[:2] == first and len(axis) == len(Store(home).read_table("securities"))
+    old_close = appfmt.read_grid(out, appfmt.read_version(out, 1), "close")
+    assert np.array_equal(appfmt.read_grid(out, second, "close")[:, :2], old_close)
+    export(home, out, cache=demo / "cache", created_at=STAMP)
+    assert appfmt.read_manifest(out) == {"format": 1, "current": 3, "previous": 2}
+    assert sorted(p.name for p in (out / "versions").iterdir()) == ["2.json", "3.json"]
+    kept = set(appfmt.version_files(appfmt.read_version(out, 2))) | set(
+        appfmt.version_files(appfmt.read_version(out, 3))
+    )
+    held = {p.relative_to(out).as_posix() for d in appfmt.DATA_DIRS for p in (out / d).rglob("*") if p.is_file()}
+    assert held == kept, "files only version 1 used are gone"
+    assert appfmt.read_version(out, 3)["grid"] == appfmt.read_version(out, 2)["grid"], "the same data, the same files"
+
+
+def test_one_writer_at_a_time(tmp_path):
+    with appfmt.Writer(tmp_path / "app"):
+        with pytest.raises(appfmt.Locked):
+            appfmt.Writer(tmp_path / "app")
+    appfmt.Writer(tmp_path / "app").close()
