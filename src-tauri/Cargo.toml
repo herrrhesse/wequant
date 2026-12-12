@@ -27,3 +27,5 @@ wq-service = { path = "../crates/wq-service" }
 [features]
 # CI only: the app updates itself from the endpoint in WQ_UPDATE_TEST and says how it went (src/update_test.rs).
 update-test = []
+# CI only: the app opens the pages in WQ_SCREENS one by one so that the workflow can capture each (src/screens.rs).
+screens = []

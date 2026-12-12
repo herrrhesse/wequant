@@ -35,6 +35,16 @@ The desktop workflow (`.github/workflows/desktop.yml`, driven by `tools/desktop/
 and keeps them as artifacts. It signs them with a throwaway key made for that run, then checks that v0.1.0 updates
 itself to v0.2.0 through the updater from a local server.
 
+## Screens on CI
+
+The workflow's `screens` job captures the real pages in the app's window on both webviews, WebKitGTK on Linux (on an
+Xvfb screen) and WebView2 on Windows, and keeps them as the artifacts `screens-Linux` and `screens-Windows`.
+`tools/desktop/screens.py` makes a demo home with a code strategy and a run, serves it, starts the Vite dev server in
+front of it and runs a dev build with the CI-only feature `screens` (`cargo build -p wq-app --features screens`):
+with WQ_SCREENS set, the app opens each page in turn, waits until it shows no loading text, and says so in the file
+WQ_SCREENS_OUT names; the script captures the window, then lets it go on (src/screens.rs). Release builds don't have
+the feature.
+
 ## Settings that matter
 
 - `dragDropEnabled: false`: otherwise the webview takes file drops itself, and the page's own drops (strategy files

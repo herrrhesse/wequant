@@ -4,6 +4,8 @@
 
 pub mod jobs;
 pub mod ops;
+#[cfg(feature = "screens")]
+mod screens;
 #[cfg(feature = "update-test")]
 mod update_test;
 
@@ -12,9 +14,12 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![ops::op]);
-    #[cfg(feature = "update-test")]
+    #[cfg(any(feature = "update-test", feature = "screens"))]
     let builder = builder.setup(|app| {
+        #[cfg(feature = "update-test")]
         update_test::start(app.handle());
+        #[cfg(feature = "screens")]
+        screens::start(app.handle());
         Ok(())
     });
     builder

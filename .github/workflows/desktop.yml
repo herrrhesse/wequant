@@ -1,5 +1,6 @@
-# The desktop app (src-tauri, Tauri 2): its checks, its installers on Linux and Windows, and an update from v0.1 to v0.2
-# through the real updater. The workspace's own Rust job (ci.yml) leaves the app out: it needs WebKitGTK on Linux.
+# The desktop app (src-tauri, Tauri 2): its checks, its installers on Linux and Windows, an update from v0.1 to v0.2
+# through the real updater, and screens of the real pages in its window on both webviews. The workspace's own Rust job
+# (ci.yml) leaves the app out: it needs WebKitGTK on Linux.
 name: Desktop
 
 on:
@@ -43,6 +44,7 @@ jobs:
       - run: cargo fmt -p wq-app --check
       - run: cargo clippy -p wq-app --all-targets -- -D warnings
       - run: cargo clippy -p wq-app --all-targets --features update-test -- -D warnings
+      - run: cargo clippy -p wq-app --all-targets --features screens -- -D warnings
       - run: cargo test -p wq-app
       - uses: taiki-e/install-action@v2
         with:
@@ -115,3 +117,46 @@ jobs:
         run: python tools/desktop/ci.py build --key "${{ runner.temp }}/key" --version 0.2.0 --bundles ${{ matrix.update }} --update-test --out "${{ runner.temp }}/v2"
       - name: Update test, 0.1.0 updates itself to 0.2.0
         run: python tools/desktop/ci.py update-test --old "${{ runner.temp }}/v1" --new "${{ runner.temp }}/v2"
+
+  # The real pages in the app's own window, captured on both webviews (tools/desktop/screens.py): a dev build whose
+  # window loads the Vite dev server in front of `wequant serve` on a demo home.
+  screens:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: WebKitGTK, a display, ImageMagick for the captures, and the CJK fonts a Chinese desktop has
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev xvfb imagemagick fonts-noto-cjk
+      - name: The toolchain rust-toolchain.toml names
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: desktop-screens
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: frontend
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen
+      - name: The app, a dev build (its window loads devUrl) with the screens feature
+        run: cargo build -p wq-app --features screens
+      - name: Screens of the pages
+        run: uv run --frozen python tools/desktop/screens.py --out "${{ runner.temp }}/screens"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens-${{ runner.os }}
+          path: ${{ runner.temp }}/screens
+          retention-days: 7
