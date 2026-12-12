@@ -2,10 +2,11 @@
 // 2 to 3 ticked runs (overlaid net values; for 2, the differing metrics and settings).
 import { useMemo, useState } from "react";
 import { useCall, useCallMutation } from "../../api/client";
-import { exportFile, importFile } from "../../api/files";
+import { EXPORTED, exportFile, importFile } from "../../api/files";
 import type { RunDetail, RunRow } from "../../api/types.gen";
 import { cssVar, EChart } from "../../components/EChart";
-import { FileButton } from "../../components/FileButton";
+import { confirmed } from "../../components/confirmed";
+import { ImportButton } from "../../components/FileButton";
 import { Problem } from "../../components/Problem";
 import { localTime, pct, tone } from "../../format";
 import { useLabels } from "../../labels";
@@ -45,7 +46,7 @@ export function RunList({ rows, selected, cmp, nameOf }: { rows: RunRow[]; selec
           <h2>运行记录</h2>
           <span className="small muted">勾选 2 到 3 条：叠加净值；勾选 2 条时列出差别。保留的存档不会被自动清理。</span>
           <span className="push" />
-          <FileButton
+          <ImportButton
             accept=".wqrun"
             onFile={(f) =>
               void act(async () => {
@@ -55,7 +56,7 @@ export function RunList({ rows, selected, cmp, nameOf }: { rows: RunRow[]; selec
             }
           >
             导入回测存档
-          </FileButton>
+          </ImportButton>
         </div>
         {note && (
           <span role="status" className="small ok b">
@@ -103,15 +104,15 @@ export function RunList({ rows, selected, cmp, nameOf }: { rows: RunRow[]; selec
                         <button type="button" className="btn sm soft" aria-pressed={r.pinned} onClick={() => void act(() => pin.mutateAsync({ id: r.id, pinned: !r.pinned }), r.pinned ? "已取消保留" : "已保留")}>
                           {r.pinned ? "已保留" : "保留"}
                         </button>
-                        <button type="button" className="btn sm soft" onClick={() => void act(() => exportFile("runs_export", { id: r.id }), "已导出，浏览器开始下载")}>
+                        <button type="button" className="btn sm soft" onClick={() => void act(() => exportFile("runs_export", { id: r.id }), EXPORTED)}>
                           导出
                         </button>
                         <button
                           type="button"
                           className="btn sm ghost"
                           disabled={r.pinned}
-                          onClick={() => {
-                            if (window.confirm(`删除这次回测（${nameOf(r)}，${r.start} 至 ${r.end}）？删除后不能恢复。`)) void act(() => del.mutateAsync({ id: r.id }), "已删除");
+                          onClick={async () => {
+                            if (await confirmed(`删除这次回测（${nameOf(r)}，${r.start} 至 ${r.end}）？删除后不能恢复。`)) void act(() => del.mutateAsync({ id: r.id }), "已删除");
                           }}
                         >
                           删除

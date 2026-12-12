@@ -1,10 +1,12 @@
 // The folder browser ("选择文件夹"): the browser cannot see the computer's folders, so the backend lists them
 // (fs_places, fs_list; folders only, never files) and makes new ones (fs_mkdir). Places on the left, the path as
 // breadcrumbs (the path can also be typed), the subfolders with WeQuant data folders marked, a new-folder field and
-// the free space on the disk. Used for the data folder (数据页) and by the first-run setup.
-import { Fragment, useEffect, useState } from "react";
+// the free space on the disk. Used for the data folder (数据页) and by the first-run setup. In the desktop app the
+// system's folder dialog takes its place, with the same props.
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useCall, useCallMutation } from "../api/client";
 import { size } from "../api/files";
+import { IPC, ipc } from "../api/transport";
 import { crumbs } from "./paths";
 import { Problem } from "./Problem";
 
@@ -29,7 +31,47 @@ function FolderIcon() {
   );
 }
 
-export function FolderPicker({ title, start, openParent = false, current = null, chooseLabel = "选择这个文件夹", onChoose, onClose }: Props) {
+/** Choose a folder: onChoose(path), or onClose() when the user gives up. */
+export function FolderPicker(props: Props) {
+  return IPC ? <FolderDialog {...props} /> : <FolderBrowser {...props} />;
+}
+
+/** The desktop app: the system's folder dialog, opened once (also under StrictMode); renders nothing. Should the
+ * dialog fail, the browser below opens instead. */
+function FolderDialog(props: Props) {
+  const [failed, setFailed] = useState(false);
+  const asked = useRef(false);
+  const mounted = useRef(false);
+  const latest = useRef(props);
+  useEffect(() => {
+    latest.current = props;
+  });
+  useEffect(() => {
+    mounted.current = true;
+    if (!asked.current) {
+      asked.current = true;
+      const { title, start } = latest.current;
+      ipc()
+        .then((dialogs) => dialogs.pickFolder({ title, start }))
+        .then(
+          (path) => {
+            if (!mounted.current) return;
+            if (path === null) latest.current.onClose();
+            else latest.current.onChoose(path);
+          },
+          () => {
+            if (mounted.current) setFailed(true);
+          },
+        );
+    }
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  return failed ? <FolderBrowser {...props} /> : null;
+}
+
+function FolderBrowser({ title, start, openParent = false, current = null, chooseLabel = "选择这个文件夹", onChoose, onClose }: Props) {
   const places = useCall("fs_places", {});
   const [path, setPath] = useState(start);
   const [jumped, setJumped] = useState(!openParent);

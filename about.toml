@@ -1,0 +1,52 @@
+# cargo about: the license texts of the Rust crates in the desktop app, for its third-party license file
+# (tools/desktop/licenses.py). The licenses it accepts mirror deny.toml: permissive ones for every crate, MPL-2.0
+# crate by crate, GPL, LGPL and AGPL never (tools/tests/test_license_policy.py).
+targets = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# cargo about's own corrections for crates whose license files it would otherwise misread (gtk-rs, rustls, rustix,
+# linux-raw-sys, unicode-ident).
+workarounds = ["rustls", "gtk", "rustix", "linux-raw-sys", "unicode-ident"]
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "Unicode-3.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Apache-2.0 WITH LLVM-exception",
+]
+
+# In the released app (dirs-sys <- dirs <- tauri, tauri-plugin-updater).
+[option-ext]
+accepted = ["MPL-2.0"]
+
+# Reached through tauri-macros (a proc-macro, so cargo about counts it); build time only, not in the released app,
+# and left out of the license file.
+[cssparser]
+accepted = ["MPL-2.0"]
+
+[cssparser-macros]
+accepted = ["MPL-2.0"]
+
+[dtoa-short]
+accepted = ["MPL-2.0"]
+
+[selectors]
+accepted = ["MPL-2.0"]
+
+# ring 0.17: ISC for its own code (LICENSE-other-bits), Apache-2.0 for what came from BoringSSL (LICENSE-BoringSSL),
+# rather than every source file's header. The checksums make a new ring version fail until this is looked at again.
+[ring.clarify]
+license = "Apache-2.0 AND ISC"
+
+[[ring.clarify.files]]
+path = "LICENSE-other-bits"
+license = "ISC"
+checksum = "f025ccfb7dfb6bdfedc75ca0f67acc69e6fb4998143d834f7c2f38a29989680f"
+
+[[ring.clarify.files]]
+path = "LICENSE-BoringSSL"
+license = "Apache-2.0"
+checksum = "005fc765ddc5115da796cca915baa9557abae13ff35e0a47c47affc56f6c414d"

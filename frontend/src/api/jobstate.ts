@@ -11,6 +11,9 @@ export interface JobView {
   cancelled: boolean;
 }
 
+/** The job has ended, in any way. */
+export const finished = (j: JobInfo | null | undefined) => !!j && (j.state === "succeeded" || j.state === "failed" || j.state === "cancelled");
+
 export function jobView(job: Pick<JobInfo, "state"> | null | undefined): JobView {
   const active = !!job && (job.state === "queued" || job.state === "running");
   return { active, canStart: !active, cancelled: job?.state === "cancelled" };
