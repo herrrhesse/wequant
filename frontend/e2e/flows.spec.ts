@@ -1778,3 +1778,20 @@ test("status bar: a failed update says when it failed and why in short; 查看�
   await page.keyboard.press("Escape");
   await expect(page.getByRole("tooltip", { name: "更新失败的原因" })).toHaveCount(0);
 });
+
+test("status bar: a running update says its stage in the backend's words and how long it has left", async ({ page }) => {
+  // Replayed in the browser (nothing is downloaded): an update fetching a small by-stock list, about 4 minutes to go.
+  const job = {
+    id: 990003, kind: "data_update", state: "running", request: {}, data_version: null, data_version_name: null, position: null, fraction: 0.3, stage: "update_stocks",
+    params: { code: "600000.SH", done: 3, total: 40 }, text: "正在下载 600000.SH 的行情（已完成 3/40 只）", eta_seconds: 230, error: null,
+    created_at: "2026-12-12T05:32:00+00:00", started_at: "2026-12-12T05:32:00+00:00", ended_at: null, seq: 3,
+  };
+  await page.route("**/api/data_status", async (r) => r.fulfill({ json: { ...(await (await r.fetch()).json()), update_due: true } }));
+  await page.route("**/api/jobs_start", (r) => r.fulfill({ json: job }));
+  await page.route("**/api/jobs/990003/events", (r) => r.fulfill({ headers: { "content-type": "text/event-stream" }, body: `event: job\ndata: ${JSON.stringify(job)}\n\n` }));
+  await page.route("**/api/jobs_show", (r) => r.fulfill({ json: job }));
+  await page.goto("#/");
+  await page.getByRole("button", { name: "更新到今天" }).click();
+  await expect(page.getByRole("status", { name: "正在更新" })).toHaveText("正在更新 · 正在下载 600000.SH 的行情（已完成 3/40 只），预计还要约 4 分钟");
+  await expect(page.getByRole("region", { name: "数据状态" })).toContainText("30%");
+});

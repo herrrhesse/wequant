@@ -7,7 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 import { useCall, useCallMutation } from "../api/client";
 import { cancelJob, finished, useJob } from "../api/jobs";
-import { fillYears } from "./JobBar";
+import { about, fillYears } from "./JobBar";
 import type { JobInfo, UpdateResult } from "../api/types.gen";
 import { localTime } from "../format";
 import { Help } from "./Help";
@@ -86,7 +86,10 @@ export function StatusBar({ right }: { right?: ReactNode }) {
       <div className="status-right">
         {active && job && (
           <>
-            <span className="small sub">正在更新 · {L.stage(job.stage, job.params)}</span>
+            <span className="small sub" role="status" aria-label="正在更新">
+              正在更新 · {L.stage(job.stage, job.params) || job.text}
+              {job.eta_seconds != null && job.eta_seconds > 0 ? `，预计还要${about(job.eta_seconds)}` : ""}
+            </span>
             <span className="progress status-progress">
               <span style={{ width: `${Math.round(job.fraction * 100)}%` }} />
             </span>
