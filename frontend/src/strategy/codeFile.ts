@@ -1,12 +1,17 @@
-// A strategy file read for the code window: a JSON or text file as typed (UTF-8, with or without its BOM, or UTF-16
-// marked by its BOM). A file holding several strategies (a JSON array, or an old .wqstrategy export) is not loaded:
-// it is imported in 我的策略 (F12 will let one of them be chosen here). Nothing here talks to the backend; the text is
-// checked by the code window as if it had been typed.
+// A strategy file as the browser reads it: a JSON or text file as typed (UTF-8, with or without its BOM, or UTF-16
+// marked by its BOM). Nothing here talks to the backend. A file that may hold several strategies (a JSON array, an old
+// .wqstrategy export, or one strategy wrapped with its name) is previewed by the backend (strategy_import_preview),
+// which reads it as the import does; any other text is one strategy's code, checked by the code window as typed.
 
 /** The backend's limit on a strategy's code (wequant.jsontext MAX_CODE), in characters (code points). */
 export const MAX_CODE = 200_000;
 
-export type FileText = { ok: true; text: string; name: string } | { ok: false; why: "not_text" | "too_long"; chars?: number } | { ok: false; why: "many"; count: number };
+/** The most a strategy file is read: the backend takes 2 MB of UTF-8 (S4.10), which UTF-16 can double. A bigger file
+ * is refused without reading it. */
+export const MAX_FILE = 8 * 1024 * 1024;
+
+/** A file's text, or why it has none: not text, too big to read, or (for the code window) over MAX_CODE. */
+export type FileText = { ok: true; text: string; name: string } | { ok: false; why: "not_text" | "too_big" | "too_long"; chars?: number };
 
 /** The file's text: BOM-marked UTF-8 or UTF-16, else UTF-8; null when it is not text (a binary file). */
 export function decodeText(bytes: Uint8Array): string | null {
@@ -37,37 +42,41 @@ export function baseName(file: string): string {
   return file.replace(/\.[^./\\]*$/, "") || file;
 }
 
-/** How many strategies a file of several holds: a JSON array (one strategy each), or an old .wqstrategy export (one
- * strategy, its versions); null for anything else, which loads as the code it is. */
-export function strategiesIn(text: string): number | null {
+/** Whether the text may hold several strategies, or one wrapped with its name: a JSON array, an old .wqstrategy
+ * export ({format, name, versions}), or {"strategy": {…}}. Those are read by the backend's import preview; anything
+ * else (one strategy object, or text that is not JSON) loads as the code it is. */
+export function wrapped(text: string): boolean {
   const head = text.trimStart()[0];
-  if (head !== "[" && head !== "{") return null;
+  if (head !== "[" && head !== "{") return false;
   let doc: unknown;
   try {
     doc = JSON.parse(text);
   } catch {
-    return null;
+    return false;
   }
-  if (Array.isArray(doc)) return doc.length;
-  const d = doc as { format?: unknown; name?: unknown; versions?: unknown };
-  return d && d.format === 1 && typeof d.name === "string" && Array.isArray(d.versions) ? 1 : null;
+  if (Array.isArray(doc)) return true;
+  const d = doc as Record<string, unknown> | null;
+  if (!d || typeof d !== "object") return false;
+  const s = d.strategy;
+  return "format" in d || (!!s && typeof s === "object" && !Array.isArray(s));
 }
 
-/** The text a strategy file loads as, or why it cannot. */
+/** A file's text with its line breaks as in the file (the import preview's positions count them); null when it is
+ * not text. */
 export function fileText(bytes: Uint8Array, name: string): FileText {
-  // Far over the limit whatever the encoding (at most 4 bytes a character): refused without reading it.
-  if (bytes.length > MAX_CODE * 4 + 4) return { ok: false, why: "too_long" };
-  const raw = decodeText(bytes);
-  if (raw === null) return { ok: false, why: "not_text" };
-  const text = raw.replace(/\r\n?/g, "\n");
-  const n = chars(text);
-  if (n > MAX_CODE) return { ok: false, why: "too_long", chars: n };
-  const many = strategiesIn(text);
-  if (many !== null) return { ok: false, why: "many", count: many };
-  return { ok: true, text, name: baseName(name) };
+  if (bytes.length > MAX_FILE) return { ok: false, why: "too_big" };
+  const text = decodeText(bytes);
+  return text === null ? { ok: false, why: "not_text" } : { ok: true, text, name: baseName(name) };
+}
+
+/** The text as code for the code window: line breaks as LF (as the editor keeps them), at most MAX_CODE characters. */
+export function codeText(text: string): { ok: true; text: string } | { ok: false; why: "too_long"; chars: number } {
+  const code = text.replace(/\r\n?/g, "\n");
+  const n = chars(code);
+  return n > MAX_CODE ? { ok: false, why: "too_long", chars: n } : { ok: true, text: code };
 }
 
 export async function readStrategyFile(file: File): Promise<FileText> {
-  if (file.size > MAX_CODE * 4 + 4) return { ok: false, why: "too_long" };
+  if (file.size > MAX_FILE) return { ok: false, why: "too_big" };
   return fileText(new Uint8Array(await file.arrayBuffer()), file.name);
 }

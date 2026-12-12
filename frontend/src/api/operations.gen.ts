@@ -53,7 +53,8 @@ export interface Operations {
   strategy_show: { request: M.ShowRequest; result: M.SavedStrategy };
   strategy_archive: { request: M.ArchiveRequest; result: M.StrategyInfo };
   strategy_export: { request: M.ExportStrategyRequest; result: M.Exported };
-  strategy_import: { request: M.ImportRequest; result: M.StrategyImported };
+  strategy_import_preview: { request: M.StrategyFileText; result: M.ImportPreview };
+  strategy_import: { request: M.StrategyImportRequest; result: M.StrategiesImported };
   strategy_schedule: { request: M.ScheduleRequest; result: M.Schedule };
   strategy_templates: { request: M.TemplatesRequest; result: M.Templates };
   strategy_code_check: { request: M.CodeCheckRequest; result: M.CodeCheck };
@@ -148,6 +149,7 @@ export const ROUTES: Record<Operation, { method: string; path: string }> = {
   strategy_show: { method: "POST", path: "/api/strategy_show" },
   strategy_archive: { method: "POST", path: "/api/strategy_archive" },
   strategy_export: { method: "POST", path: "/api/strategy_export" },
+  strategy_import_preview: { method: "POST", path: "/api/strategy_import_preview" },
   strategy_import: { method: "POST", path: "/api/strategy_import" },
   strategy_schedule: { method: "POST", path: "/api/strategy_schedule" },
   strategy_templates: { method: "POST", path: "/api/strategy_templates" },
