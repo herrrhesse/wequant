@@ -1,0 +1,2 @@
+# Lines as long as the Python code's (ruff: 120).
+max_width = 120
