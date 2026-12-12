@@ -8,7 +8,8 @@ It lists every open-source component built into what the installers ship, with i
   npm-licenses.mjs).
 For each MPL-2.0 component in the executable it also says where its source is (MPL-2.0 section 3.2).
 
-The file ships in dist (the About page shows it) and beside the installed app (tauri.conf.json bundle.resources).
+The file ships in dist (the 关于 dialog, from the link at the foot of every page, shows it) and beside the installed
+app (tauri.conf.json bundle.resources).
 
   python tools/desktop/licenses.py    (after `npm run build` in frontend/) writes the file; commit it. CI (desktop.yml)
                                       makes it again and fails if it differs from the committed one.

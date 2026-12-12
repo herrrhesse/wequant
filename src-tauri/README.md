@@ -46,10 +46,10 @@ in ci.yml): permissive licenses for every crate, MPL-2.0 crate by crate, GPL, LG
 (`tools/tests/test_license_policy.py` fails if one is ever allowed).
 
 `frontend/public/THIRD-PARTY-LICENSES.md` lists every crate in the executable on either system and every npm package
-in the pages, with their license texts. The About page (#/about) shows it, and the installers put it beside the app
-(`bundle.resources`). After changing dependencies, run `npm run build` in `frontend/`, then
-`python tools/desktop/licenses.py` (needs cargo-about 0.9.3), and commit the file: the workflow's `licenses` job
-makes it again and fails on any difference.
+in the pages, with their license texts. The 关于 dialog (the link at the foot of every page) shows it, and the
+installers put it beside the app (`bundle.resources`). After changing dependencies, run `npm run build` in
+`frontend/`, then `python tools/desktop/licenses.py` (needs cargo-about 0.9.3), and commit the file: the workflow's
+`licenses` job makes it again and fails on any difference.
 
 ## Screens on CI
 

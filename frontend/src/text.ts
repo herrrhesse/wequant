@@ -12,8 +12,7 @@ export const tx = {
     intro: "WeQuant 是在你自己电脑上运行的 A 股量化研究工具：数据、策略和回测记录都只存在本机。",
     thirdParty: "第三方组件的许可证",
     thirdPartyNote: "WeQuant 用到的开源组件，包括 App 程序里的 Rust 库和页面里的 npm 包，以及它们各自的许可证全文。",
-    save: "另存为文件",
-    missing: "没有找到许可证文件。它随安装包一起发布，在安装目录里也有一份（THIRD-PARTY-LICENSES.md）。",
+    missing: "没有读到许可证文件。安装目录里有一份：THIRD-PARTY-LICENSES.md。",
   },
   search: { label: "搜索股票", placeholder: "代码或名称，如 600036 或 招商", none: "没有匹配的股票" },
   prefs: {

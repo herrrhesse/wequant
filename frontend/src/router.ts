@@ -2,11 +2,10 @@ import { useEffect, useState } from "react";
 
 /** Hash routes keep every page's state in the URL, so the built files work from any path and back/forward restore it:
  * #/ (today), #/setup, #/data[?code&date&extend=1], #/stock/CODE[?date&run&from], #/strategy[?id&view=list],
- * #/picks[?id&n&draft&date], #/backtest[?use&run&cmp=A,B&day], #/about. */
+ * #/picks[?id&n&draft&date], #/backtest[?use&run&cmp=A,B&day]. */
 export type Route =
   | { page: "today" }
   | { page: "setup" }
-  | { page: "about" }
   | { page: "data"; code: string | null; date: string | null; extend: boolean }
   | { page: "stock"; code: string; date: string | null; run: string | null; from: string | null }
   | { page: "strategy"; id: string | null; list: boolean; fresh: boolean; pick: boolean }
@@ -28,7 +27,6 @@ export function parse(hash: string): Route {
   if (stock?.[1]) return { page: "stock", code: decodeURIComponent(stock[1]).toUpperCase(), date: q.get("date"), run: q.get("run"), from: q.get("from") };
   if (path === "/data") return { page: "data", code: q.get("code"), date: q.get("date"), extend: q.get("extend") === "1" };
   if (path === "/setup") return { page: "setup" };
-  if (path === "/about") return { page: "about" };
   return { page: "today" };
 }
 
@@ -43,8 +41,6 @@ export const href = {
   today: () => "#/",
   /** The first-run setup (also run again from the data page). */
   setup: () => "#/setup",
-  /** The version, the license and the third-party licenses. */
-  about: () => "#/about",
   strategy: (id?: string | null, list = false) => `#/strategy${qs({ id, view: list ? "list" : null })}`,
   /** Choose how to start: a blank strategy or a template. */
   newStrategy: () => "#/strategy?new=pick",

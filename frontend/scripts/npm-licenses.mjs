@@ -1,7 +1,7 @@
 // The npm side of the app's third-party license file. At build time this Vite plugin lists the npm packages whose code
 // ends up in dist (the modules of the output chunks, so nothing tree-shaken away and no dev tool), with the license
 // fields and license files of each, as JSON in `out`. tools/desktop/licenses.py joins it with the Rust crates and
-// writes public/THIRD-PARTY-LICENSES.md. Also: the app's version, for the About page.
+// writes public/THIRD-PARTY-LICENSES.md. Also: the app's version, for the 关于 dialog.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 

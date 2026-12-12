@@ -1,7 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, useEffect, useSyncExternalStore } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { useCall } from "./api/client";
 import { backendState } from "./api/http";
+import { AboutDialog } from "./components/AboutDialog";
 import { Header } from "./components/Header";
 import { BackendDown } from "./components/Problem";
 import { setBook, useLabels } from "./labels";
@@ -18,10 +19,11 @@ const PicksPage = lazy(() => import("./pages/picks/PicksPage").then((m) => ({ de
 const BacktestPage = lazy(() => import("./pages/backtest/BacktestPage").then((m) => ({ default: m.BacktestPage })));
 const StrategyPage = lazy(() => import("./pages/strategy/StrategyPage").then((m) => ({ default: m.StrategyPage })));
 const SetupPage = lazy(() => import("./pages/setup/SetupPage").then((m) => ({ default: m.SetupPage })));
-const AboutPage = lazy(() => import("./pages/about/AboutPage").then((m) => ({ default: m.AboutPage })));
 
 export function App() {
   const prefs = usePrefs();
+  const [about, setAbout] = useState(false);
+  const closeAbout = useCallback(() => setAbout(false), []);
   const route = useRoute();
   const down = useSyncExternalStore(backendState.subscribe, backendState.get);
   const client = useQueryClient();
@@ -42,12 +44,7 @@ export function App() {
     <UiContext.Provider value={{ dev: prefs.dev, conv: prefs.conv, look: `${prefs.theme}/${prefs.conv}` }}>
       <div className="app">
         <Header page={route.page} {...prefs} />
-        {route.page === "about" ? (
-          // Needs no backend: it opens even when the backend is down or the data folder is not set up.
-          <Suspense fallback={loading}>
-            <AboutPage />
-          </Suspense>
-        ) : down ? (
+        {down ? (
           <BackendDown onRetry={retry} />
         ) : (
           <Suspense fallback={loading}>
@@ -71,10 +68,12 @@ export function App() {
           </Suspense>
         )}
         <footer className="app-foot">
-          <a href={href.about()} aria-current={route.page === "about" ? "page" : undefined}>
+          {/* Needs no backend: it opens even when the backend is down or the data folder is not set up. */}
+          <button type="button" className="link-btn" aria-haspopup="dialog" onClick={() => setAbout(true)}>
             {tx.about.footer(__APP_VERSION__)}
-          </a>
+          </button>
         </footer>
+        {about && <AboutDialog onClose={closeAbout} />}
       </div>
     </UiContext.Provider>
   );
