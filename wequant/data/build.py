@@ -37,13 +37,12 @@ from wequant.data.sources.baostock import (
     to_baostock,
 )
 from wequant.data.store import Store, exclusive
-from wequant.data.update import SHANGHAI, Step, UpdateCancelled, due_days, refresh
+from wequant.data.update import FACTOR_SECONDS, SHANGHAI, Step, UpdateCancelled, due_days, refresh
 from wequant.data.update import _fetch as fetch
 
 STAGES = ("build_calendar", "build_stocks", "build_factors", "build_indexes", "build_merge", "build_commit")
 OLDEST = 2000  # the history a backfill reaches back to
 SEGMENT_YEARS = 3  # years of history one backfill version adds
-FACTOR_SECONDS = 0.5  # a factor history, for the time left before the factor stage has measured its own
 
 
 @dataclass

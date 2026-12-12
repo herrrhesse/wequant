@@ -538,7 +538,11 @@ JOB_STAGES = {  # code -> (name, template over the stage's params)
     "crashed": ("进程退出", "任务进程意外退出（退出码 {exit_code}）"),
     "interrupted": ("服务停止", "wequant serve 停止时任务还没有完成"),
     "update_calendar": ("读取交易日历", "正在读取交易日历"),
-    "update_snapshot": ("下载行情", "正在下载 {day} 的行情（已完成 {done}/{total} 天）"),
+    "update_snapshot": (
+        "下载行情",
+        "正在下载行情：第 {day_n}/{days} 天（{day}），已下载 {rows:,} / 约 {rows_total:,} 条",
+    ),
+    "update_stocks": ("下载行情", "正在下载 {code} 的行情（已完成 {done}/{total} 只）"),
     "update_factors": ("下载复权因子", "正在下载复权因子（已完成 {done}/{total} 只）"),
     "update_indexes": ("下载指数", "正在下载指数行情"),
     "update_merge": ("检查合并", "正在检查和合并新数据"),
