@@ -81,6 +81,8 @@ impl Manifest {
         self.marked(CANDIDATE)
     }
 
+    /// The reliable version; None when there is none (before the first promotion, or after the reliable version was
+    /// marked bad until the next one): no other version stands in for it.
     pub fn reliable(&self) -> Option<u64> {
         self.marked(RELIABLE)
     }

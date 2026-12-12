@@ -238,6 +238,33 @@ impl Sample {
         writer.commit(meta(reason)).unwrap()
     }
 
+    /// The market as it stood after its first rows trading days: the calendar, every grid and the index's bars end
+    /// there, and the factors with it.
+    fn first(&self, rows: usize) -> Sample {
+        fn cut<T: Copy>(m: &Matrix<T>, rows: usize) -> Matrix<T> {
+            let columns = (0..m.cols()).flat_map(|c| m.data()[c * m.rows()..c * m.rows() + rows].iter().copied());
+            Matrix::new(rows, m.cols(), columns.collect())
+        }
+        let grids = self.grids.iter().map(|(&name, grid)| {
+            let grid = match grid {
+                Grid::I8(m) => Grid::I8(cut(m, rows)),
+                Grid::I16(m) => Grid::I16(cut(m, rows)),
+                Grid::I32(m) => Grid::I32(cut(m, rows)),
+                Grid::I64(m) => Grid::I64(cut(m, rows)),
+                Grid::F64(m) => Grid::F64(cut(m, rows)),
+            };
+            (name, grid)
+        });
+        let last = self.calendar[rows - 1];
+        Sample {
+            calendar: self.calendar[..rows].to_vec(),
+            codes: self.codes.clone(),
+            grids: grids.collect(),
+            factors: self.factors.iter().copied().filter(|f| f.1 <= last).collect(),
+            issues: self.issues.clone(),
+        }
+    }
+
     fn i32(&mut self, name: &'static str) -> &mut Matrix<i32> {
         match self.grids.get_mut(name) {
             Some(Grid::I32(m)) => m,
@@ -865,22 +892,31 @@ const DAY: i64 = 86_400;
 
 /// Daily updates under an injected clock, as the built-in update is to run them: on day d a version is committed at
 /// 09:00 (its created_at), fully checked and the roles moved on a minute later; the App is opened again at 21:00.
-/// After every step at most four versions are on disk and the directory validates.
+/// Each update adds the market's next trading day. After every step at most four versions are on disk and the
+/// directory validates.
 struct Sim {
     dir: TempDir,
-    sample: Sample,
+    /// The whole synthetic market, of which day d's version holds the first (all but SIM_DAYS) + d trading days.
+    market: Sample,
+    /// The data_issues lines recorded so far.
+    issues: Vec<String>,
     day: i64,
     reason: &'static str,
 }
+
+/// The most days a simulation runs.
+const SIM_DAYS: usize = 80;
 
 /// 2026-11-02T00:00:00Z, the first simulated day.
 const DAY0: i64 = 1_793_577_600;
 
 impl Sim {
     fn new(name: &str) -> Sim {
+        let market = Sample::new(31);
         Sim {
             dir: TempDir::new(name),
-            sample: Sample::new(31),
+            issues: market.issues.clone(),
+            market,
             day: 0,
             reason: "daily_update",
         }
@@ -894,13 +930,30 @@ impl Sim {
         DAY0 + day * DAY + hour * 3600
     }
 
+    /// How many trading days day d's version holds.
+    fn rows(&self, day: i64) -> usize {
+        assert!((day as usize) < SIM_DAYS, "a simulation runs at most {SIM_DAYS} days");
+        self.market.calendar.len() - SIM_DAYS + day as usize
+    }
+
+    /// The last trading day the next update's version will hold.
+    fn next_last_day(&self) -> String {
+        iso(self.market.calendar[self.rows(self.day) - 1])
+    }
+
+    /// The last trading day version id holds.
+    fn last_day(&self, id: u64) -> String {
+        read_version(self.root(), id).unwrap().calendar.last.unwrap()
+    }
+
     /// One day's update, recording issues (lines) besides those of earlier days; the version it made.
     fn update(&mut self, issues: &[String]) -> u64 {
         let day = self.day;
-        self.sample.i32("open").set(0, 0, 9_000 + day as i32);
-        self.sample.issues.extend(issues.iter().cloned());
+        self.issues.extend(issues.iter().cloned());
+        let mut sample = self.market.first(self.rows(day));
+        sample.issues = self.issues.clone();
         let mut writer = Writer::begin(self.root()).unwrap();
-        self.sample.put(&mut writer);
+        sample.put(&mut writer);
         let reason = if day == 0 && self.reason == "daily_update" {
             "first_build"
         } else {
@@ -1040,16 +1093,128 @@ fn a_candidate_with_an_error_issue_on_its_third_day_is_ruled_out_and_replaced() 
     assert_eq!(oldest, 17.5);
 }
 
+/// Days 0-7: v1 the first candidate and, on day 7, the reliable version; v8, day 7's version, the candidate. Its id.
+fn candidate_of_day_7(sim: &mut Sim) -> u64 {
+    sim.days(7);
+    let t = sim.update(&[]);
+    let m = sim.manifest();
+    assert_eq!((t, m.reliable(), m.candidate()), (8, Some(1), Some(8)));
+    t
+}
+
+/// The user's case: day t's version becomes the candidate, and day t+1's update records an error-level issue on the
+/// candidate's last trading day. The candidate is ruled out for it, goes as soon as no role keeps it, and the rules
+/// choose again.
 #[test]
-fn an_error_issue_after_the_candidates_last_day_leaves_it() {
-    let mut sim = Sim::new("later-issue");
-    sim.days(3);
-    // The sample's calendar ends on 2025-01-08: an issue on a later day is not in the candidate's data.
-    sim.update(&[error_issue("2025-02-03")]);
-    assert_eq!(sim.manifest().candidate(), Some(1));
-    // One within it is.
-    sim.update(&[error_issue("2025-01-08")]);
-    assert_eq!(sim.manifest().candidate(), None);
+fn an_error_issue_found_the_next_day_on_the_candidates_last_day_rules_it_out() {
+    use crate::roles::{Rule, candidacy};
+    use crate::version::Why;
+    let mut sim = Sim::new("next-day");
+    let t = candidate_of_day_7(&mut sim);
+    let last = sim.last_day(t);
+    // close_preclose_off is suspicious, not error-level (wequant.data.schema.ISSUE_KINDS): it does not count, and the
+    // detail below names only the error-level row.
+    let suspicious = issue_line("bars", "000001.SZ", &last, "close_preclose_off");
+    let next = sim.update(&[suspicious, error_issue(&last)]); // day t+1
+    assert!(sim.last_day(next) > last, "day t+1's version holds a day more");
+    let m = sim.manifest();
+    assert_eq!(m.candidate(), None, "the candidate is ruled out");
+    let voided = m.ruled_out(t).expect("why the candidate went");
+    assert_eq!(voided.why, Why::ErrorIssue);
+    assert_eq!(
+        voided.detail,
+        format!("version {next} recorded error-level data issues on its days: price_mismatch 600000.SH {last}")
+    );
+    // Chosen again at once: day t+1's version is weighed and fails only for the error issue new in it.
+    let verdict = candidacy(sim.root(), &m, next).unwrap();
+    let failed: Vec<_> = verdict.reasons.iter().filter(|r| !r.passed).map(|r| r.rule).collect();
+    assert_eq!(failed, [Rule::NoNewErrorIssue]);
+    // Day t's version is still the previous one, so it stays until the next update leaves it without a role.
+    assert_eq!(m.previous, Some(t));
+    let after = sim.update(&[]); // day t+2
+    let m = sim.manifest();
+    assert!(!on_disk(sim.root()).contains(&t), "the ruled-out candidate goes");
+    assert_eq!(m.candidate(), Some(after), "the next clean update is the new candidate");
+    assert_eq!(
+        m.ruled_out(t).map(|r| r.why),
+        Some(Why::ErrorIssue),
+        "the manifest still says why"
+    );
+    assert_eq!(m.reliable(), Some(1));
+}
+
+/// The boundary: day t+1's error issue is on a day after the candidate's last trading day, in new data only.
+#[test]
+fn an_error_issue_found_the_next_day_only_on_new_days_leaves_the_candidate() {
+    let mut sim = Sim::new("new-days");
+    let t = candidate_of_day_7(&mut sim);
+    let new_day = sim.next_last_day();
+    assert!(new_day > sim.last_day(t));
+    sim.update(&[error_issue(&new_day)]); // day t+1
+    let m = sim.manifest();
+    assert_eq!((m.candidate(), m.ruled_out(t)), (Some(t), None));
+    sim.days(6); // to day 14, when the candidate is 7 days old
+    assert_eq!(sim.manifest().reliable(), Some(t));
+}
+
+/// "Not later than the last trading day", not "within the candidate's days": a day before its first counts too.
+#[test]
+fn an_error_issue_before_the_candidates_first_day_rules_it_out_too() {
+    let mut sim = Sim::new("early-issue");
+    let t = candidate_of_day_7(&mut sim);
+    let first = read_version(sim.root(), t).unwrap().calendar.first.unwrap();
+    assert!("2023-12-01" < first.as_str());
+    sim.update(&[error_issue("2023-12-01")]);
+    let m = sim.manifest();
+    assert_eq!(m.candidate(), None);
+    assert_eq!(m.ruled_out(t).map(|r| r.why), Some(crate::version::Why::ErrorIssue));
+}
+
+/// The reliable version marked bad: from then until the next promotion there is no reliable version, the manifest
+/// has no reliable mark and nothing stands in for one; the same after the user's own mark is marked bad.
+#[test]
+fn after_the_reliable_version_is_marked_bad_there_is_none_until_the_candidate_is_promoted() {
+    use crate::roles::mark_bad;
+    use crate::version::RELIABLE;
+    let none_reliable = |sim: &Sim, when: &str| {
+        let m = sim.manifest();
+        assert_eq!(m.reliable(), None, "{when}");
+        assert!(!m.marks.contains_key(RELIABLE), "{when}");
+        let text = fs::read_to_string(sim.root().join("manifest.json")).unwrap();
+        assert!(!text.contains("\"reliable\""), "{when}: {text}");
+        assert!(
+            matches!(
+                rollback(sim.root(), RollbackTo::Reliable, sim.at(sim.day, 0)),
+                Err(Error::NoVersion { .. })
+            ),
+            "{when}: no version to roll back to as the reliable one"
+        );
+    };
+    let mut sim = Sim::new("no-reliable");
+    sim.days(11); // v1 reliable (auto) since day 7, v8 (day 7) the candidate, v11 current
+    let bad = mark_bad(sim.root(), 1, sim.at(10, 22)).unwrap();
+    assert_eq!((bad.advanced.promoted, bad.manifest.candidate()), (None, Some(8)));
+    assert!(!on_disk(sim.root()).contains(&1));
+    none_reliable(&sim, "day 10, marked bad");
+    for day in 11..14 {
+        sim.update(&[]);
+        none_reliable(&sim, &format!("day {day}"));
+    }
+    sim.update(&[]); // day 14: v8 is 7 days old
+    assert_eq!(sim.manifest().reliable(), Some(8));
+    assert_eq!(sim.manifest().candidate(), Some(15));
+    sim.days(2); // to day 16
+    // The user's mark holds promotion back; marked bad, it goes and automatic promotion resumes.
+    set_reliable(sim.root(), 17, sim.at(16, 22)).unwrap();
+    let bad = mark_bad(sim.root(), 17, sim.at(16, 23)).unwrap();
+    assert_eq!((bad.manifest.current, bad.manifest.candidate()), (17, Some(15)));
+    none_reliable(&sim, "day 16, the user's mark marked bad");
+    for day in 17..21 {
+        sim.update(&[]);
+        none_reliable(&sim, &format!("day {day}"));
+    }
+    sim.update(&[]); // day 21: v15 (day 14) is 7 days old
+    assert_eq!(sim.manifest().reliable(), Some(15));
 }
 
 #[test]

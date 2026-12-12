@@ -313,9 +313,10 @@ pub struct Changed {
     pub advanced: Advanced,
 }
 
-/// Move the roles on at now: rule out a candidate a later version found an error-level data issue in, promote a
-/// candidate old enough (unless the user's reliable mark holds promotion back), and weigh the current version as
-/// candidate when there is none.
+/// Move the roles on at now: rule out a candidate when a later version recorded an error-level data issue new to it
+/// and dated on or before its last trading day (any earlier day counts, not only its own), promote a candidate old
+/// enough (unless the user's reliable mark holds promotion back), and weigh the current version as candidate when
+/// there is none.
 pub(crate) fn step(root: &Path, m: &mut Manifest, now: i64) -> Result<Advanced> {
     let at = date::timestamp(now);
     let mut out = Advanced::default();
@@ -500,7 +501,8 @@ pub fn clear_reliable(root: impl AsRef<Path>, now: i64) -> Result<Changed> {
 
 /// The user marks a kept version as having problems: it never becomes the candidate or the reliable version
 /// automatically. As the candidate it is ruled out at once and goes (unless current or previous); as the reliable
-/// version it loses the role, and automatic choice resumes if the mark was the user's.
+/// version it loses the role, and automatic choice resumes if the mark was the user's: until the next promotion there
+/// is no reliable version.
 pub fn mark_bad(root: impl AsRef<Path>, id: u64, now: i64) -> Result<Changed> {
     let root = root.as_ref();
     change(root, now, |m, at| {
