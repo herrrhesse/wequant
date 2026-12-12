@@ -319,7 +319,6 @@ export const st = {
     renamed: (name: string) => `已有同名，改为 ${name}`,
     nameTaken: "已有同名，导入时会加编号",
     inLibrary: (names: string) => `库里已经有：${names}`,
-    version: (name: string, n: number) => `${name} 的第 ${n} 版`,
     at: (line: number, col: number) => `第 ${line} 行第 ${col} 列`,
     openInCode: "在代码窗口打开",
     openInCodeTitle: "用这一条新建一个没保存的代码策略，改好再存",

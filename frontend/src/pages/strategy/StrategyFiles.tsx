@@ -11,6 +11,7 @@ import { Problem } from "../../components/Problem";
 import { lb } from "../../labels";
 import { href } from "../../router";
 import { baseName, codeText, readStrategyFile, wrapped, type FileText } from "../../strategy/codeFile";
+import { libraryHas } from "../../strategy/savedAs";
 import { askImport, askNewCode, setImported, type ImportAsk } from "../../strategy/fileDrop";
 import { st } from "./text";
 
@@ -214,11 +215,6 @@ function Items({ ask, preview, onClose }: { ask: ImportAsk; preview: ImportPrevi
       },
     );
   };
-  const nameOf = (id: string, v: number) => {
-    const s = library.find((x) => x.id === id);
-    if (!s) return null;
-    return v === s.current_n ? s.name : fx.version(s.name, v);
-  };
   return (
     <>
       <div className="row">
@@ -247,7 +243,7 @@ function Items({ ask, preview, onClose }: { ask: ImportAsk; preview: ImportPrevi
               const name = names.get(it.n) ?? "";
               const edited = name.trim() !== it.name;
               const taken = edited && library.some((s) => s.name === name.trim());
-              const have = it.saved_as.map((r) => nameOf(r.id, r.n)).filter(Boolean);
+              const have = libraryHas(it.saved_as, library);
               const bad = firstError(it);
               const open = it.ok ? null : openable(it.source);
               return (
