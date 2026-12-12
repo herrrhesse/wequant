@@ -6,7 +6,7 @@ versioned Parquet store under `$WEQUANT_HOME` (default `~/.wequant`).
 ```bash
 uv sync                      # core and tests
 uv run pytest                # offline tests; network tests are skipped
-uv sync --extra baostock     # BaoStock data source
+uv sync --extra baostock     # BaoStock data source alone (the server extra includes it)
 ```
 
 ## Quick start (快速开始)
@@ -15,7 +15,7 @@ Use an existing data root, or make the synthetic demo home (60 made-up stocks ov
 run setup on real data comes later, S2.9):
 
 ```bash
-uv sync --extra server                                   # Python dependencies, the web server included
+uv sync --extra server                                   # Python dependencies, the web server and BaoStock included
 uv run python -m tools.demo_home --out ~/wequant-demo    # or skip this and use your own data root below
 (cd frontend && npm ci && npm run build)                 # the browser app, into frontend/dist
 uv run wequant serve --home ~/wequant-demo               # or --home /path/to/your/Database
@@ -237,7 +237,7 @@ Exit codes (`wequant.service.Exit`):
 | 1 | `PROBLEMS` | a check found something to act on: `data check` found breaches the store does not record, recorded breaches that are gone, or no current limit check; `data index-check` found days off an index's nominal size; `data update` stopped at conflicts waiting for a decision or at BaoStock rows that fail the checks (the store is unchanged) |
 | 2 | `USAGE` | bad arguments or input: a refused expression or strategy, a malformed `ID@N`, a changed version file, a date that is not a run's decision or fill day, an invalid verification record (none of the submission is added), a malformed resolutions file, a decision without a selector or one that would approve an `undetermined` entry (nothing is changed) |
 | 3 | `NOT_FOUND` | no store, store version, code, trading day, saved strategy or version, run, stock pool, index members, or resolutions file to decide in |
-| 4 | `UNREACHABLE` | a data source cannot be reached or logged in to (`data update`: the store is unchanged) |
+| 4 | `UNREACHABLE` | a data source cannot be reached or logged in to, or its package is not installed (`source_missing`); the store is unchanged |
 | 5 | `LOCKED` | another writer holds the store lock, a strategy's lock, the verification records' lock or the resolutions file's lock, or another BaoStock session holds `raw/baostock/.lock`; or another program kept a file open through every try (`file_in_use`, nothing changed); try again later |
 | 70 | `INTERNAL` | a bug (the traceback is on stderr), or the cli extra is not installed |
 | 130 | `INTERRUPTED` | Ctrl-C, or a cancelled run |
@@ -246,8 +246,8 @@ A failure's `ErrorBody` holds `exit`, `name`, `message`, `detail` and `complete`
 (`unknown_key`, `missing_key`, `wrong_type`, `not_a_choice`, `out_of_range`, `requires`, `duplicate_name`,
 `reserved_name`, `bad_ref`, `hash_mismatch`, `not_a_decision_day`, the expression codes such as `unknown_field` or
 `future_function`, the NOT_FOUND codes `no_store`, `version_not_kept`, `unknown_code`, `not_a_trading_day`,
-`unknown_strategy`, `unknown_version`, `unknown_run`, `no_stock_basic`, and `source_unreachable`, `store_busy`; `wequant
-labels` gives each its Chinese), its `loc` in the request (e.g. `["strategy", "filters", 2,
+`unknown_strategy`, `unknown_version`, `unknown_run`, `no_stock_basic`, and `source_unreachable`, `source_missing`,
+`store_busy`; `wequant labels` gives each its Chinese), its `loc` in the request (e.g. `["strategy", "filters", 2,
 "expr"]`), inside an expression its `path`, and a `hint`: the broken rule in one Chinese sentence that says what is
 missing and how to fix it (e.g. `requires` at `top_n`: a held count needs an enabled factor), for the codes that cover
 several rules (`wequant/service/hints.py`); `hint` is null when the code's general sentence in `wequant labels` says it.
@@ -257,7 +257,7 @@ not run yet because a field failed.
 ## The HTTP API (`wequant serve`)
 
 ```bash
-uv sync --extra server                       # fastapi and uvicorn (the dev group includes them)
+uv sync --extra server                       # fastapi, uvicorn and baostock (the dev group includes them)
 uv run wequant serve --home /path/to/home    # http://127.0.0.1:8731, until Ctrl-C
 ```
 
@@ -331,7 +331,8 @@ uv run wequant data names [--commit]  # "补充股票名称", once, from raw/bao
   `UpdateResult.joined`). A scope of a short list alone fetches each stock's new days instead of each day's
   cross-section when that costs less (0.8 s a stock against 60 s a day, measured 2026-11-14: under 75 stocks a day).
 - **Failures leave the store as it was:** BaoStock unreachable or refusing the login is exit 4
-  (`source_unreachable`), another writer or BaoStock session exit 5 (`store_busy`), cancel exit 130; a day already
+  (`source_unreachable`), the baostock package not installed exit 4 too (`source_missing`, its hint says how to install
+  it; a build does not wait to reconnect for it), another writer or BaoStock session exit 5 (`store_busy`), cancel exit 130; a day already
   fetched stays in the raw layer and is not fetched again. The update holds `raw/baostock/.lock`, as the backfill does,
   so one BaoStock session runs at a time.
 - **Names:** `securities` has `name`, `list_date` and `delist_date` (official, from BaoStock's stock_basic; null when

@@ -8,7 +8,7 @@ from pathlib import Path
 from wequant.backtest import Progress
 from wequant.data.update import Step
 from wequant.service import Context, Exit, ServiceError
-from wequant.service.base import Model
+from wequant.service.base import ErrorDetail, Model
 
 
 class Nothing(Model):
@@ -33,6 +33,12 @@ def wait(request: Nothing, context: Context) -> Done:
     while not context.cancel():
         time.sleep(0.01)
     raise ServiceError(Exit.INTERRUPTED, "run cancelled")
+
+
+def missing(request: Nothing, context: Context) -> Done:
+    """Fail as an update does without the baostock package."""
+    message = "the baostock package cannot be imported: baostock is not installed"
+    raise ServiceError(Exit.UNREACHABLE, message, [ErrorDetail(code="source_missing", message=message)])
 
 
 def paced(request: Nothing, context: Context) -> Done:

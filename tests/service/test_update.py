@@ -1,5 +1,6 @@
 """data update: the daily update's result and its failures, against a fake BaoStock. Synthetic data only."""
 
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -37,6 +38,15 @@ def test_the_result_names_the_new_version_and_says_what_came_in(home, monkeypatc
         [D4],
     )
     assert result.text == "更新完成：新增 1 个交易日，数据到 2024-01-05"
+
+
+def test_a_missing_baostock_package_is_source_missing_with_a_chinese_hint_not_an_internal_error(home, monkeypatch):
+    monkeypatch.setitem(sys.modules, "baostock", None)  # as if the package were not installed
+    with pytest.raises(ServiceError) as caught:
+        data_update(UpdateRequest(), Context(home, clock=lambda: AFTER_CLOSE[D4].isoformat()))
+    error = caught.value
+    assert (error.exit, [d.code for d in error.detail]) == (Exit.UNREACHABLE, ["source_missing"])
+    assert "uv sync --extra server" in error.detail[0].hint and Store(home).versions() == [1]
 
 
 def test_a_lost_connection_is_unreachable(home, monkeypatch):
