@@ -29,6 +29,13 @@ from wequant.service.labels import ERROR_CODES
 from wequant.service.runs import RunDayRequest, RunRequest, runs_day
 from wequant.service.screen import ScreenRequest, screen
 from wequant.service.specs import DataSpec, ExecutionSpec, MetricSpecModel
+from wequant.service.strategy_files import (
+    ImportPick,
+    StrategyFileText,
+    StrategyImportRequest,
+    strategy_import,
+    strategy_import_preview,
+)
 from wequant.service.transfer import receive
 
 DAILY = {**SCREENED, "period": "day"}
@@ -43,6 +50,11 @@ def strategy(**fields):
 
 def factor(expr):
     return strategy(factors=[{"name": "f", "expr": expr}])
+
+
+def imported(home, text, picks=None):
+    """strategy import of a file's text with the picks given (null: all)."""
+    return strategy_import(StrategyImportRequest(text=text, file_name="a.json", picks=picks), Context(home))
 
 
 RULES = {  # rule -> a request that breaks it and nothing else
@@ -135,6 +147,16 @@ ON_DATA = {  # rule -> a call on tests.service.conftest's synthetic market that 
     "version_not_kept rerun": lambda h: runs_rerun(RunRequest(id=gone(h)), Context(h)),
     "version_not_kept explain": lambda h: explained(h, run=gone(h)),
     "bad_file name": lambda h: receive(Context(h), "picked.txt", b""),
+    "file_too_large": lambda h: strategy_import_preview(
+        StrategyFileText(text=" " * 2**21 + " ", file_name="a"), Context(h)
+    ),
+    "too_many_strategies": lambda h: strategy_import_preview(
+        StrategyFileText(text="[1" + ",1" * 500 + "]", file_name="a"), Context(h)
+    ),
+    "file_has_errors": lambda h: imported(h, "[]"),
+    "unknown_pick": lambda h: imported(h, "[{}]", [ImportPick(n=2)]),
+    "pick_twice": lambda h: imported(h, "[{}]", [ImportPick(n=1), ImportPick(n=1)]),
+    "pick_has_errors": lambda h: imported(h, '[{"top_n": 0}]'),
     "no_data index members": lambda h: pools_from_index(IndexPoolRequest(index="000300.SH"), Context(h)),
     "out_of_range blank pool name": lambda h: pools_save(PoolSaveRequest(name=" ", codes=[]), Context(h)),
 }

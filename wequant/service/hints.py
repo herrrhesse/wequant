@@ -242,6 +242,27 @@ FORMATS: dict[tuple[str, str], str] = {
         r"constant (?P<value>\S+)$",
     ): "价格是后复权价，和固定价位 {value} 比会偏离实际价格；比较绝对价位请用 RAW_CLOSE（不复权收盘价）",
     ("formula_shadows", r"^(?P<name>\S+) is a built-in name"): "{name} 本来是内置名字，这一行以后 {name} 指这个变量",
+    (
+        "file_has_errors",
+        r"the file has (?P<count>\d+) error\(s\), nothing was imported; the first: (?P<first>.*)$",
+    ): "策略文件本身有 {count} 个错误，没有导入任何策略：{first}",
+    (
+        "file_too_large",
+        r"the file has (?P<size>[\d.]+) MB of text; at most (?P<max>\d+) MB",
+    ): "文件太大：最多 {max} MB，这个文件有 {size} MB，没有导入；可以分成几个文件再导入",
+    (
+        "too_many_strategies",
+        r"the file has (?P<count>\d+) strategies; at most (?P<max>\d+)",
+    ): "一个文件最多 {max} 个策略，这个文件有 {count} 个，没有导入；可以分成几个文件再导入",
+    (
+        "unknown_pick",
+        r"no strategy (?P<n>\d+) in the file, which has (?P<count>\d+)",
+    ): "文件里没有第 {n} 个策略，一共只有 {count} 个；没有导入任何策略",
+    ("pick_twice", r"strategy (?P<n>\d+) is picked twice"): "第 {n} 个策略选了两次：每个只选一次；没有导入任何策略",
+    (
+        "pick_has_errors",
+        r"strategy (?P<n>\d+) \((?P<name>.*)\) has (?P<count>\d+) error\(s\), nothing was imported; the first: (?P<first>.*)$",
+    ): "第 {n} 个策略“{name}”有 {count} 个错误，没有导入任何策略：{first}",
 }
 
 

@@ -203,6 +203,35 @@ def test_a_code_file_saved_as_utf16_is_told_so(cli, library_home, tmp_path):
     assert code == 2 and detail["code"] == "not_utf8" and "UTF-16" in detail["hint"]
 
 
+@pytest.fixture
+def strategies_file(tmp_path):
+    """A strategy file of two strategies, the second with an error."""
+    path = tmp_path / "两个.json"
+    path.write_text(json.dumps([MOM, {"name": "坏的", "strategy": {"factors": [{"name": "m", "expr": "closee"}]}}]))
+    return path
+
+
+def test_strategy_import_without_picks_lists_the_file_and_saves_nothing(cli, tmp_path, strategies_file):
+    code, out, _ = cli("strategy", "import", strategies_file, "--home", tmp_path / "home")
+    assert code == 1 and [line.split("\t")[:2] for line in out.splitlines()] == [["1", "两个 #1"], ["2", "坏的"]]
+    assert not (tmp_path / "home" / "strategies").exists() or not any((tmp_path / "home" / "strategies").iterdir())
+
+
+def test_strategy_import_pick_saves_the_strategies_picked(cli, tmp_path, strategies_file):
+    code, out, _ = cli("strategy", "import", strategies_file, "--pick", "1", "--json", "--home", tmp_path / "home")
+    assert code == 0 and [s["name"] for s in json.loads(out)["strategies"]] == ["两个 #1"]
+
+
+def test_strategy_import_all_with_one_broken_saves_none(cli, tmp_path, strategies_file):
+    code, out, _ = cli("strategy", "import", strategies_file, "--all", "--json", "--home", tmp_path / "home")
+    assert code == 2 and [d["code"] for d in json.loads(out)["detail"]] == ["pick_has_errors"]
+
+
+def test_strategy_import_refuses_pick_and_all_together(cli, tmp_path, strategies_file):
+    code, _, err = cli("strategy", "import", strategies_file, "--pick", "1", "--all", "--home", tmp_path / "home")
+    assert code == 2 and "--pick or --all" in err
+
+
 def test_profile_times_the_stages_on_stderr_and_leaves_stdout_alone(cli, market_home):
     """--profile: one ProfileReport JSON line on stderr with the operation's stages and rendering; stdout unchanged."""
     argv = ["screen", "--strategy", "m", "--json", "--home", market_home]

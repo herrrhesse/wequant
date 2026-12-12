@@ -57,15 +57,9 @@ from wequant.service.storage import (
     storage_cleanup,
     storage_usage,
 )
+from wequant.service.strategy_files import strategy_export, strategy_import, strategy_import_preview
 from wequant.service.templates import strategy_templates
-from wequant.service.transfer import (
-    data_export,
-    data_import,
-    runs_export,
-    runs_import,
-    strategy_export,
-    strategy_import,
-)
+from wequant.service.transfer import data_export, data_import, runs_export, runs_import
 from wequant.service.update import data_update
 from wequant.service.verify import data_verify_list, data_verify_submit
 
@@ -153,7 +147,7 @@ OPERATIONS = (
     *(formula_check, formula_trial, formula_format, formula_vocab),
     *(strategies.strategy_validate, strategies.strategy_summary, strategies.strategy_schema, strategies.strategy_save),
     *(strategies.strategy_list, strategies.strategy_versions, strategies.strategy_show, strategies.strategy_archive),
-    *(strategy_export, strategy_import),
+    *(strategy_export, strategy_import_preview, strategy_import),
     strategy_schedule,
     strategy_templates,
     *(strategy_code_check, strategy_code_reference),

@@ -3,6 +3,7 @@ F-12 status codes. Synthetic homes only."""
 
 import asyncio
 import json
+import re
 import shutil
 import time
 from pathlib import Path
@@ -82,7 +83,8 @@ def test_the_contract_cases_cover_every_operation():
     assert covered == {operation.__name__ for operation in OPERATIONS}
 
 
-STORAGE = [  # on copies of a market with one archived run {id}; {dir} holds its exports as in.*
+NEW_ID = re.compile(r"\bs-[0-9a-f]{8}\b")  # an id strategy import makes: each side makes its own
+STORAGE = [  # on copies of a market with one archived run {id}; {dir} holds its exports as in.*, {text} in.json's text
     (["settings", "show"], "settings_show", {}),
     (["settings", "set", "--keep-versions", "3"], "settings_update", {"keep_versions": 3}),
     (["storage", "usage"], "storage_usage", {}),
@@ -95,8 +97,9 @@ STORAGE = [  # on copies of a market with one archived run {id}; {dir} holds its
     (["runs", "delete", "{id}"], "runs_delete", {"id": "{id}"}),
     (["runs", "export", "{id}", "--path", "{dir}/r.wqrun"], "runs_export", {"id": "{id}", "path": "{dir}/r.wqrun"}),
     (["runs", "import", "{dir}/in.wqrun"], "runs_import", {"path": "{dir}/in.wqrun"}),
-    (["strategy", "export", "m", "--path", "{dir}/s.wqs"], "strategy_export", {"id": "m", "path": "{dir}/s.wqs"}),
-    (["strategy", "import", "{dir}/in.wqstrategy"], "strategy_import", {"path": "{dir}/in.wqstrategy"}),
+    (["strategy", "export", "m", "-o", "{dir}/s.json"], "strategy_export", {"ids": ["m"], "path": "{dir}/s.json"}),
+    (["strategy", "import", "{dir}/in.json"], "strategy_import_preview", {"text": "{text}", "file_name": "in.json"}),
+    (["strategy", "import", "{dir}/in.json", "--all"], "strategy_import", {"text": "{text}", "file_name": "in.json"}),
 ]
 
 
@@ -106,12 +109,16 @@ def test_a_storage_operation_returns_the_bytes_the_cli_prints(cli, market_home, 
     run_id = service.backtest(service.BacktestRequest(saved={"id": "m"}), origin).run_id
     service.data_export(service.ExportVersionRequest(path=str(tmp_path / "in.wqver")), origin)
     service.runs_export(service.ExportRunRequest(id=run_id, path=str(tmp_path / "in.wqrun")), origin)
-    service.strategy_export(service.ExportStrategyRequest(id="m", path=str(tmp_path / "in.wqstrategy")), origin)
+    service.strategy_export(service.ExportStrategyRequest(ids=["m"], path=str(tmp_path / "in.json")), origin)
+    text = (tmp_path / "in.json").read_text("utf-8")
     by_cli, by_http = (shutil.copytree(market_home, tmp_path / side) for side in ("cli", "http"))
-    fill = lambda value: value.format(dir=tmp_path, id=run_id) if isinstance(value, str) else value  # noqa: E731
+    fill = lambda value: value.format(dir=tmp_path, id=run_id, text=text) if isinstance(value, str) else value  # noqa: E731
     _, out, _ = cli(*map(fill, argv), "--json", "--home", by_cli, "--cache", cache)
     response = post(by_http, cache, name, {key: fill(value) for key, value in fields.items()})
-    assert (response.status_code, response.text) == (200, out.removesuffix("\n"))
+    assert (response.status_code, NEW_ID.sub("s-new", response.text)) == (
+        200,
+        NEW_ID.sub("s-new", out.removesuffix("\n")),
+    )
 
 
 CSV = "代码,名称\n600004.SH,\n000001.SZ,\n"

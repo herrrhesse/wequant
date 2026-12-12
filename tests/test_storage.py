@@ -1,6 +1,7 @@
 """Storage management of a data root (round 2): settings, what cleanup keeps, and runs, versions and strategies as
 files. Each test names its rule; synthetic data only."""
 
+import datetime as dt
 import json
 from pathlib import Path
 
@@ -14,15 +15,17 @@ from wequant.runs.archive import RUNS, Archive
 from wequant.service import Context
 from wequant.storage.files import (
     export_run,
-    export_strategy,
     export_version,
     import_run,
-    import_strategy,
     import_version,
+    strategy_file,
+    strategy_file_name,
 )
 from wequant.storage.retention import clean_versions, prune_panels, prune_runs
 from wequant.storage.settings import Settings, change, load
 from wequant.storage.usage import _tree as usage_tree
+from wequant.strategy import Strategy
+from wequant.strategy.library import Library
 
 META = {"last_trade_date": "2024-01-05"}
 
@@ -125,31 +128,23 @@ def test_a_version_imported_elsewhere_reads_the_same_files_and_is_not_the_curren
     assert target.commit({**META, "note": "next"}).version == 3  # above the added version
 
 
-def test_a_strategy_imported_where_its_name_and_id_are_taken_gets_new_ones(market_home, tmp_path):  # noqa: F811
+def test_a_strategy_from_the_form_is_written_without_the_trees_its_formulas_compile_to(tmp_path):
+    library = Library(tmp_path / "strategies")
+    library.save(Strategy.from_form({"filters": [{"name": "a", "expr": {"text": "CLOSE > 0"}}]}), "x")
+    written = json.loads(strategy_file(library, ["x"]))
+    assert written == {"filters": [{"name": "a", "expr": {"text": "CLOSE > 0", "period": "day"}}]}
+
+
+def test_the_same_strategies_give_the_same_bytes(market_home):  # noqa: F811
     library = Context(market_home).library()
-    export_strategy(library, "m", tmp_path / "m.wqstrategy")
-    entry = import_strategy(library, tmp_path / "m.wqstrategy", lambda code: None)
-    assert (entry.id != "m", entry.name, library.load(entry.id)[2].form) == (True, "m (2)", library.load("m")[2].form)
+    assert strategy_file(library, ["m"], history=True) == strategy_file(library, ["m"], history=True)
 
 
-def test_a_strategy_written_as_code_carries_its_text_through_a_file(market_home, tmp_path):  # noqa: F811
-    """S4.9: each version's code is in the file and comes back byte for byte."""
-    library = Context(market_home).library()
-    strategy = library.load("m")[2]
-    library.save(strategy, "c", code="{\r\n  ...the text\r\n}")
-    export_strategy(library, "c", tmp_path / "c.wqstrategy")
-    entry = import_strategy(library, tmp_path / "c.wqstrategy", lambda code: strategy)
-    assert library.code(entry.id, 1) == "{\r\n  ...the text\r\n}"
-
-
-def test_code_that_does_not_read_as_its_strategy_is_refused_before_anything_is_saved(market_home, tmp_path):  # noqa: F811
-    library = Context(market_home).library()
-    library.save(library.load("m")[2], "c", code="{}")
-    export_strategy(library, "c", tmp_path / "c.wqstrategy")
-    before = [e.id for e in library.entries()]
-    with pytest.raises(ValueError, match="code"):
-        import_strategy(library, tmp_path / "c.wqstrategy", lambda code: None)
-    assert [e.id for e in library.entries()] == before
+@pytest.mark.parametrize(
+    "name, file", [('a/b:c*"d"?', "a_b_c__d__.json"), ("均线. ", "均线.json"), ("con", "_con.json"), ("", "策略.json")]
+)
+def test_a_file_name_replaces_what_some_system_refuses(name, file):
+    assert strategy_file_name([name], False, dt.date(2026, 12, 12)) == file
 
 
 def test_a_file_or_folder_gone_while_usage_walks_the_cache_counts_nothing(tmp_path, monkeypatch):

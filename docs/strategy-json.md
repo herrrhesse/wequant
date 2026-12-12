@@ -217,3 +217,134 @@
   }
 }
 ```
+
+## 策略文件
+
+策略文件就是普通的 JSON 文件（扩展名 .json，UTF-8）。一个策略时，文件内容就是策略对象本身，和代码窗口里的文字一样，导入后的名字取文件名。多个策略时写成一个数组，每一项是策略对象本身（名字是“文件名 #序号”），或者是一个包装对象：{"name": 名字, "strategy": 策略对象, "mode": "form" 或 "code", "note": 说明, "history": [{"note": …, "strategy": …}]}，其中 mode、note、history 都可以不写，mode 不写就是 code，history 从旧到新排，不含当前版本。导入时先列出文件里的每个策略和它的检查结果，再选导入哪些；选中的有一个有错，就一个都不保存。一个文件最多 2 MB、500 个策略。以前导出的 .wqstrategy 文件照样能导入。
+
+### 一个策略
+
+文件内容就是策略对象本身，可以直接拖进代码窗口，也可以发给 agent 改。
+
+```json
+{
+  "factors": [
+    {
+      "name": "60 日涨幅",
+      "expr": {
+        "text": "C / REF(C, 60) - 1"
+      },
+      "weight": 2
+    },
+    {
+      "name": "20 日波动",
+      "expr": {
+        "text": "STD(C / REF(C, 1) - 1, 20)"
+      },
+      "prefer": "low"
+    }
+  ],
+  "top_n": 10,
+  "period": "month",
+  "max_weight": 0.15,
+  "pool": {
+    "index": "000300.SH",
+    "exclude_st": true
+  }
+}
+```
+
+### 多个策略
+
+第一项是策略对象本身；第二项是包装对象，带名字、模式、说明和一个历史版本。
+
+```json
+[
+  {
+    "filters": [
+      {
+        "name": "站上均线",
+        "expr": {
+          "text": "CLOSE > MA(CLOSE, 20)"
+        }
+      },
+      {
+        "name": "量价",
+        "mode": "any",
+        "conditions": [
+          {
+            "name": "放量",
+            "expr": {
+              "text": "VOL > 2 * MA(VOL, 5)"
+            }
+          },
+          {
+            "name": "突破新高",
+            "expr": {
+              "text": "CLOSE >= HHV(HIGH, 60)"
+            }
+          }
+        ]
+      }
+    ],
+    "factors": [
+      {
+        "name": "5 日成交额",
+        "expr": {
+          "text": "MA(AMOUNT, 5)"
+        }
+      }
+    ],
+    "top_n": 8,
+    "weighting": "score"
+  },
+  {
+    "name": "按成交额加权",
+    "mode": "code",
+    "note": "持有改成 20 只",
+    "strategy": {
+      "factors": [
+        {
+          "name": "20 日涨幅",
+          "expr": {
+            "text": "C / REF(C, 20) - 1"
+          }
+        }
+      ],
+      "top_n": 20,
+      "weighting": "formula",
+      "formula": {
+        "text": "MA(AMOUNT, 20)"
+      },
+      "band": 0.2,
+      "sell": {
+        "stop_loss": 0.1
+      }
+    },
+    "history": [
+      {
+        "note": "第一版",
+        "strategy": {
+          "factors": [
+            {
+              "name": "20 日涨幅",
+              "expr": {
+                "text": "C / REF(C, 20) - 1"
+              }
+            }
+          ],
+          "top_n": 5,
+          "weighting": "formula",
+          "formula": {
+            "text": "MA(AMOUNT, 20)"
+          },
+          "band": 0.2,
+          "sell": {
+            "stop_loss": 0.1
+          }
+        }
+      }
+    ]
+  }
+]
+```
