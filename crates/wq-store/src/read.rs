@@ -143,14 +143,14 @@ impl Store {
         }
     }
 
-    /// A kept version of root: the current or the previous one.
+    /// A kept version of root: the current or the previous one, or a marked one (the reliable version).
     pub fn open_version(root: impl AsRef<Path>, id: u64) -> Result<Store> {
         let root = root.as_ref();
         let manifest = read_manifest(root)?.ok_or_else(|| Error::NoVersion {
             root: root.into(),
             message: "nothing committed".into(),
         })?;
-        if manifest.current != id && manifest.previous != Some(id) {
+        if !manifest.kept().contains(&id) {
             return Err(Error::NoVersion {
                 root: root.into(),
                 message: format!("version {id} is not kept"),

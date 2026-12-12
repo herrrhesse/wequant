@@ -44,10 +44,20 @@ def export(
     end: str | None = None,
     created_at: str | None = None,
     code_version_as: str | None = None,
+    as_of: str | None = None,
 ) -> dict:
     """Commit the home's version (current by default) as a new version of out; codes, start and end cut a subset (for
     test fixtures). code_version_as replaces every code_version the version file would record (the exporter's and the
-    home's own), so that a fixture's bytes do not depend on the commit that wrote it. Returns what was written."""
+    home's own), so that a fixture's bytes do not depend on the commit that wrote it.
+
+    as_of (YYYY-MM-DD) exports the whole market as it stood after that day's update, as near as the home can tell: its
+    days up to then, the codes listed by then, their bar ranges and delistings as known then, adjustment events and
+    index spans up to then (spans still open end there), index bars and issues up to then. For measuring what keeping
+    versions of different days costs (tools.app_export.retention). Returns what was written."""
+    if as_of is not None:
+        if codes is not None or end is not None:
+            raise ValueError("as_of cuts the codes and the days itself")
+        end = as_of
     store = Store(home)
     manifest = store.manifest(version)
     if manifest is None:
@@ -57,6 +67,9 @@ def export(
     lo = 0 if start is None else int(np.searchsorted(dates, np.datetime64(start, "D"), "left"))
     hi = len(dates) if end is None else int(np.searchsorted(dates, np.datetime64(end, "D"), "right"))
     rows = slice(lo, hi)
+    if as_of is not None:
+        listed = src.scan("securities").filter(pl.col("first_date") <= np.datetime64(as_of, "D").item()).collect()
+        codes = listed["code"].to_list()
     if codes is None:
         cols = np.arange(len(names))
     else:
@@ -65,6 +78,12 @@ def export(
             raise LookupError(f"codes not in the home: {sorted(set(codes) - set(names.tolist()))}")
     held = names[cols].tolist()
     securities = src.scan("securities").sort("code").collect()[cols]
+    day = None if as_of is None else dates[hi - 1].item()  # the last trading day as_of
+    if day is not None:
+        securities = securities.with_columns(
+            last_date=pl.min_horizontal("last_date", pl.lit(day)),
+            delist_date=pl.when(pl.col("delist_date") <= day).then("delist_date"),
+        )
     with appfmt.Writer(out) as writer:
         base = writer.base_codes()
         known = set(base)
@@ -95,11 +114,14 @@ def export(
             writer.put_field(field.name, on_axis(_grid(src, field), field.fill))
             timings[field.name] = round(time.perf_counter() - began, 3)
         index = {code: j for j, code in enumerate(axis)}
-        writer.put_table("meta/factors", _factors(src, index, held))
-        writer.put_table("meta/members", _members(src))
+        writer.put_table("meta/factors", _factors(src, index, held, day))
+        writer.put_table("meta/members", _members(src, day))
         writer.put_table("meta/index_bars", _index_bars(src, dates[rows]))
-        writer.put_issues(_issues(src, held, dates[rows], whole=codes is None and start is None and end is None))
+        whole = codes is None and start is None and end is None
+        writer.put_issues(_issues(src, held, dates[rows], whole, day))
         subset = {"codes": held, "start": str(dates[lo]), "end": str(dates[hi - 1])} if codes or start or end else None
+        if as_of is not None:
+            subset = {"as_of": as_of, "end": str(dates[hi - 1]), "codes": len(held)}
         params = {"store_version": manifest["version"]} | ({"subset": subset} if subset else {})
         made = writer.commit(REASON, params, _source(manifest, code_version_as), _derived(), created_at)
     return {"version": made, "days": hi - lo, "codes": len(axis), "seconds": timings}
@@ -149,8 +171,10 @@ def _grid(src: PanelCache, field: appfmt.Field) -> np.ndarray:
     return _place(src, limits, values, np.int32(appfmt.NA_I32))
 
 
-def _factors(src: PanelCache, index: dict[str, int], held: list[str]) -> dict[str, np.ndarray]:
+def _factors(src: PanelCache, index: dict[str, int], held: list[str], known=None) -> dict[str, np.ndarray]:
     events = src.scan("adj_factor").filter(pl.col("code").is_in(held)).collect()
+    if known is not None:
+        events = events.filter(pl.col("ex_date") <= known)
     events = events.with_columns(col=pl.col("code").replace_strict(index, return_dtype=pl.UInt32)).sort(
         "col", "ex_date"
     )
@@ -161,9 +185,14 @@ def _factors(src: PanelCache, index: dict[str, int], held: list[str]) -> dict[st
     }
 
 
-def _members(src: PanelCache) -> dict[str, np.ndarray]:
-    """Every span: the panel's span of an index runs over all of its members, known codes or not."""
+def _members(src: PanelCache, known=None) -> dict[str, np.ndarray]:
+    """Every span: the panel's span of an index runs over all of its members, known codes or not. With known (as_of),
+    the spans begun by then, ending there at the latest."""
     spans = src.scan("index_members").collect().sort("index_code", "code", "start_date")
+    if known is not None:
+        spans = spans.filter(pl.col("start_date") <= known).with_columns(
+            end_date=pl.min_horizontal("end_date", pl.lit(known))
+        )
     return {
         "index": appfmt.codes_s16(spans["index_code"].to_list()),
         "code": appfmt.codes_s16(spans["code"].to_list()),
@@ -183,9 +212,11 @@ def _index_bars(src: PanelCache, dates: np.ndarray) -> dict[str, np.ndarray]:
     }
 
 
-def _issues(src: PanelCache, held: list[str], dates: np.ndarray, whole: bool) -> list[dict]:
+def _issues(src: PanelCache, held: list[str], dates: np.ndarray, whole: bool, known=None) -> list[dict]:
     issues = src.scan("data_issues").collect()
-    if not whole:
+    if known is not None:  # as_of: every issue recorded up to then, a removed code's included
+        issues = issues.filter(pl.col("date") <= known)
+    elif not whole:
         inside = pl.col("code").is_in(held) & pl.col("date").is_between(dates[0].item(), dates[-1].item())
         issues = issues.filter(inside)
     issues = issues.sort("table", "code", "date", "kind")

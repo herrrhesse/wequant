@@ -1,13 +1,16 @@
 //! The App's local data format (docs/app-format.md): one days × codes matrix per field, in year blocks, mapped
-//! read-only; immutable content-addressed files; versions committed atomically, two kept, one writer at a time; and
-//! the validator every writer's output must pass.
+//! read-only; immutable content-addressed files; versions committed atomically, one writer at a time; at most four
+//! kept (current, previous, candidate, reliable: [`roles`]); and the validator every writer's output must pass.
 //!
 //! Reading: [`Store::open`] → [`Store::field`] → [`Field::matrix`]. Writing: [`Writer::begin`] → `put_*` →
-//! [`Writer::commit`]; [`rollback`] swaps the current and previous versions. Checking: [`validate`].
+//! [`Writer::commit`]. Roles: [`advance`], [`rollback`] to the previous, candidate or reliable version,
+//! [`set_reliable`], [`clear_reliable`], [`mark_bad`]. Checking: [`validate`], and [`record_check`] for the check
+//! record a candidate needs.
 
 #[cfg(target_endian = "big")]
 compile_error!("wq-store maps little-endian files as they are; big-endian targets are not supported");
 
+mod check;
 pub mod date;
 mod dtype;
 mod encode;
@@ -18,6 +21,7 @@ mod lock;
 mod mmap;
 pub mod npy;
 mod read;
+pub mod roles;
 mod validate;
 pub mod version;
 pub mod views;
@@ -26,9 +30,11 @@ mod write;
 #[cfg(test)]
 mod tests;
 
+pub use check::{CHECK_FORMAT, CheckRecord, read_check, record_check};
 pub use dtype::{Code, DType, Element, Fill, GridElement, code_bytes, code_str};
 pub use encode::{TableData, grid_bytes, sha256_hex};
 pub use error::{Error, Result};
 pub use read::{Block, Field, Matrix, SecuritiesDoc, Security, Store, Table, read_manifest, read_version};
-pub use validate::{Level, Options, Problem, Report, validate, validate_with};
-pub use write::{Collected, VersionMeta, Writer, gc, rollback, year_ranges};
+pub use roles::{Advanced, Changed, RollbackTo, advance, clear_reliable, mark_bad, rollback, set_reliable};
+pub use validate::{Level, Options, Problem, Report, validate, validate_version, validate_with};
+pub use write::{Collected, VersionMeta, Writer, gc, year_ranges};

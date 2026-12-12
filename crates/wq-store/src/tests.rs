@@ -10,9 +10,10 @@ use crate::date::{days_from_civil, iso};
 use crate::encode::{TableData, sha256_hex};
 use crate::fields::{self, FIELDS, NA_I32, NA_I64};
 use crate::read::{Matrix, Security, Store, read_manifest, read_version};
+use crate::roles::{RollbackTo, clear_reliable, rollback, set_reliable};
 use crate::validate::{Level, Options, Report, validate, validate_with};
 use crate::views;
-use crate::write::{Stop, VersionMeta, Writer, gc, rollback};
+use crate::write::{Stop, VersionMeta, Writer, gc};
 use crate::{Code, Error, code_bytes};
 
 /// A fresh empty folder under the system's temporary folder, removed when dropped.
@@ -69,6 +70,8 @@ struct Sample {
     codes: Vec<String>,
     grids: BTreeMap<&'static str, Grid>,
     factors: Vec<(u32, i32, f64)>,
+    /// data_issues lines, in order.
+    issues: Vec<String>,
 }
 
 const CODES: [&str; 4] = ["600000.SH", "000001.SZ", "300750.SZ", "688001.SH"];
@@ -153,6 +156,7 @@ impl Sample {
             codes: CODES.iter().map(|c| c.to_string()).collect(),
             grids,
             factors,
+            issues: vec![issue_line("bars", "300750.SZ", "2024-01-03", "off_scale")],
         }
     }
 
@@ -223,10 +227,9 @@ impl Sample {
             .and_then(|x| x.column("amount", &vec![1e9f64; t]))
             .unwrap();
         writer.put_table(fields::INDEX_BARS.role, &table).unwrap();
-        let issue = r#"{"table":"bars","code":"300750.SZ","date":"2024-01-03","kind":"off_scale","action":"row_dropped","detail":null,"source":"test"}"#;
-        writer
-            .put_json(fields::ISSUES, format!("{issue}\n").as_bytes())
-            .unwrap();
+        let mut issues = self.issues.clone();
+        issues.sort();
+        writer.put_json(fields::ISSUES, issues.concat().as_bytes()).unwrap();
     }
 
     fn commit(&self, root: &Path, reason: &str) -> u64 {
@@ -241,6 +244,13 @@ impl Sample {
             _ => panic!("{name} is not i32"),
         }
     }
+}
+
+/// A data_issues line (sorted lines sort as the format wants: by table, code, date, kind).
+fn issue_line(table: &str, code: &str, date: &str, kind: &str) -> String {
+    format!(
+        r#"{{"table":"{table}","code":"{code}","date":"{date}","kind":"{kind}","action":"flagged","detail":null,"source":"test"}}"#
+    ) + "\n"
 }
 
 fn meta(reason: &str) -> VersionMeta {
@@ -483,18 +493,21 @@ fn rollback_swaps_the_current_and_previous_versions() {
     let dir = TempDir::new("rollback");
     let first = Sample::new(13);
     first.commit(dir.path(), "first_build");
-    assert!(matches!(rollback(dir.path()), Err(Error::NoVersion { .. })));
+    assert!(matches!(
+        rollback(dir.path(), RollbackTo::Previous, NOW),
+        Err(Error::NoVersion { .. })
+    ));
     let mut second = first.clone();
     second.i32("high").set(10, 1, 123_456);
     second.commit(dir.path(), "daily_update");
-    let swapped = rollback(dir.path()).unwrap();
-    assert_eq!((swapped.current, swapped.previous), (1, Some(2)));
+    let swapped = rollback(dir.path(), RollbackTo::Previous, NOW).unwrap();
+    assert_eq!((swapped.manifest.current, swapped.manifest.previous), (1, Some(2)));
     assert_reads(dir.path(), &first);
     clean(&validate(dir.path()));
-    rollback(dir.path()).unwrap();
+    rollback(dir.path(), RollbackTo::Previous, NOW).unwrap();
     assert_reads(dir.path(), &second);
     // After a rollback, the next commit keeps the version rolled back to and drops the one rolled back from.
-    rollback(dir.path()).unwrap();
+    rollback(dir.path(), RollbackTo::Previous, NOW).unwrap();
     let mut third = first.clone();
     third.i32("low").set(10, 1, 1);
     assert_eq!(third.commit(dir.path(), "daily_update"), 3);
@@ -540,7 +553,10 @@ fn one_writer_at_a_time() {
     Sample::new(19).commit(dir.path(), "first_build");
     let writer = Writer::begin(dir.path()).unwrap();
     assert!(matches!(Writer::begin(dir.path()), Err(Error::Locked { .. })));
-    assert!(matches!(rollback(dir.path()), Err(Error::Locked { .. })));
+    assert!(matches!(
+        rollback(dir.path(), RollbackTo::Previous, NOW),
+        Err(Error::Locked { .. })
+    ));
     assert!(matches!(gc(dir.path()), Err(Error::Locked { .. })));
     Store::open(dir.path()).unwrap();
     drop(writer);
@@ -701,6 +717,7 @@ fn the_validator_finds_values_out_of_range_and_fields_that_disagree() {
 
 #[test]
 fn the_validator_finds_broken_axes_tables_and_version_files() {
+    use crate::version::MANIFEST_FORMAT;
     let directory = |columns: usize| 64 + 32 * columns;
     // The calendar out of order.
     let dir = fresh("calendar");
@@ -760,10 +777,18 @@ fn the_validator_finds_broken_axes_tables_and_version_files() {
     let dir = fresh("manifest");
     fs::write(
         dir.path().join("manifest.json"),
-        br#"{"format": 1, "current": 7, "previous": null}"#,
+        format!(r#"{{"format": {MANIFEST_FORMAT}, "current": 7, "previous": null, "marks": {{}}, "ruled_out": [], "last_id": 7}}"#),
     )
     .unwrap();
     has_error(&validate(dir.path()), "versions/7.json");
+    // A mark naming a lost version.
+    let dir = fresh("mark");
+    set_reliable(dir.path(), 1, NOW).unwrap();
+    let mut manifest: Value = serde_json::from_slice(&fs::read(dir.path().join("manifest.json")).unwrap()).unwrap();
+    manifest["marks"]["reliable"]["version"] = 9.into();
+    manifest["last_id"] = 9.into();
+    fs::write(dir.path().join("manifest.json"), manifest.to_string()).unwrap();
+    has_error(&validate(dir.path()), "versions/9.json");
     // A clean directory: every file of the version was checked, every field present.
     let dir = fresh("count");
     let report = validate(dir.path());
@@ -832,4 +857,446 @@ fn a_version_of_another_format_is_refused_by_its_number() {
     );
     fs::write(dir.path().join("manifest.json"), manifest).unwrap();
     named(&validate(dir.path()), "manifest", MANIFEST_FORMAT + 1, MANIFEST_FORMAT);
+}
+
+/// 2026-12-12T00:00:00Z, the time the other tests' commits carry.
+const NOW: i64 = 1_797_033_600;
+const DAY: i64 = 86_400;
+
+/// Daily updates under an injected clock, as the built-in update is to run them: on day d a version is committed at
+/// 09:00 (its created_at), fully checked and the roles moved on a minute later; the App is opened again at 21:00.
+/// After every step at most four versions are on disk and the directory validates.
+struct Sim {
+    dir: TempDir,
+    sample: Sample,
+    day: i64,
+    reason: &'static str,
+}
+
+/// 2026-11-02T00:00:00Z, the first simulated day.
+const DAY0: i64 = 1_793_577_600;
+
+impl Sim {
+    fn new(name: &str) -> Sim {
+        Sim {
+            dir: TempDir::new(name),
+            sample: Sample::new(31),
+            day: 0,
+            reason: "daily_update",
+        }
+    }
+
+    fn root(&self) -> &Path {
+        self.dir.path()
+    }
+
+    fn at(&self, day: i64, hour: i64) -> i64 {
+        DAY0 + day * DAY + hour * 3600
+    }
+
+    /// One day's update, recording issues (lines) besides those of earlier days; the version it made.
+    fn update(&mut self, issues: &[String]) -> u64 {
+        let day = self.day;
+        self.sample.i32("open").set(0, 0, 9_000 + day as i32);
+        self.sample.issues.extend(issues.iter().cloned());
+        let mut writer = Writer::begin(self.root()).unwrap();
+        self.sample.put(&mut writer);
+        let reason = if day == 0 && self.reason == "daily_update" {
+            "first_build"
+        } else {
+            self.reason
+        };
+        let made = writer
+            .commit(VersionMeta {
+                created_at: Some(crate::date::timestamp(self.at(day, 9))),
+                ..VersionMeta::new(reason)
+            })
+            .unwrap();
+        self.settled();
+        crate::check::record_check(self.root(), made, Options::default()).unwrap();
+        crate::roles::advance(self.root(), self.at(day, 9) + 60).unwrap();
+        self.settled();
+        crate::roles::advance(self.root(), self.at(day, 21)).unwrap();
+        self.settled();
+        self.day += 1;
+        made
+    }
+
+    fn settled(&self) {
+        let on_disk = on_disk(self.root());
+        assert!(on_disk.len() <= 4, "day {}: {on_disk:?}", self.day);
+        let report = validate_with(
+            self.root(),
+            Options {
+                hashes: false,
+                values: false,
+            },
+        );
+        clean(&report);
+    }
+
+    fn manifest(&self) -> crate::version::Manifest {
+        read_manifest(self.root()).unwrap().unwrap()
+    }
+
+    /// The reliable version's age in days at time t.
+    fn reliable_age(&self, t: i64) -> Option<f64> {
+        let id = self.manifest().reliable()?;
+        let born = crate::date::parse_timestamp(&read_version(self.root(), id).unwrap().created_at).unwrap();
+        Some((t - born) as f64 / DAY as f64)
+    }
+
+    /// The reliable version's ages at the two times of the day just run (after the morning move, in the evening).
+    fn ages_today(&self) -> Vec<f64> {
+        let day = self.day - 1;
+        [self.at(day, 9) + 60, self.at(day, 21)]
+            .into_iter()
+            .filter_map(|t| self.reliable_age(t))
+            .collect()
+    }
+
+    fn days(&mut self, n: i64) {
+        for _ in 0..n {
+            self.update(&[]);
+        }
+    }
+}
+
+fn on_disk(root: &Path) -> Vec<u64> {
+    crate::write::version_ids(root).unwrap()
+}
+
+/// An error-level issue on a day of the sample's calendar.
+fn error_issue(date: &str) -> String {
+    issue_line("bars", "600000.SH", date, "price_mismatch")
+}
+
+#[test]
+fn with_daily_updates_the_reliable_version_is_7_to_14_days_old() {
+    let mut sim = Sim::new("daily");
+    let first = sim.update(&[]);
+    assert_eq!(
+        sim.manifest().candidate(),
+        Some(first),
+        "the first version is the first candidate"
+    );
+    let mut first_promotion = None;
+    for day in 1..70 {
+        sim.update(&[]);
+        let ages = sim.ages_today();
+        if !ages.is_empty() {
+            first_promotion.get_or_insert(day);
+            for age in ages {
+                assert!(
+                    (7.0..=14.0).contains(&age),
+                    "day {day}: the reliable version is {age} days old"
+                );
+            }
+        }
+        let m = sim.manifest();
+        assert!(m.candidate().is_some(), "day {day}: there is always a candidate");
+    }
+    assert_eq!(first_promotion, Some(7));
+}
+
+#[test]
+fn a_candidate_with_an_error_issue_on_its_third_day_is_ruled_out_and_replaced() {
+    let mut sim = Sim::new("void");
+    sim.days(10); // days 0-9: v1 reliable since day 7, v8 (day 7) the candidate
+    let m = sim.manifest();
+    assert_eq!((m.reliable(), m.candidate()), (Some(1), Some(8)));
+    // Day 10, the candidate's third day: the update records an error-level issue on one of its days.
+    let v11 = sim.update(&[error_issue("2024-06-03")]);
+    let m = sim.manifest();
+    assert_eq!(m.candidate(), None);
+    assert!(!on_disk(sim.root()).contains(&8), "the ruled-out candidate goes");
+    let voided = m.ruled_out.iter().find(|r| r.version == 8).expect("why 8 went");
+    assert_eq!(voided.why, crate::version::Why::ErrorIssue);
+    assert!(
+        voided.detail.contains("version 11") && voided.detail.contains("price_mismatch"),
+        "{voided:?}"
+    );
+    // The version that recorded the issue is no candidate itself: it is new there.
+    let verdict = crate::roles::candidacy(sim.root(), &m, v11).unwrap();
+    let failed: Vec<_> = verdict.reasons.iter().filter(|r| !r.passed).map(|r| r.rule).collect();
+    assert_eq!(failed, [crate::roles::Rule::NoNewErrorIssue]);
+    // Day 11: the issue is no longer new, and the new current version is the new candidate.
+    let v12 = sim.update(&[]);
+    assert_eq!(sim.manifest().candidate(), Some(v12));
+    // It is promoted on day 18. Until then v1 (day 0) stays reliable: 7 days to its promotion, 3 to the void, 1 to
+    // the next candidate and 7 more, so it reaches 17.5 days (day 17, 21:00) rather than 14.
+    let mut oldest: f64 = 0.0;
+    for day in 12..30 {
+        sim.update(&[]);
+        let ages = sim.ages_today();
+        oldest = ages.iter().copied().fold(oldest, f64::max);
+        if day >= 18 {
+            assert!(ages.iter().all(|a| (7.0..=14.0).contains(a)), "day {day}: {ages:?}");
+        }
+        if day == 18 {
+            assert_eq!(sim.manifest().reliable(), Some(v12));
+        }
+    }
+    assert_eq!(oldest, 17.5);
+}
+
+#[test]
+fn an_error_issue_after_the_candidates_last_day_leaves_it() {
+    let mut sim = Sim::new("later-issue");
+    sim.days(3);
+    // The sample's calendar ends on 2025-01-08: an issue on a later day is not in the candidate's data.
+    sim.update(&[error_issue("2025-02-03")]);
+    assert_eq!(sim.manifest().candidate(), Some(1));
+    // One within it is.
+    sim.update(&[error_issue("2025-01-08")]);
+    assert_eq!(sim.manifest().candidate(), None);
+}
+
+#[test]
+fn the_users_reliable_mark_holds_promotion_back_until_cleared() {
+    let mut sim = Sim::new("manual");
+    sim.days(11); // v1 reliable (auto), v8 candidate, v11 current
+    let marked = crate::roles::set_reliable(sim.root(), 11, sim.at(10, 22)).unwrap();
+    assert_eq!(
+        (marked.manifest.reliable(), marked.manifest.candidate()),
+        (Some(11), Some(8))
+    );
+    assert!(
+        !on_disk(sim.root()).contains(&1),
+        "the automatic reliable version lost its role and went"
+    );
+    for day in 11..21 {
+        sim.update(&[]);
+        let m = sim.manifest();
+        assert_eq!(
+            (m.reliable(), m.candidate()),
+            (Some(11), Some(8)),
+            "day {day}: no promotion while marked"
+        );
+        // Current, previous, candidate and reliable: four from day 12, when v11 is neither current nor previous.
+        assert_eq!(on_disk(sim.root()).len(), if day >= 12 { 4 } else { 3 }, "day {day}");
+    }
+    // Cleared: v8, 13 days old, is promoted at once, v11 goes, and the current version is the next candidate.
+    let cleared = clear_reliable(sim.root(), sim.at(20, 22)).unwrap();
+    assert_eq!(cleared.advanced.promoted, Some(8));
+    assert_eq!(cleared.advanced.chosen, Some(21));
+    assert_eq!(on_disk(sim.root()), vec![8, 20, 21]);
+    clean(&validate(sim.root()));
+}
+
+#[test]
+fn rolling_back_to_an_older_version_rules_the_candidate_out() {
+    let mut sim = Sim::new("rollback-roles");
+    sim.days(10); // v1 reliable, v8 candidate, v9 previous, v10 current
+    // Back to the reliable version: the candidate, newer, is ruled out and goes; so does v9, left without a role.
+    let back = rollback(sim.root(), RollbackTo::Reliable, sim.at(9, 22)).unwrap();
+    let m = &back.manifest;
+    assert_eq!(
+        (m.current, m.previous, m.candidate(), m.reliable()),
+        (1, Some(10), None, Some(1))
+    );
+    assert_eq!(m.ruled_out(8).unwrap().why, crate::version::Why::RolledBack);
+    assert_eq!(on_disk(sim.root()), vec![1, 10]);
+    assert_eq!(
+        back.advanced.not_chosen.unwrap().reasons[2].rule,
+        crate::roles::Rule::NewerThanReliable,
+        "the reliable version is current: no candidate"
+    );
+    // And back again: v10, never a candidate and newer than the reliable version, is weighed and chosen.
+    let again = rollback(sim.root(), RollbackTo::Previous, sim.at(9, 23)).unwrap();
+    assert_eq!((again.manifest.current, again.manifest.previous), (10, Some(1)));
+    assert_eq!(again.advanced.chosen, Some(10));
+    // The next update builds on it.
+    sim.update(&[]);
+    let m = sim.manifest();
+    assert_eq!(
+        (m.current, m.previous, m.candidate(), m.reliable()),
+        (11, Some(10), Some(10), Some(1))
+    );
+}
+
+#[test]
+fn rolling_back_to_the_candidate_or_a_newer_version_keeps_it() {
+    let mut sim = Sim::new("rollback-keep");
+    sim.days(10); // v1 reliable, v8 candidate, v9 previous, v10 current
+    let to_previous = rollback(sim.root(), RollbackTo::Previous, sim.at(9, 22)).unwrap();
+    assert_eq!(to_previous.manifest.candidate(), Some(8));
+    let to_candidate = rollback(sim.root(), RollbackTo::Candidate, sim.at(9, 23)).unwrap();
+    let m = &to_candidate.manifest;
+    assert_eq!(
+        (m.current, m.previous, m.candidate(), m.reliable()),
+        (8, Some(9), Some(8), Some(1))
+    );
+    assert_eq!(on_disk(sim.root()), vec![1, 8, 9], "v10, left without a role, went");
+    assert!(matches!(
+        rollback(sim.root(), RollbackTo::Candidate, sim.at(9, 23)),
+        Err(Error::NoVersion { .. })
+    ));
+}
+
+#[test]
+fn expert_pipeline_versions_are_never_chosen_automatically() {
+    let mut sim = Sim::new("pipeline");
+    sim.reason = "pipeline_export";
+    for day in 0..12 {
+        sim.update(&[]);
+        let m = sim.manifest();
+        assert_eq!((m.candidate(), m.reliable()), (None, None), "day {day}");
+    }
+    let verdict = crate::roles::advance(sim.root(), sim.at(11, 22))
+        .unwrap()
+        .advanced
+        .not_chosen
+        .unwrap();
+    assert_eq!(verdict.reasons[0].rule, crate::roles::Rule::BuiltIn);
+    assert!(
+        !verdict.reasons[0].passed && verdict.reasons[1..].iter().all(|r| r.passed),
+        "{verdict:?}"
+    );
+    // The user can mark one reliable.
+    let marked = set_reliable(sim.root(), 12, sim.at(11, 22)).unwrap();
+    assert_eq!(marked.manifest.reliable(), Some(12));
+}
+
+#[test]
+fn a_version_marked_bad_is_never_chosen() {
+    use crate::roles::mark_bad;
+    let mut sim = Sim::new("bad");
+    sim.days(4); // v1 candidate, v4 current
+    let bad = mark_bad(sim.root(), 1, sim.at(3, 22)).unwrap();
+    assert_eq!(
+        bad.advanced.chosen,
+        Some(4),
+        "the current version replaces the candidate ruled out"
+    );
+    assert_eq!(on_disk(sim.root()), vec![3, 4]);
+    // The current version marked bad: no longer the candidate, never again, though it stays current.
+    let bad = mark_bad(sim.root(), 4, sim.at(3, 23)).unwrap();
+    assert_eq!((bad.manifest.current, bad.manifest.candidate()), (4, None));
+    assert!(matches!(
+        mark_bad(sim.root(), 1, sim.at(3, 23)),
+        Err(Error::NoVersion { .. })
+    ));
+    rollback(sim.root(), RollbackTo::Previous, sim.at(3, 23)).unwrap();
+    let back = rollback(sim.root(), RollbackTo::Previous, sim.at(3, 23)).unwrap();
+    assert_eq!((back.manifest.current, back.manifest.candidate()), (4, Some(3)));
+    // Rolled back to 3 it became the candidate; back on 4 (newer) it stays, and 4 is not weighed.
+    sim.update(&[]);
+    assert_eq!(sim.manifest().candidate(), Some(3));
+    // The reliable version marked bad loses the role; automatic choice goes on.
+    sim.days(7);
+    let m = sim.manifest();
+    assert_eq!(m.reliable(), Some(3));
+    let bad = mark_bad(sim.root(), 3, sim.at(11, 22)).unwrap();
+    assert_eq!(bad.manifest.reliable(), None);
+    clean(&validate(sim.root()));
+}
+
+#[test]
+fn a_dropped_versions_id_is_never_given_again() {
+    let mut sim = Sim::new("ids");
+    sim.days(10); // v1 reliable, v8 candidate, v9 previous, v10 current
+    rollback(sim.root(), RollbackTo::Previous, sim.at(9, 22)).unwrap(); // current 9, previous 10
+    rollback(sim.root(), RollbackTo::Reliable, sim.at(9, 22)).unwrap(); // current 1, previous 9; 10, the newest, goes
+    assert_eq!(on_disk(sim.root()), vec![1, 9]);
+    assert_eq!(
+        sim.update(&[]),
+        11,
+        "not 10 again: a run that names version 10 never finds other data under it"
+    );
+    assert_eq!(sim.manifest().last_id, 11);
+}
+
+#[test]
+fn a_role_this_writer_does_not_know_still_keeps_its_version() {
+    let mut sim = Sim::new("unknown-role");
+    sim.reason = "pipeline_export";
+    sim.update(&[]);
+    let mut manifest: Value = serde_json::from_slice(&fs::read(sim.root().join("manifest.json")).unwrap()).unwrap();
+    manifest["marks"]["pinned"] = serde_json::json!({"version": 1, "by": "user", "at": "2026-12-12T00:00:00+00:00"});
+    fs::write(sim.root().join("manifest.json"), manifest.to_string()).unwrap();
+    let report = validate(sim.root());
+    assert!(report.ok(), "{report}");
+    assert!(
+        report
+            .problems
+            .iter()
+            .any(|p| p.message.contains("role pinned is unknown")),
+        "{report}"
+    );
+    let mut sample = Sample::new(31);
+    for id in 2..=4 {
+        sample.i32("open").set(0, 0, id);
+        sample.commit(sim.root(), "pipeline_export");
+    }
+    let m = read_manifest(sim.root()).unwrap().unwrap();
+    assert_eq!(m.marks["pinned"].version, 1);
+    assert_eq!(on_disk(sim.root()), vec![1, 3, 4]);
+    assert!(Store::open_version(sim.root(), 1).is_ok());
+}
+
+#[test]
+fn a_check_record_says_what_validate_found_and_goes_with_its_version() {
+    use crate::check::{read_check, record_check};
+    let dir = TempDir::new("check");
+    let mut sample = Sample::new(19);
+    sample.commit(dir.path(), "first_build");
+    sample.i32("open").set(0, 0, 2);
+    sample.commit(dir.path(), "daily_update");
+    let record = record_check(dir.path(), 2, Options::default()).unwrap();
+    assert!(record.passed(), "{record:?}");
+    assert_eq!(read_check(dir.path(), 2).unwrap(), Some(record));
+    let quick = Options {
+        hashes: false,
+        values: true,
+    };
+    assert!(!record_check(dir.path(), 1, quick).unwrap().passed());
+    assert!(matches!(
+        record_check(dir.path(), 7, Options::default()),
+        Err(Error::NoVersion { .. })
+    ));
+    clean(&validate(dir.path()));
+    // A damaged version: the record holds the error.
+    let rel = read_version(dir.path(), 2).unwrap().grid["close"].blocks[0]
+        .path
+        .clone();
+    let mut bytes = fs::read(dir.path().join(&rel)).unwrap();
+    bytes[100] ^= 1;
+    fs::write(dir.path().join(&rel), &bytes).unwrap();
+    let damaged = record_check(dir.path(), 2, Options::default()).unwrap();
+    assert!(!damaged.passed() && damaged.errors > 0, "{damaged:?}");
+    assert!(damaged.first_errors[0].contains(&rel), "{damaged:?}");
+    bytes[100] ^= 1;
+    fs::write(dir.path().join(&rel), &bytes).unwrap();
+    // A record the validator cannot read, and one of a version gone, are reported; the next writer removes the latter.
+    fs::write(dir.path().join("checks/1.json"), b"{}").unwrap();
+    fs::write(dir.path().join("checks/9.json"), b"{}").unwrap();
+    let report = validate(dir.path());
+    assert!(report.ok(), "{report}");
+    assert!(report.problems.iter().any(|p| p.path == "checks/1.json"), "{report}");
+    assert!(report.problems.iter().any(|p| p.path == "checks/9.json"), "{report}");
+    assert!(read_check(dir.path(), 1).is_err());
+    sample.i32("open").set(0, 0, 3);
+    sample.commit(dir.path(), "daily_update");
+    assert!(!dir.path().join("checks/1.json").exists() && !dir.path().join("checks/9.json").exists());
+    assert!(dir.path().join("checks/2.json").exists());
+    clean(&validate(dir.path()));
+}
+
+#[test]
+fn a_versions_issues_read_back() {
+    let dir = fresh("issues");
+    let store = Store::open(dir.path()).unwrap();
+    let issues = store.issues().unwrap();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(
+        crate::roles::issue_level(&issues[0].kind),
+        Some(crate::roles::IssueLevel::Suspicious)
+    );
+    assert!(!issues[0].counts_as_error());
+    let unknown = crate::roles::Issue {
+        kind: "a_new_kind".into(),
+        ..issues[0].clone()
+    };
+    assert!(unknown.counts_as_error(), "a kind of unknown level counts as an error");
 }

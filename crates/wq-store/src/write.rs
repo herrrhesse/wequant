@@ -22,9 +22,7 @@ use crate::lock::{WriteLock, reader_path, try_unread};
 use crate::read::{
     MANIFEST, Matrix, SecuritiesDoc, Security, Store, VERSIONS, read_manifest, read_version, version_path,
 };
-use crate::version::{
-    BlockEntry, CalendarInfo, FileEntry, GridEntry, MANIFEST_FORMAT, Manifest, Reason, VERSION_FORMAT, VersionDoc,
-};
+use crate::version::{BlockEntry, CalendarInfo, FileEntry, GridEntry, Manifest, Reason, VERSION_FORMAT, VersionDoc};
 
 pub(crate) const TMP: &str = "tmp";
 /// The folders data files live in; garbage collection looks only here.
@@ -321,7 +319,8 @@ impl Writer {
         Ok(())
     }
 
-    /// Make the new version current, the old current the previous one, and drop the version before it.
+    /// Make the new version current and the old current the previous one; the marks stay, then move on
+    /// ([`crate::roles`]); a version left without a role goes (once no reader holds it).
     pub fn commit(self, meta: VersionMeta) -> Result<u64> {
         self.commit_until(meta, Stop::Never)
     }
@@ -392,11 +391,19 @@ impl Writer {
         if stop == Stop::AfterVersion {
             return Err(Error::Invalid("stopped after the version file (test)".into()));
         }
-        let manifest = Manifest {
-            format: MANIFEST_FORMAT,
-            current: id,
-            previous: current,
+        // The marks carry over; then the roles move on as the new version and the time of its commit say (a
+        // candidate a new error-level issue rules out goes; one old enough becomes the reliable version).
+        let mut manifest = Manifest {
+            marks: self.manifest.as_ref().map(|m| m.marks.clone()).unwrap_or_default(),
+            ruled_out: self.manifest.as_ref().map(|m| m.ruled_out.clone()).unwrap_or_default(),
+            last_id: id,
+            ..Manifest::new(id, current)
         };
+        let now = date::parse_timestamp(&doc.created_at).unwrap_or_else(date::now_seconds);
+        let mut moved = manifest.clone();
+        if crate::roles::step(&self.root, &mut moved, now).is_ok() {
+            manifest = moved;
+        }
         write_manifest(&self.root, &manifest)?;
         // The version is committed: a clean-up that fails now (a file it cannot read or list) leaves files behind
         // for the next writer, not a failed commit.
@@ -418,28 +425,6 @@ pub fn year_ranges(calendar: &[i32]) -> Vec<(i32, std::ops::Range<usize>)> {
     out
 }
 
-/// Make the previous version current and the current one previous (a second rollback undoes the first).
-pub fn rollback(root: impl AsRef<Path>) -> Result<Manifest> {
-    let root = root.as_ref();
-    let _lock = WriteLock::acquire(root, Duration::ZERO)?;
-    let manifest = read_manifest(root)?.ok_or_else(|| Error::NoVersion {
-        root: root.into(),
-        message: "nothing committed".into(),
-    })?;
-    let previous = manifest.previous.ok_or_else(|| Error::NoVersion {
-        root: root.into(),
-        message: "no previous version to roll back to".into(),
-    })?;
-    read_version(root, previous)?;
-    let swapped = Manifest {
-        format: MANIFEST_FORMAT,
-        current: previous,
-        previous: Some(manifest.current),
-    };
-    write_manifest(root, &swapped)?;
-    Ok(swapped)
-}
-
 /// What garbage collection removed and what it had to leave.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Collected {
@@ -459,14 +444,12 @@ pub fn gc(root: impl AsRef<Path>) -> Result<Collected> {
     collect(root, manifest.as_ref())
 }
 
-/// Garbage collection; the caller holds the write lock. Versions other than the manifest's current and previous are
-/// dropped once no reader holds them; data files no remaining version references, and leftover temporary files, go.
-fn collect(root: &Path, manifest: Option<&Manifest>) -> Result<Collected> {
+/// Garbage collection; the caller holds the write lock. Versions no role of the manifest keeps (current, previous,
+/// the marked ones) are dropped once no reader holds them, with their check records; data files no remaining version
+/// references, and leftover temporary files, go.
+pub(crate) fn collect(root: &Path, manifest: Option<&Manifest>) -> Result<Collected> {
     let mut out = Collected::default();
-    let kept: BTreeSet<u64> = manifest
-        .iter()
-        .flat_map(|m| std::iter::once(m.current).chain(m.previous))
-        .collect();
+    let kept: BTreeSet<u64> = manifest.map(Manifest::kept).unwrap_or_default();
     let mut referenced = BTreeSet::new();
     let mut dropping = Vec::new();
     // A kept version that cannot be read stops the cleanup: without its file list nothing is safe to delete.
@@ -511,6 +494,15 @@ fn collect(root: &Path, manifest: Option<&Manifest>) -> Result<Collected> {
         drop(lock);
         let _ = fs::remove_file(reader_path(root, id));
     }
+    // A check record goes with its version: kept while its version is kept or still read.
+    for path in files_under(&root.join(crate::check::CHECKS))? {
+        let id = path
+            .file_name()
+            .and_then(|n| n.to_str()?.strip_suffix(".json")?.parse::<u64>().ok());
+        if id.is_none_or(|id| !kept.contains(&id) && !out.held.contains(&id)) {
+            remove(root, &path, &mut out)?;
+        }
+    }
     Ok(out)
 }
 
@@ -539,13 +531,11 @@ pub(crate) fn version_ids(root: &Path) -> Result<Vec<u64>> {
     Ok(ids)
 }
 
-/// One past every id a version file or the manifest has used.
+/// One past every id a version file or the manifest has used, dropped versions' included (last_id).
 fn next_id(root: &Path, manifest: Option<&Manifest>) -> Result<u64> {
-    let found = version_ids(root)?.into_iter().chain(
-        manifest
-            .iter()
-            .flat_map(|m| std::iter::once(m.current).chain(m.previous)),
-    );
+    let found = version_ids(root)?
+        .into_iter()
+        .chain(manifest.iter().flat_map(|m| m.kept().into_iter().chain([m.last_id])));
     Ok(found.max().map_or(1, |m| m + 1))
 }
 
@@ -579,7 +569,7 @@ pub(crate) fn relative(root: &Path, path: &Path) -> String {
         .join("/")
 }
 
-fn write_manifest(root: &Path, manifest: &Manifest) -> Result<()> {
+pub(crate) fn write_manifest(root: &Path, manifest: &Manifest) -> Result<()> {
     let mut text = serde_json::to_vec_pretty(manifest).map_err(|e| Error::Invalid(e.to_string()))?;
     text.push(b'\n');
     write_atomic(root, &root.join(MANIFEST), &text)
@@ -597,7 +587,7 @@ fn store_file(root: &Path, rel: &str, bytes: &[u8]) -> Result<()> {
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Write bytes to a new file in tmp/, fsync it, rename it to path (replacing what is there) and fsync path's folder.
-fn write_atomic(root: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_atomic(root: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
     let tmp_dir = root.join(TMP);
     fs::create_dir_all(&tmp_dir).at(&tmp_dir)?;
     let parent = path.parent().ok_or_else(|| format_error(path, "has no folder"))?;

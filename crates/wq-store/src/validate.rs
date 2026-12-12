@@ -9,11 +9,13 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
+use crate::check::{CHECKS, read_check};
 use crate::date;
 use crate::dtype::{Code, DType, GridElement, code_bytes, code_str};
 use crate::encode::hex;
 use crate::fields::{self, FIELDS, FieldSpec, LIMITED, NA_I32, NA_I64, NO_BAR, TRADED, Values};
 use crate::read::{Security, Store, read_manifest, read_version};
+use crate::version::{CANDIDATE, Manifest, MarkedBy, RELIABLE};
 use crate::write::{DATA_DIRS, TMP, files_under, relative, version_ids, year_ranges};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -36,7 +38,7 @@ pub struct Problem {
 #[derive(Clone, Debug, Default)]
 pub struct Report {
     pub problems: Vec<Problem>,
-    /// The versions checked: the current one, then the previous one.
+    /// The versions checked: current, previous, candidate, reliable (each once).
     pub versions: Vec<u64>,
     pub files: u64,
     pub bytes: u64,
@@ -91,9 +93,22 @@ impl Default for Options {
     }
 }
 
-/// Check the kept versions of root (current and previous) and what lies around them.
+/// Check the kept versions of root (current, previous, candidate, reliable) and what lies around them.
 pub fn validate(root: impl AsRef<Path>) -> Report {
     validate_with(root, Options::default())
+}
+
+/// Check one kept version of root alone: its files and values, as [`validate`] checks each version; not the
+/// manifest, the other versions or leftovers. What [`crate::record_check`] records.
+pub fn validate_version(root: impl AsRef<Path>, id: u64, options: Options) -> Report {
+    let mut checker = Checker {
+        root: root.as_ref(),
+        options,
+        report: Report::default(),
+    };
+    checker.report.versions.push(id);
+    checker.version(id);
+    checker.report
 }
 
 pub fn validate_with(root: impl AsRef<Path>, options: Options) -> Report {
@@ -164,31 +179,75 @@ impl Checker<'_> {
         if manifest.previous == Some(manifest.current) {
             self.error("manifest.json", "previous is the current version");
         }
+        self.marks(&manifest);
         let mut axes = Vec::new();
-        for id in std::iter::once(manifest.current).chain(manifest.previous) {
+        for id in manifest.roles() {
             self.report.versions.push(id);
             if let Some(codes) = self.version(id) {
                 axes.push((id, codes));
             }
         }
-        if let [(a, codes_a), (b, codes_b)] = axes.as_slice() {
-            let (older, newer) = if a < b { (codes_a, codes_b) } else { (codes_b, codes_a) };
+        // The code axis only grows: each version's is an older one's plus new codes.
+        axes.sort_by_key(|(id, _)| *id);
+        for pair in axes.windows(2) {
+            let [(_, older), (id, newer)] = pair else { continue };
             if newer.len() < older.len() || newer[..older.len()] != older[..] {
                 self.error(
-                    format!("versions/{}.json", a.max(b)),
+                    format!("versions/{id}.json"),
                     "the code axis is not the older version's plus new codes",
                 );
             }
         }
-        self.leftovers(&manifest.current, manifest.previous);
+        self.leftovers(&manifest);
     }
 
-    /// Files the versions on disk do not reference, temporary files and dropped versions still there.
-    fn leftovers(&mut self, current: &u64, previous: Option<u64>) {
+    /// The marks and the ruled-out versions make sense together.
+    fn marks(&mut self, manifest: &Manifest) {
+        if manifest.last_id < manifest.kept().last().copied().unwrap_or(0) {
+            self.error(
+                "manifest.json",
+                format!("last_id {} is below a kept version", manifest.last_id),
+            );
+        }
+        for (role, mark) in &manifest.marks {
+            if role != CANDIDATE && role != RELIABLE {
+                self.warn(
+                    "manifest.json",
+                    format!("role {role} is unknown to this WeQuant; its version is kept"),
+                );
+            }
+            if date::parse_timestamp(&mark.at).is_none() {
+                self.error("manifest.json", format!("{role}: at {:?} is not a time", mark.at));
+            }
+        }
+        if let Some(c) = manifest.marks.get(CANDIDATE) {
+            if c.by != MarkedBy::Auto {
+                self.error("manifest.json", "the candidate is chosen automatically only");
+            }
+            if manifest.reliable() == Some(c.version) {
+                self.error("manifest.json", "the candidate is the reliable version");
+            }
+            if manifest.ruled_out(c.version).is_some() {
+                self.error("manifest.json", "the candidate is ruled out");
+            }
+        }
+        for r in &manifest.ruled_out {
+            if date::parse_timestamp(&r.at).is_none() {
+                self.error(
+                    "manifest.json",
+                    format!("ruled_out {}: at {:?} is not a time", r.version, r.at),
+                );
+            }
+        }
+    }
+
+    /// Files the versions on disk do not reference, temporary files, dropped versions still there, and check records.
+    fn leftovers(&mut self, manifest: &Manifest) {
+        let kept = manifest.kept();
         let mut referenced = HashSet::new();
         let mut unreadable = false;
         for id in version_ids(self.root).unwrap_or_default() {
-            if id != *current && Some(id) != previous {
+            if !kept.contains(&id) {
                 self.warn(
                     format!("versions/{id}.json"),
                     "a version no longer kept: a reader still held it, or a writer's cleanup is due",
@@ -215,6 +274,28 @@ impl Checker<'_> {
         }
         for path in files_under(&self.root.join(TMP)).unwrap_or_default() {
             self.warn(relative(self.root, &path), "a temporary file of an interrupted write");
+        }
+        let on_disk: HashSet<u64> = version_ids(self.root).unwrap_or_default().into_iter().collect();
+        for path in files_under(&self.root.join(CHECKS)).unwrap_or_default() {
+            let rel = relative(self.root, &path);
+            let id = path
+                .file_name()
+                .and_then(|n| n.to_str()?.strip_suffix(".json")?.parse::<u64>().ok());
+            match id {
+                None => self.warn(rel, "not a check record: checks/ holds <version id>.json"),
+                Some(id) if !on_disk.contains(&id) => self.warn(
+                    rel,
+                    "the check record of a version no longer there; the next writer removes it",
+                ),
+                Some(id) => {
+                    if let Err(e) = read_check(self.root, id) {
+                        self.warn(
+                            rel,
+                            format!("a check record that cannot be read, so it counts as no check: {e}"),
+                        );
+                    }
+                }
+            }
         }
     }
 

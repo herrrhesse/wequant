@@ -1,12 +1,19 @@
 //! manifest.json and versions/<id>.json.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// manifest.json's format.
-pub const MANIFEST_FORMAT: u32 = 1;
+/// manifest.json's format. 2: marks (the candidate and reliable versions), ruled_out and last_id.
+pub const MANIFEST_FORMAT: u32 = 2;
+
+/// The role of the newest version that qualified automatically: it becomes the reliable version after
+/// [`crate::roles::MIN_AGE_DAYS`] days without trouble.
+pub const CANDIDATE: &str = "candidate";
+
+/// The role of the version kept to fall back on: promoted from candidate, or marked by the user.
+pub const RELIABLE: &str = "reliable";
 
 /// The format of a version: of versions/<id>.json and of everything it lists (the tables' columns, the grid fields,
 /// meta/securities, which repeats the number). Any change to what a version holds takes the next number, and readers
@@ -14,12 +21,113 @@ pub const MANIFEST_FORMAT: u32 = 1;
 /// list_days_bound.
 pub const VERSION_FORMAT: u32 = 2;
 
-/// manifest.json: the version readers open, and the one kept to roll back to.
+/// manifest.json: the version readers open, the one before it, and the versions marked for a further role
+/// (candidate, reliable). Every version one of them names is kept; no other is.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Manifest {
     pub format: u32,
     pub current: u64,
     pub previous: Option<u64>,
+    /// Further roles, by name: [`CANDIDATE`] and [`RELIABLE`]. A role a writer does not know still keeps its version,
+    /// and the writer carries its mark over unchanged.
+    pub marks: BTreeMap<String, Mark>,
+    /// Versions that may never become the candidate or the reliable version automatically, and why: every kept one,
+    /// and the newest few that are gone (what became of a candidate).
+    pub ruled_out: Vec<RuledOut>,
+    /// The highest id ever committed here: a dropped version's id is never given to another, so a run that names a
+    /// version never finds other data under that id.
+    pub last_id: u64,
+}
+
+impl Manifest {
+    /// A manifest with no marks.
+    pub fn new(current: u64, previous: Option<u64>) -> Manifest {
+        Manifest {
+            format: MANIFEST_FORMAT,
+            current,
+            previous,
+            marks: BTreeMap::new(),
+            ruled_out: Vec::new(),
+            last_id: current.max(previous.unwrap_or(0)),
+        }
+    }
+
+    /// Every version a role keeps (fewer than the roles when roles share a version).
+    pub fn kept(&self) -> BTreeSet<u64> {
+        self.roles().into_iter().collect()
+    }
+
+    /// The kept versions in the order a reader cares about: current, previous, then the marked ones (each once).
+    pub fn roles(&self) -> Vec<u64> {
+        let mut out: Vec<u64> = Vec::new();
+        let marked = [CANDIDATE, RELIABLE]
+            .iter()
+            .filter_map(|role| self.marked(role))
+            .chain(self.marks.values().map(|m| m.version));
+        for id in std::iter::once(self.current).chain(self.previous).chain(marked) {
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+        out
+    }
+
+    /// The version marked for role.
+    pub fn marked(&self, role: &str) -> Option<u64> {
+        self.marks.get(role).map(|m| m.version)
+    }
+
+    pub fn candidate(&self) -> Option<u64> {
+        self.marked(CANDIDATE)
+    }
+
+    pub fn reliable(&self) -> Option<u64> {
+        self.marked(RELIABLE)
+    }
+
+    /// Why version id may not become the candidate, if it was ruled out.
+    pub fn ruled_out(&self, id: u64) -> Option<&RuledOut> {
+        self.ruled_out.iter().find(|r| r.version == id)
+    }
+}
+
+/// A version marked for a role, and by whom.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mark {
+    pub version: u64,
+    pub by: MarkedBy,
+    /// When, UTC, as 2026-12-12T20:00:00+00:00.
+    pub at: String,
+}
+
+/// Who set a mark: the user's reliable mark stands, and holds promotion back, until the user clears it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MarkedBy {
+    User,
+    Auto,
+}
+
+/// A version taken out of automatic choice.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuledOut {
+    pub version: u64,
+    pub why: Why,
+    /// The particulars, in words for the user.
+    pub detail: String,
+    /// When, UTC.
+    pub at: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Why {
+    /// As the candidate, a later version recorded an error-level data issue on one of its days.
+    ErrorIssue,
+    /// As the candidate, the user rolled back to an older version.
+    RolledBack,
+    /// The user marked it as having problems.
+    MarkedBad,
 }
 
 /// A whole file of a version: an axis, a table or a JSON file.

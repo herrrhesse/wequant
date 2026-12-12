@@ -18,7 +18,7 @@ import numpy as np
 
 MAGIC = b"WQSTORE\0"
 HEADER_FORMAT = 1  # the .bin header's format version
-MANIFEST_FORMAT = 1  # manifest.json's
+MANIFEST_FORMAT = 2  # manifest.json's; 2: marks (candidate, reliable), ruled_out and last_id
 # A version's format, as wq-store's VERSION_FORMAT: versions/<id>.json and everything it lists (meta/securities repeats
 # it). Any change to what a version holds takes the next number. 2: meta/securities gained list_days_bound.
 VERSION_FORMAT = 2
@@ -335,7 +335,9 @@ def read_grid(root: Path, doc: dict, name: str, rows: slice | None = None) -> np
 
 class Writer:
     """The single writer of an App data directory, as crates/wq-store's Writer: holds the write lock until commit or
-    close, cleans up what an interrupted commit left, keeps the current and previous versions only."""
+    close, cleans up what an interrupted commit left, keeps the versions the manifest's roles name (current, previous,
+    each marked one: candidate, reliable) only and carries the marks over. Moving the roles on (crates/wq-store's
+    roles), rolling back and marking are wq-store's: the App moves them on when it next opens the directory."""
 
     def __init__(self, root: Path) -> None:
         self.root = Path(root)
@@ -447,14 +449,14 @@ class Writer:
     def commit(
         self, reason: str, params: dict | None = None, source=None, derived=None, created_at: str | None = None
     ) -> int:
-        """Write versions/<id>.json, then manifest.json; drop the version before the previous one."""
+        """Write versions/<id>.json, then manifest.json; drop the version no role keeps any more."""
         missing = [r for r in [*TABLES, SECURITIES, ISSUES] if r not in self.files] + [
             f.name for f in FIELDS if f.name not in self.grid
         ]
         if missing:
             raise ValueError(f"the version lacks {missing}")
-        found = [*version_ids(self.root), *_kept(self.manifest)]
-        version = max(found, default=0) + 1
+        found = [*version_ids(self.root), *_kept(self.manifest), self.manifest["last_id"] if self.manifest else 0]
+        version = max(found) + 1  # never a dropped version's id
         current = self.manifest["current"] if self.manifest else None
         doc = {
             "format": VERSION_FORMAT,
@@ -475,7 +477,15 @@ class Writer:
         }
         text = json.dumps(doc, indent=1, ensure_ascii=False).encode("utf-8") + b"\n"
         write_atomic(self.root, self.root / "versions" / f"{version}.json", text)
-        manifest = {"format": MANIFEST_FORMAT, "current": version, "previous": current}
+        marks = self.manifest["marks"] if self.manifest else {}
+        manifest = {
+            "format": MANIFEST_FORMAT,
+            "current": version,
+            "previous": current,
+            "marks": marks,
+            "ruled_out": self.manifest["ruled_out"] if self.manifest else [],
+            "last_id": version,
+        }
         write_atomic(self.root, self.root / "manifest.json", json.dumps(manifest, indent=1).encode("utf-8") + b"\n")
         self.manifest = manifest
         try:
@@ -486,7 +496,12 @@ class Writer:
 
 
 def _kept(manifest: dict | None) -> list[int]:
-    return [] if manifest is None else [v for v in (manifest["current"], manifest["previous"]) if v is not None]
+    """The versions the manifest's roles keep: current, previous and every marked one (a role this code does not know
+    included)."""
+    if manifest is None:
+        return []
+    found = [manifest["current"], manifest["previous"], *(m["version"] for m in manifest["marks"].values())]
+    return sorted({v for v in found if v is not None})
 
 
 def version_ids(root: Path) -> list[int]:
@@ -496,8 +511,9 @@ def version_ids(root: Path) -> list[int]:
 
 
 def collect(root: Path, manifest: dict | None) -> dict:
-    """Garbage collection under the write lock, as wq-store's: versions other than current and previous go once no
-    reader holds them (readers/<id>.lock), then data files no remaining version references, then tmp/."""
+    """Garbage collection under the write lock, as wq-store's: versions no role keeps go once no reader holds them
+    (readers/<id>.lock), then data files no remaining version references, then tmp/, then check records (checks/<id>.json)
+    of versions gone."""
     root = Path(root)
     kept = _kept(manifest)
     referenced = {p for v in kept for p in version_files(read_version(root, v))}
@@ -526,6 +542,13 @@ def collect(root: Path, manifest: dict | None) -> dict:
             path.unlink(missing_ok=True)
     for version in removed["versions"]:
         (root / "readers" / f"{version}.lock").unlink(missing_ok=True)
+    for path in (root / "checks").glob("*") if (root / "checks").is_dir() else []:
+        name = path.name.removesuffix(".json")
+        if not (path.name.endswith(".json") and name.isdigit() and (int(name) in kept or int(name) in removed["held"])):
+            try:
+                path.unlink()
+            except OSError:
+                pass
     return removed
 
 

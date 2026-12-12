@@ -87,7 +87,14 @@ def test_a_new_version_appends_to_the_code_axis_and_only_two_versions_stay(demo,
     old_close = appfmt.read_grid(out, appfmt.read_version(out, 1), "close")
     assert np.array_equal(appfmt.read_grid(out, second, "close")[:, :2], old_close)
     export(home, out, cache=demo / "cache", created_at=STAMP)
-    assert appfmt.read_manifest(out) == {"format": 1, "current": 3, "previous": 2}
+    assert appfmt.read_manifest(out) == {
+        "format": 2,
+        "current": 3,
+        "previous": 2,
+        "marks": {},
+        "ruled_out": [],
+        "last_id": 3,
+    }
     assert sorted(p.name for p in (out / "versions").iterdir()) == ["2.json", "3.json"]
     kept = set(appfmt.version_files(appfmt.read_version(out, 2))) | set(
         appfmt.version_files(appfmt.read_version(out, 3))
@@ -97,11 +104,85 @@ def test_a_new_version_appends_to_the_code_axis_and_only_two_versions_stay(demo,
     assert appfmt.read_version(out, 3)["grid"] == appfmt.read_version(out, 2)["grid"], "the same data, the same files"
 
 
+def test_a_marked_version_stays_and_its_mark_carries_over(demo, tmp_path):
+    """A manifest wq-store marked (the candidate, the reliable version, a role neither knows yet): the Python writer
+    keeps those versions with their files and check records, carries the marks and ruled_out over, and never gives a
+    dropped version's id."""
+    home, out = demo / "home", tmp_path / "app"
+    export(home, out, cache=demo / "cache", codes=["000031.SZ"], created_at=STAMP)
+    export(home, out, cache=demo / "cache", codes=["000031.SZ", "600030.SH"], created_at=STAMP)
+    at = "2026-12-12T00:00:00+00:00"
+
+    def mark(**marks):
+        manifest = appfmt.read_manifest(out)
+        by = {"candidate": "auto"}
+        manifest["marks"] |= {role: {"version": v, "by": by.get(role, "user"), "at": at} for role, v in marks.items()}
+        (out / "manifest.json").write_text(json.dumps(manifest), "utf-8")
+        return manifest
+
+    mark(reliable=1, candidate=2)
+    export(home, out, cache=demo / "cache", codes=["000031.SZ", "600030.SH", "000071.SZ"], created_at=STAMP)
+    manifest = mark(pinned=3)
+    manifest["ruled_out"] = [{"version": 3, "why": "marked_bad", "detail": "marked bad by the user", "at": at}]
+    manifest["last_id"] = 9  # as after versions 3 to 9 came and went
+    (out / "manifest.json").write_text(json.dumps(manifest), "utf-8")
+    (out / "checks").mkdir()
+    for version in (1, 2, 3, 7):
+        (out / "checks" / f"{version}.json").write_text("{}", "utf-8")
+    for _ in range(2):
+        export(home, out, cache=demo / "cache", created_at=STAMP)
+    after = appfmt.read_manifest(out)
+    assert (after["current"], after["previous"], after["last_id"]) == (11, 10, 11)
+    assert (after["marks"], after["ruled_out"]) == (manifest["marks"], manifest["ruled_out"])
+    assert appfmt.version_ids(out) == [1, 2, 3, 10, 11]
+    for version in (1, 2, 3):
+        assert all((out / rel).is_file() for rel in appfmt.version_files(appfmt.read_version(out, version)))
+    assert sorted(p.name for p in (out / "checks").iterdir()) == ["1.json", "2.json", "3.json"]
+
+
+def test_as_of_exports_the_market_as_it_stood_that_day(demo, tmp_path):
+    """The cut the retention measurement uses: days, codes, events, spans, ranges and issues known by that day."""
+    from tools.app_export.retention import cuts
+
+    day = "2024-04-03"  # before a listing (2024-04-08), an adjustment event and a delisting
+    out = tmp_path / "app"
+    export(demo / "home", out, cache=demo / "cache", as_of=day, created_at=STAMP)
+    doc = appfmt.read_version(out, 1)
+    last = appfmt.days(np.array([doc["calendar"]["last"]], dtype="datetime64[D]"))[0]
+    assert doc["calendar"]["last"] <= day and doc["reason"]["params"]["subset"]["as_of"] == day
+    assert appfmt.read_table(out, doc, "meta/factors")["ex_date"].max() <= last
+    members = appfmt.read_table(out, doc, "meta/members")
+    assert members["start"].max() <= last and members["end"].max() <= last
+    securities = json.loads((out / doc["files"][appfmt.SECURITIES]["path"]).read_text("utf-8"))["securities"]
+    assert all(s["first_date"] <= day and s["last_date"] <= day for s in securities)
+    assert all(s["delist_date"] is None for s in securities), "the delisting at the end of 2024 is not known yet"
+    assert len(securities) < len(Store(demo / "home").read_table("securities")), "codes listed later are left out"
+    issues = (out / doc["files"][appfmt.ISSUES]["path"]).read_text("utf-8").splitlines()
+    assert issues and all(json.loads(line)["date"] <= day for line in issues)
+    calendar = np.array(["2026-10-21", "2026-10-22", "2026-10-23", "2026-11-05", "2026-11-06"], dtype="datetime64[D]")
+    assert cuts(calendar, "2026-11-08") == {
+        "reliable": "2026-10-23",
+        "candidate": "2026-10-30",
+        "previous": "2026-11-05",
+        "current": "2026-11-06",
+    }
+
+
 def test_one_writer_at_a_time(tmp_path):
     with appfmt.Writer(tmp_path / "app"):
         with pytest.raises(appfmt.Locked):
             appfmt.Writer(tmp_path / "app")
     appfmt.Writer(tmp_path / "app").close()
+
+
+def test_wq_store_knows_every_issue_kind_at_its_level():
+    """Candidates are judged by levels from wq-store's own table of kinds: it must be wequant's."""
+    from wequant.data.schema import ISSUE_KINDS
+
+    rust = (fixture.REPO / "crates" / "wq-store" / "src" / "roles.rs").read_text("utf-8")
+    table = dict(re.findall(r'\("(\w+)", IssueLevel::(\w+)\)', rust))
+    names = {"Error": "error", "Suspicious": "suspicious", "Notice": "notice", "None": None}
+    assert {k: names[v] for k, v in table.items()} == {k: v.level for k, v in ISSUE_KINDS.items()}
 
 
 def test_the_format_numbers_are_wq_store_s_and_another_format_is_refused_by_its_number(demo, tmp_path):
