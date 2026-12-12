@@ -18,7 +18,7 @@ pub fn fixtures() -> PathBuf {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures");
     assert!(
         dir.join("cases.json").is_file(),
-        "no fixtures in {}: run `uv run python -m tools.diff.kernel_fixtures` first",
+        "no fixtures in {}: they are generated, not committed (D20); run `uv run python -m tools.fixtures kernels` first",
         dir.display()
     );
     dir

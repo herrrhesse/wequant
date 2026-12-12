@@ -1,0 +1,46 @@
+//! The request and result types of wequant/service/update.py, field for field.
+
+#![allow(clippy::doc_markdown, clippy::doc_lazy_continuation)]
+
+use indexmap::IndexMap;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+#[allow(unused_imports)]
+use super::*;
+#[allow(unused_imports)]
+use crate::types::*;
+
+/// What the update did; ok unless conflicts or rejected rows stopped it (the store is then unchanged).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct UpdateResult {
+    /// True when the check found nothing to act on.
+    pub ok: bool,
+    pub status: UpdateStatus,
+    /// The outcome in one Chinese sentence (labels.update_statuses filled from this result).
+    pub text: String,
+    pub data_version: i64,
+    /// The current version afterwards: the new one when updated.
+    pub data_version_name: String,
+    pub previous_version: i64,
+    /// Days merged; with conflicts, the days held back.
+    pub days: Vec<Date>,
+    /// The first day BaoStock has not published yet; null when every closed day is in.
+    pub waiting: Option<Date>,
+    /// Resolutions proposed for conflicts, waiting for approval on the data page.
+    pub proposed: i64,
+    pub unresolved: i64,
+    /// This update's data_issues rows by kind.
+    pub issues: IndexMap<String, i64>,
+    /// Index rows added, by code.
+    pub indexes: IndexMap<String, i64>,
+    /// Why BaoStock's rows were rejected; empty otherwise.
+    pub problems: Vec<String>,
+    /// Requests to BaoStock, the login included.
+    pub requests: i64,
+    /// New members of an index the data's scope names whose history was added (S2.11), as a version of its own.
+    #[serde(default)]
+    pub joined: i64,
+}
