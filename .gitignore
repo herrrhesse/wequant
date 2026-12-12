@@ -10,3 +10,4 @@ frontend/dist/
 frontend/*.tsbuildinfo
 frontend/fixtures/
 target/
+crates/wq-kernels/tests/fixtures/
