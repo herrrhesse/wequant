@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import Field, JsonValue, model_validator
 from pydantic_core import PydanticCustomError
 
 from wequant.data.store import StoreLocked
 from wequant.service.base import Context, Model, not_found
+from wequant.service.code_read import code_strategy
 from wequant.service.details import Loc, spec_details, to_strategy, usage
 from wequant.service.errors import Exit, ServiceError
 from wequant.service.outputs import Params, SavedRef, Warning, warnings_out
@@ -22,6 +23,7 @@ from wequant.strategy.section import weight_shares
 from wequant.strategy.summary import sentence, summary
 
 Hash = Annotated[str, Field(pattern="^[0-9a-f]{16}$")]  # first 16 hex digits of sha256 of the canonical form
+Mode = Literal["form", "code"]  # edited in the form, or written as JSON text (S4.9); one mode per strategy
 
 
 class StrategyInput(Model):
@@ -88,14 +90,23 @@ class StrategySchema(Model):
 
 
 class SaveRequest(Model):
-    """Save a strategy as a new version of a strategy id (or a new strategy)."""
+    """Save a strategy as a new version of a strategy id (or a new strategy): exactly one of strategy and code."""
 
-    strategy: StrategySpec
+    strategy: StrategySpec | None = None
+    code: str | None = None
+    """The strategy as JSON text (S4.9), kept as written; refused (code_has_errors) unless strategy code-check finds no
+    error. A strategy's versions are all code or all form (mode_mismatch)."""
     id: Name | None = None
     """null: a new strategy with a generated id."""
     name: Name | None = None
     """Display name; null: the id for a new strategy, unchanged for an existing one."""
     note: str | None = None
+
+    @model_validator(mode="after")
+    def _exactly_one(self) -> SaveRequest:
+        if (self.strategy is None) == (self.code is None):
+            raise PydanticCustomError("requires", "give exactly one of strategy and code")
+        return self
 
 
 class SavedVersion(Model):
@@ -129,6 +140,7 @@ class StrategyInfo(Model):
     current_n: int
     current_hash: Hash
     current_saved_at: str
+    mode: Mode
 
 
 class StrategyList(Model):
@@ -153,6 +165,7 @@ class VersionInfo(Model):
     """STRATEGY_VERSION when saved; null: unknown (a version rebuilt from its file)."""
     note: str | None
     current: bool
+    mode: Mode
 
 
 class StrategyVersions(Model):
@@ -180,6 +193,9 @@ class SavedStrategy(Model):
     """null: unknown (rebuilt from its file)."""
     note: str | None
     strategy: StrategySpec
+    mode: Mode
+    code: str | None
+    """The JSON text this version was saved as, byte for byte; null for a version saved from the form."""
     summary: str
     warnings: list[Warning]
     """e.g. strategy_version_changed, meta_rebuilt, legacy_index, stocks_not_in_data."""
@@ -227,9 +243,9 @@ def strategy_schema(request: StrategySchemaRequest, context: Context = Context()
 
 def strategy_save(request: SaveRequest, context: Context = Context()) -> SavedVersion:
     """Save the strategy as the next version of id (a new strategy without one); unchanged content adds no version."""
-    strategy = to_strategy(request.strategy)
+    strategy = to_strategy(request.strategy) if request.code is None else code_strategy(request.code)
     with located():
-        entry, created = context.library().save(strategy, request.id, request.name, request.note)
+        entry, created = context.library().save(strategy, request.id, request.name, request.note, request.code)
     current = entry.current
     return SavedVersion(
         id=entry.id,
@@ -243,27 +259,33 @@ def strategy_save(request: SaveRequest, context: Context = Context()) -> SavedVe
 
 def strategy_list(request: StrategyListRequest, context: Context = Context()) -> StrategyList:
     """The saved strategies by id; archived ones only when asked for."""
-    entries = context.library().entries()
-    return StrategyList(rows=[_info(e) for e in entries if request.archived or not e.archived])
+    library = context.library()
+    return StrategyList(rows=[_info(e, library) for e in library.entries() if request.archived or not e.archived])
 
 
 def strategy_versions(request: VersionsRequest, context: Context = Context()) -> StrategyVersions:
     """One strategy's versions, oldest first."""
+    library = context.library()
     with located():
-        entry = context.library().entry(request.id)
-    rows = [VersionInfo(**vars(v), current=v is entry.current) for v in entry.versions]
+        entry = library.entry(request.id)
+    rows = [
+        VersionInfo(**vars(v), current=v is entry.current, mode=library.mode(entry.id, v.n)) for v in entry.versions
+    ]
     return StrategyVersions(id=entry.id, name=entry.name, archived=entry.archived, rows=rows)
 
 
 def strategy_show(request: ShowRequest, context: Context = Context()) -> SavedStrategy:
     """One saved version (the current one without n) with its content and summary."""
+    library = context.library()
     with located():
-        entry, version, strategy = context.library().load(request.id, request.n)
+        entry, version, strategy = library.load(request.id, request.n)
     return SavedStrategy(
         id=entry.id,
         name=entry.name,
         **vars(version),
         strategy=StrategySpec.model_validate(strategy.form),
+        mode=library.mode(entry.id, version.n),
+        code=library.code(entry.id, version.n),
         summary=sentence(summary(strategy)),
         warnings=warnings_out(read_warnings(entry, version, strategy)) + scope_warnings(strategy, context),
         pool_drift=pool_drift(strategy, context),
@@ -272,8 +294,9 @@ def strategy_show(request: ShowRequest, context: Context = Context()) -> SavedSt
 
 def strategy_archive(request: ArchiveRequest, context: Context = Context()) -> StrategyInfo:
     """Archive a strategy (hidden from the list, its files kept) or restore it."""
+    library = context.library()
     with located():
-        return _info(context.library().archive(request.id, request.restore))
+        return _info(library.archive(request.id, request.restore), library)
 
 
 def resolve(request: StrategyInput, library: Library) -> tuple[Strategy, list[Warning]]:
@@ -303,9 +326,10 @@ def located(loc: Loc = ()) -> Iterator[None]:
         raise ServiceError(Exit.LOCKED, str(error)) from None
 
 
-def _info(entry: Entry) -> StrategyInfo:
+def _info(entry: Entry, library: Library) -> StrategyInfo:
     current = entry.current
     return StrategyInfo(
+        mode=library.mode(entry.id, current.n),
         id=entry.id,
         name=entry.name,
         created_at=entry.created_at,

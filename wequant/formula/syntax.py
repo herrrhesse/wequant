@@ -30,7 +30,8 @@ STYLE = re.compile(
 
 @dataclass(frozen=True)
 class Span:
-    """Where text sits in the formula: 1-based lines and columns, the end column just after its last character."""
+    """Where text sits in the formula: 1-based lines and columns, the end column just after its last character; columns
+    count UTF-16 code units, as the editor's JS strings do (S4.9)."""
 
     line: int
     col: int
@@ -139,7 +140,12 @@ def _span(text: str, begin: int, end: int, line: int, start: int) -> Span:
     """The span of text[begin:end], begin on line whose first character is at start."""
     lines = text.count("\n", begin, end)
     last_start = text.rfind("\n", begin, end) + 1 if lines else start
-    return Span(line, begin - start + 1, line + lines, end - last_start + 1)
+    return Span(line, _units(text[start:begin]) + 1, line + lines, _units(text[last_start:end]) + 1)
+
+
+def _units(text: str) -> int:
+    """text's length in UTF-16 code units, a JS string's length: a character beyond U+FFFF (an emoji) counts 2."""
+    return len(text) if text.isascii() else len(text) + sum(ord(char) > 0xFFFF for char in text)
 
 
 class Parser:

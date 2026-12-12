@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import difflib
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 from wequant.expr import BOOL, NOT, OPERATORS, PERIOD_FIELDS, Codes, Expr, ExprError, Field, Op
 from wequant.expr.lookback import fields as read_fields
@@ -63,6 +64,7 @@ class Compiled:
     direct: tuple[str, ...] = field(default=())  # the variables the output line names, in the order it names them
 
 
+@lru_cache(maxsize=4096)  # a strategy's code is checked at every pause in typing: its unchanged formulas compile once
 def compile_formula(text: str, period: str = "day", role: str | None = None) -> Compiled:
     """The formula's tree; FormulaError (or ExprError for a rule of the tree itself) located in the text."""
     if len(text) > MAX_TEXT:

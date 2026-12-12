@@ -160,3 +160,38 @@ def test_a_save_is_stamped_by_the_library_s_clock(tmp_path):
     library.save(A, "a")
     entry = library.entry("a")
     assert (entry.created_at, entry.versions[0].saved_at) == ("2026-01-01T00:00:00+00:00",) * 2
+
+
+def test_a_strategy_written_as_code_keeps_each_version_s_text_byte_for_byte(library):
+    """S4.9: the text a code strategy was saved from comes back as written, line breaks and blanks included."""
+    text = '{\r\n  "factors": [{"name": "a", "expr": "close"}],\t"top_n": 5\r\n}'
+    library.save(A, "s", code=text)
+    assert (library.code("s", 1), library.mode("s", 1)) == (text, "code")
+
+
+def test_code_that_differs_only_in_its_text_is_a_new_version_with_the_same_hash(library):
+    """S4.9: a code version is kept when its text changes, even when the strategy it reads as does not."""
+    library.save(A, "s", code='{"top_n": 5}')
+    entry, created = library.save(A, "s", code='{ "top_n": 5 }')
+    assert created and [v.strategy_hash for v in entry.versions] == [strategy_hash(A)] * 2
+
+
+def test_the_same_code_again_adds_no_version(library):
+    library.save(A, "s", code='{"top_n": 5}')
+    entry, created = library.save(A, "s", code='{"top_n": 5}')
+    assert not created and [v.n for v in entry.versions] == [1]
+
+
+@pytest.mark.parametrize(("first", "then"), [("code", None), (None, "code")])
+def test_a_strategy_s_versions_are_all_code_or_all_form(library, first, then):
+    """S4.9: a form strategy never gets a code version, nor a code strategy a form one; nothing is written."""
+    library.save(A, "s", code=first and '{"top_n": 5}')
+    with pytest.raises(SpecError) as refused:
+        library.save(B, "s", code=then and '{"top_n": 6}')
+    assert (refused.value.code, refused.value.loc) == ("mode_mismatch", ("id",))
+    assert sorted(p.name for p in (library.root / "s").glob("2*")) == []
+
+
+def test_a_version_saved_from_the_form_has_no_code(library):
+    library.save(A, "s")
+    assert (library.code("s", 1), library.mode("s", 1)) == (None, "form")
