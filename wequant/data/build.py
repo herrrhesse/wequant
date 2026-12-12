@@ -37,7 +37,17 @@ from wequant.data.sources.baostock import (
     to_baostock,
 )
 from wequant.data.store import Store, exclusive
-from wequant.data.update import FACTOR_SECONDS, SHANGHAI, Step, UpdateCancelled, due_days, refresh
+from wequant.data.update import (
+    FACTOR_SECONDS,
+    SHANGHAI,
+    Progress,
+    Step,
+    UpdateCancelled,
+    due_days,
+    join_expected,
+    refresh,
+)
+from wequant.data.update import STAGES as UPDATE_STAGES
 from wequant.data.update import _fetch as fetch
 
 STAGES = ("build_calendar", "build_stocks", "build_factors", "build_indexes", "build_merge", "build_commit")
@@ -61,6 +71,7 @@ class Built:
 
 
 Say = Callable[[Step], None]
+Tell = Callable[[int, str, float | None], None]  # before each stock: its number from 0, its code, the seconds left
 
 
 def build(
@@ -145,7 +156,7 @@ def extend(
         base = at(held, days[0])  # its stocks have every bar of the segment
         have = set(needed(base, start, end, basic, spans))
         stocks = [code for code in needed(base | added, start, end, basic, spans) if code not in have]
-        paths = _histories(source, raw, stocks, start, end, say, cancel)
+        paths = _histories(source, raw, stocks, start, end, _stock_steps(say, len(stocks)), cancel)
         daily = read_history(paths, days) if paths else None
         params = {"name": name, "first_year": start.year, "last_year": end.year}
         meta = as_meta(widen(held, added, days[0]))
@@ -172,13 +183,13 @@ def join(
     source: BaoStock,
     before: dt.date,
     now: dt.datetime,
-    progress: Say | None = None,
+    progress: Say | Progress | None = None,
     cancel: Callable[[], bool] | None = None,
 ) -> int:
     """After an update of the days after before: the members of the widest layer's indexes on the last day (and its
     listed stocks) that had no bars up to before, with their history from the layer's first day to before, as one
-    version (members_joined); how many stocks it added."""
-    say, cancel = progress or (lambda step: None), cancel or (lambda: False)
+    version (members_joined); how many stocks it added. Its steps go on from the update's when they share progress."""
+    say, cancel = Progress.of(progress), cancel or (lambda: False)
     found = store.manifest()
     calendar = store.read_table("calendar", columns=["date"], manifest=found)["date"]
     widest = layers(found, calendar.min())[0]
@@ -193,16 +204,20 @@ def join(
         return 0
     raw = BaoStockRaw.at(store.home)
     with exclusive(raw.root / ".lock"):
-        paths = _histories(source, raw, joiners, days[0], days[-1], say, cancel)
+        say.plan(join_expected(len(joiners)))
+        paths = _histories(source, raw, joiners, days[0], days[-1], _join_steps(say, len(joiners)), cancel)
         daily = read_history(paths, days) if paths else None
         if daily is None or daily.is_empty():
             return 0
+        say(UPDATE_STAGES[5])
         added = sorted(set(daily["code"]))
         plan = plan_merge(store, raw, days=days, factor_codes=_new_codes(store, daily), daily=daily, codes=added)
         if plan.unresolved.height:
             raise ValueError(f"{plan.unresolved.height} conflicts with stored rows; the store is unchanged")
         _check(cancel)
+        say(UPDATE_STAGES[6])
         apply_merge(store, plan, reason="members_joined", params={"count": len(added)})
+        say(UPDATE_STAGES[6], 1.0)
     return len(added)
 
 
@@ -228,7 +243,7 @@ def _segment(store, source, start, end, now, say, cancel, held, first) -> Built:
         basic = fetch(source, raw, raw.stock_basic, "query_stock_basic", {}, force=True)
         bars, members = _indexes(source, raw, days, say, cancel)
         stocks = needed(held[-1].scope, days[0], days[-1], basic, members)
-        paths = _histories(source, raw, stocks, days[0], days[-1], say, cancel)
+        paths = _histories(source, raw, stocks, days[0], days[-1], _stock_steps(say, len(stocks)), cancel)
         daily = read_history(paths, days) if paths else None
         fetched = sorted(set(daily["date"])) if daily is not None else []
         if not fetched:
@@ -267,16 +282,15 @@ def _through(spans: pl.DataFrame, last: dt.date) -> pl.DataFrame:
     return spans.filter(pl.col("start_date") <= last).with_columns(end_date=pl.min_horizontal("end_date", pl.lit(last)))
 
 
-def _histories(source, raw, stocks, first, last, say, cancel) -> list[Path]:
-    """Each stock's history file over the window, fetching the ones not on disk; the files with rows."""
+def _histories(source, raw, stocks, first, last, tell: Tell, cancel) -> list[Path]:
+    """Each stock's history file over the window, fetching the ones not on disk, told before each; the files with
+    rows."""
     window = {"start_date": first.isoformat(), "end_date": last.isoformat(), "frequency": "d", "adjustflag": "3"}
     paths, pace = [], Pace()
     for n, code in enumerate(stocks):
         _check(cancel)
         histories = pace.left(len(stocks) - n)
-        left = None if histories is None else histories + len(stocks) * FACTOR_SECONDS
-        params = {"code": from_baostock(code), "done": n, "total": len(stocks), "eta_seconds": left}
-        say(Step(STAGES[1], 0.06 + 0.6 * n / len(stocks), params))
+        tell(n, from_baostock(code), None if histories is None else histories + len(stocks) * FACTOR_SECONDS)
         path = raw.history(from_baostock(code), first, last)
         fetched = not path.exists()
         request = {"code": code, "fields": HISTORY_FIELDS, **window}
@@ -285,6 +299,25 @@ def _histories(source, raw, stocks, first, last, say, cancel) -> list[Path]:
         if frame.height:
             paths.append(path)
     return paths
+
+
+def _stock_steps(say: Say, total: int) -> Tell:
+    """A build's steps over total stocks' histories."""
+
+    def tell(n: int, code: str, left: float | None) -> None:
+        params = {"code": code, "done": n, "total": total, "eta_seconds": left}
+        say(Step(STAGES[1], 0.06 + 0.6 * n / total, params))
+
+    return tell
+
+
+def _join_steps(say: Progress, total: int) -> Tell:
+    """An update's steps over the histories of total new members (its join stage)."""
+
+    def tell(n: int, code: str, left: float | None) -> None:
+        say(UPDATE_STAGES[7], n / total, {"code": code, "done": n, "total": total})
+
+    return tell
 
 
 class Pace:

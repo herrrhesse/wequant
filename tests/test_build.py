@@ -7,7 +7,7 @@ import polars as pl
 import pytest
 
 from tests.baostock_raw_fake import C1, C2, CALENDAR, D1, D2, D3, day_row
-from tests.update_fake import AFTER_CLOSE, D4, D5, NAMES, Market
+from tests.update_fake import AFTER_CLOSE, D4, D5, NAMES, Market, joining_market
 from wequant.data.build import backfill, build, extend, join
 from wequant.data.indexes import MEMBERS_SINCE
 from wequant.data.scope import ALL, Layer, Scope, layers
@@ -187,25 +187,6 @@ def test_a_cancelled_extension_adds_no_version(tmp_path):
     with pytest.raises(UpdateCancelled):
         extend(store, BaoStock(client=scoped_market()), ALL, NOW, cancel=lambda: True)
     assert store.versions() == [1] and layers(store.manifest(), D1) == [Layer(CSI300, D1)]
-
-
-def joining_market() -> Market:
-    """Four stocks through D5: CSI 300 lists 600000.SH and 600001.SH, then from D5 600000.SH and 600003.SH."""
-    opens = {"600000.SH": 10000, "600001.SH": 5000, "600002.SH": 2000, "600003.SH": 3000}
-    days = {
-        day: [
-            day_row(c, day, close + 100 * n, preclose=close + 100 * (n - 1) if n else None)
-            for c, close in opens.items()
-        ]
-        for n, day in enumerate((*CALENDAR, D4, D5))
-    }
-    members = lambda date: ["600000.SH", "600003.SH"] if date >= D5.isoformat() else ["600000.SH", "600001.SH"]  # noqa: E731
-    return Market(
-        days=days,
-        histories={code: [(dt.date(2023, 1, 3), 1.0)] for code in opens},
-        members={"query_hs300_stocks": members},
-        names={code: f"股票{code[:6]}" for code in opens},
-    )
 
 
 def test_an_update_brings_in_a_new_member_with_its_history_from_the_layer_s_first_day(tmp_path):

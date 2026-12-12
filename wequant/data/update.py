@@ -33,7 +33,7 @@ from wequant.data.names import basic_rows, with_basic
 from wequant.data.pace import Shares, seconds_left
 from wequant.data.raw import BaoStockRaw, raw_frame
 from wequant.data.schema import TABLES
-from wequant.data.scope import layers
+from wequant.data.scope import Scope, layers
 from wequant.data.sources.baostock import (
     FIRST_DAY,
     HISTORY_FIELDS,
@@ -55,6 +55,7 @@ STAGES = (
     "update_indexes",
     "update_merge",
     "update_commit",
+    "update_join",
 )
 SECONDS_PER_DAY = 60.0  # one day's cross-section of every stock (59.8 s, S2.11 probe of 2026-11-14)
 SECONDS_PER_STOCK = 0.8  # one stock's days (0.3 to 1.5 s, the same probe)
@@ -82,6 +83,11 @@ class Progress:
     def __init__(self, say: Callable[[Step], None], clock: Callable[[], float] = time.monotonic):
         self.say, self.clock, self.began, self.done = say, clock, clock(), 0.0
         self.shares = Shares({STAGES[0]: 1.0})
+
+    @classmethod
+    def of(cls, progress: Callable[[Step], None] | Progress | None) -> Progress:
+        """progress itself when it is one (an update and the join after it share one), else one telling it."""
+        return progress if isinstance(progress, Progress) else cls(progress or (lambda step: None))
 
     def plan(self, expected: dict[str, float]) -> None:
         """Spread what is left among the stages ahead by their expected seconds."""
@@ -155,7 +161,7 @@ def update(
     cancel: Callable[[], bool] | None = None,
 ) -> Outcome:
     """Fetch and merge the trading days after the store's last one up to the latest closed day as of now."""
-    raw, say, cancel = BaoStockRaw.at(store.home), Progress(progress or (lambda step: None)), cancel or (lambda: False)
+    raw, say, cancel = BaoStockRaw.at(store.home), Progress.of(progress), cancel or (lambda: False)
     base = store.manifest()
     if base is None:
         raise ValueError(f"{store.home} has no committed version to update")
@@ -211,7 +217,7 @@ def _merge(store, source, raw, base, due, now, say, cancel) -> Outcome:
     listed = set(daily["code"])
     codes = [code for code in _factor_codes(store, base, raw, days, listed) if kept is None or code in kept]
     missing = [code for code in codes if not raw.adjust_factor(code).exists()]
-    say.plan(_expected(None, 0.0, len(missing)))
+    say.plan(_expected(None, 0.0, len(missing), _joining(store, base, members, days[-1])))
     _fetch_factors(source, raw, missing, now, say, cancel)
     indexes = _fetch_indexes(source, raw, days, say)
     say(STAGES[5])
@@ -239,25 +245,44 @@ def _merge(store, source, raw, base, due, now, say, cancel) -> Outcome:
 def _in_scope(store: Store, base: dict, members: dict[str, pl.DataFrame], last: dt.date) -> set[str] | None:
     """The stocks an update keeps for a data root whose widest layer is not every stock (S2.11): those with bars, the
     members of its indexes on the last new day, and its listed stocks; None: every stock."""
-    first = store.read_table("calendar", columns=["date"], manifest=base)["date"].min()
-    scope = layers(base, first)[0].scope
+    scope = _widest(store, base)
     if scope.all:
         return None
     held = set(store.read_table("securities", columns=["code"], manifest=base)["code"])
+    return held | _picked(scope, members, last)
+
+
+def _joining(store: Store, base: dict, members: dict[str, pl.DataFrame], last: dt.date) -> int:
+    """How many stocks the join after the update adds (S2.11): those the widest layer picks on the last new day that
+    have no bars yet."""
+    scope = _widest(store, base)
+    if scope.all:
+        return 0
+    had = set(store.scan("bars", columns=["code"], manifest=base).select(pl.col("code").unique()).collect()["code"])
+    return len(_picked(scope, members, last) - had)
+
+
+def _picked(scope: Scope, members: dict[str, pl.DataFrame], last: dt.date) -> set[str]:
+    """The members of scope's indexes on day last, and its listed stocks."""
     current = {
         code
         for index in scope.indexes
         if index in members
         for code in members[index].filter(pl.col("end_date") == last)["code"]
     }
-    return held | current | set(scope.stocks)
+    return current | set(scope.stocks)
+
+
+def _widest(store: Store, base: dict) -> Scope:
+    """The scope of base's widest layer, the one reaching its first day."""
+    first = store.read_table("calendar", columns=["date"], manifest=base)["date"].min()
+    return layers(base, first)[0].scope
 
 
 def _by_stock(store: Store, base: dict, due: list[dt.date]) -> list[str] | None:
     """The stocks of a data root whose widest layer is a list alone, short enough that fetching each stock's days costs
     less than each day's cross-section (S2.11); None otherwise."""
-    first = store.read_table("calendar", columns=["date"], manifest=base)["date"].min()
-    scope = layers(base, first)[0].scope
+    scope = _widest(store, base)
     if scope.all or scope.indexes or len(scope.stocks) * SECONDS_PER_STOCK >= len(due) * SECONDS_PER_DAY:
         return None
     return list(scope.stocks)
@@ -316,10 +341,18 @@ def _fetch_days(source, raw, due, rows: Rows, cancel) -> tuple[list[dt.date], dt
     return days, None
 
 
-def _expected(fetch: str | None, seconds: float, factors: int) -> dict[str, float]:
-    """Expected seconds of the stages ahead: the fetch's (none once done), factors histories', then the rest."""
+def _expected(fetch: str | None, seconds: float, factors: int, joining: int = 0) -> dict[str, float]:
+    """Expected seconds of the stages ahead: the fetch's (none once done), factors histories', the rest, then the join
+    of joining new members (its own fetch, merge and commit)."""
     ahead = {fetch: seconds} if fetch else {}
-    return ahead | {STAGES[3]: factors * FACTOR_SECONDS} | {stage: EXPECTED[stage] for stage in STAGES[4:]}
+    rest = {stage: EXPECTED[stage] for stage in STAGES[4:7]}
+    join = sum(join_expected(joining).values()) if joining else 0.0
+    return ahead | {STAGES[3]: factors * FACTOR_SECONDS} | rest | {STAGES[7]: join}
+
+
+def join_expected(stocks: int) -> dict[str, float]:
+    """Expected seconds of a join of stocks new members: their histories, then their merge and commit."""
+    return {STAGES[7]: stocks * SECONDS_PER_STOCK, STAGES[5]: EXPECTED[STAGES[5]], STAGES[6]: EXPECTED[STAGES[6]]}
 
 
 def _day_rows(store, base, raw) -> int:

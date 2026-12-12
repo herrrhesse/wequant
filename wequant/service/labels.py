@@ -547,6 +547,7 @@ JOB_STAGES = {  # code -> (name, template over the stage's params)
     "update_indexes": ("下载指数", "正在下载指数行情"),
     "update_merge": ("检查合并", "正在检查和合并新数据"),
     "update_commit": ("写入版本", "正在写入新版本"),
+    "update_join": ("补成分股历史", "正在补新调入成分股的历史：{code}（已完成 {done}/{total} 只）"),
     "build_calendar": ("读取交易日历", "正在读取交易日历"),
     "build_stocks": ("下载行情", "正在下载 {code} 的行情（已完成 {done}/{total} 只）"),
     "build_factors": ("下载复权因子", "正在下载复权因子（已完成 {done}/{total} 只）"),

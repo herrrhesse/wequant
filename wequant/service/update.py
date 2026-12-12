@@ -12,7 +12,7 @@ from typing import Literal
 
 from wequant.data.build import join
 from wequant.data.merge import RawDataError
-from wequant.data.update import Outcome, RawRejected, update
+from wequant.data.update import Outcome, Progress, RawRejected, update
 from wequant.service.base import Check, Context, Model, manifest, named
 from wequant.service.labels import update_text
 from wequant.service.sessions import baostock
@@ -63,9 +63,10 @@ def data_update(request: UpdateRequest, context: Context = Context()) -> UpdateR
     now = dt.datetime.fromisoformat(context.clock()) if context.clock else dt.datetime.now(dt.UTC)
     try:
         with baostock() as source:
-            outcome = update(store, source, now, context.progress, context.cancel)
+            say = Progress.of(context.progress)  # one bar from the calendar to the join's commit
+            outcome = update(store, source, now, say, context.cancel)
             if outcome.status == "updated":  # a data root built by index: its new members' history (S2.11)
-                outcome.joined = join(store, source, before, now, context.progress, context.cancel)
+                outcome.joined = join(store, source, before, now, say, context.cancel)
     except (RawDataError, RawRejected) as error:
         problems = getattr(error, "problems", [str(error)])
         outcome = Outcome("rejected", base["version"])

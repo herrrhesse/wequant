@@ -121,6 +121,7 @@ STAGE_PARAMS = {  # the params each job stage reports: the queue's, the worker's
     "crashed": ["exit_code"],
     "update_snapshot": ["day_n", "days", "day", "rows", "rows_total"],
     "update_stocks": ["code", "done", "total"],
+    "update_join": ["code", "done", "total"],
     "update_factors": ["done", "total"],
     "relocate_copy": ["done_mb", "total_mb"],
     "build_stocks": ["code", "done", "total"],
