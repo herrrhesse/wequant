@@ -98,6 +98,20 @@ uv run python -m tools.diff labels --home DIR   # the same requests through both
   API's does (`not_json`, `wrong_type`).
 - **`tools.diff`** compares parsed JSON: keys in any order, floats by their bits (NaN equals NaN, 0.0 is not -0.0),
   int, float and bool never mixed. `--home` is required; `--wq` or `$WQ_BIN` names another binary.
+- **`wq-kernels` (P1)** has the 45 operators of `wequant.ops`, with the same names in lower case (`ref_`, `if_`) and
+  the same drivers: a kernel sees one stock's (or one date's) finite cells in order and every other cell is NaN, so
+  the result does not depend on the thread count (rayon). Inputs are 2-D views of any layout and strides; a scalar is
+  a `Value`. A result is column-major when its input is, as numpy's is.
+- **Bit for bit:** the same operations in the same order as numba (compensated window sums, `mean` summed in order,
+  `std` as `sqrt`, ties of `max`/`min` taking the second argument), no fast-math and no fused multiply-add.
+  `uv run python -m tools.diff.kernel_fixtures` writes fixed-seed grids and every operator's Python results on them
+  (142 cases: suspensions, late listings, delistings, a column with fewer bars than the windows, an empty column,
+  ±inf, ties, constant runs, signed zeros, large values; `crates/wq-kernels/tests/fixtures/`); the Rust tests compare
+  them bit for bit, in C, column-major and strided layouts and on 1 and 4 threads, and `tools/tests` checks that the
+  committed fixtures are still what Python computes. **LN alone may be one unit in the last place off:** `np.log`
+  picks its code by CPU (numpy's own AVX-512 log on X86_V4, else the C library's) and Rust's `ln` is the C library's,
+  which differs between Linux and Windows; `cargo test -- --show-output` prints how many LN cells differ where it
+  runs. `tests/golden.rs` keeps the hand-computed values of `tests/ops/test_golden.py`.
 
 ## The wequant command
 

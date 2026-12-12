@@ -84,7 +84,7 @@ jobs:
       # packages of its own, stays out of this job.
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
+      - run: cargo test -- --show-output  # prints how many LN cells differ from the fixtures here, for the record
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny
