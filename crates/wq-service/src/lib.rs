@@ -1,1 +1,132 @@
-//! Each operation's request and result types, ErrorBody, labels and hints, the job queue (P5).
+//! The service contract of the Rust version: each operation's request and result types (serde + schemars), the
+//! ErrorBody of a failure with its codes and Chinese hints, the labels, and [`call`], which answers an operation's
+//! request body as the Python version's HTTP layer does (wequant/api/app.py `_body` and `_endpoint`,
+//! wequant/service/details.py `validated`).
+//!
+//! The JSON written is the Python version's: the same fields in the same order, null for an unset field, enums as
+//! their strings. Every model's JSON Schema equals frontend/contract/service-models.schema.json byte for byte
+//! (tests/schema.rs). A request is checked as pydantic checks it, with the same error details (validate.rs).
+
+pub mod error;
+pub mod events;
+pub mod hints;
+pub mod json;
+pub mod models;
+pub mod operations;
+pub mod ops;
+pub mod pyfmt;
+pub mod pyjson;
+pub mod schema;
+pub mod types;
+pub mod validate;
+
+use std::path::PathBuf;
+
+pub use error::usage;
+pub use models::{ErrorBody, ErrorDetail};
+pub use types::Exit;
+
+use crate::pyjson::PyValue;
+
+/// The caller's settings for one call, never part of a request (base.Context).
+#[derive(Clone, Debug, Default)]
+pub struct Context {
+    /// The data root; None: $WEQUANT_HOME, else the system's default.
+    pub home: Option<PathBuf>,
+}
+
+/// An operation's answer to a request, for the desktop shell (P6; it calls this in spawn_blocking): the result's
+/// JSON, or the ErrorBody's.
+///
+/// The request is checked as the Python version checks a body's JSON object, but a serde_json Value cannot carry all
+/// such a body can: NaN and the infinities (pydantic refuses them with finite_number), integers beyond 64 bits, and
+/// the keys' order (which orders the unknown_key details) unless serde_json's preserve_order is on. [`call_body`]
+/// reads the body's bytes as Python does and answers with Python's bytes.
+pub fn call(name: &str, request: serde_json::Value) -> Result<serde_json::Value, serde_json::Value> {
+    call_in(&Context::default(), name, request)
+}
+
+/// [`call`] with a context (a data root).
+pub fn call_in(
+    context: &Context,
+    name: &str,
+    request: serde_json::Value,
+) -> Result<serde_json::Value, serde_json::Value> {
+    match respond(context, name, || Ok(PyValue::from(request))) {
+        Ok(json) => Ok(serde_json::from_str(&json).expect("a result is JSON")),
+        Err(failure) => Err(serde_json::to_value(&failure).expect("an ErrorBody serializes")),
+    }
+}
+
+/// An operation's answer to a request body, as `POST /api/<name>` answers it: the result's JSON and Exit::Ok, or the
+/// ErrorBody's JSON and its exit, the bytes the Python version writes.
+///
+/// The body is read as json.loads reads it ({} when blank; NaN, any integer, the keys in order), checked against the
+/// request model, then answered. An operation the Rust version does not compute yet fails with not_ported (USAGE) once
+/// its request passes; a name the contract does not list with unknown_operation (USAGE), as `wq op` reports them.
+pub fn call_body(context: &Context, name: &str, body: &[u8]) -> (String, Exit) {
+    match respond(context, name, || request_body(body)) {
+        Ok(json) => (json, Exit::Ok),
+        Err(failure) => (failure.to_json(), failure.exit),
+    }
+}
+
+/// A request's JSON object from text, as the Python version reads a body: {} when blank, not_json (with json.loads'
+/// message) or wrong_type (not an object) as an ErrorBody otherwise. For `wq op`, before [`call`]; NaN and the
+/// infinities become null, integers beyond 64 bits floats (see [`call`]).
+pub fn parse_request(text: &str) -> Result<serde_json::Value, serde_json::Value> {
+    match request_body(text.as_bytes()) {
+        Ok(request) => Ok(request.to_serde()),
+        Err(failure) => Err(serde_json::to_value(&failure).expect("an ErrorBody serializes")),
+    }
+}
+
+/// The operation called name on the request body reads: unknown_operation before the body is read, then the body's
+/// failure, the request model's, not_ported, or the operation's answer.
+fn respond(
+    context: &Context,
+    name: &str,
+    body: impl FnOnce() -> Result<PyValue, ErrorBody>,
+) -> Result<String, ErrorBody> {
+    let Some(operation) = operations::find(name) else {
+        if operations::UNTYPED.contains(&name) {
+            return Err(operations::not_ported(name));
+        }
+        let message = format!("no operation {name}; the operations are listed by wequant schema");
+        let mut failure = ErrorBody::one(Exit::Usage, "unknown_operation", message);
+        failure.detail[0].hint = Some(UNKNOWN_HINT.to_string());
+        return Err(failure);
+    };
+    let request = body()?;
+    if !matches!(request, PyValue::Dict(_)) {
+        let message = "the body is a JSON object of the request's fields";
+        return Err(usage(vec![ErrorDetail::new("wrong_type", message, vec![])], true));
+    }
+    let request = validate::validated(&(operation.request)(), &request)
+        .map_err(|(details, complete)| usage(details, complete))?;
+    if !operation.ported {
+        return Err(operations::not_ported(name));
+    }
+    (operation.run)(request, context)
+}
+
+/// The hint wq op gives an unknown operation.
+pub const UNKNOWN_HINT: &str = "没有这个操作，操作名单见 wequant schema";
+
+/// app._body: the JSON object of the body, {} when it is blank; USAGE when it is not JSON or not an object.
+pub fn request_body(body: &[u8]) -> Result<PyValue, ErrorBody> {
+    let not_json = |error: String| {
+        let message = format!("the body is not JSON: {error}");
+        usage(vec![ErrorDetail::new("not_json", message, vec![])], true)
+    };
+    if body.iter().all(|b| b" \t\n\r\x0b\x0c".contains(b)) {
+        return Ok(PyValue::Dict(Vec::new()));
+    }
+    let text = pyjson::decode(body).map_err(not_json)?;
+    let found = pyjson::loads(&text).map_err(|e| not_json(e.to_string()))?;
+    if !matches!(found, PyValue::Dict(_)) {
+        let message = "the body is a JSON object of the request's fields";
+        return Err(usage(vec![ErrorDetail::new("wrong_type", message, vec![])], true));
+    }
+    Ok(found)
+}
