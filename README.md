@@ -314,6 +314,19 @@ uv run wequant serve --home /path/to/home    # http://127.0.0.1:8731, until Ctrl
   routes are unchanged. Job records live in `<home>/jobs/`, see `Database/README.md`.
 - **Local only:** `--host` defaults to 127.0.0.1 and any other address prints a warning; there is no CORS. During
   frontend development Vite proxies `/api` to the server. `--port` defaults to 8731.
+- **Token (P0):** other web pages open in the same browser must not reach the server, so it answers only requests
+  that name it as their Host (`127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>` or the `--host` address; 403
+  `wrong_host` otherwise, on every path), and every `/api` request must carry this start's token in the
+  `X-WeQuant-Token` header (403 `wrong_token`). A GET may give it as `?token=` instead, for the job event stream and
+  download links; the access log shows it as `token=***`. A request that is not a GET must be
+  `Content-Type: application/json` (415 `wrong_content_type`), except the file upload `PUT /api/imports/<name>`.
+  The token is random at each start, or `$WEQUANT_TOKEN`, and is printed on stderr; `GET /api/token` returns it
+  (`no-store`, no CORS headers, so only a page of this server can read it). The frontend reads it there by itself and
+  reads it again when a request's token is refused (the server restarted):
+
+  ```bash
+  curl -s -X POST http://127.0.0.1:8731/api/labels -H 'content-type: application/json' -H "X-WeQuant-Token: $WEQUANT_TOKEN" -d '{}'
+  ```
 - **OpenAPI:** the generated document is at `/api/openapi.json`; there is no Swagger or ReDoc page, since those load
   their scripts from a CDN and stay blank offline. The schema snapshot remains the frontend's source of types.
 - **The frontend at `/`:** the build in `--static DIR`, else `$WEQUANT_STATIC`, else the repository's `frontend/dist`.
