@@ -8,7 +8,9 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useCall, useCallMutation } from "../api/client";
 import { cancelJob, finished, useJob } from "../api/jobs";
 import { fillYears } from "./JobBar";
-import type { UpdateResult } from "../api/types.gen";
+import type { JobInfo, UpdateResult } from "../api/types.gen";
+import { localTime } from "../format";
+import { Help } from "./Help";
 import { useLabels, type LabelBook } from "../labels";
 import { href } from "../router";
 import { tx, weekday } from "../text";
@@ -110,7 +112,7 @@ export function StatusBar({ right }: { right?: ReactNode }) {
           </span>
         )}
         {!active && out && <span className={out.ok ? "small ok" : "small warn-text"}>{outcome(L, out)}</span>}
-        {!active && job && job.kind === "data_update" && job.state === "failed" && <span className="small warn-text">{L.stage(job.stage, job.params)}</span>}
+        {!active && job && job.kind === "data_update" && job.state === "failed" && <UpdateFailed job={job} L={L} />}
         {canUpdate && (
           <button
             type="button"
@@ -129,5 +131,38 @@ export function StatusBar({ right }: { right?: ReactNode }) {
       </div>
     </section>
     </>
+  );
+}
+
+/** A failed update, with its time (so an old failure on a page left open does not read as a new one), the error's
+ * short name, and the backend's whole explanation (each hint, e.g. how to install a missing component) on 查看原因. */
+function UpdateFailed({ job, L }: { job: JobInfo; L: LabelBook }) {
+  const details = job.error?.detail ?? [];
+  const reason = typeof job.params.reason === "string" && job.params.reason ? job.params.reason : L.stage(job.stage, job.params) || job.text;
+  // The short name of the first error code; without one, the reason itself.
+  const short = (details[0] && L.of("error_codes", details[0].code)) || reason;
+  const words = details.map((d) => L.detail(d)).filter(Boolean);
+  const all = words.length > 0 ? words : [reason];
+  return (
+    <span className="row nowrap" role="status" aria-label="上次更新">
+      <span className="small warn-text">
+        {localTime(job.ended_at ?? job.created_at).slice(5)} 更新失败：{short}
+      </span>
+      {(all.length > 1 || all[0] !== short) && (
+        <Help
+          trigger="查看原因"
+          label="更新失败的原因"
+          text={
+            <>
+              {all.map((w, i) => (
+                <span key={i} className="block">
+                  {w}
+                </span>
+              ))}
+            </>
+          }
+        />
+      )}
+    </span>
   );
 }

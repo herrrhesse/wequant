@@ -1756,3 +1756,25 @@ test("公式: a comment with an emoji before a misspelt name: the place and the 
   await expect(page.getByRole("alert", { name: "公式有问题" })).toContainText(/第 1 行第 8 列：不认识 AMOUT/);
   await expect(page.getByTestId("formula-underline")).toHaveText("AMOUT");
 });
+
+test("status bar: a failed update says when it failed and why in short; 查看原因 shows the backend's whole explanation", async ({ page }) => {
+  // Replayed in the browser (nothing is downloaded): the backend's failed job when the BaoStock component is missing.
+  const hint = "缺少 BaoStock 组件，没法下载数据：请在 wequant 目录里运行 uv sync --extra server 装上它，再重新启动 wequant";
+  const job = {
+    id: 990002, kind: "data_update", state: "failed", request: {}, data_version: null, data_version_name: null, position: null, fraction: 0, stage: "failed",
+    params: { reason: hint }, text: `失败：${hint}`, created_at: "2026-12-12T05:32:00+00:00", started_at: "2026-12-12T05:32:00+00:00", ended_at: "2026-12-12T05:32:01+00:00", seq: 2,
+    error: { exit: 69, name: "UNREACHABLE", message: "baostock is not installed", detail: [{ code: "source_missing", loc: [], message: "no module named baostock", hint }], complete: true },
+  };
+  await page.route("**/api/data_status", async (r) => r.fulfill({ json: { ...(await (await r.fetch()).json()), update_due: true } }));
+  await page.route("**/api/jobs_start", (r) => r.fulfill({ json: job }));
+  await page.route("**/api/jobs/990002/events", (r) => r.fulfill({ headers: { "content-type": "text/event-stream" }, body: `event: job\ndata: ${JSON.stringify(job)}\n\n` }));
+  await page.route("**/api/jobs_show", (r) => r.fulfill({ json: job }));
+  await page.goto("#/");
+  await page.getByRole("button", { name: "更新到今天" }).click();
+  const last = page.getByRole("status", { name: "上次更新" });
+  await expect(last).toContainText(/^12-1[12] \d{2}:\d{2} 更新失败：缺少 BaoStock 组件/);
+  await last.getByRole("button", { name: "查看原因" }).click();
+  await expect(page.getByRole("tooltip", { name: "更新失败的原因" })).toContainText("uv sync --extra server");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("tooltip", { name: "更新失败的原因" })).toHaveCount(0);
+});
