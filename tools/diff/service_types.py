@@ -3,11 +3,11 @@ both, as POST /api/<operation> reads them, and the answers compared.
 
 Each case is an operation and a body's bytes. Python: app._body, details.validated, then the operation for the ones
 Rust computes (labels, schema, formula_vocab, strategy_schema), or error_body of the failure; Rust: the call example
-of wq-service (wq_service::call_body). Answers are compared as tools.diff.compare compares them (keys in any order,
+of wq-service (wq_service::call_body), or with --wq `wq op` (wq_service::call on a serde_json Value). Answers are compared as tools.diff.compare compares them (keys in any order,
 floats by their bits); a request Python accepts for an operation Rust does not compute yet must get not_ported. The
 bytes are compared too, and reported.
 
-Run: uv run python -m tools.diff.service_types [--fixture PATH] [--call PATH]
+Run: uv run python -m tools.diff.service_types [--fixture [PATH]] [--call PATH | --wq PATH]
 Exit 0: no difference but the expected ones; 1: a difference. --fixture writes the cases and Python's answers for the
 Rust test (crates/wq-service/tests/validation.rs).
 """
@@ -32,6 +32,7 @@ FIXTURE = REPO / "crates" / "wq-service" / "tests" / "fixtures" / "service_cases
 PORTED = ("labels", "schema", "formula_vocab", "strategy_schema")
 CORE = "the core's strategy checks (Strategy.from_form) add details for an inline strategy pydantic refuses (P4)"
 UNTYPED = "the operations outside this track have no request types in Rust yet: any request gets not_ported unchecked"
+LOSSY = "wq op reads the body into a serde_json Value: no NaN or infinity, no int beyond 64 bits, keys sorted"
 SUBSET = "Rust lists its 63 operations and their models, Python all 90 (the rest wait for the plan's decision)"
 
 
@@ -40,6 +41,7 @@ class Case:
     operation: str
     body: bytes
     expected: str = ""  # why the answers may differ; empty: they must not
+    lossy: bool = False  # the body holds what a serde_json Value cannot: wq op (and the desktop shell) answer otherwise
 
 
 def cases() -> list[Case]:
@@ -48,7 +50,7 @@ def cases() -> list[Case]:
     found += [Case("labels", body) for body in (b"", b"  \n", b"\x0c", b"nope", b"{", b'{"a" 1}', b"[1]", b"1", b'"x"')]
     found += [Case("labels", body) for body in (b"null", b'{"a": 1,}', b"NaN", b"\xff{}", b"{}\n x", b'{"x": 1}')]
     found += [Case("labels", b"\xef\xbb\xbf{}"), Case("labels", "{}".encode("utf-16")), Case("labels", b'"\xe4\x41"')]
-    found += [Case("labels", b'{"a": "\\ud800"}'), Case("labels", b'{"z": 1, "a": 2, "z": 3}')]
+    found += [Case("labels", b'{"a": "\\ud800"}'), Case("labels", b'{"z": 1, "a": 2, "z": 3}', lossy=True)]
     bars = [
         {},
         {"codes": "x"},
@@ -71,9 +73,9 @@ def cases() -> list[Case]:
         bars.append({"codes": ["600000.SH"], "start": start})
     found += [Case("data_bars", json.dumps(b).encode()) for b in bars]
     found += [
-        Case("data_bars", b'{"codes": ["600000.SH"], "data_version": NaN}'),
-        Case("data_bars", b'{"codes": ["600000.SH"], "data_version": Infinity}'),
-        Case("data_bars", b'{"codes": ["600000.SH"], "data_version": 1000000000000000000000000000000}'),
+        Case("data_bars", b'{"codes": ["600000.SH"], "data_version": NaN}', lossy=True),
+        Case("data_bars", b'{"codes": ["600000.SH"], "data_version": Infinity}', lossy=True),
+        Case("data_bars", b'{"codes": ["600000.SH"], "data_version": 1000000000000000000000000000000}', lossy=True),
     ]
     strategy = [
         {"factors": [{"name": "f", "expr": {"text": 5}}]},
@@ -105,7 +107,7 @@ def cases() -> list[Case]:
     ]
     found += [Case("strategy_validate", json.dumps({"strategy": s}).encode()) for s in strategy]
     found += [
-        Case("strategy_validate", b'{"strategy": {"max_weight": NaN}}'),
+        Case("strategy_validate", b'{"strategy": {"max_weight": NaN}}', lossy=True),
         Case("strategy_validate", json.dumps({"strategy": {"filters": [{"conditions": 5}]}}).encode()),
         Case(
             "strategy_validate", json.dumps({"strategy": {"filters": [{"name": "", "expr": "close"}]}}).encode(), CORE
@@ -212,11 +214,12 @@ def python_answer(case: Case, home: Path) -> str:
         return error_body(error).model_dump_json()
 
 
-def rust_answer(case: Case, home: Path, call: Path) -> str:
-    done = subprocess.run([str(call), case.operation, "--home", str(home)], input=case.body, capture_output=True)
+def rust_answer(case: Case, home: Path, command: list[str]) -> str:
+    """What command (the call example, or wq op) prints for case's body."""
+    done = subprocess.run([*command, case.operation, "--home", str(home)], input=case.body, capture_output=True)
     if not done.stdout.strip():
-        raise SystemExit(f"{call} printed nothing (exit {done.returncode}): {done.stderr.decode(errors='replace')}")
-    return done.stdout.decode("utf-8")
+        raise SystemExit(f"{command} printed nothing (exit {done.returncode}): {done.stderr.decode(errors='replace')}")
+    return done.stdout.decode("utf-8").removesuffix("\n")
 
 
 def subset(python: dict, rust: dict) -> dict:
@@ -245,25 +248,28 @@ def compared(case: Case, python: str, rust: str) -> tuple[list[str], bool]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m tools.diff.service_types", description=__doc__.split("\n")[0])
     parser.add_argument("--call", type=Path, default=CALL, help="wq-service's call example (built if missing)")
+    parser.add_argument("--wq", type=Path, help="run the cases through this wq binary's `wq op` instead")
     parser.add_argument("--fixture", type=Path, nargs="?", const=FIXTURE, help="write the cases for the Rust test")
     args = parser.parse_args(argv)
-    if args.call == CALL:
+    if args.wq is None and args.call == CALL:
         subprocess.run(["cargo", "build", "-q", "-p", "wq-service", "--example", "call"], cwd=REPO, check=True)
+    command = [str(args.wq), "op"] if args.wq else [str(args.call)]
     failed, same_bytes, rows = 0, 0, []
     with tempfile.TemporaryDirectory() as home:
         for case in cases():
-            python, rust = python_answer(case, Path(home)), rust_answer(case, Path(home), args.call)
+            python, rust = python_answer(case, Path(home)), rust_answer(case, Path(home), command)
             found, identical = compared(case, python, rust)
             same_bytes += identical
+            why = case.expected or (LOSSY if case.lossy and args.wq else "")
             expected = case.expected or (SUBSET if case.operation == "schema" and not found else "")
-            verdict = "same" if not found else ("expected difference" if case.expected else "DIFFERENT")
-            failed += bool(found) and not case.expected
+            verdict = "same" if not found else ("expected difference" if why else "DIFFERENT")
+            failed += bool(found) and not why
             body = case.body.decode("utf-8", errors="backslashreplace")
             print(f"{case.operation} {body[:100]}: {verdict}{'' if identical else ' (bytes differ)'}")
             for line in found[:8]:
                 print(f"  {line}")
-            if found and case.expected:
-                print(f"  why: {case.expected}")
+            if found and why:
+                print(f"  why: {why}")
             rows.append(
                 {"operation": case.operation, **_body_of(case.body), "python": python}
                 | ({"expected": expected} if expected else {})

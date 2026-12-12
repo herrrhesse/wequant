@@ -71,43 +71,48 @@ pub fn call_body(context: &Context, name: &str, body: &[u8]) -> (String, Exit) {
     }
 }
 
-/// A request's JSON object from text, as the Python version reads a body: {} when blank, not_json (with json.loads'
-/// message) or wrong_type (not an object) as an ErrorBody otherwise. For `wq op`, before [`call`]; NaN and the
-/// infinities become null, integers beyond 64 bits floats (see [`call`]).
-pub fn parse_request(text: &str) -> Result<serde_json::Value, serde_json::Value> {
-    match request_body(text.as_bytes()) {
+/// A request's JSON object from a body's bytes (or text), as the Python version reads a body: {} when blank,
+/// not_json (with json.loads' message) or wrong_type (not an object) as an ErrorBody otherwise. For `wq op`, before
+/// [`call`]; NaN and the infinities become null, integers beyond 64 bits floats (see [`call`]).
+pub fn parse_request(body: impl AsRef<[u8]>) -> Result<serde_json::Value, serde_json::Value> {
+    match request_body(body.as_ref()) {
         Ok(request) => Ok(request.to_serde()),
         Err(failure) => Err(serde_json::to_value(&failure).expect("an ErrorBody serializes")),
     }
 }
 
 /// The operation called name on the request body reads: unknown_operation before the body is read, then the body's
-/// failure, the request model's, not_ported, or the operation's answer.
+/// failure, not_ported for an untyped operation, the request model's failure, not_ported, or the operation's answer.
 fn respond(
     context: &Context,
     name: &str,
     body: impl FnOnce() -> Result<PyValue, ErrorBody>,
 ) -> Result<String, ErrorBody> {
-    let Some(operation) = operations::find(name) else {
-        if operations::UNTYPED.contains(&name) {
-            return Err(operations::not_ported(name));
-        }
+    if !is_operation(name) {
         let message = format!("no operation {name}; the operations are listed by wequant schema");
         let mut failure = ErrorBody::one(Exit::Usage, "unknown_operation", message);
         failure.detail[0].hint = Some(UNKNOWN_HINT.to_string());
         return Err(failure);
-    };
+    }
     let request = body()?;
     if !matches!(request, PyValue::Dict(_)) {
         let message = "the body is a JSON object of the request's fields";
         return Err(usage(vec![ErrorDetail::new("wrong_type", message, vec![])], true));
     }
+    let Some(operation) = operations::find(name) else {
+        return Err(operations::not_ported(name)); // untyped: its request unchecked
+    };
     let request = validate::validated(&(operation.request)(), &request)
         .map_err(|(details, complete)| usage(details, complete))?;
     if !operation.ported {
         return Err(operations::not_ported(name));
     }
     (operation.run)(request, context)
+}
+
+/// Whether the contract lists an operation called name (typed or not).
+pub fn is_operation(name: &str) -> bool {
+    operations::find(name).is_some() || operations::UNTYPED.contains(&name)
 }
 
 /// The hint wq op gives an unknown operation.

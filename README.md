@@ -93,9 +93,12 @@ uv run python -m tools.diff labels --home DIR   # the same requests through both
   checks), `wq-core` (panel, expressions, account, backtest), `wq-service` (the operations and their contract types),
   `wq-cli` (`wq`). Unsafe code is denied in every crate; `deny.toml` admits MIT, Apache-2.0 and Unicode-3.0 licenses
   from crates.io only.
-- **`wq op <name>`** takes the operation names of the schema snapshot. One not ported yet fails with USAGE
-  `not_ported` (exit 2), an unknown one with `unknown_operation`; a body that is not a JSON object fails as the HTTP
-  API's does (`not_json`, `wrong_type`).
+- **`wq op <name>`** takes the operation names of the schema snapshot and answers through `wq-service`: a body that is
+  not a JSON object fails as the HTTP API's does (`not_json`, `wrong_type`, json.loads' messages), a request as
+  pydantic refuses it; then the ported operations (labels, schema, formula_vocab, strategy_schema) answer, the others
+  fail with USAGE `not_ported` (exit 2); an unknown name fails with `unknown_operation`.
+- **`tools.diff.service_types`** sends request bodies through both versions' contract layers (`--wq` through `wq op`)
+  and writes the fixture `crates/wq-service/tests/validation.rs` replays.
 - **`tools.diff`** compares parsed JSON: keys in any order, floats by their bits (NaN equals NaN, 0.0 is not -0.0),
   int, float and bool never mixed. `--home` is required; `--wq` or `$WQ_BIN` names another binary.
 

@@ -1,98 +1,92 @@
-//! One operation by name: the request read as the Python version reads it, then the operation, once it is ported.
+//! One operation by name, answered by wq-service as the Python version's HTTP layer answers it: the request read as
+//! a body is read, checked as pydantic checks it, then the operation if it is ported (wq_service::call).
 
 use std::path::PathBuf;
-use std::sync::OnceLock;
 
-use serde_json::Value;
+use serde_json::{Value, json};
+use wq_service::{Context, call_in, is_operation, parse_request};
 
-use crate::failure::Failure;
-
-/// The contract both versions keep: the operations come from its list.
-const SNAPSHOT: &str = include_str!("../../../frontend/contract/service-models.schema.json");
-
-/// The request text as a JSON object ({} when empty), then the operation's result; nothing is ported yet, so a known
-/// operation fails with not_ported and an unknown one with unknown_operation, both USAGE.
-pub fn run(name: &str, request: &str, _home: Option<PathBuf>) -> Result<Value, Failure> {
-    if !operations().iter().any(|o| o == name) {
-        let message = format!("no operation {name}; the operations are listed by wequant schema");
-        return Err(Failure::usage(
-            "unknown_operation",
-            message,
-            Some("没有这个操作，操作名单见 wequant schema"),
-        ));
+/// The operation's result, or its ErrorBody: unknown_operation for a name the contract does not list (before the
+/// body is read), not_json or wrong_type for a body that is not a JSON object ({} when blank), the request's errors,
+/// then not_ported for an operation the Rust version does not compute yet.
+pub fn run(name: &str, request: &[u8], home: Option<PathBuf>) -> Result<Value, Value> {
+    let context = Context { home };
+    if !is_operation(name) {
+        return call_in(&context, name, json!({}));
     }
-    let _request = body(request)?;
-    let message = format!("operation {name} is not in the Rust version yet");
-    Err(Failure::usage(
-        "not_ported",
-        message,
-        Some("这个操作还没有移植到 Rust 版，请先用 Python 版（wequant）"),
-    ))
+    call_in(&context, name, parse_request(request)?)
 }
 
-/// The request as the Python version's HTTP layer reads a body: {} when empty, else a JSON object.
-fn body(text: &str) -> Result<Value, Failure> {
-    if text.trim().is_empty() {
-        return Ok(Value::Object(Default::default()));
+/// The exit code of an answer: 0, or the ErrorBody's.
+pub fn exit_of(answer: &Result<Value, Value>) -> u8 {
+    match answer {
+        Ok(_) => 0,
+        Err(body) => body["exit"].as_u64().and_then(|e| u8::try_from(e).ok()).unwrap_or(70),
     }
-    let found: Value = serde_json::from_str(text)
-        .map_err(|error| Failure::usage("not_json", format!("the body is not JSON: {error}"), None))?;
-    if !found.is_object() {
-        let message = "the body is a JSON object of the request's fields".to_string();
-        return Err(Failure::usage("wrong_type", message, None));
-    }
-    Ok(found)
-}
-
-/// The names of the snapshot's operations.
-fn operations() -> &'static [String] {
-    static NAMES: OnceLock<Vec<String>> = OnceLock::new();
-    NAMES.get_or_init(|| {
-        let snapshot: Value = serde_json::from_str(SNAPSHOT).expect("the snapshot is JSON");
-        snapshot["operations"]
-            .as_array()
-            .expect("the snapshot lists operations")
-            .iter()
-            .map(|o| o["operation"].as_str().expect("an operation's name").to_string())
-            .collect()
-    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn failed(name: &str, request: &str) -> Value {
+        run(name, request.as_bytes(), None).unwrap_err()
+    }
+
     #[test]
     fn a_known_operation_is_not_ported_yet() {
-        let failure = run("data_status", "{}", None).unwrap_err();
-        assert_eq!((failure.exit, failure.code), (2, "not_ported"));
+        let answer = run("data_status", b"{}", None);
+        assert_eq!(exit_of(&answer), 2);
+        assert_eq!(answer.unwrap_err()["detail"][0]["code"], "not_ported");
+    }
+
+    #[test]
+    fn a_ported_operation_answers() {
+        let answer = run("labels", b"", None);
+        assert_eq!(exit_of(&answer), 0);
+        assert!(answer.unwrap()["error_codes"].is_array());
     }
 
     #[test]
     fn an_unknown_operation_is_named() {
-        let failure = run("nothing", "{}", None).unwrap_err();
-        assert_eq!(failure.code, "unknown_operation");
-        assert!(failure.message.contains("nothing"));
+        let body = failed("nothing", "{");
+        assert_eq!(body["detail"][0]["code"], "unknown_operation");
+        assert!(body["message"].as_str().unwrap().contains("nothing"));
     }
 
     #[test]
     fn a_body_that_is_not_a_json_object_is_refused_as_python_refuses_it() {
-        assert_eq!(run("labels", "{", None).unwrap_err().code, "not_json");
-        assert_eq!(run("labels", "[1]", None).unwrap_err().code, "wrong_type");
-        assert_eq!(run("labels", "  ", None).unwrap_err().code, "not_ported");
+        let body = failed("labels", "nope");
+        assert_eq!(body["detail"][0]["code"], "not_json");
+        assert_eq!(
+            body["message"],
+            "the body is not JSON: Expecting value: line 1 column 1 (char 0)"
+        );
+        assert_eq!(failed("labels", "[1]")["detail"][0]["code"], "wrong_type");
+        assert_eq!(failed("data_build", "[1]")["detail"][0]["code"], "wrong_type");
+        assert_eq!(failed("data_status", "  ")["detail"][0]["code"], "not_ported");
+    }
+
+    #[test]
+    fn a_request_is_checked_before_it_is_not_ported() {
+        let body = failed("data_bars", r#"{"codes": []}"#);
+        assert_eq!(body["detail"][0]["code"], "out_of_range");
+        assert_eq!(body["detail"][0]["loc"], json!(["codes"]));
     }
 
     #[test]
     fn the_error_body_has_the_python_fields() {
-        let body = run("labels", "{}", None).unwrap_err().body();
-        let keys: Vec<&str> = body.as_object().unwrap().keys().map(String::as_str).collect();
+        let body = failed("data_status", "{}");
+        let mut keys: Vec<&str> = body.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort_unstable();
         assert_eq!(keys, ["complete", "detail", "exit", "message", "name"]);
-        let detail: Vec<&str> = body["detail"][0]
+        let mut detail: Vec<&str> = body["detail"][0]
             .as_object()
             .unwrap()
             .keys()
             .map(String::as_str)
             .collect();
+        detail.sort_unstable();
         assert_eq!(detail, ["code", "hint", "loc", "message", "path", "position"]);
         assert_eq!((body["exit"].as_u64(), body["name"].as_str()), (Some(2), Some("USAGE")));
     }
