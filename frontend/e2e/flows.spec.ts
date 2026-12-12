@@ -1701,6 +1701,52 @@ test("代码模式: a code strategy picks and backtests like any other; its run 
   await expect(page).toHaveURL(new RegExp(`run=${run}`), { timeout: 90_000 });
 });
 
+test("代码模式: long lines wrap by default with one number per line; an error far along a formula line is underlined on its word, wrapped or not, and the choice is kept", async ({
+  page,
+  request,
+}) => {
+  const ref = await (await request.post("api/strategy_code_reference", { data: {} })).json();
+  const lines: string[] = ref.examples.find((x: { id: string }) => x.id === "weekly-kdj-rules").code.split("\n");
+  // The last REF( on the longest formula line, misspelt: far past the box's width.
+  const li = lines.reduce((best, l, i) => (l.length > lines[best]!.length ? i : best), 0);
+  const k = lines[li]!.lastIndexOf("REF(");
+  expect(k).toBeGreaterThan(200);
+  lines[li] = lines[li]!.slice(0, k) + "REFF" + lines[li]!.slice(k + 3);
+  await newCode(page);
+  const box = codeBox(page);
+  await box.fill(lines.join("\n"));
+  const wrap = page.getByRole("switch", { name: "自动换行" });
+  const toggle = page.locator(".code-bar label.switch");
+  await expect(wrap).toBeChecked();
+  await expect(page.locator(".code-num")).toHaveCount(lines.length);
+  const row = page.locator(`.code-row[data-line="${li + 1}"]`);
+  const under = page.getByTestId("code-underline-error").filter({ hasText: /^REFF$/ });
+  for (const wrapped of [true, false]) {
+    if (!wrapped) await toggle.click();
+    await expect(wrap).toBeChecked({ checked: wrapped });
+    // Wrapped, the line is several rows under one number; unwrapped, one row and the frame scrolls sideways.
+    const high = (await row.boundingBox())!.height;
+    if (wrapped) expect(high).toBeGreaterThan(60);
+    else expect(high).toBeLessThan(25);
+    await expectError(page, /REFF/, "REFF");
+    await expect(under).toBeInViewport();
+    // The underline is where the text box draws the word: a click in its middle puts the caret inside the word.
+    const r = (await under.boundingBox())!;
+    await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
+    const from = Number(await under.getAttribute("data-from"));
+    const caret = await box.evaluate((a: HTMLTextAreaElement) => a.selectionStart);
+    expect(caret).toBeGreaterThan(from);
+    expect(caret).toBeLessThan(from + 4);
+    // The text box never scrolls by itself (the frame does), so the copy behind it cannot drift.
+    expect(await box.evaluate((a: HTMLTextAreaElement) => [a.scrollHeight - a.clientHeight, a.scrollWidth - a.clientWidth])).toEqual([0, 0]);
+  }
+  await page.reload();
+  await expect(codeBox(page)).toHaveValue(lines.join("\n"));
+  await expect(wrap).not.toBeChecked();
+  await toggle.click();
+  await expect(wrap).toBeChecked();
+});
+
 test("公式: a comment with an emoji before a misspelt name: the place and the underline still land on the name (columns in UTF-16)", async ({ page }) => {
   await page.goto("#/strategy?new=1");
   await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();

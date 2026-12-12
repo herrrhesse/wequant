@@ -24,6 +24,27 @@ import { Preview, stepName } from "./Preview";
 import { st } from "./text";
 
 const LAST = "wequant.strategy.last";
+const WRAP = "wequant.code.wrap";
+
+/** Whether long lines wrap in the code box: on unless turned off, kept per browser. */
+function useWrap(): [boolean, (on: boolean) => void] {
+  const [wrap, setWrap] = useState(() => {
+    try {
+      return localStorage.getItem(WRAP) !== "off";
+    } catch {
+      return true;
+    }
+  });
+  const set = (on: boolean) => {
+    setWrap(on);
+    try {
+      localStorage.setItem(WRAP, on ? "on" : "off");
+    } catch {
+      // storage unavailable: for this visit only
+    }
+  };
+  return [wrap, set];
+}
 
 interface Origin {
   id: string;
@@ -38,6 +59,7 @@ export function CodeEditor({ origin, savedCode, initial }: { origin: Origin | nu
   const [note, setNote] = useState("");
   const [showHistory, setShowHistory] = useState(false);
   const [fullFor, setFullFor] = useState<string | null>(null);
+  const [wrap, setWrap] = useWrap();
   const box = useRef<CodeBoxHandle>(null);
   const followed = follows.use();
 
@@ -196,6 +218,11 @@ export function CodeEditor({ origin, savedCode, initial }: { origin: Origin | nu
               <h2>{st.code.title}</h2>
               <CodeState pending={stale || !shown} nErr={nErr} nWarn={nWarn} />
               <span className="push row nowrap">
+                <label className="switch sm" title={st.code.wrapTitle}>
+                  <input type="checkbox" role="switch" checked={wrap} onChange={() => setWrap(!wrap)} />
+                  <span className="knob" aria-hidden="true" />
+                  {st.code.wrap}
+                </label>
                 <button type="button" className="btn sm" disabled={!text.trim() || (fullFor === text && full.isFetching)} onClick={() => (fullFor === text ? void full.refetch() : setFullFor(text))}>
                   {st.code.full}
                 </button>
@@ -217,6 +244,7 @@ export function CodeEditor({ origin, savedCode, initial }: { origin: Origin | nu
               }}
               marks={marksOf(issues)}
               stale={stale}
+              wrap={wrap}
               placeholder={st.code.placeholder}
             />
             {check.error && <Problem error={check.error} />}

@@ -2,8 +2,12 @@
 // exactly as typed. Every problem the backend found is underlined at its place (errors red, warnings amber) and its
 // line is marked beside the number. Tab puts two spaces in (selected lines move together; Shift+Tab takes them out)
 // instead of leaving the box; Enter keeps the indentation. A problem picked from the list is selected in the text.
-import { useImperativeHandle, useLayoutEffect, useMemo, useRef, type Ref } from "react";
-import { lineCount, offsetOf } from "../formula/source";
+//
+// Long lines (a whole formula is one JSON string) wrap by default; a wrapped line keeps one number. The text box sits
+// over a copy of the text laid out line by line (number, then the line); the box is as tall and wide as that copy and
+// the frame around both scrolls, so the two wrap at the same width and every underline stays under its characters.
+import { memo, useImperativeHandle, useMemo, useRef, type CSSProperties, type Ref } from "react";
+import { offsetOf } from "../formula/source";
 import { enterEdit, layMarks, rangeOf, tabEdit, type TextEdit } from "./json";
 
 export type Level = "error" | "warning";
@@ -32,8 +36,6 @@ export interface CodeBoxHandle {
   focus: () => void;
 }
 
-const LINE = 20;
-
 interface Props {
   label: string;
   text: string;
@@ -41,6 +43,8 @@ interface Props {
   marks: CodeMark[];
   /** The marks belong to an older text: they are not drawn until the new answer comes. */
   stale?: boolean;
+  /** Long lines wrap (one number per line still); off, the frame scrolls sideways. */
+  wrap?: boolean;
   placeholder?: string;
   ref?: Ref<CodeBoxHandle>;
 }
@@ -58,13 +62,11 @@ function applyEdit(a: HTMLTextAreaElement, e: TextEdit, onText: (t: string) => v
   a.setSelectionRange(e.selStart, e.selEnd);
 }
 
-export function CodeBox({ label, text, onText, marks, stale, placeholder, ref }: Props) {
+export function CodeBox({ label, text, onText, marks, stale, wrap = true, placeholder, ref }: Props) {
   const area = useRef<HTMLTextAreaElement>(null);
+  const frame = useRef<HTMLDivElement>(null);
   const onTextRef = useRef(onText);
   onTextRef.current = onText;
-  const mirror = useRef<HTMLPreElement>(null);
-  const gutter = useRef<HTMLDivElement>(null);
-  const lines = lineCount(text);
   const shown = useMemo(() => (stale ? [] : marks), [stale, marks]);
   // Where an error and a warning cover the same place, the error's mark is drawn.
   const spans = useMemo(() => {
@@ -79,7 +81,7 @@ export function CodeBox({ label, text, onText, marks, stale, placeholder, ref }:
     const warns = lay("warning").filter((w) => !errs.some((e) => w.from < e.to && e.from < w.to));
     return [...errs, ...warns].sort((a, b) => a.from - b.from);
   }, [text, shown]);
-  // Each line's worst problem and what it says, for the gutter.
+  // Each line's worst problem and what it says, for its number.
   const byLine = useMemo(() => {
     const m = new Map<number, { level: Level; texts: string[] }>();
     for (const x of shown) {
@@ -92,17 +94,44 @@ export function CodeBox({ label, text, onText, marks, stale, placeholder, ref }:
     }
     return m;
   }, [shown]);
-
-  const sync = () => {
-    const a = area.current;
-    if (!a) return;
-    if (mirror.current) {
-      mirror.current.scrollTop = a.scrollTop;
-      mirror.current.scrollLeft = a.scrollLeft;
+  // The lines, each with the pieces of the marks that fall on it (a mark over a line break is cut at it).
+  const rows = useMemo(() => {
+    const out: RowProps[] = [];
+    let at = 0;
+    let k = 0;
+    for (const [i, line] of text.split("\n").entries()) {
+      const end = at + line.length;
+      while (k < spans.length && spans[k]!.to <= at) k++;
+      const cuts: Cut[] = [];
+      for (let j = k; j < spans.length && spans[j]!.from <= end; j++) {
+        const s = spans[j]!;
+        const from = Math.max(s.from, at);
+        const to = Math.min(s.to, end);
+        const first = s.from >= at ? s.from : null;
+        if (to > from) cuts.push({ from: from - at, to: to - at, level: s.level, first });
+        // A mark on the line break itself: a one-space mark after the line's last character.
+        else if (s.from === end) cuts.push({ from: line.length, to: line.length, level: s.level, first });
+      }
+      const m = byLine.get(i + 1);
+      out.push({ n: i + 1, line, cuts, sig: cuts.map((c) => `${c.from}-${c.to}-${c.level}-${c.first}`).join(","), level: m?.level, title: m?.texts.join("\n") });
+      at = end + 1;
     }
-    if (gutter.current) gutter.current.scrollTop = a.scrollTop;
+    return out;
+  }, [text, spans, byLine]);
+
+  // Bring a place into view inside the frame: its mark if drawn, else its line.
+  const reveal = (from: number, line: number) => {
+    const f = frame.current;
+    if (!f) return;
+    const box = f.getBoundingClientRect();
+    const el = f.querySelector<HTMLElement>(`[data-from="${from}"]`) ?? f.querySelector<HTMLElement>(`[data-line="${line}"]`);
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const top = r.top - box.top + f.scrollTop;
+    f.scrollTop = Math.max(0, top - f.clientHeight / 3);
+    const left = r.left - box.left + f.scrollLeft;
+    f.scrollLeft = left > f.clientWidth * 0.7 ? left - f.clientWidth / 3 : 0;
   };
-  useLayoutEffect(sync);
 
   useImperativeHandle(
     ref,
@@ -112,14 +141,9 @@ export function CodeBox({ label, text, onText, marks, stale, placeholder, ref }:
         const a = area.current;
         if (!a) return;
         const [from, to] = rangeOf(a.value, p.line, p.col, p.endLine, p.endCol);
-        a.focus();
+        a.focus({ preventScroll: true });
         a.setSelectionRange(from, to);
-        // The place a third down the box, and its column in view (measured on the copy behind the text).
-        a.scrollTop = Math.max(0, (p.line - 1) * LINE - a.clientHeight / 3);
-        const probe = mirror.current?.querySelector<HTMLElement>(`[data-from="${from}"]`);
-        const left = probe ? probe.offsetLeft : 0;
-        a.scrollLeft = left > a.clientWidth * 0.7 ? left - a.clientWidth / 3 : 0;
-        sync();
+        reveal(from, p.line);
       },
       insert: (piece) => {
         const a = area.current;
@@ -175,37 +199,17 @@ export function CodeBox({ label, text, onText, marks, stale, placeholder, ref }:
   };
 
   const errs = shown.some((m) => m.level === "error");
-  let at = 0;
-  const pieces: React.ReactNode[] = [];
-  for (const s of spans) {
-    if (s.from > at) pieces.push(text.slice(at, s.from));
-    pieces.push(
-      <mark key={s.from} className={`code-under ${s.level}`} data-from={s.from} data-testid={s.level === "error" ? "code-underline-error" : "code-underline-warning"}>
-        {text.slice(s.from, s.to)}
-      </mark>,
-    );
-    at = s.to;
-  }
-  if (at < text.length) pieces.push(text.slice(at));
-
+  // The numbers' column fits the longest number.
+  const sheet = { "--gw": `calc(${String(rows.length).length}ch + 22px)` } as CSSProperties;
   return (
     // As tall as the text (at least 16 lines), up to most of the window; then it scrolls.
-    <div className={`code-edit ${errs ? "has-err" : ""}`} style={{ height: (Math.max(lines, 16) + 1) * LINE + 16 }}>
-      <div className="code-gutter" ref={gutter} aria-hidden="true">
-        {Array.from({ length: lines }, (_, i) => {
-          const m = byLine.get(i + 1);
-          return (
-            <span key={i} className={m ? m.level : undefined} title={m?.texts.join("\n")}>
-              {i + 1}
-            </span>
-          );
-        })}
-      </div>
-      <div className="code-text">
-        <pre className="code-mirror" ref={mirror} aria-hidden="true">
-          {pieces}
-          {"\n"}
-        </pre>
+    <div className={`code-edit ${wrap ? "wrap" : "nowrap"} ${errs ? "has-err" : ""}`} ref={frame}>
+      <div className="code-sheet" style={sheet}>
+        <div className="code-mirror" aria-hidden="true">
+          {rows.map((r) => (
+            <Row key={r.n} {...r} />
+          ))}
+        </div>
         <textarea
           ref={area}
           className="code-area"
@@ -215,17 +219,62 @@ export function CodeBox({ label, text, onText, marks, stale, placeholder, ref }:
           autoCapitalize="off"
           autoComplete="off"
           autoCorrect="off"
-          wrap="off"
+          wrap={wrap ? "soft" : "off"}
           placeholder={placeholder}
           value={text}
           onChange={(e) => onText(e.target.value)}
           onKeyDown={onKeyDown}
-          onScroll={sync}
         />
       </div>
     </div>
   );
 }
+
+interface Cut {
+  /** Offsets within the line. */
+  from: number;
+  to: number;
+  level: Level;
+  /** The mark's start in the whole text, on the line where it starts (found by a jump). */
+  first: number | null;
+}
+
+interface RowProps {
+  n: number;
+  line: string;
+  cuts: Cut[];
+  /** The cuts as one string, so an unchanged line is not drawn again. */
+  sig: string;
+  level?: Level;
+  title?: string;
+}
+
+/** One line: its number (marked with the line's worst problem) and its text, the marks' pieces underlined. */
+const Row = memo(
+  function Row({ n, line, cuts, level, title }: RowProps) {
+    const pieces: React.ReactNode[] = [];
+    let at = 0;
+    for (const c of cuts) {
+      if (c.from > at) pieces.push(line.slice(at, c.from));
+      pieces.push(
+        <mark key={c.from} className={`code-under ${c.level}`} data-from={c.first ?? undefined} data-testid={c.level === "error" ? "code-underline-error" : "code-underline-warning"}>
+          {c.to > c.from ? line.slice(c.from, c.to) : " "}
+        </mark>,
+      );
+      at = c.to;
+    }
+    if (at < line.length) pieces.push(line.slice(at));
+    return (
+      <div className="code-row" data-line={n}>
+        <span className={`code-num ${level ?? ""}`} title={title}>
+          {n}
+        </span>
+        <span className="code-line">{pieces}</span>
+      </div>
+    );
+  },
+  (a, b) => a.n === b.n && a.line === b.line && a.sig === b.sig && a.level === b.level && a.title === b.title,
+);
 
 function toSpan(text: string, p: CodePlace): { from: number; to: number } {
   const [from, to] = rangeOf(text, p.line, p.col, p.endLine, p.endCol);

@@ -234,6 +234,8 @@ export const st = {
     full: "检查",
     format: "格式化",
     copy: "复制",
+    wrap: "自动换行",
+    wrapTitle: "太长的行在框里折下来显示，行号不变",
     sideLabel: "右侧显示",
     preview: "实时预览",
     help: "帮助",

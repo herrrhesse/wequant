@@ -94,6 +94,7 @@ a { color: inherit; text-decoration: none; }
 .switch input:checked + .knob { background: var(--acc); }
 .switch input:checked + .knob::after { left: 14px; }
 .switch input:focus-visible + .knob { outline: 2px solid var(--acc); outline-offset: 2px; }
+.switch.sm { min-height: 30px; padding: 0 9px; font-size: 12px; }
 .pop { position: absolute; right: 0; top: 46px; z-index: 20; width: 280px; padding: 14px 16px; border-radius: 18px; background: var(--card); box-shadow: var(--pop); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
 .role { padding: 1px 7px; border-radius: 6px; font-size: 11px; font-weight: 700; white-space: nowrap; }
 .role.target { background: var(--up-t); color: var(--up); }
@@ -503,21 +504,25 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .chain-formula { flex-basis: 100%; display: flex; flex-direction: column; gap: 1px; padding-left: 22px; }
 
 /* Code mode (F11): the strategy as JSON, with line numbers, underlines and the problem list. */
-.code-edit { display: flex; max-height: max(320px, 62vh); border-radius: 10px; background: var(--soft); overflow: hidden; }
-.code-edit:focus-within { box-shadow: inset 0 0 0 1px var(--track); }
-.code-edit.has-err, .code-edit.has-err:focus-within { box-shadow: inset 0 0 0 1px var(--red); }
-.code-gutter { flex: 0 0 auto; min-width: 42px; padding: 8px 8px 8px 8px; overflow: hidden; text-align: right; color: var(--muted); font: 12px/20px "JetBrains Mono", ui-monospace, monospace; user-select: none; display: flex; flex-direction: column; }
-.code-gutter span { height: 20px; flex: 0 0 20px; padding-right: 4px; border-right: 3px solid transparent; }
-.code-gutter span.error { color: var(--red); font-weight: 700; border-right-color: var(--red); }
-.code-gutter span.warning { color: var(--warn); font-weight: 700; border-right-color: var(--warn); }
-.code-text { position: relative; flex: 1; min-width: 0; }
-.code-mirror, .code-area { position: absolute; inset: 0; margin: 0; padding: 8px 10px 8px 6px; border: 0; font: 12px/20px "JetBrains Mono", ui-monospace, monospace; white-space: pre; overflow: auto; tab-size: 2; }
-.code-mirror { color: transparent; pointer-events: none; scrollbar-width: none; }
-.code-mirror::-webkit-scrollbar { display: none; }
+/* One frame scrolls the numbered copy of the text and the text box laid over its text column; the box is as tall
+   (and, unwrapped, as wide) as the copy, so both lay out every line at the same width. */
+.code-edit { position: relative; max-height: max(320px, 62vh); overflow: auto; border: 1px solid transparent; border-radius: 10px; background: var(--soft); overscroll-behavior: contain; }
+.code-edit:focus-within { border-color: var(--track); }
+.code-edit.has-err, .code-edit.has-err:focus-within { border-color: var(--red); }
+.code-sheet { position: relative; min-height: 320px; padding: 8px 0; }
+.code-edit.nowrap .code-sheet { width: max-content; min-width: 100%; }
+.code-row { display: grid; grid-template-columns: var(--gw) minmax(0, 1fr); min-height: 20px; }
+.code-num { position: sticky; left: 0; z-index: 2; padding: 0 6px 0 8px; border-right: 3px solid transparent; background: var(--soft); text-align: right; color: var(--muted); font: 12px/20px "JetBrains Mono", ui-monospace, monospace; user-select: none; }
+.code-num.error { color: var(--red); font-weight: 700; border-right-color: var(--red); }
+.code-num.warning { color: var(--warn); font-weight: 700; border-right-color: var(--warn); }
+.code-line, .code-area { margin: 0; padding: 0 10px 0 6px; border: 0; font: 12px/20px "JetBrains Mono", ui-monospace, monospace; letter-spacing: normal; tab-size: 2; }
+.code-edit.wrap .code-line, .code-edit.wrap .code-area { white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }
+.code-edit.nowrap .code-line, .code-edit.nowrap .code-area { white-space: pre; overflow-wrap: normal; }
+.code-line { color: transparent; }
 .code-under { color: transparent; border-radius: 2px; text-decoration-skip-ink: none; text-underline-offset: 3px; }
 .code-under.error { background: var(--red-t); text-decoration: underline wavy var(--red); }
 .code-under.warning { background: var(--warn-t); text-decoration: underline wavy var(--warn); }
-.code-area { background: transparent; color: var(--ink); caret-color: var(--ink); resize: none; outline: none; }
+.code-area { position: absolute; top: 8px; bottom: 8px; left: var(--gw); right: 0; z-index: 1; box-sizing: border-box; overflow: hidden; background: transparent; color: var(--ink); caret-color: var(--ink); resize: none; outline: none; }
 .code-area::placeholder { color: var(--muted); }
 .code-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .code-state { font-size: 12px; font-weight: 600; }
