@@ -5,7 +5,8 @@ The grids hold what the kernels must get right: suspensions, late listings and d
 than the windows, an empty column, ±inf (no value), ties, constant runs, signed zeros, negatives and large magnitudes.
 They are generated, not committed (D20 keeps data files out of the repository): run this before cargo test.
 Run: uv run python -m tools.fixtures kernels (tools.fixtures writes every set), or
-     uv run python -m tools.diff.kernel_fixtures [--out DIR]   (default: crates/wq-kernels/tests/fixtures)
+     uv run python -m tools.diff.kernel_fixtures [--out DIR] [--seed N] [--rows N] [--cols N]
+     (default: crates/wq-kernels/tests/fixtures, seed 20261212, 60 rows, 16 columns)
 Both write into a new directory and put it in the old one's place only when every file is written.
 """
 
@@ -22,28 +23,36 @@ from wequant import ops
 
 SEED = 20261212
 ROWS, COLS = 60, 16
+MIN_ROWS, MIN_COLS = 51, 14  # the rows and columns _prices and _volume give a role of their own
 OUT = Path(__file__).resolve().parents[2] / "crates" / "wq-kernels" / "tests" / "fixtures"
 # np.log picks its code by CPU (numpy's own AVX-512 log on X86_V4 machines, else the C library's, which differs
 # between Linux and Windows); Rust's ln is the C library's. Their results may differ in the last bit.
 LIBM = {"LN"}
 
 
-def inputs(rng: np.random.Generator) -> dict[str, np.ndarray]:
-    """The grids every case reads, by name."""
-    prices = _prices(rng)
+def check_shape(rows: int, cols: int) -> None:
+    """ValueError when a rows x cols grid has no room for the rows and columns with a role of their own."""
+    if rows < MIN_ROWS or cols < MIN_COLS:
+        raise ValueError(f"the grids need at least {MIN_ROWS} rows and {MIN_COLS} columns, not {rows} x {cols}")
+
+
+def inputs(rng: np.random.Generator, rows: int = ROWS, cols: int = COLS) -> dict[str, np.ndarray]:
+    """The grids every case reads, by name: rows x cols, but the cross sections' wide grid."""
+    check_shape(rows, cols)
+    prices = _prices(rng, rows, cols)
     return {
         "prices": prices,
-        "volume": _volume(rng),
-        "cond": _condition(rng),
-        "cond2": _condition(rng),
+        "volume": _volume(rng, rows, cols),
+        "cond": _condition(rng, rows, cols),
+        "cond2": _condition(rng, rows, cols),
         "wide": _wide(rng),
-        "row": prices[[7]] - 10.0,  # one row (1, COLS), broadcast down the dates
-        "column": prices[:, [0]] / 10.0,  # one column (ROWS, 1), broadcast across the stocks
+        "row": prices[[7]] - 10.0,  # one row (1, cols), broadcast down the dates
+        "column": prices[:, [0]] / 10.0,  # one column (rows, 1), broadcast across the stocks
     }
 
 
-def _prices(rng: np.random.Generator) -> np.ndarray:
-    x = np.round(10 + np.cumsum(rng.normal(0, 0.15, (ROWS, COLS)), axis=0), 2)
+def _prices(rng: np.random.Generator, rows: int, cols: int) -> np.ndarray:
+    x = np.round(10 + np.cumsum(rng.normal(0, 0.15, (rows, cols)), axis=0), 2)
     x[10:15, 1] = x[30, 1] = np.nan  # suspended
     x[:40, 2] = np.nan  # listed late
     x[45:, 3] = np.nan  # delisted
@@ -51,30 +60,30 @@ def _prices(rng: np.random.Generator) -> np.ndarray:
     x[[3, 20, 50], 4] = [9.5, 9.7, 9.6]  # three bars: fewer than most windows
     x[:, 5] = np.nan  # no bar at all
     x[5:25, 6] = 10.0  # a constant run
-    x[:, 7] = rng.integers(8, 12, ROWS).astype(float)  # small integers: many ties
-    x[rng.random(ROWS) < 0.1, 8] = np.inf
-    x[rng.random(ROWS) < 0.1, 8] = -np.inf
-    x[rng.random(ROWS) < 0.1, 8] = np.nan
-    x[:, 9] = rng.choice([0.0, -0.0, -1.5, 2.0, -0.25], ROWS)  # zeros of both signs and negatives
+    x[:, 7] = rng.integers(8, 12, rows).astype(float)  # small integers: many ties
+    x[rng.random(rows) < 0.1, 8] = np.inf
+    x[rng.random(rows) < 0.1, 8] = -np.inf
+    x[rng.random(rows) < 0.1, 8] = np.nan
+    x[:, 9] = rng.choice([0.0, -0.0, -1.5, 2.0, -0.25], rows)  # zeros of both signs and negatives
     x[:, 10] = 0.1  # equal values whose mean is rounded
-    x[:, 11] = np.round(1e7 + np.cumsum(rng.normal(0, 0.01, ROWS)), 3)  # large values, small changes
-    gaps = rng.random((ROWS, 4)) < 0.2
+    x[:, 11] = np.round(1e7 + np.cumsum(rng.normal(0, 0.01, rows)), 3)  # large values, small changes
+    gaps = rng.random((rows, cols - 12)) < 0.2  # every column after the 12th
     x[:, 12:][gaps] = np.nan
     return x
 
 
-def _volume(rng: np.random.Generator) -> np.ndarray:
-    y = rng.integers(1, 6, (ROWS, COLS)) * 100.0 + np.round(rng.random((ROWS, COLS)), 1)
-    y[rng.random((ROWS, COLS)) < 0.12] = np.nan
+def _volume(rng: np.random.Generator, rows: int, cols: int) -> np.ndarray:
+    y = rng.integers(1, 6, (rows, cols)) * 100.0 + np.round(rng.random((rows, cols)), 1)
+    y[rng.random((rows, cols)) < 0.12] = np.nan
     y[:, 6] = 300.0  # a constant column: CORR is NaN
     y[:, 13] = y[:, 12]  # columns 12 and 13 share their values
     return y
 
 
-def _condition(rng: np.random.Generator) -> np.ndarray:
-    c = rng.choice([0.0, 0.0, 1.0, 2.5, -1.0], (ROWS, COLS))
-    c[rng.random((ROWS, COLS)) < 0.1] = np.nan
-    c[rng.random((ROWS, COLS)) < 0.02] = np.inf
+def _condition(rng: np.random.Generator, rows: int, cols: int) -> np.ndarray:
+    c = rng.choice([0.0, 0.0, 1.0, 2.5, -1.0], (rows, cols))
+    c[rng.random((rows, cols)) < 0.1] = np.nan
+    c[rng.random((rows, cols)) < 0.02] = np.inf
     c[:, 5] = np.nan
     return c
 
@@ -171,11 +180,11 @@ def cases() -> list[dict]:
     return found
 
 
-def write(out: Path) -> list[dict]:
+def write(out: Path, seed: int = SEED, rows: int = ROWS, cols: int = COLS) -> list[dict]:
     """The inputs and each case's Python result as .npy under out (made if missing), with cases.json. Into an empty
     directory: tools.fixtures.replace gives one and swaps it in, so a failure here leaves the old fixtures whole."""
     out.mkdir(parents=True, exist_ok=True)
-    grids = inputs(np.random.default_rng(SEED))
+    grids = inputs(np.random.default_rng(seed), rows, cols)
     for name, grid in grids.items():
         np.save(out / f"input-{name}.npy", np.ascontiguousarray(grid))
     found = cases()
@@ -183,7 +192,7 @@ def write(out: Path) -> list[dict]:
         args = [grids[a] if isinstance(a, str) else a for a in c["args"]]
         result = getattr(ops, c["op"])(*args, *c["params"])
         np.save(out / f"{c['name']}.npy", np.ascontiguousarray(result, dtype=np.float64))
-    document = {"seed": SEED, "inputs": sorted(grids), "cases": [_strict(c) for c in found]}
+    document = {"seed": seed, "shape": [rows, cols], "inputs": sorted(grids), "cases": [_strict(c) for c in found]}
     text = json.dumps(document, indent=1, allow_nan=False) + "\n"
     (out / "cases.json").write_text(text, encoding="utf-8", newline="\n")
     return found
@@ -198,9 +207,16 @@ def _strict(case: dict) -> dict:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--out", type=Path, default=OUT)
+    parser.add_argument("--seed", type=int, default=SEED)
+    parser.add_argument("--rows", type=int, default=ROWS)
+    parser.add_argument("--cols", type=int, default=COLS)
     args = parser.parse_args(argv)
+    try:
+        check_shape(args.rows, args.cols)
+    except ValueError as e:
+        parser.error(str(e))
     found = []
-    replace(args.out, lambda into: found.extend(write(into)))
+    replace(args.out, lambda into: found.extend(write(into, args.seed, args.rows, args.cols)))
     print(f"{len(found)} cases, {len({c['op'] for c in found})} operators -> {args.out}")
     return 0
 
