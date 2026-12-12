@@ -41,7 +41,8 @@ class Check(Model):
 
 
 class TextPosition(Model):
-    """Where in a formula's text (S4.1): lines and columns from 1, end_col just after the last character."""
+    """Where in a formula's text (S4.1) or a strategy's JSON text (S4.9): lines and columns from 1, end_col just after
+    the last character; columns count UTF-16 code units, a JS string's index + 1 (an emoji counts 2)."""
 
     line: int
     col: int
