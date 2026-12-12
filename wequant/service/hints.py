@@ -164,9 +164,9 @@ UNIT = {"week": "周线", "month": "月线"}
 SEE = "能用的函数和字段见公式帮助"
 
 # (code, English message pattern with named groups) -> Chinese template over those groups, for the rules whose words
-# name a part of a formula (S4.1); the first that matches wins.
+# name a part of a formula (S4.1); the first that matches wins. Templates go through str.format: a brace is doubled.
 FORMATS: dict[tuple[str, str], str] = {
-    ("formula_syntax", r"never closed"): "注释少了右大括号 }：每个 { 都要有一个 } 结尾",
+    ("formula_syntax", r"never closed"): "注释少了右大括号 }}：每个 {{ 都要有一个 }} 结尾",
     (
         "formula_syntax",
         r"unexpected character '#'",
