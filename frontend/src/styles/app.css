@@ -575,3 +575,24 @@ a.line:focus-visible { background: var(--soft2); outline: 2px solid var(--acc); 
 .code-trial li { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; padding: 2px 0; border-bottom: 1px dashed var(--line); }
 .code-trial li.off-chain { color: var(--muted); padding-left: 12px; }
 .strat-aside > .seg { align-self: flex-start; }
+
+/* Strategy files (F12): 我的策略's selection and drop, the import dialog, one of several for the code window. */
+.my-strategies { position: relative; }
+.my-strategies.dropping { box-shadow: inset 0 0 0 2px var(--acc); }
+.list-tools { gap: 10px; min-height: 30px; }
+.check-all { gap: 6px; font-size: 13px; cursor: pointer; user-select: none; }
+.strategy-item.picked { box-shadow: inset 0 0 0 2px var(--ink); }
+.strategy-item.fresh { box-shadow: inset 0 0 0 2px var(--acc); background: var(--acc-t); }
+.okbox { padding: 8px 12px; border-radius: 10px; background: var(--green-t); color: var(--green); font-size: 13px; font-weight: 600; gap: 10px; }
+.badge.ok { background: var(--green-t); color: var(--green); }
+.import-dialog { width: min(1120px, 100%); }
+.import-rows { max-height: 52vh; }
+.import-rows td { vertical-align: top; }
+.import-name { width: 100%; min-width: 180px; }
+.import-bad td { background: color-mix(in srgb, var(--red-t) 45%, transparent); }
+.import-what { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; max-width: 460px; }
+.pick-one { width: min(600px, 100%); }
+.pick-list { display: flex; flex-direction: column; gap: 6px; max-height: 52vh; overflow-y: auto; }
+.pick-item { display: flex; flex-direction: column; gap: 3px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--soft); color: var(--ink); text-align: left; font: inherit; cursor: pointer; }
+.pick-item:hover:not(:disabled), .pick-item:focus-visible { background: var(--card); box-shadow: 0 0 0 2px var(--acc); outline: none; }
+.pick-item:disabled { opacity: 0.55; cursor: not-allowed; }

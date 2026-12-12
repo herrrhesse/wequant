@@ -1,11 +1,12 @@
 // Files between the browser and wequant serve: an export op writes into <home>/exports/ and the browser downloads it
 // from GET /api/exports/<name>; an upload goes to PUT /api/imports/<name> and the import op reads the returned path.
+// (Strategy files are not uploaded: their text goes to strategy_import_preview and strategy_import, see StrategyFiles.)
 import { ApiError, call, Unreachable } from "./http.ts";
 import type { Operation, Operations } from "./operations.gen";
 import type { ErrorBody } from "./types.gen";
 
 type ExportOp = "data_export" | "runs_export" | "strategy_export";
-type ImportOp = "data_import" | "runs_import" | "strategy_import";
+type ImportOp = "data_import" | "runs_import";
 
 /** Run an export and hand the file to the browser as a download. */
 export async function exportFile<O extends ExportOp>(op: O, request: Operations[O]["request"]): Promise<void> {

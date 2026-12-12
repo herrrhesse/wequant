@@ -1858,7 +1858,7 @@ test("代码模式: a strategy file dropped on the code window replaces the text
   await expect(page.locator(".strat-bar").getByRole("status")).toHaveText(/^一次只载入一个文件：拖进来 2 个，载入的是第一个 a\.json。已载入 a\.json/);
 });
 
-test("代码模式: 打开文件… loads a UTF-16 file; a file of several strategies (or an old export), a binary file and one over the backend's limit are refused, saying why, and the text stays", async ({ page }) => {
+test("代码模式: 打开文件… loads a UTF-16 file; a file of several strategies asks which one; an old export loads its strategy; a binary file and one over the backend's limit are refused, saying why, and the text stays", async ({ page }) => {
   await newCode(page);
   const box = codeBox(page);
   const input = page.getByRole("region", { name: "策略代码" }).locator("input[type=file]");
@@ -1869,13 +1869,20 @@ test("代码模式: 打开文件… loads a UTF-16 file; a file of several strat
   await expect(note).toHaveText("已载入 动量.json（可以撤销）");
   await expect(codeState(page)).toHaveText(/^没有错误/);
   const before = await box.inputValue();
-  // Several strategies in one file: imported in 我的策略, not loaded here.
+  // Several strategies in one file: which one is asked; closing the choice leaves the text.
   await input.setInputFiles({ name: "两个.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify([{ top_n: 3 }, { name: "b", strategy: { top_n: 5 } }])) });
-  await expect(note).toHaveText("没有载入 两个.json：这个文件里有 2 个策略，请用“我的策略”里的导入。");
+  const pick = page.getByRole("dialog", { name: "选一个策略载入" });
+  await expect(pick.locator(".pick-item")).toHaveCount(2);
+  await pick.getByRole("button", { name: "取消" }).click();
+  await expect(pick).toHaveCount(0);
   await expect(box).toHaveValue(before);
-  const exported = { format: 1, id: "s-x", name: "动量", versions: [{ note: "", strategy: { top_n: 3 } }, { note: "", strategy: { top_n: 5 } }] };
+  // An old export holds one strategy: its current version loads (as written in the file), undoably.
+  const old = `动量-${STAMP}`;
+  const exported = { format: 1, id: "s-x", name: old, versions: [{ note: "", strategy: { top_n: 3 } }, { note: "", strategy: { top_n: 5 } }] };
   await dropFiles(page, box, [{ name: "动量.wqstrategy", text: JSON.stringify(exported) }]);
-  await expect(note).toHaveText("没有载入 动量.wqstrategy：这个文件里有 1 个策略，请用“我的策略”里的导入。");
+  await expect(note).toHaveText(`已载入 动量.wqstrategy 里的“${old}”（可以撤销）`);
+  await expect(box).toHaveValue('{"top_n":5}');
+  await box.press("Control+z");
   await expect(box).toHaveValue(before);
   await input.setInputFiles({ name: "chart.png", mimeType: "image/png", buffer: Buffer.from(PNG) });
   await expect(note).toHaveText("没有载入 chart.png：这不是文本文件。策略文件是 .json 或 .txt 这样的文本。");
@@ -1885,9 +1892,9 @@ test("代码模式: 打开文件… loads a UTF-16 file; a file of several strat
   await expect(box).toHaveValue(before);
 });
 
-test("策略列表: a strategy file dropped on the list starts a new code strategy named after the file; unsaved changes it would replace are asked about first, in the page", async ({ page, request }) => {
+test("新建策略: a strategy file dropped on the page starts a new code strategy named after the file; unsaved changes it would replace are asked about first, in the page", async ({ page, request }) => {
   const kdj = await kdjExample(request);
-  await page.goto("#/strategy?view=list");
+  await page.goto("#/strategy?new=pick");
   await expect(page.locator(".list-grid")).toBeVisible();
   await dropFiles(page, page.locator(".list-grid"), [{ name: "周线 KDJ.json", text: kdj }], async () => {
     await expect(page.locator(".page-drop")).toHaveText("松开：用这个文件新建一个代码策略");
@@ -1897,8 +1904,8 @@ test("策略列表: a strategy file dropped on the list starts a new code strate
   await expect(page.getByLabel("策略名称")).toHaveValue("周线 KDJ");
   await expect(page.locator(".strat-bar").getByRole("status")).toHaveText("已用 周线 KDJ.json 新建代码策略，还没保存");
   await expect(page.locator(".strat-bar .tag.code-tag")).toBeVisible();
-  // The new strategy is not saved; another file dropped on the list would replace it: asked first.
-  await page.goto("#/strategy?view=list");
+  // The new strategy is not saved; another file dropped here would replace it: asked first.
+  await page.goto("#/strategy?new=pick");
   await dropFiles(page, page.locator(".list-grid"), [{ name: "另一个.txt", text: '{"top_n": 3}\n' }]);
   const ask = page.getByRole("alertdialog", { name: "新建代码策略" });
   await expect(ask).toContainText("还有没保存的修改。用 另一个.txt 新建代码策略，这些修改会丢掉。");
@@ -1941,4 +1948,195 @@ test("today: each picked stock of a followed strategy opens its stock page for t
   await page.goBack();
   await card.getByRole("link", { name: `e2e-preset-${STAMP}` }).click();
   await expect(page).toHaveURL(new RegExp(`#/picks\\?id=${preset}`));
+});
+
+// F12 (S4.10): strategy files are plain JSON, one strategy or several; 我的策略 exports a selection and imports with a
+// preview; the code window loads one of several.
+const exportedText = async (request: APIRequestContext, ids: string[], history: boolean) => {
+  const out = await (await request.post("api/strategy_export", { data: { ids, history } })).json();
+  return (await request.get(`api/exports/${encodeURIComponent(basename(out.path))}`)).text();
+};
+const download = async (page: Page, click: () => Promise<void>) => {
+  const d = page.waitForEvent("download");
+  await click();
+  const got = await d;
+  return { name: got.suggestedFilename(), text: (await import("node:fs")).readFileSync((await got.path())!, "utf8") };
+};
+const listRegion = (page: Page) => page.getByRole("region", { name: "我的策略" });
+const importDialog = (page: Page) => page.getByRole("dialog", { name: "导入策略" });
+const indeterminate = (box: Locator) => box.evaluate((x: HTMLInputElement) => x.indeterminate);
+
+test("我的策略: 全选 is checked, half or not as strategies are chosen; one chosen exports the strategy itself named after it (a code strategy as typed); several with their history export one array; a row's 导出 exports that one alone", async ({ page, request }) => {
+  const code = `{\n  "factors": [{"name": "20 日涨幅", "expr": {"text": "C / REF(C, 20) - 1"}}],\n  "top_n": 6\n}`;
+  const a = await (await request.post("api/strategy_save", { data: { code, name: `e2e-f12-code-${STAMP}` } })).json();
+  const b = await (await request.post("api/strategy_save", { data: { strategy: { ...spec, top_n: 7 }, name: `e2e-f12-form-${STAMP}` } })).json();
+  await request.post("api/strategy_save", { data: { strategy: { ...spec, top_n: 8 }, id: b.id, note: "改成 8 只" } });
+  await page.goto("#/strategy?view=list");
+  const list = listRegion(page);
+  const all = list.getByRole("toolbar", { name: "选中的策略" }).getByRole("checkbox", { name: "全选" });
+  await expect(all).not.toBeChecked();
+  expect(await indeterminate(all)).toBe(false);
+  await list.getByRole("checkbox", { name: `选中 ${a.name}` }).check();
+  expect(await indeterminate(all)).toBe(true);
+  const one = await download(page, () => list.getByRole("button", { name: "导出选中的 1 个" }).click());
+  expect(one.name).toBe(`${a.name}.json`);
+  expect(one.text).toBe(`${code}\n`);
+  await list.getByRole("checkbox", { name: `选中 ${b.name}` }).check();
+  await list.getByLabel("带上历史版本").check();
+  const two = await download(page, () => list.getByRole("button", { name: "导出选中的 2 个" }).click());
+  expect(two.name).toMatch(/^策略-\d{4}-\d{2}-\d{2}\.json$/);
+  const doc = JSON.parse(two.text) as { name: string; mode: string; strategy: object; history?: { note?: string }[] }[];
+  expect(doc.map((x) => x.name).sort()).toEqual([a.name, b.name].sort());
+  const form = doc.find((x) => x.name === b.name)!;
+  expect(form.mode).toBe("form");
+  expect(form.history).toHaveLength(1);
+  expect(doc.find((x) => x.name === a.name)!.history).toBeUndefined();
+  // 全选 chooses every strategy, again none.
+  await all.click();
+  await expect(all).toBeChecked();
+  expect(await indeterminate(all)).toBe(false);
+  const n = await list.locator(".strategy-item").count();
+  await expect(list.getByRole("button", { name: `导出选中的 ${n} 个` })).toBeVisible();
+  await all.click();
+  await expect(all).not.toBeChecked();
+  await expect(list.getByRole("button", { name: /^导出选中的/ })).toHaveCount(0);
+  // A row's 导出: that strategy alone, without its history.
+  const row = await download(page, () => list.locator(".strategy-item", { has: page.getByRole("link", { name: b.name, exact: true }) }).getByRole("button", { name: "导出" }).click());
+  expect(row.name).toBe(`${b.name}.json`);
+  expect(Array.isArray(JSON.parse(row.text))).toBe(false);
+  expect(JSON.parse(row.text).top_n).toBe(8);
+});
+
+test("导入: an export of several with history imports back the same strategies (same hashes and versions); ones already in the library start unchosen, names taken get (2) as the dialog says, a name edited is kept; the list says what came and marks it", async ({ page, request }) => {
+  const a = await (await request.post("api/strategy_save", { data: { strategy: { ...spec, top_n: 9 }, name: `e2e-f12-trip-a-${STAMP}` } })).json();
+  await request.post("api/strategy_save", { data: { strategy: { ...spec, top_n: 10 }, id: a.id, note: "第二版" } });
+  const b = await (await request.post("api/strategy_save", { data: { code: '{"top_n": 4, "factors": [{"name": "量", "expr": {"text": "MA(V, 5)"}}]}', name: `e2e-f12-trip-b-${STAMP}` } })).json();
+  const text = await exportedText(request, [a.id, b.id], true);
+  await page.goto("#/strategy?view=list");
+  await listRegion(page).locator("input[type=file]").setInputFiles({ name: "两个.json", mimeType: "application/json", buffer: Buffer.from(text) });
+  const d = importDialog(page);
+  const rows = d.getByRole("table", { name: "文件里的策略" }).locator("tbody tr");
+  await expect(rows).toHaveCount(2);
+  await expect(d.getByRole("status", { name: "已选" })).toHaveText("已选 0 / 共 2 个");
+  await expect(rows.nth(0)).toContainText(`已有同名，改为 ${a.name} (2)`);
+  await expect(rows.nth(0)).toContainText(`库里已经有：${a.name}`);
+  await expect(rows.nth(0).getByRole("checkbox")).not.toBeChecked();
+  await expect(rows.nth(0).locator("td").nth(3)).toHaveText("2");
+  await expect(rows.nth(1).getByLabel("第 2 个策略的模式")).toHaveValue("code");
+  await expect(d.getByRole("button", { name: "导入选中的 0 个" })).toBeDisabled();
+  await d.getByRole("checkbox", { name: "全选" }).check();
+  await expect(d.getByRole("status", { name: "已选" })).toHaveText("已选 2 / 共 2 个");
+  await rows.nth(1).getByLabel("第 2 个策略的名字").fill(`${b.name}-改`);
+  await d.getByRole("button", { name: "导入选中的 2 个" }).click();
+  await expect(d).toHaveCount(0);
+  await expect(page).toHaveURL(/view=list/);
+  await expect(page.getByRole("status", { name: "导入结果" })).toContainText(`已导入 2 个策略：${a.name} (2)、${b.name}-改`);
+  await expect(listRegion(page).locator(".strategy-item.fresh")).toHaveCount(2);
+  const rowsNow = (await (await request.post("api/strategy_list", { data: {} })).json()).rows as { name: string; current_hash: string; versions: number; mode: string }[];
+  const got = (name: string) => rowsNow.find((r) => r.name === name)!;
+  expect(got(`${a.name} (2)`).current_hash).toBe(got(a.name).current_hash);
+  expect(got(`${a.name} (2)`).versions).toBe(2);
+  expect(got(`${b.name}-改`).current_hash).toBe(got(b.name).current_hash);
+  expect(got(`${b.name}-改`).mode).toBe("code");
+  // Another strategy page forgets the mark.
+  await page.goto("#/strategy?new=pick");
+  await page.goto("#/strategy?view=list");
+  await expect(listRegion(page).locator(".strategy-item.fresh")).toHaveCount(0);
+});
+
+test("导入: rows with errors cannot be chosen and open in the code window to be fixed; 全选 takes every row that can be imported; a file that is not JSON says where and opens in the code window", async ({ page }) => {
+  const good = `e2e-f12-good-${STAMP}`;
+  const bad = `e2e-f12-bad-${STAMP}`;
+  const file = JSON.stringify([{ name: good, strategy: { ...spec, top_n: 11 } }, { name: bad, strategy: { top_n: 3, factors: [{ name: "x", expr: { text: "CROS(C, MA(C, 5))" } }] } }, spec], null, 2);
+  await page.goto("#/strategy?view=list");
+  const list = listRegion(page);
+  await list.locator("input[type=file]").setInputFiles({ name: "三个.json", mimeType: "application/json", buffer: Buffer.from(file) });
+  const d = importDialog(page);
+  const rows = d.locator("tbody tr");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0).getByRole("checkbox")).toBeChecked();
+  await expect(rows.nth(0)).toContainText("通过");
+  await expect(rows.nth(1).getByRole("checkbox")).toBeDisabled();
+  await expect(rows.nth(1)).toContainText("1 个错误");
+  await expect(rows.nth(1)).toContainText(/第 \d+ 行第 \d+ 列：.*CROS/);
+  // Already in the library (the same strategy as the preset): not chosen at first, 全选 takes it.
+  await expect(rows.nth(2)).toContainText("库里已经有：");
+  await expect(rows.nth(2).getByRole("checkbox")).not.toBeChecked();
+  const all = d.getByRole("checkbox", { name: "全选" });
+  expect(await indeterminate(all)).toBe(true);
+  await all.click();
+  await expect(d.getByRole("status", { name: "已选" })).toHaveText("已选 2 / 共 3 个");
+  expect(await indeterminate(all)).toBe(false);
+  await all.click();
+  await expect(d.getByRole("status", { name: "已选" })).toHaveText("已选 0 / 共 3 个");
+  // The row with an error opens as a new code strategy with its text.
+  await rows.nth(1).getByRole("button", { name: "在代码窗口打开" }).click();
+  await expect(d).toHaveCount(0);
+  const box = codeBox(page);
+  await expect(box).toHaveValue(/"CROS\(C, MA\(C, 5\)\)"/);
+  expect(JSON.parse(await box.inputValue()).top_n).toBe(3);
+  await expect(page.getByLabel("策略名称")).toHaveValue(bad);
+  await expect(page.locator(".strat-bar").getByRole("status")).toHaveText(`已用 三个.json 里的“${bad}”新建代码策略，还没保存`);
+  await expect(codeState(page)).toHaveText(/1 个错误/);
+  // A file that is not JSON: where it breaks, and the code window for it.
+  await page.goto("#/strategy?view=list");
+  await list.locator("input[type=file]").setInputFiles({ name: "坏.json", mimeType: "application/json", buffer: Buffer.from('{\n  "top_n": 3,,\n}\n') });
+  await expect(d).toContainText("文件本身有问题，读不出策略：");
+  await expect(d.locator(".serrors")).toContainText(/第 2 行第 \d+ 列/);
+  await d.getByRole("button", { name: "在代码窗口打开" }).click();
+  const ask = page.getByRole("alertdialog", { name: "新建代码策略" });
+  await ask.getByRole("button", { name: "新建并载入" }).click();
+  await expect(box).toHaveValue('{\n  "top_n": 3,,\n}\n');
+});
+
+test("导入: a file dropped on 我的策略 opens the import dialog (松开导入策略文件 while dragging); its one strategy is chosen and imports as typed; an old .wqstrategy imports with its versions", async ({ page, request }) => {
+  const one = `{\n    "top_n": 12,\n    "factors": [{"name": "动量", "expr": {"text": "C / REF(C, 10) - 1"}}]\n}\n`;
+  await page.goto("#/strategy?view=list");
+  const list = listRegion(page);
+  await dropFiles(page, list, [{ name: `单个-${STAMP}.json`, text: one }], async () => {
+    await expect(list.locator(".code-drop")).toHaveText("松开导入策略文件");
+  });
+  const d = importDialog(page);
+  await expect(d.locator("tbody tr")).toHaveCount(1);
+  await expect(d.locator("tbody tr").getByRole("checkbox")).toBeChecked();
+  await expect(d.getByLabel("第 1 个策略的名字")).toHaveValue(`单个-${STAMP}`);
+  await d.getByRole("button", { name: "导入选中的 1 个" }).click();
+  await expect(page.getByRole("status", { name: "导入结果" })).toContainText(`已导入 1 个策略：单个-${STAMP}`);
+  const rows = (await (await request.post("api/strategy_list", { data: {} })).json()).rows as { id: string; name: string; versions: number }[];
+  const made = rows.find((r) => r.name === `单个-${STAMP}`)!;
+  expect((await (await request.post("api/strategy_show", { data: { id: made.id } })).json()).code).toBe(one);
+  // An old .wqstrategy (no longer written): imported in the form, with both versions.
+  const old = { format: 1, id: "s-old", name: `旧-${STAMP}`, versions: [{ note: "第一版", strategy: { ...spec, top_n: 13 } }, { note: "", strategy: { ...spec, top_n: 14 } }] };
+  await list.locator("input[type=file]").setInputFiles({ name: "旧.wqstrategy", mimeType: "application/octet-stream", buffer: Buffer.from(JSON.stringify(old)) });
+  await expect(d.getByText("旧的 .wqstrategy 文件")).toBeVisible();
+  await expect(d.getByLabel("第 1 个策略的模式")).toHaveValue("form");
+  await d.getByRole("button", { name: "导入选中的 1 个" }).click();
+  await expect(page.getByRole("status", { name: "导入结果" })).toContainText(`已导入 1 个策略：旧-${STAMP}`);
+  const after = (await (await request.post("api/strategy_list", { data: {} })).json()).rows as { name: string; versions: number; mode: string }[];
+  expect(after.find((r) => r.name === `旧-${STAMP}`)).toMatchObject({ versions: 2, mode: "form" });
+});
+
+test("代码模式: a file of several strategies dropped on the code window asks which one; the one chosen loads as written in the file (undoably); 全部导入… opens the import dialog on the same file", async ({ page }) => {
+  const items = [{ name: `甲-${STAMP}`, strategy: { top_n: 2 } }, { name: `乙-${STAMP}`, strategy: { ...spec, top_n: 15 } }, { top_n: 1 }];
+  const file = JSON.stringify(items, null, 2);
+  await newCode(page);
+  const box = codeBox(page);
+  await dropFiles(page, box, [{ name: "几个.json", text: file }]);
+  const pick = page.getByRole("dialog", { name: "选一个策略载入" });
+  await expect(pick).toContainText("几个.json 里有 3 个策略，选一个载入代码窗口。");
+  await expect(pick.locator(".pick-item")).toHaveCount(3);
+  await pick.getByRole("button", { name: new RegExp(`乙-${STAMP}`) }).click();
+  await expect(pick).toHaveCount(0);
+  expect(JSON.parse(await box.inputValue())).toEqual(items[1]!.strategy);
+  await expect(box).toHaveValue(JSON.stringify(items[1]!.strategy, null, 2).replace(/\n/g, "\n    "));
+  await expect(page.locator(".strat-bar").getByRole("status")).toHaveText(`已载入 几个.json 里的“乙-${STAMP}”（可以撤销）`);
+  await box.press("Control+z");
+  await expect(box).toHaveValue("{}\n");
+  await dropFiles(page, box, [{ name: "几个.json", text: file }]);
+  await pick.getByRole("button", { name: "全部导入…" }).click();
+  const d = importDialog(page);
+  await expect(d.locator("tbody tr")).toHaveCount(3);
+  await d.getByRole("button", { name: "取消" }).click();
+  await expect(d).toHaveCount(0);
+  await expect(box).toHaveValue("{}\n");
 });
