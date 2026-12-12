@@ -1,8 +1,10 @@
-// The one way the UI reaches the backend: `wequant serve`, POST /api/<operation> (routes from the schema snapshot).
+// The one way the UI reaches the backend: `wequant serve`, POST /api/<operation> (routes from the schema snapshot), or
+// in the desktop app the IPC transport (transport.ts), which `call` hands each call to.
 // Request and result types come from operations.gen.ts; an error is the backend's ErrorBody, or "unreachable" when
 // nothing that speaks the API answered. Every API request carries the token of this start of the server, which the page
 // reads from GET /api/token (a page of another site cannot read it) and reads again when the server has restarted.
 import { ROUTES, type Operation, type Operations } from "./operations.gen.ts";
+import { IPC, ipc } from "./transport.ts";
 import type { ErrorBody } from "./types.gen";
 
 /** The backend answered with an ErrorBody (422 USAGE, 404, 409 LOCKED, 503, 500 ...). */
@@ -29,7 +31,7 @@ export class Unreachable extends Error {
 
 export type Reply = { kind: "ok"; value: unknown } | { kind: "error"; body: ErrorBody } | { kind: "unreachable" };
 
-function isErrorBody(v: unknown): v is ErrorBody {
+export function isErrorBody(v: unknown): v is ErrorBody {
   return typeof v === "object" && v !== null && typeof (v as ErrorBody).exit === "number" && typeof (v as ErrorBody).name === "string";
 }
 
@@ -49,7 +51,7 @@ export function classify(status: number, text: string): Reply {
 /** Listeners told when the backend becomes unreachable or answers again (the App shows a full-page notice). */
 const listeners = new Set<(down: boolean) => void>();
 let down = false;
-function setDown(value: boolean) {
+export function setDown(value: boolean) {
   if (value === down) return;
   down = value;
   for (const l of listeners) l(down);
@@ -123,6 +125,10 @@ export async function authorized(path: string, init: RequestInit): Promise<Respo
 
 /** Call one operation. Rejects with ApiError or Unreachable. */
 export async function call<O extends Operation>(op: O, request: Operations[O]["request"], signal?: AbortSignal): Promise<Operations[O]["result"]> {
+  if (IPC) {
+    const transport = await ipc().catch((e: unknown) => Promise.reject(noBackend(e, op)));
+    return transport.call(op, request, signal);
+  }
   // Every service operation is POST /api/<name>; one newer than the generated routes still goes there.
   const { method, path } = ROUTES[op] ?? { method: "POST", path: `/api/${op}` };
   let response: Response;
@@ -158,4 +164,11 @@ export function curl<O extends Operation>(op: O, request: Operations[O]["request
   const { method, path } = ROUTES[op];
   const body = JSON.stringify(request).replaceAll("'", "'\\''");
   return `curl -s -X ${method} ${origin}${path} -H 'content-type: application/json' -H "${TOKEN_HEADER}: $WEQUANT_TOKEN" -d '${body}'`;
+}
+
+/** The same request for `wq op`, the Rust version's development command, which answers as the desktop app does: the
+ * request as JSON on stdin. */
+export function wqCommand<O extends Operation>(op: O, request: Operations[O]["request"]): string {
+  const body = JSON.stringify(request).replaceAll("'", "'\\''");
+  return `printf '%s' '${body}' | wq op ${op}`;
 }

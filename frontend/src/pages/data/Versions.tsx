@@ -3,8 +3,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useCall, useCallMutation } from "../../api/client";
-import { exportFile, importFile, size } from "../../api/files";
-import { FileButton } from "../../components/FileButton";
+import { EXPORTED, exportFile, importFile, size } from "../../api/files";
+import { ImportButton } from "../../components/FileButton";
 import { NumInput } from "../../components/NumInput";
 import { Problem } from "../../components/Problem";
 import { localTime } from "../../format";
@@ -35,7 +35,7 @@ export function Versions() {
       <div className="card-head">
         <h2>版本历史</h2>
         <span className="push" />
-        <FileButton
+        <ImportButton
           accept=".wqver"
           onFile={(f) =>
             void run(async () => {
@@ -46,7 +46,7 @@ export function Versions() {
           }
         >
           从文件导入版本
-        </FileButton>
+        </ImportButton>
       </div>
       <span className="small muted">
         版本号是数据的最新交易日加当天第几版，例如 20261107.2 是数据到 2026 年 11 月 7 日的第 2 版。自动保留最近 {settings.data?.keep_versions ?? "—"} 个版本，另外保留固定的版本。切换到旧版本后，选股、回测和个股都按它计算，顶部会一直提示。
@@ -70,7 +70,7 @@ export function Versions() {
               <button type="button" className="btn sm soft" disabled={pin.isPending} onClick={() => void run(() => pin.mutateAsync({ version: v.id, pinned: !isPinned }), isPinned ? "已取消固定" : "已固定，不会被自动清理")}>
                 {isPinned ? "取消固定" : "固定"}
               </button>
-              <button type="button" className="btn sm soft" onClick={() => void run(() => exportFile("data_export", { data_version: v.id }), "已导出，浏览器开始下载")}>
+              <button type="button" className="btn sm soft" onClick={() => void run(() => exportFile("data_export", { data_version: v.id }), EXPORTED)}>
                 导出
               </button>
               <button

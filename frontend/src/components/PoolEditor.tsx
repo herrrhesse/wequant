@@ -6,6 +6,7 @@ import { useCall, useCallMutation } from "../api/client";
 import { call } from "../api/http";
 import type { PoolOut, PoolStock, UnparsedItem } from "../api/types.gen";
 import { useDebounced } from "../hooks";
+import { confirmed } from "./confirmed";
 import { FileButton } from "./FileButton";
 import { Problem } from "./Problem";
 import { readText, Unparsed } from "./Unparsed";
@@ -232,7 +233,7 @@ export function PoolEditor({ id, onClose, onSaved }: { id: string | null; onClos
                   type="button"
                   className="btn ghost"
                   onClick={async () => {
-                    if (!window.confirm(`删除股票池“${title}”？已经用了它的策略不受影响，它们保存的是一份名单。`)) return;
+                    if (!(await confirmed(`删除股票池“${title}”？已经用了它的策略不受影响，它们保存的是一份名单。`))) return;
                     await remove.mutateAsync({ id });
                     onClose();
                   }}
