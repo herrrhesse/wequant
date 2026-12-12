@@ -35,6 +35,18 @@ The desktop workflow (`.github/workflows/desktop.yml`, driven by `tools/desktop/
 and keeps them as artifacts. It signs them with a throwaway key made for that run, then checks that v0.1.0 updates
 itself to v0.2.0 through the updater from a local server.
 
+## Licenses
+
+The app's dependencies follow the root `deny.toml`, which covers the whole workspace with this app (`cargo deny check`
+in ci.yml): permissive licenses for every crate, MPL-2.0 crate by crate, GPL, LGPL and AGPL never
+(`tools/tests/test_license_policy.py` fails if one is ever allowed).
+
+`frontend/public/THIRD-PARTY-LICENSES.md` lists every crate in the executable on either system and every npm package
+in the pages, with their license texts. The About page (#/about) shows it, and the installers put it beside the app
+(`bundle.resources`). After changing dependencies, run `npm run build` in `frontend/`, then
+`python tools/desktop/licenses.py` (needs cargo-about 0.9.3), and commit the file: the workflow's `licenses` job
+makes it again and fails on any difference.
+
 ## Screens on CI
 
 The workflow's `screens` job captures the real pages in the app's window on both webviews, WebKitGTK on Linux (on an

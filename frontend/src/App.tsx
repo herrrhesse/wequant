@@ -18,6 +18,7 @@ const PicksPage = lazy(() => import("./pages/picks/PicksPage").then((m) => ({ de
 const BacktestPage = lazy(() => import("./pages/backtest/BacktestPage").then((m) => ({ default: m.BacktestPage })));
 const StrategyPage = lazy(() => import("./pages/strategy/StrategyPage").then((m) => ({ default: m.StrategyPage })));
 const SetupPage = lazy(() => import("./pages/setup/SetupPage").then((m) => ({ default: m.SetupPage })));
+const AboutPage = lazy(() => import("./pages/about/AboutPage").then((m) => ({ default: m.AboutPage })));
 
 export function App() {
   const prefs = usePrefs();
@@ -41,7 +42,12 @@ export function App() {
     <UiContext.Provider value={{ dev: prefs.dev, conv: prefs.conv, look: `${prefs.theme}/${prefs.conv}` }}>
       <div className="app">
         <Header page={route.page} {...prefs} />
-        {down ? (
+        {route.page === "about" ? (
+          // Needs no backend: it opens even when the backend is down or the data folder is not set up.
+          <Suspense fallback={loading}>
+            <AboutPage />
+          </Suspense>
+        ) : down ? (
           <BackendDown onRetry={retry} />
         ) : (
           <Suspense fallback={loading}>
@@ -64,6 +70,11 @@ export function App() {
             )}
           </Suspense>
         )}
+        <footer className="app-foot">
+          <a href={href.about()} aria-current={route.page === "about" ? "page" : undefined}>
+            {tx.about.footer(__APP_VERSION__)}
+          </a>
+        </footer>
       </div>
     </UiContext.Provider>
   );

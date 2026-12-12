@@ -1,10 +1,21 @@
-# cargo deny check: the crates the workspace depends on must have no known advisory, a license on this list and come
-# from crates.io.
+# cargo deny check, for the whole workspace including the desktop app (src-tauri, wq-app): the crates it depends on
+# must have no known advisory, a license this file allows, and come from crates.io.
+#
+# License policy:
+# - Permissive licenses are allowed for every crate (the allow list below).
+# - MPL-2.0 is allowed only crate by crate (the exceptions below). Each entry says what the crate is for and whether
+#   it goes into the released app. For a crate that does, MPL-2.0 section 3.2 applies: the app's third-party license
+#   file (frontend/public/THIRD-PARTY-LICENSES.md, made by tools/desktop/licenses.py) names its exact version and
+#   where its source is.
+# - GPL, LGPL and AGPL, in any form (-only, -or-later, WITH an exception), are never allowed. cargo-deny 0.22 has no
+#   deny key for licenses: anything not allowed here is refused. tools/tests/test_license_policy.py fails CI if one
+#   of them ever appears in allow or exceptions.
 
 [graph]
 all-features = true
-# The desktop app (src-tauri) has a deny.toml of its own: Tauri needs a few more licenses, crate by crate.
-exclude = ["wq-app"]
+# The app ships for Linux and Windows only, so the checks cover the crates of those two targets; crates only macOS,
+# mobile or wasm use stay out (rustls-platform-verifier's wasm root certificates, for one, are CDLA-Permissive-2.0).
+targets = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
 
 [advisories]
 version = 2
@@ -16,8 +27,23 @@ allow = [
     "MIT",
     "Apache-2.0",
     "Unicode-3.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Apache-2.0 WITH LLVM-exception",
 ]
 confidence-threshold = 0.9
+exceptions = [
+    # In the released app: dirs-sys <- dirs <- tauri, tauri-plugin-updater (the app's data and config folders).
+    { crate = "option-ext", allow = ["MPL-2.0"] },
+    # Build only, not in the released app: tauri-utils' HTML handling, used by tauri-build (build.rs) and by
+    # tauri-codegen (the generate_context! macro) to embed the frontend at compile time.
+    { crate = "cssparser", allow = ["MPL-2.0"] },
+    { crate = "cssparser-macros", allow = ["MPL-2.0"] },
+    { crate = "dtoa-short", allow = ["MPL-2.0"] },
+    { crate = "selectors", allow = ["MPL-2.0"] },
+]
 
 [bans]
 multiple-versions = "warn"

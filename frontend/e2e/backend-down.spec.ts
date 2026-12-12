@@ -9,3 +9,15 @@ test("without a backend the page says how to start it", async ({ page }) => {
   await expect(page.getByRole("alert", { name: "后端未启动" })).toBeVisible();
   await expect(page.getByText("wequant serve").first()).toBeVisible();
 });
+
+test("关于 needs no backend: the version and the third-party licenses", async ({ page }) => {
+  await page.goto(process.env.WQ_NOAPI_URL ?? "http://127.0.0.1:4180/");
+  await page.getByRole("link", { name: /^关于 WeQuant · 版本 \d+\.\d+\.\d+/ }).click();
+  await expect(page).toHaveURL(/#\/about$/);
+  await expect(page.getByRole("heading", { name: "关于 WeQuant 微框" })).toBeVisible();
+  const licenses = page.getByRole("region", { name: "第三方组件的许可证" }).getByLabel("第三方组件的许可证");
+  await expect(licenses).toContainText("# WeQuant: third-party licenses");
+  // MPL-2.0 section 3.2: the one MPL-2.0 crate in the executable, its exact version and where its source is.
+  await expect(licenses).toContainText(/- option-ext \d+\.\d+\.\d+: https:\/\/crates\.io\/crates\/option-ext\//);
+  await expect(licenses).toContainText("| react |");
+});
