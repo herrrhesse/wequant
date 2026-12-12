@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { useCall, useCallMutation } from "../../api/client";
 import type { StrategySpec } from "../../api/types.gen";
 import { CodeBox, type CodeBoxHandle } from "../../components/code/CodeBox";
+import { FileButton } from "../../components/FileButton";
 import { IssueList } from "../../components/code/IssueList";
 import { formatJson } from "../../components/code/json";
 import { Problem } from "../../components/Problem";
@@ -18,12 +19,21 @@ import { follows, setFollow } from "../../local";
 import { href } from "../../router";
 import { marksOf, toIssue, useCodeCheck, useFullCheck, useLastGood, type CodeCheckResult, type CodeLayer } from "../../strategy/code";
 import { PAGE_DRAFT, writePageDraft } from "../../strategy/pageDraft";
+import { readStrategyFile, type FileText } from "../../strategy/codeFile";
+import { clearOpenedNote, peekOpenedNote, useCodeDropTarget, useDragging } from "../../strategy/fileDrop";
 import { CodeHelp } from "./CodeHelp";
 import { History } from "./History";
 import { Preview, stepName } from "./Preview";
 import { st } from "./text";
 
 const LAST = "wequant.strategy.last";
+/** File types the code window opens. */
+export const CODE_FILES = ".json,.txt,application/json,text/plain";
+
+/** Why a file did not load, in the page's words. */
+export function refusal(file: string, r: Extract<FileText, { ok: false }>): string {
+  return r.why === "many" ? st.code.many(file, r.count) : r.why === "not_text" ? st.code.notText(file) : st.code.tooLong(file, r.chars);
+}
 const WRAP = "wequant.code.wrap";
 
 /** Whether long lines wrap in the code box: on unless turned off, kept per browser. */
@@ -56,11 +66,28 @@ export function CodeEditor({ origin, savedCode, initial }: { origin: Origin | nu
   const [name, setName] = useState(initial?.name ?? origin?.name ?? st.newName);
   const [hl, setHl] = useState<string | null>(null);
   const [side, setSide] = useState<"preview" | "help">("preview");
-  const [note, setNote] = useState("");
+  // Opened on a strategy just made from a dropped file: says so.
+  const [note, setNote] = useState(() => peekOpenedNote() ?? "");
   const [showHistory, setShowHistory] = useState(false);
   const [fullFor, setFullFor] = useState<string | null>(null);
   const [wrap, setWrap] = useWrap();
   const box = useRef<CodeBoxHandle>(null);
+  const dragging = useDragging();
+  useEffect(() => clearOpenedNote(), []);
+  // A strategy file in place of the text, as one edit Ctrl+Z undoes; the check runs on it as on typed text.
+  const load = async (files: File[]) => {
+    const f = files[0];
+    if (!f) return;
+    const r = await readStrategyFile(f);
+    if (!r.ok) {
+      setNote(refusal(f.name, r));
+      return;
+    }
+    box.current?.replace(r.text);
+    const said = st.code.loaded(f.name);
+    setNote(files.length > 1 ? `${st.code.onlyFirst(files.length, f.name)}${said}` : said);
+  };
+  useCodeDropTarget((files) => void load(files));
   const followed = follows.use();
 
   const settled = useDebounced(text, 300);
@@ -213,7 +240,12 @@ export function CodeEditor({ origin, savedCode, initial }: { origin: Origin | nu
       )}
       <div className="strat-layout">
         <div className="strat-main">
-          <section className="card col" aria-label={st.code.title}>
+          <section className={`card col code-window ${dragging ? "dropping" : ""}`} aria-label={st.code.title}>
+            {dragging && (
+              <div className="code-drop" aria-hidden="true">
+                {st.code.dropHere}
+              </div>
+            )}
             <div className="code-bar">
               <h2>{st.code.title}</h2>
               <CodeState pending={stale || !shown} nErr={nErr} nWarn={nWarn} />
@@ -226,6 +258,9 @@ export function CodeEditor({ origin, savedCode, initial }: { origin: Origin | nu
                 <button type="button" className="btn sm" disabled={!text.trim() || (fullFor === text && full.isFetching)} onClick={() => (fullFor === text ? void full.refetch() : setFullFor(text))}>
                   {st.code.full}
                 </button>
+                <FileButton className="btn sm soft" accept={CODE_FILES} title={st.code.openFileTitle} onFile={(f) => void load([f])}>
+                  {st.code.openFile}
+                </FileButton>
                 <button type="button" className="btn sm soft" onClick={format}>
                   {st.code.format}
                 </button>

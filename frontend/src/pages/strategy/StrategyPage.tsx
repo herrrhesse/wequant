@@ -22,9 +22,11 @@ import { useUi } from "../../ui";
 import { FactorsCard, FiltersCard, ScopeCard, TradeCard, type Err } from "./Editor";
 import { History } from "./History";
 import { MyStrategies } from "./MyStrategies";
-import { leftOver, NewStrategy } from "./NewStrategy";
+import { leftOver, NewStrategy, startCodeDraft } from "./NewStrategy";
 import { Preview } from "./Preview";
-import { CodeEditor } from "./CodePage";
+import { CodeEditor, refusal } from "./CodePage";
+import { readStrategyFile } from "../../strategy/codeFile";
+import { hasUnsaved, setOpenedNote, useDragging, useHasCodeTarget, useUnsavedMark, useWindowFileDrop } from "../../strategy/fileDrop";
 import { st } from "./text";
 
 const LAST = "wequant.strategy.last";
@@ -43,6 +45,70 @@ function readLast(): string | null {
 }
 
 export function StrategyPage({ route }: { route: Extract<Route, { page: "strategy" }> }) {
+  return (
+    <>
+      <FileDropLayer />
+      <Pages route={route} />
+    </>
+  );
+}
+
+/** A strategy file dropped outside the code window (the list, 新建, a form strategy) starts a new code strategy with
+ * its text, named after the file; unsaved changes it would replace are asked about first, in the page. */
+function FileDropLayer() {
+  const dragging = useDragging();
+  const codeOpen = useHasCodeTarget();
+  const [note, setNote] = useState("");
+  const [ask, setAsk] = useState<{ text: string; name: string; said: string; file: string } | null>(null);
+  const start = (x: { text: string; name: string; said: string }) => {
+    setAsk(null);
+    setOpenedNote(x.said);
+    startCodeDraft(x.text, x.name);
+  };
+  useWindowFileDrop(async (files) => {
+    const f = files[0]!;
+    setNote("");
+    const r = await readStrategyFile(f);
+    if (!r.ok) {
+      setNote(refusal(f.name, r));
+      return;
+    }
+    const said = (files.length > 1 ? st.code.onlyFirst(files.length, f.name) : "") + st.code.openedFrom(f.name);
+    const x = { text: r.text, name: r.name, said, file: f.name };
+    if (hasUnsaved() || leftOver()) setAsk(x);
+    else start(x);
+  });
+  return (
+    <>
+      {dragging && !codeOpen && (
+        <div className="page-drop" aria-hidden="true">
+          <span>{st.code.dropNew}</span>
+        </div>
+      )}
+      {note && (
+        <div className="drop-note" role="status" aria-label="载入策略文件">
+          <span>{note}</span>
+          <button type="button" className="btn sm soft" onClick={() => setNote("")}>
+            {st.code.ok}
+          </button>
+        </div>
+      )}
+      {ask && (
+        <div className="drop-note" role="alertdialog" aria-label={st.code.askTitle}>
+          <span>{st.code.askText(ask.file)}</span>
+          <button type="button" className="btn sm" onClick={() => start(ask)}>
+            {st.code.askYes}
+          </button>
+          <button type="button" className="btn sm soft" onClick={() => setAsk(null)}>
+            {st.code.askNo}
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+function Pages({ route }: { route: Extract<Route, { page: "strategy" }> }) {
   const list = useCall("strategy_list", {});
   if (route.list) return <MyStrategies />;
   if (route.pick) return <NewStrategy />;
@@ -152,6 +218,8 @@ function Editor({ origin, savedSpec }: { origin: Origin | null; savedSpec: Strat
   const textsChanged = !!savedSpec && formulaTexts(spec) !== formulaTexts(savedSpec);
   const dirty = check.data ? !origin || !check.data.saved_as.some((s) => s.id === origin.id) || name !== origin.name || textsChanged : spec !== savedSpec;
   const state = errors.length ? "errors" : !origin ? "never" : dirty ? "dirty" : "saved";
+  // A file dropped on the page would start a new strategy in place of these changes: it asks first.
+  useUnsavedMark(!!origin && dirty);
 
   const save = useCallMutation("strategy_save", ["strategy_list", "strategy_versions", "strategy_show", "strategy_validate"]);
   const doSave = async (asNew: boolean) => {

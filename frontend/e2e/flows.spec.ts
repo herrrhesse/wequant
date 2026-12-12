@@ -1,7 +1,7 @@
 // F8 end-to-end flows on the demo home. They assert rules, never the synthetic numbers.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import type { Locator, Page } from "@playwright/test";
+import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { expect, test, withApi } from "./fixtures";
 
 // Locally a run stops at its first failure; on CI every test runs, so one failure does not hide the ones after it
@@ -1810,4 +1810,101 @@ test("status bar: a running update says its stage in the backend's words and how
   await page.getByRole("button", { name: "更新到今天" }).click();
   await expect(page.getByRole("status", { name: "正在更新" })).toHaveText("正在更新 · 正在下载 600000.SH 的行情（已完成 3/40 只），预计还要约 4 分钟");
   await expect(page.getByRole("region", { name: "数据状态" })).toContainText("30%");
+});
+
+// Strategy files into the code window: dropped (a DataTransfer as the browser builds it) or chosen with 打开文件….
+type DropFile = { name: string; text?: string; bytes?: number[]; repeat?: [string, number] };
+async function dropFiles(page: Page, target: Locator, files: DropFile[], whileOver?: () => Promise<void>) {
+  const dt = await page.evaluateHandle((fs: DropFile[]) => {
+    const dt = new DataTransfer();
+    for (const f of fs) dt.items.add(new File([f.repeat ? f.repeat[0].repeat(f.repeat[1]) : f.bytes ? new Uint8Array(f.bytes) : f.text!], f.name));
+    return dt;
+  }, files);
+  await target.dispatchEvent("dragenter", { dataTransfer: dt });
+  await target.dispatchEvent("dragover", { dataTransfer: dt });
+  if (whileOver) await whileOver();
+  await target.dispatchEvent("drop", { dataTransfer: dt });
+}
+const utf16le = (s: string) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(s, "utf16le")]);
+const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52];
+
+async function kdjExample(request: APIRequestContext): Promise<string> {
+  const ref = await (await request.post("api/strategy_code_reference", { data: {} })).json();
+  return ref.examples.find((x: { id: string }) => x.id === "weekly-kdj-rules").code;
+}
+
+test("代码模式: a strategy file dropped on the code window replaces the text as one edit Ctrl+Z undoes, says so and is checked; dragging over says 松开载入策略文件; of several files the first loads", async ({ page, request }) => {
+  const kdj = await kdjExample(request);
+  await newCode(page);
+  const box = codeBox(page);
+  await dropFiles(page, box, [{ name: "周线 KDJ.json", text: kdj }], async () => {
+    await expect(page.locator(".code-drop")).toHaveText("松开载入策略文件");
+  });
+  await expect(page.locator(".code-drop")).toHaveCount(0);
+  await expect(box).toHaveValue(kdj);
+  await expect(page.locator(".strat-bar").getByRole("status")).toHaveText("已载入 周线 KDJ.json（可以撤销）");
+  await expect(codeState(page)).toHaveText(/^没有错误/);
+  await expect(page.locator(".strat-aside .funnel")).toBeVisible();
+  await box.focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(box).toHaveValue("{}\n");
+  await dropFiles(page, page.locator(".code-bar"), [
+    { name: "a.json", text: '{"top_n": 3}\n' },
+    { name: "b.json", text: '{"top_n": 4}\n' },
+  ]);
+  await expect(box).toHaveValue('{"top_n": 3}\n');
+  await expect(page.locator(".strat-bar").getByRole("status")).toHaveText(/^一次只载入一个文件：拖进来 2 个，载入的是第一个 a\.json。已载入 a\.json/);
+});
+
+test("代码模式: 打开文件… loads a UTF-16 file; a file of several strategies (or an old export), a binary file and one over the backend's limit are refused, saying why, and the text stays", async ({ page }) => {
+  await newCode(page);
+  const box = codeBox(page);
+  const input = page.getByRole("region", { name: "策略代码" }).locator("input[type=file]");
+  const note = page.locator(".strat-bar").getByRole("status");
+  const text = '{\n  "factors": [{"name": "20 日涨幅", "expr": {"text": "C/REF(C,20)-1"}}],\n  "top_n": 5\n}\n';
+  await input.setInputFiles({ name: "动量.json", mimeType: "application/json", buffer: utf16le(text.replace(/\n/g, "\r\n")) });
+  await expect(box).toHaveValue(text);
+  await expect(note).toHaveText("已载入 动量.json（可以撤销）");
+  await expect(codeState(page)).toHaveText(/^没有错误/);
+  const before = await box.inputValue();
+  // Several strategies in one file: imported in 我的策略, not loaded here.
+  await input.setInputFiles({ name: "两个.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify([{ top_n: 3 }, { name: "b", strategy: { top_n: 5 } }])) });
+  await expect(note).toHaveText("没有载入 两个.json：这个文件里有 2 个策略，请用“我的策略”里的导入。");
+  await expect(box).toHaveValue(before);
+  const exported = { format: 1, id: "s-x", name: "动量", versions: [{ note: "", strategy: { top_n: 3 } }, { note: "", strategy: { top_n: 5 } }] };
+  await dropFiles(page, box, [{ name: "动量.wqstrategy", text: JSON.stringify(exported) }]);
+  await expect(note).toHaveText("没有载入 动量.wqstrategy：这个文件里有 1 个策略，请用“我的策略”里的导入。");
+  await expect(box).toHaveValue(before);
+  await input.setInputFiles({ name: "chart.png", mimeType: "image/png", buffer: Buffer.from(PNG) });
+  await expect(note).toHaveText("没有载入 chart.png：这不是文本文件。策略文件是 .json 或 .txt 这样的文本。");
+  await expect(box).toHaveValue(before);
+  await input.setInputFiles({ name: "big.txt", mimeType: "text/plain", buffer: Buffer.from("a".repeat(200_001)) });
+  await expect(note).toHaveText("没有载入 big.txt：策略代码最多 200,000 个字符，这个文件有 200,001 个。");
+  await expect(box).toHaveValue(before);
+});
+
+test("策略列表: a strategy file dropped on the list starts a new code strategy named after the file; unsaved changes it would replace are asked about first, in the page", async ({ page, request }) => {
+  const kdj = await kdjExample(request);
+  await page.goto("#/strategy?view=list");
+  await expect(page.locator(".list-grid")).toBeVisible();
+  await dropFiles(page, page.locator(".list-grid"), [{ name: "周线 KDJ.json", text: kdj }], async () => {
+    await expect(page.locator(".page-drop")).toHaveText("松开：用这个文件新建一个代码策略");
+  });
+  const box = codeBox(page);
+  await expect(box).toHaveValue(kdj);
+  await expect(page.getByLabel("策略名称")).toHaveValue("周线 KDJ");
+  await expect(page.locator(".strat-bar").getByRole("status")).toHaveText("已用 周线 KDJ.json 新建代码策略，还没保存");
+  await expect(page.locator(".strat-bar .tag.code-tag")).toBeVisible();
+  // The new strategy is not saved; another file dropped on the list would replace it: asked first.
+  await page.goto("#/strategy?view=list");
+  await dropFiles(page, page.locator(".list-grid"), [{ name: "另一个.txt", text: '{"top_n": 3}\n' }]);
+  const ask = page.getByRole("alertdialog", { name: "新建代码策略" });
+  await expect(ask).toContainText("现在的策略有没保存的修改。用 另一个.txt 新建代码策略，这些修改会丢掉。");
+  await ask.getByRole("button", { name: "取消" }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(page.locator(".list-grid")).toBeVisible();
+  await dropFiles(page, page.locator(".list-grid"), [{ name: "另一个.txt", text: '{"top_n": 3}\n' }]);
+  await ask.getByRole("button", { name: "新建并载入" }).click();
+  await expect(box).toHaveValue('{"top_n": 3}\n');
+  await expect(page.getByLabel("策略名称")).toHaveValue("另一个");
 });

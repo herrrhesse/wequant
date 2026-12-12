@@ -11,6 +11,10 @@ import { boxes } from "../../strategy/model";
 import { st } from "./text";
 import { PAGE_DRAFT as DRAFT } from "../../strategy/pageDraft";
 import { useCodeReference } from "../../strategy/code";
+import { readStrategyFile } from "../../strategy/codeFile";
+import { setOpenedNote } from "../../strategy/fileDrop";
+import { FileButton } from "../../components/FileButton";
+import { CODE_FILES, refusal } from "./CodePage";
 
 
 /** An unsaved new strategy (not yet saved under any id) the page was left with, if one was begun. */
@@ -64,6 +68,15 @@ export function facts(s: StrategySpec, scopeName: (code: string | null) => strin
 }
 
 export function NewStrategy() {
+  const [fileNote, setFileNote] = useState("");
+  // A strategy file chosen here starts a new code strategy with its text (named after the file).
+  const fromFile = async (f: File) => {
+    setFileNote("");
+    const r = await readStrategyFile(f);
+    if (!r.ok) return setFileNote(refusal(f.name, r));
+    setOpenedNote(st.code.openedFrom(f.name));
+    startCodeDraft(r.text, r.name);
+  };
   const templates = useCall("strategy_templates", {});
   const { name } = useScopes();
   const [left] = useState(leftOver);
@@ -119,7 +132,15 @@ export function NewStrategy() {
               <button type="button" className="btn sm soft" onClick={() => startCodeDraft("{}\n", st.newName)}>
                 {st.code.startEmpty}
               </button>
+              <FileButton className="btn sm soft" accept={CODE_FILES} title={st.code.openFileTitle} onFile={(f) => void fromFile(f)}>
+                {st.code.newFromFile}
+              </FileButton>
             </span>
+            {fileNote && (
+              <span className="small warn-text" role="status">
+                {fileNote}
+              </span>
+            )}
             {ref.isError && <Problem error={ref.error} />}
           </div>
           {(templates.data?.rows ?? []).map((t) => (
