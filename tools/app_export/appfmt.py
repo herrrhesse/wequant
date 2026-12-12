@@ -17,7 +17,11 @@ from pathlib import Path
 import numpy as np
 
 MAGIC = b"WQSTORE\0"
-FORMAT = 1  # the .bin header's format version, and manifest.json's and versions/<id>.json's
+HEADER_FORMAT = 1  # the .bin header's format version
+MANIFEST_FORMAT = 1  # manifest.json's
+# A version's format, as wq-store's VERSION_FORMAT: versions/<id>.json and everything it lists (meta/securities repeats
+# it). Any change to what a version holds takes the next number. 2: meta/securities gained list_days_bound.
+VERSION_FORMAT = 2
 HEADER = 64
 ENTRY = 32
 KIND_GRID, KIND_TABLE = 1, 2
@@ -113,13 +117,13 @@ def iso(day: int) -> str:
 
 
 def header(kind: int, dtype: int, rows: int, cols: int, start: int, payload: int) -> bytes:
-    return _HEADER.pack(MAGIC, FORMAT, kind, dtype, 0, rows, cols, start, payload)
+    return _HEADER.pack(MAGIC, HEADER_FORMAT, kind, dtype, 0, rows, cols, start, payload)
 
 
 def unpack_header(data: bytes) -> dict:
     magic, version, kind, dtype, _, rows, cols, start, payload = _HEADER.unpack_from(data)
-    if magic != MAGIC or version != FORMAT:
-        raise ValueError(f"not a format {FORMAT} file: magic {magic!r}, version {version}")
+    if magic != MAGIC or version != HEADER_FORMAT:
+        raise ValueError(f"not a format {HEADER_FORMAT} file: magic {magic!r}, version {version}")
     return {"kind": kind, "dtype": dtype, "rows": rows, "cols": cols, "start": start, "payload": payload}
 
 
@@ -272,14 +276,20 @@ def read_manifest(root: Path) -> dict | None:
     path = Path(root) / "manifest.json"
     if not path.exists():
         return None
-    manifest = json.loads(path.read_text("utf-8"))
-    if manifest["format"] != FORMAT:
-        raise ValueError(f"{path}: format {manifest['format']}")
-    return manifest
+    return _checked(path, json.loads(path.read_text("utf-8")), "manifest", MANIFEST_FORMAT)
 
 
 def read_version(root: Path, version: int) -> dict:
-    return json.loads((Path(root) / "versions" / f"{version}.json").read_text("utf-8"))
+    path = Path(root) / "versions" / f"{version}.json"
+    return _checked(path, json.loads(path.read_text("utf-8")), "version file", VERSION_FORMAT)
+
+
+def _checked(path: Path, doc: dict, what: str, expected: int) -> dict:
+    """doc, refused by its format number when that is not expected (as wq-store's parse_format)."""
+    found = doc.get("format")
+    if found != expected:
+        raise ValueError(f"{path}: {what} of format {found}, this reader reads format {expected}")
+    return doc
 
 
 def version_files(doc: dict) -> list[str]:
@@ -334,13 +344,17 @@ class Writer:
         if not _try_lock(self._fd):
             os.close(self._fd)
             raise Locked(f"{self.root / '.lock'} is held by another writer")
-        self.manifest = read_manifest(self.root)
-        self.base = read_version(self.root, self.manifest["current"]) if self.manifest else None
+        try:  # a directory it cannot read (another format) is left as it is, unlocked
+            self.manifest = read_manifest(self.root)
+            self.base = read_version(self.root, self.manifest["current"]) if self.manifest else None
+            collect(self.root, self.manifest)
+        except BaseException:
+            self.close()
+            raise
         self.files: dict[str, dict] = {}
         self.grid: dict[str, dict] = {}
         self.calendar: np.ndarray | None = None
         self.codes: list[str] | None = None
-        collect(self.root, self.manifest)
 
     def __enter__(self) -> Writer:
         return self
@@ -395,7 +409,7 @@ class Writer:
         if len(securities) != len(self.codes):
             raise ValueError(f"{len(securities)} securities for {len(self.codes)} codes")
         entries = [None if s is None else {k: s[k] for k in SECURITY_KEYS} for s in securities]
-        doc = {"format": FORMAT, "securities": entries}
+        doc = {"format": VERSION_FORMAT, "securities": entries}
         self._put_file(SECURITIES, json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), None)
 
     def put_issues(self, lines: list[dict]) -> None:
@@ -443,7 +457,7 @@ class Writer:
         version = max(found, default=0) + 1
         current = self.manifest["current"] if self.manifest else None
         doc = {
-            "format": FORMAT,
+            "format": VERSION_FORMAT,
             "id": version,
             "parent": current,
             "created_at": created_at or dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
@@ -461,7 +475,7 @@ class Writer:
         }
         text = json.dumps(doc, indent=1, ensure_ascii=False).encode("utf-8") + b"\n"
         write_atomic(self.root, self.root / "versions" / f"{version}.json", text)
-        manifest = {"format": FORMAT, "current": version, "previous": current}
+        manifest = {"format": MANIFEST_FORMAT, "current": version, "previous": current}
         write_atomic(self.root, self.root / "manifest.json", json.dumps(manifest, indent=1).encode("utf-8") + b"\n")
         self.manifest = manifest
         try:

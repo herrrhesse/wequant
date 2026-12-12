@@ -5,8 +5,14 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// The version format these structures describe; a manifest or version of another format is refused.
-pub const VERSION_FORMAT: u32 = 1;
+/// manifest.json's format.
+pub const MANIFEST_FORMAT: u32 = 1;
+
+/// The format of a version: of versions/<id>.json and of everything it lists (the tables' columns, the grid fields,
+/// meta/securities, which repeats the number). Any change to what a version holds takes the next number, and readers
+/// refuse a version of another number by name rather than by whatever field it lacks. 2: meta/securities gained
+/// list_days_bound.
+pub const VERSION_FORMAT: u32 = 2;
 
 /// manifest.json: the version readers open, and the one kept to roll back to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

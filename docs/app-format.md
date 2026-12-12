@@ -1,6 +1,6 @@
-# App 本地数据格式（格式 1）
+# App 本地数据格式（版本格式 2）
 
-App 的数据目录按计算时的形状存放：每个字段一个“交易日 × 股票”矩阵，按年分块，用 mmap 只读打开。读写和校验的实现在 `crates/wq-store`，Python 专家管线的导出器在 `tools/app_export`，两边写出的字节相同。内置 BaoStock 更新、自备数据导入和专家管线导出，三者都写这一种格式，都必须通过同一个校验器（`wq validate`，现在是 `cargo run -p wq-store --example validate -- <目录>`）。
+App 的数据目录按计算时的形状存放：每个字段一个“交易日 × 股票”矩阵，按年分块，用 mmap 只读打开。读写和校验的实现在 `crates/wq-store`，Python 专家管线的导出器在 `tools/app_export`，两边写出的字节相同。内置 BaoStock 更新、自备数据导入和专家管线导出，三者都写这一种格式，都必须通过同一个校验器（`wq validate <目录>`）。
 
 所有整数和浮点数都是小端序。日期一律存为 i32“1970-01-01 以来的天数”（numpy 的 `datetime64[D]`），JSON 里写成 `YYYY-MM-DD`。
 
@@ -119,7 +119,7 @@ App 的数据目录按计算时的形状存放：每个字段一个“交易日 
 ### meta/securities
 
 ```json
-{"format":1,"securities":[{"code":"000001.SZ","exchange":"SZ","board":"main","first_date":"2000-01-04","last_date":"2026-11-06","list_date":"1991-04-03","delist_date":null,"name":"平安银行","source":"investment_data@2026-11-08","delisting_days":0,"list_days_bound":true}, null, ...]}
+{"format":2,"securities":[{"code":"000001.SZ","exchange":"SZ","board":"main","first_date":"2000-01-04","last_date":"2026-11-06","list_date":"1991-04-03","delist_date":null,"name":"平安银行","source":"investment_data@2026-11-08","delisting_days":0,"list_days_bound":true}, null, ...]}
 ```
 
 数组与代码轴一一对应，null 表示本版本不持有该代码。字段与 Python 的 securities 表相同，外加提交时算好的 `delisting_days` 和 `list_days_bound`。
@@ -152,7 +152,7 @@ data_issues 的 JSON 行：`{"table","code","date","kind","action","detail","sou
 
 ```json
 {
- "format": 1, "id": 7, "parent": 6, "created_at": "2026-12-12T20:00:00+00:00",
+ "format": 2, "id": 7, "parent": 6, "created_at": "2026-12-12T20:00:00+00:00",
  "reason": {"code": "pipeline_export", "params": {"store_version": 4}},
  "source": {"kind": "wequant", "manifest": {...}, "tables_digest": "...", "code_version": "..."},
  "derived": {"rules": "...", "limits_format": 1, "panel_format": 2, "delisting_toml": "..."},
@@ -164,6 +164,18 @@ data_issues 的 JSON 行：`{"table","code","date","kind","action","detail","sou
 ```
 
 版本号是正整数，每次提交取已用过的最大号加 1。`parent` 是提交时的当前版本。`source` 和 `derived` 由写入方填写，读者不解释。
+
+### 格式号
+
+| 格式号 | 在哪里 | 现在 | 管什么 |
+| --- | --- | ---: | --- |
+| 文件头格式 | 每个 .bin 文件头第 8 字节 | 1 | 文件头和网格、表文件的排法 |
+| manifest 格式 | `manifest.json` 的 `format` | 1 | manifest 的字段 |
+| 版本格式 | `versions/<id>.json` 的 `format`，`meta/securities` 重复同一个号 | 2 | 版本文件和它列出的一切：表的列、16 个网格字段、securities 的字段、取值的含义 |
+
+- 版本里存的东西有任何变化，版本格式就取下一个号，写入方和读者（`wq-store` 的 `VERSION_FORMAT`、`tools/app_export/appfmt.py` 的 `VERSION_FORMAT`）一起改。历史：1 是最初的格式；2 在 `meta/securities` 里加了 `list_days_bound`。
+- 读者先读格式号，再读别的字段。号不对，就报“某某 of format N, this reader reads format M”，并说明是旧格式（要重新导出或更新）还是更新的程序写的；不会报笼统的“缺某个字段”。
+- 写入方不在别的格式的版本上提交：打开当前版本失败，就什么都不写、什么都不删。旧格式的目录要重新导出到新目录（以后的迁移工具另说）。
 
 ## 写入
 
@@ -202,7 +214,7 @@ data_issues 的 JSON 行：`{"table","code","date","kind","action","detail","sou
 
 - 文件：存在，大小与版本记录一致，sha256 一致（可关），文件名就是内容的 sha256；
 - 文件头：魔数、格式版本、种类、数据类型、保留字节为 0、行列数和起始日与版本记录一致、长度与形状一致；表文件的列名、类型和偏移是规范排法；
-- 版本：必需的文件和 16 个字段都在，字段类型对，每个字段的块正好是日历的各年，块宽不超过代码轴；
+- 版本：manifest、版本文件和 securities 的格式号对（不对就只报这一条，不再逐个报它的文件）；必需的文件和 16 个字段都在，字段类型对，每个字段的块正好是日历的各年，块宽不超过代码轴；
 - 轴：日历严格递增并与版本记录的首尾日一致；代码不重复、格式合法；两个版本之间代码轴只追加；
 - 取值：每个格子都在字段的取值范围内；本版本不持有的代码没有值；
 - 字段之间：有行情的格子各价格、成交量、status、limit_state 一致，涨跌停价只在 limit_state 为 1 时有值；
@@ -212,4 +224,4 @@ data_issues 的 JSON 行：`{"table","code","date","kind","action","detail","sou
 ## 待定
 
 - 只留两个版本是否够用（计划“待确认 4”）：现在按计划只留两个。
-- 体积实测见 P2 报告；计划的备选方案“每个块只存当年有行情的代码”在报告里给出对比数字，格式 1 没有采用。
+- 体积实测见 P2 报告；计划的备选方案“每个块只存当年有行情的代码”在报告里给出对比数字，没有采用。

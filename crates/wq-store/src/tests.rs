@@ -775,3 +775,61 @@ fn the_validator_finds_broken_axes_tables_and_version_files() {
     );
     assert_eq!(doc.grid.len(), FIELDS.len());
 }
+
+/// What an exporter of an older format left behind is refused by its format number, with the reason, not by the
+/// first field the older format lacks; and the validator does not then report every file of it as left over.
+#[test]
+fn a_version_of_another_format_is_refused_by_its_number() {
+    use crate::version::{MANIFEST_FORMAT, VERSION_FORMAT};
+    let older = VERSION_FORMAT - 1;
+    let named = |report: &Report, what: &str, found: u32, reads: u32| {
+        has_error(
+            report,
+            &format!("{what} of format {found}, this reader reads format {reads}"),
+        );
+        assert!(
+            !report.problems.iter().any(|p| p.message.contains("missing field")),
+            "{report}"
+        );
+    };
+    // meta/securities as format 1 wrote it: no list_days_bound.
+    let dir = fresh("old-securities");
+    rewrite(dir.path(), &role(dir.path(), fields::SECURITIES), |b| {
+        let mut doc: Value = serde_json::from_slice(b).unwrap();
+        doc["format"] = older.into();
+        for entry in doc["securities"].as_array_mut().unwrap() {
+            entry.as_object_mut().unwrap().remove("list_days_bound");
+        }
+        *b = serde_json::to_vec(&doc).unwrap();
+    });
+    named(&validate(dir.path()), "securities file", older, VERSION_FORMAT);
+    let store = Store::open(dir.path()).unwrap();
+    let message = store.securities().unwrap_err().to_string();
+    assert!(message.contains("written before the format changed"), "{message}");
+    // A whole version of the older format: one error, not a warning for each of its files.
+    let dir = fresh("old-version");
+    edit_version(dir.path(), |doc| doc["format"] = older.into());
+    let report = validate(dir.path());
+    named(&report, "version file", older, VERSION_FORMAT);
+    assert_eq!(report.problems.len(), 1, "{report}");
+    assert!(Store::open(dir.path()).is_err());
+    // A writer does not build on it, and its cleanup deletes nothing it cannot account for.
+    let held = crate::write::files_under(&dir.path().join("grid")).unwrap().len();
+    let refused = match Writer::begin(dir.path()) {
+        Ok(_) => panic!("a writer began on a version of an older format"),
+        Err(e) => e.to_string(),
+    };
+    assert!(refused.contains("version file of format"), "{refused}");
+    assert_eq!(crate::write::files_under(&dir.path().join("grid")).unwrap().len(), held);
+    // A newer one, and a manifest of another format.
+    let dir = fresh("new-version");
+    edit_version(dir.path(), |doc| doc["format"] = (VERSION_FORMAT + 1).into());
+    has_error(&validate(dir.path()), "written by a newer WeQuant");
+    let dir = fresh("manifest-format");
+    let manifest = format!(
+        r#"{{"format": {}, "current": 1, "previous": null}}"#,
+        MANIFEST_FORMAT + 1
+    );
+    fs::write(dir.path().join("manifest.json"), manifest).unwrap();
+    named(&validate(dir.path()), "manifest", MANIFEST_FORMAT + 1, MANIFEST_FORMAT);
+}

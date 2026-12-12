@@ -3,6 +3,8 @@ it writes today, and its versions follow the protocol crates/wq-store implements
 writer)."""
 
 import json
+import re
+import shutil
 
 import numpy as np
 import pytest
@@ -97,3 +99,29 @@ def test_one_writer_at_a_time(tmp_path):
         with pytest.raises(appfmt.Locked):
             appfmt.Writer(tmp_path / "app")
     appfmt.Writer(tmp_path / "app").close()
+
+
+def test_the_format_numbers_are_wq_store_s_and_another_format_is_refused_by_its_number(demo, tmp_path):
+    crate = fixture.REPO / "crates" / "wq-store" / "src"
+    rust = (crate / "version.rs").read_text("utf-8") + (crate / "header.rs").read_text("utf-8")
+    for name, value in (
+        ("MANIFEST_FORMAT: u32", appfmt.MANIFEST_FORMAT),
+        ("VERSION_FORMAT: u32", appfmt.VERSION_FORMAT),
+        ("FORMAT: u16", appfmt.HEADER_FORMAT),
+    ):
+        assert re.search(rf"pub const {name} = {value};", rust), name
+    out = tmp_path / "app"
+    shutil.copytree(demo / "app", out)
+    path = out / "versions" / "1.json"
+    doc = json.loads(path.read_text("utf-8"))
+    doc["format"] = appfmt.VERSION_FORMAT - 1
+    path.write_text(json.dumps(doc), "utf-8")
+    with pytest.raises(ValueError, match=f"version file of format {appfmt.VERSION_FORMAT - 1}, this reader reads"):
+        appfmt.read_version(out, 1)
+    with pytest.raises(ValueError, match="version file of format"):
+        appfmt.Writer(out)  # builds on nothing it cannot read, and deletes nothing
+    with appfmt.exclusive(out / ".lock") as free:
+        assert free, "the writer that gave up let go of the lock"
+    assert sorted(p.name for p in (out / "grid" / "close").iterdir()) == sorted(
+        p.name for p in (demo / "app" / "grid" / "close").iterdir()
+    )

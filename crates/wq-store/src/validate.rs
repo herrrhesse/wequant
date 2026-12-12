@@ -186,6 +186,7 @@ impl Checker<'_> {
     /// Files the versions on disk do not reference, temporary files and dropped versions still there.
     fn leftovers(&mut self, current: &u64, previous: Option<u64>) {
         let mut referenced = HashSet::new();
+        let mut unreadable = false;
         for id in version_ids(self.root).unwrap_or_default() {
             if id != *current && Some(id) != previous {
                 self.warn(
@@ -193,11 +194,15 @@ impl Checker<'_> {
                     "a version no longer kept: a reader still held it, or a writer's cleanup is due",
                 );
             }
-            if let Ok(doc) = read_version(self.root, id) {
-                referenced.extend(doc.all_files().into_iter().map(|f| f.0.to_string()));
+            match read_version(self.root, id) {
+                Ok(doc) => referenced.extend(doc.all_files().into_iter().map(|f| f.0.to_string())),
+                Err(_) => unreadable = true,
             }
         }
-        for dir in DATA_DIRS {
+        // A version file that cannot be read (its error is above) leaves no way to tell which data files are left
+        // over: every one of its files would be reported.
+        let data_dirs: &[&str] = if unreadable { &[] } else { &DATA_DIRS };
+        for dir in data_dirs {
             for path in files_under(&self.root.join(dir)).unwrap_or_default() {
                 let rel = relative(self.root, &path);
                 if !referenced.contains(&rel) {

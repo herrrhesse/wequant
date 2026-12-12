@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use memmap2::Mmap;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::date;
@@ -16,7 +17,7 @@ use crate::fields::{self, FieldSpec, TableSpec};
 use crate::header::{ColumnInfo, HEADER_BYTES, Header, Kind, table_directory};
 use crate::lock::{ReaderLock, read_lock};
 use crate::mmap;
-use crate::version::{FileEntry, Manifest, VERSION_FORMAT, VersionDoc};
+use crate::version::{FileEntry, MANIFEST_FORMAT, Manifest, VERSION_FORMAT, VersionDoc};
 
 pub(crate) const MANIFEST: &str = "manifest.json";
 pub(crate) const VERSIONS: &str = "versions";
@@ -29,14 +30,33 @@ pub fn read_manifest(root: &Path) -> Result<Option<Manifest>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e).at(&path),
     };
-    let manifest: Manifest = serde_json::from_slice(&text).map_err(|e| format_error(&path, e.to_string()))?;
-    if manifest.format != VERSION_FORMAT {
-        return Err(format_error(
-            &path,
-            format!("format {}, this reader knows {VERSION_FORMAT}", manifest.format),
-        ));
+    parse_format(&path, &text, "manifest", MANIFEST_FORMAT).map(Some)
+}
+
+/// A JSON document that names its format: its format number is checked before anything else, so a document of
+/// another format is refused as such, not by the first field it lacks.
+pub(crate) fn parse_format<T: DeserializeOwned>(path: &Path, text: &[u8], what: &str, expected: u32) -> Result<T> {
+    #[derive(Deserialize)]
+    struct Head {
+        format: Option<u64>,
     }
-    Ok(Some(manifest))
+    let head: Head = serde_json::from_slice(text).map_err(|e| format_error(path, format!("not a {what}: {e}")))?;
+    match head.format {
+        None => return Err(format_error(path, format!("not a {what}: it has no format number"))),
+        Some(found) if found != u64::from(expected) => {
+            let why = if found < u64::from(expected) {
+                "written before the format changed: export or update it again"
+            } else {
+                "written by a newer WeQuant: update this one"
+            };
+            return Err(format_error(
+                path,
+                format!("{what} of format {found}, this reader reads format {expected} ({why})"),
+            ));
+        }
+        Some(_) => {}
+    }
+    serde_json::from_slice(text).map_err(|e| format_error(path, format!("{what} of format {expected}, but {e}")))
 }
 
 pub(crate) fn version_path(root: &Path, id: u64) -> PathBuf {
@@ -47,13 +67,7 @@ pub(crate) fn version_path(root: &Path, id: u64) -> PathBuf {
 pub fn read_version(root: &Path, id: u64) -> Result<VersionDoc> {
     let path = version_path(root, id);
     let text = std::fs::read(&path).at(&path)?;
-    let doc: VersionDoc = serde_json::from_slice(&text).map_err(|e| format_error(&path, e.to_string()))?;
-    if doc.format != VERSION_FORMAT {
-        return Err(format_error(
-            &path,
-            format!("format {}, this reader knows {VERSION_FORMAT}", doc.format),
-        ));
-    }
+    let doc: VersionDoc = parse_format(&path, &text, "version file", VERSION_FORMAT)?;
     if doc.id != id {
         return Err(format_error(&path, format!("holds version {}, not {id}", doc.id)));
     }
@@ -263,8 +277,12 @@ impl Store {
             return Ok(found);
         }
         let path = self.root.join(&self.entry(fields::SECURITIES)?.path);
-        let doc: SecuritiesDoc = serde_json::from_slice(&self.json_bytes(fields::SECURITIES)?)
-            .map_err(|e| format_error(&path, e.to_string()))?;
+        let doc: SecuritiesDoc = parse_format(
+            &path,
+            &self.json_bytes(fields::SECURITIES)?,
+            "securities file",
+            VERSION_FORMAT,
+        )?;
         if doc.securities.len() != self.codes.len() {
             return Err(format_error(&path, "does not have one entry per code of the axis"));
         }

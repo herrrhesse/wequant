@@ -22,7 +22,9 @@ use crate::lock::{WriteLock, reader_path, try_unread};
 use crate::read::{
     MANIFEST, Matrix, SecuritiesDoc, Security, Store, VERSIONS, read_manifest, read_version, version_path,
 };
-use crate::version::{BlockEntry, CalendarInfo, FileEntry, GridEntry, Manifest, Reason, VERSION_FORMAT, VersionDoc};
+use crate::version::{
+    BlockEntry, CalendarInfo, FileEntry, GridEntry, MANIFEST_FORMAT, Manifest, Reason, VERSION_FORMAT, VersionDoc,
+};
 
 pub(crate) const TMP: &str = "tmp";
 /// The folders data files live in; garbage collection looks only here.
@@ -391,7 +393,7 @@ impl Writer {
             return Err(Error::Invalid("stopped after the version file (test)".into()));
         }
         let manifest = Manifest {
-            format: VERSION_FORMAT,
+            format: MANIFEST_FORMAT,
             current: id,
             previous: current,
         };
@@ -430,7 +432,7 @@ pub fn rollback(root: impl AsRef<Path>) -> Result<Manifest> {
     })?;
     read_version(root, previous)?;
     let swapped = Manifest {
-        format: VERSION_FORMAT,
+        format: MANIFEST_FORMAT,
         current: previous,
         previous: Some(manifest.current),
     };

@@ -1,4 +1,5 @@
-//! wq validate <data-dir> until wq-cli takes it over (P0): check a data directory against docs/app-format.md.
+//! The validator from cargo, as `wq validate <data-dir>` does, with the time it took: check a data directory against
+//! docs/app-format.md.
 //!
 //! cargo run -p wq-store --release --example validate -- <data-dir> [--no-hashes] [--no-values]
 //! Prints every problem and a summary; exit code 0 without errors, 1 with errors, 2 on a usage error.

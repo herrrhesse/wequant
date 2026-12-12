@@ -1,5 +1,5 @@
 {
- "format": 1,
+ "format": 2,
  "id": 1,
  "parent": null,
  "created_at": "2026-01-01T00:00:00+00:00",
@@ -33,14 +33,14 @@
    "seed": 7,
    "last_trade_date": "2025-12-31",
    "limit_check": {
-    "code_version": "0.1.0+g6eef80ec4f76.dirty",
+    "code_version": "0.1.0+g2dce6c2ae67d.dirty",
     "rules": "b1ebc43813108cded37c5cf81c5e8fb260c928d86247d99d684a87da1ced2185",
     "format": 1,
     "inputs": "c357b8094ded203b4378a818b42f698c99340d5fbc21715b0e89048b95e0aa9e"
    }
   },
   "tables_digest": "682326a22bcd622f57211d2275fb8eb9992ba3a3757eaa6c94d8f6c6a24d6b31",
-  "code_version": "0.1.0+g6eef80ec4f76.dirty"
+  "code_version": "0.1.0+g2dce6c2ae67d.dirty"
  },
  "derived": {
   "rules": "b1ebc43813108cded37c5cf81c5e8fb260c928d86247d99d684a87da1ced2185",
@@ -91,8 +91,8 @@
    "rows": 31
   },
   "meta/securities": {
-   "path": "meta/securities.77bd753eb65abaa0454dbe39bf444ce0fd69ef609b0667ab79b863a82683f607.json",
-   "sha256": "77bd753eb65abaa0454dbe39bf444ce0fd69ef609b0667ab79b863a82683f607",
+   "path": "meta/securities.d2015e9dcd3b5058146a87fd4ba9b7e1d7ffafd24af06690f60c6e196f640901.json",
+   "sha256": "d2015e9dcd3b5058146a87fd4ba9b7e1d7ffafd24af06690f60c6e196f640901",
    "bytes": 923
   }
  },
