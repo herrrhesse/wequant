@@ -84,6 +84,11 @@ jobs:
       # packages of its own, stays out of this job.
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets -- -D warnings
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - name: The operator fixtures, generated rather than committed (D20)
+        run: uv run --frozen python -m tools.diff.kernel_fixtures
       - run: cargo test -- --show-output  # prints how many LN cells differ from the fixtures here, for the record
       - uses: taiki-e/install-action@v2
         with:

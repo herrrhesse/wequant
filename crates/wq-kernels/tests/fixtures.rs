@@ -7,7 +7,8 @@ use ndarray::{ShapeBuilder, s};
 use wq_kernels::{Grid, Value};
 
 /// How far LN may be from the fixtures: Python's np.log picks its code by CPU (numpy's own AVX-512 log, else the C
-/// library's), Rust's ln is the C library's, and the C libraries of Linux and Windows differ in the last bit.
+/// library's) while Rust's ln is the C library's, and fixtures written on one machine may be read on another whose C
+/// library rounds differently.
 const LIBM_ULPS: u64 = 1;
 
 #[test]

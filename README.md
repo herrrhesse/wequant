@@ -106,9 +106,10 @@ uv run python -m tools.diff labels --home DIR   # the same requests through both
   `std` as `sqrt`, ties of `max`/`min` taking the second argument), no fast-math and no fused multiply-add.
   `uv run python -m tools.diff.kernel_fixtures` writes fixed-seed grids and every operator's Python results on them
   (142 cases: suspensions, late listings, delistings, a column with fewer bars than the windows, an empty column,
-  ±inf, ties, constant runs, signed zeros, large values; `crates/wq-kernels/tests/fixtures/`); the Rust tests compare
-  them bit for bit, in C, column-major and strided layouts and on 1 and 4 threads, and `tools/tests` checks that the
-  committed fixtures are still what Python computes. **LN alone may be one unit in the last place off:** `np.log`
+  ±inf, ties, constant runs, signed zeros, large values) into `crates/wq-kernels/tests/fixtures/`, which is not
+  committed (D20), so run it before `cargo test`; the Rust tests compare them bit for bit, in C, column-major and
+  strided layouts and on 1 and 4 threads, and `tools/tests` checks the Python results against the naive definitions
+  of `tests/ops/reference.py`. **LN alone may be one unit in the last place off:** `np.log`
   picks its code by CPU (numpy's own AVX-512 log on X86_V4, else the C library's) and Rust's `ln` is the C library's,
   which differs between Linux and Windows; `cargo test -- --show-output` prints how many LN cells differ where it
   runs. `tests/golden.rs` keeps the hand-computed values of `tests/ops/test_golden.py`.

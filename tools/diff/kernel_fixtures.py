@@ -3,6 +3,7 @@ Python results, saved as .npy beside a cases.json the Rust tests read and compar
 
 The grids hold what the kernels must get right: suspensions, late listings and delistings, a column with fewer bars
 than the windows, an empty column, ±inf (no value), ties, constant runs, signed zeros, negatives and large magnitudes.
+They are generated, not committed (D20 keeps data files out of the repository): run this before cargo test.
 Run: uv run python -m tools.diff.kernel_fixtures [--out DIR]   (default: crates/wq-kernels/tests/fixtures)
 """
 

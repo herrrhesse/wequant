@@ -13,8 +13,15 @@ use serde_json::Value as Json;
 use wq_kernels as k;
 use wq_kernels::{Grid, Value};
 
+/// They are generated, not committed (D20 keeps data files out of the repository).
 pub fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures")
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures");
+    assert!(
+        dir.join("cases.json").is_file(),
+        "no fixtures in {}: run `uv run python -m tools.diff.kernel_fixtures` first",
+        dir.display()
+    );
+    dir
 }
 
 /// One case of cases.json.
