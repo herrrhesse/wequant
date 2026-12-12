@@ -4,14 +4,15 @@ has got; one JSON file in wequant.paths.config_dir()."""
 from __future__ import annotations
 
 import json
-import os
-import secrets
+import threading
+from collections.abc import Callable
 from pathlib import Path
 
 from wequant import paths
-from wequant.data.files import read_text
+from wequant.data.files import FileInUse, atomic_write, read_text
 
 FILE = "config.json"
+_CHANGING = threading.Lock()  # one read-change-write at a time, so that concurrent requests never lose a change
 
 
 def path() -> Path:
@@ -21,28 +22,40 @@ def path() -> Path:
 def load() -> dict:
     """The settings; {} when there are none (or the file is unreadable: they are only remembered choices)."""
     try:
-        found = json.loads(read_text(path()))
-    except (OSError, ValueError):
+        return _read()
+    except OSError:
         return {}
-    return found if isinstance(found, dict) else {}
+
+
+def change(changed: Callable[[dict], dict]) -> dict:
+    """The settings changed(settings) written atomically, read and written in one step; a value None removes the key.
+
+    A replace Windows refuses while a reader has the file open is tried again (FileInUse after the last try, the file
+    unchanged), and the settings are never written from a read that failed.
+    """
+    with _CHANGING:
+        settings = {key: value for key, value in changed(_read()).items() if value is not None}
+        atomic_write(path(), (json.dumps(settings, ensure_ascii=False, indent=1) + "\n").encode())
+        return settings
 
 
 def update(**changes) -> dict:
     """The settings with changes written atomically; a change to None removes the key."""
-    settings = {**load(), **changes}
-    settings = {key: value for key, value in settings.items() if value is not None}
-    target = path()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(f".{FILE}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
-    try:
-        tmp.write_text(json.dumps(settings, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-        os.replace(tmp, target)
-    finally:
-        tmp.unlink(missing_ok=True)
-    return settings
+    return change(lambda settings: {**settings, **changes})
 
 
 def configured_home() -> Path | None:
     """The data root the user chose last, if any."""
     home = load().get("home")
     return Path(home) if isinstance(home, str) and home else None
+
+
+def _read() -> dict:
+    """The settings file's object; {} when it is missing or not a JSON object, FileInUse while it stays locked."""
+    try:
+        found = json.loads(read_text(path()))
+    except FileInUse:
+        raise
+    except (FileNotFoundError, NotADirectoryError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}

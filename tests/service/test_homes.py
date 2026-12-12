@@ -2,6 +2,7 @@
 user settings folder of its own (conftest.py)."""
 
 import shutil
+import threading
 from pathlib import Path
 
 import pytest
@@ -74,6 +75,19 @@ def test_the_setup_s_progress_is_kept_until_cleared(tmp_path):
     kept = service.setup_save(service.SetupSaveRequest(step="build", job_id=4), context).setup
     assert (kept.step, kept.source, kept.years, kept.job_id, kept.backfill) == ("build", "baostock", 3, 4, False)
     assert service.setup_save(service.SetupSaveRequest(clear=True), context).setup == service.SetupState()
+
+
+def test_setup_progress_saved_by_requests_at_the_same_time_keeps_every_field(tmp_path):
+    context = Context(tmp_path / "empty", clock=lambda: "2026-12-12T00:00:00+00:00")
+    requests = [service.SetupSaveRequest(step="folder"), service.SetupSaveRequest(source="baostock")]
+    requests += [service.SetupSaveRequest(years=3), service.SetupSaveRequest(job_id=4)]
+    threads = [threading.Thread(target=service.setup_save, args=(r, context)) for r in requests * 5]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    kept = service.setup_status(service.SetupStatusRequest(), context).setup
+    assert (kept.step, kept.source, kept.years, kept.job_id) == ("folder", "baostock", 3, 4)
 
 
 def test_folders_come_back_absolute_without_dots(tmp_path, monkeypatch):
