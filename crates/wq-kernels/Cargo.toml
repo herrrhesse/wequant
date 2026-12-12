@@ -16,4 +16,9 @@ ndarray = { version = "0.17.2", features = ["rayon"] }
 rayon = "1.12.0"
 
 [dev-dependencies]
+criterion = "0.8.2"
 serde_json = "1.0.157"
+
+[[bench]]
+name = "kernels"
+harness = false

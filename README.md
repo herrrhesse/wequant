@@ -112,6 +112,9 @@ uv run python -m tools.diff labels --home DIR   # the same requests through both
   picks its code by CPU (numpy's own AVX-512 log on X86_V4, else the C library's) and Rust's `ln` is the C library's,
   which differs between Linux and Windows; `cargo test -- --show-output` prints how many LN cells differ where it
   runs. `tests/golden.rs` keeps the hand-computed values of `tests/ops/test_golden.py`.
+- **Timings:** `uv run python -m tools.diff.kernel_bench --out DIR` writes 2500 × 5500 grids and times numba on them;
+  `WQ_BENCH_DIR=DIR cargo bench -p wq-kernels --bench kernels` times Rust on the same (without `WQ_BENCH_DIR`, on a
+  synthetic grid). `NUMBA_NUM_THREADS=1` and `RAYON_NUM_THREADS=1` time one thread.
 
 ## The wequant command
 
