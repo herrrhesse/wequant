@@ -2,6 +2,9 @@
 
 /* Layout and components of the final design (version 56): soft cards, 24px radius, Space Grotesk numbers. */
 * { box-sizing: border-box; }
+/* Code and paths: the first monospace font each system has. Chromium ignores ui-monospace, and its plain monospace
+   on a Chinese Windows is NSimSun, whose Latin letters are wide serif ones (seen in the desktop app's WebView2). */
+:root { --mono: "JetBrains Mono", "Cascadia Mono", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", "Noto Sans Mono", ui-monospace, monospace; }
 /* The scrollbar's room is kept whether or not the page scrolls: a page growing taller (results arriving) does not
    narrow and shift. */
 html { scrollbar-gutter: stable; }
@@ -16,7 +19,7 @@ body { margin: 0; background: var(--bg); }
 button, input, select, textarea { font-family: inherit; font-size: inherit; color: inherit; }
 a { color: inherit; text-decoration: none; }
 .num { font-family: "Space Grotesk", Inter, "Noto Sans SC", system-ui, sans-serif; font-variant-numeric: tabular-nums; }
-.mono { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 12px; }
+.mono { font-family: var(--mono); font-size: 12px; }
 .muted { color: var(--muted); }
 .sub { color: var(--sub); }
 .small { font-size: 12px; }
@@ -105,9 +108,9 @@ a { color: inherit; text-decoration: none; }
 .problem { margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--acc-t); color: var(--ink); font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
 .problem strong { color: var(--acc); }
 .warnbox { padding: 8px 12px; border-radius: 10px; background: var(--warn-t); color: var(--warn); font-size: 12px; font-weight: 600; }
-.dev-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 11px; color: var(--muted); }
+.dev-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-family: var(--mono); font-size: 11px; color: var(--muted); }
 .dev-btn { min-height: 24px; padding: 0 8px; border-radius: 7px; border: 0; background: var(--soft); color: var(--sub); font-family: inherit; font-size: 11px; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.code-pre { margin: 0; padding: 14px 18px; border-radius: 20px; background: var(--card); max-height: 300px; overflow: auto; font-family: "JetBrains Mono", monospace; font-size: 11px; color: var(--sub); white-space: pre-wrap; }
+.code-pre { margin: 0; padding: 14px 18px; border-radius: 20px; background: var(--card); max-height: 300px; overflow: auto; font-family: var(--mono); font-size: 11px; color: var(--sub); white-space: pre-wrap; }
 .pending { opacity: 0.55; transition: opacity 0.2s; }
 
 /* Rows of a list or table */
@@ -398,7 +401,7 @@ a.line:focus-visible { background: var(--soft2); outline: 2px solid var(--acc); 
 .tpl-card.blank { border-style: dashed; border-color: var(--track); }
 .tpl-facts { display: flex; flex-wrap: wrap; gap: 4px; }
 /* 存储位置 and the folder browser */
-.path { font-family: var(--mono, "JetBrains Mono", ui-monospace, monospace); overflow-wrap: anywhere; }
+.path { font-family: var(--mono); overflow-wrap: anywhere; }
 .loc-path { font-size: 13px; padding: 6px 10px; border-radius: 10px; background: var(--soft2); }
 .loc-confirm { display: flex; flex-direction: column; gap: 10px; }
 .loc-mode { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: 12px; cursor: pointer; }
@@ -470,11 +473,11 @@ a.line:focus-visible { background: var(--soft2); outline: 2px solid var(--acc); 
 .fx.has-err .fx-edit { box-shadow: inset 0 0 0 1px var(--red); }
 .fx-edit:focus-within { box-shadow: inset 0 0 0 1px var(--track); }
 .fx.has-err .fx-edit:focus-within { box-shadow: inset 0 0 0 1px var(--red); }
-.fx-gutter { flex: 0 0 auto; min-width: 34px; padding: 8px 6px 8px 8px; overflow: hidden; text-align: right; color: var(--muted); font: 12px/20px "JetBrains Mono", ui-monospace, monospace; user-select: none; display: flex; flex-direction: column; }
+.fx-gutter { flex: 0 0 auto; min-width: 34px; padding: 8px 6px 8px 8px; overflow: hidden; text-align: right; color: var(--muted); font: 12px/20px var(--mono); user-select: none; display: flex; flex-direction: column; }
 .fx-gutter span { height: 20px; }
 .fx-gutter span.err { color: var(--red); font-weight: 700; }
 .fx-text { position: relative; flex: 1; min-width: 0; }
-.fx-mirror, .fx-area { position: absolute; inset: 0; margin: 0; padding: 8px 10px 8px 6px; border: 0; font: 12px/20px "JetBrains Mono", ui-monospace, monospace; white-space: pre; overflow: auto; tab-size: 4; }
+.fx-mirror, .fx-area { position: absolute; inset: 0; margin: 0; padding: 8px 10px 8px 6px; border: 0; font: 12px/20px var(--mono); white-space: pre; overflow: auto; tab-size: 4; }
 .fx-mirror { color: transparent; pointer-events: none; scrollbar-width: none; }
 .fx-mirror::-webkit-scrollbar { display: none; }
 .fx-under { color: transparent; background: var(--red-t); text-decoration: underline wavy var(--red); text-decoration-skip-ink: none; text-underline-offset: 3px; border-radius: 2px; }
@@ -521,10 +524,10 @@ a.line:focus-visible { background: var(--soft2); outline: 2px solid var(--acc); 
 .code-sheet { position: relative; min-height: 320px; padding: 8px 0; }
 .code-edit.nowrap .code-sheet { width: max-content; min-width: 100%; }
 .code-row { display: grid; grid-template-columns: var(--gw) minmax(0, 1fr); min-height: 20px; }
-.code-num { position: sticky; left: 0; z-index: 2; padding: 0 6px 0 8px; border-right: 3px solid transparent; background: var(--soft); text-align: right; color: var(--muted); font: 12px/20px "JetBrains Mono", ui-monospace, monospace; user-select: none; }
+.code-num { position: sticky; left: 0; z-index: 2; padding: 0 6px 0 8px; border-right: 3px solid transparent; background: var(--soft); text-align: right; color: var(--muted); font: 12px/20px var(--mono); user-select: none; }
 .code-num.error { color: var(--red); font-weight: 700; border-right-color: var(--red); }
 .code-num.warning { color: var(--warn); font-weight: 700; border-right-color: var(--warn); }
-.code-line, .code-area { margin: 0; padding: 0 10px 0 6px; border: 0; font: 12px/20px "JetBrains Mono", ui-monospace, monospace; letter-spacing: normal; tab-size: 2; }
+.code-line, .code-area { margin: 0; padding: 0 10px 0 6px; border: 0; font: 12px/20px var(--mono); letter-spacing: normal; tab-size: 2; }
 .code-edit.wrap .code-line, .code-edit.wrap .code-area { white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }
 .code-edit.nowrap .code-line, .code-edit.nowrap .code-area { white-space: pre; overflow-wrap: normal; }
 .code-line { color: transparent; }
@@ -554,7 +557,7 @@ a.line:focus-visible { background: var(--soft2); outline: 2px solid var(--acc); 
 .code-issue-fix { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-left: 2px; color: var(--sub); }
 .frozen { opacity: 0.4; filter: grayscale(1); transition: opacity 0.2s; }
 .pv-status.held { background: var(--warn-t); color: var(--warn); white-space: normal; padding: 4px 10px; }
-.tag.code-tag { background: var(--ink); color: var(--card); font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 11px; }
+.tag.code-tag { background: var(--ink); color: var(--card); font-family: var(--mono); font-size: 11px; }
 .code-card { cursor: default; }
 .code-help { gap: 10px; }
 .code-help-body { min-height: 0; max-height: calc(100vh - 220px); }
