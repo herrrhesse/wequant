@@ -3,6 +3,8 @@
 
 [graph]
 all-features = true
+# The desktop app (src-tauri) has a deny.toml of its own: Tauri needs a few more licenses, crate by crate.
+exclude = ["wq-app"]
 
 [advisories]
 version = 2

@@ -1,0 +1,48 @@
+# src-tauri: the desktop app (wq-app)
+
+A Tauri 2 window over the React frontend, plan stages P6 and P7. It opens no network port. The page can call one IPC
+command, `op` (an operation by name with its request), and listen to one event, `wq:job` (job progress). Nothing
+is ported yet, so `op` answers every operation with the `not_ported` ErrorBody, as `wq op` does. Once wq-service has
+its `call()`, `op` hands requests to it.
+
+The page itself still talks HTTP: until the transport adapter (after P0), the bundled app shows the "backend is not
+running" pages, and the dev window works through the Vite proxy.
+
+## Building
+
+- Linux needs the WebKitGTK headers: `libwebkit2gtk-4.1-dev librsvg2-dev`, plus `patchelf file xdg-utils` for the
+  AppImage. Windows needs nothing beyond Rust and Node; WebView2 ships with Windows 10 and 11.
+- The app is a workspace member but not a default member, so plain `cargo build` / `test` / `clippy` at the root
+  leave it out. Use `-p wq-app`.
+- cargo-tauri 2.13: `cargo install tauri-cli --version 2.13.0 --locked`, or `cargo binstall tauri-cli@2.13.0`.
+
+## Development window
+
+The window loads the Vite dev server, which proxies `/api` to the Python `wequant serve`:
+
+1. `uv run wequant serve --port 8731`
+2. In `frontend/`: `WQ_API_PORT=8731 npm run dev`. The dev server must be on 127.0.0.1:5173, which is devUrl.
+3. In `src-tauri/`: `cargo tauri dev`
+
+The window shows the real pages in WebView2 (Windows) or WebKitGTK (Linux), so differences from Chrome show up early.
+
+## Installers
+
+`cargo tauri build` builds `frontend/dist` first, then writes the installers under `target/release/bundle/`:
+NSIS and MSI on Windows, AppImage and deb on Linux.
+
+The desktop workflow (`.github/workflows/desktop.yml`, driven by `tools/desktop/ci.py`) builds them on both systems
+and keeps them as artifacts. It signs them with a throwaway key made for that run, then checks that v0.1.0 updates
+itself to v0.2.0 through the updater from a local server.
+
+## Settings that matter
+
+- `dragDropEnabled: false`: otherwise the webview takes file drops itself, and the page's own drops (strategy files
+  on 我的策略 and on the code window) never arrive.
+- The CSP loads nothing remote. Scripts come from the app itself; `connect-src` allows only the IPC origins
+  (`ipc:` on Linux, `http://ipc.localhost` on Windows).
+- `capabilities/main.json` grants the main window `op` and listening to events, nothing else. build.rs declares `op`
+  as the app's one command, so any other command would be refused.
+- The updater's public key is empty here; until it is set, no update can be verified. The release key and its
+  protected CI secret are the user's decision. Endpoints: GitHub's `latest.json` for now; the CNB mirror's address
+  will go first once it exists.

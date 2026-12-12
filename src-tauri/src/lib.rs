@@ -1,0 +1,23 @@
+//! WeQuant's desktop app (plan P6): one window over the React frontend (frontend/dist, or the Vite dev server in
+//! `cargo tauri dev`), one IPC command for the operations (`op`), one event for job progress (`wq:job`), and the
+//! updater. No network port is opened.
+
+pub mod jobs;
+pub mod ops;
+#[cfg(feature = "update-test")]
+mod update_test;
+
+/// Start the app; returns when its last window closes.
+pub fn run() {
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![ops::op]);
+    #[cfg(feature = "update-test")]
+    let builder = builder.setup(|app| {
+        update_test::start(app.handle());
+        Ok(())
+    });
+    builder
+        .run(tauri::generate_context!())
+        .expect("the app could not start its window");
+}

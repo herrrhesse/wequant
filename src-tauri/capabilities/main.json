@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "The main window may call the one operation command and listen to job events; nothing else.",
+  "windows": ["main"],
+  "permissions": ["allow-op", "core:event:allow-listen", "core:event:allow-unlisten"]
+}
