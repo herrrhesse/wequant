@@ -140,7 +140,7 @@ test("backtest: a running job's card stays across pages and shows 已取消 afte
   });
   await page.route("**/api/jobs_list", (r) => r.fulfill({ json: { jobs: [job()], limit: 1 } }));
   await page.route("**/api/jobs_show", (r) => r.fulfill({ json: job() }));
-  await page.route("**/api/jobs/990001/events", (r) => r.fulfill({ status: 200, headers: { "content-type": "text/event-stream" }, body: `event: job\ndata: ${JSON.stringify(job())}\n\n` }));
+  await page.route("**/api/jobs/990001/events?*", (r) => r.fulfill({ status: 200, headers: { "content-type": "text/event-stream" }, body: `event: job\ndata: ${JSON.stringify(job())}\n\n` }));
   await page.route("**/api/jobs_cancel", (r) => {
     state = "cancelled";
     return r.fulfill({ json: job() });
@@ -671,7 +671,7 @@ test.describe("data folder", () => {
       created_at: "2026-11-14T10:00:00", started_at: "2026-11-14T10:00:01", ended_at: null, seq: 1,
     });
     await page.route("**/api/jobs_start", (r) => r.fulfill({ json: job() }));
-    await page.route("**/api/jobs/990001/events", (r) => r.fulfill({ headers: { "content-type": "text/event-stream" }, body: `event: job\ndata: ${JSON.stringify(job())}\n\n` }));
+    await page.route("**/api/jobs/990001/events?*", (r) => r.fulfill({ headers: { "content-type": "text/event-stream" }, body: `event: job\ndata: ${JSON.stringify(job())}\n\n` }));
     await page.route("**/api/jobs_show", (r) => r.fulfill({ json: job() }));
     await page.route("**/api/jobs_cancel", (r) => {
       state = "cancelled";
@@ -745,7 +745,7 @@ async function replayBuilds(page: Page) {
     jobs.set(j.id, j);
     return r.fulfill({ json: info(j) });
   });
-  await page.route(/\/api\/jobs\/88\d+\/events$/, (r) => {
+  await page.route(/\/api\/jobs\/88\d+\/events\?/, (r) => {
     const j = jobs.get(Number(r.request().url().match(/jobs\/(\d+)\//)![1]))!;
     return r.fulfill({ headers: { "content-type": "text/event-stream" }, body: `event: job\ndata: ${JSON.stringify(info(j))}\n\n` });
   });
@@ -1783,7 +1783,7 @@ test("status bar: a failed update says when it failed and why in short; 查看�
   };
   await page.route("**/api/data_status", async (r) => r.fulfill({ json: { ...(await (await r.fetch()).json()), update_due: true } }));
   await page.route("**/api/jobs_start", (r) => r.fulfill({ json: job }));
-  await page.route("**/api/jobs/990002/events", (r) => r.fulfill({ headers: { "content-type": "text/event-stream" }, body: `event: job\ndata: ${JSON.stringify(job)}\n\n` }));
+  await page.route("**/api/jobs/990002/events?*", (r) => r.fulfill({ headers: { "content-type": "text/event-stream" }, body: `event: job\ndata: ${JSON.stringify(job)}\n\n` }));
   await page.route("**/api/jobs_show", (r) => r.fulfill({ json: job }));
   await page.goto("#/");
   await page.getByRole("button", { name: "更新到今天" }).click();
@@ -1804,7 +1804,7 @@ test("status bar: a running update says its stage in the backend's words and how
   };
   await page.route("**/api/data_status", async (r) => r.fulfill({ json: { ...(await (await r.fetch()).json()), update_due: true } }));
   await page.route("**/api/jobs_start", (r) => r.fulfill({ json: job }));
-  await page.route("**/api/jobs/990003/events", (r) => r.fulfill({ headers: { "content-type": "text/event-stream" }, body: `event: job\ndata: ${JSON.stringify(job)}\n\n` }));
+  await page.route("**/api/jobs/990003/events?*", (r) => r.fulfill({ headers: { "content-type": "text/event-stream" }, body: `event: job\ndata: ${JSON.stringify(job)}\n\n` }));
   await page.route("**/api/jobs_show", (r) => r.fulfill({ json: job }));
   await page.goto("#/");
   await page.getByRole("button", { name: "更新到今天" }).click();

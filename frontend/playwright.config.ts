@@ -1,5 +1,7 @@
 // End-to-end tests against a running `wequant serve` on a demo home; `npm run e2e` (scripts/e2e.mjs) starts and stops
 // everything and passes the URL in WQ_WEB_URL. The browser is the machine's Chrome (channel "chrome"): no download.
+// Every request a test makes carries the token the serves were started with (WEQUANT_TOKEN), so tests that call the
+// API directly need not read it; e2e/token.spec.ts turns that off to check that the page finds the token itself.
 import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
@@ -17,5 +19,6 @@ export default defineConfig({
     trace: process.env.CI ? "retain-on-failure" : "off",
     deviceScaleFactor: 1,
     viewport: { width: 1440, height: 1000 },
+    extraHTTPHeaders: process.env.WEQUANT_TOKEN ? { "X-WeQuant-Token": process.env.WEQUANT_TOKEN } : {},
   },
 });
