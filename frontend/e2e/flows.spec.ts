@@ -4,7 +4,9 @@ import { basename, dirname, join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { expect, test, withApi } from "./fixtures";
 
-test.describe.configure({ mode: "serial" });
+// Locally a run stops at its first failure; on CI every test runs, so one failure does not hide the ones after it
+// (a failed test's worker restarts and beforeAll runs again for the rest).
+test.describe.configure({ mode: process.env.CI ? "default" : "serial" });
 test.skip(!withApi, "needs wequant serve (npm run e2e starts it)");
 
 const STAMP = Date.now();
@@ -1485,9 +1487,10 @@ test("公式: the trial lists one row per weekly bar of the stock in the dates, 
   await expect(table.locator("thead")).toContainText("XG");
   await d.getByRole("button", { name: "复制表格" }).click();
   await expect(d.getByRole("status").filter({ hasText: "已复制" })).toContainText(`已复制 ${weeks} 行`);
-  const copied = await page.evaluate(() => navigator.clipboard.readText());
-  expect(copied.split("\n")).toHaveLength(weeks + 1);
-  expect(copied.split("\n")[0].split("\t")).toContain("XG");
+  // The table is copied with \n between lines; Windows' clipboard gives them back as \r\n.
+  const copied = (await page.evaluate(() => navigator.clipboard.readText())).split(/\r?\n/);
+  expect(copied).toHaveLength(weeks + 1);
+  expect(copied[0]!.split("\t")).toContain("XG");
 });
 
 test("公式: an existing JSON expression opens as text; leaving it unchanged keeps it a tree, a comment added keeps the hash", async ({ page, request }) => {
