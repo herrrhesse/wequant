@@ -1,12 +1,16 @@
 # src-tauri: the desktop app (wq-app)
 
 A Tauri 2 window over the React frontend, plan stages P6 and P7. It opens no network port. The page can call one IPC
-command, `op` (an operation by name with its request), and listen to one event, `wq:job` (job progress). Nothing
-is ported yet, so `op` answers every operation with the `not_ported` ErrorBody, as `wq op` does. Once wq-service has
-its `call()`, `op` hands requests to it.
+command, `op` (an operation by name with its request), listen to one event, `wq:job` (job progress), and open the
+system's open and save dialogs (tauri-plugin-dialog). Nothing is ported yet, so `op` answers every operation with the
+`not_ported` ErrorBody, as `wq op` does. Once wq-service has its `call()`, `op` hands requests to it.
 
-The page itself still talks HTTP: until the transport adapter (after P0), the bundled app shows the "backend is not
-running" pages, and the dev window works through the Vite proxy.
+The page chooses its transport once, when it loads (`frontend/src/api/transport.ts`): IPC on the bundled app's own
+origin (`tauri://localhost` on Linux, `http://tauri.localhost` on Windows), HTTP everywhere else, the dev window
+included, which works through the Vite proxy. In IPC the exports and imports go through the save and open dialogs (the
+ops get the file's path; nothing is uploaded or downloaded), the data folder through the folder dialog, and the
+equivalent command developer mode shows is `wq op`. To try IPC in the dev window, in its devtools:
+`localStorage.setItem("wequant.transport", "ipc"); location.reload()`; remove the key to go back.
 
 ## Building
 
@@ -51,8 +55,10 @@ the feature.
   on 我的策略 and on the code window) never arrive.
 - The CSP loads nothing remote. Scripts come from the app itself; `connect-src` allows only the IPC origins
   (`ipc:` on Linux, `http://ipc.localhost` on Windows).
-- `capabilities/main.json` grants the main window `op` and listening to events, nothing else. build.rs declares `op`
-  as the app's one command, so any other command would be refused.
+- `capabilities/main.json` grants the main window `op`, listening to events and the dialog plugin's open, save and
+  message, nothing else. build.rs declares `op` as the app's one command, so any other command would be refused. Message
+  is there because the plugin replaces `window.confirm` with an async one that asks through it (its init script, in
+  every page of the window), so the pages await their confirmations (`frontend/src/components/confirmed.ts`).
 - The updater's public key is empty here; until it is set, no update can be verified. The release key and its
   protected CI secret are the user's decision. Endpoints: GitHub's `latest.json` for now; the CNB mirror's address
   will go first once it exists.

@@ -1,15 +1,18 @@
 // Background jobs (wequant serve, round 2): start one, follow its progress over the event stream
-// (GET /api/jobs/{id}/events?token=..., one `job` event per change, closed after the final state), cancel it.
+// (GET /api/jobs/{id}/events?token=..., one `job` event per change, closed after the final state), cancel it. In the
+// desktop app the IPC transport follows it instead (transport.ts).
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { call, withToken } from "./http";
+import { finished } from "./jobstate";
+import { IPC, ipc } from "./transport";
 import type { JobInfo } from "./types.gen";
 
-export const finished = (j: JobInfo | null | undefined) => !!j && (j.state === "succeeded" || j.state === "failed" || j.state === "cancelled");
+export { finished };
 
 /** The job's latest state: the stream while it runs. When the stream breaks, jobs_show (which reads a new token if the
  * server restarted) tells the state and the stream reopens with the token now current; a stream that breaks again
- * before its first event gives way to polling jobs_show. */
+ * before its first event gives way to polling jobs_show. In the desktop app: the IPC transport's job events. */
 export function useJob(id: number | null): JobInfo | null {
   const [job, setJob] = useState<JobInfo | null>(null);
   const client = useQueryClient();
@@ -24,6 +27,23 @@ export function useJob(id: number | null): JobInfo | null {
         void client.invalidateQueries({ queryKey: ["jobs_list"] });
       }
     };
+    if (IPC) {
+      let stop: (() => void) | null = null;
+      ipc().then(
+        (transport) => {
+          if (!closed)
+            stop = transport.follow(id, (j) => {
+              setJob(j);
+              done(j);
+            });
+        },
+        () => undefined, // no IPC: every call says so already
+      );
+      return () => {
+        closed = true;
+        stop?.();
+      };
+    }
     const poll = () => {
       if (closed) return;
       call("jobs_show", { id }).then(
