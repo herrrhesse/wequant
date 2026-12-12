@@ -288,9 +288,9 @@ def _floor(built: Built, context: Context) -> BackfillFloor | None:
 
 
 def _session(work: Callable[[BaoStock, Say], Built], context: Context) -> Built:
-    """work in a BaoStock session, started again (from the files fetched so far) while BaoStock fails, RECONNECTS
-    times at most, PAUSE seconds apart; the last failure raises. The share done never goes back: the wait and a new
-    session's first steps, over files already fetched, report the share reached before."""
+    """work in a BaoStock session, started again (from the files fetched so far) while BaoStock cannot be reached,
+    RECONNECTS times at most, PAUSE seconds apart; the last failure raises. The share done never goes back: the wait
+    and a new session's first steps, over files already fetched, report the share reached before."""
     reached, cancel = [0.0], context.cancel or (lambda: False)
 
     def say(step: Step) -> None:
@@ -303,7 +303,8 @@ def _session(work: Callable[[BaoStock, Say], Built], context: Context) -> Built:
             with baostock() as source:
                 return work(source, say)
         except ServiceError as error:
-            if error.exit != Exit.UNREACHABLE or attempt == RECONNECTS:
+            dropped = any(detail.code == "source_unreachable" for detail in error.detail)  # not source_missing
+            if not dropped or attempt == RECONNECTS:
                 raise
             say(Step(STAGES[0], 0.0, {"attempt": attempt + 1, "of": RECONNECTS, "seconds": round(PAUSE)}))
             _pause(PAUSE, cancel)

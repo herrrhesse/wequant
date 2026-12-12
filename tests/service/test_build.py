@@ -1,6 +1,8 @@
 """The first build, the history behind it and the user's own files, through the service (round 3, S2.9); BaoStock is
 tests.test_build's fake."""
 
+import sys
+
 import pytest
 
 from tests.test_build import NOW, market
@@ -149,6 +151,15 @@ def test_a_builds_share_done_never_goes_back_through_a_reconnect(tmp_path, flaky
         context(tmp_path / "home", progress=lambda step: shares.append(step.fraction)),
     )
     assert shares == sorted(shares) and shares[-1] > 0
+
+
+def test_a_build_without_the_baostock_package_fails_at_once_without_waiting_to_reconnect(tmp_path, monkeypatch):
+    """A missing package does not come back after a pause: source_missing on the first try."""
+    monkeypatch.setitem(sys.modules, "baostock", None)
+    monkeypatch.setattr("wequant.service.build._pause", lambda *args: pytest.fail("waited to reconnect"))
+    with pytest.raises(ServiceError) as caught:
+        service.data_build(service.BuildRequest(years=1, scope={"all": True}), context(tmp_path / "home"))
+    assert [d.code for d in caught.value.detail] == ["source_missing"]
 
 
 def test_a_list_in_an_empty_data_root_resolves_against_baostock_s_securities_and_drops_no_item(tmp_path, fake):

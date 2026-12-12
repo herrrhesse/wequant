@@ -22,6 +22,7 @@ from wequant.service.running import progress_message
 KINDS_FOR_TESTS = KINDS | {  # threads of the queue's process unless marked process
     "wait": Kind("tests.service.job_ops:wait"),
     "boom": Kind("tests.service.job_ops:boom"),
+    "missing": Kind("tests.service.job_ops:missing"),
     "source": Kind("tests.service.job_ops:wait", source="baostock"),
     "stubborn": Kind("tests.service.job_ops:stubborn", process=True),
     "pid": Kind("tests.service.job_ops:pid", process=True),
@@ -90,6 +91,14 @@ def test_a_job_whose_operation_raises_fails_with_an_internal_error(home, queue):
     jobs = queue(home)
     ended = until(jobs, jobs.submit("boom", {}).id, finished)
     assert (ended.state, ended.error["exit"], ended.error["message"]) == ("failed", Exit.INTERNAL, "ValueError: boom")
+
+
+def test_a_failed_job_s_reason_is_its_error_s_hint_rather_than_the_exit_s_general_sentence(home, cache, queue):
+    """A job that failed without the baostock package says how to install it, not just that the source is down."""
+    jobs = queue(home)
+    until(jobs, jobs.submit("missing", {}).id, finished)
+    (failed,) = service.jobs_list(service.JobsListRequest(), Context(home, cache, jobs=jobs)).jobs
+    assert failed.text.startswith("失败：缺少 BaoStock 组件") and "uv sync --extra server" in failed.text
 
 
 def test_a_failed_job_answers_with_the_error_its_operation_gives(market_home, cache, queue):

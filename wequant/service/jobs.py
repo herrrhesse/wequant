@@ -189,11 +189,13 @@ def job_info(job: Job, every: list[Job], context: Context) -> JobInfo:
 
 
 def _params(job: Job, every: list[Job]) -> dict:
-    """The stage's params: the queue's and the worker's, a queued job's place, a failed job's reason in Chinese."""
+    """The stage's params: the queue's and the worker's, a queued job's place, a failed job's reason in Chinese (its
+    first hint, else its exit's sentence)."""
     if job.stage == "queued":
         return {"position": sum(other.state == "queued" and other.id <= job.id for other in every)}
     if job.stage == "failed":
-        return {"reason": EXITS[ErrorBody.model_validate(job.error).name][1]}
+        body = ErrorBody.model_validate(job.error)
+        return {"reason": next((d.hint for d in body.detail if d.hint), EXITS[body.name][1])}
     return job.params
 
 

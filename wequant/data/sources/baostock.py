@@ -36,6 +36,14 @@ class BaoStockError(RuntimeError):
         self.code = code
 
 
+class SourceMissing(RuntimeError):
+    """The baostock package, or a package it needs, is not installed."""
+
+    def __init__(self, module: str | None):
+        super().__init__(f"the baostock package cannot be imported: {module or 'a module'} is not installed")
+        self.module = module
+
+
 def to_baostock(code: str) -> str:
     """600000.SH -> sh.600000. BaoStock has no Beijing Stock Exchange data and rejects bj codes."""
     digits, exchange = codemod.split(code)
@@ -239,8 +247,12 @@ class BaoStock:
 
 
 def import_baostock():
-    """The baostock module, with every connection it opens wrapped in a GuardedSocket."""
-    client = importlib.import_module("baostock")
+    """The baostock module, with every connection it opens wrapped in a GuardedSocket; SourceMissing when it is not
+    installed."""
+    try:
+        client = importlib.import_module("baostock")
+    except ModuleNotFoundError as error:
+        raise SourceMissing(error.name) from error
     socketutil = importlib.import_module("baostock.util.socketutil")
     context = importlib.import_module("baostock.common.context")
     connect = socketutil.SocketUtil.connect
