@@ -14,6 +14,8 @@ from wequant.service.base import Context, ErrorBody, Model
 from wequant.service.build import data_backfill, data_build, data_build_estimate, data_extend, data_extend_estimate
 from wequant.service.calendar import data_calendar
 from wequant.service.check import data_check
+from wequant.service.code import strategy_code_check
+from wequant.service.code_reference import strategy_code_reference
 from wequant.service.delistings import data_delistings
 from wequant.service.explain import explain
 from wequant.service.expr import expr_check, expr_eval
@@ -154,6 +156,7 @@ OPERATIONS = (
     *(strategy_export, strategy_import),
     strategy_schedule,
     strategy_templates,
+    *(strategy_code_check, strategy_code_reference),
     *(pools_list, pools_show, pools_save, pools_delete, pools_parse, pools_from_index),
     *(pools_export, pools_import),
     screen,

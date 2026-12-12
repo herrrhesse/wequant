@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import json
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 
 from wequant.canonical import canonical
@@ -13,7 +14,7 @@ from wequant.data.files import atomic_write
 from wequant.data.store import Store, version_files, version_name
 from wequant.runs.archive import Archive
 from wequant.strategy import Strategy
-from wequant.strategy.library import Entry, Library
+from wequant.strategy.library import Entry, Library, Version
 
 RUN, VERSION, STRATEGY = ".wqrun", ".wqver", ".wqstrategy"
 FORMAT = 1
@@ -54,29 +55,40 @@ def export_strategy(library: Library, id: str, path: Path, history: bool = False
     """Write the strategy's name and current version (every version with history) to path; its size."""
     entry = library.entry(id)
     versions = entry.versions if history else (entry.current,)
-    saved = [library.load(id, v.n)[2].form | {} for v in versions]
     doc = {
         "format": FORMAT,
         "id": entry.id,
         "name": entry.name,
-        "versions": [{"note": v.note, "strategy": form} for v, form in zip(versions, saved, strict=True)],
+        "versions": [_version(library, id, v) for v in versions],
     }
     data = canonical(doc).encode() + b"\n"
     atomic_write(Path(path), data)
     return len(data)
 
 
-def import_strategy(library: Library, path: Path) -> Entry:
+def import_strategy(library: Library, path: Path, reads: Callable[[str], Strategy | None]) -> Entry:
     """Save the strategy in path, its versions in order; a name or id already taken gets a new one, nothing is
-    overwritten."""
+    overwritten. A version written as code (S4.9) keeps its text, which must read (reads) as its strategy; every version
+    is checked before any is saved."""
     doc = json.loads(Path(path).read_text("utf-8"))
+    versions = [(Strategy.from_form(v["strategy"]), v["note"], v.get("code")) for v in doc["versions"]]
+    for strategy, _, code in versions:
+        if code is not None and (not isinstance(code, str) or getattr(reads(code), "key", None) != strategy.key):
+            raise ValueError("a version's code does not read as its strategy")
     entries = library.entries()
     name = _free(doc["name"], {e.name for e in entries}, " ({n})")
     id = _free(doc["id"], {e.id for e in entries}, "-{n}")
-    for version in doc["versions"]:
-        entry, _ = library.save(Strategy.from_form(version["strategy"]), id, name, version["note"])
+    for strategy, note, code in versions:
+        entry, _ = library.save(strategy, id, name, note, code)
         id = entry.id
     return entry
+
+
+def _version(library: Library, id: str, version: Version) -> dict:
+    """One version as a strategy file holds it: its note and form, and the text of a version written as code."""
+    found = {"note": version.note, "strategy": library.load(id, version.n)[2].form | {}}
+    code = library.code(id, version.n)
+    return found if code is None else found | {"code": code}
 
 
 def _free(wanted: str, taken: set[str], suffix: str) -> str:

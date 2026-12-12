@@ -29,8 +29,17 @@ from wequant.service.jobs import KINDS
 from wequant.service.queue import Jobs
 
 PROPOSED = EARLY | {"status": "proposed", "approval": "", "category": "B"}
+CODE = '{\r\n  "factors": [{"name": "mom", "expr": {"text": "C/REF(C,5)"}}],\r\n  "top_n": 2\r\n}'  # read byte for byte
 WRITES = [  # (argv, operation, request fields, home): each runs on its own copy of the home, CLI and HTTP alike
     (["strategy", "save", "{dir}/mom.json", "--id", "t"], "strategy_save", {"strategy": MOM, "id": "t"}, "library"),
+    (
+        ["strategy", "save", "{dir}/code.json", "--code", "--id", "t"],
+        "strategy_save",
+        {"code": CODE, "id": "t"},
+        "library",
+    ),
+    (["strategy", "code-check", "{dir}/code.json"], "strategy_code_check", {"code": CODE}, "library"),
+    (["strategy", "code-reference"], "strategy_code_reference", {}, "library"),
     (["strategy", "archive", "s"], "strategy_archive", {"id": "s"}, "library"),
     (["data", "verify", "submit", "{dir}/records.json"], "data_verify_submit", {"records": [RECORD]}, "library"),
     (["data", "verify", "list"], "data_verify_list", {}, "verified"),
@@ -237,6 +246,7 @@ def test_a_write_returns_the_bytes_the_cli_prints(cli, library_home, named_home,
         add(default_path(origin), [PROPOSED])
     (tmp_path / "mom.json").write_text(json.dumps(MOM), encoding="utf-8")
     (tmp_path / "records.json").write_text(json.dumps([RECORD]), encoding="utf-8")
+    (tmp_path / "code.json").write_bytes(CODE.encode())
     by_cli, by_http = (shutil.copytree(origin, tmp_path / side) for side in ("cli", "http"))
     _, out, _ = cli(*[a.format(dir=tmp_path) for a in argv], "--json", "--home", by_cli)
     response = post(by_http, cache, name, fields)

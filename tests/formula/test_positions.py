@@ -1,5 +1,5 @@
-"""S4.1: a refused formula names the line and columns of the words at fault (columns count characters, from 1; the end
-column is just after the last one)."""
+"""S4.1: a refused formula names the line and columns of the words at fault (columns count UTF-16 code units, as a JS
+string does (S4.9), from 1; the end column is just after the last one)."""
 
 import pytest
 
@@ -34,3 +34,10 @@ def test_an_error_names_its_place_in_the_text(text, code, place):
 def test_a_missing_parenthesis_names_the_one_left_open():
     with pytest.raises(FormulaError, match=r"line 2, col 10"):
         compile_formula("A:=C>O;\nXG:A AND (C>O;")
+
+
+def test_columns_count_utf16_code_units_so_an_emoji_before_a_word_counts_two():
+    with pytest.raises(FormulaError) as refused:
+        compile_formula("{🚀 注释}XG: C>FOO(1);")
+    found = refused.value.position
+    assert (found["col"], found["end_col"], found["token"]) == (14, 17, "FOO")
