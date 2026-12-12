@@ -35,10 +35,12 @@ interface Props {
   noFactors: boolean;
   hl: string | null;
   setHl: (s: string | null) => void;
+  /** Code mode with errors: the preview of the last code without errors stays, greyed, with this note. */
+  frozen?: string | null;
 }
 
 export function Preview(props: Props) {
-  const fading = props.updating ? "pending strong" : "";
+  const fading = props.frozen ? "frozen" : props.updating ? "pending strong" : "";
   return (
     <>
       <Funnel {...props} fading={fading} />
@@ -54,7 +56,7 @@ function locate(step: string | null) {
   el?.scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
-function Status({ updating, errors, blocked, screen }: Props) {
+function Status({ updating, errors, blocked, screen, frozen }: Props) {
   const [fresh, setFresh] = useState(false);
   const was = useRef(updating);
   useEffect(() => {
@@ -66,6 +68,12 @@ function Status({ updating, errors, blocked, screen }: Props) {
     }
     was.current = updating;
   }, [updating]);
+  if (frozen)
+    return (
+      <span className="pv-status held" role="status">
+        {frozen}
+      </span>
+    );
   if (errors > 0 || blocked)
     return (
       <button type="button" className="pv-status err" onClick={() => locate(null)}>
@@ -184,7 +192,7 @@ function Picks({ spec, screen, fading, blocked, noFactors }: Props & { fading: s
               {rows.map((r) => (
                 <tr key={r.code} className="clickable" aria-selected={open === r.code} onClick={() => setOpen(open === r.code ? null : r.code)}>
                   <td className="num muted">{r.rank}</td>
-                  <td><Stock code={r.code} name={r.name} /></td>
+                  <td><Stock code={r.code} name={r.name} to={href.stock(r.code, { date: screen.date, from: "strategy" })} /></td>
                   <td className="num r">{(r.score * 100).toFixed(1)}</td>
                   {r.factors.map((f) => (
                     <td key={f.name} className="num r muted">

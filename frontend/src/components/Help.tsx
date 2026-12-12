@@ -1,7 +1,8 @@
-// A "?" beside a heading: its explanation in a small popover, closed by clicking anywhere else or Escape.
+// A "?" beside a heading (or a small text button, e.g. 查看原因): its explanation in a small popover, closed by clicking
+// anywhere else or Escape.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-export function Help({ text, label = "这是什么" }: { text: ReactNode; label?: string }) {
+export function Help({ text, label = "这是什么", trigger }: { text: ReactNode; label?: string; trigger?: string }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -19,11 +20,17 @@ export function Help({ text, label = "这是什么" }: { text: ReactNode; label?
   }, [open]);
   return (
     <span className="help" ref={box}>
-      <button type="button" className="help-btn" aria-label={label} aria-expanded={open} onClick={() => setOpen(!open)}>
-        ?
-      </button>
+      {trigger ? (
+        <button type="button" className="btn sm ghost" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {trigger}
+        </button>
+      ) : (
+        <button type="button" className="help-btn" aria-label={label} aria-expanded={open} onClick={() => setOpen(!open)}>
+          ?
+        </button>
+      )}
       {open && (
-        <span className="help-pop" role="tooltip">
+        <span className={trigger ? "help-pop right" : "help-pop"} role="tooltip" aria-label={trigger ? label : undefined}>
           {text}
         </span>
       )}

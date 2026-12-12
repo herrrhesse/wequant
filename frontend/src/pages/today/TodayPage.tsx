@@ -140,16 +140,21 @@ function Followed() {
   );
 }
 
+/** A followed strategy's picks for the latest day. Its name and the link under it open the picks page; each picked
+ * stock is its own link to the stock page (with that day, and back to 今日). */
 function FollowCard({ s }: { s: StrategyInfo }) {
   const L = useLabels();
   const screen = useCall("screen", { saved: { id: s.id } });
   const rows = screen.data?.rows ?? [];
   const picked = [...rows.filter((r) => r.role === "target"), ...rows.filter((r) => r.role === "backup")].slice(0, 10);
   const n = (role: ScreenRow["role"]) => rows.filter((r) => r.role === role).length;
+  const picks = href.picks({ id: s.id });
   return (
-    <a className="inner follow-card" href={href.picks({ id: s.id })}>
+    <section className="inner follow-card" aria-label={s.name}>
       <div className="row">
-        <span className="b big">{s.name}</span>
+        <a className="b big follow-name" href={picks}>
+          {s.name}
+        </a>
         {screen.data && <span className="push small muted">{tt.follow.counts(n("target"), n("backup"))}</span>}
       </div>
       {screen.isError && <Problem error={screen.error} />}
@@ -161,19 +166,23 @@ function FollowCard({ s }: { s: StrategyInfo }) {
           <span className="head r">{tt.follow.score}</span>
           <span className="head r">{tt.follow.role}</span>
           {picked.map((r) => (
-            <div key={r.code} className="line compact">
+            <a key={r.code} className="line compact" href={href.stock(r.code, { date: screen.data.date, from: "today" })}>
               <span className="num muted">{r.rank}</span>
-              <span className="ellipsis"><Stock code={r.code} name={r.name} /></span>
+              <span className="ellipsis">
+                <Stock code={r.code} name={r.name} />
+              </span>
               <span className="num r">{(r.score * 100).toFixed(1)}</span>
               <span className="r">
                 <span className={`role ${r.role}`}>{L.of("funnel_kinds", r.role === "target" ? "targets" : "backups")}</span>
               </span>
-            </div>
+            </a>
           ))}
         </div>
       )}
-      <span className="link small">{tt.follow.open}</span>
-    </a>
+      <a className="link small" href={picks}>
+        {tt.follow.open}
+      </a>
+    </section>
   );
 }
 

@@ -1,7 +1,9 @@
 // Pieces the screen and backtest pages share: warnings (code + backend text) and anomaly uses.
 import type { AnomalyUse, Warning } from "../../api/types.gen";
 import { t } from "../../i18n";
+import { Stock } from "../../components/Stock";
 import { WarningText } from "../../components/WarningText";
+import { href } from "../../router";
 import { lb } from "../../labels";
 
 const r = t.runs;
@@ -47,7 +49,9 @@ export function AnomalyTable({ rows }: { rows: AnomalyUse[] }) {
                 <span className={a.level === "error" ? "badge level-error" : a.level === "suspicious" ? "badge warn" : "badge"}>{lb().of("anomaly_levels", a.level)}</span>
               </td>
               <td className="num">{a.date}</td>
-              <td>{a.code}</td>
+              <td>
+                <Stock code={a.code} to={href.stock(a.code, { date: a.anomaly_date ?? a.date, from: "run" })} />
+              </td>
               <td>{r.channels[a.channel]}</td>
               <td className="num">{a.anomaly_date}</td>
               <td>

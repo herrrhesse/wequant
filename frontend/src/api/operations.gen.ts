@@ -56,6 +56,8 @@ export interface Operations {
   strategy_import: { request: M.ImportRequest; result: M.StrategyImported };
   strategy_schedule: { request: M.ScheduleRequest; result: M.Schedule };
   strategy_templates: { request: M.TemplatesRequest; result: M.Templates };
+  strategy_code_check: { request: M.CodeCheckRequest; result: M.CodeCheck };
+  strategy_code_reference: { request: M.CodeReferenceRequest; result: M.CodeReference };
   pools_list: { request: M.PoolsListRequest; result: M.PoolList };
   pools_show: { request: M.PoolRequest; result: M.PoolOut };
   pools_save: { request: M.PoolSaveRequest; result: M.PoolOut };
@@ -149,6 +151,8 @@ export const ROUTES: Record<Operation, { method: string; path: string }> = {
   strategy_import: { method: "POST", path: "/api/strategy_import" },
   strategy_schedule: { method: "POST", path: "/api/strategy_schedule" },
   strategy_templates: { method: "POST", path: "/api/strategy_templates" },
+  strategy_code_check: { method: "POST", path: "/api/strategy_code_check" },
+  strategy_code_reference: { method: "POST", path: "/api/strategy_code_reference" },
   pools_list: { method: "POST", path: "/api/pools_list" },
   pools_show: { method: "POST", path: "/api/pools_show" },
   pools_save: { method: "POST", path: "/api/pools_save" },

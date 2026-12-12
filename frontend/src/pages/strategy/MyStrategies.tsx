@@ -72,6 +72,11 @@ function Item({ s, run, on }: { s: StrategyInfo; run: RunRow | null; on: boolean
         <a className="b big" href={href.strategy(s.id)}>
           {s.name}
         </a>
+        {s.mode === "code" && (
+          <span className="tag code-tag" title="代码策略：只在代码窗口里编辑">
+            {st.code.tag}
+          </span>
+        )}
         <span className="push tiny muted">{st.list.savedAt(localTime(s.current_saved_at))}</span>
       </div>
       <span className="small muted">{run ? `最近回测：年化 ${pct(run.annual_return, 1, true)} · 最大回撤 ${pct(run.max_drawdown, 1)}` : st.preview.noRun}</span>

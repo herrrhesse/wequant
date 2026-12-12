@@ -3,11 +3,12 @@
 // backend's sentence says so above the table.
 import type { Holdings as Simulated, HoldingRow } from "../../api/types.gen";
 import { Stock } from "../../components/Stock";
+import { href } from "../../router";
 import { pct } from "../../format";
 import { useLabels } from "../../labels";
 import { ruleWords } from "../../strategy/formula";
 
-export function Holdings({ h, pick }: { h: Simulated; pick: (code: string) => void }) {
+export function Holdings({ h, date, pick }: { h: Simulated; date: string; pick: (code: string) => void }) {
   const L = useLabels();
   const rows = [...h.rows].sort((a, b) => (a.action === b.action ? 0 : a.action === "sell" ? -1 : 1));
   const sells = rows.filter((x) => x.action === "sell").length;
@@ -50,7 +51,7 @@ export function Holdings({ h, pick }: { h: Simulated; pick: (code: string) => vo
               {rows.map((x) => (
                 <tr key={x.code} className="clickable" onClick={() => pick(x.code)}>
                   <td>
-                    <Stock code={x.code} name={x.name} />
+                    <Stock code={x.code} name={x.name} to={href.stock(x.code, { date, from: "picks" })} />
                   </td>
                   <td className={x.action === "sell" ? "bad b" : "muted"}>{x.action === "sell" ? "卖出" : "继续持有"}</td>
                   <td className="small">{why(x)}</td>

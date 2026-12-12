@@ -10,18 +10,35 @@ import { href } from "../../router";
 import { boxes } from "../../strategy/model";
 import { st } from "./text";
 import { PAGE_DRAFT as DRAFT } from "../../strategy/pageDraft";
+import { useCodeReference } from "../../strategy/code";
+import { readStrategyFile } from "../../strategy/codeFile";
+import { setOpenedNote } from "../../strategy/fileDrop";
+import { FileButton } from "../../components/FileButton";
+import { CODE_FILES, refusal } from "./CodePage";
 
 
 /** An unsaved new strategy (not yet saved under any id) the page was left with, if one was begun. */
-export function leftOver(): { spec: StrategySpec; name: string } | null {
+export function leftOver(): { spec: StrategySpec; name: string; code?: string } | null {
   try {
-    const v = JSON.parse(localStorage.getItem(DRAFT) ?? "null") as { id: string | null; spec: StrategySpec; name: string } | null;
-    // An untouched blank strategy is nothing to continue.
-    const begun = v && v.id === null && ((v.spec.filters ?? []).length > 0 || (v.spec.factors ?? []).length > 0);
+    const v = JSON.parse(localStorage.getItem(DRAFT) ?? "null") as { id: string | null; spec: StrategySpec; name: string; code?: string } | null;
+    if (!v || v.id !== null) return null;
+    // An untouched blank strategy (or empty code) is nothing to continue.
+    if (typeof v.code === "string") return v.code.replace(/\s/g, "") !== "{}" && v.code.trim() ? { spec: v.spec ?? {}, name: v.name, code: v.code } : null;
+    const begun = (v.spec.filters ?? []).length > 0 || (v.spec.factors ?? []).length > 0;
     return begun ? { spec: v.spec, name: v.name } : null;
   } catch {
     return null;
   }
+}
+
+/** Open the code editor on a new unsaved code strategy with this text. */
+export function startCodeDraft(code: string, name: string) {
+  try {
+    localStorage.setItem(DRAFT, JSON.stringify({ id: null, spec: {}, code, name }));
+  } catch {
+    // storage unavailable: the editor starts from an empty object
+  }
+  location.hash = href.draftStrategy();
 }
 
 /** Open the editor on a new unsaved strategy: the template's, or a blank one. */
@@ -51,9 +68,19 @@ export function facts(s: StrategySpec, scopeName: (code: string | null) => strin
 }
 
 export function NewStrategy() {
+  const [fileNote, setFileNote] = useState("");
+  // A strategy file chosen here starts a new code strategy with its text (named after the file).
+  const fromFile = async (f: File) => {
+    setFileNote("");
+    const r = await readStrategyFile(f);
+    if (!r.ok) return setFileNote(refusal(f.name, r));
+    setOpenedNote(st.code.openedFrom(f.name));
+    startCodeDraft(r.text, r.name);
+  };
   const templates = useCall("strategy_templates", {});
   const { name } = useScopes();
   const [left] = useState(leftOver);
+  const ref = useCodeReference();
   return (
     <main className="page">
       <StatusBar />
@@ -69,13 +96,20 @@ export function NewStrategy() {
           {left && (
             <button type="button" className="inner tpl-card" aria-label="继续没保存的新策略" onClick={() => (location.hash = href.draftStrategy())}>
               <span className="b big">继续：{left.name}</span>
-              <span className="small sub">上次新建了还没保存的策略。点这里接着改；选下面的空白或模板会替换掉它。</span>
+              <span className="small sub">上次新建了还没保存的策略。点这里接着改；选下面的空白、模板或代码模式会替换掉它。</span>
               <span className="tpl-facts">
-                {facts(left.spec, name).map((f) => (
-                  <span key={f} className="tag">
-                    {f}
-                  </span>
-                ))}
+                {left.code !== undefined ? (
+                  <>
+                    <span className="tag code-tag">{st.code.tag}</span>
+                    <span className="tag">{st.code.lines(left.code.split("\n").length)}</span>
+                  </>
+                ) : (
+                  facts(left.spec, name).map((f) => (
+                    <span key={f} className="tag">
+                      {f}
+                    </span>
+                  ))
+                )}
               </span>
             </button>
           )}
@@ -83,6 +117,32 @@ export function NewStrategy() {
             <span className="b big">空白策略</span>
             <span className="small sub">什么都不设，自己从范围、条件、打分到交易一项项写。</span>
           </button>
+          <div className="inner tpl-card code-card" role="group" aria-label="代码模式">
+            <span className="row">
+              <span className="b big">代码模式</span>
+              <span className="tag code-tag">{st.code.tag}</span>
+            </span>
+            <span className="small sub">{st.code.newDesc}</span>
+            <span className="row" style={{ flexWrap: "wrap" }}>
+              {(ref.data?.examples ?? []).map((x) => (
+                <button key={x.id} type="button" className="btn sm" title={x.text} onClick={() => startCodeDraft(x.code, x.title)}>
+                  {st.code.startExample(x.title)}
+                </button>
+              ))}
+              <button type="button" className="btn sm soft" onClick={() => startCodeDraft("{}\n", st.newName)}>
+                {st.code.startEmpty}
+              </button>
+              <FileButton className="btn sm soft" accept={CODE_FILES} title={st.code.openFileTitle} onFile={(f) => void fromFile(f)}>
+                {st.code.newFromFile}
+              </FileButton>
+            </span>
+            {fileNote && (
+              <span className="small warn-text" role="status">
+                {fileNote}
+              </span>
+            )}
+            {ref.isError && <Problem error={ref.error} />}
+          </div>
           {(templates.data?.rows ?? []).map((t) => (
             <button key={t.id} type="button" className="inner tpl-card" aria-label={`模板：${t.name}`} onClick={() => startDraft(t.strategy, t.name)}>
               <span className="b big">{t.name}</span>

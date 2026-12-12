@@ -14,6 +14,8 @@ export interface PageDraft {
   name: string;
   /** Errors the strategy page's last check found (absent: not checked yet). */
   errors?: number;
+  /** A code strategy's text as typed; spec is then the strategy of its last text without errors. */
+  code?: string;
 }
 
 export function readPageDraft(): PageDraft | null {

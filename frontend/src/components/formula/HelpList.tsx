@@ -1,6 +1,8 @@
 // Functions and fields a formula can use, searchable by name or by what they do; each with the backend's Chinese
 // description and an example, and a button that puts the name at the caret. Whole examples (the weekly KDJ) go first.
 import { useMemo, useState } from "react";
+import { useCall } from "../../api/client";
+import { useLabels } from "../../labels";
 
 export interface HelpItem {
   name: string;
@@ -71,4 +73,27 @@ export function HelpList({ items, examples, onInsert, onUse }: { items: HelpItem
       </div>
     </section>
   );
+}
+
+/** The backend's functions and fields (formula_vocab) as help items, grouped by the labels' categories. */
+export function useVocabItems() {
+  const vocab = useCall("formula_vocab", {}, { staleTime: Infinity });
+  const L = useLabels();
+  const items: HelpItem[] = [
+    ...(vocab.data?.functions ?? []).map((x) => ({
+      name: x.name,
+      group: L.of("formula_categories", x.category) || x.category,
+      title: x.aliases.length ? `也可写 ${x.aliases.join("、")}` : "",
+      desc: x.description,
+      example: x.example,
+      insert: `${x.name}(`,
+    })),
+    ...(vocab.data?.fields ?? []).map((x) => ({
+      name: x.name,
+      group: L.of("formula_categories", x.category) || "字段",
+      title: x.aliases.length ? `也可写 ${x.aliases.join("、")}` : "",
+      desc: [x.description, L.of("units", x.unit) ? `单位：${L.of("units", x.unit)}` : ""].filter(Boolean).join("；"),
+    })),
+  ];
+  return { vocab, items };
 }

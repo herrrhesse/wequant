@@ -6,6 +6,8 @@ import { useLabels } from "../labels";
 import { useUi } from "../ui";
 
 const p = t.problem;
+/** Errors a retry cannot clear (something must be installed first): no retry button. */
+const NO_RETRY = new Set(["source_missing"]);
 
 /** One error, explained. 422 errors are usually located on controls instead; this is the fallback. */
 export function Problem({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
@@ -32,7 +34,7 @@ export function Problem({ error, onRetry }: { error: unknown; onRetry?: () => vo
       )}
       {error.status === 422 && b.complete === false && <div className="note">{p.incomplete}</div>}
       {dev && error.status >= 500 && error.status !== 503 && <CopyReport text={`${error.operation} ${error.status} ${b.name}: ${b.message}`} />}
-      {(error.status === 409 || error.status === 503) && onRetry && (
+      {(error.status === 409 || error.status === 503) && onRetry && !b.detail?.some((d) => NO_RETRY.has(d.code)) && (
         <button type="button" className="cmd" onClick={onRetry}>
           {p.retry}
         </button>

@@ -1,7 +1,7 @@
 // F8 end-to-end flows on the demo home. They assert rules, never the synthetic numbers.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import type { Locator, Page } from "@playwright/test";
+import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { expect, test, withApi } from "./fixtures";
 
 // Locally a run stops at its first failure; on CI every test runs, so one failure does not hide the ones after it
@@ -1570,4 +1570,375 @@ test("止损 10%: a backtest has stop-loss sells, said with the drop and the cos
   expect(stops.length).toBeGreaterThan(0);
   await page.goto(`#/backtest?run=${run}&day=${stops[0].date}`);
   await expect(page.getByTestId("day")).toContainText(/止损：较成本下跌 \d+\.\d%（成本 \d+\.\d{2}，\d{4}-\d{2}-\d{2} 收盘 \d+\.\d{2}）/);
+});
+
+// F11: code mode. The backend's own examples and words; a problem's place is checked by what its underline covers and
+// by what a click on it selects in the text.
+const codeBox = (page: Page) => page.getByRole("textbox", { name: "策略代码" });
+const codeState = (page: Page) => page.getByRole("status", { name: "代码检查结果" });
+const selected = (box: Locator) => box.evaluate((a: HTMLTextAreaElement) => a.value.slice(a.selectionStart, a.selectionEnd));
+let codeId = "";
+
+async function newCode(page: Page) {
+  await page.goto("#/strategy?new=pick");
+  await page.getByRole("group", { name: "代码模式" }).getByRole("button", { name: "从空对象 {} 开始" }).click();
+  await expect(codeBox(page)).toHaveValue("{}\n");
+}
+
+/** The first error whose words match: its underline covers token, and a click on it selects token in the text. */
+async function expectError(page: Page, words: RegExp, token: string) {
+  const item = page.getByRole("list", { name: "错误" }).getByRole("listitem").filter({ hasText: words }).first();
+  await expect(item).toBeVisible();
+  await expect.poll(() => page.getByTestId("code-underline-error").allTextContents()).toContain(token);
+  await item.getByRole("button").first().click();
+  expect(await selected(codeBox(page))).toBe(token);
+  return item;
+}
+
+test("代码模式: the weekly KDJ example pasted has no error and shows the live preview; saved, it reopens exactly as written, marked 代码 in 我的策略", async ({ page, request }) => {
+  const ref = await (await request.post("api/strategy_code_reference", { data: {} })).json();
+  const kdj = ref.examples.find((x: { id: string }) => x.id === "weekly-kdj-rules");
+  await newCode(page);
+  // Pasted with a layout of its own (a blank line, more spaces): it comes back byte for byte.
+  const text = kdj.code.replace("{\n", "{\n\n").replace('"top_n": ', '"top_n":   ');
+  await codeBox(page).fill(text);
+  await expect(codeState(page)).toHaveText(/^没有错误/);
+  await expect(page.locator(".strat-aside .funnel")).toBeVisible();
+  const name = `代码-${STAMP}`;
+  await page.getByLabel("策略名称").fill(name);
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(page).toHaveURL(/#\/strategy\?id=/);
+  await page.reload();
+  await expect(codeBox(page)).toHaveValue(text);
+  await expect(page.locator(".strat-bar .state")).toHaveText("已保存");
+  codeId = new URL(page.url()).hash.match(/id=([^&]+)/)![1]!;
+  const shown = await (await request.post("api/strategy_show", { data: { id: codeId } })).json();
+  expect(shown.mode).toBe("code");
+  expect(shown.code).toBe(text);
+  await page.goto("#/strategy?view=list");
+  await expect(page.locator(".list-grid .inner", { hasText: name }).locator(".code-tag")).toHaveText("代码");
+  await expect(page.locator(".list-grid .inner", { hasText: `e2e-preset-${STAMP}` }).locator(".code-tag")).toHaveCount(0);
+});
+
+test("代码模式: a trailing comma, a full-width comma, a code fence, top_m and a misspelt formula function are each underlined at their place and selected by a click; errors keep it from saving, warnings do not", async ({ page }) => {
+  await newCode(page);
+  const box = codeBox(page);
+  const save = page.getByRole("button", { name: "保存", exact: true });
+  const base = '{\n  "factors": [{"name": "动量", "expr": {"text": "C/REF(C,20)-1"}}],\n  "top_n": 10\n}\n';
+  await page.getByLabel("策略名称").fill(`代码错误-${STAMP}`);
+  await box.fill(base.replace('"top_n": 10', '"top_n": 10,'));
+  await expectError(page, /多了逗号/, ",");
+  await expect(save).toBeDisabled();
+  await expect(page.getByRole("note", { name: "保存说明" })).toHaveText("有 1 个错误，改好才能保存");
+  await box.fill(base.replace("}}],", "}}]，"));
+  await expectError(page, /全角/, "，");
+  await box.fill("```json\n" + base + "```\n");
+  await expectError(page, /代码块/, "```json");
+  await expect.poll(() => page.getByTestId("code-underline-error").allTextContents()).toContain("```");
+  // The backend's one-click fix: the field's right name in place of the wrong one, nothing else changed.
+  await box.fill(base.replace('"top_n"', '"top_m"'));
+  const unknown = await expectError(page, /top_n/, '"top_m"');
+  await unknown.getByRole("button", { name: /top_n/ }).last().click();
+  await expect(box).toHaveValue(base);
+  await expect(codeState(page)).toHaveText(/^没有错误/);
+  // In a formula: the place in the JSON text and in the formula's own text.
+  await box.fill(base.replace("REF(", "REFF("));
+  const formula = await expectError(page, /REFF/, "REFF");
+  await expect(formula).toContainText("公式第 1 行第 3 列");
+  await expect(save).toBeDisabled();
+  // Warnings only: it saves.
+  await box.fill(base.replace('"top_n": 10', '"top_n": 10,\n  "max_weight": 0.08'));
+  await expect(codeState(page)).toHaveText(/^没有错误 · \d+ 条提醒$/);
+  await expect(page.getByRole("list", { name: "提醒" })).toBeVisible();
+  await expect(save).toBeEnabled();
+});
+
+test("代码模式: a formula written as a plain string and a misspelt field name are each fixed in one click (the backend's replacement for the value alone); then there is no error", async ({ page }) => {
+  await newCode(page);
+  const box = codeBox(page);
+  const code = '{\n  "factors": [{"name": "动量", "expr": "CLOSE/REF(CLOSE,20)"}],\n  "top_n": 10\n}\n';
+  await box.fill(code);
+  const formula = await expectError(page, /是公式/, '"CLOSE/REF(CLOSE,20)"');
+  await formula.getByRole("button", { name: '改成 {"text": "CLOSE/REF(CLOSE,20)"}' }).click();
+  await expect(box).toHaveValue(code.replace('"CLOSE/REF(CLOSE,20)"', '{"text": "CLOSE/REF(CLOSE,20)"}'));
+  await expect(codeState(page)).toHaveText(/^没有错误/);
+  await box.fill(code.replace('"CLOSE/REF(CLOSE,20)"', '"closee"'));
+  const field = await expectError(page, /closee/, '"closee"');
+  await field.getByRole("button", { name: /close/ }).last().click();
+  await expect(box).toHaveValue(code.replace('"CLOSE/REF(CLOSE,20)"', '"close"'));
+  await expect(codeState(page)).toHaveText(/^没有错误/);
+});
+
+test("代码模式: 检查 runs the whole check with a trial on the latest day, each step's count and the picks; format re-indents without touching a formula and leaves broken text alone", async ({ page }) => {
+  await page.goto(`#/strategy?id=${codeId}`);
+  const box = codeBox(page);
+  await expect(codeState(page)).toHaveText(/^没有错误/);
+  await page.getByRole("button", { name: "检查", exact: true }).click();
+  const full = page.getByRole("region", { name: "完整检查" });
+  await expect(full.getByText(/最后入选 \d+ 只/)).toBeVisible({ timeout: 60_000 });
+  await expect(full.getByRole("list", { name: "检查的各层" }).getByRole("listitem")).toHaveCount(6);
+  await expect(full.getByText(/^在 \d{4}-\d{2}-\d{2} 试跑$/)).toBeVisible();
+  // Format: the formula text (with its \n and quotes) unchanged, the layout new.
+  const before = await box.inputValue();
+  const formulas = (t: string) => [...t.matchAll(/"text": ("(?:[^"\\]|\\.)*")/g)].map((m) => m[1]);
+  await page.getByRole("button", { name: "格式化" }).click();
+  const after = await box.inputValue();
+  expect(after).not.toBe(before);
+  expect(formulas(after)).toEqual(formulas(before));
+  expect(JSON.parse(after)).toEqual(JSON.parse(before));
+  await expect(full.getByText(/代码在检查以后改过/)).toBeVisible();
+  // Not JSON: nothing changes, and the page says why.
+  await box.fill(after.replace("{", "{,"));
+  await page.getByRole("button", { name: "格式化" }).click();
+  await expect(box).toHaveValue(after.replace("{", "{,"));
+  await expect(page.getByRole("status").filter({ hasText: "格式化不了" })).toBeVisible();
+  // While there is an error the preview stays on the last code without one, greyed, and says so.
+  await expect(page.locator(".strat-aside").getByRole("status").filter({ hasText: "预览停在上一次正确的版本" })).toBeVisible();
+  await expect(page.locator(".strat-aside .funnel.frozen")).toBeVisible();
+});
+
+test("代码模式: a code strategy picks and backtests like any other; its run is the run of a form strategy with the same settings", async ({ page, request }) => {
+  // The same settings saved as a form strategy (before the pages load the strategy list).
+  const shown = await (await request.post("api/strategy_show", { data: { id: codeId } })).json();
+  const form = await (await request.post("api/strategy_save", { data: { strategy: shown.strategy, name: `表单-${STAMP}` } })).json();
+  await page.goto(`#/picks?id=${codeId}`);
+  await expect(page.locator(".picks-funnel .funnel button").first()).toBeVisible();
+  await page.goto(`#/strategy?id=${codeId}`);
+  await expect(codeState(page)).toHaveText(/^没有错误/);
+  await page.locator(".strat-bar").getByRole("link", { name: "回测" }).click();
+  await expect(page.getByLabel("策略", { exact: true })).toHaveValue(codeId);
+  await page.getByRole("button", { name: "开始回测" }).click();
+  await expect(page).toHaveURL(/run=[0-9a-f]+/, { timeout: 90_000 });
+  const run = new URL(page.url()).hash.match(/run=([0-9a-f]+)/)![1];
+  // Its backtest with the same dates and money is the same run.
+  await page.goto("#/backtest");
+  await page.getByLabel("策略", { exact: true }).selectOption(form.id);
+  await page.getByRole("button", { name: "开始回测" }).click();
+  await expect(page).toHaveURL(new RegExp(`run=${run}`), { timeout: 90_000 });
+});
+
+test("代码模式: long lines wrap by default with one number per line; an error far along a formula line is underlined on its word, wrapped or not, and the choice is kept", async ({
+  page,
+  request,
+}) => {
+  const ref = await (await request.post("api/strategy_code_reference", { data: {} })).json();
+  const lines: string[] = ref.examples.find((x: { id: string }) => x.id === "weekly-kdj-rules").code.split("\n");
+  // The last REF( on the longest formula line, misspelt: far past the box's width.
+  const li = lines.reduce((best, l, i) => (l.length > lines[best]!.length ? i : best), 0);
+  const k = lines[li]!.lastIndexOf("REF(");
+  expect(k).toBeGreaterThan(200);
+  lines[li] = lines[li]!.slice(0, k) + "REFF" + lines[li]!.slice(k + 3);
+  await newCode(page);
+  const box = codeBox(page);
+  await box.fill(lines.join("\n"));
+  const wrap = page.getByRole("switch", { name: "自动换行" });
+  const toggle = page.locator(".code-bar label.switch");
+  await expect(wrap).toBeChecked();
+  await expect(page.locator(".code-num")).toHaveCount(lines.length);
+  const row = page.locator(`.code-row[data-line="${li + 1}"]`);
+  const under = page.getByTestId("code-underline-error").filter({ hasText: /^REFF$/ });
+  for (const wrapped of [true, false]) {
+    if (!wrapped) await toggle.click();
+    await expect(wrap).toBeChecked({ checked: wrapped });
+    // Wrapped, the line is several rows under one number; unwrapped, one row and the frame scrolls sideways.
+    const high = (await row.boundingBox())!.height;
+    if (wrapped) expect(high).toBeGreaterThan(60);
+    else expect(high).toBeLessThan(25);
+    await expectError(page, /REFF/, "REFF");
+    await expect(under).toBeInViewport();
+    // The underline is where the text box draws the word: a click in its middle puts the caret inside the word.
+    const r = (await under.boundingBox())!;
+    await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
+    const from = Number(await under.getAttribute("data-from"));
+    const caret = await box.evaluate((a: HTMLTextAreaElement) => a.selectionStart);
+    expect(caret).toBeGreaterThan(from);
+    expect(caret).toBeLessThan(from + 4);
+    // The text box never scrolls by itself (the frame does), so the copy behind it cannot drift.
+    expect(await box.evaluate((a: HTMLTextAreaElement) => [a.scrollHeight - a.clientHeight, a.scrollWidth - a.clientWidth])).toEqual([0, 0]);
+  }
+  await page.reload();
+  await expect(codeBox(page)).toHaveValue(lines.join("\n"));
+  await expect(wrap).not.toBeChecked();
+  await toggle.click();
+  await expect(wrap).toBeChecked();
+});
+
+test("公式: a comment with an emoji before a misspelt name: the place and the underline still land on the name (columns in UTF-16)", async ({ page }) => {
+  await page.goto("#/strategy?new=1");
+  await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();
+  await page.getByRole("button", { name: /自定义公式/ }).click();
+  const formula = page.getByLabel("公式", { exact: true });
+  await formula.fill("{📈}MA(AMOUT,5)>1");
+  await expect(page.getByRole("alert", { name: "公式有问题" })).toContainText(/第 1 行第 8 列：不认识 AMOUT/);
+  await expect(page.getByTestId("formula-underline")).toHaveText("AMOUT");
+});
+
+test("status bar: a failed update says when it failed and why in short; 查看原因 shows the backend's whole explanation", async ({ page }) => {
+  // Replayed in the browser (nothing is downloaded): the backend's failed job when the BaoStock component is missing.
+  const hint = "缺少 BaoStock 组件，没法下载数据：请在 wequant 目录里运行 uv sync --extra server 装上它，再重新启动 wequant";
+  const job = {
+    id: 990002, kind: "data_update", state: "failed", request: {}, data_version: null, data_version_name: null, position: null, fraction: 0, stage: "failed",
+    params: { reason: hint }, text: `失败：${hint}`, created_at: "2026-12-12T05:32:00+00:00", started_at: "2026-12-12T05:32:00+00:00", ended_at: "2026-12-12T05:32:01+00:00", seq: 2,
+    error: { exit: 69, name: "UNREACHABLE", message: "baostock is not installed", detail: [{ code: "source_missing", loc: [], message: "no module named baostock", hint }], complete: true },
+  };
+  await page.route("**/api/data_status", async (r) => r.fulfill({ json: { ...(await (await r.fetch()).json()), update_due: true } }));
+  await page.route("**/api/jobs_start", (r) => r.fulfill({ json: job }));
+  await page.route("**/api/jobs/990002/events", (r) => r.fulfill({ headers: { "content-type": "text/event-stream" }, body: `event: job\ndata: ${JSON.stringify(job)}\n\n` }));
+  await page.route("**/api/jobs_show", (r) => r.fulfill({ json: job }));
+  await page.goto("#/");
+  await page.getByRole("button", { name: "更新到今天" }).click();
+  const last = page.getByRole("status", { name: "上次更新" });
+  await expect(last).toContainText(/^12-1[12] \d{2}:\d{2} 更新失败：缺少 BaoStock 组件/);
+  await last.getByRole("button", { name: "查看原因" }).click();
+  await expect(page.getByRole("tooltip", { name: "更新失败的原因" })).toContainText("uv sync --extra server");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("tooltip", { name: "更新失败的原因" })).toHaveCount(0);
+});
+
+test("status bar: a running update says its stage in the backend's words and how long it has left", async ({ page }) => {
+  // Replayed in the browser (nothing is downloaded): an update fetching a small by-stock list, about 4 minutes to go.
+  const job = {
+    id: 990003, kind: "data_update", state: "running", request: {}, data_version: null, data_version_name: null, position: null, fraction: 0.3, stage: "update_stocks",
+    params: { code: "600000.SH", done: 3, total: 40 }, text: "正在下载 600000.SH 的行情（已完成 3/40 只）", eta_seconds: 230, error: null,
+    created_at: "2026-12-12T05:32:00+00:00", started_at: "2026-12-12T05:32:00+00:00", ended_at: null, seq: 3,
+  };
+  await page.route("**/api/data_status", async (r) => r.fulfill({ json: { ...(await (await r.fetch()).json()), update_due: true } }));
+  await page.route("**/api/jobs_start", (r) => r.fulfill({ json: job }));
+  await page.route("**/api/jobs/990003/events", (r) => r.fulfill({ headers: { "content-type": "text/event-stream" }, body: `event: job\ndata: ${JSON.stringify(job)}\n\n` }));
+  await page.route("**/api/jobs_show", (r) => r.fulfill({ json: job }));
+  await page.goto("#/");
+  await page.getByRole("button", { name: "更新到今天" }).click();
+  await expect(page.getByRole("status", { name: "正在更新" })).toHaveText("正在更新 · 正在下载 600000.SH 的行情（已完成 3/40 只），预计还要约 4 分钟");
+  await expect(page.getByRole("region", { name: "数据状态" })).toContainText("30%");
+});
+
+// Strategy files into the code window: dropped (a DataTransfer as the browser builds it) or chosen with 打开文件….
+type DropFile = { name: string; text?: string; bytes?: number[]; repeat?: [string, number] };
+async function dropFiles(page: Page, target: Locator, files: DropFile[], whileOver?: () => Promise<void>) {
+  const dt = await page.evaluateHandle((fs: DropFile[]) => {
+    const dt = new DataTransfer();
+    for (const f of fs) dt.items.add(new File([f.repeat ? f.repeat[0].repeat(f.repeat[1]) : f.bytes ? new Uint8Array(f.bytes) : f.text!], f.name));
+    return dt;
+  }, files);
+  await target.dispatchEvent("dragenter", { dataTransfer: dt });
+  await target.dispatchEvent("dragover", { dataTransfer: dt });
+  if (whileOver) await whileOver();
+  await target.dispatchEvent("drop", { dataTransfer: dt });
+}
+const utf16le = (s: string) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(s, "utf16le")]);
+const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52];
+
+async function kdjExample(request: APIRequestContext): Promise<string> {
+  const ref = await (await request.post("api/strategy_code_reference", { data: {} })).json();
+  return ref.examples.find((x: { id: string }) => x.id === "weekly-kdj-rules").code;
+}
+
+test("代码模式: a strategy file dropped on the code window replaces the text as one edit Ctrl+Z undoes, says so and is checked; dragging over says 松开载入策略文件; of several files the first loads", async ({ page, request }) => {
+  const kdj = await kdjExample(request);
+  await newCode(page);
+  const box = codeBox(page);
+  await dropFiles(page, box, [{ name: "周线 KDJ.json", text: kdj }], async () => {
+    await expect(page.locator(".code-drop")).toHaveText("松开载入策略文件");
+  });
+  await expect(page.locator(".code-drop")).toHaveCount(0);
+  await expect(box).toHaveValue(kdj);
+  await expect(page.locator(".strat-bar").getByRole("status")).toHaveText("已载入 周线 KDJ.json（可以撤销）");
+  // The caret at the start, nothing selected (a whole file is not a selection).
+  expect(await box.evaluate((a: HTMLTextAreaElement) => [a.selectionStart, a.selectionEnd])).toEqual([0, 0]);
+  await expect(codeState(page)).toHaveText(/^没有错误/);
+  await expect(page.locator(".strat-aside .funnel")).toBeVisible();
+  await box.focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(box).toHaveValue("{}\n");
+  await dropFiles(page, page.locator(".code-bar"), [
+    { name: "a.json", text: '{"top_n": 3}\n' },
+    { name: "b.json", text: '{"top_n": 4}\n' },
+  ]);
+  await expect(box).toHaveValue('{"top_n": 3}\n');
+  await expect(page.locator(".strat-bar").getByRole("status")).toHaveText(/^一次只载入一个文件：拖进来 2 个，载入的是第一个 a\.json。已载入 a\.json/);
+});
+
+test("代码模式: 打开文件… loads a UTF-16 file; a file of several strategies (or an old export), a binary file and one over the backend's limit are refused, saying why, and the text stays", async ({ page }) => {
+  await newCode(page);
+  const box = codeBox(page);
+  const input = page.getByRole("region", { name: "策略代码" }).locator("input[type=file]");
+  const note = page.locator(".strat-bar").getByRole("status");
+  const text = '{\n  "factors": [{"name": "20 日涨幅", "expr": {"text": "C/REF(C,20)-1"}}],\n  "top_n": 5\n}\n';
+  await input.setInputFiles({ name: "动量.json", mimeType: "application/json", buffer: utf16le(text.replace(/\n/g, "\r\n")) });
+  await expect(box).toHaveValue(text);
+  await expect(note).toHaveText("已载入 动量.json（可以撤销）");
+  await expect(codeState(page)).toHaveText(/^没有错误/);
+  const before = await box.inputValue();
+  // Several strategies in one file: imported in 我的策略, not loaded here.
+  await input.setInputFiles({ name: "两个.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify([{ top_n: 3 }, { name: "b", strategy: { top_n: 5 } }])) });
+  await expect(note).toHaveText("没有载入 两个.json：这个文件里有 2 个策略，请用“我的策略”里的导入。");
+  await expect(box).toHaveValue(before);
+  const exported = { format: 1, id: "s-x", name: "动量", versions: [{ note: "", strategy: { top_n: 3 } }, { note: "", strategy: { top_n: 5 } }] };
+  await dropFiles(page, box, [{ name: "动量.wqstrategy", text: JSON.stringify(exported) }]);
+  await expect(note).toHaveText("没有载入 动量.wqstrategy：这个文件里有 1 个策略，请用“我的策略”里的导入。");
+  await expect(box).toHaveValue(before);
+  await input.setInputFiles({ name: "chart.png", mimeType: "image/png", buffer: Buffer.from(PNG) });
+  await expect(note).toHaveText("没有载入 chart.png：这不是文本文件。策略文件是 .json 或 .txt 这样的文本。");
+  await expect(box).toHaveValue(before);
+  await input.setInputFiles({ name: "big.txt", mimeType: "text/plain", buffer: Buffer.from("a".repeat(200_001)) });
+  await expect(note).toHaveText("没有载入 big.txt：策略代码最多 200,000 个字符，这个文件有 200,001 个。");
+  await expect(box).toHaveValue(before);
+});
+
+test("策略列表: a strategy file dropped on the list starts a new code strategy named after the file; unsaved changes it would replace are asked about first, in the page", async ({ page, request }) => {
+  const kdj = await kdjExample(request);
+  await page.goto("#/strategy?view=list");
+  await expect(page.locator(".list-grid")).toBeVisible();
+  await dropFiles(page, page.locator(".list-grid"), [{ name: "周线 KDJ.json", text: kdj }], async () => {
+    await expect(page.locator(".page-drop")).toHaveText("松开：用这个文件新建一个代码策略");
+  });
+  const box = codeBox(page);
+  await expect(box).toHaveValue(kdj);
+  await expect(page.getByLabel("策略名称")).toHaveValue("周线 KDJ");
+  await expect(page.locator(".strat-bar").getByRole("status")).toHaveText("已用 周线 KDJ.json 新建代码策略，还没保存");
+  await expect(page.locator(".strat-bar .tag.code-tag")).toBeVisible();
+  // The new strategy is not saved; another file dropped on the list would replace it: asked first.
+  await page.goto("#/strategy?view=list");
+  await dropFiles(page, page.locator(".list-grid"), [{ name: "另一个.txt", text: '{"top_n": 3}\n' }]);
+  const ask = page.getByRole("alertdialog", { name: "新建代码策略" });
+  await expect(ask).toContainText("还有没保存的修改。用 另一个.txt 新建代码策略，这些修改会丢掉。");
+  await ask.getByRole("button", { name: "取消" }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(page.locator(".list-grid")).toBeVisible();
+  await dropFiles(page, page.locator(".list-grid"), [{ name: "另一个.txt", text: '{"top_n": 3}\n' }]);
+  await ask.getByRole("button", { name: "新建并载入" }).click();
+  await expect(box).toHaveValue('{"top_n": 3}\n');
+  await expect(page.getByLabel("策略名称")).toHaveValue("另一个");
+});
+
+test("today: each picked stock of a followed strategy opens its stock page for that day, by pointer or keyboard; the stock page says 从今日打开 and goes back there; the name opens the picks", async ({ page }) => {
+  await page.goto(`#/strategy?id=${preset}`);
+  await page.locator(".strat-bar label.switch").click();
+  await expect(page.getByRole("switch", { name: "在今日显示" })).toBeChecked();
+  await page.goto("#/");
+  const card = page.getByRole("region", { name: `e2e-preset-${STAMP}` });
+  const rows = card.locator("a.line");
+  await expect(rows.first()).toBeVisible();
+  const first = (await rows.first().getAttribute("href"))!;
+  expect(first).toMatch(/^#\/stock\/[0-9A-Z.]+\?date=\d{4}-\d{2}-\d{2}&from=today$/);
+  const code = decodeURIComponent(first.match(/#\/stock\/([^?]+)/)![1]!);
+  await rows.first().click();
+  await expect(page).toHaveURL(new RegExp(`#/stock/${code.replace(".", "\\.")}\\?date=`));
+  const back = page.locator(".note", { hasText: "从今日打开" });
+  await expect(back).toBeVisible();
+  await back.getByRole("link", { name: "返回" }).click();
+  await expect(page).toHaveURL(/#\/$/);
+  await expect(rows.first()).toBeVisible();
+  // Keyboard: from the strategy's name, Tab reaches the first stock; Enter opens it.
+  await card.getByRole("link", { name: `e2e-preset-${STAMP}` }).focus();
+  await page.keyboard.press("Tab");
+  await expect(rows.first()).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(rows.nth(1)).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`#/stock/${code.replace(".", "\\.")}\\?date=.*from=today`));
+  await page.goBack();
+  await card.getByRole("link", { name: `e2e-preset-${STAMP}` }).click();
+  await expect(page).toHaveURL(new RegExp(`#/picks\\?id=${preset}`));
 });

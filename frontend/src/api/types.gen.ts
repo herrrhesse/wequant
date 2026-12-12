@@ -44,6 +44,15 @@ export interface ServiceModels {
   CheckRequest?: CheckRequest;
   Cleanup?: Cleanup;
   CleanupRequest?: CleanupRequest;
+  CodeCheck?: CodeCheck;
+  CodeCheckRequest?: CodeCheckRequest;
+  CodeChoice?: CodeChoice;
+  CodeExample?: CodeExample;
+  CodeField?: CodeField;
+  CodeIssue?: CodeIssue;
+  CodeReference?: CodeReference;
+  CodeReferenceRequest?: CodeReferenceRequest;
+  CodeTrial?: CodeTrial;
   ConditionSpec?: ConditionSpec;
   CountSpan?: CountSpan;
   DailyRow?: DailyRow;
@@ -129,6 +138,7 @@ export interface ServiceModels {
   Label?: Label;
   Labels?: Labels;
   LabelsRequest?: LabelsRequest;
+  LayerState?: LayerState;
   LevelCounts?: LevelCounts;
   Listing?: Listing;
   Made?: Made;
@@ -1343,6 +1353,277 @@ export interface CleanupRequest {
   dry_run?: boolean;
 }
 /**
+ * The text's issues layer by layer; ok when none is an error.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "CodeCheck".
+ */
+export interface CodeCheck {
+  /**
+   * True when the check found nothing to act on.
+   */
+  ok: boolean;
+  /**
+   * null unless ok.
+   */
+  strategy_hash: string | null;
+  /**
+   * ok: the strategy as the core reads it, every default filled in.
+   */
+  form: StrategySpec | null;
+  summary: string | null;
+  saved_as: SavedRef[];
+  /**
+   * Errors, then warnings, each in the text's order; those without a position last.
+   */
+  issues: CodeIssue[];
+  /**
+   * Every layer, in order.
+   */
+  layers: LayerState[];
+  trial: CodeTrial | null;
+}
+/**
+ * One issue, placed in the text.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "CodeIssue".
+ */
+export interface CodeIssue {
+  /**
+   * An error keeps the code from being saved; a warning does not.
+   */
+  level: "error" | "warning";
+  layer: "syntax" | "structure" | "rules" | "formulas" | "sanity" | "trial";
+  /**
+   * labels.code_issues, else labels.error_codes or labels.formula_warnings.
+   */
+  code: string;
+  /**
+   * Chinese: what is wrong and how to fix it, names and numbers filled in.
+   */
+  text: string;
+  /**
+   * One Chinese line of the change replacement makes; null: no simple change.
+   */
+  fix: string | null;
+  /**
+   * JSON text, escaped as needed, to put in place of the text at position; null: no automatic fix.
+   */
+  replacement: string | null;
+  /**
+   * The JSON path, pydantic style; empty for the syntax and the strategy as a whole.
+   */
+  loc: (string | number)[];
+  /**
+   * Inside an expression written as a JSON list, as ErrorDetail.path.
+   */
+  path: number[];
+  /**
+   * Where in the text, columns in UTF-16 code units; null: the strategy as a whole.
+   */
+  position: TextPosition | null;
+  /**
+   * For a formula's issue: where inside the formula's text, as formula check gives it.
+   */
+  formula_position: TextPosition | null;
+  /**
+   * The names and numbers of text.
+   */
+  params: {
+    [k: string]: number | string | null;
+  };
+}
+/**
+ * Where in a formula's text (S4.1) or a strategy's JSON text (S4.9): lines and columns from 1, end_col just after
+ * the last character; columns count UTF-16 code units, a JS string's index + 1 (an emoji counts 2).
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "TextPosition".
+ */
+export interface TextPosition {
+  line: number;
+  col: number;
+  end_line: number;
+  end_col: number;
+  /**
+   * The word at fault, as the formula has it (names upper-cased); null at the end of the text.
+   */
+  token: string | null;
+}
+/**
+ * How one layer went.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "LayerState".
+ */
+export interface LayerState {
+  layer: "syntax" | "structure" | "rules" | "formulas" | "sanity" | "trial";
+  /**
+   * skipped: not checked, for an error before it (or trial false, or no data for the trial).
+   */
+  state: "ok" | "errors" | "warnings" | "skipped";
+}
+/**
+ * The strategy screened on the data's last day.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "CodeTrial".
+ */
+export interface CodeTrial {
+  data_version: number;
+  date: string;
+  funnel: FunnelStep[];
+  scored: number;
+  /**
+   * Targets.
+   */
+  chosen: number;
+  backups: number;
+}
+/**
+ * One level of the funnel, in order: listed, bar, universe, pool items, filters, scored, targets, backups.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "FunnelStep".
+ */
+export interface FunnelStep {
+  /**
+   * The level's name, or the condition or group name.
+   */
+  step: string;
+  kind: "listed" | "bar" | "universe" | "pool" | "condition" | "group" | "scored" | "targets" | "backups";
+  /**
+   * False for conditions inside a group, targets and backups.
+   */
+  chain: boolean;
+  /**
+   * Passing alone: pool items within the universe, filters within the pool; else equal to left.
+   */
+  passed: number;
+  /**
+   * Left along the chain; on chain levels, rejects at level k = left[k-1] - left[k]; null off the chain.
+   */
+  left: number | null;
+  /**
+   * Groups only.
+   */
+  mode: ("all" | "any") | null;
+  /**
+   * Groups only: member condition names.
+   */
+  members: string[] | null;
+}
+/**
+ * A strategy's JSON text to check.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "CodeCheckRequest".
+ */
+export interface CodeCheckRequest {
+  /**
+   * The whole text, as written.
+   */
+  code: string;
+  /**
+   * False: the static layers only, syntax to sanity, for checking while typing.
+   */
+  trial?: boolean;
+}
+/**
+ * One value a field may take.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "CodeChoice".
+ */
+export interface CodeChoice {
+  value: string;
+  label: string;
+}
+/**
+ * A complete strategy as code.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "CodeExample".
+ */
+export interface CodeExample {
+  id: string;
+  title: string;
+  /**
+   * What it does, in Chinese.
+   */
+  text: string;
+  /**
+   * The JSON text, ready to paste.
+   */
+  code: string;
+}
+/**
+ * One field of a strategy's JSON.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "CodeField".
+ */
+export interface CodeField {
+  /**
+   * Where it is: filters[].expr is the expr of any filter, <formula>.text the text of any formula object.
+   */
+  path: string;
+  key: string;
+  label: string;
+  type: "integer" | "number" | "boolean" | "string" | "date" | "object" | "list" | "expression";
+  required: boolean;
+  nullable: boolean;
+  /**
+   * null for a required field and for one whose default is null.
+   */
+  default: {
+    [k: string]: unknown;
+  };
+  /**
+   * The allowed values in words, e.g. 大于 0、小于 1; null: any of its type.
+   */
+  range: string | null;
+  /**
+   * The values it may take, with their labels; null: not one of a few.
+   */
+  choices: CodeChoice[] | null;
+  /**
+   * What it is, in Chinese.
+   */
+  text: string;
+  /**
+   * A small piece of JSON showing it, e.g. "stop_loss": 0.08.
+   */
+  example: string;
+  /**
+   * formula_vocab for an expression: its functions and fields are there; null otherwise.
+   */
+  see: string | null;
+}
+/**
+ * A strategy's JSON in Chinese: its fields in the order a strategy has them, the ways to write an expression and
+ * complete examples.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "CodeReference".
+ */
+export interface CodeReference {
+  fields: CodeField[];
+  /**
+   * How an expression is written, in Chinese.
+   */
+  expressions: string;
+  examples: CodeExample[];
+}
+/**
+ * No options.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "CodeReferenceRequest".
+ */
+export interface CodeReferenceRequest {}
+/**
  * A run of days whose member count is off the nominal count.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
@@ -1876,22 +2157,6 @@ export interface ErrorDetail {
    * code in labels.error_codes says it.
    */
   hint?: string | null;
-}
-/**
- * Where in a formula's text (S4.1): lines and columns from 1, end_col just after the last character.
- *
- * This interface was referenced by `ServiceModels`'s JSON-Schema
- * via the `definition` "TextPosition".
- */
-export interface TextPosition {
-  line: number;
-  col: number;
-  end_line: number;
-  end_col: number;
-  /**
-   * The word at fault, as the formula has it (names upper-cased); null at the end of the text.
-   */
-  token: string | null;
 }
 /**
  * A form evaluated for a few codes over a date range.
@@ -2784,39 +3049,6 @@ export interface FormulaRequest {
   role?: ("condition" | "factor" | "universe" | "formula" | "sell" | "keep") | null;
 }
 /**
- * One level of the funnel, in order: listed, bar, universe, pool items, filters, scored, targets, backups.
- *
- * This interface was referenced by `ServiceModels`'s JSON-Schema
- * via the `definition` "FunnelStep".
- */
-export interface FunnelStep {
-  /**
-   * The level's name, or the condition or group name.
-   */
-  step: string;
-  kind: "listed" | "bar" | "universe" | "pool" | "condition" | "group" | "scored" | "targets" | "backups";
-  /**
-   * False for conditions inside a group, targets and backups.
-   */
-  chain: boolean;
-  /**
-   * Passing alone: pool items within the universe, filters within the pool; else equal to left.
-   */
-  passed: number;
-  /**
-   * Left along the chain; on chain levels, rejects at level k = left[k-1] - left[k]; null off the chain.
-   */
-  left: number | null;
-  /**
-   * Groups only.
-   */
-  mode: ("all" | "any") | null;
-  /**
-   * Groups only: member condition names.
-   */
-  members: string[] | null;
-}
-/**
  * A simulated holding at the screen day's close.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
@@ -3542,6 +3774,40 @@ export interface Labels {
    * of their sales), keep_formula, min_hold, cooldown.
    */
   sell_rules: Label[];
+  /**
+   * strategy code-check's own codes (CodeIssue.code, syntax, sanity and trial); the structure, rules and formulas
+   * layers use error_codes and formula_warnings (S4.9).
+   */
+  code_issues: TemplateLabel[];
+  /**
+   * A strategy's JSON fields by their place (filters[].expr: the expr of any filter; <formula>.text: the text of any
+   * formula object): a short name and what it is (S4.9).
+   */
+  strategy_fields: Label[];
+  /**
+   * strategy code-check's layers (LayerState.layer), in their order (S4.9).
+   */
+  code_layers: Label[];
+  /**
+   * strategy weighting (S4.9).
+   */
+  weightings: Label[];
+  /**
+   * a factor's prefer (S4.9).
+   */
+  prefers: Label[];
+  /**
+   * a group's mode (S4.9).
+   */
+  group_modes: Label[];
+  /**
+   * strategy period, when it rebalances (S4.9).
+   */
+  rebalance_periods: Label[];
+  /**
+   * pool boards (S4.9).
+   */
+  boards: Label[];
 }
 /**
  * A warning: template, plus optional clauses and repetition (fill shows how).
@@ -4572,13 +4838,18 @@ export interface RunsPage {
   rows: RunRow[];
 }
 /**
- * Save a strategy as a new version of a strategy id (or a new strategy).
+ * Save a strategy as a new version of a strategy id (or a new strategy): exactly one of strategy and code.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
  * via the `definition` "SaveRequest".
  */
 export interface SaveRequest {
-  strategy: StrategySpec;
+  strategy?: StrategySpec | null;
+  /**
+   * The strategy as JSON text (S4.9), kept as written; refused (code_has_errors) unless strategy code-check finds no
+   * error. A strategy's versions are all code or all form (mode_mismatch).
+   */
+  code?: string | null;
   /**
    * null: a new strategy with a generated id.
    */
@@ -4607,6 +4878,11 @@ export interface SavedStrategy {
   strategy_version: number | null;
   note: string | null;
   strategy: StrategySpec;
+  mode: "form" | "code";
+  /**
+   * The JSON text this version was saved as, byte for byte; null for a version saved from the form.
+   */
+  code: string | null;
   summary: string;
   /**
    * e.g. strategy_version_changed, meta_rebuilt, legacy_index, stocks_not_in_data.
@@ -5300,6 +5576,7 @@ export interface StrategyInfo {
   current_n: number;
   current_hash: string;
   current_saved_at: string;
+  mode: "form" | "code";
 }
 /**
  * Saved strategies by id.
@@ -5414,6 +5691,7 @@ export interface VersionInfo1 {
   strategy_version: number | null;
   note: string | null;
   current: boolean;
+  mode: "form" | "code";
 }
 /**
  * Forward-adjusted prices to the store's last day (raw × factor ÷ that day's factor): only for comparing price
