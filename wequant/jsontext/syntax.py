@@ -11,24 +11,27 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 MAX_CODE = 200_000  # characters
 MAX_DEPTH = 200  # nested objects and lists
 Path = tuple[str | int, ...]
 Span = tuple[int, int]  # offsets into the text, the end just after the last character
 
-TOKEN = re.compile(
-    r"(?P<space>[ \t\n\r]+)"
-    r'|(?P<string>"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*")'
+TOKEN = re.compile(  # blanks, then one token or nothing (a character only the slow path reads)
+    r"[ \t\n\r]*(?:"
+    r'(?P<string>"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*")'
     r"|(?P<number>-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)(?![0-9A-Za-z_.%])"
     r"|(?P<punct>[{}\[\]:,])"
     r"|(?P<word>(?:true|false|null)(?![\w$]))"
+    r")?"
 )
 FENCE = re.compile(r"[ \t]*```[^\r\n]*")
 LOOSE_NUMBER = re.compile(r"[+-]?(?:0[xX][0-9a-fA-F]+|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)%?")
 WORD = re.compile(r"[^\W\d][\w$]*")
 ESCAPES = {'"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
 WIDE = {"，": ",", "：": ":", "［": "[", "］": "]", "｛": "{", "｝": "}", "、": ","}
+NEXT_KEY = re.compile(r'[ \t]*"[^"\r\n]*"[ \t]*[:：]')  # a line that starts with a key and its colon
 WIDE_QUOTES = {"“": "”", "‘": "’"}  # an opening full-width quote and its closing one
 SPACES = "\u3000\u00a0\u2002\u2003\u2009\ufeff"  # full-width, no-break and other wide spaces
 LITERALS = {  # a word JSON lacks -> (the JSON it means, None when none; the value read on)
@@ -68,8 +71,7 @@ class Parsed:
     slips: tuple[Slip, ...]
 
 
-@dataclass(frozen=True)
-class Token:
+class Token(NamedTuple):
     kind: str  # one of "{}[]:," as itself, "string", "number", "literal", "end", "stop"
     value: object
     span: Span
@@ -104,7 +106,7 @@ class _Lexer:
         while at < len(text):
             match = TOKEN.match(text, at)
             try:
-                at = self._token(match) if match else self._slow(at)
+                at = self._token(match) if match.end() > at else self._slow(at)
             except _Stop as stop:
                 self.found.append(Token("stop", None, stop.args[0].span))
                 self.slips.append(stop.args[0])
@@ -113,18 +115,22 @@ class _Lexer:
         return self.found
 
     def _token(self, match: re.Match) -> int:
-        kind, span = match.lastgroup, match.span()
+        kind = match.lastgroup
+        if kind is None:  # blanks only
+            return match.end()
+        span = match.span(kind)
         if kind == "string":
-            self._add("string", json.loads(match.group()), span)
+            raw = match.group(kind)
+            self._add("string", json.loads(raw) if "\\" in raw else raw[1:-1], span)  # no escape: the text itself
         elif kind == "number":
-            value = _number(match.group())
+            value = _number(match.group(kind))
             if value in (float("inf"), float("-inf")):
-                self.slips.append(Slip("json_bad_number", span, {"number": match.group(), "fixed": None}))
+                self.slips.append(Slip("json_bad_number", span, {"number": match.group(kind), "fixed": None}))
             self._add("number", value, span)
         elif kind == "punct":
-            self._add(match.group(), None, span)
-        elif kind == "word":
-            self._add("literal", {"true": True, "false": False, "null": None}[match.group()], span)
+            self._add(match.group(kind), None, span)
+        else:
+            self._add("literal", {"true": True, "false": False, "null": None}[match.group(kind)], span)
         return span[1]
 
     def _add(self, kind: str, value: object, span: Span) -> None:
@@ -162,7 +168,7 @@ class _Lexer:
             return self._word(word, at)
         if word := WORD.match(text, at):
             return self._word(word, at)
-        raise _Stop(Slip("json_unexpected", (at, at + 1), {"char": char}))
+        raise _Stop(Slip("json_unexpected", (at, at + 1), {"char": char, "wanted": None}))
 
     def _string(self, at: int) -> int:
         """A double-quoted string with raw line breaks, control characters or bad escapes, each a slip."""
@@ -177,6 +183,8 @@ class _Lexer:
                 continue
             if char in "\r\n":
                 end = i + 2 if text.startswith("\r\n", i) else i + 1
+                if NEXT_KEY.match(text, end):  # the next line starts a member: this string was never closed
+                    raise _Stop(Slip("json_unclosed_string", (at, at + 1), {}))
                 self.slips.append(Slip("json_raw_newline", (i, end), {}, "\\n"))
                 value.append("\n")
                 i = end
@@ -366,7 +374,7 @@ class _Reader:
             self.stopped = token.span[0]
             raise _Stop()
         if token.kind == "end":
-            self._stop("json_unclosed", (len(self.text), len(self.text)), {"bracket": None, "closer": None})
+            self._stop("json_unfinished", (len(self.text), len(self.text)), {"wanted": wanted})
         self._stop("json_unexpected", token.span, {"char": self.text[token.span[0] : token.span[1]], "wanted": wanted})
 
     def _stop(self, code: str, span: Span, params: dict, replacement: str | None = None) -> None:

@@ -7,6 +7,7 @@ import re
 from bisect import bisect_right
 
 BREAK = re.compile(r"\r\n|\r|\n")
+TOKEN = 80  # a place longer than this many characters has no token: the editor underlines it, it is not quoted
 ASTRAL = re.compile("[\U00010000-\U0010ffff]")
 
 
@@ -32,7 +33,7 @@ class Lines:
     def position(self, start: int, end: int) -> dict:
         """line, col, end_line, end_col (just after the last character) and token of text[start:end]."""
         (line, col), (end_line, end_col) = self.at(start), self.at(end)
-        token = self.text[start:end] if end > start else None
+        token = self.text[start:end] if 0 < end - start <= TOKEN else None
         return {"line": line, "col": col, "end_line": end_line, "end_col": end_col, "token": token}
 
 
