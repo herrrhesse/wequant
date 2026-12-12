@@ -196,7 +196,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dump", type=Path, help="the built dump example (default: cargo build)")
     parser.add_argument("--out", type=Path, help="write the rows as JSON here")
     args = parser.parse_args(argv)
-    with tempfile.TemporaryDirectory(prefix="app-compare-") as scratch:
+    with tempfile.TemporaryDirectory(prefix="app-compare-", ignore_cleanup_errors=True) as scratch:
         cache = args.cache or Path(scratch) / "cache"
         work = args.work or Path(scratch) / "work"
         work.mkdir(parents=True, exist_ok=True)

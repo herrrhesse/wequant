@@ -1,12 +1,13 @@
 //! The Python exporter's output (tests/fixtures/demo-small, written by python -m tools.app_export.fixture from the
 //! synthetic demo home) passes the validator, and the Rust reader reads from it exactly the values the Python panel
-//! reads from the home: floats bit for bit, integers equal.
+//! reads from the home: floats bit for bit, integers equal. expected.json holds each matrix as the sha256 of its cells
+//! column by column (little-endian f64, or i64 for integers and flags): the repository keeps no table of values.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use wq_store::{Matrix, Store, fields, validate, views};
+use wq_store::{Matrix, Store, fields, sha256_hex, validate, views};
 
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/demo-small");
 
@@ -80,7 +81,7 @@ fn the_rust_reader_reads_what_the_python_panel_reads() {
     let i32s = |name: &str| store.field::<i32>(name).unwrap().matrix(all.clone()).unwrap();
     let state = store.field::<i8>("limit_state").unwrap().matrix(all.clone()).unwrap();
     let mut checked = 0;
-    for (name, cells) in want["f64"].as_object().unwrap() {
+    for (name, digest) in want["f64"].as_object().unwrap() {
         let found: Vec<f64> = match name.as_str() {
             "open" | "high" | "low" | "close" | "preclose" => pick(&views::yuan(&i32s(name)), &cols),
             "volume" => pick(
@@ -102,11 +103,16 @@ fn the_rust_reader_reads_what_the_python_panel_reads() {
                 views::index_close(&store, code, all.clone()).unwrap()
             }
         };
-        let found: Vec<String> = found.iter().map(|v| format!("{:016x}", v.to_bits())).collect();
-        assert_eq!(serde_json::to_value(&found).unwrap(), *cells, "{name}");
+        let bytes: Vec<u8> = found.iter().flat_map(|v| v.to_le_bytes()).collect();
+        assert_eq!(
+            sha256_hex(&bytes),
+            *digest,
+            "{name}: {:?}",
+            &found[..found.len().min(40)]
+        );
         checked += 1;
     }
-    for (name, cells) in want["int"].as_object().unwrap() {
+    for (name, digest) in want["i64"].as_object().unwrap() {
         let found: Vec<i64> = match name.as_str() {
             "status" | "st" | "tradestatus" | "limit_state" => {
                 pick(&store.field::<i8>(name).unwrap().matrix(all.clone()).unwrap(), &cols)
@@ -119,14 +125,20 @@ fn the_rust_reader_reads_what_the_python_panel_reads() {
                 .map(i64::from)
                 .collect(),
             other => {
-                let index = other.strip_prefix("member:").expect("a known int key");
+                let index = other.strip_prefix("member:").expect("a known i64 key");
                 pick(&views::member(&store, index, all.clone()).unwrap(), &cols)
                     .into_iter()
                     .map(i64::from)
                     .collect()
             }
         };
-        assert_eq!(serde_json::to_value(&found).unwrap(), *cells, "{name}");
+        let bytes: Vec<u8> = found.iter().flat_map(|v| v.to_le_bytes()).collect();
+        assert_eq!(
+            sha256_hex(&bytes),
+            *digest,
+            "{name}: {:?}",
+            &found[..found.len().min(40)]
+        );
         checked += 1;
     }
     assert_eq!(checked, 18, "every expected matrix was compared");
@@ -149,11 +161,12 @@ fn the_rust_reader_reads_what_the_python_panel_reads() {
     assert_eq!(serde_json::to_value(bound).unwrap(), vectors["list_days_bound"]);
     let days: Vec<i16> = held.iter().map(|s| s.delisting_days).collect();
     assert_eq!(serde_json::to_value(days).unwrap(), vectors["delisting_days"]);
-    // The fixture holds what it is meant to: a missing day, an ST stock, an adjustment, membership.
-    let status = &want["int"]["status"];
-    assert!(
-        status.as_array().unwrap().iter().any(|s| s == 3),
-        "a dropped bar reads as missing"
+    // The fixture holds what it is meant to (fixture.py checks the missing bar, the ST stock and the index): a missing
+    // day and an adjustment beyond each code's first factor.
+    let status = pick(
+        &store.field::<i8>("status").unwrap().matrix(all.clone()).unwrap(),
+        &cols,
     );
+    assert!(status.contains(&fields::MISSING), "a dropped bar reads as missing");
     assert!(store.table(fields::FACTORS.role).unwrap().rows() > codes.len());
 }

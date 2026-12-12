@@ -1,5 +1,7 @@
 """The Rust test fixture crates/wq-store/tests/fixtures/demo-small: six weeks of four demo stocks across a year end,
-exported to the App format, and expected.json, the Python panel's values over the same days and codes.
+exported to the App format, and expected.json: what the Python panel reads over the same days and codes, each matrix
+as the sha256 of its cells column by column (little-endian float64, or int64 for integers and flags), so that the
+repository holds no table of values (D20) and the Rust test still compares every cell bit for bit.
 
 Run: python -m tools.app_export.fixture [--out DIR]
 
@@ -11,9 +13,10 @@ versions/1.json's source names the commit that wrote it.
 from __future__ import annotations
 
 import argparse
+import gc
+import hashlib
 import json
 import shutil
-import struct
 import tempfile
 from pathlib import Path
 
@@ -33,50 +36,54 @@ STAMP = "2026-01-01T00:00:00+00:00"
 KEPT = ("manifest.json", "versions", "axis", "grid", "meta", "issues")  # not .lock, tmp or readers
 
 
-def bits(values: np.ndarray) -> list[str]:
-    """float64 cells, column by column, as 16 hex digits of their bits."""
-    data = np.asarray(values, dtype=np.float64).ravel(order="F")
-    return [f"{struct.unpack('<Q', struct.pack('<d', float(v)))[0]:016x}" for v in data]
+def digest(values: np.ndarray, dtype: str) -> str:
+    """sha256 of the cells, column by column, as little-endian float64 ("<f8") or int64 ("<i8")."""
+    return hashlib.sha256(np.asarray(values).astype(dtype).ravel(order="F").tobytes()).hexdigest()
 
 
-def ints(values: np.ndarray) -> list[int]:
-    return [int(v) for v in np.asarray(values).ravel(order="F")]
+def _expected(home: Path, cache: Path) -> dict:
+    """The Python panel's values over the fixture's days and codes: digests of each matrix, and the small vectors."""
+    panel = load_panel(START, END, CODES, store=Store(home), cache_dir=cache)
+    rows = slice(panel.calendar_offset, panel.calendar_offset + len(panel.dates))
+    cols = np.searchsorted(np.asarray(panel._src.array("codes")), panel.codes)
+    floats = {f: panel.raw(f) for f in ("open", "high", "low", "close", "preclose", "volume", "amount")}
+    floats |= {"factor": panel.factor, "limit_up": panel.limit_up_price, "limit_down": panel.limit_down_price}
+    floats |= {f"index_close:{c}": panel.index_close(c) for c in ("000300.SH",)}
+    integers = {f: getattr(panel, f) for f in ("status", "list_days", "delisting")}
+    integers["st"] = np.asarray(panel._src.array("st"))[rows][:, cols]
+    for name in ("tradestatus", "limit_state"):  # not panel fields: placed as the exporter places them
+        integers[name] = np.asarray(_grid(panel._src, appfmt.FIELD[name]))[rows][:, cols]
+    indexes = sorted(set(Store(home).read_table("index_members")["index_code"]))
+    integers |= {f"member:{i}": panel.member(i) for i in indexes}
+    status = np.asarray(panel.status)
+    if not ((status == 3).any() and (np.asarray(panel.st)).any() and len(indexes)):
+        raise AssertionError("the fixture's days no longer hold a missing bar, an ST stock and an index")
+    return {
+        "codes": panel.codes.tolist(),
+        "dates": [str(d) for d in panel.dates],
+        "f64": {name: digest(v, "<f8") for name, v in floats.items()},
+        "i64": {name: digest(v, "<i8") for name, v in integers.items()},
+        "vectors": {
+            "boards": panel.boards.tolist(),
+            "exchanges": panel.exchanges.tolist(),
+            "named": panel.named.tolist(),
+            "list_days_bound": panel.list_days_bound.tolist(),
+            "delisting_days": [int(v) for v in panel.delisting_days],
+        },
+    }
 
 
 def build(out: Path) -> None:
     """Write the fixture into out (replaced)."""
-    with tempfile.TemporaryDirectory(prefix="wq-fixture-") as scratch:
+    # Windows cannot delete the panel cache's files while they are mapped: drop the arrays before the folder goes,
+    # and leave behind what is still held rather than fail.
+    with tempfile.TemporaryDirectory(prefix="wq-fixture-", ignore_cleanup_errors=True) as scratch:
         scratch = Path(scratch)
         home, cache, app = scratch / "home", scratch / "cache", scratch / "app"
         demo_home.build(home)
         export(home, app, cache=cache, codes=CODES, start=START, end=END, created_at=STAMP)
-        panel = load_panel(START, END, CODES, store=Store(home), cache_dir=cache)
-        rows = slice(panel.calendar_offset, panel.calendar_offset + len(panel.dates))
-        cols = np.searchsorted(np.asarray(panel._src.array("codes")), panel.codes)
-        stored = {
-            name: np.asarray(_grid(panel._src, appfmt.FIELD[name]))[rows][:, cols]
-            for name in ("tradestatus", "limit_state")
-        }
-        floats = {f: panel.raw(f) for f in ("open", "high", "low", "close", "preclose", "volume", "amount")}
-        floats |= {"factor": panel.factor, "limit_up": panel.limit_up_price, "limit_down": panel.limit_down_price}
-        floats |= {f"index_close:{c}": panel.index_close(c) for c in ("000300.SH",)}
-        integers = {f: getattr(panel, f) for f in ("status", "list_days", "delisting")}
-        integers |= {"st": np.asarray(panel._src.array("st"))[rows][:, cols], **stored}
-        indexes = sorted(set(Store(home).read_table("index_members")["index_code"]))
-        integers |= {f"member:{i}": panel.member(i) for i in indexes}
-        expected = {
-            "codes": panel.codes.tolist(),
-            "dates": [str(d) for d in panel.dates],
-            "f64": {name: bits(v) for name, v in floats.items()},
-            "int": {name: ints(v) for name, v in integers.items()},
-            "vectors": {
-                "boards": panel.boards.tolist(),
-                "exchanges": panel.exchanges.tolist(),
-                "named": panel.named.tolist(),
-                "list_days_bound": panel.list_days_bound.tolist(),
-                "delisting_days": ints(panel.delisting_days),
-            },
-        }
+        expected = _expected(home, cache)
+        gc.collect()
         if out.exists():
             shutil.rmtree(out)
         (out / "data").mkdir(parents=True)

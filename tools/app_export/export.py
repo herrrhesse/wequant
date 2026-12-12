@@ -225,7 +225,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.out.resolve().is_relative_to(args.home.resolve()):
         parser.error("--out must not be inside the home")
     codes = args.codes.split(",") if args.codes else None
-    with tempfile.TemporaryDirectory(prefix="app-export-cache-") as scratch:
+    with tempfile.TemporaryDirectory(prefix="app-export-cache-", ignore_cleanup_errors=True) as scratch:
         cache = args.cache or Path(scratch)
         if cache.resolve().is_relative_to(args.home.resolve()):
             parser.error("--cache must not be inside the home")
