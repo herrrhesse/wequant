@@ -52,12 +52,14 @@ seed always writes the same bytes, so end-to-end tests run on it.
   like the command, only calls the service.
 - `tools/`: command-line jobs: fetch, merge, data checks and reports. `tools/investment_data/` is a temporary seed
   import and not part of the package.
+- `crates/`: the Rust rewrite, one Cargo workspace with a crate per layer (see "The Rust rewrite" below).
 
 ## Windows and Linux (W0)
 
 wequant runs on Linux and Windows alike; GitHub Actions runs the tests on both on every push to main and every pull
 request (`.github/workflows/ci.yml`: Linux also runs ruff, Windows also times the first numba compile and runs the
-frontend's `npm run e2e`).
+frontend's `npm run e2e`; on both, the Rust workspace is formatted, linted with warnings as errors, tested and its
+dependencies checked by `cargo deny`).
 
 - **Default places** (`wequant/paths.py`): the data root is `$WEQUANT_HOME`, else `~/.wequant` (Windows:
   `%LOCALAPPDATA%\WeQuant\data`); settings outside any data root go to `~/.config/wequant` (`$XDG_CONFIG_HOME`;
@@ -74,6 +76,28 @@ frontend's `npm run e2e`).
 - **Workers:** background jobs start `python -m wequant.service.worker`, or the hidden `wequant job-worker` command in
   a frozen build (W2). Text files are read and written as UTF-8 everywhere; paths with Chinese characters and spaces
   work.
+
+## The Rust rewrite (`crates/`)
+
+The Rust version grows beside the Python one, layer by layer, and each layer must answer as the Python one does before
+it replaces it. The toolchain is pinned in `rust-toolchain.toml` (rustup installs it on the first `cargo` call).
+
+```bash
+cargo test                                   # the default members: every crate but the desktop shell
+cargo build -p wq-cli                        # target/debug/wq
+echo '{}' | target/debug/wq op labels        # an operation's request on stdin, its JSON on stdout (or its ErrorBody)
+uv run python -m tools.diff labels --home DIR   # the same requests through both versions, differences by JSON path
+```
+
+- **Crates:** `wq-kernels` (the operators), `wq-store` (the data format), `wq-source` and `wq-data` (BaoStock, merge,
+  checks), `wq-core` (panel, expressions, account, backtest), `wq-service` (the operations and their contract types),
+  `wq-cli` (`wq`). Unsafe code is denied in every crate; `deny.toml` admits MIT, Apache-2.0 and Unicode-3.0 licenses
+  from crates.io only.
+- **`wq op <name>`** takes the operation names of the schema snapshot. One not ported yet fails with USAGE
+  `not_ported` (exit 2), an unknown one with `unknown_operation`; a body that is not a JSON object fails as the HTTP
+  API's does (`not_json`, `wrong_type`).
+- **`tools.diff`** compares parsed JSON: keys in any order, floats by their bits (NaN equals NaN, 0.0 is not -0.0),
+  int, float and bool never mixed. `--home` is required; `--wq` or `$WQ_BIN` names another binary.
 
 ## The wequant command
 
@@ -290,6 +314,19 @@ uv run wequant serve --home /path/to/home    # http://127.0.0.1:8731, until Ctrl
   routes are unchanged. Job records live in `<home>/jobs/`, see `Database/README.md`.
 - **Local only:** `--host` defaults to 127.0.0.1 and any other address prints a warning; there is no CORS. During
   frontend development Vite proxies `/api` to the server. `--port` defaults to 8731.
+- **Token (P0):** other web pages open in the same browser must not reach the server, so it answers only requests
+  that name it as their Host (`127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>` or the `--host` address; 403
+  `wrong_host` otherwise, on every path), and every `/api` request must carry this start's token in the
+  `X-WeQuant-Token` header (403 `wrong_token`). A GET may give it as `?token=` instead, for the job event stream and
+  download links; the access log shows it as `token=***`. A request that is not a GET must be
+  `Content-Type: application/json` (415 `wrong_content_type`), except the file upload `PUT /api/imports/<name>`.
+  The token is random at each start, or `$WEQUANT_TOKEN`, and is printed on stderr; `GET /api/token` returns it
+  (`no-store`, no CORS headers, so only a page of this server can read it). The frontend reads it there by itself and
+  reads it again when a request's token is refused (the server restarted):
+
+  ```bash
+  curl -s -X POST http://127.0.0.1:8731/api/labels -H 'content-type: application/json' -H "X-WeQuant-Token: $WEQUANT_TOKEN" -d '{}'
+  ```
 - **OpenAPI:** the generated document is at `/api/openapi.json`; there is no Swagger or ReDoc page, since those load
   their scripts from a CDN and stay blank offline. The schema snapshot remains the frontend's source of types.
 - **The frontend at `/`:** the build in `--static DIR`, else `$WEQUANT_STATIC`, else the repository's `frontend/dist`.

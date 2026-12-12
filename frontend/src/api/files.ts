@@ -1,18 +1,19 @@
 // Files between the browser and wequant serve: an export op writes into <home>/exports/ and the browser downloads it
 // from GET /api/exports/<name>; an upload goes to PUT /api/imports/<name> and the import op reads the returned path.
-import { ApiError, call, Unreachable } from "./http.ts";
+// (Strategy files are not uploaded: their text goes to strategy_import_preview and strategy_import, see StrategyFiles.)
+import { ApiError, authorized, call, noBackend, withToken } from "./http.ts";
 import type { Operation, Operations } from "./operations.gen";
 import type { ErrorBody } from "./types.gen";
 
 type ExportOp = "data_export" | "runs_export" | "strategy_export";
-type ImportOp = "data_import" | "runs_import" | "strategy_import";
+type ImportOp = "data_import" | "runs_import";
 
 /** Run an export and hand the file to the browser as a download. */
 export async function exportFile<O extends ExportOp>(op: O, request: Operations[O]["request"]): Promise<void> {
   const out = (await call(op, request)) as { path: string };
   const name = out.path.split(/[\\/]/).pop() ?? "";
   const a = document.createElement("a");
-  a.href = `api/exports/${encodeURIComponent(name)}`;
+  a.href = await withToken(`api/exports/${encodeURIComponent(name)}`); // the token current now: call read it
   a.download = name;
   document.body.appendChild(a);
   a.click();
@@ -23,9 +24,9 @@ export async function exportFile<O extends ExportOp>(op: O, request: Operations[
 export async function importFile<O extends ImportOp>(op: O, file: File): Promise<Operations[O]["result"]> {
   let r: Response;
   try {
-    r = await fetch(`api/imports/${encodeURIComponent(file.name)}`, { method: "PUT", body: file });
-  } catch {
-    throw new Unreachable(op as Operation);
+    r = await authorized(`api/imports/${encodeURIComponent(file.name)}`, { method: "PUT", body: file });
+  } catch (e) {
+    throw noBackend(e, op as Operation);
   }
   const body = (await r.json().catch(() => null)) as { path?: string } | ErrorBody | null;
   if (!r.ok || !body || !("path" in body) || !body.path) throw new ApiError(r.status, body as ErrorBody, op as Operation);

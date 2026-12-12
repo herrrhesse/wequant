@@ -70,6 +70,16 @@ HINTS: dict[tuple[str, str | None, str], str] = {
         "code",
         "",
     ): "文件不是 UTF-8 编码的文字：请在编辑器里用 UTF-8 编码另存后再试（记事本另存为时选 UTF-8）",
+    ("wrong_host", ANY, ""): (
+        "请用 http://127.0.0.1:端口 或 http://localhost:端口 打开 WeQuant；用别的名字访问的请求一律拒绝，以防别的网页借用这个地址"
+    ),
+    ("wrong_token", ANY, ""): (
+        "WeQuant 每次启动都会换一个访问口令：在页面上刷新即可；用 curl 等工具访问时，把 wequant serve 启动时打印的口令"
+        "（或 GET /api/token 的结果）放在请求头 X-WeQuant-Token 里"
+    ),
+    ("wrong_content_type", ANY, ""): (
+        "提交内容要是 JSON：请在请求头里写 Content-Type: application/json；只有上传导入文件（PUT /api/imports/文件名）例外"
+    ),
     ("code_has_errors", "code", ""): "代码里还有错误，没有保存：先用代码检查（strategy code-check）把错误改好再保存",
     ("out_of_range", "top_n", ""): "持有只数至少为 1",
     ("out_of_range", "backups", ""): "备选只数不能是负数",
