@@ -265,7 +265,8 @@ def write_fixture(directory: Path) -> list[Path]:
         rows = fixture_rows(Path(home))
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / FIXTURE
-    path.write_text(json.dumps(rows, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    text = json.dumps(rows, ensure_ascii=False, indent=1) + "\n"
+    path.write_text(text, encoding="utf-8", newline="\n")  # LF on Windows too: the same bytes on every machine
     return [path]
 
 

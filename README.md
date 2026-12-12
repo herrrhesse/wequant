@@ -83,7 +83,6 @@ The Rust version grows beside the Python one, layer by layer, and each layer mus
 it replaces it. The toolchain is pinned in `rust-toolchain.toml` (rustup installs it on the first `cargo` call).
 
 ```bash
-uv run python -m tools.fixtures              # the test fixtures cargo test reads (generated, not committed: D20)
 cargo test                                   # the default members: every crate but the desktop shell
 cargo build -p wq-cli                        # target/debug/wq
 echo '{}' | target/debug/wq op labels        # an operation's request on stdin, its JSON on stdout (or its ErrorBody)
@@ -98,22 +97,15 @@ uv run python -m tools.diff labels --home DIR   # the same requests through both
   not a JSON object fails as the HTTP API's does (`not_json`, `wrong_type`, json.loads' messages), a request as
   pydantic refuses it; then the ported operations (labels, schema, formula_vocab, strategy_schema) answer, the others
   fail with USAGE `not_ported` (exit 2); an unknown name fails with `unknown_operation`.
-- **`tools.diff.service_types`** sends request bodies through both versions' contract layers (`--wq` through `wq op`);
-  its cases and Python's answers are the fixture `crates/wq-service/tests/validation.rs` replays.
 - **`tools.diff`** compares parsed JSON: keys in any order, floats by their bits (NaN equals NaN, 0.0 is not -0.0),
-  int, float and bool never mixed. `--home` is required; `--wq` or `$WQ_BIN` names another binary. The schema
-  operation is compared on the operations the Rust version lists; the Python ones it does not list yet are named apart.
-- **Test fixtures** are generated, not committed (D20): `uv run python -m tools.fixtures [NAME...]` writes every set
-  of its registry (`kernels`, `service`) or the named ones, each into a new directory that takes the old one's place
-  only once it is whole. A test whose fixture is missing fails and names the command. CI caches the sets under a key
-  of `uv.lock`, `wequant/` and the generators, and generates them only when that key changes.
+  int, float and bool never mixed. `--home` is required; `--wq` or `$WQ_BIN` names another binary.
 - **`wq-kernels` (P1)** has the 45 operators of `wequant.ops`, with the same names in lower case (`ref_`, `if_`) and
   the same drivers: a kernel sees one stock's (or one date's) finite cells in order and every other cell is NaN, so
   the result does not depend on the thread count (rayon). Inputs are 2-D views of any layout and strides; a scalar is
   a `Value`. A result is column-major when its input is, as numpy's is.
 - **Bit for bit:** the same operations in the same order as numba (compensated window sums, `mean` summed in order,
   `std` as `sqrt`, ties of `max`/`min` taking the second argument), no fast-math and no fused multiply-add.
-  `uv run python -m tools.fixtures kernels` writes fixed-seed grids and every operator's Python results on them
+  `uv run python -m tools.diff.kernel_fixtures` writes fixed-seed grids and every operator's Python results on them
   (142 cases: suspensions, late listings, delistings, a column with fewer bars than the windows, an empty column,
   ±inf, ties, constant runs, signed zeros, large values) into `crates/wq-kernels/tests/fixtures/`, which is not
   committed (D20), so run it before `cargo test`; the Rust tests compare them bit for bit, in C, column-major and
