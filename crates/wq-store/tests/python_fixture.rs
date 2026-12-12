@@ -2,6 +2,9 @@
 //! synthetic demo home) passes the validator, and the Rust reader reads from it exactly the values the Python panel
 //! reads from the home: floats bit for bit, integers equal. expected.json holds each matrix as the sha256 of its cells
 //! column by column (little-endian f64, or i64 for integers and flags): the repository keeps no table of values.
+//!
+//! The fixture is generated, not committed (D20): `uv run python -m tools.fixtures store` writes it (CI does before
+//! `cargo test`). Without it these tests fail; they never pass by skipping.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,6 +13,20 @@ use serde_json::Value;
 use wq_store::{Matrix, Store, fields, sha256_hex, validate, views};
 
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/demo-small");
+
+/// The fixture's folder, or a failure that says how to generate it.
+fn fixture() -> &'static Path {
+    let root = Path::new(FIXTURE);
+    for needed in ["data/manifest.json", "expected.json"] {
+        assert!(
+            root.join(needed).is_file(),
+            "the test fixture {} is missing ({needed}): generate it with `uv run python -m tools.fixtures store` \
+             (until tools/fixtures exists: `uv run python -m tools.app_export.fixture`)",
+            root.display(),
+        );
+    }
+    root
+}
 
 /// A copy of the fixture's data directory: opening a version writes its reader lock, which must not land in the
 /// source tree.
@@ -22,7 +39,7 @@ impl Scratch {
             .unwrap()
             .as_nanos();
         let to = std::env::temp_dir().join(format!("wq-store-fixture-{}-{nanos}", std::process::id()));
-        copy_dir(&Path::new(FIXTURE).join("data"), &to);
+        copy_dir(&fixture().join("data"), &to);
         Scratch(to)
     }
 }
@@ -47,7 +64,7 @@ fn copy_dir(from: &Path, to: &Path) {
 }
 
 fn expected() -> Value {
-    serde_json::from_slice(&fs::read(Path::new(FIXTURE).join("expected.json")).unwrap()).unwrap()
+    serde_json::from_slice(&fs::read(fixture().join("expected.json")).unwrap()).unwrap()
 }
 
 /// The columns of m, chosen and ordered as cols, column by column.

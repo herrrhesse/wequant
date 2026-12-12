@@ -58,17 +58,20 @@ def test_the_export_reads_back_as_the_python_panel_bit_for_bit(demo):
     assert np.array_equal(bits(up_yuan), bits(panel.limit_up_price))
 
 
-def test_the_committed_rust_fixture_is_what_the_exporter_writes_today(tmp_path):
-    fixture.build(tmp_path / "fixture")
+def test_the_rust_fixture_is_generated_byte_for_byte_the_same(tmp_path):
+    """The fixture is generated, not committed (D20): two generations write the same bytes, so a cached copy is as
+    good as a new one."""
+    fixture.build(tmp_path / "one")
+    fixture.build(tmp_path / "two")
 
     def files(root):
-        found = {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
-        found.pop(".gitattributes", None)
-        doc = json.loads(found.pop("data/versions/1.json"))
-        doc.pop("source")  # names the commit that wrote it
-        return found, doc
+        return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
 
-    assert files(tmp_path / "fixture") == files(fixture.OUT), "regenerate: python -m tools.app_export.fixture"
+    one = files(tmp_path / "one")
+    assert one == files(tmp_path / "two")
+    doc = json.loads(one["data/versions/1.json"])
+    assert doc["created_at"] == fixture.STAMP and doc["source"]["code_version"] == fixture.STAMPED
+    assert "readers/" not in "".join(one) and ".lock" not in "".join(one)
 
 
 def test_a_new_version_appends_to_the_code_axis_and_only_two_versions_stay(demo, tmp_path):

@@ -3,7 +3,10 @@ exported to the App format, and expected.json: what the Python panel reads over 
 as the sha256 of its cells column by column (little-endian float64, or int64 for integers and flags), so that the
 repository holds no table of values (D20) and the Rust test still compares every cell bit for bit.
 
-Run: python -m tools.app_export.fixture [--out DIR]
+Run: uv run python -m tools.fixtures store (or python -m tools.app_export.fixture [--out DIR])
+
+The fixture is generated, never committed (D20; the folder is in .gitignore): CI generates it before cargo test, and
+the Rust tests fail, naming this command, when it is missing.
 
 Synthetic data only (tools/demo_home, seed 7). The days hold a bonus issue (000071.SZ), a dropped bar that reads as
 missing (000081.SZ), an ST stock (000031.SZ) and index membership. The same code writes the same bytes, on every
@@ -74,8 +77,9 @@ def _expected(home: Path, cache: Path) -> dict:
     }
 
 
-def build(out: Path) -> None:
-    """Write the fixture into out (replaced)."""
+def build(out: Path = OUT) -> None:
+    """Write the fixture into out (replaced): crates/wq-store/tests/fixtures/demo-small by default. The generator that
+    tools/fixtures registers as store."""
     # Windows cannot delete the panel cache's files while they are mapped: drop the arrays before the folder goes,
     # and leave behind what is still held rather than fail.
     with tempfile.TemporaryDirectory(prefix="wq-fixture-", ignore_cleanup_errors=True) as scratch:
