@@ -83,7 +83,7 @@ The Rust version grows beside the Python one, layer by layer, and each layer mus
 it replaces it. The toolchain is pinned in `rust-toolchain.toml` (rustup installs it on the first `cargo` call).
 
 ```bash
-cargo test --workspace                       # all crates
+cargo test                                   # the default members: every crate but the desktop shell
 cargo build -p wq-cli                        # target/debug/wq
 echo '{}' | target/debug/wq op labels        # an operation's request on stdin, its JSON on stdout (or its ErrorBody)
 uv run python -m tools.diff labels --home DIR   # the same requests through both versions, differences by JSON path
