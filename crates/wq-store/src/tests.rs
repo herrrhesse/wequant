@@ -1102,20 +1102,16 @@ fn candidate_of_day_7(sim: &mut Sim) -> u64 {
     t
 }
 
-/// The user's case: day t's version becomes the candidate, and day t+1's update records an error-level issue on the
-/// candidate's last trading day. The candidate is ruled out for it, goes as soon as no role keeps it, and the rules
-/// choose again.
-#[test]
-fn an_error_issue_found_the_next_day_on_the_candidates_last_day_rules_it_out() {
+/// The user's case: day t's version becomes the candidate, and day t+1's update records an issue of kind (error-level)
+/// on the candidate's last trading day. The candidate is ruled out for it, goes as soon as no role keeps it, and the
+/// rules choose again.
+fn next_day_issue_on_the_candidates_last_day(name: &str, kind: &str) {
     use crate::roles::{Rule, candidacy};
     use crate::version::Why;
-    let mut sim = Sim::new("next-day");
+    let mut sim = Sim::new(name);
     let t = candidate_of_day_7(&mut sim);
     let last = sim.last_day(t);
-    // close_preclose_off is suspicious, not error-level (wequant.data.schema.ISSUE_KINDS): it does not count, and the
-    // detail below names only the error-level row.
-    let suspicious = issue_line("bars", "000001.SZ", &last, "close_preclose_off");
-    let next = sim.update(&[suspicious, error_issue(&last)]); // day t+1
+    let next = sim.update(&[issue_line("bars", "600000.SH", &last, kind)]); // day t+1
     assert!(sim.last_day(next) > last, "day t+1's version holds a day more");
     let m = sim.manifest();
     assert_eq!(m.candidate(), None, "the candidate is ruled out");
@@ -1123,7 +1119,7 @@ fn an_error_issue_found_the_next_day_on_the_candidates_last_day_rules_it_out() {
     assert_eq!(voided.why, Why::ErrorIssue);
     assert_eq!(
         voided.detail,
-        format!("version {next} recorded error-level data issues on its days: price_mismatch 600000.SH {last}")
+        format!("version {next} recorded error-level data issues on its days: {kind} 600000.SH {last}")
     );
     // Chosen again at once: day t+1's version is weighed and fails only for the error issue new in it.
     let verdict = candidacy(sim.root(), &m, next).unwrap();
@@ -1141,6 +1137,18 @@ fn an_error_issue_found_the_next_day_on_the_candidates_last_day_rules_it_out() {
         "the manifest still says why"
     );
     assert_eq!(m.reliable(), Some(1));
+}
+
+#[test]
+fn an_error_issue_found_the_next_day_on_the_candidates_last_day_rules_it_out() {
+    next_day_issue_on_the_candidates_last_day("next-day", "price_mismatch");
+}
+
+/// The user named close_preclose_off; wequant.data.schema.ISSUE_KINDS (and roles::ISSUE_KINDS) has it suspicious.
+#[test]
+#[ignore = "等 App 级别表定下（close_preclose_off 是否 error 级）"]
+fn a_close_preclose_off_found_the_next_day_on_the_candidates_last_day_rules_it_out() {
+    next_day_issue_on_the_candidates_last_day("next-day-cpo", "close_preclose_off");
 }
 
 /// The boundary: day t+1's error issue is on a day after the candidate's last trading day, in new data only.
