@@ -194,6 +194,15 @@ def test_a_code_file_that_is_not_utf8_is_a_usage_error_with_its_own_code(cli, li
     assert code == 2 and [d["code"] for d in json.loads(out)["detail"]] == ["not_utf8"]
 
 
+def test_a_code_file_saved_as_utf16_is_told_so(cli, library_home, tmp_path):
+    """A code file Notepad saved as "Unicode" (UTF-16 with its byte order mark) is named as UTF-16."""
+    path = tmp_path / "utf16.json"
+    path.write_bytes('{"top_n": 5}'.encode("utf-16"))
+    code, out, _ = cli("strategy", "code-check", path, "--static", "--json", "--home", library_home)
+    (detail,) = json.loads(out)["detail"]
+    assert code == 2 and detail["code"] == "not_utf8" and "UTF-16" in detail["hint"]
+
+
 def test_profile_times_the_stages_on_stderr_and_leaves_stdout_alone(cli, market_home):
     """--profile: one ProfileReport JSON line on stderr with the operation's stages and rendering; stdout unchanged."""
     argv = ["screen", "--strategy", "m", "--json", "--home", market_home]

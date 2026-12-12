@@ -17,6 +17,7 @@ from typing import Literal, get_args
 from pydantic import ValidationError
 
 from wequant.expr import ExprError
+from wequant.expr.vocab import field_names
 from wequant.formula import PERIODS, FormulaError, compile_formula
 from wequant.jsontext import Lines, Parsed, Slip, decoded_offsets, formula_offsets, parse
 from wequant.service.base import ErrorDetail, Model, TextPosition
@@ -67,6 +68,7 @@ WANTED = {  # what the reading wanted where it stopped -> in words
     None: "这个字符 JSON 不认：请删掉，或者写进双引号里",
 }
 SUGGESTION = re.compile(r"did you mean (\S+?)\?")  # a formula error's closest name
+FORMULA_LIKE = re.compile(r"[()+\-*/<>=!&|,]|\b[A-Z][A-Z0-9_]*\b")  # brackets, operators, CLOSE or C: TDX
 
 
 class CodeIssue(Model):
@@ -378,11 +380,42 @@ def _rules(reading: Reading, spec: StrategySpec, reported: set[tuple]) -> tuple[
 
 
 def _rule_issue(reading: Reading, error: SpecError) -> CodeIssue:
-    """A core error at the field (and the place in its expression) it is about."""
+    """A core error at the field (and the place in its expression) it is about; a field name's at its string."""
+    written = _written(reading.parsed.value, (*error.loc, *error.path))
+    position = reading.at((*error.loc, *error.path), "value" if error.path or isinstance(written, str) else "whole")
+    where = {"loc": error.loc, "path": error.path, "position": position}
+    if error.code == "unknown_field" and isinstance(written, str):
+        return _unknown_field(written, bool(error.path), where)
     words = hint({"code": error.code, "loc": list(error.loc), "message": error.message})
     text = words or ERROR_CODES.get(error.code, ("", error.message))[1]
-    position = reading.at((*error.loc, *error.path), "value" if error.path else "whole")
-    return issue("error", "rules", error.code, {}, text=text, loc=error.loc, path=error.path, position=position)
+    return issue("error", "rules", error.code, {}, text=text, **where)
+
+
+def _unknown_field(name: str, in_tree: bool, where: dict) -> CodeIssue:
+    """A string that names no field: a formula written as a plain string, else the field closest to it."""
+    if not in_tree and FORMULA_LIKE.search(name.partition("@")[0]):
+        fixed = json.dumps({"text": name}, ensure_ascii=False)
+        text = f"{name} 是公式，不是字段名：公式要写成公式对象 {fixed}"
+        params = {"field": name, "formula": fixed}
+        return issue(
+            "error", "rules", "unknown_field", params, text=text, fix=f"改成 {fixed}", replacement=fixed, **where
+        )
+    names = {known.lower(): known for known in field_names()}
+    close = next((names[m] for m in difflib.get_close_matches(name.lower(), names, 1, 0.6)), None)
+    params = {"field": name, "close": close}
+    if close is None:
+        text = f'没有字段 {name}：这里的字符串只能是字段名，例如 close；公式要写成 {{"text": "…"}}'
+        return issue("error", "rules", "unknown_field", params, text=text, **where)
+    text, fix = f"没有字段 {name}，是不是想写 {close}？", f"把 {name} 改成 {close}"
+    return issue("error", "rules", "unknown_field", params, text=text, fix=fix, replacement=json.dumps(close), **where)
+
+
+def _written(value: object, loc: tuple) -> object:
+    """What the JSON value has at loc; None where it has nothing."""
+    try:
+        return _value_at(value, loc)
+    except (KeyError, IndexError, TypeError):
+        return None
 
 
 def _owner(loc: tuple) -> str:

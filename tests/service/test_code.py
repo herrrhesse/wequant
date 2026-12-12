@@ -124,6 +124,44 @@ def test_a_formula_warning_does_not_keep_the_code_from_being_saved(empty_home):
     assert issues(result) == [("warning", "formulas", "formula_shadows")] and result.ok
 
 
+def fixed(text, issue):
+    """text with issue's replacement written over the place it frames (one line)."""
+    p = issue.position
+    units = text.encode("utf-16-le")
+    return (units[: (p.col - 1) * 2] + issue.replacement.encode("utf-16-le") + units[(p.end_col - 1) * 2 :]).decode(
+        "utf-16-le"
+    )
+
+
+def factor(expr):
+    return json.dumps({"factors": [{"name": "动量", "expr": expr}]}, ensure_ascii=False)
+
+
+def test_a_misspelled_field_is_named_on_its_string_with_the_closest_field_as_its_fix(empty_home):
+    text, start = factor("closee"), col(factor("closee"), '"closee"')
+    (issue,) = check(text, empty_home).issues
+    assert (issue.code, at(issue), issue.replacement) == ("unknown_field", (1, start, 1, start + 8), '"close"')
+    assert "closee" in issue.text and check(fixed(text, issue), empty_home).ok
+
+
+def test_a_formula_written_as_a_plain_string_is_offered_as_a_formula_object(empty_home):
+    text = factor("CLOSE/REF(CLOSE,20)")
+    (issue,) = check(text, empty_home).issues
+    assert (issue.code, issue.replacement) == ("unknown_field", '{"text": "CLOSE/REF(CLOSE,20)"}')
+    assert "公式" in issue.text and check(fixed(text, issue), empty_home).ok
+
+
+def test_a_misspelled_field_inside_an_expression_tree_is_placed_on_its_own_string(empty_home):
+    text = factor(["MUL", "closee", 2])
+    (issue,) = check(text, empty_home).issues
+    assert (issue.path, at(issue)[1], issue.replacement) == ([1], col(text, '"closee"'), '"close"')
+
+
+def test_a_string_close_to_no_field_is_named_without_a_fix(empty_home):
+    (issue,) = check(factor("qqqzzz"), empty_home).issues
+    assert (issue.code, issue.replacement) == ("unknown_field", None) and "qqqzzz" in issue.text
+
+
 def test_a_rule_across_fields_is_placed_on_the_field_it_names(empty_home):
     text = '{"top_n": 2, "backups": 1}'
     (issue,) = check(text, empty_home).issues

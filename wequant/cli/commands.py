@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import errno
 import json
 import logging
@@ -862,7 +863,9 @@ def read_code(source: str) -> str:
         raise ServiceError(Exit.USAGE, f"cannot read {source}: {error.strerror}") from None
     except UnicodeDecodeError as error:
         where = "stdin" if source == "-" else source
-        detail = ErrorDetail(code="not_utf8", message=f"{where} is not UTF-8 text: byte {error.start}", loc=["code"])
+        utf16 = data[:2] in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)  # Notepad's "Unicode"
+        message = f"{where} is UTF-16 text, not UTF-8" if utf16 else f"{where} is not UTF-8 text: byte {error.start}"
+        detail = ErrorDetail(code="not_utf8", message=message, loc=["code"])
         raise ServiceError(Exit.USAGE, detail.message, [detail]) from None
 
 

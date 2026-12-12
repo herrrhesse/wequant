@@ -88,6 +88,13 @@ FAMILIES: dict[str, Family] = {
     "member": Family(BOOL, INDEXES, _in_index),
 }
 DESCRIPTIVE: tuple[str, ...] = ("status", "listed", "suspended", "missing")
+
+
+def field_names() -> list[str]:
+    """Every name an expression can read as a field: the fields, then each family's family@param."""
+    return [*FIELDS, *(f"{family}@{param}" for family, spec in FAMILIES.items() for param in spec.params)]
+
+
 PLANNED: dict[str, str] = {  # fields not read yet, and why: expr check refuses them with not_available
     "turn": "the turnover rate is not a panel field yet; it comes with the BaoStock merge (S2.4b)",
 }

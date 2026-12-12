@@ -63,6 +63,11 @@ HINTS: dict[tuple[str, str | None, str], str] = {
     (
         "not_utf8",
         "code",
+        "UTF-16",
+    ): "这个文件是 UTF-16 编码（记事本里叫 Unicode）：请在记事本里另存为，编码选 UTF-8，再试",
+    (
+        "not_utf8",
+        "code",
         "",
     ): "文件不是 UTF-8 编码的文字：请在编辑器里用 UTF-8 编码另存后再试（记事本另存为时选 UTF-8）",
     ("code_has_errors", "code", ""): "代码里还有错误，没有保存：先用代码检查（strategy code-check）把错误改好再保存",
