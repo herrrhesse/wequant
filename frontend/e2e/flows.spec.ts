@@ -1,7 +1,7 @@
 // F8 end-to-end flows on the demo home. They assert rules, never the synthetic numbers.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, test, withApi } from "./fixtures";
 
 test.describe.configure({ mode: "serial" });
@@ -26,6 +26,19 @@ test.beforeAll(async ({ request }) => {
 
 const blur = (page: Page) => page.keyboard.press("Tab");
 
+/** Make a folder in the folder dialog and choose it, waiting at each step, so a failure says where it stopped (the
+ * folder opened, empty, the button usable, the dialog closed). */
+async function makeAndChoose(d: Locator, parent: string, name: string) {
+  await d.getByLabel("新文件夹名称").fill(name);
+  await d.getByRole("button", { name: "新建文件夹" }).click();
+  await expect(d.getByLabel("文件夹路径")).toHaveValue(join(parent, name));
+  await expect(d.getByText("这里没有子文件夹。")).toBeVisible();
+  const choose = d.getByRole("button", { name: "选择这个文件夹" });
+  await expect(choose).toBeEnabled();
+  await choose.click();
+  await expect(d).toBeHidden();
+}
+
 test.describe("an invalid strategy on purpose", () => {
   // The wrong field below is sent as typed: the backend refuses it (422, logged by Chrome) and the page locates it.
   test.use({ allowConsole: [/status of 422/] });
@@ -40,14 +53,17 @@ test.describe("an invalid strategy on purpose", () => {
     await page.getByRole("button", { name: "＋ 添加因子" }).click();
     await expect(page.locator(".strat-aside table tbody tr").first()).toBeVisible();
     await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();
-    await page.getByRole("button", { name: /自定义表达式/ }).click();
-    await page.getByLabel("表达式").fill('["GT", ["MA", "amout", 5], ["MA", "amount", 20]]');
+    await page.getByRole("button", { name: /自定义公式/ }).click();
+    const formula = page.getByLabel("公式", { exact: true });
+    await formula.fill("MA(AMOUT,5)>MA(AMOUNT,20)");
     await blur(page);
-    // The backend's error points at that condition; the row is marked and says what is wrong in Chinese.
+    // The backend's error points at that condition; the row is marked and its formula editor says what is wrong, in
+    // Chinese, at the place (said once: not again under the row).
     await expect(page.locator(".cond.has-err")).toHaveCount(1);
-    await expect(page.locator(".cond.has-err .err-text")).not.toBeEmpty();
+    await expect(page.locator(".cond.has-err").getByRole("alert", { name: "公式有问题" })).toContainText(/第 1 行第 4 列：不认识 AMOUT/);
+    await expect(page.locator(".cond.has-err .err-text")).toHaveCount(0);
     await expect(page.locator(".state.errors")).toBeVisible();
-    await page.getByLabel("表达式").fill('["GT", ["MA", "amount", 5], ["MA", "amount", 20]]');
+    await formula.fill("MA(AMOUNT,5)>MA(AMOUNT,20)");
     await blur(page);
     await expect(page.locator(".has-err")).toHaveCount(0);
     await expect(page.locator(".strat-aside .pv-status")).toHaveText(/已更新/);
@@ -372,7 +388,8 @@ test("empty pages say what to do next, and their buttons go there", async ({ pag
 test("help: each strategy section explains itself in a small popover from its ?, closed by a click elsewhere or Escape; no one-line summary, no how-to hints; backtest metrics explain themselves on hover", async ({ page }) => {
   await page.goto(`#/strategy?id=${preset}`);
   const buttons = page.locator(".strat-main").getByRole("button", { name: "这是什么" });
-  await expect(buttons).toHaveCount(4);
+  // 范围, 筛选条件, 排名打分, 交易与仓位, 卖出规则.
+  await expect(buttons).toHaveCount(5);
   await expect(buttons.first()).toHaveText("?");
   const pop = page.getByRole("tooltip");
   await buttons.nth(1).click();
@@ -936,10 +953,7 @@ test.describe("first-run setup", () => {
     await d.getByLabel("文件夹路径").fill(SCRATCH);
     await d.getByLabel("文件夹路径").press("Enter");
     await expect(d.getByLabel("文件夹路径")).toHaveValue(SCRATCH);
-    await d.getByLabel("新文件夹名称").fill("向导新建");
-    await d.getByRole("button", { name: "新建文件夹" }).click();
-    await expect(d.getByLabel("文件夹路径")).toHaveValue(join(SCRATCH, "向导新建"));
-    await d.getByRole("button", { name: "选择这个文件夹" }).click();
+    await makeAndChoose(d, SCRATCH, "向导新建");
     await expect(page.getByLabel("数据文件夹")).toHaveText(join(SCRATCH, "向导新建"));
     await expect(page.getByText("下一步时改用这个文件夹")).toBeVisible();
     await page.getByRole("button", { name: "下一步" }).click();
@@ -970,7 +984,8 @@ test.describe("first-run setup", () => {
     await expect(page.getByRole("region", { name: "存储位置" }).locator(".loc-path")).toHaveText(join(SCRATCH, "向导新建"));
   });
   test("own data without stock names: 剔除退市整理期 says on its row that it cannot work here", async ({ page }) => {
-    test.setTimeout(90_000);
+    // Windows runners are slow: the folder steps and an import of up to a minute.
+    test.setTimeout(150_000);
     const own = join(SCRATCH, "own-no-names");
     mkdirSync(own, { recursive: true });
     const days: string[] = [];
@@ -991,9 +1006,7 @@ test.describe("first-run setup", () => {
     await d.getByLabel("文件夹路径").fill(SCRATCH);
     await d.getByLabel("文件夹路径").press("Enter");
     await expect(d.getByLabel("文件夹路径")).toHaveValue(SCRATCH);
-    await d.getByLabel("新文件夹名称").fill("没有名称");
-    await d.getByRole("button", { name: "新建文件夹" }).click();
-    await d.getByRole("button", { name: "选择这个文件夹" }).click();
+    await makeAndChoose(d, SCRATCH, `没有名称-${STAMP}`);
     await page.getByRole("button", { name: "下一步" }).click();
     await page.getByLabel("要导入的文件夹").fill(own);
     await page.getByRole("button", { name: "检查这个文件夹" }).click();
@@ -1330,4 +1343,228 @@ test("a backtest whose benchmark has no value on any day says there is no benchm
   const result = page.getByRole("region", { name: "回测结果" });
   await expect(result).toContainText("基准 沪深300");
   await expect(result.getByRole("note", { name: "基准线" })).toHaveText("沪深300在回测期间没有数据，所以画不出基准线和超额。");
+});
+
+test("the storage card says it is counting until the usage comes back, then the total; nothing uncounted shows as 1 KB", async ({ page }) => {
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await page.route("**/api/storage_usage", async (r) => {
+    await held;
+    await r.continue();
+  });
+  await page.goto("#/data");
+  const card = page.getByRole("region", { name: "存储", exact: true });
+  await expect(card.locator(".card-head")).toContainText("正在统计");
+  await expect(page.getByRole("main")).not.toContainText("1 KB");
+  release();
+  await expect(card.locator(".card-head")).toContainText(/共 [\d.]+ (KB|MB|GB)/);
+  await expect(card.locator(".card-head")).not.toContainText("正在统计");
+});
+
+test("周线: a weekly condition is marked in the funnel and its rejects, a stock's chain says which week; on the data's last day the week not ended yet is said", async ({ page, request }) => {
+  const name = "周线站上 4 周均线";
+  const strategy = { ...spec, pool: { index: null, exclude_st: true }, filters: [{ name, expr: ["WEEK", ["GT", "adj_close", ["MA", "adj_close", 4]]] }] };
+  const saved = await (await request.post("api/strategy_save", { data: { strategy, name: `e2e-weekly-${STAMP}` } })).json();
+  // What the backend says for the latest day: the week this condition read, and its warning.
+  const screen = await (await request.post("api/screen", { data: { saved: { id: saved.id } } })).json();
+  const week = screen.periods[name][0].end as string;
+  expect(screen.warnings.map((w: { code: string }) => w.code)).toContain("week_open");
+  await page.goto(`#/picks?id=${saved.id}`);
+  const funnel = page.getByRole("region", { name: "漏斗" });
+  const step = funnel.getByRole("button", { name: new RegExp(name) });
+  await expect(step.locator(".period-tag")).toHaveText("周线");
+  await expect(page.locator(".notes-line")).toContainText(`截至 ${week}`);
+  await step.click();
+  const out = page.getByRole("table", { name: "被剔除的股票" });
+  await expect(out.getByRole("row").nth(1).locator(".period-tag")).toHaveText("周线");
+  const first = out.getByRole("row").nth(1);
+  const code = (await first.locator(".stock-ref .muted").first().textContent())?.trim() ?? "";
+  await first.click();
+  await expect(page.getByRole("complementary", { name: code })).toContainText(/周线（截至 \d{4}-\d{2}-\d{2} 那周）/);
+  // A day whose week has ended (its last trading day): no warning.
+  const friday = await (await request.post("api/screen", { data: { saved: { id: saved.id }, date: week } })).json();
+  expect(friday.warnings.map((w: { code: string }) => w.code)).not.toContain("week_open");
+});
+
+/* ---------- F10 S4.1: text formulas ---------- */
+
+// The user's weekly KDJ formula, exactly as given (notes/wequant-coordination/prompts/2026-11-14-backend-round4.md).
+const KDJ = `N:=9;M1:=3;M2:=3;
+RSV:=(CLOSE-LLV(LOW,N))/(HHV(HIGH,N)-LLV(LOW,N))*100;
+K:=SMA(RSV,M1,1);
+D:=SMA(K,M2,1);
+J:=3*K-2*D;
+{本周 J>K>D}
+A:= J>K AND K>D;
+{上周（前1根周K线）}
+J1:=REF(J,1);
+K1:=REF(K,1);
+D1:=REF(D,1);
+{两两相对差值≤10%，分母>0防除零}
+COND_JK:= ABS(J1-K1)/MAX(J1,K1)<=0.10 AND MAX(J1,K1)>0;
+COND_KD:= ABS(K1-D1)/MAX(K1,D1)<=0.10 AND MAX(K1,D1)>0;
+COND_JD:= ABS(J1-D1)/MAX(J1,D1)<=0.10 AND MAX(J1,D1)>0;
+B:= COND_JK AND COND_KD AND COND_JD;
+{上上周（前2根周K线）J>K>D}
+C:= REF(J,2)>REF(K,2) AND REF(K,2)>REF(D,2);
+XG: A AND B AND C;`;
+const KDJ_BASE = KDJ.split("\n").slice(0, 5).join("\n");
+
+test("公式: the user's weekly KDJ pasted into a condition passes, on 周线, and is its own funnel step; as A, B and C it is three", async ({ page, request }) => {
+  await page.goto("#/strategy?new=1");
+  await page.getByRole("button", { name: "＋ 添加因子" }).click();
+  await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();
+  await page.getByRole("button", { name: /自定义公式/ }).click();
+  const row = page.locator(".cond").filter({ has: page.getByLabel("公式", { exact: true }) });
+  const box = row.getByLabel("公式", { exact: true });
+  // The backend's one-line example is where a new formula starts.
+  await expect(box).toHaveValue(/MA\(CLOSE/);
+  await box.fill(KDJ);
+  await row.getByRole("group", { name: "周期" }).getByRole("button", { name: "周线" }).click();
+  await expect(row.getByRole("status", { name: "公式检查结果" })).toContainText("条件公式，输出 XG");
+  // Kept as written: comments and line breaks.
+  await expect(box).toHaveValue(KDJ);
+  const funnel = page.locator(".strat-aside .funnel");
+  await expect(funnel.getByRole("button", { name: /周线公式/ })).toBeVisible();
+  await expect(funnel.getByRole("button", { name: /周线公式/ }).locator(".period-tag")).toHaveText("周线");
+  await expect(page.locator(".has-err")).toHaveCount(0);
+  // The same formula as three conditions: three steps.
+  const parts = { A: "A:= J>K AND K>D;\nXG: A;", B: KDJ.split("\n").slice(8, 16).join("\n") + "\nXG: B;", C: "C:= REF(J,2)>REF(K,2) AND REF(K,2)>REF(D,2);\nXG: C;" };
+  const strategy = { ...spec, pool: { index: null, exclude_st: true }, filters: Object.entries(parts).map(([name, tail]) => ({ name: `KDJ ${name}`, expr: { text: `${KDJ_BASE}\n${tail}`, period: "week" } })) };
+  const saved = await (await request.post("api/strategy_save", { data: { strategy, name: `e2e-kdj-abc-${STAMP}` } })).json();
+  await page.goto(`#/picks?id=${saved.id}`);
+  const picks = page.getByRole("region", { name: "漏斗" });
+  for (const name of ["KDJ A", "KDJ B", "KDJ C"]) await expect(picks.getByRole("button", { name: new RegExp(name) }).locator(".period-tag")).toHaveText("周线");
+});
+
+test("公式: a misspelt function is underlined where it is, its line marked, with the backend's Chinese hint", async ({ page }) => {
+  await page.goto("#/strategy?new=1");
+  await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();
+  await page.getByRole("button", { name: /自定义公式/ }).click();
+  const row = page.locator(".cond").filter({ has: page.getByLabel("公式", { exact: true }) });
+  await row.getByLabel("公式", { exact: true }).fill("N:=9;\nK:=SMAA(C,N,1);\nXG:K>50;");
+  const problem = row.getByRole("alert", { name: "公式有问题" });
+  await expect(problem).toContainText("第 2 行第 4 列");
+  await expect(problem).toContainText(/不认识 SMAA.*SMA/);
+  await expect(row.getByTestId("formula-underline")).toHaveText("SMAA");
+  await expect(row.locator(".fx-gutter .err")).toHaveText("2");
+});
+
+test("公式: the trial lists one row per weekly bar of the stock in the dates, and copies as a table", async ({ page, request, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const start = "2025-10-01";
+  const end = "2025-12-26";
+  const found = await (await request.post("api/data_securities", { data: { query: "6000", limit: 1 } })).json();
+  const code = found.rows[0].code as string;
+  const bars = await (await request.post("api/data_bars", { data: { codes: [code], start, end, fields: ["close"] } })).json();
+  const dates: string[] = bars.rows.filter((b: { status: string }) => b.status === "traded").map((b: { date: string }) => b.date);
+  const weekOf = (d: string) => {
+    const t = new Date(`${d}T00:00:00Z`);
+    const monday = new Date(t.getTime() - ((t.getUTCDay() + 6) % 7) * 86400000);
+    return monday.toISOString().slice(0, 10);
+  };
+  const weeks = new Set(dates.map(weekOf)).size;
+  expect(weeks).toBeGreaterThan(5);
+  await page.goto("#/strategy?new=1");
+  await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();
+  await page.getByRole("button", { name: /自定义公式/ }).click();
+  const row = page.locator(".cond").filter({ has: page.getByLabel("公式", { exact: true }) });
+  await row.getByLabel("公式", { exact: true }).fill(KDJ);
+  await row.getByRole("button", { name: "展开编辑、帮助和试算" }).click();
+  const d = page.getByRole("dialog");
+  await d.getByRole("group", { name: "周期" }).getByRole("button", { name: "周线" }).click();
+  await d.getByRole("searchbox", { name: "试算的股票" }).fill(code);
+  await expect(d.getByRole("listbox", { name: "试算的股票" }).getByRole("option").first()).toBeVisible();
+  await d.getByRole("searchbox", { name: "试算的股票" }).press("Enter");
+  await d.getByLabel("试算开始日").fill(start);
+  await d.getByLabel("试算结束日").fill(end);
+  await d.getByRole("button", { name: "试算", exact: true }).click();
+  const table = d.getByRole("table", { name: "试算结果" });
+  await expect(table.locator("tbody tr")).toHaveCount(weeks);
+  await expect(table.locator("thead")).toContainText("RSV");
+  await expect(table.locator("thead")).toContainText("XG");
+  await d.getByRole("button", { name: "复制表格" }).click();
+  await expect(d.getByRole("status").filter({ hasText: "已复制" })).toContainText(`已复制 ${weeks} 行`);
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied.split("\n")).toHaveLength(weeks + 1);
+  expect(copied.split("\n")[0].split("\t")).toContain("XG");
+});
+
+test("公式: an existing JSON expression opens as text; leaving it unchanged keeps it a tree, a comment added keeps the hash", async ({ page, request }) => {
+  const tree = ["GT", ["MA", "adj_close", 5], ["MA", "adj_close", 20]];
+  const strategy = { ...spec, filters: [{ name: "短均线在长均线上", expr: tree }] };
+  const saved = await (await request.post("api/strategy_save", { data: { strategy, name: `e2e-json-${STAMP}` } })).json();
+  const before = await (await request.post("api/strategy_show", { data: { id: saved.id } })).json();
+  await page.goto(`#/strategy?id=${saved.id}`);
+  const box = page.locator("#loc-filters-0").getByLabel("公式", { exact: true });
+  await expect(box).toHaveValue("MA(CLOSE, 5) > MA(CLOSE, 20)");
+  await box.focus();
+  await blur(page);
+  // Nothing changed: nothing to save, and the strategy keeps its tree.
+  await expect(page.getByRole("button", { name: "保存", exact: true })).toBeDisabled();
+  await box.fill("{五日均线在二十日均线上}\nMA(CLOSE, 5) > MA(CLOSE, 20)");
+  await blur(page);
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(page.getByRole("button", { name: "保存", exact: true })).toBeDisabled();
+  const after = await (await request.post("api/strategy_show", { data: { id: saved.id } })).json();
+  expect(after.strategy.filters[0].expr.text).toBe("{五日均线在二十日均线上}\nMA(CLOSE, 5) > MA(CLOSE, 20)");
+  expect(after.strategy_hash).toBe(before.strategy_hash);
+  expect(before.strategy.filters[0].expr).toEqual(tree);
+});
+
+/* ---------- F10 S4.2: sell rules ---------- */
+
+test("卖出规则: a strategy saved before them opens as 调仓时不再入选就卖 with no rule, and stays unchanged", async ({ page, request }) => {
+  const before = await (await request.post("api/strategy_show", { data: { id: preset } })).json();
+  await page.goto(`#/strategy?id=${preset}`);
+  const card = page.getByRole("region", { name: "卖出规则" });
+  await expect(card.getByRole("group", { name: "卖出方式" }).getByRole("button", { name: "调仓时不再入选就卖" })).toHaveAttribute("aria-pressed", "true");
+  for (const box of await card.getByRole("checkbox").all()) await expect(box).not.toBeChecked();
+  await expect(page.getByRole("button", { name: "保存", exact: true })).toBeDisabled();
+  // A rule switched on and off again leaves the strategy as it was.
+  await card.getByRole("checkbox", { name: "止损", exact: true }).check();
+  await expect(card.getByLabel("止损", { exact: true }).and(page.locator("input.num"))).toHaveValue("10");
+  await expect(page.getByRole("button", { name: "保存", exact: true })).toBeEnabled();
+  await card.getByRole("checkbox", { name: "止损", exact: true }).uncheck();
+  await expect(page.getByRole("button", { name: "保存", exact: true })).toBeDisabled();
+  const after = await (await request.post("api/strategy_show", { data: { id: preset } })).json();
+  expect(after.strategy_hash).toBe(before.strategy_hash);
+});
+
+test("卖出规则: by rules needs a rule that sells; with 止损 on and a sell formula it checks, its picks show the simulated holdings", async ({ page, request }) => {
+  await page.goto("#/strategy?new=1");
+  await page.getByRole("button", { name: "＋ 添加因子" }).click();
+  const card = page.getByRole("region", { name: "卖出规则" });
+  await card.getByRole("button", { name: "入选只决定买入" }).click();
+  await expect(card.locator(".warnbox")).toContainText("至少要打开一条会卖出的规则");
+  await card.getByRole("checkbox", { name: "止损", exact: true }).check();
+  await expect(card.locator(".warnbox")).toHaveCount(0);
+  await card.getByRole("checkbox", { name: "卖出公式" }).check();
+  // A sell formula starts from the backend's sell example (weekly J below K) and is checked as a condition.
+  await expect(card.getByRole("group", { name: "周期" }).getByRole("button", { name: "周线" })).toHaveAttribute("aria-pressed", "true");
+  await expect(card.getByRole("status", { name: "公式检查结果" })).toContainText("条件公式");
+  await expect(page.locator(".has-err")).toHaveCount(0);
+  await expect(page.locator(".strat-aside .pv-status")).toHaveText(/已更新/);
+  // Its picks: the simulated holdings, said to be simulated.
+  const strategy = { ...spec, sell: { mode: "rules", stop_loss: 0.1 } };
+  const saved = await (await request.post("api/strategy_save", { data: { strategy, name: `e2e-rules-${STAMP}` } })).json();
+  await page.goto(`#/picks?id=${saved.id}`);
+  const held = page.getByRole("region", { name: "模拟持仓" });
+  await expect(held.getByRole("note", { name: "持仓来源" })).toContainText("模拟持仓");
+  await expect(held.getByRole("table", { name: "模拟持仓" }).locator("tbody tr").first()).toBeVisible();
+});
+
+test("止损 10%: a backtest has stop-loss sells, said with the drop and the cost on their day", async ({ page, request }) => {
+  const strategy = { ...spec, sell: { stop_loss: 0.1 } };
+  const saved = await (await request.post("api/strategy_save", { data: { strategy, name: `e2e-stop-${STAMP}` } })).json();
+  await page.goto("#/backtest");
+  await page.getByLabel("策略", { exact: true }).selectOption(saved.id);
+  await page.getByRole("button", { name: "开始回测" }).click();
+  await expect(page).toHaveURL(/#\/backtest\?.*run=[0-9a-f]+/, { timeout: 90_000 });
+  const run = /run=([0-9a-f]+)/.exec(page.url())![1];
+  const sells = await (await request.post("api/runs_orders", { data: { id: run, side: "sell", limit: 500 } })).json();
+  const stops = sells.rows.filter((o: { cause: string }) => o.cause === "stop_loss");
+  expect(stops.length).toBeGreaterThan(0);
+  await page.goto(`#/backtest?run=${run}&day=${stops[0].date}`);
+  await expect(page.getByTestId("day")).toContainText(/止损：较成本下跌 \d+\.\d%（成本 \d+\.\d{2}，\d{4}-\d{2}-\d{2} 收盘 \d+\.\d{2}）/);
 });

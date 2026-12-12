@@ -4,6 +4,7 @@ import { stepValue } from "../strategy/model";
 import { pct } from "../format";
 import { useLabels } from "../labels";
 import { POOL_STEP_NAMES } from "../pages/strategy/text";
+import { formulaValuesOf, formulaWords, ruleWords, type FormulaValue } from "../strategy/formula";
 
 const ROLE_STEP = { target: "targets", backup: "backups", none: "scored" } as const;
 
@@ -23,7 +24,13 @@ export function ChainView({ e, spec }: { e: Explain; spec?: StrategySpec | null 
         <div key={s.name} className={`chain-row ${s.chain ? "" : "sub-row"}`}>
           {mark(s.passed)}
           <span>{s.name}</span>
+          {(s.periods ?? []).map((p, i) => (
+            <span key={i} className="muted small">
+              {L.period(p)}
+            </span>
+          ))}
           {stepValue(spec, s) && <span className="muted small num">{stepValue(spec, s)}</span>}
+          <FormulaParts values={formulaValuesOf(s)} />
         </div>
       ))}
       {e.score?.factors.map((f) => (
@@ -42,11 +49,33 @@ export function ChainView({ e, spec }: { e: Explain; spec?: StrategySpec | null 
         </span>
       )}
       {e.sell_reason && <span className="small">将卖出：{L.of("sell_kinds", e.sell_reason.kind)}</span>}
+      {/* Sell rules (S4.2) for a stock held that day: each rule's state in the backend's words. */}
+      {e.rules?.map((r) => (
+        <div key={r.rule} className="chain-row">
+          {/* The keep formula and the minimum hold hold a sale back when they fire; the others sell. */}
+          {r.triggered === null ? <span className="muted">·</span> : !r.triggered ? <span className="ok">✓</span> : r.rule === "keep_formula" || r.rule === "min_hold" ? <span className="warn-text">挡</span> : <span className="bad">卖</span>}
+          <span>{L.of("sell_rules", r.rule)}</span>
+          <span className="muted small">{ruleWords(r)}</span>
+          {r.blocked_by === "keep" && <span className="muted small">被{L.of("sell_rules", "keep_formula") || "不卖公式"}挡住</span>}
+        </div>
+      ))}
       {e.warnings.map((w, i) => (
         <span key={i} className="note">
           {L.warning(w)}
         </span>
       ))}
     </div>
+  );
+}
+
+/** A text formula condition's parts and numbers on the day (S4.1 formula_values): "B ✗ · A ✓ · C ✓", then the numbers. */
+function FormulaParts({ values }: { values: FormulaValue[] }) {
+  const w = formulaWords(values);
+  if (!w.parts.length && !w.numbers.length) return null;
+  return (
+    <span className="chain-formula">
+      {w.parts.length > 0 && <span className="small">{w.parts.join(" · ")}</span>}
+      {w.numbers.length > 0 && <span className="muted small num">{w.numbers.join(" · ")}</span>}
+    </span>
   );
 }

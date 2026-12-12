@@ -17,6 +17,9 @@ import { href, type Route } from "../../router";
 import { tx } from "../../text";
 import { useUi } from "../../ui";
 import { stepName } from "../strategy/Preview";
+import { formulaWords, rejectFormulaValues, sellIsDefault, sellOf } from "../../strategy/formula";
+import { Holdings } from "./Holdings";
+import { PeriodTag } from "../../components/PeriodTag";
 import { MiniK } from "./MiniK";
 import { ChainView } from "../../components/ChainView";
 import { boxes, readCondition, UNIT_TEXT } from "../../strategy/model";
@@ -61,7 +64,9 @@ export function PicksPage({ route }: { route: PicksRoute }) {
   // A draft not complete yet is not sent (the backend would refuse it): the page says what is missing instead.
   const gap = d ? draftGap(variant ? { ...d, spec: variant, errors: undefined } : d) : null;
   const subject = gap ? null : variant || d ? (spec ? { strategy: spec } : null) : id ? { saved: { id, n: route.n } } : null;
-  const request = subject ? { ...subject, date: route.date } : null;
+  // A strategy with sell rules needs holdings to say what to sell today: the backend simulates them (S4.2).
+  const simulate = !!spec && !sellIsDefault(sellOf(spec));
+  const request = subject ? { ...subject, date: route.date, ...(simulate ? { simulate: { start: null } } : {}) } : null;
   const screen = useCall("screen", request, { placeholderData: keepPreviousData });
   const save = useCallMutation("strategy_save", ["strategy_list"]);
   const r = screen.data;
@@ -214,6 +219,7 @@ export function PicksPage({ route }: { route: PicksRoute }) {
           ))}
         </div>
       )}
+      {r?.holdings && <Holdings h={r.holdings} pick={setCode} />}
       {r && (
         <div className={`picks-layout ${screen.isFetching ? "pending" : ""}`}>
           <Funnel r={r} step={step} setStep={(s) => setStep(s === step ? null : s)} />
@@ -249,8 +255,13 @@ function Funnel({ r, step, setStep }: { r: ScreenResult; step: string | null; se
             <li key={`${s.step}/${i}`} className={s.chain ? "" : "off-chain"}>
               <button type="button" aria-pressed={step === s.step} disabled={out === 0} onClick={() => setStep(s.step)}>
                 <span className="funnel-name">
-                  {s.chain ? "" : "└ "}
-                  {stepName(s.step, s.kind, L.of)}
+                  <span className="funnel-line">
+                    <span className="funnel-text">
+                      {s.chain ? "" : "└ "}
+                      {stepName(s.step, s.kind, L.of)}
+                    </span>
+                    <PeriodTag value={r.periods?.[s.step]} />
+                  </span>
                 </span>
                 <span className="funnel-bar">
                   <span style={{ width: `${Math.max(1, (n / top) * 100)}%` }} />
@@ -334,11 +345,14 @@ function Scored({ r, pick }: { r: ScreenResult; pick: (c: string) => void }) {
   );
 }
 
-function why(x: Reject, units: Map<string, Unit>): string {
+function why(x: Reject, units: Map<string, Unit>, r: ScreenResult): string {
   if (x.missing) return "缺数据";
   const u = units.get(x.step);
   const v = (n: number) => (u ? `${Number(toDisplay(n, u).toPrecision(4))}${UNIT_TEXT[u]}` : String(Number(n.toPrecision(6))));
   if (x.members) return x.members.map((m) => `${m.name} ${m.passed ? "✓" : "✗"}`).join("；");
+  // A text formula: its parts (failed first) and numbers on the day, as the backend gives them.
+  const fv = formulaWords(rejectFormulaValues(r, x));
+  if (fv.parts.length || fv.numbers.length) return [fv.parts.join(" · "), fv.numbers.length ? `（${fv.numbers.join(" · ")}）` : ""].join("");
   if (x.value !== null && x.threshold !== null)
     return `${v(x.value)} / 要求 ${x.op ? OPS[x.op] : ""} ${v(x.threshold)}${x.threshold_hi !== null ? ` 至 ${v(x.threshold_hi)}` : ""}`;
   // A scope step's own sentence, as in the judgment chain (e.g. 处于退市整理期（第 3/15 天）).
@@ -354,6 +368,7 @@ function Rejects({ r, step, back, pick, units }: { r: ScreenResult; step: string
       <div className="card-head">
         <h2>
           被“{stepName(step, kind, L.of)}”剔除 {rows.length} 只
+          <PeriodTag value={r.periods?.[step]} />
         </h2>
         <button type="button" className="btn sm soft push" onClick={back}>
           ← 回到有分股票
@@ -372,8 +387,11 @@ function Rejects({ r, step, back, pick, units }: { r: ScreenResult; step: string
             {rows.map((x) => (
               <tr key={x.code} className="clickable" onClick={() => pick(x.code)}>
                 <td><Stock code={x.code} name={x.name} /></td>
-                <td>{stepName(x.step, x.kind, L.of)}</td>
-                <td className="sub num">{why(x, units)}</td>
+                <td>
+                  {stepName(x.step, x.kind, L.of)}
+                  <PeriodTag value={r.periods?.[x.step]} />
+                </td>
+                <td className="sub num">{why(x, units, r)}</td>
               </tr>
             ))}
           </tbody>
