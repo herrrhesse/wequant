@@ -13,10 +13,12 @@
 //   WQ_API_PORT      API port                        (default: a free port, apart from a dev serve on 8731)
 //   WQ_WEB_PORT      vite preview port, dev shape    (default: a free port)
 //   WQ_E2E_MODE      release | dev                   (default: release)
+//   WEQUANT_TOKEN    the API token every serve takes (default: a new random one), which Playwright sends
 // The serve gets its own settings folder (XDG_CONFIG_HOME, APPDATA on Windows) beside the demo home, so the data folder
 // and first-run choices the tests make never reach the user's own settings; the tests' scratch folders sit there too.
 // In the release shape a second serve runs on an empty folder (WQ_EMPTY_URL) for the first-run setup.
 import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { basename, dirname, resolve } from "node:path";
@@ -35,6 +37,7 @@ const fileEnv = existsSync(local)
     )
   : {};
 const env = { ...fileEnv, ...process.env };
+env.WEQUANT_TOKEN ||= randomBytes(24).toString("base64url"); // every serve and Playwright inherit it
 const uvDefault = "/home/sure/micromamba/envs/quant/bin/uv";
 
 /** A port nothing listens on now. */

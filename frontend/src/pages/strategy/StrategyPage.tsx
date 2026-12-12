@@ -22,11 +22,12 @@ import { useUi } from "../../ui";
 import { FactorsCard, FiltersCard, ScopeCard, TradeCard, type Err } from "./Editor";
 import { History } from "./History";
 import { MyStrategies } from "./MyStrategies";
-import { leftOver, NewStrategy, startCodeDraft } from "./NewStrategy";
+import { draftGeneration, leftOver, NewStrategy, startCodeDraft } from "./NewStrategy";
 import { Preview } from "./Preview";
-import { CodeEditor, refusal } from "./CodePage";
-import { readStrategyFile } from "../../strategy/codeFile";
-import { hasUnsaved, setOpenedNote, useDragging, useHasCodeTarget, useUnsavedMark, useWindowFileDrop } from "../../strategy/fileDrop";
+import { CodeEditor } from "./CodePage";
+import { ImportDialog, PickOne, readForCode } from "./StrategyFiles";
+import type { ImportPreview } from "../../api/types.gen";
+import { askImport, askNewCode, hasUnsaved, setImported, setOpenedNote, useDragging, useDropTarget, useImportAsk, useNewCodeAsk, useUnsavedMark, useWindowFileDrop, type ImportAsk, type NewCodeAsk } from "../../strategy/fileDrop";
 import { st } from "./text";
 
 const LAST = "wequant.strategy.last";
@@ -45,6 +46,10 @@ function readLast(): string | null {
 }
 
 export function StrategyPage({ route }: { route: Extract<Route, { page: "strategy" }> }) {
+  // What was just imported is said and marked on 我的策略 until another strategy page opens.
+  useEffect(() => {
+    if (!route.list) setImported(null);
+  }, [route.list]);
   return (
     <>
       <FileDropLayer />
@@ -53,34 +58,41 @@ export function StrategyPage({ route }: { route: Extract<Route, { page: "strateg
   );
 }
 
-/** A strategy file dropped outside the code window (the list, 新建, a form strategy) starts a new code strategy with
- * its text, named after the file; unsaved changes it would replace are asked about first, in the page. */
+/** Strategy files on the strategy pages. A file dropped where nothing takes it (新建, a form strategy) starts a new
+ * code strategy with its text, named after the file (a file of several asks which one); the import dialog and the
+ * "open in the code window" of any page show here. Unsaved changes a new code strategy would replace are asked about
+ * first, in the page. */
 function FileDropLayer() {
   const dragging = useDragging();
-  const codeOpen = useHasCodeTarget();
+  const target = useDropTarget();
+  const importing = useImportAsk();
+  const newCode = useNewCodeAsk();
   const [note, setNote] = useState("");
-  const [ask, setAsk] = useState<{ text: string; name: string; said: string; file: string } | null>(null);
-  const start = (x: { text: string; name: string; said: string }) => {
+  const [several, setSeveral] = useState<(ImportAsk & { preview: ImportPreview }) | null>(null);
+  const [ask, setAsk] = useState<NewCodeAsk | null>(null);
+  const start = (x: NewCodeAsk) => {
     setAsk(null);
     setOpenedNote(x.said);
     startCodeDraft(x.text, x.name);
   };
+  // Asked for by a page (the import dialog's "在代码窗口打开", a choice below): the same question first.
+  useEffect(() => {
+    if (!newCode) return;
+    askNewCode(null);
+    askImport(null);
+    if (hasUnsaved() || leftOver()) setAsk(newCode);
+    else start(newCode);
+  }, [newCode]);
   useWindowFileDrop(async (files) => {
-    const f = files[0]!;
     setNote("");
-    const r = await readStrategyFile(f);
-    if (!r.ok) {
-      setNote(refusal(f.name, r));
-      return;
-    }
-    const said = (files.length > 1 ? st.code.onlyFirst(files.length, f.name) : "") + st.code.openedFrom(f.name);
-    const x = { text: r.text, name: r.name, said, file: f.name };
-    if (hasUnsaved() || leftOver()) setAsk(x);
-    else start(x);
+    const r = await readForCode(files);
+    if (r.kind === "refused") return setNote(r.note);
+    if (r.kind === "several") return setSeveral(r.ask);
+    askNewCode({ text: r.text, name: r.name, said: r.said(true), file: files[0]!.name });
   });
   return (
     <>
-      {dragging && !codeOpen && (
+      {dragging && !target && (
         <div className="page-drop" aria-hidden="true">
           <span>{st.code.dropNew}</span>
         </div>
@@ -104,6 +116,18 @@ function FileDropLayer() {
           </button>
         </div>
       )}
+      {several && (
+        <PickOne
+          ask={several}
+          onClose={() => setSeveral(null)}
+          onPick={(text, name) => {
+            const file = several.fileName;
+            setSeveral(null);
+            askNewCode({ text, name, file, said: st.files.openedItem(file, name) });
+          }}
+        />
+      )}
+      {importing && <ImportDialog ask={importing} onClose={() => askImport(null)} />}
     </>
   );
 }
@@ -134,7 +158,7 @@ function Loader({ id }: { id: string | null }) {
   const code = v ? (v.mode === "code" ? (v.code ?? "") : null) : draft?.code !== undefined ? "" : null;
   if (code !== null) {
     const own = draft?.code !== undefined ? { code: draft.code, name: draft.name } : null;
-    return <CodeEditor key={v ? `${v.id}/${v.n}` : "new"} origin={origin} savedCode={code} initial={own} />;
+    return <CodeEditor key={v ? `${v.id}/${v.n}` : `new/${draftGeneration()}`} origin={origin} savedCode={code} initial={own} />;
   }
   return <Editor key={saved.data ? `${saved.data.id}/${saved.data.n}` : "new"} origin={origin} savedSpec={saved.data?.strategy ?? blank()} />;
 }

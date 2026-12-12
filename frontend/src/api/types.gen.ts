@@ -111,7 +111,11 @@ export interface ServiceModels {
   HoldingRow?: HoldingRow;
   Holdings?: Holdings;
   HomeSwitched?: HomeSwitched;
+  ImportItem?: ImportItem;
+  ImportPick?: ImportPick;
+  ImportPreview?: ImportPreview;
   ImportRequest?: ImportRequest;
+  ImportedStrategy?: ImportedStrategy;
   IndexBar?: IndexBar;
   IndexBars?: IndexBars;
   IndexBarsRequest?: IndexBarsRequest;
@@ -243,8 +247,10 @@ export interface ServiceModels {
   StepCheck?: StepCheck;
   StocksSpec?: StocksSpec;
   StorageUsage?: StorageUsage;
+  StrategiesImported?: StrategiesImported;
   StrategyCheck?: StrategyCheck;
-  StrategyImported?: StrategyImported;
+  StrategyFileText?: StrategyFileText;
+  StrategyImportRequest?: StrategyImportRequest;
   StrategyInfo?: StrategyInfo;
   StrategyList?: StrategyList;
   StrategyListRequest?: StrategyListRequest;
@@ -1394,7 +1400,7 @@ export interface CodeIssue {
    * An error keeps the code from being saved; a warning does not.
    */
   level: "error" | "warning";
-  layer: "syntax" | "structure" | "rules" | "formulas" | "sanity" | "trial";
+  layer: "file" | "syntax" | "structure" | "rules" | "formulas" | "sanity" | "trial";
   /**
    * labels.code_issues, else labels.error_codes or labels.formula_warnings.
    */
@@ -1602,8 +1608,8 @@ export interface CodeField {
   see: string | null;
 }
 /**
- * A strategy's JSON in Chinese: its fields in the order a strategy has them, the ways to write an expression and
- * complete examples.
+ * A strategy's JSON in Chinese: its fields in the order a strategy has them, the ways to write an expression,
+ * complete examples, and how strategies are written to a file.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
  * via the `definition` "CodeReference".
@@ -1615,6 +1621,14 @@ export interface CodeReference {
    */
   expressions: string;
   examples: CodeExample[];
+  /**
+   * How a strategy file holds one strategy or several (S4.10), in Chinese.
+   */
+  files: string;
+  /**
+   * A file of one strategy and a file of several, each its whole text.
+   */
+  file_examples: CodeExample[];
 }
 /**
  * No options.
@@ -2571,19 +2585,25 @@ export interface ExportRunRequest {
   path?: string | null;
 }
 /**
- * A saved strategy as one file: its name and current version, or every version.
+ * Saved strategies as one file: one strategy as itself, several (or with history) as an array of wrappers.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
  * via the `definition` "ExportStrategyRequest".
  */
 export interface ExportStrategyRequest {
-  id: string;
+  /**
+   * Saved strategy ids; one written twice is written once.
+   *
+   * @minItems 1
+   * @maxItems 500
+   */
+  ids: [string, ...string[]];
   /**
    * Every saved version, not only the current one.
    */
   history?: boolean;
   /**
-   * Where to write it; null: <home>/exports/<id>.wqstrategy.
+   * Where to write it; null: <home>/exports/<name>.json for one strategy, 策略-<date>.json for several.
    */
   path?: string | null;
 }
@@ -3109,6 +3129,92 @@ export interface HomeSwitched {
   previous: string;
 }
 /**
+ * One strategy the file holds.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "ImportItem".
+ */
+export interface ImportItem {
+  /**
+   * From 1, in the file's order; what an import picks.
+   */
+  n: number;
+  /**
+   * The name it would be saved under: wanted_name, with " (2)" when a saved strategy or one before it has it.
+   */
+  name: string;
+  /**
+   * The name the file gives it, or the one its file name gives.
+   */
+  wanted_name: string;
+  mode: "form" | "code";
+  /**
+   * Its versions, history included.
+   */
+  versions: number;
+  /**
+   * No error in any version: it can be imported.
+   */
+  ok: boolean;
+  errors: number;
+  warnings: number;
+  /**
+   * The first few, errors first, placed in the file's text.
+   */
+  issues: CodeIssue[];
+  /**
+   * Of its current version; null when that has an error.
+   */
+  strategy_hash: string | null;
+  summary: string | null;
+  /**
+   * Saved versions with the same content.
+   */
+  saved_as: SavedRef[];
+  /**
+   * The text of its current strategy object (the whole file for a file of one strategy); null when it is none.
+   */
+  source: string | null;
+}
+/**
+ * A strategy of the file to import.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "ImportPick".
+ */
+export interface ImportPick {
+  n: number;
+  /**
+   * null: its suggested name.
+   */
+  name?: string | null;
+  /**
+   * null: the mode the file gives it.
+   */
+  mode?: ("form" | "code") | null;
+}
+/**
+ * The strategies a file holds, each checked; ok when the file reads and every one can be imported.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "ImportPreview".
+ */
+export interface ImportPreview {
+  /**
+   * True when the check found nothing to act on.
+   */
+  ok: boolean;
+  /**
+   * strategy (one), list (an array) or legacy (a round 2 .wqstrategy); null when the file has none.
+   */
+  kind: ("strategy" | "list" | "legacy") | null;
+  /**
+   * The file's own: its syntax, or nothing to import.
+   */
+  issues: CodeIssue[];
+  items: ImportItem[];
+}
+/**
  * A file to import, as an export wrote it.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
@@ -3116,6 +3222,17 @@ export interface HomeSwitched {
  */
 export interface ImportRequest {
   path: string;
+}
+/**
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "ImportedStrategy".
+ */
+export interface ImportedStrategy {
+  n: number;
+  id: string;
+  name: string;
+  mode: "form" | "code";
+  versions: number;
 }
 /**
  * One index day: prices in index points, volume in shares, amount in yuan.
@@ -5476,6 +5593,15 @@ export interface StatusRequest {
   data_version?: number | null;
 }
 /**
+ * The strategies saved, in the picks' order.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "StrategiesImported".
+ */
+export interface StrategiesImported {
+  strategies: ImportedStrategy[];
+}
+/**
  * A valid strategy: its hash, canonical form and saved versions with the same content.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
@@ -5551,15 +5677,34 @@ export interface StrategySpec1 {
   sell?: SellSpec;
 }
 /**
- * The strategy the file became.
+ * A strategy file's text, as the file has it.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
- * via the `definition` "StrategyImported".
+ * via the `definition` "StrategyFileText".
  */
-export interface StrategyImported {
-  id: string;
-  name: string;
-  versions: number;
+export interface StrategyFileText {
+  text: string;
+  /**
+   * Its name: a strategy the file leaves unnamed is named after it.
+   */
+  file_name: string;
+}
+/**
+ * The file's strategies to save: all of them or none.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "StrategyImportRequest".
+ */
+export interface StrategyImportRequest {
+  text: string;
+  /**
+   * Its name: a strategy the file leaves unnamed is named after it.
+   */
+  file_name: string;
+  /**
+   * null: every strategy, under its suggested name and mode.
+   */
+  picks?: [ImportPick, ...ImportPick[]] | null;
 }
 /**
  * One saved strategy.
