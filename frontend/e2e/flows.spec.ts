@@ -1843,6 +1843,8 @@ test("代码模式: a strategy file dropped on the code window replaces the text
   await expect(page.locator(".code-drop")).toHaveCount(0);
   await expect(box).toHaveValue(kdj);
   await expect(page.locator(".strat-bar").getByRole("status")).toHaveText("已载入 周线 KDJ.json（可以撤销）");
+  // The caret at the start, nothing selected (a whole file is not a selection).
+  expect(await box.evaluate((a: HTMLTextAreaElement) => [a.selectionStart, a.selectionEnd])).toEqual([0, 0]);
   await expect(codeState(page)).toHaveText(/^没有错误/);
   await expect(page.locator(".strat-aside .funnel")).toBeVisible();
   await box.focus();
@@ -1899,7 +1901,7 @@ test("策略列表: a strategy file dropped on the list starts a new code strate
   await page.goto("#/strategy?view=list");
   await dropFiles(page, page.locator(".list-grid"), [{ name: "另一个.txt", text: '{"top_n": 3}\n' }]);
   const ask = page.getByRole("alertdialog", { name: "新建代码策略" });
-  await expect(ask).toContainText("现在的策略有没保存的修改。用 另一个.txt 新建代码策略，这些修改会丢掉。");
+  await expect(ask).toContainText("还有没保存的修改。用 另一个.txt 新建代码策略，这些修改会丢掉。");
   await ask.getByRole("button", { name: "取消" }).click();
   await expect(ask).toHaveCount(0);
   await expect(page.locator(".list-grid")).toBeVisible();

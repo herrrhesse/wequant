@@ -248,7 +248,7 @@ export const st = {
     notText: (file: string) => `没有载入 ${file}：这不是文本文件。策略文件是 .json 或 .txt 这样的文本。`,
     tooLong: (file: string, n?: number) => `没有载入 ${file}：策略代码最多 200,000 个字符，${n ? `这个文件有 ${n.toLocaleString("en-US")} 个` : "这个文件远远超过"}。`,
     askTitle: "新建代码策略",
-    askText: (file: string) => `现在的策略有没保存的修改。用 ${file} 新建代码策略，这些修改会丢掉。`,
+    askText: (file: string) => `还有没保存的修改。用 ${file} 新建代码策略，这些修改会丢掉。`,
     askYes: "新建并载入",
     askNo: "取消",
     ok: "知道了",

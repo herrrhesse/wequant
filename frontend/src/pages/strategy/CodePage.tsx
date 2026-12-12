@@ -83,7 +83,7 @@ export function CodeEditor({ origin, savedCode, initial }: { origin: Origin | nu
       setNote(refusal(f.name, r));
       return;
     }
-    box.current?.replace(r.text);
+    box.current?.load(r.text);
     const said = st.code.loaded(f.name);
     setNote(files.length > 1 ? `${st.code.onlyFirst(files.length, f.name)}${said}` : said);
   };

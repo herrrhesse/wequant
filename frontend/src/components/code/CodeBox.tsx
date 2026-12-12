@@ -29,8 +29,10 @@ export interface CodeMark extends CodePlace {
 export interface CodeBoxHandle {
   /** Select the place in the text and bring it into view. */
   select: (p: CodePlace) => void;
-  /** Put text in place of the place (the whole text without one), as an edit Ctrl+Z undoes. */
+  /** Put text in place of the place (the whole text without one), as an edit Ctrl+Z undoes; the new text is selected. */
   replace: (text: string, p?: CodePlace) => void;
+  /** Put a whole new text in, as an edit Ctrl+Z undoes, the caret at its start and the box scrolled to the top. */
+  load: (text: string) => void;
   /** Put text at the caret (in place of the selection). */
   insert: (text: string) => void;
   focus: () => void;
@@ -161,6 +163,16 @@ export function CodeBox({ label, text, onText, marks, stale, wrap = true, placeh
           },
           onTextRef.current,
         );
+      },
+      load: (whole) => {
+        const a = area.current;
+        if (!a) return;
+        a.focus({ preventScroll: true });
+        applyEdit(a, { from: 0, to: a.value.length, insert: whole, selStart: 0, selEnd: 0 }, onTextRef.current);
+        if (frame.current) {
+          frame.current.scrollTop = 0;
+          frame.current.scrollLeft = 0;
+        }
       },
       replace: (piece, p) => {
         const a = area.current;
