@@ -11,6 +11,7 @@ import datetime as dt
 import json
 import re
 import secrets
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -174,7 +175,7 @@ class Library:
         form: mode_mismatch otherwise. name None keeps the name (the id for a new strategy); note is kept with a new
         version only.
         """
-        id = check_id(id) if id is not None else self._new_id()
+        id = check_id(id) if id is not None else self.new_id()
         (self.root / id).mkdir(parents=True, exist_ok=True)
         with exclusive(self.root / id / ".lock"):
             entry = self._read(id) or Entry(id, id, self.clock(), False, ())
@@ -195,6 +196,10 @@ class Library:
             entry = replace(entry, name=name or entry.name, rebuilt=0)
             self._write(entry)
             return entry, created
+
+    def discard(self, id: str) -> None:
+        """Delete id and every version of it: only for a strategy an import made and could not finish."""
+        shutil.rmtree(self.root / id, ignore_errors=True)
 
     def archive(self, id: str, restore: bool = False) -> Entry:
         """id with its archived flag set (or cleared when restore); the files are kept."""
@@ -229,7 +234,8 @@ class Library:
     def _code_file(self, id: str, n: int) -> Path:
         return self.root / id / f"{n}.code.json"
 
-    def _new_id(self) -> str:
+    def new_id(self) -> str:
+        """An id no strategy has."""
         while (self.root / (id := f"s-{secrets.token_hex(4)}")).exists():
             pass
         return id

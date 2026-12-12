@@ -10,6 +10,7 @@ from wequant.service import Context
 from wequant.service.code import CodeCheckRequest, strategy_code_check
 from wequant.service.code_reference import CodeReferenceRequest, markdown, strategy_code_reference
 from wequant.service.specs import ConditionSpec, FactorSpec, GroupSpec, PoolSpec, SellSpec, StocksSpec, StrategySpec
+from wequant.service.strategy_files import StrategyFileText, strategy_import_preview
 
 PAGE = Path(__file__).resolve().parents[2] / "docs" / "strategy-json.md"
 REFERENCE = strategy_code_reference(CodeReferenceRequest())
@@ -55,6 +56,12 @@ def test_each_example_passes_the_check(example, tmp_path):
     result = strategy_code_check(CodeCheckRequest(code=example.code, trial=False), Context(tmp_path))
     warnings = [i.code for i in result.issues]
     assert result.ok and warnings == (["formula_shadows"] if example.id == "weekly-kdj-rules" else [])
+
+
+@pytest.mark.parametrize("example", REFERENCE.file_examples, ids=lambda e: e.id)
+def test_each_strategy_file_example_imports_without_an_issue(example, tmp_path):
+    result = strategy_import_preview(StrategyFileText(text=example.code, file_name="例子.json"), Context(tmp_path))
+    assert result.ok and not result.issues and all(not item.issues for item in result.items)
 
 
 def test_there_are_at_least_four_examples_with_their_own_ids():

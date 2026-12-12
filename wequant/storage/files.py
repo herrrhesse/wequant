@@ -1,23 +1,25 @@
 """Runs, data versions and strategies as single files, to move between data roots: a run (.wqrun) and a version
-(.wqver) as zip files whose bytes depend only on their content, a strategy (.wqstrategy) as canonical JSON."""
+(.wqver) as zip files whose bytes depend only on their content, strategies as a plain JSON file (S4.10) that the code
+window and an agent read as they are."""
 
 from __future__ import annotations
 
+import datetime as dt
 import io
 import json
+import re
 import zipfile
-from collections.abc import Callable
 from pathlib import Path
 
 from wequant.canonical import canonical
 from wequant.data.files import atomic_write
 from wequant.data.store import Store, version_files, version_name
 from wequant.runs.archive import Archive
-from wequant.strategy import Strategy
-from wequant.strategy.library import Entry, Library, Version
+from wequant.strategy.library import Library
 
-RUN, VERSION, STRATEGY = ".wqrun", ".wqver", ".wqstrategy"
-FORMAT = 1
+RUN, VERSION, STRATEGY = ".wqrun", ".wqver", ".wqstrategy"  # a .wqstrategy (round 2) is read, never written (S4.10)
+UNSAFE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')  # characters some system refuses in a file name
+DEVICES = {"CON", "PRN", "AUX", "NUL", *(f"COM{n}" for n in range(1, 10)), *(f"LPT{n}" for n in range(1, 10))}
 EPOCH = (1980, 1, 1, 0, 0, 0)  # every entry's time, so the same content gives the same bytes
 
 
@@ -51,53 +53,62 @@ def import_version(store: Store, path: Path) -> int:
     return store.add(manifest, files, "version_import", {"name": version_name(manifest)})
 
 
-def export_strategy(library: Library, id: str, path: Path, history: bool = False) -> int:
-    """Write the strategy's name and current version (every version with history) to path; its size."""
+def strategy_file(library: Library, ids: list[str], history: bool = False) -> bytes:
+    """The strategy file of ids (S4.10): one strategy without history as itself, a strategy written as code as its text
+    byte for byte; else an array of {name, mode, note, strategy, history}, history oldest first."""
+    if len(ids) == 1 and not history:
+        current = library.entry(ids[0]).current.n
+        code = library.code(ids[0], current)
+        if code is not None:
+            return (code if code.endswith("\n") else code + "\n").encode("utf-8")
+        return _json(written(library, ids[0], current))
+    return _json([_wrapped(library, id, history) for id in ids])
+
+
+def written(library: Library, id: str, n: int) -> object:
+    """Version n of id as a strategy file writes it: the object its code reads as, else its form without the trees
+    its formulas' text compiles to."""
+    code = library.code(id, n)
+    return json.loads(code) if code is not None else _without_trees(library.load(id, n)[2].form)
+
+
+def strategy_file_name(names: list[str], history: bool, today: dt.date) -> str:
+    """<name>.json for one strategy without history, else 策略-<today>.json."""
+    stem = names[0] if len(names) == 1 and not history else f"策略-{today.isoformat()}"
+    return f"{safe_name(stem)}.json"
+
+
+def safe_name(stem: str) -> str:
+    """stem as a file name every system takes: unsafe characters as _, no trailing dot or blank, no device name."""
+    found = UNSAFE.sub("_", stem).rstrip(". ") or "策略"
+    return f"_{found}" if found.split(".")[0].upper() in DEVICES else found
+
+
+def _wrapped(library: Library, id: str, history: bool) -> dict:
     entry = library.entry(id)
-    versions = entry.versions if history else (entry.current,)
-    doc = {
-        "format": FORMAT,
-        "id": entry.id,
-        "name": entry.name,
-        "versions": [_version(library, id, v) for v in versions],
-    }
-    data = canonical(doc).encode() + b"\n"
-    atomic_write(Path(path), data)
-    return len(data)
+    current = entry.current
+    found = {"name": entry.name, "mode": library.mode(id, current.n)}
+    found |= {"note": current.note} if current.note else {}
+    found["strategy"] = written(library, id, current.n)
+    earlier = [_noted(v.note, written(library, id, v.n)) for v in entry.versions[:-1]] if history else []
+    return found | ({"history": earlier} if earlier else {})
 
 
-def import_strategy(library: Library, path: Path, reads: Callable[[str], Strategy | None]) -> Entry:
-    """Save the strategy in path, its versions in order; a name or id already taken gets a new one, nothing is
-    overwritten. A version written as code (S4.9) keeps its text, which must read (reads) as its strategy; every version
-    is checked before any is saved."""
-    doc = json.loads(Path(path).read_text("utf-8"))
-    versions = [(Strategy.from_form(v["strategy"]), v["note"], v.get("code")) for v in doc["versions"]]
-    for strategy, _, code in versions:
-        if code is not None and (not isinstance(code, str) or getattr(reads(code), "key", None) != strategy.key):
-            raise ValueError("a version's code does not read as its strategy")
-    entries = library.entries()
-    name = _free(doc["name"], {e.name for e in entries}, " ({n})")
-    id = _free(doc["id"], {e.id for e in entries}, "-{n}")
-    for strategy, note, code in versions:
-        entry, _ = library.save(strategy, id, name, note, code)
-        id = entry.id
-    return entry
+def _noted(note: str | None, strategy: object) -> dict:
+    return ({"note": note} if note else {}) | {"strategy": strategy}
 
 
-def _version(library: Library, id: str, version: Version) -> dict:
-    """One version as a strategy file holds it: its note and form, and the text of a version written as code."""
-    found = {"note": version.note, "strategy": library.load(id, version.n)[2].form | {}}
-    code = library.code(id, version.n)
-    return found if code is None else found | {"code": code}
+def _without_trees(value: object) -> object:
+    """value with the tree of each formula written as text left out."""
+    if isinstance(value, dict):
+        return {k: _without_trees(v) for k, v in value.items() if not (k == "tree" and "text" in value)}
+    if isinstance(value, list):
+        return [_without_trees(v) for v in value]
+    return value
 
 
-def _free(wanted: str, taken: set[str], suffix: str) -> str:
-    """wanted, or wanted with suffix numbered from 2 while taken."""
-    found, n = wanted, 1
-    while found in taken:
-        n += 1
-        found = wanted + suffix.format(n=n)
-    return found
+def _json(value: object) -> bytes:
+    return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
 def _zip(path: Path, files: dict[str, bytes]) -> int:
