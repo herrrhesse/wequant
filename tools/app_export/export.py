@@ -43,9 +43,11 @@ def export(
     start: str | None = None,
     end: str | None = None,
     created_at: str | None = None,
+    code_version_as: str | None = None,
 ) -> dict:
     """Commit the home's version (current by default) as a new version of out; codes, start and end cut a subset (for
-    test fixtures). Returns what was written."""
+    test fixtures). code_version_as replaces every code_version the version file would record (the exporter's and the
+    home's own), so that a fixture's bytes do not depend on the commit that wrote it. Returns what was written."""
     store = Store(home)
     manifest = store.manifest(version)
     if manifest is None:
@@ -99,7 +101,7 @@ def export(
         writer.put_issues(_issues(src, held, dates[rows], whole=codes is None and start is None and end is None))
         subset = {"codes": held, "start": str(dates[lo]), "end": str(dates[hi - 1])} if codes or start or end else None
         params = {"store_version": manifest["version"]} | ({"subset": subset} if subset else {})
-        made = writer.commit(REASON, params, _source(manifest), _derived(), created_at)
+        made = writer.commit(REASON, params, _source(manifest, code_version_as), _derived(), created_at)
     return {"version": made, "days": hi - lo, "codes": len(axis), "seconds": timings}
 
 
@@ -190,14 +192,24 @@ def _issues(src: PanelCache, held: list[str], dates: np.ndarray, whole: bool) ->
     return [row | {"date": str(row["date"])} for row in issues.iter_rows(named=True)]
 
 
-def _source(manifest: dict) -> dict:
+def _source(manifest: dict, code_version_as: str | None = None) -> dict:
     meta = {k: v for k, v in manifest.items() if k != "tables"}
-    return {
+    source = {
         "kind": "wequant",
         "manifest": meta,
         "tables_digest": tables_digest(manifest),
         "code_version": code_version(),
     }
+    return source if code_version_as is None else _replace(source, "code_version", code_version_as)
+
+
+def _replace(value, key: str, by):
+    """value with every key's value, at any depth, replaced by by."""
+    if isinstance(value, dict):
+        return {k: by if k == key else _replace(v, key, by) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_replace(v, key, by) for v in value]
+    return value
 
 
 def _derived() -> dict:

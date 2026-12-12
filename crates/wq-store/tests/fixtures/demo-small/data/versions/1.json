@@ -33,14 +33,14 @@
    "seed": 7,
    "last_trade_date": "2025-12-31",
    "limit_check": {
-    "code_version": "0.1.0+g2dce6c2ae67d.dirty",
+    "code_version": "fixture",
     "rules": "b1ebc43813108cded37c5cf81c5e8fb260c928d86247d99d684a87da1ced2185",
     "format": 1,
     "inputs": "c357b8094ded203b4378a818b42f698c99340d5fbc21715b0e89048b95e0aa9e"
    }
   },
   "tables_digest": "682326a22bcd622f57211d2275fb8eb9992ba3a3757eaa6c94d8f6c6a24d6b31",
-  "code_version": "0.1.0+g2dce6c2ae67d.dirty"
+  "code_version": "fixture"
  },
  "derived": {
   "rules": "b1ebc43813108cded37c5cf81c5e8fb260c928d86247d99d684a87da1ced2185",

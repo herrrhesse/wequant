@@ -6,8 +6,8 @@ repository holds no table of values (D20) and the Rust test still compares every
 Run: python -m tools.app_export.fixture [--out DIR]
 
 Synthetic data only (tools/demo_home, seed 7). The days hold a bonus issue (000071.SZ), a dropped bar that reads as
-missing (000081.SZ), an ST stock (000031.SZ) and index membership. The same code writes the same data files; only
-versions/1.json's source names the commit that wrote it.
+missing (000081.SZ), an ST stock (000031.SZ) and index membership. The same code writes the same bytes, on every
+system and at every commit: the version's created_at and every code_version it records are fixed values.
 """
 
 from __future__ import annotations
@@ -32,7 +32,8 @@ REPO = Path(__file__).resolve().parents[2]
 OUT = REPO / "crates" / "wq-store" / "tests" / "fixtures" / "demo-small"
 CODES = ["000031.SZ", "000071.SZ", "000081.SZ", "600030.SH"]
 START, END = "2023-12-11", "2024-01-19"
-STAMP = "2026-01-01T00:00:00+00:00"
+STAMP = "2026-01-01T00:00:00+00:00"  # the version's created_at
+STAMPED = "fixture"  # every code_version the version file records
 KEPT = ("manifest.json", "versions", "axis", "grid", "meta", "issues")  # not .lock, tmp or readers
 
 
@@ -81,7 +82,7 @@ def build(out: Path) -> None:
         scratch = Path(scratch)
         home, cache, app = scratch / "home", scratch / "cache", scratch / "app"
         demo_home.build(home)
-        export(home, app, cache=cache, codes=CODES, start=START, end=END, created_at=STAMP)
+        export(home, app, cache=cache, codes=CODES, start=START, end=END, created_at=STAMP, code_version_as=STAMPED)
         expected = _expected(home, cache)
         gc.collect()
         if out.exists():
