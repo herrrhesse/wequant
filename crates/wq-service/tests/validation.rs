@@ -1,12 +1,24 @@
-//! Request bodies the Python version answered (fixtures/service_cases.json, written by
-//! `uv run python -m tools.diff.service_types --fixture`): the Rust version answers each with the same bytes, its
-//! static operations included; a request Python accepts for an operation not ported yet gets not_ported. The cases
-//! marked "expected" differ for the reason they give.
+//! Request bodies the Python version answered (fixtures/service_cases.json): the Rust version answers each with the
+//! same bytes, its static operations included; a request Python accepts for an operation not ported yet gets
+//! not_ported. The cases marked "expected" differ for the reason they give. The fixture is generated, not committed
+//! (D20): `uv run python -m tools.fixtures service`.
+
+use std::path::Path;
 
 use serde_json::Value;
 use wq_service::{Context, call_body};
 
-const CASES: &str = include_str!("fixtures/service_cases.json");
+/// The fixture's text; a missing fixture fails the test (it is never skipped) and names the command that writes it.
+fn fixture() -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/service_cases.json");
+    std::fs::read_to_string(&path).unwrap_or_else(|error| {
+        panic!(
+            "cannot read {}: {error}\nthe fixture is generated, not committed (D20); write it with\n    \
+             uv run python -m tools.fixtures service",
+            path.display()
+        )
+    })
+}
 
 fn hex(text: &str) -> Vec<u8> {
     (0..text.len())
@@ -17,7 +29,7 @@ fn hex(text: &str) -> Vec<u8> {
 
 #[test]
 fn every_case_gets_the_python_answer() {
-    let cases: Vec<Value> = serde_json::from_str(CASES).unwrap();
+    let cases: Vec<Value> = serde_json::from_str(&fixture()).unwrap();
     let mut differ = Vec::new();
     for case in &cases {
         let name = case["operation"].as_str().unwrap();

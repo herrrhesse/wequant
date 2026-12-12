@@ -7,9 +7,13 @@ of wq-service (wq_service::call_body), or with --wq `wq op` (wq_service::call on
 floats by their bits); a request Python accepts for an operation Rust does not compute yet must get not_ported. The
 bytes are compared too, and reported.
 
-Run: uv run python -m tools.diff.service_types [--fixture [PATH]] [--call PATH | --wq PATH]
-Exit 0: no difference but the expected ones; 1: a difference. --fixture writes the cases and Python's answers for the
-Rust test (crates/wq-service/tests/validation.rs).
+Run: uv run python -m tools.diff.service_types [--call PATH | --wq PATH]
+Exit 0: no difference but the expected ones; 1: a difference.
+
+The Rust test (crates/wq-service/tests/validation.rs) replays the cases from a fixture of Python's answers, generated
+rather than committed (D20): uv run python -m tools.fixtures service, which calls write_fixture. It needs Python only:
+the answers come from an empty data root made for the run and a fixed clock, so they are the same bytes on every
+machine and every day.
 """
 
 from __future__ import annotations
@@ -19,21 +23,22 @@ import asyncio
 import json
 import os
 import subprocess
-import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from tools.diff.__main__ import schema_subset
 from tools.diff.compare import differences
 
 REPO = Path(__file__).resolve().parents[2]
 CALL = REPO / "target" / "debug" / "examples" / ("call.exe" if os.name == "nt" else "call")
-FIXTURE = REPO / "crates" / "wq-service" / "tests" / "fixtures" / "service_cases.json"
+FIXTURES = REPO / "crates" / "wq-service" / "tests" / "fixtures"
+FIXTURE = "service_cases.json"
+CLOCK = "2024-01-02T07:00:00+00:00"  # what a call would stamp; none of the answers here holds a time, but none can
 PORTED = ("labels", "schema", "formula_vocab", "strategy_schema")
 CORE = "the core's strategy checks (Strategy.from_form) add details for an inline strategy pydantic refuses (P4)"
 UNTYPED = "the operations outside this track have no request types in Rust yet: any request gets not_ported unchecked"
 LOSSY = "wq op reads the body into a serde_json Value: no NaN or infinity, no int beyond 64 bits, keys sorted"
-SUBSET = "Rust lists its 63 operations and their models, Python all 90 (the rest wait for the plan's decision)"
 
 
 @dataclass(frozen=True)
@@ -209,7 +214,7 @@ def python_answer(case: Case, home: Path) -> str:
         parsed = validated(get_type_hints(operation)["request"], asyncio.run(_body(_Request(case.body))))
         if case.operation not in PORTED:
             return "valid"
-        return operation(parsed, Context(home)).model_dump_json()
+        return operation(parsed, Context(home, clock=lambda: CLOCK)).model_dump_json()
     except ServiceError as error:
         return error_body(error).model_dump_json()
 
@@ -222,15 +227,6 @@ def rust_answer(case: Case, home: Path, command: list[str]) -> str:
     return done.stdout.decode("utf-8").removesuffix("\n")
 
 
-def subset(python: dict, rust: dict) -> dict:
-    """The Python schema document cut to the operations and models the Rust one has."""
-    names = {o["operation"] for o in rust["operations"]}
-    return python | {
-        "operations": [o for o in python["operations"] if o["operation"] in names],
-        "$defs": {k: v for k, v in python["$defs"].items() if k in rust["$defs"]},
-    }
-
-
 def compared(case: Case, python: str, rust: str) -> tuple[list[str], bool]:
     """The differences, and whether the bytes are the same."""
     found = json.loads(rust)
@@ -240,28 +236,54 @@ def compared(case: Case, python: str, rust: str) -> tuple[list[str], bool]:
         return ([] if ok else [f"$: Python {python}, Rust {rust[:200]}"]), True
     expected = json.loads(python)
     if case.operation == "schema" and "operations" in expected:
-        expected = subset(expected, found)
+        expected = schema_subset(expected, found)[0]
         return differences(expected, found), json.dumps(expected, separators=(",", ":"), ensure_ascii=False) == rust
     return differences(expected, found), python == rust
+
+
+def fixture_rows(home: Path) -> list[dict]:
+    """The cases and Python's answers, as validation.rs reads them: a long answer once, then by the index of its first
+    case; the schema operation's full answer left out (tests/schema.rs holds the Rust schema to the snapshot)."""
+    rows, seen = [], {}
+    for case in cases():
+        python = python_answer(case, home)
+        if case.operation == "schema" and not python.startswith('{"exit"'):
+            continue
+        row = {"operation": case.operation, **_body_of(case.body), "python": python}
+        if python in seen:
+            row = row | {"python": None, "python_of": seen[python]}
+        elif len(python) > 1000:
+            seen[python] = len(rows)
+        rows.append(row | ({"expected": case.expected} if case.expected else {}))
+    return rows
+
+
+def write_fixture(directory: Path) -> list[Path]:
+    """Write the fixture into directory (made if missing) and return its path. Python only; the data root is an empty
+    directory made for the run, so nothing of this machine's data, settings or clock reaches the answers."""
+    with tempfile.TemporaryDirectory() as home:
+        rows = fixture_rows(Path(home))
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / FIXTURE
+    path.write_text(json.dumps(rows, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    return [path]
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m tools.diff.service_types", description=__doc__.split("\n")[0])
     parser.add_argument("--call", type=Path, default=CALL, help="wq-service's call example (built if missing)")
     parser.add_argument("--wq", type=Path, help="run the cases through this wq binary's `wq op` instead")
-    parser.add_argument("--fixture", type=Path, nargs="?", const=FIXTURE, help="write the cases for the Rust test")
     args = parser.parse_args(argv)
     if args.wq is None and args.call == CALL:
         subprocess.run(["cargo", "build", "-q", "-p", "wq-service", "--example", "call"], cwd=REPO, check=True)
     command = [str(args.wq), "op"] if args.wq else [str(args.call)]
-    failed, same_bytes, rows = 0, 0, []
+    total, failed, same_bytes = 0, 0, 0
     with tempfile.TemporaryDirectory() as home:
         for case in cases():
             python, rust = python_answer(case, Path(home)), rust_answer(case, Path(home), command)
             found, identical = compared(case, python, rust)
-            same_bytes += identical
+            total, same_bytes = total + 1, same_bytes + identical
             why = case.expected or (LOSSY if case.lossy and args.wq else "")
-            expected = case.expected or (SUBSET if case.operation == "schema" and not found else "")
             verdict = "same" if not found else ("expected difference" if why else "DIFFERENT")
             failed += bool(found) and not why
             body = case.body.decode("utf-8", errors="backslashreplace")
@@ -270,24 +292,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  {line}")
             if found and why:
                 print(f"  why: {why}")
-            rows.append(
-                {"operation": case.operation, **_body_of(case.body), "python": python}
-                | ({"expected": expected} if expected else {})
-            )
-    print(f"{len(rows)} cases: {len(rows) - failed} as expected, {failed} different; {same_bytes} with the same bytes")
-    if args.fixture:
-        kept, seen = [], {}
-        for row in rows:
-            if row["operation"] == "schema" and not row["python"].startswith('{"exit"'):
-                continue  # Python's 90 operations; tests/schema.rs holds the Rust schema to the snapshot
-            if row["python"] in seen:  # a long answer once, then by the index of its first case
-                row = row | {"python": None, "python_of": seen[row["python"]]}
-            elif len(row["python"]) > 1000:
-                seen[row["python"]] = len(kept)
-            kept.append(row)
-        args.fixture.parent.mkdir(parents=True, exist_ok=True)
-        args.fixture.write_text(json.dumps(kept, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-        print(f"wrote {len(kept)} cases to {args.fixture}", file=sys.stderr)
+    print(f"{total} cases: {total - failed} as expected, {failed} different; {same_bytes} with the same bytes")
     return 1 if failed else 0
 
 
