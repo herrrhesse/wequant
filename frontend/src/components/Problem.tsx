@@ -1,6 +1,7 @@
 // How a failed request reads on the page: the backend's ErrorBody explained by its status, or "backend not running".
 import { useState } from "react";
 import { ApiError, Unreachable } from "../api/http";
+import { Cancelled } from "../api/transport";
 import { t } from "../i18n";
 import { useLabels } from "../labels";
 import { useUi } from "../ui";
@@ -9,10 +10,12 @@ const p = t.problem;
 /** Errors a retry cannot clear (something must be installed first): no retry button. */
 const NO_RETRY = new Set(["source_missing"]);
 
-/** One error, explained. 422 errors are usually located on controls instead; this is the fallback. */
+/** One error, explained. 422 errors are usually located on controls instead; this is the fallback. A dialog the user
+ * closed (Cancelled) is no error: nothing. */
 export function Problem({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   const { dev } = useUi();
   const L = useLabels();
+  if (error instanceof Cancelled) return null;
   if (error instanceof Unreachable) return <p className="problem">{p.unreachable}</p>;
   if (!(error instanceof ApiError)) return <p className="problem">{String(error)}</p>;
   const b = error.body;

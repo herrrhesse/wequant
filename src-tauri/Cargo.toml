@@ -1,0 +1,32 @@
+[package]
+name = "wq-app"
+description = "The desktop app: a Tauri 2 window over the React frontend; one IPC command reaches the operations (P6)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "wq_app"
+
+[build-dependencies]
+tauri-build = { version = "2.8.0", features = [] }
+
+[dependencies]
+serde = "1.0.228"
+serde_json = "1.0.157"
+tauri = { version = "2.13.0", features = [] }
+tauri-plugin-dialog = "2.9.0"
+tauri-plugin-updater = "2.14.1"
+wq-service = { path = "../crates/wq-service" }
+
+[features]
+# CI only: the app updates itself from the endpoint in WQ_UPDATE_TEST and says how it went (src/update_test.rs).
+update-test = []
+# CI only: the app opens the pages in WQ_SCREENS one by one so that the workflow can capture each (src/screens.rs).
+screens = []

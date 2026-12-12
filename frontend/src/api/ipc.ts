@@ -1,0 +1,171 @@
+// The Tauri IPC transport (see transport.ts), for the desktop app's own pages. Operations go through the app's one
+// command, invoke("op", {name, request}), which answers with the result or rejects with the operation's ErrorBody
+// (src-tauri/src/ops.rs); job progress comes as the "wq:job" event, a JobInfo at each change (src-tauri/src/jobs.rs);
+// files go through the system's open and save dialogs, and only their paths reach the export and import ops: nothing
+// is uploaded or downloaded. transport.ts loads this module on first use, and only here are @tauri-apps/* imported.
+import { ApiError, isErrorBody, setDown, Unreachable } from "./http.ts";
+import { finished } from "./jobstate.ts";
+import type { Operation, Operations } from "./operations.gen";
+import { Cancelled, type Dialogs, type ExportOp, type ImportOp, type Transport } from "./transport.ts";
+import type { JobInfo } from "./types.gen";
+
+type Request<O extends Operation> = Operations[O]["request"];
+type Result<O extends Operation> = Operations[O]["result"];
+
+/** The event a job's changes come as (src-tauri/src/jobs.rs). */
+export const JOB_EVENT = "wq:job";
+
+/** The HTTP status `wequant serve` gives each exit (wequant/api/app.py), which the pages read from ApiError: Problem's
+ * heading and retry button, the strategy page's 422. An operation the app does not know is USAGE unknown_operation,
+ * as `wq op` says, so a 422 where HTTP says 404 no_route; nothing in the page treats no_route apart. */
+const STATUS: Record<number, number> = { 2: 422, 3: 404, 4: 503, 5: 409, 70: 500, 130: 499 }; // USAGE, NOT_FOUND, UNREACHABLE, LOCKED, INTERNAL, INTERRUPTED
+
+interface Filter {
+  name: string;
+  extensions: string[];
+}
+
+/** What the transport uses of @tauri-apps/api and @tauri-apps/plugin-dialog; the tests hand in their own. */
+export interface Tauri {
+  invoke(command: string, args: Record<string, unknown>): Promise<unknown>;
+  listen(event: string, handler: (event: { payload: unknown }) => void): Promise<() => void>;
+  /** One file or folder; null when the dialog is closed. */
+  open(options: { title?: string; defaultPath?: string; directory?: boolean; filters?: Filter[] }): Promise<string | null>;
+  save(options: { title?: string; defaultPath?: string; filters?: Filter[] }): Promise<string | null>;
+}
+
+const WQVER = { name: "WeQuant 数据版本", extensions: ["wqver"] };
+const WQRUN = { name: "WeQuant 回测存档", extensions: ["wqrun"] };
+/** The dialog of each file op: its title and the files it shows. */
+const DIALOGS: Record<ExportOp | ImportOp, { title: string; filter: Filter }> = {
+  data_export: { title: "导出数据版本", filter: WQVER },
+  runs_export: { title: "导出回测存档", filter: WQRUN },
+  strategy_export: { title: "导出策略", filter: { name: "策略文件", extensions: ["json"] } },
+  data_import: { title: "导入数据版本", filter: WQVER },
+  runs_import: { title: "导入回测存档", filter: WQRUN },
+};
+
+/** The file name the save dialog suggests, after the backend's own (wequant/service/transfer.py, strategy_files.py);
+ * the page has no strategy's or version's name here. */
+export function suggestedName<O extends ExportOp>(op: O, request: Request<O>, now = new Date()): string {
+  if (op === "runs_export") return `${(request as Request<"runs_export">).id}.wqrun`;
+  if (op === "data_export") {
+    const version = (request as Request<"data_export">).data_version;
+    return version ? `v${version}.wqver` : "数据版本.wqver";
+  }
+  const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+  return `策略-${day}.json`;
+}
+
+/** p, or the signal's reason once it aborts: an IPC call cannot be taken back, its late answer is dropped. */
+function abortable<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return p;
+  return new Promise((ok, fail) => {
+    const abort = () => fail(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    p.then(ok, fail).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+
+/** Stop listening; a failure to stop is nothing the page can act on. */
+function quietly(unlisten: () => void) {
+  void Promise.resolve()
+    .then(unlisten)
+    .catch(() => undefined);
+}
+
+/** The IPC transport over the given functions of @tauri-apps/*. */
+export function ipcTransport(tauri: Tauri): Transport & Dialogs {
+  /** The operation's result; its ErrorBody as ApiError; no answer from the app at all (no Tauri, the call refused)
+   * as Unreachable, like HTTP without a server. */
+  const call = async <O extends Operation>(op: O, request: Request<O>, signal?: AbortSignal): Promise<Result<O>> => {
+    if (signal?.aborted) throw signal.reason;
+    let value: unknown;
+    try {
+      value = await abortable(tauri.invoke("op", { name: op, request }), signal);
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      if (!isErrorBody(e)) {
+        setDown(true);
+        throw new Unreachable(op);
+      }
+      setDown(false);
+      throw new ApiError(STATUS[e.exit] ?? 500, e, op);
+    }
+    setDown(false);
+    return value as Result<O>;
+  };
+
+  /** The job's changes from the event, newest only (by seq), after its state now from jobs_show, which the event does
+   * not repeat; without the event (listening refused), jobs_show every 800 ms as HTTP does without its stream. */
+  const follow = (id: number, on: (job: JobInfo) => void) => {
+    let stopped = false;
+    let seq = -1;
+    let unlisten: (() => void) | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = () => {
+      stopped = true;
+      clearTimeout(timer);
+      if (unlisten) quietly(unlisten);
+      unlisten = null;
+    };
+    const take = (job: JobInfo) => {
+      if (stopped || job.id !== id || job.seq <= seq) return;
+      seq = job.seq;
+      on(job);
+      if (finished(job)) stop();
+    };
+    const poll = () => {
+      if (stopped) return;
+      call("jobs_show", { id }).then(
+        (job) => {
+          take(job);
+          if (!stopped) timer = setTimeout(poll, 800);
+        },
+        () => {
+          if (!stopped) timer = setTimeout(poll, 1500);
+        },
+      );
+    };
+    tauri
+      .listen(JOB_EVENT, (event) => take(event.payload as JobInfo))
+      .then((un) => {
+        if (stopped) return quietly(un);
+        unlisten = un;
+        call("jobs_show", { id }).then(take, () => undefined);
+      }, poll);
+    return stop;
+  };
+
+  const exportFile = async <O extends ExportOp>(op: O, request: Request<O>) => {
+    const { title, filter } = DIALOGS[op];
+    const path = await tauri.save({ title, defaultPath: suggestedName(op, request), filters: [filter] });
+    if (path === null) throw new Cancelled();
+    await call(op, { ...request, path } as Request<O>);
+  };
+
+  const importFile = async <O extends ImportOp>(op: O) => {
+    const { title, filter } = DIALOGS[op];
+    const path = await tauri.open({ title, filters: [filter] });
+    if (path === null) throw new Cancelled();
+    return call(op, { path } as Request<O>);
+  };
+
+  const pickFolder = ({ title, start }: { title: string; start: string }) => tauri.open({ title, defaultPath: start || undefined, directory: true });
+
+  return { call, follow, exportFile, importFile, pickFolder };
+}
+
+/** The transport over the real @tauri-apps/*, each loaded now. */
+export async function load(): Promise<Transport & Dialogs> {
+  const [core, event, dialog] = await Promise.all([import("@tauri-apps/api/core"), import("@tauri-apps/api/event"), import("@tauri-apps/plugin-dialog")]);
+  return ipcTransport({
+    invoke: (command, args) => core.invoke(command, args),
+    listen: (name, handler) => event.listen(name, handler),
+    open: async (options) => {
+      const chosen = await dialog.open({ ...options, multiple: false });
+      return typeof chosen === "string" ? chosen : null;
+    },
+    save: (options) => dialog.save(options),
+  });
+}

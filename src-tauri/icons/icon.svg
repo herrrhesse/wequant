@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- The app icon: the page's favicon (a white W on the dark rounded square), drawn with a path so it needs no font.
+       `cargo tauri icon icons/icon.svg` makes the PNG and ICO files beside it. -->
+  <rect width="1024" height="1024" rx="256" fill="#111214"/>
+  <polyline points="236,318 374,706 512,430 650,706 788,318" fill="none" stroke="#ffffff" stroke-width="104"
+            stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

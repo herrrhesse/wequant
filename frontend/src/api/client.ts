@@ -2,8 +2,9 @@
 // request is cancelled (its signal) when the key changes. Every result shown on a page comes through here.
 import { useMutation, useQuery, useQueryClient, type UseQueryOptions } from "@tanstack/react-query";
 import { MODEL_DEFAULTS } from "./contract.gen";
-import { call, curl } from "./http";
+import { call, curl, wqCommand } from "./http";
 import type { Operation, Operations } from "./operations.gen";
+import { IPC } from "./transport";
 
 export type Request<O extends Operation> = Operations[O]["request"];
 export type Result<O extends Operation> = Operations[O]["result"];
@@ -31,9 +32,10 @@ export function useCallMutation<O extends Operation>(op: O, invalidate: Operatio
   });
 }
 
-/** The equivalent request as a copyable shell command. */
+/** The equivalent request as a copyable shell command: curl to `wequant serve`, or in the desktop app (no HTTP there)
+ * `wq op`, which answers as the app does. */
 export function commandOf<O extends Operation>(op: O, request: Request<O> | null): string {
-  return request === null ? "" : curl(op, request);
+  return request === null ? "" : IPC ? wqCommand(op, request) : curl(op, request);
 }
 
 /** A request model's defaults from the snapshot (BacktestRequest.cash, .execution, ...), never written in the UI. */

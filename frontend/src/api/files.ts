@@ -1,15 +1,19 @@
 // Files between the browser and wequant serve: an export op writes into <home>/exports/ and the browser downloads it
 // from GET /api/exports/<name>; an upload goes to PUT /api/imports/<name> and the import op reads the returned path.
+// In the desktop app the system's save and open dialogs choose the file and the ops get its path (transport.ts).
 // (Strategy files are not uploaded: their text goes to strategy_import_preview and strategy_import, see StrategyFiles.)
 import { ApiError, authorized, call, noBackend, withToken } from "./http.ts";
 import type { Operation, Operations } from "./operations.gen";
+import { IPC, ipc, type ExportOp, type ImportOp } from "./transport.ts";
 import type { ErrorBody } from "./types.gen";
 
-type ExportOp = "data_export" | "runs_export" | "strategy_export";
-type ImportOp = "data_import" | "runs_import";
+/** What the page says after an export. */
+export const EXPORTED = IPC ? "已导出" : "已导出，浏览器开始下载";
 
-/** Run an export and hand the file to the browser as a download. */
+/** Run an export and hand the file to the browser as a download; in the desktop app, write it where the save dialog
+ * says. Rejects with Cancelled when the dialog is closed. */
 export async function exportFile<O extends ExportOp>(op: O, request: Operations[O]["request"]): Promise<void> {
+  if (IPC) return (await ipc()).exportFile(op, request);
   const out = (await call(op, request)) as { path: string };
   const name = out.path.split(/[\\/]/).pop() ?? "";
   const a = document.createElement("a");
@@ -20,8 +24,11 @@ export async function exportFile<O extends ExportOp>(op: O, request: Operations[
   a.remove();
 }
 
-/** Upload a chosen file and import it with op. */
-export async function importFile<O extends ImportOp>(op: O, file: File): Promise<Operations[O]["result"]> {
+/** Upload a chosen file and import it with op; in the desktop app (no file: see ImportButton), the file the open dialog
+ * chooses. Rejects with Cancelled when the dialog is closed. */
+export async function importFile<O extends ImportOp>(op: O, file?: File): Promise<Operations[O]["result"]> {
+  if (IPC) return (await ipc()).importFile(op, file);
+  if (!file) throw new Error(`${op}: no file`);
   let r: Response;
   try {
     r = await authorized(`api/imports/${encodeURIComponent(file.name)}`, { method: "PUT", body: file });

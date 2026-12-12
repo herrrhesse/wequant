@@ -1,4 +1,5 @@
 import { useRef, type ReactNode } from "react";
+import { IPC } from "../api/transport";
 
 /** A button that opens the file chooser for one file of the given kind. */
 export function FileButton({
@@ -34,5 +35,17 @@ export function FileButton({
         }}
       />
     </>
+  );
+}
+
+/** The button of an import op (importFile): FileButton's file chooser, whose file is uploaded; in the desktop app
+ * onFile() at once, with no file: importFile asks for it with the system's open dialog and the op reads its path. */
+export function ImportButton(props: Omit<Parameters<typeof FileButton>[0], "onFile"> & { onFile: (f?: File) => void }) {
+  if (!IPC) return <FileButton {...props} />;
+  const { onFile, children, disabled, className = "btn soft", title } = props;
+  return (
+    <button type="button" className={className} title={title} disabled={disabled} onClick={() => onFile()}>
+      {children}
+    </button>
   );
 }
