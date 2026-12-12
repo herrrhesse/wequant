@@ -2,7 +2,7 @@
 // changed and then saved; nothing is saved by choosing it.
 import { useState } from "react";
 import { useCall } from "../../api/client";
-import type { StrategySpec } from "../../api/types.gen";
+import type { ImportPreview, StrategySpec } from "../../api/types.gen";
 import { Problem } from "../../components/Problem";
 import { StatusBar } from "../../components/StatusBar";
 import { useScopes } from "../../components/IndexSeg";
@@ -11,10 +11,11 @@ import { boxes } from "../../strategy/model";
 import { st } from "./text";
 import { PAGE_DRAFT as DRAFT } from "../../strategy/pageDraft";
 import { useCodeReference } from "../../strategy/code";
-import { readStrategyFile } from "../../strategy/codeFile";
 import { setOpenedNote } from "../../strategy/fileDrop";
 import { FileButton } from "../../components/FileButton";
-import { CODE_FILES, refusal } from "./CodePage";
+import { CODE_FILES } from "./CodePage";
+import { PickOne, readForCode } from "./StrategyFiles";
+import type { ImportAsk } from "../../strategy/fileDrop";
 
 
 /** An unsaved new strategy (not yet saved under any id) the page was left with, if one was begun. */
@@ -38,8 +39,14 @@ export function startCodeDraft(code: string, name: string) {
   } catch {
     // storage unavailable: the editor starts from an empty object
   }
-  location.hash = href.draftStrategy();
+  generation++;
+  // Already on a new strategy (e.g. a choice made from its code window): the route is the same, the editor reopens.
+  if (location.hash === href.draftStrategy()) window.dispatchEvent(new HashChangeEvent("hashchange"));
+  else location.hash = href.draftStrategy();
 }
+let generation = 0;
+/** Counts new code drafts, so an editor open on a new strategy opens the next one. */
+export const draftGeneration = () => generation;
 
 /** Open the editor on a new unsaved strategy: the template's, or a blank one. */
 export function startDraft(spec: StrategySpec | null, name: string) {
@@ -69,12 +76,15 @@ export function facts(s: StrategySpec, scopeName: (code: string | null) => strin
 
 export function NewStrategy() {
   const [fileNote, setFileNote] = useState("");
-  // A strategy file chosen here starts a new code strategy with its text (named after the file).
+  const [several, setSeveral] = useState<(ImportAsk & { preview: ImportPreview }) | null>(null);
+  // A strategy file chosen here starts a new code strategy with its text (named after the file); a file of several
+  // asks which one.
   const fromFile = async (f: File) => {
     setFileNote("");
-    const r = await readStrategyFile(f);
-    if (!r.ok) return setFileNote(refusal(f.name, r));
-    setOpenedNote(st.code.openedFrom(f.name));
+    const r = await readForCode([f]);
+    if (r.kind === "refused") return setFileNote(r.note);
+    if (r.kind === "several") return setSeveral(r.ask);
+    setOpenedNote(r.said(true));
     startCodeDraft(r.text, r.name);
   };
   const templates = useCall("strategy_templates", {});
@@ -140,6 +150,16 @@ export function NewStrategy() {
               <span className="small warn-text" role="status">
                 {fileNote}
               </span>
+            )}
+            {several && (
+              <PickOne
+                ask={several}
+                onClose={() => setSeveral(null)}
+                onPick={(text, name) => {
+                  setOpenedNote(st.files.openedItem(several.fileName, name));
+                  startCodeDraft(text, name);
+                }}
+              />
             )}
             {ref.isError && <Problem error={ref.error} />}
           </div>

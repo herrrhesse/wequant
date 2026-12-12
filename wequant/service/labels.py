@@ -421,6 +421,9 @@ ERROR_CODES = {
     "unknown_strategy": ("没有这个策略", "没有保存过这个策略"),
     "unknown_version": ("没有这个版本", "这个策略没有这个版本"),
     "version_not_kept": ("数据版本已清理", "这个数据版本已经不在了"),
+    "wrong_content_type": ("不是 JSON 请求", "提交的内容不是 JSON，服务没有处理这个请求"),
+    "wrong_host": ("地址不对", "请求不是发给本机的 WeQuant 地址，服务没有处理这个请求"),
+    "wrong_token": ("口令不对", "请求没有带访问口令，或者口令已经过期，服务没有处理这个请求"),
     "wrong_type": ("类型不对", "取值的类型不对"),
 }
 
