@@ -3,7 +3,11 @@
 // backend reads the code and says what is wrong with it; these only lay the text out.
 import { offsetOf } from "../formula/source.ts";
 
-type Tok = { t: "{" | "}" | "[" | "]" | ":" | "," | "v"; s: string; at: number };
+type Tok = {
+  t: "{" | "}" | "[" | "]" | ":" | "," | "v";
+  s: string;
+  at: number;
+};
 
 const NUMBER = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
 const STRING = /"(?:[^"\\\u0000-\u001f]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})*"/y;
@@ -125,7 +129,14 @@ const lineStart = (text: string, at: number) => text.lastIndexOf("\n", at - 1) +
  */
 export function tabEdit(text: string, start: number, end: number, shift: boolean): TextEdit | null {
   const multi = text.slice(start, end).includes("\n");
-  if (!shift && !multi) return { from: start, to: end, insert: "  ", selStart: start + 2, selEnd: start + 2 };
+  if (!shift && !multi)
+    return {
+      from: start,
+      to: end,
+      insert: "  ",
+      selStart: start + 2,
+      selEnd: start + 2,
+    };
   const from = lineStart(text, start);
   // A selection that ends at the very start of a line does not take that line.
   const last = end > start && text[end - 1] === "\n" ? end - 1 : end;
@@ -167,10 +178,22 @@ export function enterEdit(text: string, start: number, end: number): TextEdit {
   const inner = open ? `${pad}  ` : pad;
   if (open && after === PAIRS[before]) {
     const insert = `\n${inner}\n${pad}`;
-    return { from: start, to: end, insert, selStart: start + 1 + inner.length, selEnd: start + 1 + inner.length };
+    return {
+      from: start,
+      to: end,
+      insert,
+      selStart: start + 1 + inner.length,
+      selEnd: start + 1 + inner.length,
+    };
   }
   const insert = `\n${inner}`;
-  return { from: start, to: end, insert, selStart: start + insert.length, selEnd: start + insert.length };
+  return {
+    from: start,
+    to: end,
+    insert,
+    selStart: start + insert.length,
+    selEnd: start + insert.length,
+  };
 }
 
 /** A place the backend reports (1-based line and column in UTF-16 units, the end exclusive) as offsets in the text;

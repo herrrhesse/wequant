@@ -4,16 +4,20 @@
 // as one click; nothing else is changed for the user.
 import type { CodePlace, Level } from "./CodeBox";
 
-export interface CodeIssue extends CodePlace {
+export interface CodeIssue {
   level: Level;
   code: string;
   text: string;
+  /** Where it is in the code; null: about the whole strategy (shown, not selectable). */
+  at: CodePlace | null;
   /** The place in the formula's own text (its line and column), when the problem is inside a formula. */
   inner?: { line: number; col: number } | null;
   /** How to fix it, in words. */
   fix?: string | null;
-  /** The backend's replacement: this text in place of the range. */
-  replace?: (CodePlace & { text: string; label?: string | null }) | null;
+  /** The backend's replacement for the text at `at` (already written as JSON); null: no one-click fix. */
+  replacement?: string | null;
+  /** The text at `at`, as the backend quoted it. */
+  token?: string | null;
 }
 
 interface Props {
@@ -42,22 +46,24 @@ function Group({ title, level, items, onPick, onReplace }: { title: string; leve
       <h3 className={`small b ${level === "error" ? "err-text" : "warn-text"}`}>{title}</h3>
       <ul className="code-issue-list" aria-label={level === "error" ? "错误" : "提醒"}>
         {items.map((i, n) => (
-          <li key={`${i.line}:${i.col}:${i.code}:${n}`} className={`code-issue ${level}`}>
-            <button type="button" className="code-issue-go" onClick={() => onPick(i)}>
-              <span className="code-issue-at mono">
-                第 {i.line} 行第 {i.col} 列
-              </span>
+          <li key={`${i.at?.line ?? 0}:${i.at?.col ?? 0}:${i.code}:${n}`} className={`code-issue ${level}`}>
+            <button type="button" className="code-issue-go" disabled={!i.at} onClick={() => onPick(i)}>
+              <span className="code-issue-at mono">{i.at ? `第 ${i.at.line} 行第 ${i.at.col} 列` : "整份策略"}</span>
               <span className="code-issue-text">
                 {i.text}
-                {i.inner && <span className="muted">（公式第 {i.inner.line} 行第 {i.inner.col} 列）</span>}
+                {i.inner && (
+                  <span className="muted">
+                    （公式第 {i.inner.line} 行第 {i.inner.col} 列）
+                  </span>
+                )}
               </span>
             </button>
-            {(i.fix || i.replace) && (
+            {(i.fix || i.replacement != null) && (
               <span className="code-issue-fix">
                 {i.fix && <span className="small">{i.fix}</span>}
-                {i.replace && (
+                {i.replacement != null && i.at && (
                   <button type="button" className="btn sm soft" onClick={() => onReplace(i)}>
-                    {i.replace.label || (i.replace.text ? `改成 ${i.replace.text}` : "删掉")}
+                    {replaceLabel(i.replacement, i.token)}
                   </button>
                 )}
               </span>
@@ -67,4 +73,11 @@ function Group({ title, level, items, onPick, onReplace }: { title: string; leve
       </ul>
     </div>
   );
+}
+
+/** The one-click fix's button: what goes in, or what goes out when nothing does. */
+function replaceLabel(to: string, from?: string | null): string {
+  const short = (t: string) => (t.length > 24 ? `${t.slice(0, 24)}…` : t);
+  if (to === "") return from ? `删掉 ${short(from.trim())}` : "删掉";
+  return `改成 ${short(to)}`;
 }

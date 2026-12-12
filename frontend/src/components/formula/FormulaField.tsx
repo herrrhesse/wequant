@@ -9,7 +9,7 @@ import { Problem } from "../Problem";
 import { StockPick } from "../StockPick";
 import { FormulaBox, type Period } from "./FormulaBox";
 import { FormulaDialog } from "./FormulaDialog";
-import { HelpList, type HelpItem } from "./HelpList";
+import { HelpList, useVocabItems } from "./HelpList";
 import { insertAt } from "./source";
 import { TrialTable, type TrialColumn, type TrialRow } from "./TrialTable";
 import { useFormula } from "./useFormula";
@@ -59,24 +59,7 @@ export function FormulaField({ label, text, period, role, onCommit, periods = tr
 
 function Large({ label, draft, setDraft, status, period, onPeriod, onClose }: { label: string; draft: string; setDraft: (t: string) => void; status: ReturnType<typeof useFormula>["status"]; period: FormulaPeriod; onPeriod?: (p: Period) => void; onClose: () => void }) {
   const box = useRef<HTMLTextAreaElement>(null);
-  const vocab = useCall("formula_vocab", {}, { staleTime: Infinity });
-  const L = useLabels();
-  const items: HelpItem[] = [
-    ...(vocab.data?.functions ?? []).map((x) => ({
-      name: x.name,
-      group: L.of("formula_categories", x.category) || x.category,
-      title: x.aliases.length ? `也可写 ${x.aliases.join("、")}` : "",
-      desc: x.description,
-      example: x.example,
-      insert: `${x.name}(`,
-    })),
-    ...(vocab.data?.fields ?? []).map((x) => ({
-      name: x.name,
-      group: L.of("formula_categories", x.category) || "字段",
-      title: x.aliases.length ? `也可写 ${x.aliases.join("、")}` : "",
-      desc: [x.description, L.of("units", x.unit) ? `单位：${L.of("units", x.unit)}` : ""].filter(Boolean).join("；"),
-    })),
-  ];
+  const { vocab, items } = useVocabItems();
   const insert = (piece: string) => {
     const a = box.current;
     const at = a ? insertAt(draft, a.selectionStart, a.selectionEnd, piece) : { text: draft + piece, caret: draft.length + piece.length };

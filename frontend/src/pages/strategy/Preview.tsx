@@ -70,7 +70,7 @@ function Status({ updating, errors, blocked, screen, frozen }: Props) {
   }, [updating]);
   if (frozen)
     return (
-      <span className="pv-status frozen" role="status">
+      <span className="pv-status held" role="status">
         {frozen}
       </span>
     );

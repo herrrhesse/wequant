@@ -503,7 +503,7 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .chain-formula { flex-basis: 100%; display: flex; flex-direction: column; gap: 1px; padding-left: 22px; }
 
 /* Code mode (F11): the strategy as JSON, with line numbers, underlines and the problem list. */
-.code-edit { display: flex; height: clamp(360px, 62vh, 900px); border-radius: 10px; background: var(--soft); overflow: hidden; }
+.code-edit { display: flex; max-height: max(320px, 62vh); border-radius: 10px; background: var(--soft); overflow: hidden; }
 .code-edit:focus-within { box-shadow: inset 0 0 0 1px var(--track); }
 .code-edit.has-err, .code-edit.has-err:focus-within { box-shadow: inset 0 0 0 1px var(--red); }
 .code-gutter { flex: 0 0 auto; min-width: 42px; padding: 8px 8px 8px 8px; overflow: hidden; text-align: right; color: var(--muted); font: 12px/20px "JetBrains Mono", ui-monospace, monospace; user-select: none; display: flex; flex-direction: column; }
@@ -532,4 +532,25 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .code-issue-at { flex: 0 0 auto; color: var(--sub); font-size: 11px; }
 .code-issue-fix { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-left: 2px; color: var(--sub); }
 .frozen { opacity: 0.4; filter: grayscale(1); transition: opacity 0.2s; }
-.pv-status.frozen { background: var(--warn-t); color: var(--warn); white-space: normal; padding: 4px 10px; }
+.pv-status.held { background: var(--warn-t); color: var(--warn); white-space: normal; padding: 4px 10px; }
+.tag.code-tag { background: var(--ink); color: var(--card); font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 11px; }
+.code-card { cursor: default; }
+.code-help { gap: 10px; }
+.code-help-body { min-height: 0; max-height: calc(100vh - 220px); }
+.code-help .fx-help-list { max-height: calc(100vh - 280px); }
+.code-help-intro { margin: 0; white-space: pre-wrap; }
+.code-field code.b { color: var(--ink); }
+.code-choices { display: flex; flex-wrap: wrap; gap: 4px; }
+.code-choices code { color: var(--muted); font-size: 10px; }
+.code-confirm { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 10px; background: var(--warn-t); color: var(--warn); }
+.code-full { gap: 8px; }
+.code-layers { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 6px; }
+.code-layers li { padding: 2px 8px; border-radius: 7px; font-size: 12px; font-weight: 600; background: var(--chip); color: var(--sub); }
+.code-layers li.ok { background: var(--green-t); color: var(--green); }
+.code-layers li.errors { background: var(--red-t); color: var(--red); }
+.code-layers li.warnings { background: var(--warn-t); color: var(--warn); }
+.code-layers li.skipped { color: var(--muted); }
+.code-trial { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; max-width: 420px; }
+.code-trial li { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; padding: 2px 0; border-bottom: 1px dashed var(--line); }
+.code-trial li.off-chain { color: var(--muted); padding-left: 12px; }
+.strat-aside > .seg { align-self: flex-start; }

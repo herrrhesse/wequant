@@ -9,7 +9,21 @@ test("formatJson: two spaces a level, keys and values as written", () => {
   const r = formatJson('{"top_n":5,"filters":[{"expr":{"text":"N:=9;\\nXG: K>D;","period":"week"}}],"x":{},"y":[]}');
   assert.deepEqual(r, {
     ok: true,
-    text: ['{', '  "top_n": 5,', '  "filters": [', "    {", '      "expr": {', '        "text": "N:=9;\\nXG: K>D;",', '        "period": "week"', "      }", "    }", "  ],", '  "x": {},', '  "y": []', "}"].join("\n"),
+    text: [
+      "{",
+      '  "top_n": 5,',
+      '  "filters": [',
+      "    {",
+      '      "expr": {',
+      '        "text": "N:=9;\\nXG: K>D;",',
+      '        "period": "week"',
+      "      }",
+      "    }",
+      "  ],",
+      '  "x": {},',
+      '  "y": []',
+      "}",
+    ].join("\n"),
   });
 });
 
@@ -52,7 +66,7 @@ test("formatJson: not JSON, not changed: where it stops", () => {
     ["{'a':1}", "'"],
     ['{"a":NaN}', "N"],
     ['{"a":1 // x\n}', "/"],
-    ['{a:1}', "a"],
+    ["{a:1}", "a"],
     ['{"a":[1,2}', "}"],
     ['{"a":1} {}', "{"],
   ];

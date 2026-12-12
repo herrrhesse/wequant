@@ -3,7 +3,7 @@
 // line is marked beside the number. Tab puts two spaces in (selected lines move together; Shift+Tab takes them out)
 // instead of leaving the box; Enter keeps the indentation. A problem picked from the list is selected in the text.
 import { useImperativeHandle, useLayoutEffect, useMemo, useRef, type Ref } from "react";
-import { lineCount } from "../formula/source";
+import { lineCount, offsetOf } from "../formula/source";
 import { enterEdit, layMarks, rangeOf, tabEdit, type TextEdit } from "./json";
 
 export type Level = "error" | "warning";
@@ -25,6 +25,10 @@ export interface CodeMark extends CodePlace {
 export interface CodeBoxHandle {
   /** Select the place in the text and bring it into view. */
   select: (p: CodePlace) => void;
+  /** Put text in place of the place (the whole text without one), as an edit Ctrl+Z undoes. */
+  replace: (text: string, p?: CodePlace) => void;
+  /** Put text at the caret (in place of the selection). */
+  insert: (text: string) => void;
   focus: () => void;
 }
 
@@ -56,13 +60,21 @@ function applyEdit(a: HTMLTextAreaElement, e: TextEdit, onText: (t: string) => v
 
 export function CodeBox({ label, text, onText, marks, stale, placeholder, ref }: Props) {
   const area = useRef<HTMLTextAreaElement>(null);
+  const onTextRef = useRef(onText);
+  onTextRef.current = onText;
   const mirror = useRef<HTMLPreElement>(null);
   const gutter = useRef<HTMLDivElement>(null);
   const lines = lineCount(text);
   const shown = useMemo(() => (stale ? [] : marks), [stale, marks]);
   // Where an error and a warning cover the same place, the error's mark is drawn.
   const spans = useMemo(() => {
-    const lay = (level: Level) => layMarks(shown.filter((m) => m.level === level).slice(0, 300).map((m) => ({ ...m, ...toSpan(text, m) })));
+    const lay = (level: Level) =>
+      layMarks(
+        shown
+          .filter((m) => m.level === level)
+          .slice(0, 300)
+          .map((m) => ({ ...m, ...toSpan(text, m) })),
+      );
     const errs = lay("error");
     const warns = lay("warning").filter((w) => !errs.some((e) => w.from < e.to && e.from < w.to));
     return [...errs, ...warns].sort((a, b) => a.from - b.from);
@@ -109,6 +121,42 @@ export function CodeBox({ label, text, onText, marks, stale, placeholder, ref }:
         a.scrollLeft = left > a.clientWidth * 0.7 ? left - a.clientWidth / 3 : 0;
         sync();
       },
+      insert: (piece) => {
+        const a = area.current;
+        if (!a) return;
+        const from = a.selectionStart;
+        a.focus();
+        applyEdit(
+          a,
+          {
+            from,
+            to: a.selectionEnd,
+            insert: piece,
+            selStart: from + piece.length,
+            selEnd: from + piece.length,
+          },
+          onTextRef.current,
+        );
+      },
+      replace: (piece, p) => {
+        const a = area.current;
+        if (!a) return;
+        // The exact range, empty for an insertion (not widened to a character as a mark is).
+        const from = p ? offsetOf(a.value, p.line, p.col) : 0;
+        const to = p ? Math.max(from, p.endLine && p.endCol ? offsetOf(a.value, p.endLine, p.endCol) : from) : a.value.length;
+        a.focus();
+        applyEdit(
+          a,
+          {
+            from,
+            to,
+            insert: piece,
+            selStart: from,
+            selEnd: from + piece.length,
+          },
+          onTextRef.current,
+        );
+      },
     }),
     [],
   );
@@ -141,7 +189,8 @@ export function CodeBox({ label, text, onText, marks, stale, placeholder, ref }:
   if (at < text.length) pieces.push(text.slice(at));
 
   return (
-    <div className={`code-edit ${errs ? "has-err" : ""}`}>
+    // As tall as the text (at least 16 lines), up to most of the window; then it scrolls.
+    <div className={`code-edit ${errs ? "has-err" : ""}`} style={{ height: (Math.max(lines, 16) + 1) * LINE + 16 }}>
       <div className="code-gutter" ref={gutter} aria-hidden="true">
         {Array.from({ length: lines }, (_, i) => {
           const m = byLine.get(i + 1);

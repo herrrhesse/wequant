@@ -24,6 +24,7 @@ import { History } from "./History";
 import { MyStrategies } from "./MyStrategies";
 import { leftOver, NewStrategy } from "./NewStrategy";
 import { Preview } from "./Preview";
+import { CodeEditor } from "./CodePage";
 import { st } from "./text";
 
 const LAST = "wequant.strategy.last";
@@ -61,14 +62,22 @@ function Loader({ id }: { id: string | null }) {
   if (id && saved.isPending) return <main className="page"><StatusBar /></main>;
   if (id && saved.isError) return <main className="page"><StatusBar /><Problem error={saved.error} /></main>;
   const origin = saved.data ? { id: saved.data.id, name: saved.data.name } : null;
+  // A code strategy opens in the code editor only (saved as code, or a new code draft); a form one in the form.
+  const v = saved.data as (typeof saved.data & { mode?: "form" | "code"; code?: string | null }) | undefined;
+  const draft = storedDraft(origin);
+  const code = v ? (v.mode === "code" ? (v.code ?? "") : null) : draft?.code !== undefined ? "" : null;
+  if (code !== null) {
+    const own = draft?.code !== undefined ? { code: draft.code, name: draft.name } : null;
+    return <CodeEditor key={v ? `${v.id}/${v.n}` : "new"} origin={origin} savedCode={code} initial={own} />;
+  }
   return <Editor key={saved.data ? `${saved.data.id}/${saved.data.n}` : "new"} origin={origin} savedSpec={saved.data?.strategy ?? blank()} />;
 }
 
 /** A stored unsaved draft of this origin, if the page was left with one. */
-function storedDraft(origin: Origin | null): { spec: StrategySpec; name: string } | null {
+function storedDraft(origin: Origin | null): { spec: StrategySpec; name: string; code?: string } | null {
   try {
-    const v = JSON.parse(localStorage.getItem(DRAFT) ?? "null") as { id: string | null; spec: StrategySpec; name: string } | null;
-    return v && v.id === (origin?.id ?? null) ? { spec: v.spec, name: v.name } : null;
+    const v = JSON.parse(localStorage.getItem(DRAFT) ?? "null") as { id: string | null; spec: StrategySpec; name: string; code?: string } | null;
+    return v && v.id === (origin?.id ?? null) ? { spec: v.spec, name: v.name, ...(typeof v.code === "string" ? { code: v.code } : {}) } : null;
   } catch {
     return null;
   }
@@ -271,7 +280,7 @@ function Editor({ origin, savedSpec }: { origin: Origin | null; savedSpec: Strat
           id={origin.id}
           spec={spec}
           onClose={() => setShowHistory(false)}
-          onRestore={(s) => {
+          onRestore={({ strategy: s }) => {
             edit((d) => {
               for (const k of Object.keys(d)) delete (d as Record<string, unknown>)[k];
               Object.assign(d, structuredClone(s));
