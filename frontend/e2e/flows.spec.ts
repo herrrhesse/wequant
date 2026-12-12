@@ -1910,3 +1910,35 @@ test("策略列表: a strategy file dropped on the list starts a new code strate
   await expect(box).toHaveValue('{"top_n": 3}\n');
   await expect(page.getByLabel("策略名称")).toHaveValue("另一个");
 });
+
+test("today: each picked stock of a followed strategy opens its stock page for that day, by pointer or keyboard; the stock page says 从今日打开 and goes back there; the name opens the picks", async ({ page }) => {
+  await page.goto(`#/strategy?id=${preset}`);
+  await page.locator(".strat-bar label.switch").click();
+  await expect(page.getByRole("switch", { name: "在今日显示" })).toBeChecked();
+  await page.goto("#/");
+  const card = page.getByRole("region", { name: `e2e-preset-${STAMP}` });
+  const rows = card.locator("a.line");
+  await expect(rows.first()).toBeVisible();
+  const first = (await rows.first().getAttribute("href"))!;
+  expect(first).toMatch(/^#\/stock\/[0-9A-Z.]+\?date=\d{4}-\d{2}-\d{2}&from=today$/);
+  const code = decodeURIComponent(first.match(/#\/stock\/([^?]+)/)![1]!);
+  await rows.first().click();
+  await expect(page).toHaveURL(new RegExp(`#/stock/${code.replace(".", "\\.")}\\?date=`));
+  const back = page.locator(".note", { hasText: "从今日打开" });
+  await expect(back).toBeVisible();
+  await back.getByRole("link", { name: "返回" }).click();
+  await expect(page).toHaveURL(/#\/$/);
+  await expect(rows.first()).toBeVisible();
+  // Keyboard: from the strategy's name, Tab reaches the first stock; Enter opens it.
+  await card.getByRole("link", { name: `e2e-preset-${STAMP}` }).focus();
+  await page.keyboard.press("Tab");
+  await expect(rows.first()).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(rows.nth(1)).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`#/stock/${code.replace(".", "\\.")}\\?date=.*from=today`));
+  await page.goBack();
+  await card.getByRole("link", { name: `e2e-preset-${STAMP}` }).click();
+  await expect(page).toHaveURL(new RegExp(`#/picks\\?id=${preset}`));
+});

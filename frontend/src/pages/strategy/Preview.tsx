@@ -192,7 +192,7 @@ function Picks({ spec, screen, fading, blocked, noFactors }: Props & { fading: s
               {rows.map((r) => (
                 <tr key={r.code} className="clickable" aria-selected={open === r.code} onClick={() => setOpen(open === r.code ? null : r.code)}>
                   <td className="num muted">{r.rank}</td>
-                  <td><Stock code={r.code} name={r.name} /></td>
+                  <td><Stock code={r.code} name={r.name} to={href.stock(r.code, { date: screen.date, from: "strategy" })} /></td>
                   <td className="num r">{(r.score * 100).toFixed(1)}</td>
                   {r.factors.map((f) => (
                     <td key={f.name} className="num r muted">

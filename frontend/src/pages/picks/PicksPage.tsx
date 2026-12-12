@@ -219,7 +219,7 @@ export function PicksPage({ route }: { route: PicksRoute }) {
           ))}
         </div>
       )}
-      {r?.holdings && <Holdings h={r.holdings} pick={setCode} />}
+      {r?.holdings && <Holdings h={r.holdings} date={r.date} pick={setCode} />}
       {r && (
         <div className={`picks-layout ${screen.isFetching ? "pending" : ""}`}>
           <Funnel r={r} step={step} setStep={(s) => setStep(s === step ? null : s)} />
@@ -316,7 +316,7 @@ function Scored({ r, pick }: { r: ScreenResult; pick: (c: string) => void }) {
               {r.rows.map((x: ScreenRow) => (
                 <tr key={x.code} className="clickable" onClick={() => pick(x.code)}>
                   <td className="num muted">{x.rank}</td>
-                  <td><Stock code={x.code} name={x.name} /></td>
+                  <td><Stock code={x.code} name={x.name} to={href.stock(x.code, { date: r.date, from: "picks" })} /></td>
                   <td>
                     <span className={`role ${x.role}`}>{x.role === "none" ? "有分未入选" : L.of("funnel_kinds", ROLE_STEP[x.role])}</span>
                   </td>
@@ -386,7 +386,7 @@ function Rejects({ r, step, back, pick, units }: { r: ScreenResult; step: string
           <tbody>
             {rows.map((x) => (
               <tr key={x.code} className="clickable" onClick={() => pick(x.code)}>
-                <td><Stock code={x.code} name={x.name} /></td>
+                <td><Stock code={x.code} name={x.name} to={href.stock(x.code, { date: r.date, from: "picks" })} /></td>
                 <td>
                   {stepName(x.step, x.kind, L.of)}
                   <PeriodTag value={r.periods?.[x.step]} />

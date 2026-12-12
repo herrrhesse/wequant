@@ -132,7 +132,13 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .big { font-size: 17px; }
 .clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.5; }
 .follow-card { color: var(--ink); }
-.follow-card:hover { box-shadow: 0 0 0 2px var(--chip) inset; }
+.follow-name { color: var(--ink); }
+.follow-name:hover { color: var(--acc); }
+/* Each picked stock is a link: it shows under the pointer and under the keyboard. */
+.follow-card a.line { border-radius: 8px; }
+.follow-card a.line:hover, .follow-card a.line:focus-visible { background: var(--card); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06); }
+.follow-card a.line:hover .stock-ref b, .follow-card a.line:focus-visible .stock-ref b { color: var(--acc); }
+a.line:focus-visible { background: var(--soft2); outline: 2px solid var(--acc); outline-offset: -2px; }
 .line.compact { min-height: 28px; border-top: 0; }
 .tag.acc { background: var(--acc-t); color: var(--acc); font-size: 12px; padding: 2px 9px; border-radius: 8px; }
 .pop-row { min-height: 32px; }
