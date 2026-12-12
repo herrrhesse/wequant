@@ -4771,6 +4771,12 @@ version = "0.1.0"
 [[package]]
 name = "wq-source"
 version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "flate2",
+ "serde_json",
+ "wq-source",
+]
 
 [[package]]
 name = "wq-store"
