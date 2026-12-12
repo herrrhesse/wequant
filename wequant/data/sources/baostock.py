@@ -11,6 +11,7 @@ import datetime as dt
 import importlib
 import io
 import time
+from collections.abc import Callable
 
 import polars as pl
 
@@ -129,12 +130,13 @@ class BaoStock:
         _quiet(self.client.logout)
         self.requests += 1
 
-    def query(self, method: str, **params) -> tuple[list[str], list[list[str]]]:
-        """(fields, rows) of one query with every page read."""
+    def query(self, method: str, on_page: Callable[[int], None] | None = None, **params) -> tuple[list, list]:
+        """(fields, rows) of one query with every page read; on_page gets the rows read so far after each page (from 0
+        again when a retry starts over)."""
         attempt = 0
         while True:
             try:
-                return self._fetch(method, params)
+                return self._fetch(method, params, on_page)
             except BaoStockError as error:
                 self.errors.append((method, error.code, str(error)))
                 if attempt == self.retries:
@@ -227,13 +229,15 @@ class BaoStock:
 
     # ------------------------------------------------------------ internals
 
-    def _fetch(self, method: str, params: dict) -> tuple[list[str], list[list[str]]]:
+    def _fetch(self, method: str, params: dict, on_page: Callable[[int], None] | None) -> tuple[list, list]:
         result = getattr(self.client, method)(**params)
         self.requests += 1
         if result.error_code != "0":
             raise BaoStockError(method, result.error_code, result.error_msg)
         rows = []
         while True:
+            if rows and result.cur_row_num == len(result.data) and on_page:
+                on_page(len(rows))  # the page in hand is read
             if result.cur_row_num == len(result.data) == PAGE_ROWS:
                 self.requests += 1  # next() is about to fetch another page
             if not result.next():

@@ -112,3 +112,22 @@ class Market:
         codes = found(date) if callable(found) else found
         rows = [[listed, to_baostock(code), self.names.get(code, "")] for code in codes]
         return FakeResult(["updateDate", "code", "code_name"], rows)
+
+
+def joining_market() -> Market:
+    """Four stocks through D5: CSI 300 lists 600000.SH and 600001.SH, then from D5 600000.SH and 600003.SH."""
+    opens = {"600000.SH": 10000, "600001.SH": 5000, "600002.SH": 2000, "600003.SH": 3000}
+    days = {
+        day: [
+            day_row(c, day, close + 100 * n, preclose=close + 100 * (n - 1) if n else None)
+            for c, close in opens.items()
+        ]
+        for n, day in enumerate((*CALENDAR, D4, D5))
+    }
+    members = lambda date: ["600000.SH", "600003.SH"] if date >= D5.isoformat() else ["600000.SH", "600001.SH"]  # noqa: E731
+    return Market(
+        days=days,
+        histories={code: [(dt.date(2023, 1, 3), 1.0)] for code in opens},
+        members={"query_hs300_stocks": members},
+        names={code: f"股票{code[:6]}" for code in opens},
+    )
