@@ -1653,6 +1653,22 @@ test("代码模式: a trailing comma, a full-width comma, a code fence, top_m an
   await expect(save).toBeEnabled();
 });
 
+test("代码模式: a formula written as a plain string and a misspelt field name are each fixed in one click (the backend's replacement for the value alone); then there is no error", async ({ page }) => {
+  await newCode(page);
+  const box = codeBox(page);
+  const code = '{\n  "factors": [{"name": "动量", "expr": "CLOSE/REF(CLOSE,20)"}],\n  "top_n": 10\n}\n';
+  await box.fill(code);
+  const formula = await expectError(page, /是公式/, '"CLOSE/REF(CLOSE,20)"');
+  await formula.getByRole("button", { name: '改成 {"text": "CLOSE/REF(CLOSE,20)"}' }).click();
+  await expect(box).toHaveValue(code.replace('"CLOSE/REF(CLOSE,20)"', '{"text": "CLOSE/REF(CLOSE,20)"}'));
+  await expect(codeState(page)).toHaveText(/^没有错误/);
+  await box.fill(code.replace('"CLOSE/REF(CLOSE,20)"', '"closee"'));
+  const field = await expectError(page, /closee/, '"closee"');
+  await field.getByRole("button", { name: /close/ }).last().click();
+  await expect(box).toHaveValue(code.replace('"CLOSE/REF(CLOSE,20)"', '"close"'));
+  await expect(codeState(page)).toHaveText(/^没有错误/);
+});
+
 test("代码模式: 检查 runs the whole check with a trial on the latest day, each step's count and the picks; format re-indents without touching a formula and leaves broken text alone", async ({ page }) => {
   await page.goto(`#/strategy?id=${codeId}`);
   const box = codeBox(page);
