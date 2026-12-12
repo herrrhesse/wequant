@@ -17,7 +17,13 @@ dependencies = [
 baostock = ["baostock>=0.9.4"]  # the release probed in S2.2 (reports itself as 00.9.40); has query_daily_history_k_AStock
 service = ["pydantic>=2.11"]
 cli = ["pydantic>=2.11", "cyclopts>=5.4"]
-server = ["pydantic>=2.11", "cyclopts>=5.4", "fastapi>=0.162.4", "uvicorn>=0.54.0"]  # wequant serve
+server = [  # wequant serve: the pages offer data updates, so the data source comes with them
+    "pydantic>=2.11",
+    "cyclopts>=5.4",
+    "fastapi>=0.162.4",
+    "uvicorn>=0.54.0",
+    "baostock>=0.9.4",
+]
 
 [project.scripts]
 wequant = "wequant.cli:main"
