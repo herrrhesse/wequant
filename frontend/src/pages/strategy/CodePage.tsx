@@ -19,8 +19,9 @@ import { follows, setFollow } from "../../local";
 import { href } from "../../router";
 import { marksOf, toIssue, useCodeCheck, useFullCheck, useLastGood, type CodeCheckResult, type CodeLayer } from "../../strategy/code";
 import { PAGE_DRAFT, writePageDraft } from "../../strategy/pageDraft";
-import { readStrategyFile, type FileText } from "../../strategy/codeFile";
-import { clearOpenedNote, peekOpenedNote, useCodeDropTarget, useDragging } from "../../strategy/fileDrop";
+import { clearOpenedNote, peekOpenedNote, useDragging, useDropTargetOf, type ImportAsk } from "../../strategy/fileDrop";
+import { PickOne, readForCode } from "./StrategyFiles";
+import type { ImportPreview } from "../../api/types.gen";
 import { CodeHelp } from "./CodeHelp";
 import { History } from "./History";
 import { Preview, stepName } from "./Preview";
@@ -30,10 +31,6 @@ const LAST = "wequant.strategy.last";
 /** File types the code window opens. */
 export const CODE_FILES = ".json,.txt,application/json,text/plain";
 
-/** Why a file did not load, in the page's words. */
-export function refusal(file: string, r: Extract<FileText, { ok: false }>): string {
-  return r.why === "many" ? st.code.many(file, r.count) : r.why === "not_text" ? st.code.notText(file) : st.code.tooLong(file, r.chars);
-}
 const WRAP = "wequant.code.wrap";
 
 /** Whether long lines wrap in the code box: on unless turned off, kept per browser. */
@@ -74,20 +71,19 @@ export function CodeEditor({ origin, savedCode, initial }: { origin: Origin | nu
   const box = useRef<CodeBoxHandle>(null);
   const dragging = useDragging();
   useEffect(() => clearOpenedNote(), []);
-  // A strategy file in place of the text, as one edit Ctrl+Z undoes; the check runs on it as on typed text.
+  // A strategy file in place of the text, as one edit Ctrl+Z undoes; the check runs on it as on typed text. A file of
+  // several strategies asks which one.
+  const [several, setSeveral] = useState<(ImportAsk & { preview: ImportPreview }) | null>(null);
   const load = async (files: File[]) => {
-    const f = files[0];
-    if (!f) return;
-    const r = await readStrategyFile(f);
-    if (!r.ok) {
-      setNote(refusal(f.name, r));
-      return;
-    }
+    if (!files[0]) return;
+    setNote("");
+    const r = await readForCode(files);
+    if (r.kind === "refused") return setNote(r.note);
+    if (r.kind === "several") return setSeveral(r.ask);
     box.current?.load(r.text);
-    const said = st.code.loaded(f.name);
-    setNote(files.length > 1 ? `${st.code.onlyFirst(files.length, f.name)}${said}` : said);
+    setNote(r.said(false));
   };
-  useCodeDropTarget((files) => void load(files));
+  useDropTargetOf("code", (files) => void load(files));
   const followed = follows.use();
 
   const settled = useDebounced(text, 300);
@@ -307,6 +303,17 @@ export function CodeEditor({ origin, savedCode, initial }: { origin: Origin | nu
           )}
         </aside>
       </div>
+      {several && (
+        <PickOne
+          ask={several}
+          onClose={() => setSeveral(null)}
+          onPick={(code, name) => {
+            setSeveral(null);
+            box.current?.load(code);
+            setNote(st.files.loadedItem(several.fileName, name));
+          }}
+        />
+      )}
     </main>
   );
 }
@@ -320,6 +327,7 @@ function CodeState({ pending, nErr, nWarn }: { pending: boolean; nErr: number; n
 }
 
 const LAYERS: Record<CodeLayer, string> = {
+  file: "文件",
   syntax: "语法",
   structure: "结构",
   rules: "规则",

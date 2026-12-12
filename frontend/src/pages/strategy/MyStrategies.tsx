@@ -1,8 +1,9 @@
-// "我的策略": every saved strategy with its summary, latest backtest and the "在今日显示" switch.
-// Each strategy exports with its change history; a .wqstrategy file imports as a new strategy.
-import { useState } from "react";
+// "我的策略": every saved strategy with its summary, latest backtest and the "在今日显示" switch. Strategies are
+// chosen with their check boxes and exported as one .json file (with their history versions if asked); a .json file
+// (one strategy or several; an old .wqstrategy too), chosen with 导入… or dropped on the page, opens the import dialog.
+import { useEffect, useRef, useState } from "react";
 import { useCall } from "../../api/client";
-import { exportFile, importFile } from "../../api/files";
+import { exportFile } from "../../api/files";
 import { FileButton } from "../../components/FileButton";
 import { Problem } from "../../components/Problem";
 import type { RunRow, StrategyInfo } from "../../api/types.gen";
@@ -10,7 +11,13 @@ import { StatusBar } from "../../components/StatusBar";
 import { localTime, pct } from "../../format";
 import { follows, setFollow } from "../../local";
 import { href } from "../../router";
+import { askImport, setImported, useDragging, useDropTargetOf, useImported } from "../../strategy/fileDrop";
+import { readForImport } from "./StrategyFiles";
 import { st } from "./text";
+
+const fx = st.files;
+/** Files the import takes. */
+const STRATEGY_FILES = ".json,.wqstrategy,.txt,application/json,text/plain";
 
 export function MyStrategies() {
   const list = useCall("strategy_list", {});
@@ -18,10 +25,47 @@ export function MyStrategies() {
   const followed = follows.use();
   const rows = list.data?.rows ?? [];
   const [err, setErr] = useState<unknown>(null);
+  const [note, setNote] = useState("");
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [history, setHistory] = useState(false);
+  const imported = useImported();
+  const dragging = useDragging();
+  const all = useRef<HTMLInputElement>(null);
+  // Only strategies still listed count as chosen (one archived elsewhere drops out).
+  const chosen = rows.filter((s) => picked.has(s.id)).map((s) => s.id);
+  const allOn = rows.length > 0 && chosen.length === rows.length;
+  useEffect(() => {
+    if (all.current) all.current.indeterminate = chosen.length > 0 && !allOn;
+  }, [chosen.length, allOn]);
+
+  const open = async (files: File[]) => {
+    setNote("");
+    setErr(null);
+    const r = await readForImport(files);
+    if (r.ok) askImport(r.ask);
+    else setNote(r.note);
+  };
+  useDropTargetOf("import", (files) => void open(files));
+  const exportIds = (ids: string[], withHistory: boolean) => {
+    setErr(null);
+    if (ids.length === 0) return;
+    exportFile("strategy_export", { ids: ids as [string, ...string[]], history: withHistory }).catch(setErr);
+  };
+  const toggle = (id: string) => {
+    const next = new Set(picked);
+    if (!next.delete(id)) next.add(id);
+    setPicked(next);
+  };
+
   return (
     <main className="page">
       <StatusBar />
-      <section className="card" aria-label={st.list.title}>
+      <section className={`card my-strategies ${dragging ? "dropping" : ""}`} aria-label={st.list.title}>
+        {dragging && (
+          <div className="code-drop" aria-hidden="true">
+            <span>{fx.dropImport}</span>
+          </div>
+        )}
         <div className="card-head">
           <h2>{st.list.title}</h2>
           <span className="small muted">{st.list.count(rows.length)}</span>
@@ -29,23 +73,49 @@ export function MyStrategies() {
             <a className="btn" href={href.newStrategy()}>
               {st.list.new}
             </a>
-            <FileButton
-              accept=".wqstrategy"
-              onFile={(f) => {
-                setErr(null);
-                importFile("strategy_import", f).then(
-                  (r) => (location.hash = href.strategy(r.id)),
-                  (e) => setErr(e),
-                );
-              }}
-            >
-              导入策略
+            <FileButton accept={STRATEGY_FILES} title={fx.importButtonTitle} onFile={(f) => void open([f])}>
+              {fx.importButton}
             </FileButton>
             <a className="btn soft" href={href.strategy()}>
               {st.list.back}
             </a>
           </div>
         </div>
+        {rows.length > 0 && (
+          <div className="row list-tools" role="toolbar" aria-label="选中的策略">
+            <label className="row check-all">
+              <input ref={all} type="checkbox" checked={allOn} onChange={() => setPicked(allOn ? new Set() : new Set(rows.map((s) => s.id)))} />
+              {fx.selectAll}
+            </label>
+            {chosen.length > 0 && (
+              <>
+                <button type="button" className="btn sm" onClick={() => exportIds(chosen, history)}>
+                  {fx.exportSelected(chosen.length)}
+                </button>
+                <label className="row check-all" title={fx.withHistoryTitle}>
+                  <input type="checkbox" checked={history} onChange={(e) => setHistory(e.target.checked)} />
+                  {fx.withHistory}
+                </label>
+                <button type="button" className="btn sm ghost" onClick={() => setPicked(new Set())}>
+                  {fx.clearSelection}
+                </button>
+              </>
+            )}
+          </div>
+        )}
+        {imported && (
+          <div className="okbox row" role="status" aria-label="导入结果">
+            <span>{fx.done(imported.names)}</span>
+            <button type="button" className="btn sm soft push" onClick={() => setImported(null)}>
+              {st.code.ok}
+            </button>
+          </div>
+        )}
+        {note && (
+          <p className="warn-text small" role="status" aria-label="载入策略文件">
+            {note}
+          </p>
+        )}
         {err !== null && <Problem error={err} />}
         {list.isSuccess && rows.length === 0 && (
           <div className="empty">
@@ -57,7 +127,16 @@ export function MyStrategies() {
         )}
         <div className="list-grid">
           {rows.map((s) => (
-            <Item key={s.id} s={s} run={runs.data?.rows.find((r) => r.saved_as.some((x) => x.id === s.id)) ?? null} on={followed.includes(s.id)} />
+            <Item
+              key={s.id}
+              s={s}
+              run={runs.data?.rows.find((r) => r.saved_as.some((x) => x.id === s.id)) ?? null}
+              on={followed.includes(s.id)}
+              picked={picked.has(s.id)}
+              fresh={!!imported?.ids.includes(s.id)}
+              toggle={() => toggle(s.id)}
+              exportOne={() => exportIds([s.id], false)}
+            />
           ))}
         </div>
       </section>
@@ -65,10 +144,12 @@ export function MyStrategies() {
   );
 }
 
-function Item({ s, run, on }: { s: StrategyInfo; run: RunRow | null; on: boolean }) {
+function Item(props: { s: StrategyInfo; run: RunRow | null; on: boolean; picked: boolean; fresh: boolean; toggle: () => void; exportOne: () => void }) {
+  const { s, run, on } = props;
   return (
-    <div className="inner">
+    <div className={`inner strategy-item ${props.picked ? "picked" : ""} ${props.fresh ? "fresh" : ""}`}>
       <div className="row">
+        <input type="checkbox" aria-label={fx.selectRow(s.name)} checked={props.picked} onChange={props.toggle} />
         <a className="b big" href={href.strategy(s.id)}>
           {s.name}
         </a>
@@ -77,6 +158,7 @@ function Item({ s, run, on }: { s: StrategyInfo; run: RunRow | null; on: boolean
             {st.code.tag}
           </span>
         )}
+        {props.fresh && <span className="tag acc">刚导入</span>}
         <span className="push tiny muted">{st.list.savedAt(localTime(s.current_saved_at))}</span>
       </div>
       <span className="small muted">{run ? `最近回测：年化 ${pct(run.annual_return, 1, true)} · 最大回撤 ${pct(run.max_drawdown, 1)}` : st.preview.noRun}</span>
@@ -86,8 +168,8 @@ function Item({ s, run, on }: { s: StrategyInfo; run: RunRow | null; on: boolean
           <span className="knob" aria-hidden="true" />
           {st.follow}
         </label>
-        <button type="button" className="btn sm soft push" onClick={() => void exportFile("strategy_export", { id: s.id, history: true }).catch(() => window.alert("导出失败，请稍后再试"))}>
-          导出
+        <button type="button" className="btn sm soft push" title={fx.exportOneTitle} onClick={props.exportOne}>
+          {fx.exportOne}
         </button>
         <a className="btn sm soft" href={href.strategy(s.id)}>
           {st.list.edit}
