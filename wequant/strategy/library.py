@@ -1,7 +1,8 @@
 """Saved strategies (D16): each id's versions as write-once files <n>.json, indexed by its meta.json.
 
 The version files are the truth. An index that disagrees with them is rebuilt in memory and written back only by save
-or archive, which hold the id's lock.
+or archive, which hold the id's lock. A strategy written as code (S4.9) keeps the user's text of each version, byte for
+byte, in <n>.code.json beside it; its <n>.json is the canonical form as for any other, and what it hashes.
 """
 
 from __future__ import annotations
@@ -15,13 +16,14 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from wequant.canonical import digest, document
-from wequant.data.files import atomic_write, read_text, utc_now
+from wequant.data.files import atomic_write, read_bytes, read_text, utc_now
 from wequant.data.store import exclusive
 from wequant.strategy.errors import SpecError
 from wequant.strategy.form import identity
 from wequant.strategy.strategy import STRATEGY_VERSION, Strategy
 
 FORMAT = 1  # bump when a version file or meta.json changes meaning
+MODES = ("form", "code")  # how a strategy is edited: the form, or its JSON text (S4.9); never both for one id
 ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 _VERSION_FILE = re.compile(r"[1-9][0-9]*\.json")
 
@@ -143,28 +145,50 @@ class Library:
             raise SpecError("hash_mismatch", (), message)
         return entry, version, Strategy.from_form(form)
 
+    def code(self, id: str, n: int) -> str | None:
+        """The text version n of id was written as, byte for byte; None for a version saved from the form."""
+        path = self._code_file(id, n)
+        return read_bytes(path).decode("utf-8") if path.exists() else None
+
+    def mode(self, id: str, n: int) -> str:
+        """ "code" when version n of id was written as code, else "form"."""
+        return "code" if self._code_file(id, n).exists() else "form"
+
     def saved_as(self, strategy_hash: str) -> list[tuple[str, int]]:
         """Every (id, n) saved with this content, archived strategies included."""
         return [(e.id, v.n) for e in self.entries() for v in e.versions if v.strategy_hash == strategy_hash]
 
     def save(
-        self, strategy: Strategy, id: str | None = None, name: str | None = None, note: str | None = None
+        self,
+        strategy: Strategy,
+        id: str | None = None,
+        name: str | None = None,
+        note: str | None = None,
+        code: str | None = None,
     ) -> tuple[Entry, bool]:
         """strategy as the next version of id (None: a new id); no new version (False) when it equals the current one,
         formulas' text included: a version whose text alone differs has the hash of the one before (S4.1).
 
-        name None keeps the name (the id for a new strategy); note is kept with a new version only.
+        code is the text a strategy written as code was saved from (S4.9), kept as written: a version whose code alone
+        differs (blanks, the keys' order) is a new version with the same hash. A strategy's versions are all code or all
+        form: mode_mismatch otherwise. name None keeps the name (the id for a new strategy); note is kept with a new
+        version only.
         """
         id = check_id(id) if id is not None else self._new_id()
         (self.root / id).mkdir(parents=True, exist_ok=True)
         with exclusive(self.root / id / ".lock"):
             entry = self._read(id) or Entry(id, id, self.clock(), False, ())
+            if entry.versions and (self.mode(id, entry.current.n) == "code") != (code is not None):
+                raise SpecError("mode_mismatch", ("id",), _MISMATCH[code is not None].format(id=id))
             created = not entry.versions or read_text(self._file(id, entry.current.n)) != strategy.key + "\n"
+            created = created or self.code(id, entry.current.n) != code
             if created:
                 n = entry.current.n + 1 if entry.versions else 1
                 path = self._file(id, n)
                 if path.exists():
                     raise FileExistsError(f"{path} exists: something wrote it without holding {id}/.lock")
+                if code is not None:
+                    atomic_write(self._code_file(id, n), code.encode("utf-8"))
                 atomic_write(path, strategy.key.encode() + b"\n")
                 version = Version(n, strategy_hash(strategy), self.clock(), STRATEGY_VERSION, note)
                 entry = replace(entry, versions=(*entry.versions, version))
@@ -202,10 +226,19 @@ class Library:
     def _file(self, id: str, n: int) -> Path:
         return self.root / id / f"{n}.json"
 
+    def _code_file(self, id: str, n: int) -> Path:
+        return self.root / id / f"{n}.code.json"
+
     def _new_id(self) -> str:
         while (self.root / (id := f"s-{secrets.token_hex(4)}")).exists():
             pass
         return id
+
+
+_MISMATCH = {  # written as code -> why it cannot be saved under a strategy of the other mode
+    True: "{id} is a strategy saved from the form: code is saved as a new strategy",
+    False: "{id} is a strategy written as code: it is saved from the code window only",
+}
 
 
 def _meta(path: Path) -> dict | None:

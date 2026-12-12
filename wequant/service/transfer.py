@@ -15,6 +15,7 @@ from wequant.data.files import atomic_write
 from wequant.data.store import version_name
 from wequant.runs.archive import RUNS, Archive, RunConflict
 from wequant.service.base import Context, DataRequest, ErrorDetail, Model, guarded, manifest, not_found, read_version
+from wequant.service.code_read import read_code
 from wequant.service.details import usage
 from wequant.service.specs import Name
 from wequant.service.storage import tidy
@@ -148,7 +149,7 @@ def strategy_export(request: ExportStrategyRequest, context: Context = Context()
 def strategy_import(request: ImportRequest, context: Context = Context()) -> StrategyImported:
     """Save the strategy in a file, under a new name or id when its own are taken."""
     with _reading(request.path) as path:
-        entry = import_strategy(context.library(), path)
+        entry = import_strategy(context.library(), path, lambda code: read_code(code).strategy)
     return StrategyImported(id=entry.id, name=entry.name, versions=len(entry.versions))
 
 

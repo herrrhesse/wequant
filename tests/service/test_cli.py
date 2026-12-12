@@ -186,6 +186,14 @@ def test_save_and_archive_change_the_library(cli, library_home, tmp_path):
     assert code == 0 and not service.StrategyInfo.model_validate_json(out).archived
 
 
+def test_a_code_file_that_is_not_utf8_is_a_usage_error_with_its_own_code(cli, library_home, tmp_path):
+    """A code file in another encoding (GBK from Notepad) is refused as not_utf8, not read as wrong text."""
+    path = tmp_path / "gbk.json"
+    path.write_bytes('{"top_n": 5} // 持有'.encode("gbk"))
+    code, out, _ = cli("strategy", "code-check", path, "--static", "--json", "--home", library_home)
+    assert code == 2 and [d["code"] for d in json.loads(out)["detail"]] == ["not_utf8"]
+
+
 def test_profile_times_the_stages_on_stderr_and_leaves_stdout_alone(cli, market_home):
     """--profile: one ProfileReport JSON line on stderr with the operation's stages and rendering; stdout unchanged."""
     argv = ["screen", "--strategy", "m", "--json", "--home", market_home]

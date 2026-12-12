@@ -23,6 +23,7 @@ from wequant.backtest.anomalies import CHANNELS
 from wequant.cli.render import error_panel, refused, render, render_schema, table
 from wequant.service import Check, Context, ErrorBody, ErrorDetail, Exit, ServiceError
 from wequant.service.base import error_body, failure
+from wequant.service.code_reference import markdown as reference_markdown
 from wequant.service.details import validated
 from wequant.service.profile import ProfileReport, Timer
 from wequant.service.queue import WORKER_COMMAND
@@ -327,6 +328,7 @@ def strategy_save(
     id: str | None = None,
     name: str | None = None,
     note: str | None = None,
+    code: bool = False,
     common: Common = COMMON,
 ) -> int:
     """Save the strategy in FILE (- for stdin) as the next version of --id, or as a new strategy without --id.
@@ -341,11 +343,41 @@ def strategy_save(
         Display name; kept when not given.
     note
         A note on this version.
+    code
+        FILE is the strategy written as code (S4.9): saved only when strategy code-check finds no error, its text kept
+        byte for byte.
     """
     fields = {"id": id, "name": name, "note": note}
-    return run(
-        service.strategy_save, lambda: validated(service.SaveRequest, {"strategy": read_json(file), **fields}), common
-    )
+    given = (lambda: {"code": read_code(file)}) if code else (lambda: {"strategy": read_json(file)})
+    return run(service.strategy_save, lambda: validated(service.SaveRequest, {**given(), **fields}), common)
+
+
+@strategies.command(name="code-check")
+def strategy_code_check(file: JsonFile, /, *, static: bool = False, common: Common = COMMON) -> int:
+    """Check a strategy written as JSON text layer by layer; each issue with its line and column (S4.9).
+
+    Parameters
+    ----------
+    file
+        The strategy's JSON text, or - for stdin; read byte for byte.
+    static
+        Skip the trial on the data's last day.
+    """
+    request = lambda: service.CodeCheckRequest(code=read_code(file), trial=not static)  # noqa: E731
+    return run(service.strategy_code_check, request, common, human=_code_check_text)
+
+
+@strategies.command(name="code-reference")
+def strategy_code_reference(*, markdown: bool = False, common: Common = COMMON) -> int:
+    """Every field of a strategy's JSON in Chinese, and complete examples (S4.9).
+
+    Parameters
+    ----------
+    markdown
+        Print it as the page docs/strategy-json.md.
+    """
+    human = reference_markdown if markdown else render
+    return run(service.strategy_code_reference, service.CodeReferenceRequest(), common, human=human)
 
 
 @strategies.command(name="list")
@@ -818,6 +850,33 @@ def strategy_fields(text: str) -> dict:
     if text == "-" or "/" in text or "\\" in text or text.endswith(".json"):
         return {"strategy": read_json(text)}
     return {"saved": saved_ref(text)}
+
+
+def read_code(source: str) -> str:
+    """The text of file source, or of stdin for -, byte for byte (no line break translated); USAGE if it cannot be
+    read or is not UTF-8."""
+    try:
+        data = sys.stdin.buffer.read() if source == "-" else Path(source).read_bytes()
+        return data.decode("utf-8")
+    except OSError as error:
+        raise ServiceError(Exit.USAGE, f"cannot read {source}: {error.strerror}") from None
+    except UnicodeDecodeError as error:
+        where = "stdin" if source == "-" else source
+        detail = ErrorDetail(code="not_utf8", message=f"{where} is not UTF-8 text: byte {error.start}", loc=["code"])
+        raise ServiceError(Exit.USAGE, detail.message, [detail]) from None
+
+
+def _code_check_text(result: service.CodeCheck) -> str:
+    """One line per issue, line:column first, then how each layer went."""
+    lines = []
+    for issue in result.issues:
+        at = f"{issue.position.line}:{issue.position.col}" if issue.position else "-"
+        fix = f"（{issue.fix}）" if issue.fix else ""
+        lines.append(f"{at}\t{issue.level}\t{issue.code}\t{issue.text}{fix}")
+    lines.append("  ".join(f"{layer.layer}={layer.state}" for layer in result.layers))
+    if result.trial is not None:
+        lines.append(f"trial {result.trial.date}: {result.trial.chosen} chosen, {result.trial.backups} backups")
+    return "\n".join(lines)
 
 
 def read_json(source: str) -> object:
