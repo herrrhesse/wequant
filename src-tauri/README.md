@@ -44,10 +44,13 @@ itself to v0.2.0 through the updater from a local server.
 The workflow's `screens` job captures the real pages in the app's window on both webviews, WebKitGTK on Linux (on an
 Xvfb screen) and WebView2 on Windows, and keeps them as the artifacts `screens-Linux` and `screens-Windows`.
 `tools/desktop/screens.py` makes a demo home with a code strategy and a run, serves it, starts the Vite dev server in
-front of it and runs a dev build with the CI-only feature `screens` (`cargo build -p wq-app --features screens`):
-with WQ_SCREENS set, the app opens each page in turn, waits until it shows no loading text, and says so in the file
-WQ_SCREENS_OUT names; the script captures the window, then lets it go on (src/screens.rs). Release builds don't have
-the feature.
+front of it and runs a dev build with the CI-only feature `screens` (`cargo build -p wq-app --features screens`): with
+WQ_SCREENS set, the app opens each page in turn, waits until it shows no loading text, and says so in the file
+WQ_SCREENS_OUT names; the script captures the window, then lets it go on (src/screens.rs). After the last page the page
+calls `op` and listens to `wq:job` through `window.__TAURI_INTERNALS__`, and the app sends it one job event; the screens
+job fails unless `op` answered with `not_ported` and the event arrived. That proves the command, the capability and the
+IPC channel on both webviews, but not the CSP, which Tauri applies only to the pages it serves itself, not to devUrl.
+Release builds don't have the feature.
 
 ## Settings that matter
 

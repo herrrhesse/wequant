@@ -7,10 +7,11 @@ Makes a demo home and serves it (`wequant serve`, with settings of its own), sav
 backtest there through the API, starts the Vite dev server in front of it on 127.0.0.1:5173 (the window's devUrl),
 then runs the app: a plain `cargo build -p wq-app --features screens` (default target/debug/wq-app), which opens
 PAGES one by one (src-tauri/src/screens.rs). Each page it says is ready is captured to DIR/<name>.png, cropped to the
-window's page area; then the app goes on to the next. Linux runs it all on an Xvfb screen (xvfb-run) and captures with
-ImageMagick; Windows makes its screen 1920x1080 if it is smaller and captures with System.Drawing. DIR also gets the
-app's progress lines and the logs of serve, Vite and the app. Everything started here is stopped at the end. Exit 1
-if a page never said it was ready.
+window's page area; then the app goes on to the next. After the last page the page checks the real IPC: it calls the
+app's one command and listens to a job event the app sends (IPC_EXPECTED). Linux runs it all on an Xvfb screen
+(xvfb-run) and captures with ImageMagick; Windows makes its screen 1920x1080 if it is smaller and captures with
+System.Drawing. DIR also gets the app's progress lines and the logs of serve, Vite and the app. Everything started here
+is stopped at the end. Exit 1 if a page never said it was ready or the IPC check went otherwise.
 
 Run from the repository root with uv and npm on PATH and frontend/node_modules installed.
 """
@@ -52,6 +53,9 @@ PAGES = [
     ("data", "#/data"),
     ("stock", "#/stock/600030.SH"),
 ]
+# The IPC check's lines while nothing is ported: `op` answers with the not_ported ErrorBody (so the command, the
+# capability and the IPC channel work), and the page heard the app's job event and stopped listening.
+IPC_EXPECTED = ["ipc not_ported", "event heard"]
 # Windows: the screen at 1920x1080 (the runner's is smaller than the window), then its size, as "<result> <w> <h>".
 SET_SCREEN = r"""
 Add-Type -TypeDefinition @'
@@ -260,15 +264,21 @@ def walk(app: subprocess.Popen, progress: Path, out: Path, screen: tuple[int, in
     return shot
 
 
+def checked(said: list[str]) -> list[str]:
+    """The IPC check's lines (`ipc ...`, `event ...`)."""
+    return [line for line in said if line.split(" ", 1)[0] in ("ipc", "event")]
+
+
 def summary(pages: list[tuple[str, str]], shot: list[str], said: list[str]) -> str:
-    """A Markdown table of the pages, for the job summary."""
+    """A Markdown table of the pages and the IPC check's outcome, for the job summary."""
     slow = {line.split(" ", 1)[1] for line in said if line.startswith("slow ")}
     rows = []
     for name, hash in pages:
         state = ("captured" if name in shot else "never ready") + (", still loading" if name in slow else "")
         rows.append(f"| {name} | `{hash}` | {state} |")
     title = f"### Screens ({'Windows' if WINDOWS else 'Linux'})"
-    return "\n".join([title, "", "| page | hash | screen |", "|---|---|---|", *rows])
+    ipc = ", ".join(f"`{line}`" for line in checked(said)) or "no outcome"
+    return "\n".join([title, "", "| page | hash | screen |", "|---|---|---|", *rows, "", f"IPC check: {ipc}"])
 
 
 def screens(app_path: Path, out: Path) -> int:
@@ -309,7 +319,8 @@ def screens(app_path: Path, out: Path) -> int:
             stop(child)
         if progress.exists():
             shutil.copy2(progress, logs / "screens.log")
-    table = summary(pages or PAGES, shot, lines(progress))
+    said = lines(progress)
+    table = summary(pages or PAGES, shot, said)
     print(table)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
@@ -318,7 +329,10 @@ def screens(app_path: Path, out: Path) -> int:
     if missing:
         log(f"never ready: {', '.join(missing)}")
         return 1
-    log(f"{len(shot)} screens in {out}")
+    if checked(said) != IPC_EXPECTED:
+        log(f"IPC check: {checked(said) or 'no outcome'}, expected {IPC_EXPECTED}")
+        return 1
+    log(f"{len(shot)} screens in {out}, IPC check: {', '.join(IPC_EXPECTED)}")
     return 0
 
 

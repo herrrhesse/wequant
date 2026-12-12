@@ -9,7 +9,12 @@
 //!   `ready <name>`: the page is open and has settled; the app goes on once a file `<name>.done` appears beside
 //!   WQ_SCREENS_OUT, which the workflow writes after its capture;
 //!   `slow <name>`: the page still showed a loading text or spinner after SETTLE_MAX (its `ready` follows anyway);
-//!   `done` after the last page, then the app exits; or `error <what>`, and the app exits with 1.
+//!   `ipc <outcome>`, after the last page: what the page got from the app's one command through the real IPC
+//!   (`invoke("op", {name: "labels"})`), the ErrorBody's first code (`not_ported` while nothing is ported), else
+//!   `answered` or `refused <why>`;
+//!   `event <outcome>`: `heard` when the page, listening to `wq:job` through the IPC, got the job event the app sent and
+//!   then stopped listening; else what went wrong;
+//!   `done` after them, then the app exits; or `error <what>`, and the app exits with 1.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -17,7 +22,10 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use serde_json::{Value, json};
 use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, Runtime, WebviewWindow};
+
+use crate::jobs;
 
 /// The window's size in every capture: the default config's.
 const SIZE: LogicalSize<f64> = LogicalSize::new(1440.0, 960.0);
@@ -33,6 +41,8 @@ const POLL: Duration = Duration::from_millis(500);
 const ANSWER_MAX: Duration = Duration::from_secs(5);
 /// How long the workflow may take to capture a page.
 const CAPTURE_MAX: Duration = Duration::from_secs(300);
+/// How long each step of the IPC check may take.
+const IPC_MAX: Duration = Duration::from_secs(20);
 
 /// The app is on screen: the page has loaded and React has mounted it.
 const LOADED: &str = r#"document.readyState === "complete" && document.querySelector(".app") !== null"#;
@@ -42,6 +52,35 @@ const SETTLED: &str = r#"(() => {
   return document.readyState === "complete" && document.querySelector(".app") !== null
     && !/正在(读取|检查|更新预览|试算|统计)/.test(text) && document.querySelector(".spinner") === null;
 })()"#;
+/// The IPC check, as the page's IPC transport does it (frontend/src/api/ipc.ts) but through window.__TAURI_INTERNALS__,
+/// since the dev window's page talks HTTP: call `op` and listen to `wq:job`; the outcomes go to window.__wqIpc.
+const IPC_START: &str = r#"(() => {
+  const tauri = window.__TAURI_INTERNALS__;
+  const check = (window.__wqIpc = { op: null, listening: null, heard: false, unlistened: null });
+  if (!tauri) {
+    check.op = check.listening = "refused no __TAURI_INTERNALS__";
+    return true;
+  }
+  const failed = (e) => "refused " + (typeof e === "string" ? e : JSON.stringify(e));
+  const code = (e) => (e && typeof e.exit === "number" && Array.isArray(e.detail) && e.detail[0] ? e.detail[0].code : failed(e));
+  tauri.invoke("op", { name: "labels", request: {} }).then(() => (check.op = "answered"), (e) => (check.op = code(e)));
+  const handler = tauri.transformCallback((event) => (check.heard = check.heard || (event.payload && event.payload.id === 0)));
+  tauri.invoke("plugin:event|listen", { event: "wq:job", target: { kind: "Any" }, handler })
+    .then((id) => (check.listening = id), (e) => (check.listening = failed(e)));
+  return true;
+})()"#;
+/// Both have answered.
+const IPC_STARTED: &str = r#"!!window.__wqIpc && window.__wqIpc.op !== null && window.__wqIpc.listening !== null"#;
+/// The job event the app sends has arrived.
+const IPC_HEARD: &str = r#"!!window.__wqIpc && window.__wqIpc.heard === true"#;
+/// Stop listening.
+const IPC_UNLISTEN: &str = r#"(() => {
+  const check = window.__wqIpc;
+  window.__TAURI_INTERNALS__.invoke("plugin:event|unlisten", { event: "wq:job", eventId: check.listening })
+    .then(() => (check.unlistened = "ok"), (e) => (check.unlistened = "refused " + String(e)));
+  return true;
+})()"#;
+const IPC_UNLISTENED: &str = r#"!!window.__wqIpc && window.__wqIpc.unlistened !== null"#;
 
 /// Start walking the pages in the background if WQ_SCREENS asks for it; otherwise the app runs as usual.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
@@ -94,7 +133,50 @@ fn walk<R: Runtime>(app: &AppHandle<R>, pages: &[(String, String)], out: &Path) 
         say(out, &format!("ready {name}"));
         captured(&out.with_file_name(format!("{name}.done")))?;
     }
+    ipc(app, &window, out)
+}
+
+/// The page calls the app's one command and listens to job events through the real IPC, which proves the command, the
+/// capability and the IPC channel in this webview; the app sends one job event (id 0) and the page stops listening.
+/// The outcomes go to the progress file (`ipc ...`, `event ...`); the workflow judges them.
+fn ipc<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>, out: &Path) -> Result<(), String> {
+    window.eval(IPC_START).map_err(|e| e.to_string())?;
+    if !wait(window, IPC_STARTED, IPC_MAX, 1) {
+        return Err(format!("the IPC check got no answer in {} s", IPC_MAX.as_secs()));
+    }
+    let check = state(window)?;
+    say(out, &format!("ipc {}", text(&check["op"])));
+    let event = if check["listening"].is_u64() {
+        let job = json!({"id": 0, "kind": "screens", "state": "running", "seq": 0});
+        jobs::emit_job(app, &job).map_err(|e| e.to_string())?;
+        let heard = wait(window, IPC_HEARD, IPC_MAX, 1);
+        window.eval(IPC_UNLISTEN).map_err(|e| e.to_string())?;
+        let unlistened = if wait(window, IPC_UNLISTENED, IPC_MAX, 1) {
+            text(&state(window)?["unlistened"])
+        } else {
+            "no answer".to_owned()
+        };
+        match (heard, unlistened.as_str()) {
+            (true, "ok") => "heard".to_owned(),
+            (true, _) => format!("heard, unlisten {unlistened}"),
+            (false, _) => format!("not heard in {} s, unlisten {unlistened}", IPC_MAX.as_secs()),
+        }
+    } else {
+        text(&check["listening"])
+    };
+    say(out, &format!("event {event}"));
     Ok(())
+}
+
+/// window.__wqIpc as the page holds it.
+fn state<R: Runtime>(window: &WebviewWindow<R>) -> Result<Value, String> {
+    let answer = answer(window, "window.__wqIpc").ok_or("no answer from the page")?;
+    serde_json::from_str(&answer).map_err(|e| format!("the page answered {answer:?}: {e}"))
+}
+
+/// A string as itself, anything else as JSON.
+fn text(value: &Value) -> String {
+    value.as_str().map_or_else(|| value.to_string(), str::to_owned)
 }
 
 fn main_window<R: Runtime>(app: &AppHandle<R>) -> Result<WebviewWindow<R>, String> {
@@ -138,14 +220,20 @@ fn wait<R: Runtime>(window: &WebviewWindow<R>, script: &str, max: Duration, time
     false
 }
 
-/// The script's answer is `true`. WebKitGTK drops the answer of a script run before the page's first load commits:
-/// the sender goes with it, and that counts as no.
+/// The script's answer is `true`.
 fn ask<R: Runtime>(window: &WebviewWindow<R>, script: &str) -> bool {
+    answer(window, script).is_some_and(|answer| answer.trim() == "true")
+}
+
+/// The script's answer as JSON, if it came within ANSWER_MAX. WebKitGTK drops the answer of a script run before the
+/// page's first load commits: the sender goes with it, and that counts as none.
+fn answer<R: Runtime>(window: &WebviewWindow<R>, script: &str) -> Option<String> {
     let (tx, rx) = mpsc::channel();
     let asked = window.eval_with_callback(script, move |answer: String| {
         let _ = tx.send(answer);
     });
-    asked.is_ok() && rx.recv_timeout(ANSWER_MAX).is_ok_and(|answer| answer.trim() == "true")
+    asked.ok()?;
+    rx.recv_timeout(ANSWER_MAX).ok()
 }
 
 /// Wait for the workflow's `<name>.done`.
