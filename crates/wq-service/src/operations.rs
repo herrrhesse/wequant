@@ -1,0 +1,192 @@
+//! The operations of the Rust version: each one's name, request and result type, and its function once it is
+//! ported. The order is the Python contract's (contract.OPERATIONS), so `schema` lists them the same way.
+//!
+//! Only the operations the plan keeps for certain are here: "迁移：计算和产品功能" and "迁移：读数据", plus the
+//! strategy operations added since (strategy_import_preview, strategy_code_check, strategy_code_reference).
+
+use std::borrow::Cow;
+
+use schemars::{JsonSchema, SchemaGenerator};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+use crate::json::JsonValue;
+use crate::models::*;
+use crate::types::{Exit, JobOutput};
+use crate::{Context, ops};
+
+/// One operation.
+pub struct Operation {
+    pub name: &'static str,
+    /// The request model's schema name.
+    pub request: fn() -> Cow<'static, str>,
+    /// The result model's schema name.
+    pub result: fn() -> Cow<'static, str>,
+    /// Adds the request and result models to a generator.
+    pub(crate) schemas: fn(&mut SchemaGenerator),
+    /// The operation on a validated request: its result's JSON, or the ErrorBody of its failure.
+    pub(crate) run: fn(JsonValue, &Context) -> Result<String, ErrorBody>,
+    /// Whether the Rust version computes it yet; not: a valid request fails with not_ported.
+    pub ported: bool,
+}
+
+/// The result of a ported operation, or its failure.
+pub type Answer<R> = Result<R, ErrorBody>;
+
+fn run<Q: DeserializeOwned, R: Serialize>(
+    value: JsonValue,
+    context: &Context,
+    operation: fn(Q, &Context) -> Answer<R>,
+) -> Result<String, ErrorBody> {
+    // The validator accepted the value, so it reads; a failure here is a bug of the validator.
+    let request: Q = serde_json::from_str(&value.to_json()).map_err(|e| {
+        ErrorBody::new(
+            Exit::Internal,
+            format!("ValueError: request does not read: {e}"),
+            vec![],
+            true,
+        )
+    })?;
+    let result = operation(request, context)?;
+    Ok(serde_json::to_string(&result).expect("a result serializes"))
+}
+
+/// The failure of an operation the Rust version does not compute yet, as wq op reports it (crates/wq-cli).
+pub fn not_ported(name: &str) -> ErrorBody {
+    let message = format!("operation {name} is not in the Rust version yet");
+    let mut body = ErrorBody::one(Exit::Usage, "not_ported", message);
+    body.detail[0].hint = Some(NOT_PORTED_HINT.to_string());
+    body
+}
+
+pub const NOT_PORTED_HINT: &str = "这个操作还没有移植到 Rust 版，请先用 Python 版（wequant）";
+
+macro_rules! operations {
+    ($($name:ident: $request:ty => $result:ty $(= $operation:path)?;)*) => {
+        pub const OPERATIONS: &[Operation] = &[$(
+            Operation {
+                name: stringify!($name),
+                request: <$request as JsonSchema>::schema_name,
+                result: <$result as JsonSchema>::schema_name,
+                schemas: |generator| {
+                    generator.subschema_for::<$request>();
+                    generator.subschema_for::<$result>();
+                },
+                run: operations!(@run $name, $request, $result $(, $operation)?),
+                ported: operations!(@ported $($operation)?),
+            },
+        )*];
+    };
+    (@run $name:ident, $request:ty, $result:ty, $operation:path) => {
+        |value, context| run::<$request, $result>(value, context, $operation)
+    };
+    (@run $name:ident, $request:ty, $result:ty) => {
+        |_, _| Err(not_ported(stringify!($name)))
+    };
+    (@ported $operation:path) => { true };
+    (@ported) => { false };
+}
+
+operations! {
+    data_status: StatusRequest => DataStatus;
+    data_calendar: CalendarRequest => Calendar;
+    data_securities: SecuritiesRequest => Securities;
+    data_bars: BarsRequest => Bars;
+    data_issues: IssuesRequest => Issues;
+    data_delistings: DelistingsRequest => Delistings;
+    data_index_bars: IndexBarsRequest => IndexBars;
+    expr_check: ExprRequest => ExprCheck;
+    expr_eval: EvalRequest => EvalResult;
+    expr_indicators: IndicatorsRequest => Indicators;
+    formula_check: FormulaRequest => FormulaCheck;
+    formula_trial: TrialRequest => Trial;
+    formula_format: FormatRequest => Formatted;
+    formula_vocab: VocabRequest => Vocab = ops::formula_vocab::formula_vocab;
+    strategy_validate: StrategyRequest => StrategyCheck;
+    strategy_summary: StrategyRequest => StrategySummary;
+    strategy_schema: StrategySchemaRequest => StrategySchema = ops::strategy_schema;
+    strategy_save: SaveRequest => SavedVersion;
+    strategy_list: StrategyListRequest => StrategyList;
+    strategy_versions: VersionsRequest => StrategyVersions;
+    strategy_show: ShowRequest => SavedStrategy;
+    strategy_archive: ArchiveRequest => StrategyInfo;
+    strategy_export: ExportStrategyRequest => Exported;
+    strategy_import_preview: StrategyFileText => ImportPreview;
+    strategy_import: StrategyImportRequest => StrategiesImported;
+    strategy_schedule: ScheduleRequest => Schedule;
+    strategy_templates: TemplatesRequest => Templates;
+    strategy_code_check: CodeCheckRequest => CodeCheck;
+    strategy_code_reference: CodeReferenceRequest => CodeReference;
+    pools_list: PoolsListRequest => PoolList;
+    pools_show: PoolRequest => PoolOut;
+    pools_save: PoolSaveRequest => PoolOut;
+    pools_delete: PoolRequest => PoolOut;
+    pools_parse: ParseRequest => ParsedStocks;
+    pools_from_index: IndexPoolRequest => IndexPool;
+    pools_export: PoolRequest => PoolCsv;
+    pools_import: PoolImportRequest => PoolImported;
+    screen: ScreenRequest => ScreenResult;
+    backtest: BacktestRequest => BacktestResult;
+    runs_list: RunsListRequest => RunsPage;
+    runs_show: RunRequest => RunDetail;
+    runs_report: RunRequest => RunReport;
+    runs_rerun: RunRequest => RunComparison;
+    runs_diff: RunDiffRequest => RunDiff;
+    runs_orders: OrdersRequest => OrdersPage;
+    runs_day: RunDayRequest => RunDay;
+    runs_anomalies: AnomaliesRequest => AnomaliesPage;
+    runs_pin: PinRunRequest => SettingsOut;
+    runs_delete: DeleteRunRequest => RunDeleted;
+    runs_export: ExportRunRequest => Exported;
+    runs_import: ImportRequest => RunImported;
+    explain: ExplainRequest => Explain;
+    jobs_start: JobStartRequest => JobInfo;
+    jobs_list: JobsListRequest => JobList;
+    jobs_show: JobRef => JobInfo;
+    jobs_cancel: JobRef => JobInfo;
+    jobs_result: JobRef => JobOutput;
+    storage_usage: UsageRequest => StorageUsage;
+    storage_cleanup: CleanupRequest => Cleanup;
+    settings_show: SettingsRequest => SettingsOut;
+    settings_update: SettingsUpdate => SettingsOut;
+    labels: LabelsRequest => Labels = ops::labels::labels;
+    schema: SchemaRequest => ServiceSchema = ops::schema;
+}
+
+/// The operation called name.
+pub fn find(name: &str) -> Option<&'static Operation> {
+    OPERATIONS.iter().find(|o| o.name == name)
+}
+
+/// The contract's other operations, in its order: building and updating the store, data roots, the expert pipeline
+/// (plan: "迁移：建库更新", "简化", "删除", "只留专家管线"), not typed here until the plan settles what of them the Rust
+/// version keeps. Any request to them fails with not_ported, unchecked.
+pub const UNTYPED: &[&str] = &[
+    "data_check",
+    "data_index_check",
+    "data_names",
+    "data_update",
+    "data_use_version",
+    "data_pin_version",
+    "data_export",
+    "data_import",
+    "data_use_home",
+    "data_relocate",
+    "fs_places",
+    "fs_list",
+    "fs_mkdir",
+    "setup_status",
+    "setup_save",
+    "data_build_estimate",
+    "data_build",
+    "data_backfill",
+    "data_extend_estimate",
+    "data_extend",
+    "data_own_check",
+    "data_own_import",
+    "data_verify_submit",
+    "data_verify_list",
+    "data_resolve_list",
+    "data_resolve_approve",
+    "data_resolve_reject",
+];

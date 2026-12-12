@@ -1,0 +1,193 @@
+# The desktop app (src-tauri, Tauri 2): its checks, its installers on Linux and Windows, an update from v0.1 to v0.2
+# through the real updater, and screens of the real pages in its window on both webviews. The workspace's own Rust job
+# (ci.yml) leaves the app out: it needs WebKitGTK on Linux.
+name: Desktop
+
+on:
+  pull_request:
+    paths:
+      - "src-tauri/**"
+      - "frontend/**"
+      - "crates/wq-service/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "tools/desktop/**"
+      - "about.toml"
+      - ".github/workflows/desktop.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: WebKitGTK and the other libraries Tauri builds against
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev
+      - name: The toolchain rust-toolchain.toml names
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: desktop-check
+      - run: cargo fmt -p wq-app --check
+      - run: cargo clippy -p wq-app --all-targets -- -D warnings
+      - run: cargo clippy -p wq-app --all-targets --features update-test -- -D warnings
+      - run: cargo clippy -p wq-app --all-targets --features screens -- -D warnings
+      - run: cargo test -p wq-app
+
+  # The third-party license file (frontend/public/THIRD-PARTY-LICENSES.md) must be what the current dependencies give:
+  # rebuilt here, it fails on any difference. (Their licenses themselves: cargo deny check in ci.yml, root deny.toml.)
+  licenses:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
+      - name: Build the pages (lists the npm packages they bundle)
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+      - name: Regenerate the license file
+        run: python tools/desktop/licenses.py
+      - name: Compare with the committed one
+        run: |
+          if ! git diff --exit-code --stat -- frontend/public/THIRD-PARTY-LICENSES.md; then
+            echo "::error::THIRD-PARTY-LICENSES.md is out of date. Run python tools/desktop/licenses.py after npm run build, and commit it."
+            git diff -- frontend/public/THIRD-PARTY-LICENSES.md | head -200
+            exit 1
+          fi
+
+  installers:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            bundles: appimage,deb
+            update: appimage
+          - os: windows-latest
+            bundles: nsis,msi
+            update: nsis
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      # Installers carry no debug info (the workspace's release profile keeps some for the benchmarks).
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_STRIP: "symbols"
+    steps:
+      - uses: actions/checkout@v4
+      - name: WebKitGTK, AppImage tools, and a display and FUSE for the update test
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev patchelf file xdg-utils libfuse2 xvfb
+      - name: The toolchain rust-toolchain.toml names
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: desktop-installers
+      - uses: actions/cache@v4
+        if: runner.os == 'Linux'
+        with:
+          path: ~/.cache/tauri
+          key: tauri-tools-${{ runner.os }}-2.13
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: frontend
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: tauri-cli@2.13.0
+      - name: A throwaway updater key for this run
+        run: python tools/desktop/ci.py key "${{ runner.temp }}/key"
+      - name: Installers (v0.1.0, signed with the throwaway key)
+        run: python tools/desktop/ci.py build --key "${{ runner.temp }}/key" --version 0.1.0 --bundles ${{ matrix.bundles }} --out "${{ runner.temp }}/installers"
+      - name: Installer sizes
+        shell: bash
+        run: python tools/desktop/ci.py sizes "${{ runner.temp }}/installers" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ runner.os }}
+          path: ${{ runner.temp }}/installers
+          retention-days: 7
+      - name: Update test, old version (0.1.0, updater on 127.0.0.1)
+        run: python tools/desktop/ci.py build --key "${{ runner.temp }}/key" --version 0.1.0 --bundles ${{ matrix.update }} --update-test --out "${{ runner.temp }}/v1"
+      - name: Update test, new version (0.2.0)
+        run: python tools/desktop/ci.py build --key "${{ runner.temp }}/key" --version 0.2.0 --bundles ${{ matrix.update }} --update-test --out "${{ runner.temp }}/v2"
+      - name: Update test, 0.1.0 updates itself to 0.2.0
+        run: python tools/desktop/ci.py update-test --old "${{ runner.temp }}/v1" --new "${{ runner.temp }}/v2"
+
+  # The real pages in the app's own window, captured on both webviews (tools/desktop/screens.py): a dev build whose
+  # window loads the Vite dev server in front of `wequant serve` on a demo home.
+  screens:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: WebKitGTK, a display, ImageMagick for the captures, and the CJK fonts a Chinese desktop has
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev xvfb imagemagick fonts-noto-cjk
+      - name: The toolchain rust-toolchain.toml names
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: desktop-screens
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: frontend
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen
+      - name: The app, a dev build (its window loads devUrl) with the screens feature
+        run: cargo build -p wq-app --features screens
+      - name: Screens of the pages
+        run: uv run --frozen python tools/desktop/screens.py --out "${{ runner.temp }}/screens"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens-${{ runner.os }}
+          path: ${{ runner.temp }}/screens
+          retention-days: 7

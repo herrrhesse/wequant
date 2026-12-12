@@ -1,0 +1,25 @@
+[package]
+name = "wq-source"
+description = "The BaoStock TCP client and its recorded responses (P3)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# A BaoStock stand-in on 127.0.0.1 that answers in the real wire format with synthetic numbers (decision D20), for the
+# tests of this crate and of the crates above it (wq-data).
+fake = []
+
+[dependencies]
+crc32fast = "1.5"
+flate2 = "1.1"
+serde_json = "1.0"
+
+[dev-dependencies]
+wq-source = { path = ".", features = ["fake"] }

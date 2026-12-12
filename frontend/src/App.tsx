@@ -1,7 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, useEffect, useSyncExternalStore } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { useCall } from "./api/client";
 import { backendState } from "./api/http";
+import { AboutDialog } from "./components/AboutDialog";
 import { Header } from "./components/Header";
 import { BackendDown } from "./components/Problem";
 import { setBook, useLabels } from "./labels";
@@ -21,6 +22,8 @@ const SetupPage = lazy(() => import("./pages/setup/SetupPage").then((m) => ({ de
 
 export function App() {
   const prefs = usePrefs();
+  const [about, setAbout] = useState(false);
+  const closeAbout = useCallback(() => setAbout(false), []);
   const route = useRoute();
   const down = useSyncExternalStore(backendState.subscribe, backendState.get);
   const client = useQueryClient();
@@ -64,6 +67,13 @@ export function App() {
             )}
           </Suspense>
         )}
+        <footer className="app-foot">
+          {/* Needs no backend: it opens even when the backend is down or the data folder is not set up. */}
+          <button type="button" className="link-btn" aria-haspopup="dialog" onClick={() => setAbout(true)}>
+            {tx.about.footer(__APP_VERSION__)}
+          </button>
+        </footer>
+        {about && <AboutDialog onClose={closeAbout} />}
       </div>
     </UiContext.Provider>
   );

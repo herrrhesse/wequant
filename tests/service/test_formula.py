@@ -44,6 +44,15 @@ def test_a_refused_formula_comes_back_with_its_place_and_a_chinese_hint():
     assert issue.hint.startswith("MACD 是指标，不是函数")
 
 
+def test_an_unclosed_comment_comes_back_as_a_syntax_error_at_its_brace():
+    found = formula_check(FormulaRequest(text="{ abc"))
+    issue = found.errors[0]
+    assert (found.ok, issue.code, issue.line, issue.col, issue.end_col, issue.token) == (
+        False, "formula_syntax", 1, 1, 2, "{"
+    )  # fmt: skip
+    assert issue.hint == "注释少了右大括号 }：每个 { 都要有一个 } 结尾"
+
+
 def test_a_back_adjusted_price_against_a_constant_is_a_warning_with_the_raw_name_to_use():
     found = formula_check(FormulaRequest(text="C>5"))
     assert found.ok and [(w.code, "RAW_CLOSE" in w.hint) for w in found.warnings] == [("adjusted_level", True)]

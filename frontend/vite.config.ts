@@ -1,15 +1,21 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv } from "vite";
+import { appVersion, npmLicenses } from "./scripts/npm-licenses.mjs";
 
 // /api goes to `wequant serve` (127.0.0.1 only, no CORS). Its port comes from WQ_API_PORT (environment or .env.local);
 // without it there is no proxy and the pages say the backend is not running.
+// The proxy sends serve's own Host (changeOrigin), since serve answers only requests addressed to it; so it is Vite
+// that turns away pages reaching this dev server under another name (DNS rebinding): keep its default allowedHosts,
+// and keep CORS off so a page of another site cannot read /api/token through the proxy either.
+// A build also lists the npm packages it bundles, for the third-party license file (tools/desktop/licenses.py).
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, ".", "WQ_");
-  const proxy = env.WQ_API_PORT ? { "/api": { target: `http://127.0.0.1:${env.WQ_API_PORT}`, changeOrigin: false } } : undefined;
+  const proxy = env.WQ_API_PORT ? { "/api": { target: `http://127.0.0.1:${env.WQ_API_PORT}`, changeOrigin: true } } : undefined;
   return {
-    plugins: [react()],
+    plugins: [react(), npmLicenses("../target/licenses/npm.json")],
     base: "./",
-    server: { host: "127.0.0.1", port: Number(env.WQ_WEB_PORT || 5173), proxy },
-    preview: { host: "127.0.0.1", port: Number(env.WQ_WEB_PORT || 4173), proxy },
+    define: { __APP_VERSION__: JSON.stringify(appVersion()) },
+    server: { host: "127.0.0.1", port: Number(env.WQ_WEB_PORT || 5173), proxy, cors: false },
+    preview: { host: "127.0.0.1", port: Number(env.WQ_WEB_PORT || 4173), proxy, cors: false },
   };
 });

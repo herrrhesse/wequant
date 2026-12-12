@@ -1,0 +1,5 @@
+# The Rust version every build uses, on CI and locally.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

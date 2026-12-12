@@ -1,0 +1,44 @@
+# The Rust rewrite (P0): one workspace, one crate per layer. Each crate starts empty; its phase fills it in.
+[workspace]
+resolver = "3"
+members = [
+    "crates/wq-kernels",
+    "crates/wq-store",
+    "crates/wq-source",
+    "crates/wq-data",
+    "crates/wq-core",
+    "crates/wq-service",
+    "crates/wq-cli",
+    "src-tauri",
+]
+# Plain cargo build / test / clippy leave the desktop app out: it needs the system's WebKitGTK headers on Linux and
+# builds all of Tauri. Its checks and installers run in .github/workflows/desktop.yml (cargo ... -p wq-app).
+default-members = [
+    "crates/wq-kernels",
+    "crates/wq-store",
+    "crates/wq-source",
+    "crates/wq-data",
+    "crates/wq-core",
+    "crates/wq-service",
+    "crates/wq-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+repository = "https://github.com/herrrhesse/wequant"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+float_cmp = "allow"  # the kernels compare floats exactly on purpose, as the Python version does
+
+[profile.release]
+debug = 1
+
+[profile.bench]
+debug = 1
