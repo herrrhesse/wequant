@@ -4,18 +4,20 @@ Python results, saved as .npy beside a cases.json the Rust tests read and compar
 The grids hold what the kernels must get right: suspensions, late listings and delistings, a column with fewer bars
 than the windows, an empty column, ±inf (no value), ties, constant runs, signed zeros, negatives and large magnitudes.
 They are generated, not committed (D20 keeps data files out of the repository): run this before cargo test.
-Run: uv run python -m tools.diff.kernel_fixtures [--out DIR]   (default: crates/wq-kernels/tests/fixtures)
+Run: uv run python -m tools.fixtures kernels (tools.fixtures writes every set), or
+     uv run python -m tools.diff.kernel_fixtures [--out DIR]   (default: crates/wq-kernels/tests/fixtures)
+Both write into a new directory and put it in the old one's place only when every file is written.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import shutil
 from pathlib import Path
 
 import numpy as np
 
+from tools.fixtures import replace
 from wequant import ops
 
 SEED = 20261212
@@ -170,9 +172,9 @@ def cases() -> list[dict]:
 
 
 def write(out: Path) -> list[dict]:
-    """The inputs and each case's Python result as .npy under out, with cases.json; out is emptied first."""
-    shutil.rmtree(out, ignore_errors=True)
-    out.mkdir(parents=True)
+    """The inputs and each case's Python result as .npy under out (made if missing), with cases.json. Into an empty
+    directory: tools.fixtures.replace gives one and swaps it in, so a failure here leaves the old fixtures whole."""
+    out.mkdir(parents=True, exist_ok=True)
     grids = inputs(np.random.default_rng(SEED))
     for name, grid in grids.items():
         np.save(out / f"input-{name}.npy", np.ascontiguousarray(grid))
@@ -197,7 +199,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--out", type=Path, default=OUT)
     args = parser.parse_args(argv)
-    found = write(args.out)
+    found = []
+    replace(args.out, lambda into: found.extend(write(into)))
     print(f"{len(found)} cases, {len({c['op'] for c in found})} operators -> {args.out}")
     return 0
 
