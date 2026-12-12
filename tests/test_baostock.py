@@ -1,5 +1,6 @@
 import datetime as dt
 import socket
+import sys
 import threading
 
 import pytest
@@ -13,6 +14,7 @@ from wequant.data.sources.baostock import (
     BaoStock,
     BaoStockError,
     GuardedSocket,
+    SourceMissing,
     from_baostock,
     to_baostock,
 )
@@ -166,3 +168,11 @@ def test_a_dead_connection_fails_the_login_instead_of_hanging(silent, released, 
     thread.join(5)
     assert not thread.is_alive(), "the login hangs on a dead connection"
     assert [error.code for error in errors] == ["10002007"]
+
+
+def test_a_missing_baostock_package_is_source_missing_naming_the_module(monkeypatch):
+    """Without the package, a login says what is not installed instead of raising Python's ModuleNotFoundError."""
+    monkeypatch.setitem(sys.modules, "baostock", None)  # an import of baostock now fails as if it were not installed
+    with pytest.raises(SourceMissing) as caught:
+        BaoStock().login()
+    assert caught.value.module == "baostock"

@@ -363,6 +363,10 @@ ERROR_CODES = {
     "no_file": ("没有这个文件", "要导入的文件不存在"),
     "no_stock_basic": ("没有股票基础信息", "还没有从 BaoStock 取过股票基础信息（stock_basic）"),
     "source_unreachable": ("连不上 BaoStock", "BaoStock 无法访问或登录失败，数据库没有改动"),
+    "source_missing": (
+        "缺少 BaoStock 组件",
+        "没有安装 BaoStock 组件（Python 包 baostock），没法下载数据；数据库没有改动",
+    ),
     "store_exists": ("已经有数据", "这个数据目录里已经有数据：请换一个空的数据目录再导入"),
     "store_busy": ("数据库正在被占用", "另一个写入或 BaoStock 任务正在进行，请稍后再试；数据库没有改动"),
     "no_store": ("没有数据库", "数据目录里还没有数据库"),

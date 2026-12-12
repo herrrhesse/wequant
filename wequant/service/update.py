@@ -1,24 +1,21 @@
 """data update: the daily update from BaoStock (S2.5), as a command, a route and a background job.
 
 Failures leave the store as it was and answer with an exit code: UNREACHABLE when BaoStock cannot be reached or logged
-in to, LOCKED while another writer or BaoStock session runs, INTERRUPTED when cancelled.
+in to, or is not installed; LOCKED while another writer or BaoStock session runs; INTERRUPTED when cancelled.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import logging
-import socket
 from typing import Literal
 
 from wequant.data.build import join
-from wequant.data.merge import RawDataError, StalePlan
-from wequant.data.sources.baostock import BaoStock, BaoStockError
-from wequant.data.store import StoreLocked
-from wequant.data.update import Outcome, RawRejected, UpdateCancelled, update
-from wequant.service.base import Check, Context, ErrorDetail, Model, guarded, manifest, named
-from wequant.service.errors import Exit, ServiceError
+from wequant.data.merge import RawDataError
+from wequant.data.update import Outcome, RawRejected, update
+from wequant.service.base import Check, Context, Model, manifest, named
 from wequant.service.labels import update_text
+from wequant.service.sessions import baostock
 from wequant.service.storage import tidy
 
 log = logging.getLogger(__name__)
@@ -65,22 +62,13 @@ def data_update(request: UpdateRequest, context: Context = Context()) -> UpdateR
     before = store.read_table("calendar", columns=["date"], manifest=base)["date"].max()
     now = dt.datetime.fromisoformat(context.clock()) if context.clock else dt.datetime.now(dt.UTC)
     try:
-        with guarded(), BaoStock() as source:
+        with baostock() as source:
             outcome = update(store, source, now, context.progress, context.cancel)
             if outcome.status == "updated":  # a data root built by index: its new members' history (S2.11)
                 outcome.joined = join(store, source, before, now, context.progress, context.cancel)
     except (RawDataError, RawRejected) as error:
         problems = getattr(error, "problems", [str(error)])
         outcome = Outcome("rejected", base["version"])
-    except UpdateCancelled as error:
-        raise ServiceError(Exit.INTERRUPTED, str(error)) from None
-    except (StoreLocked, StalePlan) as error:
-        raise ServiceError(Exit.LOCKED, str(error), [ErrorDetail(code="store_busy", message=str(error))]) from None
-    except (BaoStockError, ConnectionError, TimeoutError, socket.gaierror) as error:
-        message = f"BaoStock cannot be reached: {error}"
-        raise ServiceError(
-            Exit.UNREACHABLE, message, [ErrorDetail(code="source_unreachable", message=message)]
-        ) from None
     else:
         problems = []
     log.info("update: %s, %d days, %d requests", outcome.status, len(outcome.days), outcome.requests)

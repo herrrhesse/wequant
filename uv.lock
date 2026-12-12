@@ -833,6 +833,7 @@ cli = [
     { name = "pydantic" },
 ]
 server = [
+    { name = "baostock" },
     { name = "cyclopts" },
     { name = "fastapi" },
     { name = "pydantic" },
@@ -853,6 +854,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "baostock", marker = "extra == 'baostock'", specifier = ">=0.9.4" },
+    { name = "baostock", marker = "extra == 'server'", specifier = ">=0.9.4" },
     { name = "cyclopts", marker = "extra == 'cli'", specifier = ">=5.4" },
     { name = "cyclopts", marker = "extra == 'server'", specifier = ">=5.4" },
     { name = "fastapi", marker = "extra == 'server'", specifier = ">=0.162.4" },

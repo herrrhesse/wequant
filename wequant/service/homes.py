@@ -176,10 +176,8 @@ def setup_save(request: SetupSaveRequest, context: Context = Context()) -> Setup
     if request.clear:
         user_config.update(setup=None)
     else:
-        given = request.model_dump(exclude={"clear"}, exclude_unset=True)
-        saved = user_config.load().get("setup") or {}
-        stamp = (context.clock or _now)()
-        user_config.update(setup={**saved, **given, "updated_at": stamp})
+        given = request.model_dump(exclude={"clear"}, exclude_unset=True) | {"updated_at": (context.clock or _now)()}
+        user_config.change(lambda settings: settings | {"setup": (settings.get("setup") or {}) | given})
     return setup_status(SetupStatusRequest(), context)
 
 
