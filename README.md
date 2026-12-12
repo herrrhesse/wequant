@@ -52,12 +52,14 @@ seed always writes the same bytes, so end-to-end tests run on it.
   like the command, only calls the service.
 - `tools/`: command-line jobs: fetch, merge, data checks and reports. `tools/investment_data/` is a temporary seed
   import and not part of the package.
+- `crates/`: the Rust rewrite, one Cargo workspace with a crate per layer (see "The Rust rewrite" below).
 
 ## Windows and Linux (W0)
 
 wequant runs on Linux and Windows alike; GitHub Actions runs the tests on both on every push to main and every pull
 request (`.github/workflows/ci.yml`: Linux also runs ruff, Windows also times the first numba compile and runs the
-frontend's `npm run e2e`).
+frontend's `npm run e2e`; on both, the Rust workspace is formatted, linted with warnings as errors, tested and its
+dependencies checked by `cargo deny`).
 
 - **Default places** (`wequant/paths.py`): the data root is `$WEQUANT_HOME`, else `~/.wequant` (Windows:
   `%LOCALAPPDATA%\WeQuant\data`); settings outside any data root go to `~/.config/wequant` (`$XDG_CONFIG_HOME`;
@@ -74,6 +76,28 @@ frontend's `npm run e2e`).
 - **Workers:** background jobs start `python -m wequant.service.worker`, or the hidden `wequant job-worker` command in
   a frozen build (W2). Text files are read and written as UTF-8 everywhere; paths with Chinese characters and spaces
   work.
+
+## The Rust rewrite (`crates/`)
+
+The Rust version grows beside the Python one, layer by layer, and each layer must answer as the Python one does before
+it replaces it. The toolchain is pinned in `rust-toolchain.toml` (rustup installs it on the first `cargo` call).
+
+```bash
+cargo test --workspace                       # all crates
+cargo build -p wq-cli                        # target/debug/wq
+echo '{}' | target/debug/wq op labels        # an operation's request on stdin, its JSON on stdout (or its ErrorBody)
+uv run python -m tools.diff labels --home DIR   # the same requests through both versions, differences by JSON path
+```
+
+- **Crates:** `wq-kernels` (the operators), `wq-store` (the data format), `wq-source` and `wq-data` (BaoStock, merge,
+  checks), `wq-core` (panel, expressions, account, backtest), `wq-service` (the operations and their contract types),
+  `wq-cli` (`wq`). Unsafe code is denied in every crate; `deny.toml` admits MIT, Apache-2.0 and Unicode-3.0 licenses
+  from crates.io only.
+- **`wq op <name>`** takes the operation names of the schema snapshot. One not ported yet fails with USAGE
+  `not_ported` (exit 2), an unknown one with `unknown_operation`; a body that is not a JSON object fails as the HTTP
+  API's does (`not_json`, `wrong_type`).
+- **`tools.diff`** compares parsed JSON: keys in any order, floats by their bits (NaN equals NaN, 0.0 is not -0.0),
+  int, float and bool never mixed. `--home` is required; `--wq` or `$WQ_BIN` names another binary.
 
 ## The wequant command
 
