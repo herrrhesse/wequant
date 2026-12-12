@@ -128,7 +128,7 @@ wequant runs show ID | report ID | rerun ID | diff A B | day ID DATE
 wequant runs orders ID [--code C] [--status S] [--side S] [--start D] [--end D] [--limit N] [--offset N]
 wequant runs anomalies ID [--channel C] [--code C] [--limit N] [--offset N]
 wequant runs pin ID [--unpin] | delete ID | export ID [--path FILE] | import FILE
-wequant strategy export ID [--history] [--path FILE] | import FILE
+wequant strategy export ID... [--history] [-o FILE] | import FILE [--pick 1,3 | --all]
 wequant strategy schedule --strategy S [--count N] [--data-version N]
 wequant settings show | set [--runs-limit-gb X] [--keep-versions N]
 wequant storage usage | cleanup [--dry-run]
@@ -662,13 +662,18 @@ uv run wequant data own-check FOLDER ; uv run wequant data own-import FOLDER   #
   `wequant storage usage` gives the bytes of the current data, other versions, panels and runs, the limits and what
   cleanup would free; `storage cleanup` frees it now.
 - **Exports and imports:** `data export` writes a version (its manifest and every file it reads) as a `.wqver` file,
-  `runs export` a run with its strategy as `.wqrun`, `strategy export` a strategy (its current version, or every
-  version with `--history`) as `.wqstrategy`; the default place is `<home>/exports/`. The same content always gives
-  the same file. `data import` adds a version as a new one, not the current one (reason 从文件导入; use it with
-  `data use`); `runs import` archives the run byte for byte under its id (rerunning it needs its version here);
-  `strategy import` saves under a new name and id when its own are taken. Under `wequant serve`, `GET
-  /api/exports/<name>` downloads an export and `PUT /api/imports/<name>` keeps an uploaded file for the import
-  operations (its path comes back).
+  `runs export` a run with its strategy as `.wqrun`; the default place is `<home>/exports/`. The same content always
+  gives the same file. `data import` adds a version as a new one, not the current one (reason 从文件导入; use it with
+  `data use`); `runs import` archives the run byte for byte under its id (rerunning it needs its version here). Under
+  `wequant serve`, `GET /api/exports/<name>` downloads an export and `PUT /api/imports/<name>` keeps an uploaded
+  `.wqver` or `.wqrun` for the import operations (its path comes back).
+- **Strategy files (S4.10):** a plain JSON file, as docs/strategy-json.md's 策略文件 describes. `strategy export ID`
+  writes one strategy as itself (a strategy written as code: its text byte for byte) to `<name>.json`; several ids,
+  or `--history`, write an array of `{name, mode, note, strategy, history}` to `策略-<date>.json`. `strategy import
+  FILE` lists the strategies a file holds with each one's static check; `--pick 1,3` or `--all` saves them under new
+  ids (a name taken gets " (2)"), all or none: one with an error saves nothing. The service takes the file's text
+  (`strategy_import_preview`, then `strategy_import` with the picks, each renamable and in form or code mode); at most
+  2 MB and 500 strategies. A round 2 `.wqstrategy` still imports; nothing writes one any more.
 - **A data root of links is read-only:** a commit, an import, a version cleanup, an update's raw fetch and deleting a
   run first check that the folders they would write or delete in resolve inside the data root; a folder that links
   elsewhere (a view built with symbolic links onto another store) refuses with USAGE `outside_data_root`, and

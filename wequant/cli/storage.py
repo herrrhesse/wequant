@@ -3,12 +3,14 @@ cleanup."""
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Annotated
 
-from cyclopts import App
+from cyclopts import App, Parameter
 
 from wequant import service
-from wequant.cli.commands import COMMON, FLAT, Common, app, data, run, runs, strategies
+from wequant.cli.commands import COMMON, FLAT, Common, app, data, read_code, run, runs, strategies
+from wequant.service import Exit, ServiceError
 from wequant.service.details import validated
 
 settings = app.command(App(name="settings", help="The data root's settings: the run archive's limit, versions kept."))
@@ -147,29 +149,80 @@ def runs_import(path: str, /, *, common: Common = COMMON) -> int:
 
 
 @strategies.command(name="export")
-def strategy_export(id: str, /, *, history: bool = False, path: str | None = None, common: Common = COMMON) -> int:
-    """Write a saved strategy to one .wqstrategy file: its name and current version, or every version.
+def strategy_export(
+    *ids: str,
+    history: bool = False,
+    output: Annotated[str | None, Parameter(name=["--output", "-o"])] = None,
+    common: Common = COMMON,
+) -> int:
+    """Write saved strategies to one JSON file: one strategy as itself, several (or with --history) as an array.
 
     Parameters
     ----------
-    id
-        A saved strategy id.
+    ids
+        Saved strategy ids.
     history
         Every saved version.
-    path
-        Where to write it (default: HOME/exports/ID.wqstrategy).
+    output
+        Where to write it (default: HOME/exports/NAME.json, or 策略-DATE.json for several).
     """
-    fields = {"id": id, "history": history, "path": path}
+    fields = {"ids": list(ids), "history": history, "path": output}
     return run(service.strategy_export, lambda: validated(service.ExportStrategyRequest, fields), common)
 
 
 @strategies.command(name="import")
-def strategy_import(path: str, /, *, common: Common = COMMON) -> int:
-    """Save the strategy in a .wqstrategy file, under a new name or id when its own are taken.
+def strategy_import(
+    path: str,
+    /,
+    *,
+    pick: str | None = None,
+    all_: Annotated[bool, Parameter(name="--all")] = False,
+    common: Common = COMMON,
+) -> int:
+    """List the strategies in a strategy file (JSON, or an old .wqstrategy); save them with --pick or --all, all or none.
 
     Parameters
     ----------
     path
-        A file strategy export wrote.
+        A strategy file.
+    pick
+        The strategies to save, by number: 1,3.
+    all_
+        Save every strategy in the file.
     """
-    return run(service.strategy_import, lambda: validated(service.ImportRequest, {"path": path}), common)
+    if pick is None and not all_:
+        request = lambda: validated(service.StrategyFileText, _file(path))  # noqa: E731
+        return run(service.strategy_import_preview, request, common, human=_preview_text)
+
+    def request() -> service.StrategyImportRequest:
+        if pick is not None and all_:
+            raise ServiceError(Exit.USAGE, "give --pick or --all, not both")
+        picks = None if all_ else [{"n": n.strip()} for n in (pick or "").split(",")]
+        return validated(service.StrategyImportRequest, _file(path) | {"picks": picks})
+
+    return run(service.strategy_import, request, common, human=_imported_text)
+
+
+def _file(path: str) -> dict:
+    return {"text": read_code(path), "file_name": Path(path).name}
+
+
+def _preview_text(result: service.ImportPreview) -> str:
+    """The file's own issues, then one line per strategy: number, name, mode, versions, and its summary or first
+    issue."""
+    lines = [f"{at(issue)}\t{issue.code}\t{issue.text}" for issue in result.issues]
+    for item in result.items:
+        first = item.issues[0] if item.issues else None
+        said = item.summary if item.ok else f"{at(first)} {first.text}" if first else ""
+        state = "ok" if item.ok else f"{item.errors} error(s)"
+        lines.append(f"{item.n}\t{item.name}\t{item.mode}\t{item.versions} version(s)\t{state}\t{said}")
+    return "\n".join(lines)
+
+
+def _imported_text(result: service.StrategiesImported) -> str:
+    return "\n".join(f"{s.n}\t{s.id}\t{s.name}\t{s.mode}\t{s.versions} version(s)" for s in result.strategies)
+
+
+def at(issue: service.CodeIssue | None) -> str:
+    """line:column of an issue; - without one."""
+    return f"{issue.position.line}:{issue.position.col}" if issue and issue.position else "-"

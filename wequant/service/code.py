@@ -67,12 +67,8 @@ class CodeCheck(Check):
 
 def strategy_code_check(request: CodeCheckRequest, context: Context = Context()) -> CodeCheck:
     """The strategy's JSON text checked layer by layer, each issue with where it is and how to fix it."""
-    reading = read_code(request.code)
-    trial = None
-    if reading.strategy is not None:
-        reading.add("sanity", _sanity(reading, context))
-        if request.trial:
-            trial = _trial(reading, context)
+    reading = checked(request.code, context)
+    trial = _trial(reading, context) if reading.strategy is not None and request.trial else None
     strategy = reading.strategy
     found = strategy_hash(strategy) if strategy is not None else None
     return CodeCheck(
@@ -85,6 +81,14 @@ def strategy_code_check(request: CodeCheckRequest, context: Context = Context())
         layers=[LayerState(layer=layer, state=reading.states.get(layer, "skipped")) for layer in LAYERS],
         trial=trial,
     )
+
+
+def checked(code: str, context: Context) -> Reading:
+    """code through the static layers, syntax to rules, and on a valid strategy sanity."""
+    reading = read_code(code)
+    if reading.strategy is not None:
+        reading.add("sanity", _sanity(reading, context))
+    return reading
 
 
 def _sanity(reading: Reading, context: Context) -> list[CodeIssue]:
