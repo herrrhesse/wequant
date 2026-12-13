@@ -1600,13 +1600,21 @@
   "setup_status"
  ],
  "pages.spec.ts › 今日 › 今日 data problems waiting: the block counts them, names each by its kind, and each row and 去数据页处理 open the data page there; 自定义 hides it": [
+  "data_calendar",
+  "data_delistings",
   "data_index_bars",
+  "data_issues",
   "data_resolve_list",
   "data_status",
+  "formula_vocab",
+  "fs_list",
   "jobs_list",
   "labels",
   "runs_list",
+  "settings_show",
   "setup_status",
+  "storage_cleanup",
+  "storage_usage",
   "strategy_list"
  ],
  "pages.spec.ts › 今日 › 今日 empty: no followed strategy says how to follow one (no list day above it) and 去策略页 goes there; no quotes for either index names both; with nothing waiting no data-problem block; every block hidden says how to bring them back, and 完成 closes the choice": [
