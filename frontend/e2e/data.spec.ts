@@ -266,7 +266,6 @@ test("存储: 清理 offers what it would free and says what it removed; the arc
   // Refused where it is typed, not saved, the box back at the saved value.
   await expect(card.getByRole("alert")).toHaveText("上限要大于 0，没有保存");
   await expect(limit).toHaveValue("2");
-  await expect(limit).toHaveAttribute("aria-invalid", "true");
   await keep.fill("0.4");
   await keep.press("Enter");
   await expect(card.getByText("至少保留 1 个版本，没有保存")).toBeVisible();

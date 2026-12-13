@@ -693,6 +693,13 @@
   "setup_status",
   "strategy_templates"
  ],
+ "flows.spec.ts › first-run setup › an empty folder › a page clicked during the setup leads back to the same setup, its choices kept": [
+  "data_build_estimate",
+  "fs_list",
+  "labels",
+  "setup_save",
+  "setup_status"
+ ],
  "flows.spec.ts › first-run setup › an empty folder › every page leads to the setup without one 404 on the way": [
   "data_build_estimate",
   "fs_list",

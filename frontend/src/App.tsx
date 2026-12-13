@@ -35,8 +35,10 @@ export function App() {
   const setup = useCall("setup_status", {});
   const needsSetup = setup.data?.needs_setup === true;
   const loading = <main className="page"><p className="note">{tx.app.loading}</p></main>;
-  // The page boundary below is keyed by page: a page whose code is still loading never keeps the last page mounted
-  // (hidden), to come back with its state when the user returns before it loaded. Each page opens as new.
+  // The page boundary below is keyed by the page shown: a page whose code is still loading never keeps the last page
+  // mounted (hidden), to come back with its state when the user returns before it loaded. Each page opens as new; the
+  // setup, which every page leads to until it is finished, stays the same one (its choices kept) whatever is clicked.
+  const shown = route.page === "setup" || needsSetup ? "setup" : route.page;
   useEffect(() => {
     if (needsSetup && route.page !== "setup") location.replace(href.setup());
   }, [needsSetup, route.page]);
@@ -53,7 +55,7 @@ export function App() {
         {down ? (
           <BackendDown onRetry={retry} />
         ) : (
-          <Suspense key={route.page} fallback={loading}>
+          <Suspense key={shown} fallback={loading}>
             {route.page === "setup" || needsSetup ? (
               <SetupPage />
             ) : setup.isPending ? (

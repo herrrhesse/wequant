@@ -208,7 +208,6 @@ function SettingBox(props: { label: string; width: number; saved: number; refuse
       <input
         className="input num"
         aria-label={props.label}
-        aria-invalid={refused || undefined}
         inputMode="decimal"
         style={{ width: props.width }}
         value={text ?? String(props.saved)}
