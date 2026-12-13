@@ -313,53 +313,73 @@ impl From<f64> for Input {
     }
 }
 
-/// The expression of a canonical form, built and checked exactly as tree.py builds it.
+/// The expression of a canonical form, built and checked exactly as tree.py builds it: a call's arguments left to
+/// right, each before the next, then the call itself; a form deeper than MAX_DEPTH levels stops there. An error
+/// inside an argument is located under its index at each call around it.
+///
+/// tree.py recurses once per level. Here the calls being built wait on a stack of their own: the recursion took 3 KB
+/// of a debug build's stack a level, and a Windows thread of 1 MB overflowed before level 257.
 pub fn from_form(form: &Value) -> Result<Expr, ExprError> {
-    build(form, 1)
+    /// A call whose arguments are being built: its name, the arguments left and those built.
+    struct Call<'a> {
+        name: &'a str,
+        todo: std::slice::Iter<'a, Value>,
+        done: Vec<Input>,
+    }
+    let mut calls: Vec<Call> = Vec::new();
+    let mut next = form;
+    loop {
+        // next, built; or its call opened (None)
+        let mut built = match next {
+            _ if calls.len() >= MAX_DEPTH => Some(Err(ExprError::new(
+                "too_deep",
+                format!("the form is deeper than {MAX_DEPTH} levels"),
+            ))),
+            Value::Str(name) => Some(Expr::field(name)),
+            Value::List(items) => match items.split_first() {
+                Some((Value::Str(name), args)) if name == "CODES" => Some(Expr::codes(args)),
+                Some((Value::Str(name), args)) => {
+                    calls.push(Call {
+                        name,
+                        todo: args.iter(),
+                        done: Vec::with_capacity(args.len()),
+                    });
+                    None
+                }
+                _ => Some(Err(not_a_form(next))),
+            },
+            _ => Some(Err(not_a_form(next))),
+        };
+        loop {
+            match built.take() {
+                Some(Err(mut error)) => {
+                    error.path.splice(0..0, calls.iter().map(|call| call.done.len() + 1));
+                    return Err(error);
+                }
+                Some(Ok(expr)) => match calls.last_mut() {
+                    None => return Ok(expr),
+                    Some(call) => call.done.push(Input::Expr(expr)),
+                },
+                None => {}
+            }
+            let call = calls.last_mut().expect("a call is being built");
+            match call.todo.next() {
+                Some(arg @ (Value::Str(_) | Value::List(_))) => {
+                    next = arg;
+                    break;
+                }
+                Some(value) => call.done.push(Input::Value(value.clone())), // an argument that is no form: as it is
+                None => {
+                    let call = calls.pop().expect("a call is being built");
+                    built = Some(Expr::op(call.name, call.done));
+                }
+            }
+        }
+    }
 }
 
-/// form at its level of nesting; deeper than MAX_DEPTH stops here. A call's arguments are built, left to right, before
-/// the call itself is checked.
-fn build(form: &Value, level: usize) -> Result<Expr, ExprError> {
-    if level > MAX_DEPTH {
-        return Err(ExprError::new(
-            "too_deep",
-            format!("the form is deeper than {MAX_DEPTH} levels"),
-        ));
-    }
-    match form {
-        Value::Str(name) => Expr::field(name),
-        Value::List(items) if matches!(items.first(), Some(Value::Str(name)) if name == "CODES") => {
-            Expr::codes(&items[1..])
-        }
-        Value::List(items) if matches!(items.first(), Some(Value::Str(_))) => {
-            let Some(Value::Str(name)) = items.first() else {
-                unreachable!("matched above")
-            };
-            let args = items[1..]
-                .iter()
-                .enumerate()
-                .map(|(i, arg)| argument_form(arg, i + 1, level))
-                .collect::<Result<Vec<_>, _>>()?;
-            Expr::op(name, args)
-        }
-        _ => Err(ExprError::new(
-            "not_a_form",
-            format!("not an expression form: {}", form.repr()),
-        )),
-    }
-}
-
-/// The argument at index i of a call's form: an Expr built from a form, else the value as it is; an error inside it is
-/// located under i.
-fn argument_form(form: &Value, i: usize, level: usize) -> Result<Input, ExprError> {
-    match form {
-        Value::Str(_) | Value::List(_) => build(form, level + 1).map(Input::Expr).map_err(|mut error| {
-            error.path.insert(0, i);
-            error
-        }),
-        _ => Ok(Input::Value(form.clone())),
-    }
+fn not_a_form(form: &Value) -> ExprError {
+    ExprError::new("not_a_form", format!("not an expression form: {}", form.repr()))
 }
 
 /// is_code: six ASCII digits, a dot and SH, SZ or BJ.

@@ -66,3 +66,21 @@ fn short(json: &Json) -> String {
         format!("{}...", text.chars().take(200).collect::<String>())
     }
 }
+
+/// from_form keeps the calls it builds on a stack of its own: tree.py's recursion took 3 KB of a debug build's stack
+/// a level, so a form refused at level 257 overflowed a 1 MB Windows thread. Here it fits 64 KB.
+#[test]
+fn a_form_far_deeper_than_max_depth_is_refused_without_recursion() {
+    use wq_core::expr::{MAX_DEPTH, Value};
+    let mut form = Value::Str("close".into());
+    for _ in 0..100_000 {
+        form = Value::List(vec![Value::Str("ABS".into()), form]);
+    }
+    let thread = std::thread::Builder::new().stack_size(64 << 10);
+    let error = thread
+        .spawn(move || from_form(&form).unwrap_err())
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!((error.code, error.path), ("too_deep", vec![1; MAX_DEPTH]));
+}
