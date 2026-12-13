@@ -10,11 +10,8 @@ pub fn repr_float(x: f64) -> String {
     if x.is_infinite() {
         return if x > 0.0 { "inf".into() } else { "-inf".into() };
     }
-    let sci = format!("{x:e}"); // shortest round trip: d[.ddd]e[-]n
-    let (mantissa, exponent) = sci.split_once('e').expect("{:e} has an exponent");
-    let exponent: i32 = exponent.parse().expect("an integer exponent");
-    let (sign, mantissa) = mantissa.strip_prefix('-').map_or(("", mantissa), |m| ("-", m));
-    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let sign = if x.is_sign_negative() { "-" } else { "" };
+    let (digits, exponent) = shortest(x.abs());
     if !(-4..16).contains(&exponent) {
         let tail = if digits.len() > 1 {
             format!(".{}", &digits[1..])
@@ -36,6 +33,32 @@ pub fn repr_float(x: f64) -> String {
         }
     };
     format!("{sign}{text}")
+}
+
+/// The shortest digits that read back as x (finite, not negative) and the exponent of the first. Of two such texts
+/// equally near x, Python's repr takes the even one and Rust's {:e} the upper, so an odd upper becomes the lower.
+fn shortest(x: f64) -> (String, i32) {
+    let (digits, exponent) = scientific(&format!("{x:e}"));
+    // a tie needs x's exact value to end one digit past the shortest text, and only 17 exact digits come that close
+    if digits.len() < 16 || digits.ends_with(['0', '2', '4', '6', '8']) {
+        return (digits, exponent);
+    }
+    let (exact, at) = scientific(&format!("{x:.767e}")); // every f64 has at most 767 significant digits
+    let exact = exact.trim_end_matches('0');
+    let lower = &exact[..exact.len().min(digits.len())];
+    let tie = at == exponent && exact.len() == digits.len() + 1 && exact.ends_with('5') && lower != digits;
+    let back = format!("{}.{}e{exponent}", &lower[..1], &lower[1..]);
+    if tie && back.parse::<f64>() == Ok(x) {
+        return (lower.to_string(), exponent);
+    }
+    (digits, exponent)
+}
+
+/// The digits and exponent of a {:e} text: d[.ddd]e[-]n.
+fn scientific(text: &str) -> (String, i32) {
+    let (mantissa, exponent) = text.split_once('e').expect("{:e} has an exponent");
+    let digits = mantissa.chars().filter(char::is_ascii_digit).collect();
+    (digits, exponent.parse().expect("an integer exponent"))
 }
 
 /// polars' Expr.round(decimals) of a float: half to even at that many places, x itself where the scaling overflows.
@@ -156,6 +179,14 @@ mod tests {
         for (x, text) in cases {
             assert_eq!(repr_float(x), text, "{x}");
         }
+    }
+
+    #[test]
+    fn of_two_shortest_texts_equally_near_the_even_one_is_written() {
+        // 529367 + 9/2048 is 529367.00439453125: ...312 and ...313 are both 16 digits, half a unit away
+        assert_eq!(repr_float(529_367.0 + 9.0 / 2048.0), "529367.0043945312");
+        assert_eq!(repr_float(-(529_367.0 + 9.0 / 2048.0)), "-529367.0043945312");
+        assert_eq!(repr_float(529_367.0 + 11.0 / 2048.0), "529367.0053710938"); // the even one is the upper here
     }
 
     #[test]
