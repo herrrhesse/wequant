@@ -8,8 +8,9 @@ backtest there through the API, starts the Vite dev server in front of it on 127
 then runs the app: a plain `cargo build -p wq-app --features screens` (default target/debug/wq-app), which opens
 PAGES one by one (src-tauri/src/screens.rs). Each page it says is ready is captured to DIR/<name>.png, cropped to the
 window's page area; then the app goes on to the next. After the last page the page checks the real IPC: it calls the
-app's one command and listens to a job event the app sends (IPC_EXPECTED); then the app says how many CSP violations
-the page met and whether the CSP is in force (CSP_EXPECTED). Linux runs it all on an Xvfb screen (xvfb-run) and
+app's operations command and listens to a job event the app sends (IPC_EXPECTED), and checks for updates
+(UPDATE_ANSWERED); then the app says how many CSP violations the page met and whether the CSP is in force
+(CSP_EXPECTED). Linux runs it all on an Xvfb screen (xvfb-run) and
 captures with ImageMagick; Windows makes its screen 1920x1080 if it is smaller and captures with System.Drawing. DIR
 also gets the app's progress lines and the logs of serve, Vite and the app. Everything started here is stopped at the
 end.
@@ -20,8 +21,8 @@ under the CSP of src-tauri/tauri.conf.json, which Tauri does not apply to devUrl
 where most operations answer not_ported. No demo home, serve or Vite: just the app, over BUNDLED_PAGES.
 
 Exit 1 if a page never said it was ready or was blank (React unmounted the app), the page came from elsewhere than
-expected (OWN_ORIGINS when bundled, else DEV_ORIGIN), the IPC check went otherwise, or the CSP check did: any
-violation, or the CSP not in force when bundled.
+expected (OWN_ORIGINS when bundled, else DEV_ORIGIN), the IPC or update check went otherwise, or the CSP check did:
+any violation, or the CSP not in force when bundled.
 
 Run from the repository root with uv and npm on PATH and frontend/node_modules installed.
 """
@@ -31,6 +32,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -82,6 +84,10 @@ DEV_ORIGIN = f"http://127.0.0.1:{WEB_PORT}"
 # The IPC check's lines: `op` answers labels (ported in wq-service), so the command, the capability and the IPC
 # channel work, and the page heard the app's job event and stopped listening.
 IPC_EXPECTED = ["ipc answered", "event heard"]
+# The update check's line: update_check answered through the real IPC, with a version (newer or not) or with one of the
+# app's own reasons (no_release while GitHub has no release, network without a network). `update refused ...` means
+# the command or its permission is missing.
+UPDATE_ANSWERED = re.compile(r"update (answered|failed [a-z_]+)")
 # The CSP check's lines, bundled or not: no violation on any page or in the IPC check; and an inline script added to
 # the page is refused where the CSP is in force (the bundled build) and runs where it is not (Tauri leaves devUrl
 # alone), so the count of 0 is not a watch that sees nothing.
@@ -329,6 +335,7 @@ def summary(pages: list[tuple[str, str]], shot: list[str], said: list[str], bund
         rows.append(f"| {name} | `{hash}` | {state} |")
     title = f"### Screens ({'Windows' if WINDOWS else 'Linux'}{', bundled' if bundled else ''})"
     facts = [f"- origin: {quoted(about(said, 'origin'))}", f"- IPC check: {quoted(checked(said))}"]
+    facts.append(f"- update check: {quoted(checked(said, ('update',)))}")
     facts.append(f"- CSP check: {quoted(checked(said, CSP_KINDS))}")
     facts += [f"  - blocked `{line}`" for line in about(said, "blocked")]
     return "\n".join([title, "", "| page | hash | screen |", "|---|---|---|", *rows, "", *facts])
@@ -347,6 +354,9 @@ def verdict(pages: list[tuple[str, str]], shot: list[str], said: list[str], bund
         wrong.append(f"the pages came from {came or 'nowhere said'}, expected one of {origins}")
     if checked(said) != IPC_EXPECTED:
         wrong.append(f"IPC check: {checked(said) or 'no outcome'}, expected {IPC_EXPECTED}")
+    updates = checked(said, ("update",))
+    if len(updates) != 1 or not UPDATE_ANSWERED.fullmatch(updates[0]):
+        wrong.append(f"update check: {updates or 'no outcome'}, expected `update answered` or `update failed <code>`")
     if checked(said, CSP_KINDS) != CSP_EXPECTED[bundled]:
         blocked = "".join(f"\n  blocked {line}" for line in about(said, "blocked"))
         wrong.append(
@@ -392,7 +402,7 @@ def screens(app_path: Path, out: Path, bundled: bool) -> int:
         log(what)
     if wrong:
         return 1
-    checks = ", ".join(IPC_EXPECTED + CSP_EXPECTED[bundled])
+    checks = ", ".join(IPC_EXPECTED + checked(said, ("update",)) + CSP_EXPECTED[bundled])
     log(f"{len(shot)} screens in {out}, from {about(said, 'origin')[0]}; checks: {checks}")
     return 0
 

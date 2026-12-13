@@ -1,10 +1,11 @@
 """The desktop release rules that tools/desktop/ci.py enforces on CI: which installers ship, where the app looks for
-updates, when a release build refuses to start, and that a release's latest.json and SHA256SUMS.txt agree with its
-files."""
+updates, when a release build refuses to start, that a release's latest.json and SHA256SUMS.txt agree with its files,
+and what the NSIS installer says when it cannot install WebView2."""
 
 import base64
 import hashlib
 import json
+from pathlib import Path
 
 import pytest
 
@@ -176,3 +177,60 @@ def test_two_installers_of_one_format_are_refused(built, tmp_path):
     (built / "WeQuant_0.3.1_amd64.deb").write_bytes(b"another deb")
     with pytest.raises(SystemExit, match="two installers for linux-x86_64-deb"):
         ci.assets("0.3.0", tmp_path / "out", [built])
+
+
+def language_files() -> dict[str, str]:
+    """NSIS language -> our file replacing tauri's (src-tauri/tauri.conf.json, relative to src-tauri)."""
+    nsis = json.loads(ci.CONFIG.read_text(encoding="utf-8"))["bundle"]["windows"]["nsis"]
+    assert sorted(nsis["customLanguageFiles"]) == sorted(nsis["languages"])
+    return nsis["customLanguageFiles"]
+
+
+def test_the_installer_says_to_go_online_when_it_cannot_install_webview2():
+    assert sorted(language_files()) == sorted(ci.OFFLINE)
+    for lang, path in language_files().items():
+        strings = ci.lang_strings((ci.TAURI / path).read_text(encoding="utf-8"))
+        assert strings["webview2AbortError"] == ci.OFFLINE[lang]
+    assert ci.OFFLINE["SimpChinese"] == "安装 WeQuant 需要联网下载 WebView2。请连上网络后重新运行安装程序。"
+
+
+@pytest.fixture
+def nsis_script(tmp_path):
+    """The NSIS script as cargo tauri leaves it: installer.nsi, its includes and the language files side by side."""
+    d = tmp_path / "nsis"
+    (d / "pages").mkdir(parents=True)
+    script = ["\ufeff"]
+    for lang in ci.OFFLINE:
+        script += [f'!insertmacro MUI_LANGUAGE "{lang}"', 'LangString choowHowToInstall 0 ""']
+    script += [f'  !include "C:\\a\\target\\release\\nsis\\x64\\{lang}.nsh"' for lang in ci.OFFLINE]
+    script += ['MessageBox MB_OK "$(appRunning) $(^Name) $(choowHowToInstall)"']
+    (d / "installer.nsi").write_text("\n".join(script) + "\n", encoding="utf-8")
+    (d / "webview2.nsh").write_text('Abort "$(webview2AbortError)"\n')
+    (d / "pages" / "Reinstall.nsh").write_text('${NSD_CreateLabel} 0 0 100% 10u "$(alreadyInstalled)"\n')
+    for path in language_files().values():
+        (d / Path(path).name).write_bytes(b"\xef\xbb\xbf" + (ci.TAURI / path).read_bytes())
+    return d
+
+
+def test_the_installer_texts_check_passes_on_the_language_files_in_the_repo(nsis_script):
+    assert ci.nsis_problems(nsis_script) == []
+
+
+def test_the_installer_texts_check_finds_a_text_a_newer_template_uses_and_a_file_does_not_define(nsis_script):
+    with (nsis_script / "pages" / "Reinstall.nsh").open("a") as f:
+        f.write('MessageBox MB_OK "$(somethingNew)"\n')
+    assert ci.nsis_problems(nsis_script) == [
+        "SimpChinese.nsh lacks somethingNew, which the installer uses",
+        "English.nsh lacks somethingNew, which the installer uses",
+    ]
+
+
+def test_the_installer_texts_check_finds_tauris_own_webview2_message(nsis_script):
+    english = nsis_script / "English.nsh"
+    ours = f'"{ci.OFFLINE["English"]}"'
+    english.write_text(english.read_text(encoding="utf-8-sig").replace(ours, '"Failed to install WebView2!"'))
+    assert ci.nsis_problems(nsis_script) == [
+        "English.nsh says 'Failed to install WebView2!' when WebView2 cannot be installed"
+    ]
+    (nsis_script / "SimpChinese.nsh").unlink()
+    assert "no SimpChinese.nsh beside installer.nsi" in ci.nsis_problems(nsis_script)
