@@ -1,4 +1,4 @@
-# App 本地数据格式（版本格式 2，manifest 格式 2）
+# App 本地数据格式（版本格式 4，manifest 格式 2）
 
 App 的数据目录按计算时的形状存放：每个字段一个“交易日 × 股票”矩阵，按年分块，用 mmap 只读打开。读写和校验的实现在 `crates/wq-store`，Python 专家管线的导出器在 `tools/app_export`，两边写出的字节相同。内置 BaoStock 更新、自备数据导入和专家管线导出，三者都写这一种格式，都必须通过同一个校验器（`wq validate <目录>`）。
 
@@ -19,6 +19,7 @@ App 的数据目录按计算时的形状存放：每个字段一个“交易日 
   meta/index_bars.<sha256>.bin      指数日线（表文件）
   issues/<sha256>.jsonl             data_issues，一行一条
   checks/<id>.json                  版本的校验记录（可改，不属于版本）；随版本删除
+  overrides/delisting.toml          用户写的退市类型覆盖文件（可选，不属于任何版本），见“退市类型和覆盖文件”
   .lock                             写锁
   readers/<id>.lock                 读者锁：打开某个版本的进程对它持共享锁
   tmp/                              写入中的临时文件；只有写锁的持有者会动它
@@ -58,12 +59,13 @@ App 的数据目录按计算时的形状存放：每个字段一个“交易日 
 
 ## 网格字段
 
-一个版本有下面 16 个字段，每个字段覆盖整个日历和整个代码轴。“无值”是没有数据的格子读出的值，也是块外的列读出的值。
+一个版本有下面 17 个字段，每个字段覆盖整个日历和整个代码轴。“无值”是没有数据的格子读出的值，也是块外的列读出的值。
 
 | 字段 | 类型 | 单位 | 无值 | 其余取值 | 来源 |
 | --- | --- | --- | --- | --- | --- |
 | open, high, low, close | i32 | 厘（0.001 元） | i32::MIN | > 0 | bars |
 | preclose | i32 | 厘 | i32::MIN | > 0 | bars；首日等没有昨收时无值 |
+| preclose_source | i8 | | -1 | 0 来源值，1 上一根的收盘，2 上一根的收盘除以复权因子之比，3 上一根的收盘（有除权事件但缺因子） | 昨收从哪来；-1 是没有昨收（没有行情，或没有上一根） |
 | volume | i64 | 股 | i64::MIN | ≥ 0 | bars |
 | amount | f64 | 元 | NaN | ≥ 0，有限 | bars；未知记 NaN，绝不记 0 |
 | turn | f64 | 流通股的百分比 | NaN | ≥ 0，有限 | bars；没有来源时 NaN |
@@ -75,9 +77,37 @@ App 的数据目录按计算时的形状存放：每个字段一个“交易日 
 | limit_state | i8 | | 0 | 1 有涨跌幅，2 无涨跌幅，3 未知 | 提交时算好；0 是当天没有行情 |
 | limit_up, limit_down | i32 | 厘 | i32::MIN | > 0 | 提交时算好；只在 limit_state 为 1 时有值 |
 
-有行情的格子：close 有值，open、high、low、volume 也一定有值，status 为 1，limit_state 不为 0。没有行情的格子：这些价格和成交量都是无值，amount、turn 是 NaN，preclose 无值。校验器逐格检查这几条。
+有行情的格子：close 有值，open、high、low、volume 也一定有值，status 为 1，limit_state 不为 0。没有行情的格子：这些价格和成交量都是无值，amount、turn 是 NaN，preclose 无值。preclose 有值的格子 preclose_source 是 0 到 3，无值的格子是 -1；推算的昨收（1 到 3）一定是整分。校验器逐格检查这几条。
 
-以上字段是 Python panel（`wequant/panel`）实际读到的全部逐格数据：`Panel.raw` 的 7 个字段、`status` 及其派生的掩码、`st` 和 `st_known`、`list_days`、`delisting`、涨跌停价（由 `load_limits` 得来），再加 panel 还没用但计划要求的 `turn` 和 `tradestatus`。bars 表里的 `preclose_derived`、`source` 和 bars 自带的 `tradestatus`、`is_st` 不存：panel 不读它们，涨跌停在提交时已经用它们算完。
+以上字段是 Python panel（`wequant/panel`）实际读到的全部逐格数据：`Panel.raw` 的 7 个字段、`status` 及其派生的掩码、`st` 和 `st_known`、`list_days`、`delisting`、涨跌停价（由 `load_limits` 得来），再加 panel 还没用但计划要求的 `turn` 和 `tradestatus`。bars 表里的 `source` 和 bars 自带的 `tradestatus`、`is_st` 不存：panel 不读它们，涨跌停在提交时已经用它们算完。`preclose_derived` 细化成 `preclose_source` 存下来：panel 不读它，但检查只看来源值，数据页要汇总哪些昨收是推算的。
+
+### 昨收的来源
+
+用户定的规则（2026-12-13）：缺少来源值时自动推算，并标出哪些是推算的。
+
+- **来源值**（0）：BaoStock 快照给的昨收，或用户自己数据里的昨收。来源值总会替换推算值，推算值永远不能覆盖来源值。
+- **推算**：取同一只股票的上一根 bar（跳过停牌日）的收盘价。两根 bar 之间（不含上一根当天，含这一天）复权因子表有除权事件，就除以因子之比（这一天的因子 ÷ 上一根那天的因子），四舍五入到分（2）；没有事件就是上一根的收盘（1）；当天的复权因子表列出了事件，而合并后的因子表没有它（比如这只股票的因子不可用、沿用了旧的），也取上一根的收盘，记 3，单独统计。没有上一根时昨收留空（-1）。
+- 四舍五入到分是"半分进一"：`floor(厘 / 10 + 0.5) × 10`，在 f64 上按这个顺序算。推算值因此总是整分；来源值可以是厘（除权后交易所给的昨收）。
+- **检查只看来源值**：复权检查（`event_missing`、`event_unimplied`、`event_step_off`）、`close_preclose_off` 和 `snapshot_truncated` 的计数都只用 preclose_source 为 0 的 bar。涨跌停照常用推算的昨收算，`limit_breach` 的 detail 里 `preclose_source` 记着它的来源。
+- **每日合并**：快照的昨收为空或不是正数，这根 bar 照样合并，昨收按上面的规则推算（以前这样的行记 `price_missing` 并丢弃）。开高低收或成交额缺失仍记 `price_missing`。已经存下的格子以后的每日合并不再改：后来补齐的因子不会改写以前推算的昨收和它的来源码（补格例外，见下一节）。
+- **导出种子数据**：Python 数据目录只有 `preclose_derived`。导出时 `preclose_derived` 为假记 0；为真时，上一根之后到这一天有除权事件记 2，否则记 1；昨收为空记 -1。种子没有 3。数值原样导出，不按上面的规则重算；和规则不一致的格子列在导出报告里。
+- **北交所**：BaoStock 没有北交所数据，北交所的昨收都是种子推算的，以后也一样。
+
+### 补格
+
+补格（`wq_data::merge::Refill`）把 BaoStock 快照写进版本**已有**的交易日，版本的 `reason.code` 是 `refill`，`params` 是 `{"days": 天数}`，`source` 是 `{"kind": "baostock", "source": "baostock@<客户端版本>", "base_version": …, "first": 第一天, "last": 最后一天}`。日历、代码轴、各股票的区间（first_date 到 last_date）和复权因子都不变。规则只有一条：来源值可以填空格、可以替换推算值，不能覆盖已有的来源值；检查只标记，不阻塞。
+
+- **已有 bar**：
+  - 昨收：推算值（1/2/3）或空（-1）换成快照的昨收，来源码改 0；已有来源值和快照不同时保留原值，记 `source_differs`（flagged，detail 是 `preclose` 和 `store_preclose`）。
+  - 开高低收、成交量、成交额保留原值，和快照不同时各记一条 flagged：`price_differs`（开高低收任一不同，按厘比较；detail 是快照的四个价和 `store_` 开头的原值）、`volume_differs`（相对差 > 1e-6 且绝对差 > 100 股）、`amount_differs`（相对差 > 1e-5）。容差和 Python 合并的核对相同。
+  - 换手率为空时填快照的值。
+- **区间内没有 bar、快照有成交**：加上这根 bar，记 `bar_added`（row_added，detail `{"position": "inside"}`）。快照没给昨收时按上一节的规则推算；它后面那根 bar 的昨收如果仍是推算值（1/2/3），按新的上一根重新推算。
+- **区间外有成交的行**（第一根之前、最后一根之后、代码不在轴上）：不加，记 `outside_span`（bars，row_dropped，detail 的 `position` 是 `before_first`、`after_last` 或 `new_code`）。
+- **状态行**（tradestatus 和 st）：从第一根 bar 起（最后一根之后也算）填进空格，已有的不改；第一根之前和代码不在轴上的状态行丢掉，记 `before_first_bar`，和每日合并相同。
+- 写进来的来源值照每日合并的规则检查：交易所昨收不是整分记 `preclose_odd`；新加的 bar 再查 `stale_volume`、`amount_carried`、`average_price`。快照的逐行检查（`row_malformed`、`price_missing`、`status_malformed` 等）也和每日合并相同。
+- 补过的日子的 `tradestatus_conflict` 重新计算（旧的去掉），每次合并都重算的检查和涨跌停照常重算。
+- 快照所在日子的当日复权因子表如果有，只用来判断推算昨收记 1 还是 3。
+- 用户现有的 Python raw 层用 `tools/app_raw` 转成文本表，再用 `cargo run --release -p wq-data --example refill -- <数据目录> <文本表目录>` 提交；Python 参考实现是 `tools/app_merge/refill.py`。
 
 ### 按年分块和代码轴
 
@@ -95,8 +125,9 @@ App 的数据目录按计算时的形状存放：每个字段一个“交易日 
 - delisting：由名称里的“退”、退市日期和 `delisting.toml` 的整理期天数决定。
 - limit_state、limit_up、limit_down：由规则书（`rules.toml`）的涨跌幅、最小价位、新股规则，板块、ST、上市第几天、昨收，以及 limit_breach 作废记录决定。计划原文把“涨跌停价”列为按需计算，但它需要规则书和四张表，按计划自己的分界标准属于存盘一类，所以存厘价；按需的只是换成元以及无涨跌幅时的 ±inf。
 - 每只股票的退市整理期天数（delisting_days），以及 list_days 是否只是下界（list_days_bound：上市日未知或早于算 list_days 时的日历首日），存进 `meta/securities`。list_days_bound 和 list_days 一起算：日历向前延长后两者都要重算。
+- 每只股票的退市类型（delisting），存进 `meta/securities`，见“退市类型和覆盖文件”。
 
-版本文件的 `derived` 记录这些结果用什么算的：规则书摘要、涨跌停格式号、panel 缓存格式号、`delisting.toml` 的 sha256。其中任何一项变了，就要重新提交一个版本。
+版本文件的 `derived` 记录这些结果用什么算的：规则书摘要、涨跌停格式号、panel 缓存格式号、`delisting.toml` 的 sha256，以及覆盖文件的 sha256（`overrides`，没有覆盖文件时是 null）。其中任何一项变了，就要重新提交一个版本。
 
 逐格换算的结果在读取时计算，`crates/wq-store/src/views.rs` 给出与 Python panel 逐位相同的算法：
 
@@ -120,10 +151,26 @@ App 的数据目录按计算时的形状存放：每个字段一个“交易日 
 ### meta/securities
 
 ```json
-{"format":2,"securities":[{"code":"000001.SZ","exchange":"SZ","board":"main","first_date":"2000-01-04","last_date":"2026-11-06","list_date":"1991-04-03","delist_date":null,"name":"平安银行","source":"investment_data@2026-11-08","delisting_days":0,"list_days_bound":true}, null, ...]}
+{"format":4,"securities":[{"code":"000001.SZ","exchange":"SZ","board":"main","first_date":"2000-01-04","last_date":"2026-11-06","list_date":"1991-04-03","delist_date":null,"name":"平安银行","source":"investment_data@2026-11-08","delisting_days":0,"list_days_bound":true,"delisting":null}, null, ...]}
 ```
 
-数组与代码轴一一对应，null 表示本版本不持有该代码。字段与 Python 的 securities 表相同，外加提交时算好的 `delisting_days` 和 `list_days_bound`。
+数组与代码轴一一对应，null 表示本版本不持有该代码。字段与 Python 的 securities 表相同，外加提交时算好的 `delisting_days`、`list_days_bound` 和 `delisting`。
+
+每日合并用 stock_basic 更新本版本持有的股票（`wequant.data.names.with_basic`）：名称不为空时换成新名称，上市、退市日期照 stock_basic（空就是无）。某只股票的上市或退市日期不是日期，或者它在 stock_basic 里出现两次而内容不同，它的名称和日期沿用已有的，记一行 `basic_malformed` / `stored_kept`（table 为 securities，日期取合并的最后一天）。
+
+### 退市类型和覆盖文件
+
+`meta/securities` 每项的 `delisting`：这只股票还没离开市场时（没有退市日期，数据也一直到日历最后一天）是 null；离开了是 `{"kind", "by", "evidence", "source"}`：
+
+- `kind` 是 `forced`、`merger`、`suspension`、`unknown` 之一，`by` 是 `rule`（按规则）或 `override`（按覆盖文件）。`evidence`（依据）和 `source`（依据从哪来）只在 `by` 为 `override` 时有值。
+- 规则和 Python 的 `wequant.data.delistings.classify` 相同：覆盖文件里有这只股票就用它的类型；否则正式日期显示仍在上市的是 `suspension`；名称里有“退”或最后收盘低于面值的是 `forced`；有名称的正式退市是 `merger`；其余是 `unknown`。导出器用 Python 的 classify 算，两边逐只相同。
+
+覆盖文件是数据目录下的 `overrides/delisting.toml`，格式和 Python 版的相同：每只股票一节，写 `kind`（`forced`、`merger`、`suspension` 之一）、`evidence` 和 `source`。它由用户维护，不属于任何版本；导出器把 Python 数据目录里的这个文件一起复制过来。
+
+- **每次提交都按当时的文件算**：每日合并、补格和重新计算都先读覆盖文件，按它算退市类型，并把它的 sha256 记进版本的 `derived.overrides`。所以改了覆盖文件以后，下一次更新会自动带上；不想等更新时用重新计算。
+- **文件写错时停下**（`overrides`）：中文说明指出错在第几项、哪个字段，以及改好后再运行哪一步。这属于“整份输入不能用”，什么都不写，当前版本不变。
+- **校验器**：当前覆盖文件的 sha256 和当前版本记的不一样时，给一条警告（不算错误，退出码不变），提示运行重新计算或等下一次更新。
+- **重新计算**（`wq_data::merge::rederive`，开发命令 `wq rederive <目录>`；App 里的按钮以后接）：用当前版本自己的数据、程序自带的规则和当前的覆盖文件，重算全部派生字段（状态、上市天数、退市整理期、涨跌停、退市类型）和涨跌停核对，提交一个新版本。版本的 `reason.code` 是 `rederive`，`params` 是 `{}`，`source` 是 `{"kind": "rederive", "base_version": …}`。不重跑任何数据检查，已有的问题行原样保留，只有涨跌停核对的行随派生字段重算。结果是新版本号、父版本号和退市类型变了的股票数。新版本照常走四个角色的保留规则；它不是内置原因，不会自动成为候选。
 
 ### meta/factors
 
@@ -133,9 +180,16 @@ App 的数据目录按计算时的形状存放：每个字段一个“交易日 
 
 表文件：`index`（s16，指数代码）、`code`（s16，成分代码）、`start`、`end`（i32，两端都含）。按 (index, code, start) 严格递增。保留全部区间，包括代码轴上没有的代码：指数的已存区间由它的全部成分决定。
 
+每日合并按最后一天的成分名单更新区间（`wequant.data.members.member_rows`）：名单的日期取 updateDate 的最大值，晚于最后一天按最后一天算。版本最后一天还在的区间，代码仍在名单里就延到最后一天，不在了就截到名单日期之前的最后一个交易日；新成分从名单日期当天或之后的第一个合并日开始。名单为空时区间不变。
+
+- 名单里的代码不是股票：不建区间，记一行 `invalid_member_code` / `span_dropped`。这一行的 code 是 BaoStock 给的原文，日期取合并的最后一天，detail 是 `{"check": "code", "code": 原文}`；同一段原文在几份名单里出现也只记一行。种子导入的同类行不一样：按区间记，日期是区间起点，detail 是 `{"list", "end_date"}`。合并时这样的代码还没有区间，所以没法照那样记。
+- 名单里有 updateDate 不是日期的行：整份名单不用，这个指数的区间不变，记一行 `members_unusable` / `spans_kept`（code 是指数代码）。
+
 ### meta/index_bars
 
 表文件：`code`（s16）、`date`（i32，必须是交易日）、`open`、`high`、`low`、`close`（i32，0.001 点）、`volume`（i64）、`amount`（f64）。按 (code, date) 严格递增。计划的目录图里没有这一项，但 panel 的 `index_close` 和 `data_index_bars` 要用，所以加上。
+
+每日合并把提供的指数在合并日子里的行加进来（`wequant.data.sources.baostock.parse_index`）：价格四舍五入到 0.001 点（逢五取偶），成交量截去小数。没有收盘价的行算当天没数据；别的日子的行不读。日期不是日期、代码不是这个指数、数字读不出来，或者同一天有两行内容不同，这一行不存，记一行 `index_row_malformed` / `row_dropped`。同一个指数同一天只记一行，记先发现的那条；日期不是日期的行记在合并的最后一天。
 
 ### issues
 
@@ -167,10 +221,10 @@ data_issues 的 JSON 行：`{"table","code","date","kind","action","detail","sou
 
 ```json
 {
- "format": 2, "id": 7, "parent": 6, "created_at": "2026-12-12T20:00:00+00:00",
+ "format": 3, "id": 7, "parent": 6, "created_at": "2026-12-12T20:00:00+00:00",
  "reason": {"code": "pipeline_export", "params": {"store_version": 4}},
  "source": {"kind": "wequant", "manifest": {...}, "tables_digest": "...", "code_version": "..."},
- "derived": {"rules": "...", "limits_format": 1, "panel_format": 2, "delisting_toml": "..."},
+ "derived": {"rules": "...", "limits_format": 1, "panel_format": 2, "delisting_toml": "...", "overrides": null},
  "calendar": {"days": 6504, "first": "2000-01-04", "last": "2026-11-06"},
  "codes": 6168,
  "files": {"axis/calendar": {"path": "axis/calendar.<sha>.bin", "sha256": "...", "bytes": 26176, "rows": 6504}, "...": {}},
@@ -187,9 +241,9 @@ data_issues 的 JSON 行：`{"table","code","date","kind","action","detail","sou
 | 文件头格式 | 每个 .bin 文件头第 8 字节 | 1 | 文件头和网格、表文件的排法 |
 | manifest 格式 | `manifest.json` 的 `format` | 2 | manifest 的字段 |
 | 校验记录格式 | `checks/<id>.json` 的 `format` | 1 | 校验记录的字段 |
-| 版本格式 | `versions/<id>.json` 的 `format`，`meta/securities` 重复同一个号 | 2 | 版本文件和它列出的一切：表的列、16 个网格字段、securities 的字段、取值的含义 |
+| 版本格式 | `versions/<id>.json` 的 `format`，`meta/securities` 重复同一个号 | 4 | 版本文件和它列出的一切：表的列、17 个网格字段、securities 的字段、取值的含义 |
 
-- 版本里存的东西有任何变化，版本格式就取下一个号，写入方和读者（`wq-store` 的 `VERSION_FORMAT`、`tools/app_export/appfmt.py` 的 `VERSION_FORMAT`）一起改。历史：1 是最初的格式；2 在 `meta/securities` 里加了 `list_days_bound`。manifest 格式同样：1 是最初的；2 加了 `marks`、`ruled_out` 和 `last_id`。
+- 版本里存的东西有任何变化，版本格式就取下一个号，写入方和读者（`wq-store` 的 `VERSION_FORMAT`、`tools/app_export/appfmt.py` 的 `VERSION_FORMAT`）一起改。历史：1 是最初的格式；2 在 `meta/securities` 里加了 `list_days_bound`；3 加了网格字段 `preclose_source`，`limit_breach` 的 detail 里 `preclose_derived` 换成 `preclose_source`；4 在 `meta/securities` 里加了 `delisting`（退市类型），版本的 `derived` 里加了 `overrides`。manifest 格式同样：1 是最初的；2 加了 `marks`、`ruled_out` 和 `last_id`。
 - 读者先读格式号，再读别的字段。号不对，就报“某某 of format N, this reader reads format M”，并说明是旧格式（要重新导出或更新）还是更新的程序写的；不会报笼统的“缺某个字段”。
 - 写入方不在别的格式的版本上提交：打开当前版本失败，就什么都不写、什么都不删。旧格式的目录要重新导出到新目录（以后的迁移工具另说）。
 
@@ -277,11 +331,11 @@ error 级按 `wequant.data.schema.ISSUE_KINDS` 的 level；`wq-store` 里有同�
 
 - 文件：存在，大小与版本记录一致，sha256 一致（可关），文件名就是内容的 sha256；
 - 文件头：魔数、格式版本、种类、数据类型、保留字节为 0、行列数和起始日与版本记录一致、长度与形状一致；表文件的列名、类型和偏移是规范排法；
-- 版本：manifest、版本文件和 securities 的格式号对（不对就只报这一条，不再逐个报它的文件）；必需的文件和 16 个字段都在，字段类型对，每个字段的块正好是日历的各年，块宽不超过代码轴；
+- 版本：manifest、版本文件和 securities 的格式号对（不对就只报这一条，不再逐个报它的文件）；必需的文件和 17 个字段都在，字段类型对，每个字段的块正好是日历的各年，块宽不超过代码轴；
 - manifest：`previous` 不等于 `current`；标记和 `ruled_out` 的 `at` 是时间；候选是 auto 定的、不是可靠版、不在 `ruled_out` 里；`last_id` 不小于保留的版本号；
 - 轴：日历严格递增并与版本记录的首尾日一致；代码不重复、格式合法；各版本之间代码轴只追加；
 - 取值：每个格子都在字段的取值范围内；本版本不持有的代码没有值；
-- 字段之间：有行情的格子各价格、成交量、status、limit_state 一致，涨跌停价只在 limit_state 为 1 时有值；
+- 字段之间：有行情的格子各价格、成交量、status、limit_state 一致，涨跌停价只在 limit_state 为 1 时有值；preclose_source 只在 preclose 有值时取 0 到 3，否则是 -1，推算的昨收是整分；
 - 表：复权事件的列号在轴内、排序、因子有限且为正；成分区间代码合法、起止有序、排序；指数日线排序且都在交易日；securities 与代码轴对齐、日期合法；issues 每行是一条 data_issues 并且排序；
 - 警告（不算错误）：没有版本引用的文件、`tmp/` 里的文件、不再保留但仍有读者的版本、没裁剪的块、不认识的角色、`checks/` 里读不出或版本已不在的记录。
 

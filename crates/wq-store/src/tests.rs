@@ -95,6 +95,7 @@ impl Sample {
         let mut status = Matrix::filled(t, n, 0i8);
         let mut list_days = Matrix::filled(t, n, 0i16);
         let mut state = Matrix::filled(t, n, 0i8);
+        let mut source = Matrix::filled(t, n, fields::PRECLOSE_NONE);
         for c in 0..n {
             let mut last_close: Option<i32> = None;
             for r in listed_from(c)..t {
@@ -123,6 +124,7 @@ impl Sample {
                 match last_close {
                     Some(p) => {
                         preclose.set(r, c, p);
+                        source.set(r, c, fields::PRECLOSE_SOURCED);
                         state.set(r, c, 1);
                         up.set(r, c, p + p / 10);
                         down.set(r, c, p - p / 10);
@@ -142,6 +144,7 @@ impl Sample {
         grids.insert("turn", Grid::F64(turn));
         grids.insert("tradestatus", Grid::I8(tradestatus));
         grids.insert("st", Grid::I8(st));
+        grids.insert("preclose_source", Grid::I8(source));
         grids.insert("status", Grid::I8(status));
         grids.insert("limit_state", Grid::I8(state));
         grids.insert("list_days", Grid::I16(list_days));
@@ -173,6 +176,7 @@ impl Sample {
             source: "test".into(),
             delisting_days: 0,
             list_days_bound: true,
+            delisting: None,
         }
     }
 
@@ -740,6 +744,44 @@ fn the_validator_finds_values_out_of_range_and_fields_that_disagree() {
         rewrite(dir.path(), &rel, damage);
         has_error(&validate(dir.path()), words);
     }
+}
+
+#[test]
+fn the_validator_finds_a_preclose_source_that_does_not_fit_its_preclose() {
+    let calendar = Sample::new(29).calendar;
+    let rows = calendar
+        .iter()
+        .filter(|&&d| (days_from_civil(2024, 1, 1)..days_from_civil(2025, 1, 1)).contains(&d))
+        .count();
+    let cell = |col: usize| 64 + col * rows; // the first day of 2024 in a column of an i8 block
+    let words = "preclose_source does not fit";
+    // No code where 600000.SH has a preclose.
+    let dir = fresh("source-missing");
+    rewrite(dir.path(), &block(dir.path(), "preclose_source", 2024), |b| {
+        b[cell(0)] = 0xff
+    });
+    has_error(&validate(dir.path()), words);
+    // A source value where 688001.SH, not listed until June, has no bar.
+    let dir = fresh("source-without-preclose");
+    rewrite(dir.path(), &block(dir.path(), "preclose_source", 2024), |b| {
+        b[cell(3)] = 0
+    });
+    has_error(&validate(dir.path()), words);
+    // A derived preclose not in whole fen.
+    let dir = fresh("source-odd");
+    rewrite(dir.path(), &block(dir.path(), "preclose_source", 2024), |b| {
+        b[cell(0)] = 1
+    });
+    rewrite(dir.path(), &block(dir.path(), "preclose", 2024), |b| {
+        b[64..68].copy_from_slice(&10_005i32.to_le_bytes())
+    });
+    has_error(&validate(dir.path()), words);
+    // The same preclose as a source value is fine: BaoStock's preclose may be in 厘.
+    let dir = fresh("source-li");
+    rewrite(dir.path(), &block(dir.path(), "preclose", 2024), |b| {
+        b[64..68].copy_from_slice(&10_005i32.to_le_bytes())
+    });
+    assert!(validate(dir.path()).problems.iter().all(|p| p.level != Level::Error));
 }
 
 #[test]
@@ -1472,4 +1514,44 @@ fn a_versions_issues_read_back() {
         ..issues[0].clone()
     };
     assert!(unknown.counts_as_error(), "a kind of unknown level counts as an error");
+}
+
+/// The data page's summary counts each preclose source's bars, stocks and days, Beijing apart.
+#[test]
+fn the_preclose_summary_counts_each_source_with_beijing_apart() {
+    use crate::preclose::{Count, summary};
+    let mut sample = Sample::new(29);
+    sample.codes[3] = "830010.BJ".into(); // listed from June, every preclose derived
+    let calendar = sample.calendar.clone();
+    let june = calendar.partition_point(|&d| d < days_from_civil(2024, 6, 3));
+    let Grid::I8(source) = sample.grids.get_mut("preclose_source").unwrap() else {
+        unreachable!()
+    };
+    source.set(5, 0, fields::PRECLOSE_FROM_FACTOR);
+    source.set(10, 1, fields::PRECLOSE_FACTOR_MISSING);
+    source.set(11, 1, fields::PRECLOSE_FACTOR_MISSING);
+    source.set(20, 2, fields::PRECLOSE_FROM_CLOSE);
+    for row in june + 1..calendar.len() {
+        source.set(row, 3, fields::PRECLOSE_FROM_CLOSE);
+    }
+    let dir = TempDir::new("preclose-summary");
+    sample.commit(dir.path(), "first_build");
+    let found = summary(&Store::open(dir.path()).unwrap()).unwrap();
+    let count = |bars, stocks, first: usize, last: usize| Count {
+        bars,
+        stocks,
+        first: Some(calendar[first]),
+        last: Some(calendar[last]),
+    };
+    let (t, end) = (calendar.len() as u64, calendar.len() - 1);
+    let suspended = (0..calendar.len()).filter(|r| r % 7 == 3).count() as u64; // 300750.SZ's days without a bar
+    assert_eq!(found.shsz.from_factor, count(1, 1, 5, 5));
+    assert_eq!(found.shsz.factor_missing, count(2, 1, 10, 11));
+    assert_eq!(found.shsz.from_close, count(1, 1, 20, 20));
+    assert_eq!(found.shsz.derived, count(4, 3, 5, 20));
+    assert_eq!(found.shsz.none, count(3, 3, 0, 0)); // each first bar
+    assert_eq!(found.shsz.sourced.bars, 3 * t - suspended - 3 - 4);
+    assert_eq!(found.beijing.from_close, count(t - june as u64 - 1, 1, june + 1, end));
+    assert_eq!(found.beijing.none, count(1, 1, june, june));
+    assert_eq!(found.beijing.sourced, Count::default());
 }

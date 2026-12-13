@@ -19,8 +19,12 @@ pub enum Stop {
     CalendarHole { days: Vec<i32> },
     /// The version already has some of the days.
     DayPresent { days: Vec<i32> },
+    /// Some days to refill are not in the version's calendar.
+    DayAbsent { days: Vec<i32> },
     /// The version changed after the merge was planned.
     StalePlan { planned: u64, current: u64 },
+    /// The data directory's overrides file cannot be read or holds a mistake.
+    Overrides { problem: String },
 }
 
 impl Stop {
@@ -33,7 +37,9 @@ impl Stop {
             Stop::SnapshotDate { .. } => "snapshot_date",
             Stop::CalendarHole { .. } => "calendar_hole",
             Stop::DayPresent { .. } => "day_present",
+            Stop::DayAbsent { .. } => "day_absent",
             Stop::StalePlan { .. } => "stale_plan",
+            Stop::Overrides { .. } => "overrides",
         }
     }
 }
@@ -71,10 +77,19 @@ impl fmt::Display for Stop {
                     listed(days)
                 )
             }
+            Stop::DayAbsent { days } => {
+                write!(
+                    f,
+                    "要补格的日子里有 {} 天不在版本日历里（{}），补格只改版本已有的交易日",
+                    days.len(),
+                    listed(days)
+                )
+            }
             Stop::StalePlan { planned, current } => write!(
                 f,
                 "合并按版本 {planned} 计算，但数据目录已经是版本 {current}，请重新开始这次更新"
             ),
+            Stop::Overrides { problem } => write!(f, "{problem}。改好后再运行一次刚才的更新、补格或重新计算"),
         }?;
         f.write_str("；数据库没有改动")
     }

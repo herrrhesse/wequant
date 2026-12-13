@@ -130,7 +130,7 @@ fn the_rust_reader_reads_what_the_python_panel_reads() {
     }
     for (name, digest) in want["i64"].as_object().unwrap() {
         let found: Vec<i64> = match name.as_str() {
-            "status" | "st" | "tradestatus" | "limit_state" => {
+            "status" | "st" | "tradestatus" | "limit_state" | "preclose_source" => {
                 pick(&store.field::<i8>(name).unwrap().matrix(all.clone()).unwrap(), &cols)
                     .into_iter()
                     .map(i64::from)
@@ -157,7 +157,7 @@ fn the_rust_reader_reads_what_the_python_panel_reads() {
         );
         checked += 1;
     }
-    assert_eq!(checked, 18, "every expected matrix was compared");
+    assert_eq!(checked, 19, "every expected matrix was compared");
     let securities = store.securities().unwrap();
     let held: Vec<&wq_store::Security> = cols.iter().map(|&c| securities[c].as_ref().unwrap()).collect();
     let vectors = &want["vectors"];

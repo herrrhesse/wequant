@@ -20,8 +20,9 @@ MAGIC = b"WQSTORE\0"
 HEADER_FORMAT = 1  # the .bin header's format version
 MANIFEST_FORMAT = 2  # manifest.json's; 2: marks (candidate, reliable), ruled_out and last_id
 # A version's format, as wq-store's VERSION_FORMAT: versions/<id>.json and everything it lists (meta/securities repeats
-# it). Any change to what a version holds takes the next number. 2: meta/securities gained list_days_bound.
-VERSION_FORMAT = 2
+# it). Any change to what a version holds takes the next number. 2: meta/securities gained list_days_bound; 3: the grid
+# gained preclose_source; 4: meta/securities gained delisting.
+VERSION_FORMAT = 4
 HEADER = 64
 ENTRY = 32
 KIND_GRID, KIND_TABLE = 1, 2
@@ -54,6 +55,7 @@ FIELDS = (
     Field("low", "i32", NA_I32),
     Field("close", "i32", NA_I32),
     Field("preclose", "i32", NA_I32),
+    Field("preclose_source", "i8", -1),
     Field("volume", "i64", NA_I64),
     Field("amount", "f64", np.nan),
     Field("turn", "f64", np.nan),
@@ -96,6 +98,7 @@ SECURITY_KEYS = (
     "source",
     "delisting_days",
     "list_days_bound",
+    "delisting",
 )
 DATA_DIRS = ("axis", "grid", "meta", "issues")
 

@@ -12,9 +12,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::Value;
-use wq_data::merge::{self, CHECKS, CONFLICTS, KINDS, MergeError, Params, RawInput};
+use wq_data::merge::{self, CHECKS, CONFLICTS, KINDS, MergeError, Params, RawInput, Refill};
 use wq_source::Table;
 use wq_store::date::parse_iso;
+use wq_store::delistings;
 use wq_store::{GridElement, Store, read_version};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/merge-fixtures");
@@ -85,7 +86,11 @@ fn json(path: &Path) -> Value {
 struct Step {
     params: Params,
     raw: RawInput,
+    /// The overrides file's new text, put in the data directory before the step.
+    overrides: Option<String>,
     stop: Option<String>,
+    /// The days are the version's: refill them.
+    refill: bool,
 }
 
 fn steps(scenario: &Path) -> Vec<Step> {
@@ -118,8 +123,16 @@ fn step(dir: &Path) -> Step {
             snapshots: tables(&raw.join("daily"), |stem| parse_iso(stem).unwrap()),
             daily_factors: tables(&raw.join("daily_factor"), |stem| parse_iso(stem).unwrap()),
             factors: tables(&raw.join("adjust_factor"), str::to_string),
+            stock_basic: raw
+                .join("stock_basic.json")
+                .exists()
+                .then(|| table(&raw.join("stock_basic.json"))),
+            index_bars: tables(&raw.join("index_bars"), str::to_string),
+            members: tables(&raw.join("members"), str::to_string),
         },
+        overrides: fs::read_to_string(dir.join("overrides.toml")).ok(),
         stop: merge["stop"].as_str().map(str::to_string),
+        refill: merge["refill"].as_bool().unwrap(),
     }
 }
 
@@ -130,28 +143,43 @@ fn tables<K: Ord>(dir: &Path, key: impl Fn(&str) -> K) -> BTreeMap<K, Table> {
     };
     entries
         .map(|e| e.unwrap().path())
-        .map(|path| {
-            let value = json(&path);
-            let texts = |v: &Value| -> Vec<String> {
-                v.as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|s| s.as_str().unwrap().into())
-                    .collect()
-            };
-            let table = Table {
-                fields: texts(&value["fields"]),
-                rows: value["rows"].as_array().unwrap().iter().map(texts).collect(),
-            };
-            (key(path.file_stem().unwrap().to_str().unwrap()), table)
-        })
+        .map(|path| (key(path.file_stem().unwrap().to_str().unwrap()), table(&path)))
         .collect()
+}
+
+/// One JSON table: {"fields", "rows"}.
+fn table(path: &Path) -> Table {
+    let value = json(path);
+    let texts = |v: &Value| -> Vec<String> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s.as_str().unwrap().into())
+            .collect()
+    };
+    Table {
+        fields: texts(&value["fields"]),
+        rows: value["rows"].as_array().unwrap().iter().map(texts).collect(),
+    }
 }
 
 /// Plan and commit one step on root.
 fn run(root: &Path, step: &Step) -> Result<u64, MergeError> {
+    if let Some(text) = &step.overrides {
+        let path = root.join(wq_store::delistings::OVERRIDES);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
     let store = Store::open(root).unwrap();
-    let plan = merge::plan(&store, &step.raw, &step.params)?;
+    let plan = if step.refill {
+        let mut refill = Refill::begin(&store, &step.raw.client, &step.params.days)?;
+        for day in refill.days().to_vec() {
+            refill.day(step.raw.snapshots.get(&day), step.raw.daily_factors.get(&day))?;
+        }
+        refill.finish()?
+    } else {
+        merge::plan(&store, &step.raw, &step.params)?
+    };
     drop(store);
     merge::commit(root, plan, Some(STAMP.into()))
 }
@@ -166,7 +194,8 @@ fn every_version_is_the_python_bytes() {
         for (k, step) in steps(&scenario).iter().enumerate() {
             match (run(&scratch.0, step), &step.stop) {
                 (Ok(version), None) => {
-                    differences.extend(compare(&name, &scratch.0, &expected, version));
+                    let reason = if step.refill { "refill" } else { "daily_update" };
+                    differences.extend(compare(&name, &scratch.0, &expected, (version, reason)));
                     versions += 1;
                     files += read_version(&expected, version).unwrap().all_files().len();
                 }
@@ -185,8 +214,8 @@ fn every_version_is_the_python_bytes() {
     );
 }
 
-/// The data files of version in root against the same version of expected: one line per file that differs.
-fn compare(name: &str, root: &Path, expected: &Path, version: u64) -> Vec<String> {
+/// The data files of version in root against the same version of expected, and its reason: one line per difference.
+fn compare(name: &str, root: &Path, expected: &Path, (version, reason): (u64, &str)) -> Vec<String> {
     let (ours, theirs) = (
         read_version(root, version).unwrap(),
         read_version(expected, version).unwrap(),
@@ -212,7 +241,7 @@ fn compare(name: &str, root: &Path, expected: &Path, version: u64) -> Vec<String
             ));
         }
     }
-    if ours.reason.code != "daily_update" {
+    if ours.reason.code != reason {
         found.push(format!("{name} v{version}: reason {}", ours.reason.code));
     }
     found
@@ -323,4 +352,132 @@ fn a_plan_made_before_another_commit_stops_and_writes_nothing() {
         other => panic!("the stale plan gave {other:?}"),
     }
     assert_eq!(Store::open(&scratch.0).unwrap().id(), version);
+}
+
+/// An overrides file classifying the Beijing stock a merger and 600020.SH forced (the overrides fixture's first step
+/// makes 600020.SH a merger and leaves the Beijing stock to the rule).
+const OVERRIDDEN: &str = "[\"830010.BJ\"]\nkind = \"merger\"\nevidence = \"公告\"\nsource = \"交易所\"\n\n\
+                          [\"600020.SH\"]\nkind = \"forced\"\nevidence = \"公告\"\nsource = \"交易所\"\n";
+
+/// The validator's warnings about the overrides file.
+fn overrides_warnings(root: &Path) -> Vec<String> {
+    let report = wq_store::validate(root);
+    let warnings = report.problems.iter().filter(|p| p.level == wq_store::Level::Warning);
+    warnings
+        .filter(|p| p.path == delistings::OVERRIDES)
+        .map(|p| p.message.clone())
+        .collect()
+}
+
+/// Rederive root's current version and commit it: (new version, codes whose delisting changed).
+fn rederived(root: &Path) -> (u64, usize) {
+    let store = Store::open(root).unwrap();
+    let plan = merge::rederive(&store).unwrap();
+    let changed = plan.delistings_changed(&store).unwrap();
+    drop(store);
+    (merge::commit(root, plan, Some(STAMP.into())).unwrap(), changed)
+}
+
+/// Every file and grid block of a version by role, with its sha256.
+fn hashes(root: &Path, version: u64) -> BTreeMap<String, String> {
+    let doc = read_version(root, version).unwrap();
+    let files = doc.files.iter().map(|(role, f)| (role.clone(), f.sha256.clone()));
+    let blocks = doc.grid.iter().flat_map(|(field, g)| {
+        g.blocks
+            .iter()
+            .map(move |b| (format!("grid/{field}/{}", b.year), b.sha256.clone()))
+    });
+    files.chain(blocks).collect()
+}
+
+#[test]
+fn a_rederive_follows_a_changed_overrides_file_and_changes_nothing_else() {
+    let scenario = fixtures().join("overrides");
+    let scratch = Scratch::copy(&scenario.join("base"), "rederive");
+    let root = &scratch.0;
+    let merged = run(root, &steps(&scenario)[0]).unwrap();
+    assert!(overrides_warnings(root).is_empty());
+    fs::write(root.join(delistings::OVERRIDES), OVERRIDDEN).unwrap();
+    assert_eq!(
+        overrides_warnings(root).len(),
+        1,
+        "validate warns about the changed file"
+    );
+
+    let (version, changed) = rederived(root);
+
+    let store = Store::open(root).unwrap();
+    let kind = |code: &str| {
+        let col = store.codes().iter().position(|c| c == code).unwrap();
+        let delisting = store.securities().unwrap()[col]
+            .as_ref()
+            .unwrap()
+            .delisting
+            .clone()
+            .unwrap();
+        (delisting.kind, delisting.by)
+    };
+    assert_eq!(kind("600020.SH"), ("forced".into(), "override".into()));
+    assert_eq!(kind("830010.BJ"), ("merger".into(), "override".into()));
+    assert_eq!(changed, 2);
+    let doc = read_version(root, version).unwrap();
+    assert_eq!(
+        delistings::recorded(&doc),
+        delistings::digest(Some(OVERRIDDEN.as_bytes()))
+    );
+    let (before, after) = (hashes(root, merged), hashes(root, version));
+    let differ: Vec<&String> = after
+        .keys()
+        .filter(|role| before.get(*role) != after.get(*role))
+        .collect();
+    assert_eq!(differ, ["meta/securities"], "only the securities change");
+    assert!(overrides_warnings(root).is_empty());
+}
+
+#[test]
+fn after_a_rederive_the_previous_version_is_the_old_current_one_and_a_rollback_returns_to_it() {
+    let scratch = Scratch::copy(&fixtures().join("overrides").join("base"), "rederive-rollback");
+    let root = &scratch.0;
+    let (version, _) = rederived(root);
+    let manifest = || wq_store::read_manifest(root).unwrap().unwrap();
+    assert_eq!((manifest().current, manifest().previous), (version, Some(1)));
+
+    wq_store::rollback(root, wq_store::RollbackTo::Previous, 1_797_000_000).unwrap();
+
+    assert_eq!(manifest().current, 1);
+}
+
+#[test]
+fn a_malformed_overrides_file_stops_the_rederive_and_writes_nothing() {
+    let scratch = Scratch::copy(&fixtures().join("overrides").join("base"), "rederive-malformed");
+    let root = &scratch.0;
+    fs::write(
+        root.join(delistings::OVERRIDES),
+        "[\"600020.SH\"]\nkind = \"delisted\"\n",
+    )
+    .unwrap();
+
+    match merge::rederive(&Store::open(root).unwrap()) {
+        Err(MergeError::Stop(stop)) => assert_eq!(stop.kind(), "overrides"),
+        other => panic!("the malformed file gave {:?}", other.map(|plan| plan.base())),
+    }
+    assert_eq!(Store::open(root).unwrap().id(), 1);
+}
+
+#[test]
+fn a_rederive_with_nothing_changed_keeps_every_file_the_adjustment_rows_included() {
+    let scenario = fixtures().join("adjustment");
+    let scratch = Scratch::copy(&scenario.join("base"), "rederive-same");
+    let root = &scratch.0;
+    let merged = run(root, &steps(&scenario)[0]).unwrap();
+    let issues = Store::open(root).unwrap().issues().unwrap();
+    assert!(
+        issues.iter().any(|i| i.kind == "event_missing"),
+        "the merge recorded adjustment rows"
+    );
+
+    let (version, changed) = rederived(root);
+
+    assert_eq!(changed, 0);
+    assert_eq!(hashes(root, version), hashes(root, merged));
 }

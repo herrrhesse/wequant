@@ -41,7 +41,8 @@ pub struct Bar {
     pub high: i32,
     pub low: i32,
     pub close: i32,
-    pub preclose: i32,
+    /// 厘; None when the snapshot gives none (empty or not positive): the merge derives it.
+    pub preclose: Option<i32>,
     pub volume: i64,
     pub amount: f64,
     pub turn: f64,
@@ -171,14 +172,7 @@ fn stock_row(code: String, row: &[String], day: i32, source: &str, issues: &mut 
     let bar = match refused {
         Some(refused) => Err(refused),
         None => parse_bar(&prices, text("preclose"), volume, text("amount")).ok_or_else(|| {
-            let texts = [
-                prices[0],
-                prices[1],
-                prices[2],
-                prices[3],
-                text("preclose"),
-                text("amount"),
-            ];
+            let texts = [prices[0], prices[1], prices[2], prices[3], text("amount")];
             (&flags::PRICE_MISSING, quoted(&flags::PRICE_MISSING, &texts))
         }),
     };
@@ -203,7 +197,7 @@ fn stock_row(code: String, row: &[String], day: i32, source: &str, issues: &mut 
 }
 
 /// The bar of a traded row whose texts are well formed; None when a price or the amount is empty, or a price not
-/// positive. turn is NaN until read.
+/// positive. An empty or zero preclose is left to the merge to derive. turn is NaN until read.
 fn parse_bar(prices: &[&str; 4], preclose: &str, volume: i64, amount: &str) -> Option<Bar> {
     let [open, high, low, close] = prices.map(|p| li(p, 2));
     let bar = Bar {
@@ -211,19 +205,17 @@ fn parse_bar(prices: &[&str; 4], preclose: &str, volume: i64, amount: &str) -> O
         high: high?,
         low: low?,
         close: close?,
-        preclose: li(preclose, 3)?,
+        preclose: li(preclose, 3).filter(|&p| p > 0),
         volume,
         amount: amount.parse().ok()?,
         turn: f64::NAN,
     };
-    let positive = [bar.open, bar.high, bar.low, bar.close, bar.preclose]
-        .iter()
-        .all(|&p| p > 0);
+    let positive = [bar.open, bar.high, bar.low, bar.close].iter().all(|&p| p > 0);
     positive.then_some(bar)
 }
 
 /// Price text in 厘, rounded to decimals places first as wequant.data.sources.baostock._li does (half to even).
-fn li(text: &str, decimals: i32) -> Option<i32> {
+pub fn li(text: &str, decimals: i32) -> Option<i32> {
     let value: f64 = text.parse().ok()?;
     let scaled = (value * 10f64.powi(decimals)).round_ties_even() * 10f64.powi(3 - decimals);
     Some(scaled as i32)

@@ -16,6 +16,18 @@ pub const TRADED: i8 = 1;
 pub const SUSPENDED: i8 = 2;
 pub const MISSING: i8 = 3;
 
+/// preclose_source: where a bar's preclose came from. A source value (BaoStock's or the user's own data) always replaces a
+/// derived one and is never replaced by one; checks of the preclose read source values only.
+pub const PRECLOSE_SOURCED: i8 = 0;
+/// Derived: the previous bar's close (no adjustment event since it).
+pub const PRECLOSE_FROM_CLOSE: i8 = 1;
+/// Derived: the previous bar's close divided by the factor step since it, rounded half-up to the fen.
+pub const PRECLOSE_FROM_FACTOR: i8 = 2;
+/// Derived: the previous bar's close on a day with an adjustment event but no factor data for it.
+pub const PRECLOSE_FACTOR_MISSING: i8 = 3;
+/// No preclose (no bar, or no previous close): the fill.
+pub const PRECLOSE_NONE: i8 = -1;
+
 /// limit_state: no bar, a band applies, a rule sets no limit, no rule / no preclose / voided (wequant.rules.limits).
 pub const NO_BAR: i8 = 0;
 pub const LIMITED: i8 = 1;
@@ -72,7 +84,7 @@ const NA32: Fill = Fill::Int(NA_I32 as i64);
 const TRI: Values = Values::OneOf(&[-1, 0, 1]);
 
 /// Every grid field of a version, in the order the format document lists them.
-pub const FIELDS: [FieldSpec; 16] = [
+pub const FIELDS: [FieldSpec; 17] = [
     field("open", DType::I32, NA32, PRICE, "厘; NA without a bar"),
     field("high", DType::I32, NA32, PRICE, "厘; NA without a bar"),
     field("low", DType::I32, NA32, PRICE, "厘; NA without a bar"),
@@ -83,6 +95,14 @@ pub const FIELDS: [FieldSpec; 16] = [
         NA32,
         PRICE,
         "厘; NA without a bar or without a previous close",
+    ),
+    field(
+        "preclose_source",
+        DType::I8,
+        Fill::Int(PRECLOSE_NONE as i64),
+        Values::OneOf(&[0, 1, 2, 3]),
+        "0 source value, 1 previous close, 2 previous close over the factor step, 3 previous close (event without \
+         factor data); -1 without a preclose",
     ),
     field(
         "volume",

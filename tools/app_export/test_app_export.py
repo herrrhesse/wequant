@@ -2,16 +2,19 @@
 it writes today, and its versions follow the protocol crates/wq-store implements (two kept, axis only appended, one
 writer)."""
 
+import datetime as dt
 import json
 import re
 import shutil
 
 import numpy as np
+import polars as pl
 import pytest
 
 from tools import demo_home
 from tools.app_export import appfmt, fixture
 from tools.app_export.export import export
+from tools.app_export.preclose import differences, limit_rows, sources
 from wequant.data.store import Store
 from wequant.panel import load_panel
 
@@ -209,3 +212,59 @@ def test_the_format_numbers_are_wq_store_s_and_another_format_is_refused_by_its_
     assert sorted(p.name for p in (out / "grid" / "close").iterdir()) == sorted(
         p.name for p in (demo / "app" / "grid" / "close").iterdir()
     )
+
+
+DAY = dt.date
+
+
+def bars_of(precloses: list, derived: list[bool]) -> pl.LazyFrame:
+    """One stock's bars on Tuesday 2024-01-02 and the trading days after it, one per preclose."""
+    days = [DAY(2024, 1, 2), DAY(2024, 1, 3), DAY(2024, 1, 4), DAY(2024, 1, 5), DAY(2024, 1, 9), DAY(2024, 1, 10)]
+    return pl.LazyFrame(
+        {"code": "600000.SH", "date": days[: len(precloses)], "preclose": precloses, "preclose_derived": derived}
+    )
+
+
+def test_a_derived_preclose_is_2_when_an_event_falls_after_the_previous_bar_else_1():
+    bars = bars_of([None, 10_000, 10_100, 9_000, 9_100, 9_200], [True, True, True, False, True, True])
+    events = [DAY(2024, 1, 2), DAY(2024, 1, 4), DAY(2024, 1, 6)]  # the last on a Saturday, its factor unchanged
+    adj = pl.LazyFrame({"code": "600000.SH", "ex_date": events, "factor": [1.0, 1.1, 1.1]})
+    found = sources(bars, adj)["preclose_source"].to_list()
+    # no preclose; no event; event on the day; a source preclose; event on the weekend before; no event
+    assert found == [-1, 1, 2, 0, 2, 1]
+
+
+def test_given_codes_win_over_the_rule():
+    bars = bars_of([None, 10_000, 10_100], [True, True, True])
+    adj = pl.LazyFrame({"code": "600000.SH", "ex_date": [DAY(2024, 1, 2)], "factor": [1.0]})
+    given = pl.DataFrame({"code": ["600000.SH"], "date": [DAY(2024, 1, 4)], "preclose_source": [3]})
+    assert sources(bars, adj, given)["preclose_source"].to_list() == [-1, 1, 3]
+
+
+def test_a_limit_breach_detail_carries_the_bar_s_preclose_source_in_place_of_preclose_derived():
+    detail = '{"high": 11500, "preclose": 10000, "preclose_derived": true}'
+    issues = pl.DataFrame(
+        {"code": "600000.SH", "date": [DAY(2024, 1, 3)] * 2, "kind": ["limit_breach", "off_scale"], "detail": detail}
+    )
+    found = pl.DataFrame({"code": ["600000.SH"], "date": [DAY(2024, 1, 3)], "preclose_source": [2]}).cast(
+        {"preclose_source": pl.Int8}
+    )
+    rows = {r["kind"]: r["detail"] for r in limit_rows(issues, found).iter_rows(named=True)}
+    assert rows == {"limit_breach": '{"high": 11500, "preclose": 10000, "preclose_source": 2}', "off_scale": detail}
+
+
+def test_a_derived_preclose_the_user_s_rule_would_not_give_is_listed_with_the_rule_s_value():
+    bars = pl.LazyFrame(
+        {
+            "code": "600000.SH",
+            "date": [DAY(2024, 1, 2), DAY(2024, 1, 3), DAY(2024, 1, 4), DAY(2024, 1, 5)],
+            "close": [10_090, 10_010, 10_090, 5_100],
+            "preclose": [None, 10_090, 10_000, 5_040],
+            "preclose_derived": True,
+        }
+    )
+    adj = pl.LazyFrame({"code": "600000.SH", "ex_date": [DAY(2024, 1, 5)], "factor": [2.0]})
+    found = sources(bars, adj)  # -1, 1, 1, 2
+    rows = differences(bars, adj, found).select("date", "preclose_source", "preclose", "rule").rows()
+    # 1-03 repeats the close before it; 1-04 does not; 1-05 rounds 5045 half to even, the rule half-up
+    assert rows == [(DAY(2024, 1, 4), 1, 10_000, 10_010), (DAY(2024, 1, 5), 2, 5_040, 5_050)]

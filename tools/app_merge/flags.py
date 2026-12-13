@@ -24,6 +24,16 @@ KINDS = (  # kind, table, action
     ("amount_carried", "bars", "flagged"),
     ("average_price", "bars", "flagged"),
     ("factor_unusable", "adj_factor", "stored_kept"),
+    ("basic_malformed", "securities", "stored_kept"),
+    ("index_row_malformed", "index_bars", "row_dropped"),
+    ("invalid_member_code", "index_members", "span_dropped"),
+    ("members_unusable", "index_members", "spans_kept"),
+    ("price_differs", "bars", "flagged"),  # the refill (tools.app_merge.refill)
+    ("volume_differs", "bars", "flagged"),
+    ("amount_differs", "bars", "flagged"),
+    ("source_differs", "bars", "flagged"),
+    ("outside_span", "bars", "row_dropped"),
+    ("bar_added", "bars", "row_added"),
 )
 PRICES = ("open", "high", "low", "close")
 CHECKS = (  # kind, check, the raw-text fields of the detail (code_malformed and duplicate_row count rows instead)
@@ -35,7 +45,7 @@ CHECKS = (  # kind, check, the raw-text fields of the detail (code_malformed and
     ("row_malformed", "price", PRICES),
     ("row_malformed", "preclose", ("preclose",)),
     ("row_malformed", "amount", ("amount",)),
-    ("price_missing", "price_missing", (*PRICES, "preclose", "amount")),
+    ("price_missing", "price_missing", (*PRICES, "amount")),
     ("price_order", "price_order", PRICES),
     ("turn_malformed", "turn", ("turn",)),
     ("factor_unusable", "beijing", ()),
@@ -44,6 +54,14 @@ CHECKS = (  # kind, check, the raw-text fields of the detail (code_malformed and
     ("factor_unusable", "ex_date", ("dividOperateDate",)),
     ("factor_unusable", "factor", ("dividOperateDate", "backAdjustFactor")),
     ("factor_unusable", "clash", ("dividOperateDate",)),
+    ("basic_malformed", "date", ("ipoDate", "outDate")),
+    ("basic_malformed", "unique", ()),
+    ("index_row_malformed", "date", ("date",)),
+    ("index_row_malformed", "code", ("code",)),
+    ("index_row_malformed", "unique", ()),
+    ("index_row_malformed", "number", (*PRICES, "volume", "amount")),
+    ("invalid_member_code", "code", ("code",)),
+    ("members_unusable", "date", ("updateDate",)),
 )
 COUNTED = ("code_malformed", "duplicate_row")  # their detail is {"check", "rows"}
 CONFLICTS = (  # Python's conflict kinds the App keeps as flagged rows, and the parsed values of the detail

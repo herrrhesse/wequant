@@ -11,8 +11,14 @@ mod error;
 mod factors;
 mod flags;
 mod grid;
+mod indexes;
 mod issues;
 mod limit;
+mod members;
+mod names;
+mod preclose;
+mod rederive;
+mod refill;
 mod securities;
 mod snapshot;
 #[cfg(test)]
@@ -25,6 +31,7 @@ use serde_json::json;
 use wq_rules::{DELISTING_TOML, RULES_TOML};
 use wq_source::Table;
 use wq_store::date::iso;
+use wq_store::delistings;
 use wq_store::fields::{self, NA_I32, UNKNOWN};
 use wq_store::pytext::{Json, dumps};
 use wq_store::roles::Issue;
@@ -32,6 +39,7 @@ use wq_store::version::Reason;
 use wq_store::{Matrix, Security, Store, TableData, VersionMeta, Writer, sha256_hex};
 
 use crate::derive::inputs::{issue_cells, listed};
+use crate::derive::overrides::Loaded;
 use crate::{Derived, Inputs, derive};
 use audit::{STATE, Version};
 use factors::{Around, Factors};
@@ -42,6 +50,8 @@ use snapshot::Day;
 
 pub use error::{MergeError, Result, Stop};
 pub use flags::{CHECKS, CONFLICTS, Check, KINDS};
+pub use rederive::rederive;
+pub use refill::Refill;
 
 /// The raw answers a merge reads, as wq-source gives them.
 #[derive(Debug, Clone, Default)]
@@ -54,6 +64,12 @@ pub struct RawInput {
     pub daily_factors: BTreeMap<i32, Table>,
     /// query_adjust_factor of each factor code, by its code (600000.SH).
     pub factors: BTreeMap<String, Table>,
+    /// query_stock_basic, when fetched: names, listing and delisting dates.
+    pub stock_basic: Option<Table>,
+    /// query_history_k_data_plus of each index over the days, by its code (000300.SH).
+    pub index_bars: BTreeMap<String, Table>,
+    /// Each index's member list as of the last day, by its code.
+    pub members: BTreeMap<String, Table>,
 }
 
 /// What to merge: the days, and the codes whose factors are rebuilt from BaoStock's.
@@ -66,14 +82,19 @@ pub struct Params {
 /// Everything one merge writes, computed from a version and the raw answers.
 pub struct Plan {
     base: u64,
-    days: Vec<i32>,
-    source: String,
+    /// Why the version is made and where its data came from (versions/<id>.json's reason and source).
+    reason: Reason,
+    record: serde_json::Value,
     calendar: Vec<i32>,
     axis: Vec<String>,
     securities: Vec<Option<Security>>,
     grids: Grids,
     derived: Derived,
     factors: Factors,
+    index_bars: indexes::Bars,
+    members: Vec<members::Span>,
+    /// The digest of the overrides file the delisting kinds were derived with.
+    overrides: Option<String>,
     issues: Vec<Issue>,
     /// The merge's data_issues rows by kind, the limit check's included.
     pub added: BTreeMap<String, usize>,
@@ -82,6 +103,7 @@ pub struct Plan {
 /// The merge of raw into store's version; reads only.
 pub fn plan(store: &Store, raw: &RawInput, params: &Params) -> Result<Plan> {
     let source = format!("baostock@{}", raw.client);
+    let overrides = Loaded::read(store.root()).map_err(|e| Stop::Overrides { problem: e.0 })?;
     let days = days::check(store.calendar(), &params.days)?;
     let snapshots: Vec<Day> = days
         .iter()
@@ -132,24 +154,95 @@ pub fn plan(store: &Store, raw: &RawInput, params: &Params) -> Result<Plan> {
     let (factors, factor_issues) =
         factors::merge(&base_factors, raw, &params.factor_codes, &around, last_day, &source)?;
     record.extend(factor_issues);
+    check_fields(raw)?;
+    if let Some(basic) = &raw.stock_basic {
+        record.extend(names::apply(&mut securities, &axis, basic, last_day, &source));
+    }
+    let (index_bars, index_issues) = index_bars(store, raw, &days, &source)?;
+    let (members, member_issues) = member_spans(store, raw, &days, &source)?;
+    record.extend(index_issues.into_iter().chain(member_issues));
+    let merged_row = |row: usize, _: usize| rows.binary_search(&row).is_ok();
+    preclose::derive(
+        &mut grids,
+        &merged_row,
+        &bar_rows,
+        &factors,
+        &listed_events(raw, &column),
+        &calendar,
+    );
     record.extend(flags(&snapshots, &days, &rows, &bar_rows, &column, &grids, &source));
-    let (state, conflicts) = {
-        let version = Version {
-            calendar: &calendar,
-            axis: &axis,
-            grids: &grids,
-            factors: &factors,
-            bar_rows: &bar_rows,
-        };
-        let dropped = cells(&dropped, &column, &calendar);
-        (
-            audit::adjustment(&version, &source),
-            audit::status_conflicts(&version, &rows, &dropped, &source),
-        )
+    let dropped = cells(&dropped, &column, &calendar);
+    let iso_days: Vec<String> = days.iter().map(|&d| iso(d)).collect();
+    let reason = Reason {
+        code: "daily_update".into(),
+        params: json!({ "days": days.len() }),
     };
-    record.extend(conflicts);
-    let mut issues = assembled(store.issues()?, &record, &state);
-    let (derived, breaches) = derived(&mut grids, &calendar, &axis, &securities, &issues)?;
+    let meta = json!({ "kind": "baostock", "source": source, "base_version": store.id(), "days": iso_days });
+    let merged = Merged {
+        calendar,
+        axis,
+        securities,
+        grids,
+        factors,
+        bar_rows,
+        index_bars,
+        members,
+        overrides,
+    };
+    conclude(store, merged, record, (&rows, &dropped), Some(&source), (reason, meta))
+}
+
+/// A merge's version before its checks: what every merge path hands to [`conclude`].
+pub(crate) struct Merged {
+    pub calendar: Vec<i32>,
+    pub axis: Vec<String>,
+    pub securities: Vec<Option<Security>>,
+    pub grids: Grids,
+    pub factors: Factors,
+    pub bar_rows: Vec<Vec<usize>>,
+    pub index_bars: indexes::Bars,
+    pub members: Vec<members::Span>,
+    /// The overrides file the delisting kinds are derived with.
+    pub overrides: Loaded,
+}
+
+/// The plan of a merged version: the adjustment checks recomputed over every bar, the status conflicts of the rows
+/// written (save the cells whose bar a rule dropped), the version's issues with record's, then the derived fields
+/// and the limit check. Without a source (a rederive: the stored data again) no check runs and the stored adjustment
+/// rows stay.
+pub(crate) fn conclude(
+    store: &Store,
+    merged: Merged,
+    mut record: Vec<Issue>,
+    (rows, dropped): (&[usize], &HashSet<(usize, usize)>),
+    source: Option<&str>,
+    (reason, meta): (Reason, serde_json::Value),
+) -> Result<Plan> {
+    let Merged {
+        calendar,
+        axis,
+        mut securities,
+        mut grids,
+        factors,
+        bar_rows,
+        index_bars,
+        members,
+        overrides,
+    } = merged;
+    let version = Version {
+        calendar: &calendar,
+        axis: &axis,
+        grids: &grids,
+        factors: &factors,
+        bar_rows: &bar_rows,
+    };
+    let state = source.map(|source| audit::adjustment(&version, source));
+    if let Some(source) = source {
+        record.extend(audit::status_conflicts(&version, rows, dropped, source));
+    }
+    let written: HashSet<String> = rows.iter().map(|&r| iso(calendar[r])).collect();
+    let mut issues = assembled(store.issues()?, &record, state.as_deref(), &written);
+    let (derived, breaches) = derived(&mut grids, (&calendar, &axis), &securities, &issues, &overrides)?;
     let version = Version {
         calendar: &calendar,
         axis: &axis,
@@ -159,7 +252,7 @@ pub fn plan(store: &Store, raw: &RawInput, params: &Params) -> Result<Plan> {
     };
     let limits = limit::rows(&version, &breaches);
     let mut added = BTreeMap::new();
-    for issue in record.iter().chain(&state).chain(&limits) {
+    for issue in record.iter().chain(state.iter().flatten()).chain(&limits) {
         *added.entry(issue.kind.clone()).or_default() += 1;
     }
     issues.extend(limits);
@@ -168,18 +261,22 @@ pub fn plan(store: &Store, raw: &RawInput, params: &Params) -> Result<Plan> {
         if let Some(security) = security {
             security.delisting_days = derived.delisting_days[col];
             security.list_days_bound = derived.list_days_bound[col];
+            security.delisting = derived.delistings[col].clone();
         }
     }
     Ok(Plan {
         base: store.id(),
-        days,
-        source,
+        reason,
+        record: meta,
         calendar,
         axis,
         securities,
         grids,
         derived,
         factors,
+        index_bars,
+        members,
+        overrides: overrides.digest,
         issues,
         added,
     })
@@ -209,6 +306,7 @@ pub fn commit(root: &Path, plan: Plan, created_at: Option<String>) -> Result<u64
         writer.put_field(name, grid)?;
     }
     writer.put_field("preclose", &g.preclose)?;
+    writer.put_field("preclose_source", &g.preclose_source)?;
     writer.put_field("volume", &g.volume)?;
     writer.put_field("amount", &g.amount)?;
     writer.put_field("turn", &g.turn)?;
@@ -221,19 +319,16 @@ pub fn commit(root: &Path, plan: Plan, created_at: Option<String>) -> Result<u64
     writer.put_field("limit_up", &d.limit_up)?;
     writer.put_field("limit_down", &d.limit_down)?;
     writer.put_table(fields::FACTORS.role, &factor_table(&plan.factors, &plan.securities)?)?;
-    writer.keep(fields::MEMBERS.role)?;
-    writer.keep(fields::INDEX_BARS.role)?;
+    writer.put_table(fields::MEMBERS.role, &members::table(&plan.members)?)?;
+    writer.put_table(fields::INDEX_BARS.role, &indexes::table(&plan.index_bars)?)?;
     writer.put_issues(&plan.issues)?;
-    let days: Vec<String> = plan.days.iter().map(|&d| iso(d)).collect();
     let meta = VersionMeta {
-        reason: Reason {
-            code: "daily_update".into(),
-            params: json!({ "days": plan.days.len() }),
-        },
-        source: json!({ "kind": "baostock", "source": plan.source, "base_version": plan.base, "days": days }),
+        reason: plan.reason,
+        source: plan.record,
         derived: json!({
             "rules": sha256_hex(RULES_TOML.as_bytes()),
             "delisting_toml": sha256_hex(DELISTING_TOML.as_bytes()),
+            delistings::DIGEST_KEY: plan.overrides,
         }),
         created_at,
     };
@@ -389,6 +484,69 @@ fn flags(
     detect::flags(&merged, &previous, source)
 }
 
+/// A Stop when stock_basic, an index's bars or an index's member list do not have their query's fields.
+fn check_fields(raw: &RawInput) -> std::result::Result<(), Stop> {
+    let basic = raw
+        .stock_basic
+        .iter()
+        .map(|t| ("股票基本资料（stock_basic）".to_string(), t, &names::FIELDS[..]));
+    let bars = raw
+        .index_bars
+        .iter()
+        .map(|(i, t)| (format!("指数 {i} 的日线"), t, &indexes::FIELDS[..]));
+    let lists = raw
+        .members
+        .iter()
+        .map(|(i, t)| (format!("指数 {i} 的成分名单"), t, &members::FIELDS[..]));
+    for (table, found, wanted) in basic.chain(bars).chain(lists) {
+        if found.fields != wanted || found.rows.iter().any(|row| row.len() != wanted.len()) {
+            return Err(Stop::Fields {
+                table,
+                found: found.fields.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// meta/index_bars after the merge: the version's bars and each index's bars on the days; the rows dropped.
+fn index_bars(store: &Store, raw: &RawInput, days: &[i32], source: &str) -> Result<(indexes::Bars, Vec<Issue>)> {
+    let mut bars = indexes::stored(store)?;
+    let mut issues = Vec::new();
+    for (index, table) in &raw.index_bars {
+        let (found, dropped) = indexes::bars(index, table, days, source);
+        bars.extend(found.into_iter().map(|(day, bar)| ((index.clone(), day), bar)));
+        issues.extend(dropped);
+    }
+    Ok((bars, issues))
+}
+
+/// meta/members after the merge, each index's list applied in turn; the list's issues.
+fn member_spans(store: &Store, raw: &RawInput, days: &[i32], source: &str) -> Result<(Vec<members::Span>, Vec<Issue>)> {
+    let before = *store.calendar().last().expect("a version has days");
+    let (mut spans, mut issues, mut seen) = (members::stored(store)?, Vec::new(), HashSet::new());
+    for (index, list) in &raw.members {
+        let (merged, found) = members::merge(spans, index, list, (before, days), &mut seen, source);
+        spans = merged;
+        issues.extend(found);
+    }
+    Ok((spans, issues))
+}
+
+/// Each column's ex_dates as the merge's daily factor tables list them (rows of codes off the axis or with a
+/// malformed date left out).
+fn listed_events(raw: &RawInput, column: &HashMap<&str, usize>) -> preclose::Listed {
+    let mut listed: preclose::Listed = vec![Vec::new(); column.len()];
+    for row in raw.daily_factors.values().flat_map(|t| &t.rows) {
+        let code = codes::from_baostock(&row[0]);
+        let col = code.as_deref().and_then(|c| column.get(c));
+        if let (Some(&col), Some(day)) = (col, factors::ex_date(&row[1])) {
+            listed[col].push(day);
+        }
+    }
+    listed
+}
+
 /// The cells of the dropped bars of codes on the axis.
 fn cells(dropped: &HashSet<(&str, i32)>, column: &HashMap<&str, usize>, calendar: &[i32]) -> HashSet<(usize, usize)> {
     dropped
@@ -397,25 +555,30 @@ fn cells(dropped: &HashSet<(&str, i32)>, column: &HashMap<&str, usize>, calendar
         .collect()
 }
 
-/// The version's rows without the kinds every merge recomputes, the limit check's or the keys record has; then
-/// record and the recomputed state.
-fn assembled(base: Vec<Issue>, record: &[Issue], state: &[Issue]) -> Vec<Issue> {
+/// The version's rows without the limit check's, the adjustment rows when state recomputes them, the status conflicts
+/// of the days written or the keys record has; then record and the recomputed state.
+fn assembled(base: Vec<Issue>, record: &[Issue], state: Option<&[Issue]>, written: &HashSet<String>) -> Vec<Issue> {
     let keys: HashSet<_> = record.iter().map(Issue::key).collect();
+    let recomputed = |i: &Issue| {
+        (state.is_some() && STATE.contains(&i.kind.as_str()))
+            || i.kind == limit::KIND
+            || (i.kind == audit::CONFLICT && written.contains(&i.date))
+    };
     let mut issues: Vec<Issue> = base
         .into_iter()
-        .filter(|i| !STATE.contains(&i.kind.as_str()) && i.kind != limit::KIND && !keys.contains(&i.key()))
+        .filter(|i| !recomputed(i) && !keys.contains(&i.key()))
         .collect();
-    issues.extend(record.iter().chain(state).cloned());
+    issues.extend(record.iter().chain(state.into_iter().flatten()).cloned());
     issues
 }
 
 /// The derived fields, voided where the limit check finds a breach, and the breaches.
 fn derived(
     grids: &mut Grids,
-    calendar: &[i32],
-    axis: &[String],
+    (calendar, axis): (&[i32], &[String]),
     securities: &[Option<Security>],
     issues: &[Issue],
+    overrides: &Loaded,
 ) -> Result<(Derived, Vec<crate::Breach>)> {
     let listed: Vec<_> = securities
         .iter()
@@ -433,6 +596,7 @@ fn derived(
         st: take(&mut grids.st),
         dropped,
         voided: Vec::new(),
+        overrides: overrides.columns(axis),
     };
     let mut out = derive(&inputs);
     (grids.close, grids.high, grids.low) = (inputs.close, inputs.high, inputs.low);

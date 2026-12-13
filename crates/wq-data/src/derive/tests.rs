@@ -45,6 +45,7 @@ fn market(cols: usize) -> Inputs {
         st: Matrix::filled(ROWS, cols, -1),
         dropped: Vec::new(),
         voided: Vec::new(),
+        overrides: vec![None; cols],
     }
 }
 
