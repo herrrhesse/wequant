@@ -409,6 +409,7 @@ export function Anomalies({ run }: { run: RunDetail }) {
 }
 
 export function Day({ run, day, onPick }: { run: RunDetail; day: string | null; onPick: (d: string) => void }) {
+  const { dev } = useUi();
   const id = run.id;
   const shown = day;
   const request: Request<"runs_day"> | null = shown ? { id, date: shown } : null;
@@ -420,7 +421,8 @@ export function Day({ run, day, onPick }: { run: RunDetail; day: string | null; 
     <section className="card" aria-label={r.day} data-testid="day">
       <div className="card-head">
         <h2>{`${r.day}${shown ? ` · ${shown}` : ""}`}</h2>
-        <div className="card-meta">{request && <Command command={commandOf("runs_day", request)} />}</div>
+        {/* The command behind the card, in developer mode only (as Card shows it). */}
+        <div className="card-meta">{dev && request && <Command command={commandOf("runs_day", request)} />}</div>
       </div>
       <div className="cond-row">
         <span className="note">{r.dayPick}</span>
