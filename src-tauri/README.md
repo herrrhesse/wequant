@@ -20,6 +20,8 @@
 
 `cargo tauri build` 先构建界面，再把安装包写到 `target/release/bundle/`：Windows 上是 NSIS 安装程序（装在当前用户的目录里，不需要管理员权限），Linux 上是 deb。GitHub Actions 在两个系统上都会构建一遍，并测试自动更新。
 
+装好的 App 启动时会在后台检查新版本，一直开着的话每天再查一次；有新版本时，页面底部会显示版本号和更新说明。也可以在“关于”里点“检查更新”。安装前一定先问；有后台任务（建库、更新、回测等）在运行时不装，等任务结束后再问一次。
+
 发布：推一个和 `Cargo.toml` 版本一致的 tag（如 `v0.2.0`），`.github/workflows/release.yml` 会用发布密钥签名，建一个草稿 release，检查后手动发布。发布密钥的公钥在 `tauri.conf.json` 的 `plugins.updater.pubkey`，私钥放在仓库的 secrets 里；缺任何一个，发布都会失败。
 
 ## 第三方许可证

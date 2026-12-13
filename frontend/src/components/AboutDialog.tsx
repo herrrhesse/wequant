@@ -1,9 +1,11 @@
-// 关于: the version, the project's license and the third-party licenses, in the same modal as the other dialogs.
-// Opened from the link at the foot of every page; it needs no backend. The third-party license file (made by
+// 关于: the version, the project's license and the third-party licenses, in the same modal as the other dialogs; in the
+// desktop app also 检查更新 (src/update/). Opened from the link at the foot of every page; it needs no backend. The third-party license file (made by
 // tools/desktop/licenses.py, beside index.html and in the installed app's folder) is read only when the dialog opens,
 // so the bundle does not carry it. Closed with ×, 关闭, Escape or a click outside.
 import { useEffect, useState } from "react";
 import { tx } from "../text";
+import { updates } from "../update";
+import { UpdateCheck } from "../update/UpdateBar";
 
 const ta = tx.about;
 const LICENSES = "./THIRD-PARTY-LICENSES.md";
@@ -43,6 +45,7 @@ export function AboutDialog({ onClose }: { onClose: () => void }) {
           <dt>{ta.license}</dt>
           <dd>{ta.mit}</dd>
         </dl>
+        {updates && <UpdateCheck updates={updates} onInstall={onClose} />}
         <p className="note">{ta.intro}</p>
         <h3 id="about-licenses">{ta.thirdParty}</h3>
         <p className="note">{ta.thirdPartyNote}</p>

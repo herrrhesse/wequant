@@ -11,6 +11,8 @@ import { href, useRoute } from "./router";
 import { tx } from "./text";
 import { UiContext } from "./ui";
 import { TodayPage } from "./pages/today/TodayPage";
+import { updates } from "./update";
+import { UpdateBar } from "./update/UpdateBar";
 
 // One chunk per page: klinecharts loads with the stock and picks pages, echarts with the backtest page.
 const DataPage = lazy(() => import("./pages/data/DataPage").then((m) => ({ default: m.DataPage })));
@@ -36,6 +38,8 @@ export function App() {
   useEffect(() => {
     if (needsSetup && route.page !== "setup") location.replace(href.setup());
   }, [needsSetup, route.page]);
+  // The desktop app checks for a newer version now and once a day (src/update/flow.ts).
+  useEffect(() => updates?.start(), []);
   const retry = () => {
     backendState.reset();
     void client.resetQueries();
@@ -67,6 +71,7 @@ export function App() {
             )}
           </Suspense>
         )}
+        {updates && <UpdateBar updates={updates} />}
         <footer className="app-foot">
           {/* Needs no backend: it opens even when the backend is down or the data folder is not set up. */}
           <button type="button" className="link-btn" aria-haspopup="dialog" onClick={() => setAbout(true)}>
