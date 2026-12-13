@@ -13,5 +13,6 @@ target/
 crates/wq-kernels/tests/fixtures/
 crates/wq-rules/tests/fixtures/
 crates/wq-service/tests/fixtures/
+crates/wq-store/tests/fixtures/
 .fixtures-new-*/
 .fixtures-old-*/

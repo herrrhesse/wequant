@@ -1,6 +1,6 @@
 //! wq, the development command of the Rust rewrite: `wq op <name>` reads an operation's request as JSON on stdin and
 //! writes its result as JSON on stdout, or the ErrorBody of its failure, as `wequant <command> --json` does. The
-//! differential tests (tools/diff) run both and compare.
+//! differential tests (tools/diff) run both and compare. `wq validate <dir>` checks an App data directory.
 
 mod op;
 
@@ -31,16 +31,46 @@ enum Command {
         #[arg(long)]
         home: Option<PathBuf>,
     },
+    /// Check an App data directory (docs/app-format.md), every version its roles keep (current, previous, candidate,
+    /// reliable): print every problem and a summary; exit 0 without errors, 1 with errors.
+    Validate {
+        /// The App data directory.
+        dir: PathBuf,
+        /// Skip hashing every file (checks the structure and the values only).
+        #[arg(long)]
+        no_hashes: bool,
+        /// Skip checking every grid cell's value and the fields against each other.
+        #[arg(long)]
+        no_values: bool,
+    },
 }
 
 fn main() -> ExitCode {
-    let Command::Op { name, home } = Cli::parse().command;
+    match Cli::parse().command {
+        Command::Op { name, home } => op_main(&name, home),
+        Command::Validate {
+            dir,
+            no_hashes,
+            no_values,
+        } => {
+            let options = wq_store::Options {
+                hashes: !no_hashes,
+                values: !no_values,
+            };
+            let report = wq_store::validate_with(&dir, options);
+            println!("{report}");
+            ExitCode::from(if report.ok() { 0 } else { 1 })
+        }
+    }
+}
+
+fn op_main(name: &str, home: Option<PathBuf>) -> ExitCode {
     let mut request = Vec::new();
     if let Err(error) = std::io::stdin().read_to_end(&mut request) {
         eprintln!("wq: cannot read stdin: {error}");
         return ExitCode::from(wq_service::Exit::Usage.code());
     }
-    let answer = op::run(&name, &request, home);
+    let answer = op::run(name, &request, home);
     let exit = op::exit_of(&answer);
     println!("{}", answer.unwrap_or_else(|failure| failure));
     ExitCode::from(exit)
