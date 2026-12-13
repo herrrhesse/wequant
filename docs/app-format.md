@@ -138,6 +138,8 @@ App 的数据目录按计算时的形状存放：每个字段一个“交易日 
 
 数组与代码轴一一对应，null 表示本版本不持有该代码。字段与 Python 的 securities 表相同，外加提交时算好的 `delisting_days` 和 `list_days_bound`。
 
+每日合并用 stock_basic 更新本版本持有的股票（`wequant.data.names.with_basic`）：名称不为空时换成新名称，上市、退市日期照 stock_basic（空就是无）。某只股票的上市或退市日期不是日期，或者它在 stock_basic 里出现两次而内容不同，它的名称和日期沿用已有的，记一行 `basic_malformed` / `stored_kept`（table 为 securities，日期取合并的最后一天）。
+
 ### meta/factors
 
 表文件：`col`（u32，代码轴列号）、`ex_date`（i32）、`factor`（f64，有限且大于 0）。按 (col, ex_date) 严格递增。包括每只股票第一天的那一行。
@@ -146,9 +148,16 @@ App 的数据目录按计算时的形状存放：每个字段一个“交易日 
 
 表文件：`index`（s16，指数代码）、`code`（s16，成分代码）、`start`、`end`（i32，两端都含）。按 (index, code, start) 严格递增。保留全部区间，包括代码轴上没有的代码：指数的已存区间由它的全部成分决定。
 
+每日合并按最后一天的成分名单更新区间（`wequant.data.members.member_rows`）：名单的日期取 updateDate 的最大值，晚于最后一天按最后一天算。版本最后一天还在的区间，代码仍在名单里就延到最后一天，不在了就截到名单日期之前的最后一个交易日；新成分从名单日期当天或之后的第一个合并日开始。名单为空时区间不变。
+
+- 名单里的代码不是股票：不建区间，记一行 `invalid_member_code` / `span_dropped`。这一行的 code 是 BaoStock 给的原文，日期取合并的最后一天，detail 是 `{"check": "code", "code": 原文}`；同一段原文在几份名单里出现也只记一行。种子导入的同类行不一样：按区间记，日期是区间起点，detail 是 `{"list", "end_date"}`。合并时这样的代码还没有区间，所以没法照那样记。
+- 名单里有 updateDate 不是日期的行：整份名单不用，这个指数的区间不变，记一行 `members_unusable` / `spans_kept`（code 是指数代码）。
+
 ### meta/index_bars
 
 表文件：`code`（s16）、`date`（i32，必须是交易日）、`open`、`high`、`low`、`close`（i32，0.001 点）、`volume`（i64）、`amount`（f64）。按 (code, date) 严格递增。计划的目录图里没有这一项，但 panel 的 `index_close` 和 `data_index_bars` 要用，所以加上。
+
+每日合并把提供的指数在合并日子里的行加进来（`wequant.data.sources.baostock.parse_index`）：价格四舍五入到 0.001 点（逢五取偶），成交量截去小数。没有收盘价的行算当天没数据；别的日子的行不读。日期不是日期、代码不是这个指数、数字读不出来，或者同一天有两行内容不同，这一行不存，记一行 `index_row_malformed` / `row_dropped`。同一个指数同一天只记一行，记先发现的那条；日期不是日期的行记在合并的最后一天。
 
 ### issues
 

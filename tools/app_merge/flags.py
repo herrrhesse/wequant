@@ -24,6 +24,10 @@ KINDS = (  # kind, table, action
     ("amount_carried", "bars", "flagged"),
     ("average_price", "bars", "flagged"),
     ("factor_unusable", "adj_factor", "stored_kept"),
+    ("basic_malformed", "securities", "stored_kept"),
+    ("index_row_malformed", "index_bars", "row_dropped"),
+    ("invalid_member_code", "index_members", "span_dropped"),
+    ("members_unusable", "index_members", "spans_kept"),
 )
 PRICES = ("open", "high", "low", "close")
 CHECKS = (  # kind, check, the raw-text fields of the detail (code_malformed and duplicate_row count rows instead)
@@ -44,6 +48,14 @@ CHECKS = (  # kind, check, the raw-text fields of the detail (code_malformed and
     ("factor_unusable", "ex_date", ("dividOperateDate",)),
     ("factor_unusable", "factor", ("dividOperateDate", "backAdjustFactor")),
     ("factor_unusable", "clash", ("dividOperateDate",)),
+    ("basic_malformed", "date", ("ipoDate", "outDate")),
+    ("basic_malformed", "unique", ()),
+    ("index_row_malformed", "date", ("date",)),
+    ("index_row_malformed", "code", ("code",)),
+    ("index_row_malformed", "unique", ()),
+    ("index_row_malformed", "number", (*PRICES, "volume", "amount")),
+    ("invalid_member_code", "code", ("code",)),
+    ("members_unusable", "date", ("updateDate",)),
 )
 COUNTED = ("code_malformed", "duplicate_row")  # their detail is {"check", "rows"}
 CONFLICTS = (  # Python's conflict kinds the App keeps as flagged rows, and the parsed values of the detail

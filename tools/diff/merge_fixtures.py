@@ -25,7 +25,7 @@ import numpy as np
 import polars as pl
 
 from tools.app_export.export import export
-from tools.app_merge import flags
+from tools.app_merge import flags, tables
 from tools.app_merge.reference import FACTOR_FIELDS, SNAPSHOT_FIELDS, Stop, merge
 from wequant.data.codes import board
 from wequant.data.raw import BaoStockRaw
@@ -66,6 +66,9 @@ class Step:
     daily: dict[dt.date, Table] = field(default_factory=dict)
     daily_factor: dict[dt.date, Table] = field(default_factory=dict)
     adjust_factor: dict[str, Table] = field(default_factory=dict)
+    stock_basic: Table | None = None
+    index_bars: dict[str, Table] = field(default_factory=dict)
+    members: dict[str, Table] = field(default_factory=dict)
     stop: str | None = None
 
 
@@ -116,6 +119,12 @@ def _write_step(step: Step, raw_root: Path, out: Path) -> None:
             (raw.adjust_factor(c), out / "raw" / "adjust_factor" / f"{c}.json", t)
             for c, t in step.adjust_factor.items()
         ),
+        *([(raw.stock_basic, out / "raw" / "stock_basic.json", step.stock_basic)] if step.stock_basic else []),
+        *(
+            (raw.index(c, step.days[0], step.days[-1]), out / "raw" / "index_bars" / f"{c}.json", t)
+            for c, t in step.index_bars.items()
+        ),
+        *((raw.members(i, step.days[-1]), out / "raw" / "members" / f"{i}.json", t) for i, t in step.members.items()),
     ]
     for parquet, text, table in tables:
         rows = [[row[f] for f in table.fields] for row in table.rows]
@@ -152,7 +161,8 @@ class Market:
 
     def __init__(self, seed: int):
         self.rng = np.random.default_rng(seed)
-        self.rows = {name: [] for name in ("securities", "bars", "daily_status", "adj_factor", "data_issues")}
+        names = ("securities", "bars", "daily_status", "adj_factor", "data_issues", "index_bars", "index_members")
+        self.rows = {name: [] for name in names}
         self.close: dict[str, int] = {}
         self.last: dict[str, Bar] = {}
 
@@ -204,6 +214,19 @@ class Market:
         bar |= {"close": close, "high": max(bar["high"], close)}
         self.close[code] = close
 
+    def index(self, code: str, close: int = 3_500_000) -> None:
+        """An index of the base with a bar on every day."""
+        for t, day in enumerate(BASE):
+            price = close + 1_000 * t
+            bar = {"open": price, "high": price + 500, "low": price - 500, "close": price}
+            self.rows["index_bars"].append({"code": code, "date": day, **bar, "volume": 10**9, "amount": 1.5e10})
+
+    def span(self, index_code: str, code: str, start: int, end: int) -> None:
+        """A member span of the base from BASE[start] to BASE[end]."""
+        self.rows["index_members"].append(
+            {"index_code": index_code, "code": code, "start_date": BASE[start], "end_date": BASE[end]}
+        )
+
     def unbarred(self, code: str, days: tuple[int, ...]) -> None:
         """A stock of the base with suspended status rows on those days and no bar at all."""
         for t in days:
@@ -228,7 +251,6 @@ class Market:
         voids = [r for r in self.rows["data_issues"] if r["kind"] == "limit_breach"]
         rows = self.rows | {"data_issues": [r for r in self.rows["data_issues"] if r not in voids]}
         frames = {"calendar": pl.DataFrame({"date": BASE}), **{n: _frame(n, r) for n, r in rows.items()}}
-        frames |= {name: pl.DataFrame(schema=TABLES[name].schema) for name in ("index_bars", "index_members")}
         store.commit({"source": "fixture"}, replace={n: _typed(n, f) for n, f in frames.items()}, reason="demo")
         check_store(store, commit=True)
         if voids:
@@ -283,6 +305,35 @@ def factor_row(code: str, ex_date: dt.date | str, factor: str) -> dict:
 
 def factors(*rows: dict) -> Table:
     return Table(list(rows), FACTOR_FIELDS)
+
+
+def basic(*rows: tuple) -> Table:
+    """stock_basic of (code, name, ipoDate, outDate[, type]) rows."""
+    full = [(*r, "1")[:5] for r in rows]
+    return Table(
+        [dict(zip(tables.BASIC_FIELDS, (_bs(c), n, i, o, t, "1"))) for c, n, i, o, t in full], tables.BASIC_FIELDS
+    )
+
+
+def index_table(code: str, *rows: dict) -> Table:
+    """An index's daily rows: index_row dicts."""
+    return Table(list(rows), tables.INDEX_FIELDS)
+
+
+def index_row(code: str, day: dt.date | str, at: int, **text) -> dict:
+    """An index's daily row closing at at 厘 (three decimals of a point); text replaces fields' text."""
+    points = {k: f"{(at + d) / 1000:.4f}" for k, d in (("open", -300), ("high", 800), ("low", -900), ("close", 0))}
+    day = day if isinstance(day, str) else day.isoformat()
+    return {"date": day, "code": _bs(code), **points, "volume": "1234567800", "amount": "15678901234.5600"} | text
+
+
+def member_list(updated: str, *codes: str, older: str | None = None) -> Table:
+    """A member list dated updated (text) naming codes (wequant codes, or other text as it is), its first row dated
+    older when given."""
+    rows = [{"updateDate": updated, "code": _bs(code), "code_name": f"成分{i}"} for i, code in enumerate(codes)]
+    if older is not None and rows:
+        rows[0]["updateDate"] = older
+    return Table(rows, tables.MEMBER_FIELDS)
 
 
 def _bs(code: str) -> str:
@@ -434,9 +485,10 @@ def _above(m: Market, code: str, day: dt.date, isST: str = "0") -> dict:
 
 def flagged(m: Market) -> list[Step]:
     """Conflicts the App keeps as flagged rows: a suspended day's volume, an amount carried from the previous bar (a
-    stored one and a new one), an average outside high and low, a prev close not whole fen, a price order broken."""
+    stored one and a new one), an average outside high and low, a prev close not whole fen, a price order broken. Not
+    flagged: a bar repeating the previous bar's volume as well as its amount."""
     codes = ("600010.SH", "600020.SH", "600030.SH", "000010.SZ", "000020.SZ", "000030.SZ")
-    for code in codes:
+    for code in (*codes, "600040.SH"):
         m.stock(code)
     m.stock(BJ)
     d1, d2 = NEW[:2]
@@ -451,6 +503,9 @@ def flagged(m: Market) -> list[Step]:
     ]
     carried = day1[-1]["amount"]
     day2 = [m.traded("600030.SH", d2, amount=carried)] + [m.traded(code, d2) for code in codes if code != "600030.SH"]
+    repeated = m.traded("600040.SH", d1)
+    day1.append(repeated)
+    day2.append(repeated | {"date": d2.isoformat(), "preclose": repeated["close"]})
     return [Step([d1, d2], [], _days({d1: day1, d2: day2}), _quiet(d1, d2))]
 
 
@@ -569,6 +624,84 @@ def preclose(m: Market) -> list[Step]:
     return [first, Step([d3], ["000010.SZ"], _days({d3: day3}), _quiet(d3), {"000010.SZ": rebuilt})]
 
 
+def other_tables(m: Market) -> list[Step]:
+    """Two updates with stock_basic, index bars and member lists. stock_basic: a new name and listing date, an empty
+    name, a name with 退 and a delisting date, a date that is no date, a stock listed twice with different rows and
+    one listed twice alike, a new stock's name, an index row and an index row of a held stock's code, a row of a code
+    not held. Index bars: kept rows (one with a volume to truncate), a row without a close, a row of a stored day, two
+    rows of other codes on one day (the first counts), a number that is none, a date that is no date, two different
+    rows of a day; an index without a table in the second update. Members: a list dated after the last day (it counts
+    as of the last day; one row has an older date and the newest counts) with a member staying, one leaving, one rejoining and a new one; a list dated before the first
+    day with a member leaving (its span stays) and a new one; a code that is no stock in both lists (one row), text
+    that is no code; then an empty list and a list dated with no date."""
+    for code in ("600010.SH", "600020.SH", "600030.SH", "000010.SZ", "000020.SZ", "000030.SZ", BJ):
+        m.stock(code)
+    m.index("000300.SH")
+    m.index("000905.SH", close=6_100_000)
+    end = len(BASE) - 1
+    for code, start, last in (("600010.SH", 0, end), ("600020.SH", 0, end), ("000010.SZ", 2, 5)):
+        m.span("399300.SZ", code, start, last)
+    m.span("000905.SH", "000020.SZ", 0, end)
+    m.span("000905.SH", "600030.SH", 3, end)
+    m.close["300010.SZ"] = 9_000
+    d1, d2, d3 = NEW
+    held = ("600010.SH", "600020.SH", "600030.SH", "000010.SZ", "000020.SZ", "000030.SZ")
+    day1, day2 = [m.traded(code, d1) for code in held], [m.traded(code, d2) for code in (*held, "300010.SZ")]
+    stocks = basic(
+        ("600010.SH", "浦发银行", "1999-11-10", ""),
+        ("600020.SH", "", "2001-01-01", ""),
+        ("600030.SH", "退市三号", "2001-02-01", "2026-12-31"),
+        ("000010.SZ", "深一号", "1991-13-01", ""),
+        ("000020.SZ", "深二号", "1991-01-01", ""),
+        ("000020.SZ", "深二号B", "1991-01-01", ""),
+        ("000030.SZ", "深三号", "1991-01-02", ""),
+        ("000030.SZ", "深三号", "1991-01-02", ""),
+        ("300010.SZ", "新股份", d2.isoformat(), ""),
+        ("000300.SH", "沪深300", "2005-04-08", "", "2"),
+        ("600020.SH", "同码指数", "2001-01-01", "", "2"),
+        ("600099.SH", "不在库", "bad", ""),
+    )
+    hs300 = index_table(
+        "000300.SH",
+        index_row("000300.SH", BASE[-1], 3_000_000),
+        index_row("000300.SH", d1, 3_510_000),
+        index_row("000905.SH", d1, 3_520_000),
+        index_row("000016.SH", d1, 3_520_000),
+        index_row("000300.SH", d2, 3_530_000, volume="1234567890.6"),
+        index_row("000300.SH", "2026/11/10", 3_540_000),
+        index_row("000300.SH", d2, 0, close=""),
+    )
+    zz500 = index_table(
+        "000905.SH",
+        index_row("000905.SH", d1, 6_110_000, volume="abc"),
+        index_row("000905.SH", d2, 6_120_000),
+        index_row("000905.SH", d2, 6_130_000),
+    )
+    lists = {
+        "000300.SH": member_list(
+            d3.isoformat(), "600010.SH", "000010.SZ", "000030.SZ", "000001.SH", older=BASE[-3].isoformat()
+        ),
+        "000905.SH": member_list(BASE[-2].isoformat(), "000020.SZ", "000030.SZ", "000001.SH", "sz.15900"),
+    }
+    days = _days({d1: day1, d2: day2})
+    first = Step(
+        [d1, d2],
+        ["300010.SZ"],
+        days,
+        _quiet(d1, d2),
+        {"300010.SZ": factors()},
+        stocks,
+        {"000300.SH": hs300, "000905.SH": zz500},
+        lists,
+    )
+    day3 = [m.traded(code, d3) for code in (*held, "300010.SZ")]
+    hs300 = index_table("000300.SH", index_row("000300.SH", d3, 3_550_000))
+    later = {"000300.SH": member_list(""), "000905.SH": member_list("20261111", "000020.SZ")}
+    later["000300.SH"].rows.clear()
+    second = Step([d3], [], _days({d3: day3}), _quiet(d3), {}, None, {"000300.SH": hs300}, later)
+    return [first, second]
+
+
 def stopped(kind: str, change: Callable[[Step], None]) -> Callable[[Market], list[Step]]:
     """A case of one step that stops with kind, change making its input unusable."""
 
@@ -616,6 +749,18 @@ def _factor_fields(step: Step) -> None:
     step.adjust_factor["600010.SH"] = Table([], FACTOR_FIELDS[:-1])
 
 
+def _basic_fields(step: Step) -> None:
+    step.stock_basic = Table([], tables.BASIC_FIELDS[:-1])
+
+
+def _index_fields(step: Step) -> None:
+    step.index_bars["000300.SH"] = Table([], tables.INDEX_FIELDS[:-1])
+
+
+def _member_fields(step: Step) -> None:
+    step.members["000905.SH"] = Table([], tables.MEMBER_FIELDS[1:])
+
+
 def _wrong_date(step: Step) -> None:
     step.daily[NEW[0]].rows[0]["date"] = NEW[1].isoformat()
 
@@ -644,6 +789,7 @@ CASES = {  # name: seed, case
     "skipped": (26, skipped),
     "chain": (27, chain),
     "preclose": (28, preclose),
+    "tables": (29, other_tables),
     "stop-no-days": (31, stopped("no_days", _no_days)),
     "stop-day-present": (32, stopped("day_present", _present)),
     "stop-calendar-hole": (33, stopped("calendar_hole", _hole)),
@@ -652,4 +798,7 @@ CASES = {  # name: seed, case
     "stop-fields": (36, stopped("fields", _fields)),
     "stop-factor-fields": (37, stopped("fields", _factor_fields)),
     "stop-snapshot-date": (38, stopped("snapshot_date", _wrong_date)),
+    "stop-basic-fields": (39, stopped("fields", _basic_fields)),
+    "stop-index-fields": (40, stopped("fields", _index_fields)),
+    "stop-member-fields": (41, stopped("fields", _member_fields)),
 }

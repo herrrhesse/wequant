@@ -215,7 +215,7 @@ fn parse_bar(prices: &[&str; 4], preclose: &str, volume: i64, amount: &str) -> O
 }
 
 /// Price text in 厘, rounded to decimals places first as wequant.data.sources.baostock._li does (half to even).
-fn li(text: &str, decimals: i32) -> Option<i32> {
+pub fn li(text: &str, decimals: i32) -> Option<i32> {
     let value: f64 = text.parse().ok()?;
     let scaled = (value * 10f64.powi(decimals)).round_ties_even() * 10f64.powi(3 - decimals);
     Some(scaled as i32)

@@ -3,7 +3,7 @@
 //! as flags.json and a test holds the two equal.
 
 /// (kind, table, action) of every row the App's merge adds to data_issues.
-pub const KINDS: [(&str, &str, &str); 13] = [
+pub const KINDS: [(&str, &str, &str); 17] = [
     ("code_malformed", "bars", "row_dropped"),
     ("duplicate_row", "bars", "duplicate_dropped"),
     ("duplicate_row", "bars", "row_dropped"),
@@ -17,6 +17,10 @@ pub const KINDS: [(&str, &str, &str); 13] = [
     ("amount_carried", "bars", "flagged"),
     ("average_price", "bars", "flagged"),
     ("factor_unusable", "adj_factor", "stored_kept"),
+    ("basic_malformed", "securities", "stored_kept"),
+    ("index_row_malformed", "index_bars", "row_dropped"),
+    ("invalid_member_code", "index_members", "span_dropped"),
+    ("members_unusable", "index_members", "spans_kept"),
 ];
 
 /// A check that skips or flags, with the raw fields its detail quotes beside the check's name.
@@ -52,9 +56,21 @@ pub const FACTOR_CODE: Check = check("factor_unusable", "code", &["code"]);
 pub const FACTOR_EX_DATE: Check = check("factor_unusable", "ex_date", &["dividOperateDate"]);
 pub const FACTOR_VALUE: Check = check("factor_unusable", "factor", &["dividOperateDate", "backAdjustFactor"]);
 pub const FACTOR_CLASH: Check = check("factor_unusable", "clash", &["dividOperateDate"]);
+pub const BASIC_DATE: Check = check("basic_malformed", "date", &["ipoDate", "outDate"]);
+pub const BASIC_UNIQUE: Check = check("basic_malformed", "unique", &[]);
+pub const INDEX_DATE: Check = check("index_row_malformed", "date", &["date"]);
+pub const INDEX_CODE: Check = check("index_row_malformed", "code", &["code"]);
+pub const INDEX_UNIQUE: Check = check("index_row_malformed", "unique", &[]);
+pub const INDEX_NUMBER: Check = check(
+    "index_row_malformed",
+    "number",
+    &["open", "high", "low", "close", "volume", "amount"],
+);
+pub const MEMBER_CODE: Check = check("invalid_member_code", "code", &["code"]);
+pub const MEMBERS_DATE: Check = check("members_unusable", "date", &["updateDate"]);
 
 /// Every check, in the order flags.json lists them.
-pub const CHECKS: [Check; 17] = [
+pub const CHECKS: [Check; 25] = [
     CODE,
     STOCK,
     UNIQUE,
@@ -72,6 +88,14 @@ pub const CHECKS: [Check; 17] = [
     FACTOR_EX_DATE,
     FACTOR_VALUE,
     FACTOR_CLASH,
+    BASIC_DATE,
+    BASIC_UNIQUE,
+    INDEX_DATE,
+    INDEX_CODE,
+    INDEX_UNIQUE,
+    INDEX_NUMBER,
+    MEMBER_CODE,
+    MEMBERS_DATE,
 ];
 
 /// The table and action a kind's rows carry; the first entry for a kind with two actions.

@@ -14,18 +14,19 @@ import datetime as dt
 import re
 import tempfile
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import polars as pl
 
-from tools.app_merge import preclose
+from tools.app_merge import preclose, tables
 from tools.app_merge.factors import unusable
 from tools.app_merge.flags import CONFLICTS, checked, conflict, issue
 from tools.app_merge.screen import Screened, screen
+from wequant.data.indexes import OFFERED
 from wequant.data.merge.plan import MergePlan, apply_merge, plan_merge
 from wequant.data.raw import META_COLUMNS, BaoStockRaw
-from wequant.data.schema import DATA_ISSUES
+from wequant.data.schema import DATA_ISSUES, TABLES
 from wequant.data.sources.baostock import parse_daily, to_baostock
 from wequant.data.store import Store
 from wequant.rules.tables import check_store
@@ -73,6 +74,9 @@ class Inputs:
     daily_factors: dict[dt.date, list[dict]]
     tables: dict[str, list[dict] | None]  # each SH/SZ factor code's own table; None: not delivered
     version: str  # the newest _baostock_version of the snapshots
+    basic: list[dict] | None = None  # stock_basic; None: not delivered
+    index_bars: dict[str, list[dict]] = field(default_factory=dict)  # each offered index's rows over the days
+    members: dict[str, list[dict]] = field(default_factory=dict)  # each offered index's member list of the last day
 
 
 def merge(store: Store, raw_root: Path, days: Iterable[dt.date], factor_codes: Iterable[str]) -> pl.DataFrame:
@@ -92,7 +96,8 @@ def merge(store: Store, raw_root: Path, days: Iterable[dt.date], factor_codes: I
         raw = _sanitized(Path(scratch), inputs, screened, bad, rebuilt)
         plan = plan_merge(store, raw, days=days, factor_codes=rebuilt, daily=_daily(screened, source))
     derived = preclose.derive(plan, store, inputs.daily_factors, source)
-    rows = [row for s in screened for row in s.issues] + factor_issues + _flagged(plan, source)
+    other = _other_tables(plan, store, inputs, days, source)
+    rows = [row for s in screened for row in s.issues] + factor_issues + other + _flagged(plan, source)
     _finish(plan, rows, _cells(s.dropped for s in screened), _cells(s.no_status for s in screened))
     apply_merge(store, plan, reason="daily_update")
     check_store(store, commit=True)
@@ -124,8 +129,17 @@ def read(raw: BaoStockRaw, days: list[dt.date], codes: list[str]) -> Inputs:
         versions |= set(frame["_baostock_version"])
     daily = {day: _rows(_table(path)) for day in days if (path := raw.daily_factor(day)).exists()}
     shsz = [code for code in codes if not code.endswith(".BJ")]
-    tables = {c: _rows(_table(p)) if (p := raw.adjust_factor(c)).exists() else None for c in shsz}
-    return Inputs(snapshots, daily, tables, _newest(versions))
+    own = {c: _rows(_table(p)) if (p := raw.adjust_factor(c)).exists() else None for c in shsz}
+    inputs = Inputs(snapshots, daily, own, _newest(versions))
+    if raw.stock_basic.exists():
+        inputs.basic = _rows(_table(raw.stock_basic, tables.BASIC_FIELDS))
+    for index in OFFERED:
+        if (path := raw.index(index, days[0], days[-1])).exists():
+            inputs.index_bars[index] = _rows(_table(path, tables.INDEX_FIELDS))
+    for index in OFFERED:
+        if (path := raw.members(index, days[-1])).exists():
+            inputs.members[index] = _rows(_table(path, tables.MEMBER_FIELDS))
+    return inputs
 
 
 def _snapshot(path: Path, day: dt.date) -> pl.DataFrame:
@@ -141,9 +155,9 @@ def _snapshot(path: Path, day: dt.date) -> pl.DataFrame:
     return frame
 
 
-def _table(path: Path) -> pl.DataFrame:
+def _table(path: Path, fields: tuple[str, ...] = FACTOR_FIELDS) -> pl.DataFrame:
     frame = pl.read_parquet(path)
-    _fields(frame, FACTOR_FIELDS, path)
+    _fields(frame, fields, path)
     return frame
 
 
@@ -200,6 +214,28 @@ def _daily(screened: list[Screened], source: str) -> pl.DataFrame:
     """The screened rows as read_daily gives them: parsed, with turn and source."""
     frame = pl.DataFrame([row for s in screened for row in s.rows], schema=dict.fromkeys(SNAPSHOT_FIELDS, pl.String))
     return parse_daily(frame, turn=True).with_columns(source=pl.lit(source))
+
+
+def _other_tables(plan: MergePlan, store: Store, inputs: Inputs, days: list[dt.date], source: str) -> list[dict]:
+    """stock_basic applied to the plan's securities, the index bars and member spans put in its upserts; their issues."""
+    issues = []
+    if inputs.basic is not None:
+        plan.replace["securities"], found = tables.names(plan.replace["securities"], inputs.basic, days[-1], source)
+        issues += found
+    bars = [pl.DataFrame(schema=TABLES["index_bars"].schema)]
+    for index, rows in sorted(inputs.index_bars.items()):
+        found, dropped = tables.index_bars(index, rows, days, source)
+        bars.append(found)
+        issues += dropped
+    spans, before = store.read_table("index_members"), store.read_table("calendar")["date"].max()
+    upserts = [spans.clear()]
+    for index, rows in sorted(inputs.members.items()):
+        found, problems = tables.member_spans(spans, index, rows, before, days, source)
+        upserts.append(found)
+        issues += problems
+    plan.upsert["index_bars"] = pl.concat(bars)
+    plan.upsert["index_members"] = pl.concat(upserts)
+    return issues
 
 
 def _flagged(plan: MergePlan, source: str) -> list[dict]:
