@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
-from tools.app_export import appfmt
+from tools.app_export import appfmt, preclose
 from wequant.data.store import Store, tables_digest
 from wequant.panel.cache import FORMAT as PANEL_FORMAT
 from wequant.panel.cache import PanelCache
@@ -45,6 +45,7 @@ def export(
     created_at: str | None = None,
     code_version_as: str | None = None,
     as_of: str | None = None,
+    preclose_sources: pl.DataFrame | None = None,
 ) -> dict:
     """Commit the home's version (current by default) as a new version of out; codes, start and end cut a subset (for
     test fixtures). code_version_as replaces every code_version the version file would record (the exporter's and the
@@ -53,7 +54,9 @@ def export(
     as_of (YYYY-MM-DD) exports the whole market as it stood after that day's update, as near as the home can tell: its
     days up to then, the codes listed by then, their bar ranges and delistings as known then, adjustment events and
     index spans up to then (spans still open end there), index bars and issues up to then. For measuring what keeping
-    versions of different days costs (tools.app_export.retention). Returns what was written."""
+    versions of different days costs (tools.app_export.retention). preclose_sources (code, date, preclose_source)
+    gives derived precloses their source codes where the home's own rule cannot tell (tools.app_merge.preclose).
+    Returns what was written."""
     if as_of is not None:
         if codes is not None or end is not None:
             raise ValueError("as_of cuts the codes and the days itself")
@@ -109,22 +112,32 @@ def export(
         }
         writer.put_securities([entries.get(code) for code in axis])
         timings = {}
+        sources = preclose.sources(src.scan("bars"), src.scan("adj_factor"), preclose_sources)
         for field in appfmt.FIELDS:
             began = time.perf_counter()
-            writer.put_field(field.name, on_axis(_grid(src, field), field.fill))
+            writer.put_field(field.name, on_axis(_grid(src, field, sources), field.fill))
             timings[field.name] = round(time.perf_counter() - began, 3)
         index = {code: j for j, code in enumerate(axis)}
         writer.put_table("meta/factors", _factors(src, index, held, day))
         writer.put_table("meta/members", _members(src, day))
         writer.put_table("meta/index_bars", _index_bars(src, dates[rows]))
         whole = codes is None and start is None and end is None
-        writer.put_issues(_issues(src, held, dates[rows], whole, day))
+        writer.put_issues(_issues(src, held, dates[rows], whole, day, sources))
         subset = {"codes": held, "start": str(dates[lo]), "end": str(dates[hi - 1])} if codes or start or end else None
         if as_of is not None:
             subset = {"as_of": as_of, "end": str(dates[hi - 1]), "codes": len(held)}
         params = {"store_version": manifest["version"]} | ({"subset": subset} if subset else {})
         made = writer.commit(REASON, params, _source(manifest, code_version_as), _derived(), created_at)
-    return {"version": made, "days": hi - lo, "codes": len(axis), "seconds": timings}
+    differ = _differences(src, sources)
+    return {"version": made, "days": hi - lo, "codes": len(axis), "seconds": timings, "preclose_differences": differ}
+
+
+def _differences(src: PanelCache, sources: pl.DataFrame, cells: int = 100) -> dict:
+    """The derived precloses the user's rule would not give: their count by year and source, and the first cells."""
+    found = preclose.differences(src.scan("bars"), src.scan("adj_factor"), sources)
+    by_year = found.group_by(year=pl.col("date").dt.year(), source="preclose_source").len().sort("year", "source")
+    rows = found.head(cells).with_columns(pl.col("date").cast(pl.String))
+    return {"bars": found.height, "by_year": by_year.to_dicts(), "cells": rows.to_dicts()}
 
 
 def _security(row: dict, delisting_days: int, list_days_bound: bool) -> dict:
@@ -147,8 +160,9 @@ def _place(src: PanelCache, frame: pl.DataFrame, values: np.ndarray, fill) -> np
     return scatter((len(dates), len(codes)), rows, cols, values, fill)
 
 
-def _grid(src: PanelCache, field: appfmt.Field) -> np.ndarray:
-    """The field on the full grid of the panel (its rows, its sorted codes), in the field's App type."""
+def _grid(src: PanelCache, field: appfmt.Field, sources: pl.DataFrame | None = None) -> np.ndarray:
+    """The field on the full grid of the panel (its rows, its sorted codes), in the field's App type; preclose_source
+    places sources (preclose.sources)."""
     name, numpy_dtype = field.name, appfmt.DTYPES[field.dtype][1]
     if name in ("open", "high", "low", "close", "preclose", "volume", "amount", "turn"):
         frame = src.scan("bars", columns=["code", "date", name]).collect()
@@ -157,6 +171,8 @@ def _grid(src: PanelCache, field: appfmt.Field) -> np.ndarray:
         else:
             values = frame[name].fill_null(field.fill).to_numpy().astype(numpy_dtype)
         return _place(src, frame, values, numpy_dtype.type(field.fill))
+    if name == "preclose_source":
+        return _place(src, sources, sources["preclose_source"].to_numpy(), np.int8(-1))
     if name == "tradestatus":
         daily = src.scan("daily_status", columns=["code", "date", "tradestatus"]).collect()
         return _place(src, daily, daily["tradestatus"].cast(pl.Int8).to_numpy(), np.int8(-1))
@@ -212,8 +228,10 @@ def _index_bars(src: PanelCache, dates: np.ndarray) -> dict[str, np.ndarray]:
     }
 
 
-def _issues(src: PanelCache, held: list[str], dates: np.ndarray, whole: bool, known=None) -> list[dict]:
-    issues = src.scan("data_issues").collect()
+def _issues(
+    src: PanelCache, held: list[str], dates: np.ndarray, whole: bool, known, sources: pl.DataFrame
+) -> list[dict]:
+    issues = preclose.limit_rows(src.scan("data_issues").collect(), sources)
     if known is not None:  # as_of: every issue recorded up to then, a removed code's included
         issues = issues.filter(pl.col("date") <= known)
     elif not whole:

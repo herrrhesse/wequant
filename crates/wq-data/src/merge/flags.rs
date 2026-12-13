@@ -42,7 +42,7 @@ pub const AMOUNT: Check = check("row_malformed", "amount", &["amount"]);
 pub const PRICE_MISSING: Check = check(
     "price_missing",
     "price_missing",
-    &["open", "high", "low", "close", "preclose", "amount"],
+    &["open", "high", "low", "close", "amount"],
 );
 pub const PRICE_ORDER: Check = check("price_order", "price_order", &["open", "high", "low", "close"]);
 pub const TURN: Check = check("turn_malformed", "turn", &["turn"]);

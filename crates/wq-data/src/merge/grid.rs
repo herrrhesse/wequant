@@ -1,7 +1,7 @@
 //! The version's raw grids after the merge: the base's cells laid on the new calendar and code axis, then the merged
 //! days' bars and status rows written in.
 
-use wq_store::fields::{NA_I32, NA_I64};
+use wq_store::fields::{NA_I32, NA_I64, PRECLOSE_NONE, PRECLOSE_SOURCED};
 use wq_store::{GridElement, Matrix, Store};
 
 use super::snapshot::{Bar, Status};
@@ -13,6 +13,7 @@ pub struct Grids {
     pub low: Matrix<i32>,
     pub close: Matrix<i32>,
     pub preclose: Matrix<i32>,
+    pub preclose_source: Matrix<i8>,
     pub volume: Matrix<i64>,
     pub amount: Matrix<f64>,
     pub turn: Matrix<f64>,
@@ -33,6 +34,7 @@ impl Grids {
             low: laid(store, "low", rows, days, cols)?,
             close: laid(store, "close", rows, days, cols)?,
             preclose: laid(store, "preclose", rows, days, cols)?,
+            preclose_source: laid(store, "preclose_source", rows, days, cols)?,
             volume: laid(store, "volume", rows, days, cols)?,
             amount: laid(store, "amount", rows, days, cols)?,
             turn: laid(store, "turn", rows, days, cols)?,
@@ -57,7 +59,13 @@ impl Grids {
         self.high.set(row, col, bar.high);
         self.low.set(row, col, bar.low);
         self.close.set(row, col, bar.close);
-        self.preclose.set(row, col, bar.preclose);
+        self.preclose.set(row, col, bar.preclose.unwrap_or(NA_I32));
+        let source = if bar.preclose.is_some() {
+            PRECLOSE_SOURCED
+        } else {
+            PRECLOSE_NONE
+        };
+        self.preclose_source.set(row, col, source);
         self.volume.set(row, col, bar.volume);
         self.amount.set(row, col, bar.amount);
         self.turn.set(row, col, bar.turn);

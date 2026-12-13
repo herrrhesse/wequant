@@ -45,10 +45,7 @@ pub fn rows(version: &Version, breaches: &[Breach]) -> Vec<Issue> {
                     "preclose",
                     int((preclose != wq_store::fields::NA_I32).then_some(preclose)),
                 ),
-                (
-                    "preclose_derived",
-                    Json::Bool(version.exchange_preclose(row, col) != Some(true)),
-                ),
+                ("preclose_source", Json::Int(grids.preclose_source.get(row, col).into())),
             ]);
             issue(
                 "bars",

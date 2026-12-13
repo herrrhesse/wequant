@@ -20,6 +20,7 @@ pub mod header;
 mod lock;
 mod mmap;
 pub mod npy;
+pub mod preclose;
 pub mod pytext;
 mod read;
 pub mod roles;

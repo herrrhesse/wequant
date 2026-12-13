@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use wq_store::fields::NA_I32;
+use wq_store::fields::{NA_I32, PRECLOSE_SOURCED};
 use wq_store::pytext::{Json, dumps, round_places};
 use wq_store::roles::Issue;
 
@@ -35,12 +35,11 @@ pub struct Version<'a> {
 }
 
 impl Version<'_> {
-    /// Whether the bar's preclose is the exchange's.
-    ///
-    /// Temporary: the App format does not store preclose_derived yet (merge plan, section 0), so every bar counts
-    /// as carrying the exchange's preclose. Change this once section 0 is decided.
+    /// Whether the bar's preclose is a source value (preclose_source 0): the only kind the checks read. None
+    /// without a bar.
     pub fn exchange_preclose(&self, row: usize, col: usize) -> Option<bool> {
-        self.grids.bar(row, col).then_some(true)
+        let source = self.grids.preclose_source.get(row, col);
+        self.grids.bar(row, col).then_some(source == PRECLOSE_SOURCED)
     }
 }
 
@@ -135,7 +134,7 @@ fn flagged(version: &Version, c: &Checked, source: &str) -> Option<Issue> {
 }
 
 /// The factor in force on day and its ex_date; 1.0 and none before a code's first row.
-fn in_force(factors: &[(i32, f64)], day: i32) -> (f64, Option<i32>) {
+pub fn in_force(factors: &[(i32, f64)], day: i32) -> (f64, Option<i32>) {
     let at = factors.partition_point(|r| r.0 <= day);
     at.checked_sub(1)
         .map_or((1.0, None), |i| (factors[i].1, Some(factors[i].0)))
