@@ -45,7 +45,12 @@
     "license": "MIT",
     "windows": {
       "webviewInstallMode": { "type": "embedBootstrapper", "silent": true },
-      "nsis": { "installMode": "currentUser", "languages": ["SimpChinese", "English"], "displayLanguageSelector": false }
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["SimpChinese", "English"],
+        "displayLanguageSelector": false,
+        "customLanguageFiles": { "SimpChinese": "nsis/SimpChinese.nsh", "English": "nsis/English.nsh" }
+      }
     },
     "linux": {
       "deb": { "section": "misc" }
