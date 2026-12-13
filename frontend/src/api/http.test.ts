@@ -1,7 +1,8 @@
 // Run with `npm test`. Synthetic bodies only (D20).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { classify } from "./http.ts";
+import { ApiError, classify, notPorted, Unreachable } from "./http.ts";
+import type { ErrorBody } from "./types.gen";
 
 test("a reply is a result on 2xx JSON, the ErrorBody otherwise, and 'unreachable' when no backend answered", () => {
   const body = JSON.stringify({ exit: 3, name: "NOT_FOUND", message: "no run x", detail: [], complete: true });
@@ -9,6 +10,16 @@ test("a reply is a result on 2xx JSON, the ErrorBody otherwise, and 'unreachable
   assert.equal(classify(404, body).kind, "error");
   assert.equal(classify(404, "<!doctype html><title>Not found</title>").kind, "unreachable");
   assert.equal(classify(500, '{"detail":"Internal Server Error"}').kind, "unreachable");
+});
+
+test("not_ported is an ErrorBody with a detail of that code, whichever detail it is", () => {
+  const detail = (code: string) => ({ code, message: code, loc: [], path: [], position: null, hint: null });
+  const failed = (...codes: string[]) => new ApiError(422, { exit: 2, name: "USAGE", message: "m", detail: codes.map(detail), complete: true } as ErrorBody, "data_status");
+  assert.equal(notPorted(failed("not_ported")), true);
+  assert.equal(notPorted(failed("out_of_range", "not_ported")), true);
+  assert.equal(notPorted(failed("unknown_operation")), false);
+  assert.equal(notPorted(failed()), false);
+  assert.equal(notPorted(new Unreachable("data_status")), false);
 });
 
 // The token (P0): a fresh copy of the module per test, since it keeps the token it read; fetch answers from a script.

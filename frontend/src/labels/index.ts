@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { useCall } from "../api/client";
 import type { Labels, PeriodValue, Warning } from "../api/types.gen";
+import { t } from "../i18n";
 import { fill } from "./fill";
 
 export { fill } from "./fill";
@@ -25,7 +26,8 @@ export interface LabelBook {
   stage: (code: string, params: Record<string, number | string | null>) => string;
   /** A data update's outcome as a sentence. */
   updateStatus: (code: string, params: Record<string, number | string | null>) => string;
-  /** An error detail in Chinese: the backend's hint (the broken rule and how to fix it), else the code's label. */
+  /** An error detail in Chinese: the backend's hint (the broken rule and how to fix it), else the code's label; an
+   * operation the desktop app cannot do yet says only that (its hint is for developers). */
   detail: (d: { code: string; hint?: string | null }) => string;
   /** Why an order was placed, as a sentence. */
   cause: (code: string | null | undefined, params: Record<string, number | string | null> | null | undefined) => string;
@@ -75,7 +77,11 @@ export function makeBook(labels: Labels | undefined): LabelBook {
       const label = updates.get(code);
       return label ? fill(label, params) : "";
     },
-    detail: (d) => d.hint || [index.get("error_codes")?.get(d.code)?.label, index.get("error_codes")?.get(d.code)?.help].filter(Boolean).join("："),
+    detail: (d) => {
+      if (d.code === "not_ported") return t.problem.notPorted;
+      const row = index.get("error_codes")?.get(d.code);
+      return d.hint || [row?.label, row?.help].filter(Boolean).join("：");
+    },
     cause: (code, params) => {
       const label = code ? causes.get(code) : undefined;
       return label ? fill(label, params ?? {}) : "";

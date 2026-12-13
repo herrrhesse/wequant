@@ -2,11 +2,13 @@
 // command, invoke("op", {name, request}), which answers with the result or rejects with the operation's ErrorBody
 // (src-tauri/src/ops.rs); job progress comes as the "wq:job" event, a JobInfo at each change (src-tauri/src/jobs.rs);
 // files go through the system's open and save dialogs, and only their paths reach the export and import ops: nothing
-// is uploaded or downloaded. transport.ts loads this module on first use, and only here are @tauri-apps/* imported.
+// is uploaded or downloaded. A text the page made (an example file) goes to the app's save_text command, which asks
+// where with the save dialog and writes it (src-tauri/src/files.rs). transport.ts loads this module on first use, and
+// only here are @tauri-apps/* imported.
 import { ApiError, isErrorBody, setDown, Unreachable } from "./http.ts";
 import { finished } from "./jobstate.ts";
 import type { Operation, Operations } from "./operations.gen";
-import { Cancelled, type Dialogs, type ExportOp, type ImportOp, type Transport } from "./transport.ts";
+import { Cancelled, type Dialogs, type ExportOp, type ImportOp, Failed, type Transport } from "./transport.ts";
 import type { JobInfo } from "./types.gen";
 
 type Request<O extends Operation> = Operations[O]["request"];
@@ -153,7 +155,18 @@ export function ipcTransport(tauri: Tauri): Transport & Dialogs {
 
   const pickFolder = ({ title, start }: { title: string; start: string }) => tauri.open({ title, defaultPath: start || undefined, directory: true });
 
-  return { call, follow, exportFile, importFile, pickFolder };
+  /** save_text answers with the path written, or null when the dialog was closed; it fails with the page's words. */
+  const saveText = async (fileName: string, text: string) => {
+    let saved: unknown;
+    try {
+      saved = await tauri.invoke("save_text", { fileName, text });
+    } catch (e) {
+      throw new Failed(typeof e === "string" ? e : JSON.stringify(e));
+    }
+    if (saved === null) throw new Cancelled();
+  };
+
+  return { call, follow, exportFile, importFile, pickFolder, saveText };
 }
 
 /** The transport over the real @tauri-apps/*, each loaded now. */

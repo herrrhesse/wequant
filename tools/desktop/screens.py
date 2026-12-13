@@ -1,17 +1,27 @@
 """Screens of the real pages in the desktop app's own window on CI (.github/workflows/desktop.yml): WebKitGTK on Linux,
 WebView2 on Windows, so that display differences between the two webviews show up early.
 
-  python tools/desktop/screens.py --out DIR [--app PATH]
+  python tools/desktop/screens.py --out DIR [--app PATH] [--bundled]
 
 Makes a demo home and serves it (`wequant serve`, with settings of its own), saves a code strategy and runs one
 backtest there through the API, starts the Vite dev server in front of it on 127.0.0.1:5173 (the window's devUrl),
 then runs the app: a plain `cargo build -p wq-app --features screens` (default target/debug/wq-app), which opens
 PAGES one by one (src-tauri/src/screens.rs). Each page it says is ready is captured to DIR/<name>.png, cropped to the
 window's page area; then the app goes on to the next. After the last page the page checks the real IPC: it calls the
-app's one command and listens to a job event the app sends (IPC_EXPECTED). Linux runs it all on an Xvfb screen
-(xvfb-run) and captures with ImageMagick; Windows makes its screen 1920x1080 if it is smaller and captures with
-System.Drawing. DIR also gets the app's progress lines and the logs of serve, Vite and the app. Everything started here
-is stopped at the end. Exit 1 if a page never said it was ready or the IPC check went otherwise.
+app's one command and listens to a job event the app sends (IPC_EXPECTED); then the app says how many CSP violations
+the page met and whether the CSP is in force (CSP_EXPECTED). Linux runs it all on an Xvfb screen (xvfb-run) and
+captures with ImageMagick; Windows makes its screen 1920x1080 if it is smaller and captures with System.Drawing. DIR
+also gets the app's progress lines and the logs of serve, Vite and the app. Everything started here is stopped at the
+end.
+
+--bundled: the app was built with the pages embedded, as `cargo tauri build` builds it (`npm run build` in frontend/,
+then `cargo build -p wq-app --features screens,tauri/custom-protocol`). Its window shows them from the app's own origin
+under the CSP of src-tauri/tauri.conf.json, which Tauri does not apply to devUrl, and they talk IPC to wq-service,
+where most operations answer not_ported. No demo home, serve or Vite: just the app, over BUNDLED_PAGES.
+
+Exit 1 if a page never said it was ready or was blank (React unmounted the app), the page came from elsewhere than
+expected (OWN_ORIGINS when bundled, else DEV_ORIGIN), the IPC check went otherwise, or the CSP check did: any
+violation, or the CSP not in force when bundled.
 
 Run from the repository root with uv and npm on PATH and frontend/node_modules installed.
 """
@@ -53,9 +63,29 @@ PAGES = [
     ("data", "#/data"),
     ("stock", "#/stock/600030.SH"),
 ]
-# The IPC check's lines while nothing is ported: `op` answers with the not_ported ErrorBody (so the command, the
-# capability and the IPC channel work), and the page heard the app's job event and stopped listening.
-IPC_EXPECTED = ["ipc not_ported", "event heard"]
+# The bundled build's pages: one of each kind and the first-run setup, from the app's own origin; with no data behind
+# them (the operations they call answer not_ported), so nothing needs to be made first.
+BUNDLED_PAGES = [
+    ("today", "#/"),
+    ("strategy-list", "#/strategy?view=list"),
+    ("strategy-new", "#/strategy?new=pick"),
+    ("strategy-blank", "#/strategy?new=1"),
+    ("picks", "#/picks"),
+    ("backtest", "#/backtest"),
+    ("data", "#/data"),
+    ("stock", "#/stock/600030.SH"),
+    ("setup", "#/setup"),
+]
+# Where the pages come from: the app's own origin (Linux; Windows, where WebView2 serves it as http(s)), else Vite.
+OWN_ORIGINS = ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"]
+DEV_ORIGIN = f"http://127.0.0.1:{WEB_PORT}"
+# The IPC check's lines: `op` answers labels (ported in wq-service), so the command, the capability and the IPC
+# channel work, and the page heard the app's job event and stopped listening.
+IPC_EXPECTED = ["ipc answered", "event heard"]
+# The CSP check's lines, bundled or not: no violation on any page or in the IPC check; and an inline script added to
+# the page is refused where the CSP is in force (the bundled build) and runs where it is not (Tauri leaves devUrl
+# alone), so the count of 0 is not a watch that sees nothing.
+CSP_EXPECTED = {True: ["csp 0", "csp-probe blocked"], False: ["csp 0", "csp-probe allowed"]}
 # Windows: the screen at 1920x1080 (the runner's is smaller than the window), then its size, as "<result> <w> <h>".
 SET_SCREEN = r"""
 Add-Type -TypeDefinition @'
@@ -271,24 +301,61 @@ def walk(app: subprocess.Popen, progress: Path, out: Path, screen: tuple[int, in
     return shot
 
 
-def checked(said: list[str]) -> list[str]:
-    """The IPC check's lines (`ipc ...`, `event ...`)."""
-    return [line for line in said if line.split(" ", 1)[0] in ("ipc", "event")]
+def checked(said: list[str], kinds: tuple[str, ...] = ("ipc", "event")) -> list[str]:
+    """The lines of these kinds: the IPC check's (`ipc ...`, `event ...`) unless asked for others."""
+    return [line for line in said if line.split(" ", 1)[0] in kinds]
 
 
-def summary(pages: list[tuple[str, str]], shot: list[str], said: list[str]) -> str:
-    """A Markdown table of the pages and the IPC check's outcome, for the job summary."""
-    slow = {line.split(" ", 1)[1] for line in said if line.startswith("slow ")}
+def about(said: list[str], kind: str) -> list[str]:
+    """What the lines of one kind say (`slow <name>`: the names)."""
+    return [line.split(" ", 1)[1] for line in said if line.split(" ", 1)[0] == kind and " " in line]
+
+
+def quoted(lines: list[str]) -> str:
+    return ", ".join(f"`{line}`" for line in lines) or "no outcome"
+
+
+CSP_KINDS = ("csp", "csp-probe")
+
+
+def summary(pages: list[tuple[str, str]], shot: list[str], said: list[str], bundled: bool) -> str:
+    """A Markdown table of the pages, then where they came from and the IPC and CSP checks' outcomes, for the job
+    summary."""
+    slow, blank = set(about(said, "slow")), set(about(said, "blank"))
     rows = []
     for name, hash in pages:
-        state = ("captured" if name in shot else "never ready") + (", still loading" if name in slow else "")
+        state = "captured" if name in shot else "never ready"
+        state += (", still loading" if name in slow else "") + (", blank" if name in blank else "")
         rows.append(f"| {name} | `{hash}` | {state} |")
-    title = f"### Screens ({'Windows' if WINDOWS else 'Linux'})"
-    ipc = ", ".join(f"`{line}`" for line in checked(said)) or "no outcome"
-    return "\n".join([title, "", "| page | hash | screen |", "|---|---|---|", *rows, "", f"IPC check: {ipc}"])
+    title = f"### Screens ({'Windows' if WINDOWS else 'Linux'}{', bundled' if bundled else ''})"
+    facts = [f"- origin: {quoted(about(said, 'origin'))}", f"- IPC check: {quoted(checked(said))}"]
+    facts.append(f"- CSP check: {quoted(checked(said, CSP_KINDS))}")
+    facts += [f"  - blocked `{line}`" for line in about(said, "blocked")]
+    return "\n".join([title, "", "| page | hash | screen |", "|---|---|---|", *rows, "", *facts])
 
 
-def screens(app_path: Path, out: Path) -> int:
+def verdict(pages: list[tuple[str, str]], shot: list[str], said: list[str], bundled: bool) -> list[str]:
+    """What went wrong, if anything."""
+    wrong = []
+    missing = [name for name, _ in pages if name not in shot]
+    if missing:
+        wrong.append(f"never ready: {', '.join(missing)}")
+    if about(said, "blank"):
+        wrong.append(f"blank, React unmounted the app: {', '.join(about(said, 'blank'))}")
+    origins, came = OWN_ORIGINS if bundled else [DEV_ORIGIN], about(said, "origin")
+    if not came or any(origin not in origins for origin in came):
+        wrong.append(f"the pages came from {came or 'nowhere said'}, expected one of {origins}")
+    if checked(said) != IPC_EXPECTED:
+        wrong.append(f"IPC check: {checked(said) or 'no outcome'}, expected {IPC_EXPECTED}")
+    if checked(said, CSP_KINDS) != CSP_EXPECTED[bundled]:
+        blocked = "".join(f"\n  blocked {line}" for line in about(said, "blocked"))
+        wrong.append(
+            f"CSP check: {checked(said, CSP_KINDS) or 'no outcome'}, expected {CSP_EXPECTED[bundled]}{blocked}"
+        )
+    return wrong
+
+
+def screens(app_path: Path, out: Path, bundled: bool) -> int:
     out.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="wq-screens-"))
     logs = out / "logs"
@@ -302,20 +369,7 @@ def screens(app_path: Path, out: Path) -> int:
     pages: list[tuple[str, str]] = []
     shot: list[str] = []
     try:
-        log(f"demo home in {home}")
-        demo = [uv, "run", "--frozen", "python", "-m", "tools.demo_home", "--out", str(home)]
-        subprocess.run(demo, cwd=ROOT, check=True)
-        api = free_port()
-        # The serve's settings (data folder, first-run choices) stay in this run's folder.
-        isolated = {"APPDATA" if WINDOWS else "XDG_CONFIG_HOME": str(settings), "PYTHONUNBUFFERED": "1"}
-        command = [uv, "run", "--frozen", "wequant", "serve", "--home", str(home), "--port", str(api)]
-        serve = start("serve", command, ROOT, os.environ | isolated, logs)
-        wait_url(f"http://127.0.0.1:{api}/", 300, serve)
-        made = seed(api)
-        pages = [(name, hash.format(**made)) for name, hash in PAGES]
-        web = {"WQ_API_PORT": str(api), "WQ_WEB_PORT": str(WEB_PORT)}
-        vite = start("vite", [npm, "run", "dev", "--", "--strictPort"], FRONTEND, os.environ | web, logs)
-        wait_url(f"http://127.0.0.1:{WEB_PORT}/", 120, vite)
+        pages = BUNDLED_PAGES if bundled else backend(home, settings, logs, uv, npm)
         screen = screen_size(work)
         listed = ";".join(f"{name}={hash}" for name, hash in pages)
         env = os.environ | {"WQ_SCREENS": listed, "WQ_SCREENS_OUT": str(progress), "RUST_BACKTRACE": "1"}
@@ -327,26 +381,46 @@ def screens(app_path: Path, out: Path) -> int:
         if progress.exists():
             shutil.copy2(progress, logs / "screens.log")
     said = lines(progress)
-    table = summary(pages or PAGES, shot, said)
+    pages = pages or (BUNDLED_PAGES if bundled else PAGES)
+    table = summary(pages, shot, said, bundled)
     print(table)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
             f.write(table + "\n")
-    missing = [name for name, _ in pages or PAGES if name not in shot]
-    if missing:
-        log(f"never ready: {', '.join(missing)}")
+    wrong = verdict(pages, shot, said, bundled)
+    for what in wrong:
+        log(what)
+    if wrong:
         return 1
-    if checked(said) != IPC_EXPECTED:
-        log(f"IPC check: {checked(said) or 'no outcome'}, expected {IPC_EXPECTED}")
-        return 1
-    log(f"{len(shot)} screens in {out}, IPC check: {', '.join(IPC_EXPECTED)}")
+    checks = ", ".join(IPC_EXPECTED + CSP_EXPECTED[bundled])
+    log(f"{len(shot)} screens in {out}, from {about(said, 'origin')[0]}; checks: {checks}")
     return 0
+
+
+def backend(home: Path, settings: Path, logs: Path, uv: str, npm: str) -> list[tuple[str, str]]:
+    """The dev build's backend: a demo home served by `wequant serve`, a code strategy and a run made there, and Vite
+    in front of it on devUrl; PAGES with the strategy and the run filled in."""
+    log(f"demo home in {home}")
+    demo = [uv, "run", "--frozen", "python", "-m", "tools.demo_home", "--out", str(home)]
+    subprocess.run(demo, cwd=ROOT, check=True)
+    api = free_port()
+    # The serve's settings (data folder, first-run choices) stay in this run's folder.
+    isolated = {"APPDATA" if WINDOWS else "XDG_CONFIG_HOME": str(settings), "PYTHONUNBUFFERED": "1"}
+    command = [uv, "run", "--frozen", "wequant", "serve", "--home", str(home), "--port", str(api)]
+    serve = start("serve", command, ROOT, os.environ | isolated, logs)
+    wait_url(f"http://127.0.0.1:{api}/", 300, serve)
+    made = seed(api)
+    web = {"WQ_API_PORT": str(api), "WQ_WEB_PORT": str(WEB_PORT)}
+    vite = start("vite", [npm, "run", "dev", "--", "--strictPort"], FRONTEND, os.environ | web, logs)
+    wait_url(f"http://127.0.0.1:{WEB_PORT}/", 120, vite)
+    return [(name, hash.format(**made)) for name, hash in PAGES]
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--app", type=Path, default=APP)
+    parser.add_argument("--bundled", action="store_true", help="the app has the pages embedded (see above)")
     args = parser.parse_args()
     # Strategy titles are Chinese; a Windows console's code page (cp1252 on the CI runners) has no such characters.
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -354,7 +428,7 @@ def main() -> None:
         # Everything on one Xvfb screen: the app's window and the captures.
         xvfb = ["xvfb-run", "-a", "-s", f"-screen 0 {SCREEN[0]}x{SCREEN[1]}x24"]
         sys.exit(subprocess.run([*xvfb, sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]]).returncode)
-    sys.exit(screens(args.app.resolve(), args.out.resolve()))
+    sys.exit(screens(args.app.resolve(), args.out.resolve(), args.bundled))
 
 
 if __name__ == "__main__":

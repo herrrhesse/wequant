@@ -1,19 +1,31 @@
 //! CI only (feature `screens`): the app opens its own pages one after another so that the desktop workflow can capture
 //! each of them in the real webview, WebKitGTK on Linux and WebView2 on Windows, and differences between the two show
-//! up early. Release builds don't have this.
+//! up early; built with the pages embedded (tauri/custom-protocol, as `cargo tauri build` does), it also proves that
+//! they work under the CSP of tauri.conf.json, which Tauri does not apply to the dev server's pages. Release builds
+//! don't have this.
 //!
 //! WQ_SCREENS lists the pages as `name=#/hash` pairs joined by `;` (`today=#/;data=#/data`). The app appends its
 //! progress to the file WQ_SCREENS_OUT names (it has no console on Windows):
 //!   `window <x> <y> <width> <height>`: the page area on the screen in physical pixels, once the window has its fixed
 //!   size and sits at the screen's top left corner;
+//!   `origin <protocol>//<host>`: where the page came from once it has loaded: the app's own (tauri://localhost,
+//!   http://tauri.localhost) or the dev server's;
 //!   `ready <name>`: the page is open and has settled; the app goes on once a file `<name>.done` appears beside
 //!   WQ_SCREENS_OUT, which the workflow writes after its capture;
 //!   `slow <name>`: the page still showed a loading text or spinner after SETTLE_MAX (its `ready` follows anyway);
+//!   `blank <name>`: the app's root was gone when the page was ready (React unmounted it on an error; `ready` follows);
 //!   `ipc <outcome>`, after the last page: what the page got from the app's one command through the real IPC
-//!   (`invoke("op", {name: "labels"})`), the ErrorBody's first code (`not_ported` while nothing is ported), else
-//!   `answered` or `refused <why>`;
+//!   (`invoke("op", {name: "labels"})`): `answered` (labels is ported), else the ErrorBody's first code or
+//!   `refused <why>`;
 //!   `event <outcome>`: `heard` when the page, listening to `wq:job` through the IPC, got the job event the app sent and
 //!   then stopped listening; else what went wrong;
+//!   `csp <count>`: the CSP violations the page met from its first load until here, recorded by an init script that
+//!   runs before the page's own (CSP_WATCH); then one `blocked <JSON>` line for each of the first 20 of them;
+//!   `csp unwatched` if the init script did not run;
+//!   `csp-probe <outcome>`: whether the CSP is in force: an inline script is added to the page, which
+//!   `script-src 'self'` forbids: `blocked` (refused, and the watch saw the violation), `allowed` (no CSP, as on the
+//!   dev server), or `unseen` (refused, but the watch saw nothing). Not an eval: WebView2 lets a script the app runs
+//!   through window.eval evaluate strings under any CSP, so an eval there says nothing about the page's CSP;
 //!   `done` after them, then the app exits; or `error <what>`, and the app exits with 1.
 
 use std::io::Write;
@@ -23,6 +35,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use tauri::plugin::TauriPlugin;
 use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, Runtime, WebviewWindow};
 
 use crate::jobs;
@@ -46,6 +59,39 @@ const IPC_MAX: Duration = Duration::from_secs(20);
 
 /// The app is on screen: the page has loaded and React has mounted it.
 const LOADED: &str = r#"document.readyState === "complete" && document.querySelector(".app") !== null"#;
+/// React's tree is still there (an error without an error boundary unmounts all of it).
+const SHOWN: &str = r#"document.querySelector(".app") !== null"#;
+/// Where the page came from.
+const ORIGIN: &str = r#"location.protocol + "//" + location.host"#;
+/// The init script: counts the page's CSP violations in window.__wqCsp and keeps the first 20, from before the page's
+/// own scripts run.
+const CSP_WATCH: &str = r#"(() => {
+  const csp = (window.__wqCsp = { count: 0, seen: [], probe: null });
+  document.addEventListener("securitypolicyviolation", (e) => {
+    csp.count += 1;
+    if (csp.seen.length < 20) {
+      const at = e.sourceFile ? e.sourceFile + ":" + e.lineNumber : "";
+      csp.seen.push({ page: location.hash, directive: e.effectiveDirective, blocked: e.blockedURI, at, sample: e.sample });
+    }
+  }, true);
+})();"#;
+/// The violations so far, or null without the watch.
+const CSP_SEEN: &str = r#"window.__wqCsp ? { count: window.__wqCsp.count, seen: window.__wqCsp.seen } : null"#;
+/// Add an inline script to the page, which `script-src 'self'` forbids (it has neither a hash nor Tauri's nonce), and
+/// remember the count before it and whether it ran: an inline script runs as it is added, or is refused.
+const CSP_PROBE: &str = r#"(() => {
+  const csp = window.__wqCsp;
+  csp.probe = { before: csp.count, ran: false };
+  const script = document.createElement("script");
+  script.textContent = "window.__wqCsp.probe.ran = true;";
+  document.head.appendChild(script);
+  script.remove();
+  return true;
+})()"#;
+/// The probe has run (it does all of it at once); its inline script ran; its violation has been recorded.
+const CSP_PROBED: &str = r#"window.__wqCsp.probe !== null"#;
+const CSP_PROBE_RAN: &str = r#"window.__wqCsp.probe.ran === true"#;
+const CSP_PROBE_SEEN: &str = r#"window.__wqCsp.count > window.__wqCsp.probe.before"#;
 /// The page has settled: no loading text (正在读取…, 正在检查…, 正在更新预览…) and no spinner.
 const SETTLED: &str = r#"(() => {
   const text = document.body ? document.body.innerText : "";
@@ -81,6 +127,13 @@ const IPC_UNLISTEN: &str = r#"(() => {
   return true;
 })()"#;
 const IPC_UNLISTENED: &str = r#"!!window.__wqIpc && window.__wqIpc.unlistened !== null"#;
+
+/// The plugin whose init script is CSP_WATCH; it has no commands, so no capability names it.
+pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
+    tauri::plugin::Builder::new("wq-screens")
+        .js_init_script(CSP_WATCH)
+        .build()
+}
 
 /// Start walking the pages in the background if WQ_SCREENS asks for it; otherwise the app runs as usual.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
@@ -120,6 +173,7 @@ fn walk<R: Runtime>(app: &AppHandle<R>, pages: &[(String, String)], out: &Path) 
     if !wait(&window, LOADED, LOAD_MAX, 1) {
         return Err(format!("the page did not load in {} s", LOAD_MAX.as_secs()));
     }
+    say(out, &format!("origin {}", text(&value(&window, ORIGIN)?)));
     for (name, hash) in pages {
         // A JSON string is a JavaScript string literal.
         let open = format!("location.hash = {}", serde_json::Value::from(hash.as_str()));
@@ -130,10 +184,14 @@ fn walk<R: Runtime>(app: &AppHandle<R>, pages: &[(String, String)], out: &Path) 
             say(out, &format!("slow {name}"));
         }
         thread::sleep(AFTER);
+        if !ask(&window, SHOWN) {
+            say(out, &format!("blank {name}"));
+        }
         say(out, &format!("ready {name}"));
         captured(&out.with_file_name(format!("{name}.done")))?;
     }
-    ipc(app, &window, out)
+    ipc(app, &window, out)?;
+    csp(&window, out)
 }
 
 /// The page calls the app's one command and listens to job events through the real IPC, which proves the command, the
@@ -168,9 +226,41 @@ fn ipc<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>, out: &Path) ->
     Ok(())
 }
 
+/// The CSP violations the page met (`csp`, `blocked`), then whether the CSP is in force (`csp-probe`). The workflow
+/// judges them.
+fn csp<R: Runtime>(window: &WebviewWindow<R>, out: &Path) -> Result<(), String> {
+    let seen = value(window, CSP_SEEN)?;
+    if seen.is_null() {
+        say(out, "csp unwatched");
+        return Ok(());
+    }
+    say(out, &format!("csp {}", seen["count"]));
+    for one in seen["seen"].as_array().into_iter().flatten() {
+        say(out, &format!("blocked {one}"));
+    }
+    window.eval(CSP_PROBE).map_err(|e| e.to_string())?;
+    if !wait(window, CSP_PROBED, ANSWER_MAX, 1) {
+        return Err(format!("the CSP probe did not run in {} s", ANSWER_MAX.as_secs()));
+    }
+    let outcome = if ask(window, CSP_PROBE_RAN) {
+        "allowed"
+    } else if wait(window, CSP_PROBE_SEEN, ANSWER_MAX, 1) {
+        "blocked"
+    } else {
+        "unseen"
+    };
+    say(out, &format!("csp-probe {outcome}"));
+    Ok(())
+}
+
 /// window.__wqIpc as the page holds it.
 fn state<R: Runtime>(window: &WebviewWindow<R>) -> Result<Value, String> {
-    let answer = answer(window, "window.__wqIpc").ok_or("no answer from the page")?;
+    value(window, "window.__wqIpc")
+}
+
+/// The script's answer as JSON.
+fn value<R: Runtime>(window: &WebviewWindow<R>, script: &str) -> Result<Value, String> {
+    let answer = answer(window, script).ok_or("no answer from the page")?;
     serde_json::from_str(&answer).map_err(|e| format!("the page answered {answer:?}: {e}"))
 }
 

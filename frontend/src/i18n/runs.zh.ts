@@ -255,4 +255,12 @@ export const problem = {
   downLead: "页面上的所有结果都由本地后端实时计算。请在终端运行：",
   serveCommand: "wequant serve",
   downNote: "启动后点“重试”。默认地址 http://127.0.0.1:8731，只在本机可用。",
+  // The desktop app (IPC): its backend is inside it, there is no command to run.
+  appUnreachable: "桌面版的后端没有回应：请重试，或关闭 WeQuant 再重新打开",
+  appDownTitle: "后端没有回应",
+  appDownLead: "页面上的所有结果都由桌面版自带的后端计算，它这次没有回应。",
+  appDownNote: "先点“重试”；还是不行，请关闭 WeQuant 再重新打开。",
+  // An operation the desktop app cannot do yet (not_ported).
+  notPorted: "桌面版还不能做这一步",
+  notPortedNote: "其他功能照常可用。",
 };

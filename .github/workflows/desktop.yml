@@ -207,7 +207,8 @@ jobs:
           retention-days: 7
 
   # The real pages in the app's own window, captured on both webviews (tools/desktop/screens.py): a dev build whose
-  # window loads the Vite dev server in front of `wequant serve` on a demo home.
+  # window loads the Vite dev server in front of `wequant serve` on a demo home; then the app with the pages embedded,
+  # as a release has them, which checks them under the CSP and the IPC to wq-service.
   screens:
     strategy:
       fail-fast: false
@@ -242,6 +243,19 @@ jobs:
         run: cargo build -p wq-app --features screens
       - name: Screens of the pages
         run: uv run --frozen python tools/desktop/screens.py --out "${{ runner.temp }}/screens"
+      # tauri/custom-protocol is what cargo tauri build adds: the window shows the embedded pages from the app's own
+      # origin, under the CSP of tauri.conf.json (Tauri leaves devUrl alone). Runs even if the dev screens failed.
+      # The installers job builds without the screens feature, so no release has it.
+      - name: The pages, built for the app to embed
+        if: ${{ !cancelled() }}
+        working-directory: frontend
+        run: npm run build
+      - name: The app with the pages embedded and the screens feature
+        if: ${{ !cancelled() }}
+        run: cargo build -p wq-app --features screens,tauri/custom-protocol
+      - name: The embedded pages under the CSP, and the IPC
+        if: ${{ !cancelled() }}
+        run: uv run --frozen python tools/desktop/screens.py --bundled --out "${{ runner.temp }}/screens/bundled"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
