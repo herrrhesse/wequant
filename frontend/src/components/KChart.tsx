@@ -256,13 +256,24 @@ export function KChart({ rows, mode, ma, issues, trades = [], focus, look, onHov
     chart.setDataLoader({
       getBars: ({ callback }) => {
         callback(data, false);
-        // About a year of bars in view; a focus date is scrolled to the middle.
-        chart.setBarSpace(Math.max(3, el.clientWidth / 260));
+        // About a year of bars in view. A focus date is moved in from the right edge toward the middle, but no further
+        // than the bars after it reach: a focus on one of the last days keeps the last bar at the edge, without a
+        // stretch of empty days to its right.
+        const space = Math.max(3, el.clientWidth / 260);
+        chart.setBarSpace(space);
         if (focus) {
+          const at = data.findIndex((d) => d.timestamp >= stamp(focus));
+          const after = at < 0 ? 0 : data.length - 1 - at;
           chart.scrollToTimestamp(stamp(focus));
-          chart.scrollByDistance(-el.clientWidth / 2.5);
+          chart.scrollByDistance(-Math.min(el.clientWidth / 2.5, after * space));
         }
-        requestAnimationFrame(() => onRendered?.(performance.now() - started));
+        requestAnimationFrame(() => {
+          // The first view, for tests: its first and last bar, and how many empty bar places follow the last one.
+          const { from, to, realTo } = chart.getVisibleRange();
+          const day = (i: number) => new Date(data[Math.min(Math.max(i, 0), data.length - 1)]!.timestamp).toISOString().slice(0, 10);
+          if (data.length > 0) Object.assign(el.dataset, { viewFrom: day(from), viewTo: day(to - 1), viewBlank: String(Math.max(0, Math.round(realTo - data.length))) });
+          onRendered?.(performance.now() - started);
+        });
       },
     });
 

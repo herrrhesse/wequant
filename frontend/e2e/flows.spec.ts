@@ -263,6 +263,27 @@ test("ordinary pages show no developer details: no curl, hashes, decision number
   }
 });
 
+test("stock page: a day opened from a backtest has bars before and after it, and the note says its range ends early; the last day, as the picks open it, ends the view without empty days after it", async ({ page, request }) => {
+  const cal = await (await request.post("api/data_calendar", { data: {} })).json();
+  const dates = cal.dates as string[];
+  const last = cal.last as string;
+  const chart = page.locator("[data-view-to]");
+  const note = page.locator(".stock-title + .note");
+  const view = async () => ({ from: (await chart.getAttribute("data-view-from")) ?? "", to: (await chart.getAttribute("data-view-to")) ?? "", blank: Number(await chart.getAttribute("data-view-blank")) });
+  // The last trading day: the last bar ends the view, at most a bar's room after it (no weeks of empty days).
+  await page.goto(`#/stock/600030.SH?date=${last}&from=picks`);
+  await expect(chart).toHaveAttribute("data-view-to", last);
+  expect((await view()).blank).toBeLessThanOrEqual(2);
+  await expect(note).toContainText(`最新一根 K 线 ${last}`);
+  // A day in the middle of the data: months of bars before it (what led to the decision) and after it.
+  const mid = dates[Math.floor(dates.length / 2)]!;
+  const before = dates[dates.indexOf(mid) - 100]!;
+  await page.goto(`#/stock/600030.SH?date=${mid}&from=day`);
+  await expect.poll(async () => { const v = await view(); return v.from <= before && v.to > mid; }).toBe(true);
+  await expect(note).toContainText("这段区间的最后一根 K 线");
+  await expect(note).not.toContainText(last);
+});
+
 test("search: from every page a stock found by part of its name opens with its name in the title and no English page name", async ({ page, request }) => {
   const found = await (await request.post("api/data_securities", { data: { query: "600030", limit: 1 } })).json();
   const name = found.rows[0]?.name as string | null;

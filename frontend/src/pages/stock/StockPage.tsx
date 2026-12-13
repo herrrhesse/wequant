@@ -13,6 +13,7 @@ import { StatusBar } from "../../components/StatusBar";
 import { Seg } from "../../components/Seg";
 import { lb } from "../../labels";
 import { useUi } from "../../ui";
+import { dateWindow } from "./range";
 
 const RANGES: [string, string][] = [
   ["0.25", "3 个月"],
@@ -24,32 +25,18 @@ const RANGES: [string, string][] = [
 
 type StockRoute = Extract<Route, { page: "stock" }>;
 
-/** ISO date `months` before `iso` (the requested range only). */
-function monthsBefore(iso: string, months: number): string {
-  const d = new Date(`${iso}T00:00:00Z`);
-  d.setUTCMonth(d.getUTCMonth() - months);
-  return d.toISOString().slice(0, 10);
-}
-
-/** ISO date `years` before `iso` (the requested range only; never applied to results). */
-function yearsBefore(iso: string, years: number): string {
-  const d = new Date(`${iso}T00:00:00Z`);
-  d.setUTCFullYear(d.getUTCFullYear() - years);
-  return d.toISOString().slice(0, 10);
-}
 
 /** The stock page: daily K-line in raw or back-adjusted prices, backend moving averages, limits, halts, ST, issues,
- * and optionally a run's orders of this code. The range is the two years up to the focus day or the last trading day. */
+ * and optionally a run's orders of this code. The range is the chosen span around the focus day, or up to the last trading day. */
 export function StockPage({ route }: { route: StockRoute }) {
   const { look } = useUi();
   const [range, setRange] = useState("1");
   const status = useCall("data_status", {});
   const calendar = useCall("data_calendar", {});
   const last = status.data?.last_trade_date ?? null;
-  // A focus day sits a year before the range end when the data allows.
-  const ahead = route.date ? yearsBefore(route.date, -1) : null;
-  const end = last && ahead && ahead < last ? ahead : last;
-  const start = end ? (range === "all" ? (calendar.data?.first ?? null) : monthsBefore(end, Number(range) * 12)) : null;
+  const asked = last ? dateWindow(range === "all" ? null : Number(range) * 12, last, calendar.data?.first ?? null, route.date) : null;
+  const end = asked?.end ?? null;
+  const start = asked?.start ?? null;
   const [mode, setMode] = useState<PriceMode>("raw");
   const barsReq: Request<"data_bars"> | null = end ? { codes: [route.code], start, end, fields: [...BAR_FIELDS] } : null;
   const bars = useCall("data_bars", barsReq);
@@ -110,6 +97,7 @@ export function StockPage({ route }: { route: StockRoute }) {
           mode={mode}
           setMode={setMode}
           focus={route.date}
+          early={end !== null && last !== null && end < last}
           look={look}
         />
       )}
@@ -139,10 +127,12 @@ interface ViewProps {
   mode: PriceMode;
   setMode: (m: PriceMode) => void;
   focus: string | null;
+  /** The range ends before the last trading day (a focus day long ago): its last bar is not the latest. */
+  early: boolean;
   look: string;
 }
 
-function StockView({ code, bars, barsCmd, ma, maCmds, issues, issuesCmd, issuesVersion, trades, run, mode, setMode, focus, look }: ViewProps) {
+function StockView({ code, bars, barsCmd, ma, maCmds, issues, issuesCmd, issuesVersion, trades, run, mode, setMode, focus, early, look }: ViewProps) {
   const rows = bars.rows;
   const focusIndex = focus ? rows.findIndex((r) => r.date === focus) : -1;
   const [hovered, setHovered] = useState(focusIndex >= 0 ? focusIndex : rows.length - 1);
@@ -170,7 +160,7 @@ function StockView({ code, bars, barsCmd, ma, maCmds, issues, issuesCmd, issuesV
             code
           )}
         </h1>
-        {last && <span className="note">{t.stock.latest(last.date)} · {t.stock.day.close} {show(last.values.close)} · {STATUS[last.status]}</span>}
+        {last && <span className="note">{(early ? t.stock.rangeEnd : t.stock.latest)(last.date)} · {t.stock.day.close} {show(last.values.close)} · {STATUS[last.status]}</span>}
       </div>
       <div className="row2 stock-row">
         <Card
