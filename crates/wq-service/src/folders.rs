@@ -11,6 +11,9 @@ use wq_store::version::{MANIFEST_FORMAT, VERSION_FORMAT};
 use crate::models::FolderKind;
 
 /// What the App says of the Python version's data (python_data_root).
+/// The default data root, in the user's home folder: not in Documents, which OneDrive often syncs.
+pub const DEFAULT_HOME: &str = "WeQuant";
+
 pub const PYTHON_DATA: &str =
     "这是 Python 版 WeQuant 的数据文件夹，桌面版读不了。请选一个空文件夹重新建库，或者选桌面版用过的数据文件夹";
 

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Manager};
-use wq_service::{Context, ErrorBody, Exit};
+use wq_service::{Context, ErrorBody, Exit, folders};
 
 /// `invoke("op", {name, request})`: the operation's result, or its ErrorBody as the error. It runs off the IPC thread,
 /// since a ported operation may compute for a while.
@@ -37,7 +37,7 @@ pub fn context(app: &AppHandle) -> Context {
         .ok()
         .and_then(|exe| exe.parent().map(PathBuf::from));
     Context {
-        default_home: paths.home_dir().ok().map(|home| home.join("WeQuant")),
+        default_home: paths.home_dir().ok().map(|home| home.join(folders::DEFAULT_HOME)),
         settings: paths.app_config_dir().ok().map(|config| config.join("settings.json")),
         protected_dirs: own.into_iter().filter_map(Result::ok).chain(program).collect(),
         ..Context::default()
