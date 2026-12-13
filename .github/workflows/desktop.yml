@@ -149,6 +149,14 @@ jobs:
         run: python tools/desktop/ci.py build --key "${{ runner.temp }}/key" --version 0.2.0 --bundles ${{ matrix.bundle }} --update-test --out "${{ runner.temp }}/v2"
       - name: Update test, forged updates refused and the real one installed
         run: python tools/desktop/ci.py update-test --old "${{ runner.temp }}/v1" --new "${{ runner.temp }}/v2"
+      - name: The update-test builds, for the manual update check on a VM (ci.py serve-update)
+        uses: actions/upload-artifact@v4
+        with:
+          name: update-test-${{ runner.os }}
+          path: |
+            ${{ runner.temp }}/v1
+            ${{ runner.temp }}/v2
+          retention-days: 7
       - name: WebView2 removed, then brought back by the installer
         if: runner.os == 'Windows'
         run: python tools/desktop/ci.py webview2-check "${{ runner.temp }}/installers"

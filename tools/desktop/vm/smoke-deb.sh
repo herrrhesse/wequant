@@ -40,12 +40,17 @@ start)
     exit 1
   fi
   if command -v xdotool >/dev/null 2>&1 && [ -n "${DISPLAY:-}" ]; then
-    if ! xdotool search --name WeQuant >/dev/null; then
+    # By the app's process, not by title: without a UTF-8 locale xdotool can't read "WeQuant 微框".
+    windows=$(xdotool search --onlyvisible --pid "$pid" 2>/dev/null || true)
+    if [ -z "$windows" ]; then
       kill "$pid"
-      echo "FAIL: the app runs but has no window named WeQuant. Its output:"
+      echo "FAIL: the app runs but shows no window. Its output:"
       cat "$log"
       exit 1
     fi
+    for w in $windows; do
+      echo "window $w: $(LANG=C.UTF-8 xdotool getwindowname "$w" 2>/dev/null || echo '?')"
+    done
     echo "OK: the app has been running for 20 s and its window is open"
   else
     echo "OK: the app has been running for 20 s; check on the screen that its window (WeQuant 微框) is open"

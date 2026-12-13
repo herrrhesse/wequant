@@ -26,6 +26,9 @@ deb on Linux, an NSIS installer on Windows.
       key, unsigned, an old package announced as new), then the real update to 0.2.0. On Linux the real update runs
       twice: once with pkexec allowed for dpkg (a polkit rule for this user), once without, so that the updater
       falls through to sudo. Exit 1 on any failure.
+  python tools/desktop/ci.py serve-update DIR
+      For a manual test (the VM checklist): serves the update-test build of 0.2.0 in DIR as the update an installed
+      update-test build of 0.1.0 finds at http://127.0.0.1:PORT/latest.json, until interrupted.
   python tools/desktop/ci.py webview2-check DIR
       Windows: removes the system's WebView2 Runtime, installs the NSIS installer in DIR silently, and checks that
       WebView2 came back and the app's window opens.
@@ -371,6 +374,20 @@ def update_test(old_dir: Path, new_dir: Path) -> None:
     print("every refused update was refused; the real update installed 0.2.0")
 
 
+def serve_update(new_dir: Path) -> None:
+    work = Path(tempfile.mkdtemp(prefix="wq-serve-"))
+    served = work / "served"
+    served.mkdir()
+    update = installer(new_dir)
+    offer(served, "genuine", update, update, work)
+    serve(served)
+    print(f"serving {update.name} as version 0.2.0 at http://127.0.0.1:{PORT}/latest.json; Ctrl-C stops", flush=True)
+    try:
+        threading.Event().wait()
+    except KeyboardInterrupt:
+        pass
+
+
 class Linux:
     """The deb, installed with apt; the app runs on an Xvfb screen."""
 
@@ -623,6 +640,8 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("update-test")
     p.add_argument("--old", type=Path, required=True)
     p.add_argument("--new", type=Path, required=True)
+    p = sub.add_parser("serve-update")
+    p.add_argument("dir", type=Path)
     p = sub.add_parser("webview2-check")
     p.add_argument("dir", type=Path)
     sub.add_parser("version")
@@ -643,6 +662,8 @@ def main(argv: list[str] | None = None) -> None:
         check_assets(args.dir, args.version, committed_pubkey() if args.pubkey_from_config else None)
     elif args.command == "update-test":
         update_test(args.old, args.new)
+    elif args.command == "serve-update":
+        serve_update(args.dir)
     elif args.command == "webview2-check":
         webview2_check(args.dir)
     else:
