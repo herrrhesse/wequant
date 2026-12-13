@@ -1,15 +1,20 @@
 //! The fields a version stores derived at commit (docs/app-format.md, 存盘与按需计算的分界): status, list_days,
-//! delisting and the price limits on the grid, and each code's delisting_days and list_days_bound, bit for bit what
-//! the Python exporter (tools/app_export) stores from wequant.panel and wequant.rules.tables.load_limits.
+//! delisting and the price limits on the grid, and each code's delisting_days, list_days_bound and delisting kind,
+//! bit for bit what the Python exporter (tools/app_export) stores from wequant.panel, wequant.data.delistings and
+//! wequant.rules.tables.load_limits.
 
 mod delisting;
 pub(crate) mod inputs;
+mod kinds;
 mod limits;
 mod listing;
+pub mod overrides;
 mod status;
 
 use wq_rules::Board;
-use wq_store::Matrix;
+use wq_store::{Delisting, Matrix};
+
+use overrides::Override;
 
 /// A cell of the grid: its row (trading day) and column (code).
 pub type Cell = (usize, usize);
@@ -44,6 +49,8 @@ pub struct Inputs {
     pub dropped: Vec<Cell>,
     /// Recorded limit breaches (limit_breach, limits_voided): the day's limits read as unknown.
     pub voided: Vec<Cell>,
+    /// The overrides file's entry for each column's code, if any.
+    pub overrides: Vec<Option<Override>>,
 }
 
 /// A bar outside its limits, with the limits it broke (before the void its record brings).
@@ -68,6 +75,8 @@ pub struct Derived {
     pub limit_down: Matrix<i32>,
     pub delisting_days: Vec<i16>,
     pub list_days_bound: Vec<bool>,
+    /// How each column's code left the market; None while it has not.
+    pub delistings: Vec<Option<Delisting>>,
     /// The bars outside their limits: what the limit check (wequant.rules.tables.check_store) records as limit_breach.
     /// It looks at the limits before any void, so a recorded breach is found again rather than hidden by its own void.
     pub breaches: Vec<Breach>,
@@ -78,8 +87,10 @@ pub fn derive(inputs: &Inputs) -> Derived {
     let (delisting, delisting_days) = delisting::delisting(inputs);
     let (list_days, list_days_bound) = listing::list_days(inputs);
     let limits = limits::limits(inputs);
+    let status = status::status(inputs);
     Derived {
-        status: status::status(inputs),
+        delistings: kinds::kinds(inputs, &status),
+        status,
         list_days,
         delisting,
         limit_state: limits.state,

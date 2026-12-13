@@ -1,4 +1,4 @@
-# App 本地数据格式（版本格式 3，manifest 格式 2）
+# App 本地数据格式（版本格式 4，manifest 格式 2）
 
 App 的数据目录按计算时的形状存放：每个字段一个“交易日 × 股票”矩阵，按年分块，用 mmap 只读打开。读写和校验的实现在 `crates/wq-store`，Python 专家管线的导出器在 `tools/app_export`，两边写出的字节相同。内置 BaoStock 更新、自备数据导入和专家管线导出，三者都写这一种格式，都必须通过同一个校验器（`wq validate <目录>`）。
 
@@ -19,6 +19,7 @@ App 的数据目录按计算时的形状存放：每个字段一个“交易日 
   meta/index_bars.<sha256>.bin      指数日线（表文件）
   issues/<sha256>.jsonl             data_issues，一行一条
   checks/<id>.json                  版本的校验记录（可改，不属于版本）；随版本删除
+  overrides/delisting.toml          用户写的退市类型覆盖文件（可选，不属于任何版本），见“退市类型和覆盖文件”
   .lock                             写锁
   readers/<id>.lock                 读者锁：打开某个版本的进程对它持共享锁
   tmp/                              写入中的临时文件；只有写锁的持有者会动它
@@ -124,8 +125,9 @@ App 的数据目录按计算时的形状存放：每个字段一个“交易日 
 - delisting：由名称里的“退”、退市日期和 `delisting.toml` 的整理期天数决定。
 - limit_state、limit_up、limit_down：由规则书（`rules.toml`）的涨跌幅、最小价位、新股规则，板块、ST、上市第几天、昨收，以及 limit_breach 作废记录决定。计划原文把“涨跌停价”列为按需计算，但它需要规则书和四张表，按计划自己的分界标准属于存盘一类，所以存厘价；按需的只是换成元以及无涨跌幅时的 ±inf。
 - 每只股票的退市整理期天数（delisting_days），以及 list_days 是否只是下界（list_days_bound：上市日未知或早于算 list_days 时的日历首日），存进 `meta/securities`。list_days_bound 和 list_days 一起算：日历向前延长后两者都要重算。
+- 每只股票的退市类型（delisting），存进 `meta/securities`，见“退市类型和覆盖文件”。
 
-版本文件的 `derived` 记录这些结果用什么算的：规则书摘要、涨跌停格式号、panel 缓存格式号、`delisting.toml` 的 sha256。其中任何一项变了，就要重新提交一个版本。
+版本文件的 `derived` 记录这些结果用什么算的：规则书摘要、涨跌停格式号、panel 缓存格式号、`delisting.toml` 的 sha256，以及覆盖文件的 sha256（`overrides`，没有覆盖文件时是 null）。其中任何一项变了，就要重新提交一个版本。
 
 逐格换算的结果在读取时计算，`crates/wq-store/src/views.rs` 给出与 Python panel 逐位相同的算法：
 
@@ -149,12 +151,26 @@ App 的数据目录按计算时的形状存放：每个字段一个“交易日 
 ### meta/securities
 
 ```json
-{"format":3,"securities":[{"code":"000001.SZ","exchange":"SZ","board":"main","first_date":"2000-01-04","last_date":"2026-11-06","list_date":"1991-04-03","delist_date":null,"name":"平安银行","source":"investment_data@2026-11-08","delisting_days":0,"list_days_bound":true}, null, ...]}
+{"format":4,"securities":[{"code":"000001.SZ","exchange":"SZ","board":"main","first_date":"2000-01-04","last_date":"2026-11-06","list_date":"1991-04-03","delist_date":null,"name":"平安银行","source":"investment_data@2026-11-08","delisting_days":0,"list_days_bound":true,"delisting":null}, null, ...]}
 ```
 
-数组与代码轴一一对应，null 表示本版本不持有该代码。字段与 Python 的 securities 表相同，外加提交时算好的 `delisting_days` 和 `list_days_bound`。
+数组与代码轴一一对应，null 表示本版本不持有该代码。字段与 Python 的 securities 表相同，外加提交时算好的 `delisting_days`、`list_days_bound` 和 `delisting`。
 
 每日合并用 stock_basic 更新本版本持有的股票（`wequant.data.names.with_basic`）：名称不为空时换成新名称，上市、退市日期照 stock_basic（空就是无）。某只股票的上市或退市日期不是日期，或者它在 stock_basic 里出现两次而内容不同，它的名称和日期沿用已有的，记一行 `basic_malformed` / `stored_kept`（table 为 securities，日期取合并的最后一天）。
+
+### 退市类型和覆盖文件
+
+`meta/securities` 每项的 `delisting`：这只股票还没离开市场时（没有退市日期，数据也一直到日历最后一天）是 null；离开了是 `{"kind", "by", "evidence", "source"}`：
+
+- `kind` 是 `forced`、`merger`、`suspension`、`unknown` 之一，`by` 是 `rule`（按规则）或 `override`（按覆盖文件）。`evidence`（依据）和 `source`（依据从哪来）只在 `by` 为 `override` 时有值。
+- 规则和 Python 的 `wequant.data.delistings.classify` 相同：覆盖文件里有这只股票就用它的类型；否则正式日期显示仍在上市的是 `suspension`；名称里有“退”或最后收盘低于面值的是 `forced`；有名称的正式退市是 `merger`；其余是 `unknown`。导出器用 Python 的 classify 算，两边逐只相同。
+
+覆盖文件是数据目录下的 `overrides/delisting.toml`，格式和 Python 版的相同：每只股票一节，写 `kind`（`forced`、`merger`、`suspension` 之一）、`evidence` 和 `source`。它由用户维护，不属于任何版本；导出器把 Python 数据目录里的这个文件一起复制过来。
+
+- **每次提交都按当时的文件算**：每日合并、补格和重新计算都先读覆盖文件，按它算退市类型，并把它的 sha256 记进版本的 `derived.overrides`。所以改了覆盖文件以后，下一次更新会自动带上；不想等更新时用重新计算。
+- **文件写错时停下**（`overrides`）：中文说明指出错在第几项、哪个字段，以及改好后再运行哪一步。这属于“整份输入不能用”，什么都不写，当前版本不变。
+- **校验器**：当前覆盖文件的 sha256 和当前版本记的不一样时，给一条警告（不算错误，退出码不变），提示运行重新计算或等下一次更新。
+- **重新计算**（`wq_data::merge::rederive`，开发命令 `wq rederive <目录>`；App 里的按钮以后接）：用当前版本自己的数据、程序自带的规则和当前的覆盖文件，重算全部派生字段（状态、上市天数、退市整理期、涨跌停、退市类型）和涨跌停核对，提交一个新版本。版本的 `reason.code` 是 `rederive`，`params` 是 `{}`，`source` 是 `{"kind": "rederive", "base_version": …}`。不重跑任何数据检查，已有的问题行原样保留，只有涨跌停核对的行随派生字段重算。结果是新版本号、父版本号和退市类型变了的股票数。新版本照常走四个角色的保留规则；它不是内置原因，不会自动成为候选。
 
 ### meta/factors
 
@@ -208,7 +224,7 @@ data_issues 的 JSON 行：`{"table","code","date","kind","action","detail","sou
  "format": 3, "id": 7, "parent": 6, "created_at": "2026-12-12T20:00:00+00:00",
  "reason": {"code": "pipeline_export", "params": {"store_version": 4}},
  "source": {"kind": "wequant", "manifest": {...}, "tables_digest": "...", "code_version": "..."},
- "derived": {"rules": "...", "limits_format": 1, "panel_format": 2, "delisting_toml": "..."},
+ "derived": {"rules": "...", "limits_format": 1, "panel_format": 2, "delisting_toml": "...", "overrides": null},
  "calendar": {"days": 6504, "first": "2000-01-04", "last": "2026-11-06"},
  "codes": 6168,
  "files": {"axis/calendar": {"path": "axis/calendar.<sha>.bin", "sha256": "...", "bytes": 26176, "rows": 6504}, "...": {}},
@@ -225,9 +241,9 @@ data_issues 的 JSON 行：`{"table","code","date","kind","action","detail","sou
 | 文件头格式 | 每个 .bin 文件头第 8 字节 | 1 | 文件头和网格、表文件的排法 |
 | manifest 格式 | `manifest.json` 的 `format` | 2 | manifest 的字段 |
 | 校验记录格式 | `checks/<id>.json` 的 `format` | 1 | 校验记录的字段 |
-| 版本格式 | `versions/<id>.json` 的 `format`，`meta/securities` 重复同一个号 | 3 | 版本文件和它列出的一切：表的列、17 个网格字段、securities 的字段、取值的含义 |
+| 版本格式 | `versions/<id>.json` 的 `format`，`meta/securities` 重复同一个号 | 4 | 版本文件和它列出的一切：表的列、17 个网格字段、securities 的字段、取值的含义 |
 
-- 版本里存的东西有任何变化，版本格式就取下一个号，写入方和读者（`wq-store` 的 `VERSION_FORMAT`、`tools/app_export/appfmt.py` 的 `VERSION_FORMAT`）一起改。历史：1 是最初的格式；2 在 `meta/securities` 里加了 `list_days_bound`；3 加了网格字段 `preclose_source`，`limit_breach` 的 detail 里 `preclose_derived` 换成 `preclose_source`。manifest 格式同样：1 是最初的；2 加了 `marks`、`ruled_out` 和 `last_id`。
+- 版本里存的东西有任何变化，版本格式就取下一个号，写入方和读者（`wq-store` 的 `VERSION_FORMAT`、`tools/app_export/appfmt.py` 的 `VERSION_FORMAT`）一起改。历史：1 是最初的格式；2 在 `meta/securities` 里加了 `list_days_bound`；3 加了网格字段 `preclose_source`，`limit_breach` 的 detail 里 `preclose_derived` 换成 `preclose_source`；4 在 `meta/securities` 里加了 `delisting`（退市类型），版本的 `derived` 里加了 `overrides`。manifest 格式同样：1 是最初的；2 加了 `marks`、`ruled_out` 和 `last_id`。
 - 读者先读格式号，再读别的字段。号不对，就报“某某 of format N, this reader reads format M”，并说明是旧格式（要重新导出或更新）还是更新的程序写的；不会报笼统的“缺某个字段”。
 - 写入方不在别的格式的版本上提交：打开当前版本失败，就什么都不写、什么都不删。旧格式的目录要重新导出到新目录（以后的迁移工具另说）。
 

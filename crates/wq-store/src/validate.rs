@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 
 use crate::check::{CHECKS, read_check};
 use crate::date;
+use crate::delistings::{self, Delisting};
 use crate::dtype::{Code, DType, GridElement, code_bytes, code_str};
 use crate::encode::hex;
 use crate::fields::{
@@ -201,6 +202,7 @@ impl Checker<'_> {
             }
         }
         self.leftovers(&manifest);
+        self.overrides(&manifest);
     }
 
     /// The marks and the ruled-out versions make sense together.
@@ -467,7 +469,9 @@ impl Checker<'_> {
 
     fn securities(&mut self, store: &Store, securities: &[Option<Security>]) {
         let path = store.doc().files[fields::SECURITIES].path.clone();
+        let end = store.calendar().last().copied();
         let mut bad = Tally::new();
+        let mut delisting = Tally::new();
         for security in securities.iter().flatten() {
             let first = date::parse_iso(&security.first_date);
             let last = date::parse_iso(&security.last_date);
@@ -480,8 +484,38 @@ impl Checker<'_> {
             if !fine {
                 bad.add(|| format!("{security:?}"));
             }
+            let left = security.delist_date.is_some() || matches!((last, end), (Some(l), Some(e)) if l < e);
+            if !delisting_fits(security.delisting.as_ref(), left) {
+                delisting.add(|| format!("{security:?}"));
+            }
         }
         self.tally(&path, "securities with a bad date, exchange or delisting_days", bad);
+        self.tally(
+            &path,
+            "securities whose delisting does not fit (null exactly while the code has not left the market: no \
+             delist_date and data up to the calendar's last day; a known kind; the evidence and source of an \
+             override and of nothing else)",
+            delisting,
+        );
+    }
+
+    /// A warning when the current version was derived with another overrides file than the directory holds now.
+    fn overrides(&mut self, manifest: &Manifest) {
+        let Ok(doc) = read_version(self.root, manifest.current) else {
+            return; // its own check reports it
+        };
+        match delistings::changed(self.root, &doc) {
+            Ok(false) => {}
+            Ok(true) => self.warn(
+                delistings::OVERRIDES,
+                format!(
+                    "not the overrides file version {} was derived with: run `wq rederive` on this directory (or \
+                     wait for the next update) for the delisting kinds to follow it",
+                    doc.id
+                ),
+            ),
+            Err(e) => self.error(delistings::OVERRIDES, e.to_string()),
+        }
     }
 
     fn factors(&mut self, store: &Store) {
@@ -823,6 +857,18 @@ impl Checker<'_> {
 
 /// A preclose and its source code: a code exactly where there is a preclose, and a derived preclose in whole fen (it is
 /// rounded to the fen before it is stored).
+/// A delisting is null exactly for a code that has not left; else a known kind by the rule, or one of the override
+/// kinds with non-empty evidence and source.
+fn delisting_fits(delisting: Option<&Delisting>, left: bool) -> bool {
+    let Some(d) = delisting else { return !left };
+    let text = |t: &Option<String>| t.as_deref().is_some_and(|t| !t.trim().is_empty());
+    left && match d.by.as_str() {
+        "rule" => delistings::KINDS.contains(&d.kind.as_str()) && d.evidence.is_none() && d.source.is_none(),
+        "override" => delistings::KINDS[..3].contains(&d.kind.as_str()) && text(&d.evidence) && text(&d.source),
+        _ => false,
+    }
+}
+
 fn source_agrees(preclose: i32, source: i8) -> bool {
     match (preclose == NA_I32, source) {
         (true, s) => s == PRECLOSE_NONE,

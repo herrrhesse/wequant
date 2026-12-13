@@ -66,6 +66,7 @@ fn spanned(old: Option<Security>, code: &str, first: i32, last: i32, source: &st
         source: source.into(),
         delisting_days: 0,
         list_days_bound: false,
+        delisting: None,
     });
     Security {
         first_date: iso(first),

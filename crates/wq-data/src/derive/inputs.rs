@@ -8,6 +8,7 @@ use wq_store::date::parse_iso;
 use wq_store::roles::Issue;
 use wq_store::{Error, GridElement, Matrix, Result, Security, Store};
 
+use super::overrides::Loaded;
 use super::{Cell, Inputs, Listed};
 
 /// data_issues rows that drop a bar, and those that void a day's limits (wequant.rules.check).
@@ -15,9 +16,9 @@ const DROPPED: (&str, &str) = ("bars", "row_dropped");
 const VOIDED: (&str, &str) = ("limit_breach", "limits_voided");
 
 impl Inputs {
-    /// The raw parts of an open version: its calendar, securities, the six raw grids it derives from, and from
-    /// data_issues the dropped bars and the voided limits of the codes it holds.
-    pub fn read(store: &Store) -> Result<Inputs> {
+    /// The raw parts of an open version: its calendar, securities, the six raw grids it derives from, from
+    /// data_issues the dropped bars and the voided limits of the codes it holds, and the overrides of its codes.
+    pub fn read(store: &Store, overrides: &Loaded) -> Result<Inputs> {
         let calendar = store.calendar().to_vec();
         let securities: Vec<Option<Listed>> = store
             .securities()?
@@ -36,6 +37,7 @@ impl Inputs {
             st: grid(store, "st")?,
             calendar,
             securities,
+            overrides: overrides.columns(store.codes()),
         })
     }
 }

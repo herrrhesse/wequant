@@ -17,6 +17,7 @@ mod limit;
 mod members;
 mod names;
 mod preclose;
+mod rederive;
 mod refill;
 mod securities;
 mod snapshot;
@@ -30,6 +31,7 @@ use serde_json::json;
 use wq_rules::{DELISTING_TOML, RULES_TOML};
 use wq_source::Table;
 use wq_store::date::iso;
+use wq_store::delistings;
 use wq_store::fields::{self, NA_I32, UNKNOWN};
 use wq_store::pytext::{Json, dumps};
 use wq_store::roles::Issue;
@@ -37,6 +39,7 @@ use wq_store::version::Reason;
 use wq_store::{Matrix, Security, Store, TableData, VersionMeta, Writer, sha256_hex};
 
 use crate::derive::inputs::{issue_cells, listed};
+use crate::derive::overrides::Loaded;
 use crate::{Derived, Inputs, derive};
 use audit::{STATE, Version};
 use factors::{Around, Factors};
@@ -47,6 +50,7 @@ use snapshot::Day;
 
 pub use error::{MergeError, Result, Stop};
 pub use flags::{CHECKS, CONFLICTS, Check, KINDS};
+pub use rederive::rederive;
 pub use refill::Refill;
 
 /// The raw answers a merge reads, as wq-source gives them.
@@ -89,6 +93,8 @@ pub struct Plan {
     factors: Factors,
     index_bars: indexes::Bars,
     members: Vec<members::Span>,
+    /// The digest of the overrides file the delisting kinds were derived with.
+    overrides: Option<String>,
     issues: Vec<Issue>,
     /// The merge's data_issues rows by kind, the limit check's included.
     pub added: BTreeMap<String, usize>,
@@ -97,6 +103,7 @@ pub struct Plan {
 /// The merge of raw into store's version; reads only.
 pub fn plan(store: &Store, raw: &RawInput, params: &Params) -> Result<Plan> {
     let source = format!("baostock@{}", raw.client);
+    let overrides = Loaded::read(store.root()).map_err(|e| Stop::Overrides { problem: e.0 })?;
     let days = days::check(store.calendar(), &params.days)?;
     let snapshots: Vec<Day> = days
         .iter()
@@ -180,8 +187,9 @@ pub fn plan(store: &Store, raw: &RawInput, params: &Params) -> Result<Plan> {
         bar_rows,
         index_bars,
         members,
+        overrides,
     };
-    conclude(store, merged, record, (&rows, &dropped), &source, (reason, meta))
+    conclude(store, merged, record, (&rows, &dropped), Some(&source), (reason, meta))
 }
 
 /// A merge's version before its checks: what every merge path hands to [`conclude`].
@@ -194,17 +202,20 @@ pub(crate) struct Merged {
     pub bar_rows: Vec<Vec<usize>>,
     pub index_bars: indexes::Bars,
     pub members: Vec<members::Span>,
+    /// The overrides file the delisting kinds are derived with.
+    pub overrides: Loaded,
 }
 
 /// The plan of a merged version: the adjustment checks recomputed over every bar, the status conflicts of the rows
 /// written (save the cells whose bar a rule dropped), the version's issues with record's, then the derived fields
-/// and the limit check.
+/// and the limit check. Without a source (a rederive: the stored data again) no check runs and the stored adjustment
+/// rows stay.
 pub(crate) fn conclude(
     store: &Store,
     merged: Merged,
     mut record: Vec<Issue>,
     (rows, dropped): (&[usize], &HashSet<(usize, usize)>),
-    source: &str,
+    source: Option<&str>,
     (reason, meta): (Reason, serde_json::Value),
 ) -> Result<Plan> {
     let Merged {
@@ -216,24 +227,22 @@ pub(crate) fn conclude(
         bar_rows,
         index_bars,
         members,
+        overrides,
     } = merged;
-    let (state, conflicts) = {
-        let version = Version {
-            calendar: &calendar,
-            axis: &axis,
-            grids: &grids,
-            factors: &factors,
-            bar_rows: &bar_rows,
-        };
-        (
-            audit::adjustment(&version, source),
-            audit::status_conflicts(&version, rows, dropped, source),
-        )
+    let version = Version {
+        calendar: &calendar,
+        axis: &axis,
+        grids: &grids,
+        factors: &factors,
+        bar_rows: &bar_rows,
     };
-    record.extend(conflicts);
+    let state = source.map(|source| audit::adjustment(&version, source));
+    if let Some(source) = source {
+        record.extend(audit::status_conflicts(&version, rows, dropped, source));
+    }
     let written: HashSet<String> = rows.iter().map(|&r| iso(calendar[r])).collect();
-    let mut issues = assembled(store.issues()?, &record, &state, &written);
-    let (derived, breaches) = derived(&mut grids, &calendar, &axis, &securities, &issues)?;
+    let mut issues = assembled(store.issues()?, &record, state.as_deref(), &written);
+    let (derived, breaches) = derived(&mut grids, (&calendar, &axis), &securities, &issues, &overrides)?;
     let version = Version {
         calendar: &calendar,
         axis: &axis,
@@ -243,7 +252,7 @@ pub(crate) fn conclude(
     };
     let limits = limit::rows(&version, &breaches);
     let mut added = BTreeMap::new();
-    for issue in record.iter().chain(&state).chain(&limits) {
+    for issue in record.iter().chain(state.iter().flatten()).chain(&limits) {
         *added.entry(issue.kind.clone()).or_default() += 1;
     }
     issues.extend(limits);
@@ -252,6 +261,7 @@ pub(crate) fn conclude(
         if let Some(security) = security {
             security.delisting_days = derived.delisting_days[col];
             security.list_days_bound = derived.list_days_bound[col];
+            security.delisting = derived.delistings[col].clone();
         }
     }
     Ok(Plan {
@@ -266,6 +276,7 @@ pub(crate) fn conclude(
         factors,
         index_bars,
         members,
+        overrides: overrides.digest,
         issues,
         added,
     })
@@ -317,6 +328,7 @@ pub fn commit(root: &Path, plan: Plan, created_at: Option<String>) -> Result<u64
         derived: json!({
             "rules": sha256_hex(RULES_TOML.as_bytes()),
             "delisting_toml": sha256_hex(DELISTING_TOML.as_bytes()),
+            delistings::DIGEST_KEY: plan.overrides,
         }),
         created_at,
     };
@@ -543,12 +555,12 @@ fn cells(dropped: &HashSet<(&str, i32)>, column: &HashMap<&str, usize>, calendar
         .collect()
 }
 
-/// The version's rows without the kinds every merge recomputes, the limit check's, the status conflicts of the days
-/// written or the keys record has; then record and the recomputed state.
-fn assembled(base: Vec<Issue>, record: &[Issue], state: &[Issue], written: &HashSet<String>) -> Vec<Issue> {
+/// The version's rows without the limit check's, the adjustment rows when state recomputes them, the status conflicts
+/// of the days written or the keys record has; then record and the recomputed state.
+fn assembled(base: Vec<Issue>, record: &[Issue], state: Option<&[Issue]>, written: &HashSet<String>) -> Vec<Issue> {
     let keys: HashSet<_> = record.iter().map(Issue::key).collect();
     let recomputed = |i: &Issue| {
-        STATE.contains(&i.kind.as_str())
+        (state.is_some() && STATE.contains(&i.kind.as_str()))
             || i.kind == limit::KIND
             || (i.kind == audit::CONFLICT && written.contains(&i.date))
     };
@@ -556,17 +568,17 @@ fn assembled(base: Vec<Issue>, record: &[Issue], state: &[Issue], written: &Hash
         .into_iter()
         .filter(|i| !recomputed(i) && !keys.contains(&i.key()))
         .collect();
-    issues.extend(record.iter().chain(state).cloned());
+    issues.extend(record.iter().chain(state.into_iter().flatten()).cloned());
     issues
 }
 
 /// The derived fields, voided where the limit check finds a breach, and the breaches.
 fn derived(
     grids: &mut Grids,
-    calendar: &[i32],
-    axis: &[String],
+    (calendar, axis): (&[i32], &[String]),
     securities: &[Option<Security>],
     issues: &[Issue],
+    overrides: &Loaded,
 ) -> Result<(Derived, Vec<crate::Breach>)> {
     let listed: Vec<_> = securities
         .iter()
@@ -584,6 +596,7 @@ fn derived(
         st: take(&mut grids.st),
         dropped,
         voided: Vec::new(),
+        overrides: overrides.columns(axis),
     };
     let mut out = derive(&inputs);
     (grids.close, grids.high, grids.low) = (inputs.close, inputs.high, inputs.low);

@@ -6,8 +6,10 @@
 //! Opening a version writes its reader lock into the directory: point it at a copy, never at someone's data.
 
 use std::collections::HashSet;
+use std::path::Path;
 use std::time::Instant;
 
+use wq_data::derive::overrides::Loaded;
 use wq_data::{Inputs, derive};
 use wq_store::date::{iso, parse_iso};
 use wq_store::{GridElement, Matrix, Store};
@@ -19,7 +21,8 @@ fn main() {
     let expected = std::env::args().nth(2);
     let store = Store::open(&dir).expect("a data directory");
     let began = Instant::now();
-    let inputs = Inputs::read(&store).expect("its raw parts");
+    let overrides = Loaded::read(Path::new(&dir)).expect("a usable overrides file");
+    let inputs = Inputs::read(&store, &overrides).expect("its raw parts");
     let read = began.elapsed();
     let derived = derive(&inputs);
     println!(

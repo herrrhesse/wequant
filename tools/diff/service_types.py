@@ -39,13 +39,21 @@ PORTED = ("labels", "schema", "formula_vocab", "strategy_schema")
 CORE = "the core's strategy checks (Strategy.from_form) add details for an inline strategy pydantic refuses (P4)"
 UNTYPED = "the operations outside this track have no request types in Rust yet: any request gets not_ported unchecked"
 LOSSY = "wq op reads the body into a serde_json Value: no NaN or infinity, no int beyond 64 bits, keys sorted"
-APP_REASONS = {  # version reasons only the App makes, after the reason they follow: added to Python's labels answer
-    "daily_update": {
-        "code": "refill",
-        "label": "用原始数据补全",
-        "template": "用原始数据补全 {days} 个交易日的格子",
-        "params": ["days"],
-    },
+APP_REASONS = {  # version reasons only the App makes, after the Python reason they follow: added to its labels answer
+    "daily_update": [
+        {
+            "code": "refill",
+            "label": "用原始数据补全",
+            "template": "用原始数据补全 {days} 个交易日的格子",
+            "params": ["days"],
+        },
+        {
+            "code": "rederive",
+            "label": "重新计算派生数据",
+            "template": "按当前规则和覆盖文件重新计算派生数据",
+            "params": [],
+        },
+    ],
 }
 
 
@@ -233,7 +241,7 @@ def _with_app_reasons(answer: str) -> str:
     labels = json.loads(answer)
     reasons = []
     for reason in labels["version_reasons"]:
-        reasons += [reason, *([APP_REASONS[reason["code"]]] if reason["code"] in APP_REASONS else [])]
+        reasons += [reason, *APP_REASONS.get(reason["code"], [])]
     return json.dumps(labels | {"version_reasons": reasons}, separators=(",", ":"), ensure_ascii=False)
 
 

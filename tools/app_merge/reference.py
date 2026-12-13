@@ -23,6 +23,7 @@ from tools.app_merge import preclose, tables
 from tools.app_merge.factors import unusable
 from tools.app_merge.flags import CONFLICTS, checked, conflict, issue
 from tools.app_merge.screen import Screened, screen
+from wequant.data.delistings import overrides_text, parse_overrides
 from wequant.data.indexes import OFFERED
 from wequant.data.merge.plan import MergePlan, apply_merge, plan_merge
 from wequant.data.raw import META_COLUMNS, BaoStockRaw
@@ -83,6 +84,7 @@ def merge(store: Store, raw_root: Path, days: Iterable[dt.date], factor_codes: I
     """Merge the days' snapshots and the factor codes' factors into store as one daily_update version, then commit
     the limit check; Stop when an input cannot be used. Returns (code, date, preclose_source) of each derived
     preclose: the Python store keeps only preclose_derived, so the export takes these (export's preclose_sources)."""
+    check_overrides(store)
     days = check_days(store, days)
     codes = sorted(set(factor_codes))
     inputs = read(BaoStockRaw(raw_root), days, codes)
@@ -102,6 +104,14 @@ def merge(store: Store, raw_root: Path, days: Iterable[dt.date], factor_codes: I
     apply_merge(store, plan, reason="daily_update")
     check_store(store, commit=True)
     return derived
+
+
+def check_overrides(store: Store) -> None:
+    """Stop when the home's overrides file cannot be used: the delisting kinds are derived with it."""
+    try:
+        parse_overrides(overrides_text(store.home))
+    except ValueError as error:
+        raise Stop("overrides", str(error)) from None
 
 
 def check_days(store: Store, days: Iterable[dt.date]) -> list[dt.date]:

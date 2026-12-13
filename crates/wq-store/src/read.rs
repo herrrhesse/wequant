@@ -11,6 +11,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::date;
+use crate::delistings::Delisting;
 use crate::dtype::{Code, Element, GridElement, code_str};
 use crate::error::{At, Error, Result, format_error};
 use crate::fields::{self, FieldSpec, TableSpec};
@@ -91,6 +92,8 @@ pub struct Security {
     /// list_days is a lower bound: the listing day is unknown or before the calendar list_days was counted on
     /// (derived, with list_days).
     pub list_days_bound: bool,
+    /// How the code left the market; None while it has not (derived, with the overrides file).
+    pub delisting: Option<Delisting>,
 }
 
 /// meta/securities.<sha>.json: one entry per column of the code axis, null for a code this version does not hold.
