@@ -9,7 +9,7 @@ import { cancelJob, finished, useJob } from "../../api/jobs";
 import { jobView } from "../../api/jobstate";
 import type { DataSpec, ErrorBody, ExecutionSpec, JobInfo, RunRow } from "../../api/types.gen";
 import { NumInput } from "../../components/NumInput";
-import { Problem } from "../../components/Problem";
+import { Problem, ReadFailed } from "../../components/Problem";
 import { StatusBar } from "../../components/StatusBar";
 import { useElapsed } from "../../hooks";
 import { useLabels, type LabelBook } from "../../labels";
@@ -213,6 +213,7 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
         </div>
       )}
       {begin.isError && <Problem error={begin.error} />}
+      <ReadFailed of={[list, calendar]} />
       {ui.dev && request && (
         <div className="dev-row">
           <button type="button" className="dev-btn" onClick={() => void navigator.clipboard?.writeText(commandOf("backtest", request as never))}>

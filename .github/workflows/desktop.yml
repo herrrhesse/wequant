@@ -262,3 +262,26 @@ jobs:
           name: screens-${{ runner.os }}
           path: ${{ runner.temp }}/screens
           retention-days: 7
+      # The frontend's e2e tests against the Rust version (frontend/scripts/e2e.mjs, WQ_BACKEND=rust): the demo home
+      # exported to the App format, the pages answered by `wq op` through frontend/scripts/wq-bridge.mjs. A test that
+      # needs an operation not ported yet is skipped; the job summary says how many ran and were skipped, and which
+      # operations were missed most. Linux only; wq-cli builds on the cache this job keeps for wq-app.
+      - name: wq-cli, for the e2e tests against the Rust version
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: cargo build -p wq-cli
+      - name: The e2e tests against the Rust version
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        working-directory: frontend
+        env:
+          WQ_BACKEND: rust
+          WQ_DEMO_HOME: ${{ runner.temp }}/demo-home
+        run: npm run e2e
+      - name: Keep the e2e results and the bridge logs of a failed run
+        if: ${{ failure() && runner.os == 'Linux' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-rust
+          path: |
+            frontend/test-results
+            frontend/e2e-logs
+          retention-days: 7
