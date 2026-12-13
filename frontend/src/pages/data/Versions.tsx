@@ -21,11 +21,12 @@ export function Versions() {
   const [err, setErr] = useState<unknown>(null);
   const s = status.data;
   const pinned = new Set(settings.data?.pinned_versions ?? []);
-  const run = async (fn: () => Promise<unknown>, done: string) => {
+  // What an action says when done can depend on its result (the imported version's name).
+  const run = async <T,>(fn: () => Promise<T>, done: string | ((result: T) => string)) => {
     setErr(null);
     try {
-      await fn();
-      setNote(done);
+      const result = await fn();
+      setNote(typeof done === "function" ? done(result) : done);
     } catch (e) {
       setErr(e);
     }
@@ -38,11 +39,14 @@ export function Versions() {
         <ImportButton
           accept=".wqver"
           onFile={(f) =>
-            void run(async () => {
-              const r = await importFile("data_import", f);
-              await client.invalidateQueries({ queryKey: ["data_status"] });
-              setNote(`已导入版本 ${r.data_version_name}`);
-            }, "")
+            void run(
+              async () => {
+                const r = await importFile("data_import", f);
+                await client.invalidateQueries({ queryKey: ["data_status"] });
+                return r;
+              },
+              (r) => `已导入版本 ${r.data_version_name}`,
+            )
           }
         >
           从文件导入版本
@@ -164,7 +168,9 @@ export function Storage() {
         </div>
       )}
       <span className="note">回测存档超过上限时，自动删除最旧的未保留存档；保留的存档和固定的版本不会被自动删除。</span>
-      {(usage.isError || update.isError || cleanup.isError) && <Problem error={usage.error ?? update.error ?? cleanup.error} />}
+      {/* A failed preview of the cleanup is said: its button would otherwise stay greyed without a reason. */}
+      <ReadFailed of={[usage, preview]} />
+      {(update.isError || cleanup.isError) && <Problem error={update.error ?? cleanup.error} />}
     </section>
   );
 }
