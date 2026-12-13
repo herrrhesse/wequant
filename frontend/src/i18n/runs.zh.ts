@@ -219,7 +219,7 @@ export const runs = {
   dayOrders: "当天的成交",
   dayEquity: (e: string, c: string) => `权益 ${e} 元，现金 ${c} 元`,
   pcols: { code: "代码", shares: "股数", value: "市值（元）", weight: "权重" },
-  sharesNote: "股数可能带小数：复权因子作用在持仓上（D3）。显示取整，悬停看原值。",
+  sharesNote: "股数可能带小数：复权因子作用在持仓上。显示取整，悬停看原值。",
   dcols2: { code: "代码", role: "角色", rank: "名次", score: "综合分", weight: "目标权重", held: "持有中", action: "动作", sell: "卖出原因" },
   actions: { buy: "买入", keep: "继续持有", sell: "卖出", wait: "等待", none: "—" } as Record<string, string>,
   scoreNone: "持有但不在入选名单里的股票，存档只保留名次，不保留分数",

@@ -208,7 +208,7 @@ function StockView({ code, bars, barsCmd, ma, maCmds, issues, issuesCmd, issuesV
             onRendered={onRendered}
             trades={trades}
           />
-          {run && <span className="note">{t.stock.runTrades(run, trades.length)}</span>}
+          {run && <span className="note">{t.stock.runTrades(trades.length)}</span>}
           <span className="note">{t.stock.exNote}</span>
           <details className="sources">
             <summary>{t.stock.sources}</summary>

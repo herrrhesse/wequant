@@ -238,9 +238,10 @@ test("data: the page opens with its sections", async ({ page }) => {
 
 test("ordinary pages show no developer details: no curl, hashes, decision numbers, code names or English text", async ({ page }) => {
   const runs = await (await page.request.post("api/runs_list", { data: { limit: 1 } })).json();
-  const run = runs.rows[0]?.id as string | undefined;
+  const run = runs.rows[0] as { id: string; end: string } | undefined;
   const pages = ["#/", "#/setup", `#/strategy?id=${preset}`, `#/strategy?view=list`, "#/strategy?new=pick", `#/picks?id=${preset}`, "#/backtest", "#/data", "#/stock/600030.SH"];
-  if (run) pages.push(`#/backtest?run=${run}`);
+  // A run with a day open, and a stock with a run's orders on it.
+  if (run) pages.push(`#/backtest?run=${run.id}`, `#/backtest?run=${run.id}&day=${run.end}`, `#/stock/600030.SH?run=${run.id}&date=${run.end}&from=day`);
   for (const at of pages) {
     await page.goto(at);
     await page.reload();
@@ -254,7 +255,10 @@ test("ordinary pages show no developer details: no curl, hashes, decision number
     expect(text, at).not.toMatch(/curl/);
     expect(text, at).not.toMatch(/\b[0-9a-f]{16}\b/);
     expect(text, at).not.toMatch(/[A-Za-z]{4,} [a-z]{3,} [a-z]{3,} [a-z]{3,}/);
-    expect(text, at).not.toMatch(/\bD\d{2}\b/);
+    expect(text, at).not.toMatch(/\bD\d+\b/);
+    expect(text, at).not.toMatch(/\b[SF]\d+\.\d+\b/);
+    // The commands behind a card are offered in developer mode only.
+    await expect(page.getByRole("button", { name: "复制命令" }), at).toHaveCount(0);
     expect(text, at).not.toMatch(/\b[a-z]+_[a-z_]+\b/);
   }
 });
