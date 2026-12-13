@@ -16,6 +16,8 @@ const RUST = process.env.WQ_BACKEND === "rust";
 const SKIP_LOG = process.env.WQ_SKIP_LOG ?? "";
 /** The operations the Rust version computes (scripts/e2e.mjs reads them from wq). */
 export const PORTED = new Set((process.env.WQ_PORTED ?? "").split(",").filter(Boolean));
+/** Whether the run knows which operations the Rust version computes (`wq ops`; npm run e2e passes them). */
+export const PORTED_KNOWN = process.env.WQ_PORTED !== undefined;
 const MANIFEST = new URL("./ops.json", import.meta.url);
 const manifest: Record<string, string[]> = RUST && existsSync(MANIFEST) ? JSON.parse(readFileSync(MANIFEST, "utf8")) : {};
 const NOT_PORTED_HINT = "这个操作还没有移植到 Rust 版，请先用 Python 版（wequant）";
