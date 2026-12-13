@@ -3,6 +3,7 @@
 resolver = "3"
 members = [
     "crates/wq-kernels",
+    "crates/wq-rules",
     "crates/wq-store",
     "crates/wq-source",
     "crates/wq-data",
@@ -15,6 +16,7 @@ members = [
 # builds all of Tauri. Its checks and installers run in .github/workflows/desktop.yml (cargo ... -p wq-app).
 default-members = [
     "crates/wq-kernels",
+    "crates/wq-rules",
     "crates/wq-store",
     "crates/wq-source",
     "crates/wq-data",
