@@ -43,18 +43,25 @@ impl PyValue {
     /// The value as serde_json holds it: NaN and the infinities null, integers beyond 64 bits their float.
     pub fn to_serde(&self) -> serde_json::Value {
         use serde_json::Value;
-        match self {
-            PyValue::Null => Value::Null,
-            PyValue::Bool(b) => Value::Bool(*b),
-            PyValue::Int(i) => Value::from(*i),
-            PyValue::BigInt(digits) => digits.parse::<u64>().map(Value::from).unwrap_or_else(|_| {
-                serde_json::Number::from_f64(digits.parse().unwrap_or(f64::NAN)).map_or(Value::Null, Value::Number)
-            }),
-            PyValue::Float(f) => serde_json::Number::from_f64(*f).map_or(Value::Null, Value::Number),
-            PyValue::Str(s) => Value::String(s.clone()),
-            PyValue::List(items) => Value::Array(items.iter().map(PyValue::to_serde).collect()),
-            PyValue::Dict(pairs) => Value::Object(pairs.iter().map(|(k, v)| (k.clone(), v.to_serde())).collect()),
+        fn split(value: &PyValue) -> Part<&PyValue, Value> {
+            let number = |f: f64| serde_json::Number::from_f64(f).map_or(Value::Null, Value::Number);
+            Part::Leaf(match value {
+                PyValue::Null => Value::Null,
+                PyValue::Bool(b) => Value::Bool(*b),
+                PyValue::Int(i) => Value::from(*i),
+                PyValue::BigInt(digits) => digits
+                    .parse::<u64>()
+                    .map(Value::from)
+                    .unwrap_or_else(|_| number(digits.parse().unwrap_or(f64::NAN))),
+                PyValue::Float(f) => number(*f),
+                PyValue::Str(s) => Value::String(s.clone()),
+                PyValue::List(items) => return Part::List(items.iter().collect()),
+                PyValue::Dict(pairs) => return Part::Dict(pairs.iter().map(|(k, v)| (k.clone(), v)).collect()),
+            })
         }
+        rebuild(self, split, Value::Array, |pairs| {
+            Value::Object(pairs.into_iter().collect())
+        })
     }
 }
 
@@ -62,17 +69,80 @@ impl From<serde_json::Value> for PyValue {
     /// A request given as a serde_json Value: its keys in the Value's order, an integer beyond i64 as its digits.
     fn from(value: serde_json::Value) -> Self {
         use serde_json::Value;
-        match value {
-            Value::Null => PyValue::Null,
-            Value::Bool(b) => PyValue::Bool(b),
-            Value::Number(n) => match (n.as_i64(), n.as_u64(), n.as_f64()) {
+        let split = |value: Value| match value {
+            Value::Null => Part::Leaf(PyValue::Null),
+            Value::Bool(b) => Part::Leaf(PyValue::Bool(b)),
+            Value::Number(n) => Part::Leaf(match (n.as_i64(), n.as_u64(), n.as_f64()) {
                 (Some(i), _, _) => PyValue::Int(i),
                 (None, Some(u), _) => PyValue::BigInt(u.to_string()),
                 (_, _, f) => PyValue::Float(f.unwrap_or(f64::NAN)),
-            },
-            Value::String(s) => PyValue::Str(s),
-            Value::Array(items) => PyValue::List(items.into_iter().map(PyValue::from).collect()),
-            Value::Object(map) => PyValue::Dict(map.into_iter().map(|(k, v)| (k, PyValue::from(v))).collect()),
+            }),
+            Value::String(s) => Part::Leaf(PyValue::Str(s)),
+            Value::Array(items) => Part::List(items),
+            Value::Object(map) => Part::Dict(map.into_iter().collect()),
+        };
+        rebuild(value, split, PyValue::List, PyValue::Dict)
+    }
+}
+
+/// A node of a JSON tree taken apart: a value converted already, or a list's items or an object's pairs to convert.
+enum Part<S, T> {
+    Leaf(T),
+    List(Vec<S>),
+    Dict(Vec<(String, S)>),
+}
+
+/// root converted into another JSON type node by node, keeping the lists and objects being rebuilt on a stack of its
+/// own: the conversions meet requests MAX_DEPTH levels deep, more than a debug build's recursion fits in 2 MB.
+fn rebuild<S, T>(
+    root: S,
+    split: impl Fn(S) -> Part<S, T>,
+    list: impl Fn(Vec<T>) -> T,
+    dict: impl Fn(Vec<(String, T)>) -> T,
+) -> T {
+    /// A list or an object being rebuilt: its key in its parent, what is left to convert, what is converted.
+    struct Open<S, T> {
+        key: String,
+        todo: std::vec::IntoIter<(String, S)>,
+        done: Vec<(String, T)>,
+        is_dict: bool,
+    }
+    let mut open: Vec<Open<S, T>> = Vec::new();
+    let mut next = Some((String::new(), root));
+    loop {
+        if let Some((key, node)) = next.take() {
+            let (todo, is_dict) = match split(node) {
+                Part::Leaf(value) => match open.last_mut() {
+                    None => return value,
+                    Some(parent) => {
+                        parent.done.push((key, value));
+                        continue;
+                    }
+                },
+                Part::List(items) => (items.into_iter().map(|s| (String::new(), s)).collect(), false),
+                Part::Dict(pairs) => (pairs, true),
+            };
+            let todo: Vec<(String, S)> = todo;
+            open.push(Open {
+                key,
+                todo: todo.into_iter(),
+                done: Vec::new(),
+                is_dict,
+            });
+        }
+        let top = open.last_mut().expect("a list or an object is open");
+        if let Some(child) = top.todo.next() {
+            next = Some(child);
+            continue;
+        }
+        let closed = open.pop().expect("a list or an object is open");
+        let value = match closed.is_dict {
+            true => dict(closed.done),
+            false => list(closed.done.into_iter().map(|(_, value)| value).collect()),
+        };
+        match open.last_mut() {
+            None => return value,
+            Some(parent) => parent.done.push((closed.key, value)),
         }
     }
 }
