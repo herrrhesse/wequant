@@ -300,7 +300,16 @@ export function Orders({ run }: { run: RunDetail }) {
           ))}
         </div>
         <label className="field">
-          <select value={filter.reason} onChange={(e) => setFilter({ ...filter, reason: e.target.value })} aria-label={r.ocols.reason}>
+          <select
+            value={filter.reason}
+            onChange={(e) => {
+              // A rejection reason is only found among the rejected orders: ask for those alone (fewer pages).
+              const reason = e.target.value;
+              setFilter({ status: reason in counts.rejected_by_reason ? "rejected" : filter.status, reason });
+              setOffset(0);
+            }}
+            aria-label={r.ocols.reason}
+          >
             <option value="">{r.reasonAll}</option>
             {[...Object.keys(counts.rejected_by_reason), ...Object.keys(counts.forced)].map((k) => (
               <option key={k} value={k}>
@@ -312,11 +321,17 @@ export function Orders({ run }: { run: RunDetail }) {
       </div>
       {page.error && <Problem error={page.error} />}
       <div className="cond-row">
-        <span className="note">{r.ordersPage(offset + 1, Math.min(offset + ORDERS_PAGE, total), total)}</span>
+        <span className="note" aria-label={r.ordersPager}>
+          {!page.data
+            ? t.app.loading
+            : filter.reason
+              ? r.ordersPageReason(offset + 1, Math.min(offset + ORDERS_PAGE, total), total, rows.length, lb().of("order_reasons", filter.reason), counts.rejected_by_reason[filter.reason] ?? counts.forced[filter.reason] ?? 0)
+              : r.ordersPage(offset + 1, Math.min(offset + ORDERS_PAGE, total), total)}
+        </span>
         <button type="button" className="cmd" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - ORDERS_PAGE))}>
           {r.prevPage}
         </button>
-        <button type="button" className="cmd" disabled={offset + ORDERS_PAGE >= total} onClick={() => setOffset(offset + ORDERS_PAGE)}>
+        <button type="button" className="cmd" disabled={!page.data || offset + ORDERS_PAGE >= total} onClick={() => setOffset(offset + ORDERS_PAGE)}>
           {r.nextPage}
         </button>
       </div>
