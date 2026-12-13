@@ -5257,6 +5257,11 @@ version = "0.1.0"
 [[package]]
 name = "wq-data"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "wq-rules",
+ "wq-store",
+]
 
 [[package]]
 name = "wq-kernels"

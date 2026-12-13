@@ -92,11 +92,12 @@ jobs:
         uses: actions/cache@v4
         with:
           path: |
+            crates/wq-data/tests/fixtures
             crates/wq-kernels/tests/fixtures
             crates/wq-rules/tests/fixtures
             crates/wq-service/tests/fixtures
             crates/wq-store/tests/fixtures/demo-small
-          key: fixtures-${{ runner.os }}-${{ hashFiles('uv.lock', 'tools/fixtures/**', 'tools/diff/kernel_fixtures.py', 'tools/diff/rules_fixtures.py', 'tools/diff/service_types.py', 'tools/app_export/**', 'tools/demo_home.py', 'wequant/**') }}
+          key: fixtures-${{ runner.os }}-${{ hashFiles('uv.lock', 'tools/fixtures/**', 'tools/diff/derive_fixtures.py', 'tools/diff/kernel_fixtures.py', 'tools/diff/rules_fixtures.py', 'tools/diff/service_types.py', 'tools/app_export/**', 'tools/demo_home.py', 'wequant/**') }}
       - if: steps.fixtures.outputs.cache-hit != 'true'
         uses: astral-sh/setup-uv@v6
         with:
