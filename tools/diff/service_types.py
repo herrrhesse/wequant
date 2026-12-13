@@ -39,6 +39,7 @@ PORTED = ("labels", "schema", "formula_vocab", "strategy_schema")
 CORE = "the core's strategy checks (Strategy.from_form) add details for an inline strategy pydantic refuses (P4)"
 UNTYPED = "the operations outside this track have no request types in Rust yet: any request gets not_ported unchecked"
 LOSSY = "wq op reads the body into a serde_json Value: no NaN or infinity, no int beyond 64 bits, keys sorted"
+TOO_DEEP = "the App refuses a body nesting deeper than 1000 levels (wq_service::app_only::DIFFERENT_ANSWERS)"
 
 
 @dataclass(frozen=True)
@@ -173,6 +174,7 @@ def cases() -> list[Case]:
         ("schema", {"operations": True}),
     ]
     found += [Case(op, json.dumps(r).encode()) for op, r in requests]
+    found += _deep_cases()
     found += [Case("nothing", b"{}"), Case("data_build", b'{"anything": 1}', UNTYPED)]
     found += [  # refused only: an accepted body would run the operation, which writes the user's settings
         Case("setup_status", b'{"x": 1}'),
@@ -183,6 +185,49 @@ def cases() -> list[Case]:
         Case("data_use_home", b'{"path": 5}'),
         Case("data_use_home", b'{"path": "/x", "empty_ok": "maybe"}'),
     ]
+    return found
+
+
+def _nested(depth: int, leaf=None, key: str | None = None):
+    """leaf inside depth lists, or depth objects of one key when key is given."""
+    for _ in range(depth):
+        leaf = [leaf] if key is None else {key: leaf}
+    return leaf
+
+
+def _deep_cases() -> list[Case]:
+    """Deep requests: pydantic validates a JsonValue to 255 levels (99 on Windows: its RECURSION_GUARD_LIMIT differs
+    by platform), json.loads reads 9,996, the App 1,000. Both limits are tested on each platform: a form 100 levels deep
+    passes on Linux and is refused on Windows, each as the Python there answers.
+
+    A refusal leaves pydantic-core's recursion guard as it was mid-way: on Windows each one lowers the limit of the rest
+    of the request by a level, and everywhere a refused None, bool, small int or short str (an object CPython shares
+    between equal values) is refused as a cycle wherever it recurs. Each leaf is refused at both limits, so each case
+    tests one platform's answer and the other's not mistaking an equal value of its own for a shared one."""
+    mixed = [{"k": [_nested(126, "x")]}]  # lists and objects in turn
+    edges = (98, 99, 100, 101, 254, 255, 256, 257)
+    forms = [[_nested(depth, "x")] for depth in edges] + [[_nested(depth, 1, key="k")] for depth in edges]
+    forms += [
+        [_nested(300, "x")],
+        [_nested(254, [])],
+        [_nested(255, [])],
+        [_nested(254, "x"), [_nested(254, "x"), _nested(300)], {"a": _nested(260), "b": 1}],
+        [_nested(126, mixed)],
+        [_nested(300)] * 5,
+        [_nested(120)] * 101
+        + ["x", "x", 5, 300, None, [None], {"k": True}],  # Windows: 99 refusals leave the rest no level
+    ]
+    leaves = [None, True, False, 0, 1, -5, -6, 256, 257, 1.0, "x", "\xe9", "\xff", "\u0100", "\u4e2d", "", "xy"]
+    forms += [[_nested(depth, leaf), leaf, [leaf], {"k": leaf}] for depth in (99, 255) for leaf in leaves]
+    forms += [[_nested(depth, True), 1, _nested(depth, 1), True, 1] for depth in (99, 255)]  # True is not 1
+    found = [Case("formula_format", json.dumps({"forms": f}).encode()) for f in forms]
+    for depth in (99, 255):  # -0 is the int 0, a shared object
+        deep = "[" * depth + "0" + "]" * depth
+        found += [Case("formula_format", f'{{"forms": [{deep}, -0, "\\u0078", "x"]}}'.encode())]
+    found += [Case("jobs_start", json.dumps({"kind": "backtest", "request": {"z": _nested(depth)}}).encode())
+              for depth in (98, 99, 254, 255)]  # fmt: skip
+    found += [Case("labels", json.dumps({"a": _nested(999)}).encode())]  # 1,000 levels with the body's object
+    found += [Case("labels", json.dumps({"a": _nested(1000)}).encode(), TOO_DEEP)]
     return found
 
 

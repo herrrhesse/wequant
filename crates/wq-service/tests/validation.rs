@@ -109,6 +109,19 @@ fn every_app_only_code_and_reason_is_one_the_app_gives() {
 }
 
 #[test]
+fn every_answer_only_the_app_gives_has_a_code_python_gives_too() {
+    let cases: Vec<Value> = serde_json::from_str(&fixture()).unwrap();
+    let labels = cases
+        .iter()
+        .find(|c| c["operation"] == "labels" && c["body"] == "{}")
+        .expect("the fixture answers labels {}");
+    let python = codes(labels["python"].as_str().unwrap());
+    for (code, _) in app_only::DIFFERENT_ANSWERS {
+        assert!(python.iter().any(|c| c == code), "{code}");
+    }
+}
+
+#[test]
 fn labels_gives_each_app_issue_kind_its_wq_store_level() {
     let (answer, _) = call_body(&Context::default(), "labels", b"{}");
     let labels: Value = serde_json::from_str(&answer).unwrap();

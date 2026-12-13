@@ -7,10 +7,12 @@ import type { RunDetail, RunRow } from "../../api/types.gen";
 import { cssVar, EChart } from "../../components/EChart";
 import { confirmed } from "../../components/confirmed";
 import { ImportButton } from "../../components/FileButton";
+import { indexName } from "../../components/IndexSeg";
 import { Problem } from "../../components/Problem";
 import { localTime, pct, tone } from "../../format";
 import { useLabels } from "../../labels";
 import { href } from "../../router";
+import { sellDiff, settingsDiff, type DiffRow, type Words } from "../../runs/compare";
 import { metricShown } from "../../runs/display";
 import { useUi } from "../../ui";
 
@@ -178,31 +180,32 @@ export function Compare({ ids, nameOf }: { ids: string[]; nameOf: NameOf }) {
       <EChart option={option} height={240} look={ui.look} label={`叠加净值：${names.filter(Boolean).join("；")}`} />
       {ids.length === 2 && diff.data && (
         <div className="col">
-          <span className="small b">不同的指标</span>
-          <table className="tbl">
-            <thead>
-              <tr>
-                <th>指标</th>
-                <th className="r">A</th>
-                <th className="r">B</th>
-              </tr>
-            </thead>
-            <tbody>
-              {diff.data.metrics.map((m) => (
-                <tr key={m.name}>
-                  <td>{L.of("metrics", m.name)}</td>
-                  <td className="r num">{metricShown({ value: m.a, unit: m.unit, reason: null }).text}</td>
-                  <td className="r num">{metricShown({ value: m.b, unit: m.unit, reason: null }).text}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {a.data && b.data && a.data.strategy_hash !== b.data.strategy_hash && <CompareSummaries a={a.data} b={b.data} />}
-          {a.data && b.data && (a.data.start !== b.data.start || a.data.end !== b.data.end) && (
-            <span className="small">
-              区间：A {a.data.start} 至 {a.data.end}；B {b.data.start} 至 {b.data.end}
-            </span>
+          {diff.data.metrics.length > 0 ? (
+            <>
+              <span className="small b">不同的指标</span>
+              <table className="tbl">
+                <thead>
+                  <tr>
+                    <th>指标</th>
+                    <th className="r">A</th>
+                    <th className="r">B</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {diff.data.metrics.map((m) => (
+                    <tr key={m.name}>
+                      <td>{L.of("metrics", m.name)}</td>
+                      <td className="r num">{metricShown({ value: m.a, unit: m.unit, reason: null }).text}</td>
+                      <td className="r num">{metricShown({ value: m.b, unit: m.unit, reason: null }).text}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          ) : (
+            <span className="small">两次的指标都一样</span>
           )}
+          {a.data && b.data && <Differences a={a.data} b={b.data} />}
           {ui.dev && diff.data.inputs.length > 0 && <pre className="code-pre">{diff.data.inputs.join("\n")}</pre>}
         </div>
       )}
@@ -210,14 +213,61 @@ export function Compare({ ids, nameOf }: { ids: string[]; nameOf: NameOf }) {
   );
 }
 
-function CompareSummaries({ a, b }: { a: RunDetail; b: RunDetail }) {
+/** What else two runs differ in, their inputs: the settings, and for two strategies the backend's sentences and the
+ * sell rules (which the sentences leave out), each listing only what differs; alike, said so. */
+function Differences({ a, b }: { a: RunDetail; b: RunDetail }) {
+  const L = useLabels();
+  const words: Words = { of: L.of, index: indexName };
+  const settings = settingsDiff(a, b, words);
+  const strategies = a.strategy_hash !== b.strategy_hash;
+  const sell = strategies ? sellDiff(a.strategy.sell, b.strategy.sell, words) : [];
+  if (!settings.length && !strategies) return <span className="small">两次的设置和策略都一样</span>;
+  return (
+    <>
+      {settings.length > 0 && <DiffTable title="设置不同" rows={settings} />}
+      {strategies && <CompareSummaries a={a} b={b} sellDiffers={sell.length > 0} />}
+      {sell.length > 0 && <DiffTable title="卖出规则不同" rows={sell} />}
+    </>
+  );
+}
+
+function DiffTable({ title, rows }: { title: string; rows: DiffRow[] }) {
+  return (
+    <section className="col" aria-label={title}>
+      <span className="small b">{title}</span>
+      <table className="tbl">
+        <thead>
+          <tr>
+            <th>项目</th>
+            <th>A</th>
+            <th>B</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.name}>
+              <td>{row.name}</td>
+              <td>{row.a}</td>
+              <td>{row.b}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+/** The backend's sentence for each strategy, when they say different things; alike, they are left out when the sell
+ * rules show the difference, and kept otherwise (the difference is then somewhere the sentences do not cover). */
+function CompareSummaries({ a, b, sellDiffers }: { a: RunDetail; b: RunDetail; sellDiffers: boolean }) {
   const sa = useCall("strategy_summary", { strategy: a.strategy });
   const sb = useCall("strategy_summary", { strategy: b.strategy });
+  if (!sa.data || !sb.data || (sa.data.text === sb.data.text && sellDiffers)) return null;
   return (
-    <div className="col tight small">
+    <section className="col tight small" aria-label="策略不同">
       <span className="b">策略不同</span>
-      <span>A：{sa.data?.text}</span>
-      <span>B：{sb.data?.text}</span>
-    </div>
+      <span>A：{sa.data.text}</span>
+      <span>B：{sb.data.text}</span>
+    </section>
   );
 }

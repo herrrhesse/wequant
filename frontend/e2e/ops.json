@@ -57,6 +57,22 @@
   "strategy_list",
   "strategy_show"
  ],
+ "flows.spec.ts › a run made from content several saved strategies share is named by all of them, the rest counted past two; none is guessed": [
+  "data_calendar",
+  "data_resolve_list",
+  "data_status",
+  "jobs_list",
+  "jobs_result",
+  "jobs_show",
+  "jobs_start",
+  "labels",
+  "runs_list",
+  "runs_show",
+  "setup_status",
+  "strategy_list",
+  "strategy_save",
+  "strategy_show"
+ ],
  "flows.spec.ts › a strategy saved with an index no longer offered opens and shows it as an old option": [
   "data_resolve_list",
   "data_status",
@@ -90,7 +106,7 @@
   "strategy_validate",
   "strategy_versions"
  ],
- "flows.spec.ts › backtest day card off the run's days › a date that is not one of the run's days says so, with what to pick": [
+ "flows.spec.ts › backtest day card: a date that is not one of the run's days is said so without asking the backend, with the trading days before and after it; past either end, the one there is": [
   "data_calendar",
   "data_resolve_list",
   "data_status",
@@ -211,6 +227,24 @@
   "setup_status",
   "strategy_list",
   "strategy_show"
+ ],
+ "flows.spec.ts › compare, what else differs: only the settings (the sell rules and the sentences not shown), only the sell rules (by their names, the alike sentences left out), or nothing (no such section)": [
+  "data_calendar",
+  "data_resolve_list",
+  "data_status",
+  "jobs_list",
+  "jobs_result",
+  "jobs_show",
+  "jobs_start",
+  "labels",
+  "runs_diff",
+  "runs_list",
+  "runs_show",
+  "setup_status",
+  "strategy_list",
+  "strategy_save",
+  "strategy_show",
+  "strategy_summary"
  ],
  "flows.spec.ts › compare: two ticked runs are lettered in the order ticked, the chart names them, the differences use the letters (with each range when they differ); a third is overlaid without differences; unticked to one, no comparison; the run list holds back all but the latest 5 until asked; a row opens its run": [
   "data_calendar",
