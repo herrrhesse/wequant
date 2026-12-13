@@ -178,14 +178,27 @@ def test_one_writer_at_a_time(tmp_path):
     appfmt.Writer(tmp_path / "app").close()
 
 
+def _rust_kinds(name: str) -> dict[str, str | None]:
+    """wq-store's table of issue kinds called name (roles.rs): kind -> level, as wequant names levels."""
+    rust = (fixture.REPO / "crates" / "wq-store" / "src" / "roles.rs").read_text("utf-8")
+    block = re.search(rf"pub const {name}: &\[\(&str, IssueLevel\)\] = &\[(.*?)\];", rust, re.DOTALL).group(1)
+    names = {"Error": "error", "Suspicious": "suspicious", "Notice": "notice", "None": None}
+    return {k: names[v] for k, v in re.findall(r'\("(\w+)", IssueLevel::(\w+)\)', block)}
+
+
 def test_wq_store_knows_every_issue_kind_at_its_level():
     """Candidates are judged by levels from wq-store's own table of kinds: it must be wequant's."""
     from wequant.data.schema import ISSUE_KINDS
 
-    rust = (fixture.REPO / "crates" / "wq-store" / "src" / "roles.rs").read_text("utf-8")
-    table = dict(re.findall(r'\("(\w+)", IssueLevel::(\w+)\)', rust))
-    names = {"Error": "error", "Suspicious": "suspicious", "Notice": "notice", "None": None}
-    assert {k: names[v] for k, v in table.items()} == {k: v.level for k, v in ISSUE_KINDS.items()}
+    assert _rust_kinds("ISSUE_KINDS") == {k: v.level for k, v in ISSUE_KINDS.items()}
+
+
+def test_the_app_s_own_issue_kinds_are_none_of_wequant_s():
+    """The kinds only the App records are added beside wequant's, never one of them at another level."""
+    from wequant.data.schema import ISSUE_KINDS
+
+    app = _rust_kinds("APP_ISSUE_KINDS")
+    assert app and not set(app) & set(ISSUE_KINDS)
 
 
 def test_the_format_numbers_are_wq_store_s_and_another_format_is_refused_by_its_number(demo, tmp_path):

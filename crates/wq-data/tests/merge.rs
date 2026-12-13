@@ -6,7 +6,7 @@
 //! The fixtures are generated, not committed (D20): `uv run python -m tools.fixtures merge` writes them (CI caches
 //! them under a key of their generators). Without them these tests fail; they never pass by skipping.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -16,6 +16,7 @@ use wq_data::merge::{self, CHECKS, CONFLICTS, KINDS, MergeError, Params, RawInpu
 use wq_source::Table;
 use wq_store::date::parse_iso;
 use wq_store::delistings;
+use wq_store::roles::issue_level;
 use wq_store::{GridElement, Store, read_version};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/merge-fixtures");
@@ -211,6 +212,44 @@ fn every_version_is_the_python_bytes() {
     assert!(
         versions >= 8 && stops >= 8,
         "the fixtures hold fewer merges or stops than they should"
+    );
+}
+
+/// Every kind of the flag table, the rows only the App's merge writes, has a level: none counts as unknown.
+#[test]
+fn every_kind_of_the_flag_table_has_a_level() {
+    let unknown: Vec<_> = KINDS.iter().map(|k| k.0).filter(|k| issue_level(k).is_none()).collect();
+    assert!(unknown.is_empty(), "kinds without a level: {unknown:?}");
+}
+
+/// Every kind in the issues of every version of the reference's merges (whose bytes the merges here write) has a
+/// level: none counts as unknown.
+#[test]
+fn every_issue_the_merges_record_is_of_a_kind_with_a_level() {
+    let mut kinds = BTreeSet::new();
+    for scenario in scenarios() {
+        let expected = scenario.join("expected");
+        for entry in fs::read_dir(expected.join("versions")).unwrap() {
+            let id = entry
+                .unwrap()
+                .path()
+                .file_stem()
+                .unwrap()
+                .to_string_lossy()
+                .parse()
+                .unwrap();
+            let issues = &read_version(&expected, id).unwrap().files[wq_store::fields::ISSUES];
+            for line in fs::read_to_string(expected.join(&issues.path)).unwrap().lines() {
+                let row: Value = serde_json::from_str(line).unwrap();
+                kinds.insert(row["kind"].as_str().unwrap().to_string());
+            }
+        }
+    }
+    let unknown: Vec<_> = kinds.iter().filter(|k| issue_level(k).is_none()).collect();
+    assert!(unknown.is_empty(), "kinds without a level: {unknown:?}");
+    assert!(
+        kinds.len() >= 10,
+        "the fixtures record fewer kinds than they should: {kinds:?}"
     );
 }
 

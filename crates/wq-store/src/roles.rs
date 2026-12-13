@@ -147,9 +147,34 @@ pub const ISSUE_KINDS: &[(&str, IssueLevel)] = &[
     ("volume_unverified", IssueLevel::Suspicious),
 ];
 
-/// The level of an issue kind; None for a kind this WeQuant does not know.
+/// The kinds only the App's merge records (wq-data's merge::flags), none of them wequant's: each at the level of the
+/// wequant kind nearest in meaning (docs/app-format.md, "data_issues 的级别").
+pub const APP_ISSUE_KINDS: &[(&str, IssueLevel)] = &[
+    ("amount_differs", IssueLevel::Suspicious),
+    ("basic_malformed", IssueLevel::Notice),
+    ("code_malformed", IssueLevel::None),
+    ("duplicate_row", IssueLevel::Suspicious),
+    ("factor_unusable", IssueLevel::Notice),
+    ("index_row_malformed", IssueLevel::Suspicious),
+    ("members_unusable", IssueLevel::Suspicious),
+    ("outside_span", IssueLevel::Suspicious),
+    ("price_differs", IssueLevel::Suspicious),
+    ("price_missing", IssueLevel::Suspicious),
+    ("price_order", IssueLevel::Error),
+    ("row_malformed", IssueLevel::Suspicious),
+    ("source_differs", IssueLevel::Suspicious),
+    ("status_malformed", IssueLevel::Suspicious),
+    ("turn_malformed", IssueLevel::None),
+    ("volume_differs", IssueLevel::Suspicious),
+];
+
+/// The level of an issue kind, wequant's or the App's; None for a kind this WeQuant does not know.
 pub fn issue_level(kind: &str) -> Option<IssueLevel> {
-    ISSUE_KINDS.iter().find(|(k, _)| *k == kind).map(|&(_, level)| level)
+    ISSUE_KINDS
+        .iter()
+        .chain(APP_ISSUE_KINDS)
+        .find(|(k, _)| *k == kind)
+        .map(|&(_, level)| level)
 }
 
 /// The error-level rows of after that before does not have (by table, code, date and kind): the ones recorded since.

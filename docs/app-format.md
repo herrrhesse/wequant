@@ -280,11 +280,30 @@ data_issues 的 JSON 行：`{"table","code","date","kind","action","detail","sou
 4. 这次更新没有新增 error 级 data_issues：它的 issues 里没有父版本（提交时的当前版）没有的 error 级行（按 table、code、date、kind 比）。父版本已删除时，它的任何 error 级行都算新增。data_issues 是累积的，error 级问题被核实的更正一直留在后来的版本里，所以按“新增”算：记录了更正的那个版本本身不当候选，下一个干净的更新可以；
 5. 通过 `wq validate`：有它的校验记录（下一节），校验了 sha256 和取值，0 个错误。
 
-error 级按 `wequant.data.schema.ISSUE_KINDS` 的 level；`wq-store` 里有同一张表（`roles::ISSUE_KINDS`，pytest 核对两边一致）。不认识的 kind 级别未知，按 error 级算。
+**data_issues 的级别。** App 里级别只起这一个作用：error 级的问题决定候选能不能当、会不会作废。其余三级（suspicious、notice、none）只用来显示。
+
+- wequant 有的种类，级别照 `wequant.data.schema.ISSUE_KINDS`，一个不改。`wq-store` 里有同一张表（`roles::ISSUE_KINDS`），tools 的测试核对两边逐项相同。`close_preclose_off`、`event_missing` 这类单只股票、单个格子的问题是 suspicious，只标记，不作废候选。
+- 只有 App 的合并会记的种类，另列在 `roles::APP_ISSUE_KINDS`，和 wequant 的种类不重名。每种按意思最接近的 wequant 种类定级：
+
+| 种类 | 级别 | 理由 |
+| --- | --- | --- |
+| `price_order` | error | 开高低收互相矛盾、原样保留，至少一个价格是错的，同 `own_price_order` |
+| `price_differs`、`volume_differs`、`amount_differs`、`source_differs` | suspicious | 补数据时 BaoStock 的值和已存的不一致，保留已存的值，不知道哪边对，同 `volume_mismatch`、`preclose_mismatch` |
+| `row_malformed`、`price_missing` | suspicious | 行被丢掉，那天读成缺数据，同 `off_scale` |
+| `outside_span` | suspicious | 股票存续区间外有成交的行被丢掉，可能是区间本身不对 |
+| `duplicate_row` | suspicious | 同一天重复的行，内容不同时整天丢掉，同 `own_row_dropped` |
+| `status_malformed` | suspicious | 状态行读不出被丢掉，那天的停牌和 ST 读成未知 |
+| `index_row_malformed` | suspicious | 指数日线的行被丢掉，那天读成缺数据，同 `off_scale` |
+| `members_unusable` | suspicious | 成分名单没用上，成分区间可能过时 |
+| `basic_malformed`、`factor_unusable` | notice | 保留已存的值，什么都没算错；如果因此漏了除权，`event_missing` 会另外记下 |
+| `code_malformed` | none | 不是沪深股票的行（代码读不出，或是 B 股、基金），不碰任何股票的格子，同 `invalid_member_code` |
+| `turn_malformed` | none | 换手率还不是回测会读的字段 |
+
+wq-data 的测试保证合并能记的每一种都有级别。不认识的 kind 级别未知，按 error 级算（比如更新的 WeQuant 写的种类）。
 
 **作废。** 候选出了下面任一情况，就记进 `ruled_out`，去掉候选标记，它不再有角色就被删除，然后马上按上面的规则重新选：
 
-- 新增 error 级问题：候选等待的 7 天里，之后的更新新增了 error 级问题，而且问题的日期不晚于候选版本的最后一个交易日（`calendar.last`）。也就是比候选新的保留版本里，有候选的 issues 里没有的 error 级行，行的 `date` ≤ 候选的 `calendar.last`。判断的是“不晚于最后一个交易日”，不是“落在候选的日期范围内”：比候选第一天还早的日期也算；日期晚于候选最后一个交易日、只涉及之后新数据的问题不算。只看 error 级（App 自己的级别表待定，见“待定”）。每次推进角色都对当前保留的、比候选新的版本检查；提交时的那次推进保证每个新版本都被检查过。第 t 天的候选在第 t+1 天作废时，它还是上一版，留到下一次提交后才删除；
+- 新增 error 级问题：候选等待的 7 天里，之后的更新新增了 error 级问题，而且问题的日期不晚于候选版本的最后一个交易日（`calendar.last`）。也就是比候选新的保留版本里，有候选的 issues 里没有的 error 级行，行的 `date` ≤ 候选的 `calendar.last`。判断的是“不晚于最后一个交易日”，不是“落在候选的日期范围内”：比候选第一天还早的日期也算；日期晚于候选最后一个交易日、只涉及之后新数据的问题不算。只看 error 级。每次推进角色都对当前保留的、比候选新的版本检查；提交时的那次推进保证每个新版本都被检查过。第 t 天的候选在第 t+1 天作废时，它还是上一版，留到下一次提交后才删除；
 - 被回滚：用户回滚到比候选早的版本（上一版或可靠版，版本号小于候选）。回滚到候选本身或比候选新的版本，候选保留；
 - 被标为有问题：`mark_bad(id)`。
 
@@ -341,7 +360,6 @@ error 级按 `wequant.data.schema.ISSUE_KINDS` 的 level；`wq-store` 里有同�
 
 ## 待定
 
-- App 自己的 data_issues 级别表：协调者在请用户定，其中包括 `close_preclose_off` 是否算 error 级（用户的作废测试把它当 error 级，`wequant.data.schema.ISSUE_KINDS` 里它是 suspicious）。定下之前，`roles::ISSUE_KINDS` 照抄 `wequant.data.schema.ISSUE_KINDS`，`close_preclose_off` 不触发作废；对应的测试先标为 ignore。
 - 保留 4 个版本比只留 1 个多占的磁盘见 P2 报告的实测表。
 - 撤销 `mark_bad` 的操作还没有：用户标错了，只能等这个版本被删除。
 - 体积实测见 P2 报告；计划的备选方案“每个块只存当年有行情的代码”在报告里给出对比数字，没有采用。
