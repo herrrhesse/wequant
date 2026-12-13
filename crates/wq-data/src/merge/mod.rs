@@ -17,6 +17,7 @@ mod limit;
 mod members;
 mod names;
 mod preclose;
+mod refill;
 mod securities;
 mod snapshot;
 #[cfg(test)]
@@ -46,6 +47,7 @@ use snapshot::Day;
 
 pub use error::{MergeError, Result, Stop};
 pub use flags::{CHECKS, CONFLICTS, Check, KINDS};
+pub use refill::Refill;
 
 /// The raw answers a merge reads, as wq-source gives them.
 #[derive(Debug, Clone, Default)]
@@ -76,8 +78,9 @@ pub struct Params {
 /// Everything one merge writes, computed from a version and the raw answers.
 pub struct Plan {
     base: u64,
-    days: Vec<i32>,
-    source: String,
+    /// Why the version is made and where its data came from (versions/<id>.json's reason and source).
+    reason: Reason,
+    record: serde_json::Value,
     calendar: Vec<i32>,
     axis: Vec<String>,
     securities: Vec<Option<Security>>,
@@ -151,15 +154,69 @@ pub fn plan(store: &Store, raw: &RawInput, params: &Params) -> Result<Plan> {
     let (index_bars, index_issues) = index_bars(store, raw, &days, &source)?;
     let (members, member_issues) = member_spans(store, raw, &days, &source)?;
     record.extend(index_issues.into_iter().chain(member_issues));
+    let merged_row = |row: usize, _: usize| rows.binary_search(&row).is_ok();
     preclose::derive(
         &mut grids,
-        &rows,
+        &merged_row,
         &bar_rows,
         &factors,
         &listed_events(raw, &column),
         &calendar,
     );
     record.extend(flags(&snapshots, &days, &rows, &bar_rows, &column, &grids, &source));
+    let dropped = cells(&dropped, &column, &calendar);
+    let iso_days: Vec<String> = days.iter().map(|&d| iso(d)).collect();
+    let reason = Reason {
+        code: "daily_update".into(),
+        params: json!({ "days": days.len() }),
+    };
+    let meta = json!({ "kind": "baostock", "source": source, "base_version": store.id(), "days": iso_days });
+    let merged = Merged {
+        calendar,
+        axis,
+        securities,
+        grids,
+        factors,
+        bar_rows,
+        index_bars,
+        members,
+    };
+    conclude(store, merged, record, (&rows, &dropped), &source, (reason, meta))
+}
+
+/// A merge's version before its checks: what every merge path hands to [`conclude`].
+pub(crate) struct Merged {
+    pub calendar: Vec<i32>,
+    pub axis: Vec<String>,
+    pub securities: Vec<Option<Security>>,
+    pub grids: Grids,
+    pub factors: Factors,
+    pub bar_rows: Vec<Vec<usize>>,
+    pub index_bars: indexes::Bars,
+    pub members: Vec<members::Span>,
+}
+
+/// The plan of a merged version: the adjustment checks recomputed over every bar, the status conflicts of the rows
+/// written (save the cells whose bar a rule dropped), the version's issues with record's, then the derived fields
+/// and the limit check.
+pub(crate) fn conclude(
+    store: &Store,
+    merged: Merged,
+    mut record: Vec<Issue>,
+    (rows, dropped): (&[usize], &HashSet<(usize, usize)>),
+    source: &str,
+    (reason, meta): (Reason, serde_json::Value),
+) -> Result<Plan> {
+    let Merged {
+        calendar,
+        axis,
+        mut securities,
+        mut grids,
+        factors,
+        bar_rows,
+        index_bars,
+        members,
+    } = merged;
     let (state, conflicts) = {
         let version = Version {
             calendar: &calendar,
@@ -168,14 +225,14 @@ pub fn plan(store: &Store, raw: &RawInput, params: &Params) -> Result<Plan> {
             factors: &factors,
             bar_rows: &bar_rows,
         };
-        let dropped = cells(&dropped, &column, &calendar);
         (
-            audit::adjustment(&version, &source),
-            audit::status_conflicts(&version, &rows, &dropped, &source),
+            audit::adjustment(&version, source),
+            audit::status_conflicts(&version, rows, dropped, source),
         )
     };
     record.extend(conflicts);
-    let mut issues = assembled(store.issues()?, &record, &state);
+    let written: HashSet<String> = rows.iter().map(|&r| iso(calendar[r])).collect();
+    let mut issues = assembled(store.issues()?, &record, &state, &written);
     let (derived, breaches) = derived(&mut grids, &calendar, &axis, &securities, &issues)?;
     let version = Version {
         calendar: &calendar,
@@ -199,8 +256,8 @@ pub fn plan(store: &Store, raw: &RawInput, params: &Params) -> Result<Plan> {
     }
     Ok(Plan {
         base: store.id(),
-        days,
-        source,
+        reason,
+        record: meta,
         calendar,
         axis,
         securities,
@@ -254,13 +311,9 @@ pub fn commit(root: &Path, plan: Plan, created_at: Option<String>) -> Result<u64
     writer.put_table(fields::MEMBERS.role, &members::table(&plan.members)?)?;
     writer.put_table(fields::INDEX_BARS.role, &indexes::table(&plan.index_bars)?)?;
     writer.put_issues(&plan.issues)?;
-    let days: Vec<String> = plan.days.iter().map(|&d| iso(d)).collect();
     let meta = VersionMeta {
-        reason: Reason {
-            code: "daily_update".into(),
-            params: json!({ "days": plan.days.len() }),
-        },
-        source: json!({ "kind": "baostock", "source": plan.source, "base_version": plan.base, "days": days }),
+        reason: plan.reason,
+        source: plan.record,
         derived: json!({
             "rules": sha256_hex(RULES_TOML.as_bytes()),
             "delisting_toml": sha256_hex(DELISTING_TOML.as_bytes()),
@@ -490,13 +543,18 @@ fn cells(dropped: &HashSet<(&str, i32)>, column: &HashMap<&str, usize>, calendar
         .collect()
 }
 
-/// The version's rows without the kinds every merge recomputes, the limit check's or the keys record has; then
-/// record and the recomputed state.
-fn assembled(base: Vec<Issue>, record: &[Issue], state: &[Issue]) -> Vec<Issue> {
+/// The version's rows without the kinds every merge recomputes, the limit check's, the status conflicts of the days
+/// written or the keys record has; then record and the recomputed state.
+fn assembled(base: Vec<Issue>, record: &[Issue], state: &[Issue], written: &HashSet<String>) -> Vec<Issue> {
     let keys: HashSet<_> = record.iter().map(Issue::key).collect();
+    let recomputed = |i: &Issue| {
+        STATE.contains(&i.kind.as_str())
+            || i.kind == limit::KIND
+            || (i.kind == audit::CONFLICT && written.contains(&i.date))
+    };
     let mut issues: Vec<Issue> = base
         .into_iter()
-        .filter(|i| !STATE.contains(&i.kind.as_str()) && i.kind != limit::KIND && !keys.contains(&i.key()))
+        .filter(|i| !recomputed(i) && !keys.contains(&i.key()))
         .collect();
     issues.extend(record.iter().chain(state).cloned());
     issues

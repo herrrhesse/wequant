@@ -3,7 +3,7 @@
 //! as flags.json and a test holds the two equal.
 
 /// (kind, table, action) of every row the App's merge adds to data_issues.
-pub const KINDS: [(&str, &str, &str); 17] = [
+pub const KINDS: [(&str, &str, &str); 23] = [
     ("code_malformed", "bars", "row_dropped"),
     ("duplicate_row", "bars", "duplicate_dropped"),
     ("duplicate_row", "bars", "row_dropped"),
@@ -21,6 +21,12 @@ pub const KINDS: [(&str, &str, &str); 17] = [
     ("index_row_malformed", "index_bars", "row_dropped"),
     ("invalid_member_code", "index_members", "span_dropped"),
     ("members_unusable", "index_members", "spans_kept"),
+    ("price_differs", "bars", "flagged"),
+    ("volume_differs", "bars", "flagged"),
+    ("amount_differs", "bars", "flagged"),
+    ("source_differs", "bars", "flagged"),
+    ("outside_span", "bars", "row_dropped"),
+    ("bar_added", "bars", "row_added"),
 ];
 
 /// A check that skips or flags, with the raw fields its detail quotes beside the check's name.

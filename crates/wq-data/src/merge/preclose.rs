@@ -12,10 +12,10 @@ use super::grid::Grids;
 /// Each code's ex_dates as the merge's daily factor tables list them, by column.
 pub type Listed = Vec<Vec<i32>>;
 
-/// Fill the preclose of every bar on the merged rows that has none.
+/// Fill the preclose of every bar of a wanted cell that has none.
 pub fn derive(
     grids: &mut Grids,
-    rows: &[usize],
+    wanted: &dyn Fn(usize, usize) -> bool,
     bar_rows: &[Vec<usize>],
     factors: &Factors,
     listed: &Listed,
@@ -23,7 +23,7 @@ pub fn derive(
 ) {
     for (col, bars) in bar_rows.iter().enumerate() {
         for (at, &row) in bars.iter().enumerate() {
-            if grids.preclose.get(row, col) != NA_I32 || rows.binary_search(&row).is_err() {
+            if grids.preclose.get(row, col) != NA_I32 || !wanted(row, col) {
                 continue;
             }
             let Some(&prev) = at.checked_sub(1).map(|i| &bars[i]) else {
@@ -90,7 +90,7 @@ mod tests {
         let mut g = grids(&[0, 3], &[3]);
         derive(
             &mut g,
-            &[3],
+            &|row, _| row == 3,
             &[vec![0, 3]],
             &vec![factors],
             &vec![listed],
@@ -129,7 +129,7 @@ mod tests {
         g.preclose_source.set(2, 0, PRECLOSE_NONE);
         derive(
             &mut g,
-            &[1],
+            &|row, _| row == 1,
             &[vec![1, 2]],
             &vec![vec![]],
             &vec![vec![]],

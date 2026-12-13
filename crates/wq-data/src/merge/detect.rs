@@ -20,41 +20,48 @@ pub struct Merged<'a> {
     pub status: Option<Status>,
 }
 
-/// preclose_odd on a bar whose exchange preclose is not whole fen; then the first of stale_volume (suspended with no
-/// amount), amount_carried (the previous bar's amount to the fen at another volume) and average_price (amount /
-/// volume outside [low, high]). bars run by code, then day; previous holds each code's last bar before them.
+/// The flags of each merged bar; bars run by code, then day, and previous holds each code's last bar before them.
 pub fn flags(bars: &[Merged], previous: &BTreeMap<&str, (i64, f64)>, source: &str) -> Vec<Issue> {
     let mut issues = Vec::new();
     let mut before: Option<(&str, i64, f64)> = None;
     for merged in bars {
-        let bar = merged.bar;
         let prior = match before {
             Some((code, volume, amount)) if code == merged.code => Some((volume, amount)),
             _ => previous.get(merged.code).copied(),
         };
-        before = Some((merged.code, bar.volume, bar.amount));
-        let flag =
-            |kind: &str, detail: String| issue("bars", merged.code, merged.day, kind, "flagged", Some(detail), source);
-        if let Some(preclose) = bar.preclose.filter(|p| p % 10 != 0) {
-            issues.push(flag("preclose_odd", dumps(&[("preclose", Json::Int(preclose.into()))])));
-        }
-        let paid_for = [("volume", Json::Int(bar.volume)), ("amount", Json::Float(bar.amount))];
-        let stale = merged.status.is_some_and(|s| s.tradestatus == 0) && bar.amount == 0.0;
-        let carried = prior.is_some_and(|(volume, amount)| fen(amount) == fen(bar.amount) && volume != bar.volume);
-        if stale {
-            issues.push(flag("stale_volume", dumps(&paid_for)));
-        } else if carried {
-            issues.push(flag("amount_carried", dumps(&paid_for)));
-        } else if !paid(bar) {
-            let [volume, amount] = paid_for;
-            let range = [
-                ("low", Json::Int(bar.low.into())),
-                ("high", Json::Int(bar.high.into())),
-                volume,
-                amount,
-            ];
-            issues.push(flag("average_price", dumps(&range)));
-        }
+        before = Some((merged.code, merged.bar.volume, merged.bar.amount));
+        issues.extend(flag(merged, prior, source));
+    }
+    issues
+}
+
+/// preclose_odd on a bar whose exchange preclose is not whole fen; then the first of stale_volume (suspended with no
+/// amount), amount_carried (prior, the code's bar before, has the same amount to the fen at another volume) and
+/// average_price (amount / volume outside [low, high]).
+pub fn flag(merged: &Merged, prior: Option<(i64, f64)>, source: &str) -> Vec<Issue> {
+    let mut issues = Vec::new();
+    let bar = merged.bar;
+    let flag =
+        |kind: &str, detail: String| issue("bars", merged.code, merged.day, kind, "flagged", Some(detail), source);
+    if let Some(preclose) = bar.preclose.filter(|p| p % 10 != 0) {
+        issues.push(flag("preclose_odd", dumps(&[("preclose", Json::Int(preclose.into()))])));
+    }
+    let paid_for = [("volume", Json::Int(bar.volume)), ("amount", Json::Float(bar.amount))];
+    let stale = merged.status.is_some_and(|s| s.tradestatus == 0) && bar.amount == 0.0;
+    let carried = prior.is_some_and(|(volume, amount)| fen(amount) == fen(bar.amount) && volume != bar.volume);
+    if stale {
+        issues.push(flag("stale_volume", dumps(&paid_for)));
+    } else if carried {
+        issues.push(flag("amount_carried", dumps(&paid_for)));
+    } else if !paid(bar) {
+        let [volume, amount] = paid_for;
+        let range = [
+            ("low", Json::Int(bar.low.into())),
+            ("high", Json::Int(bar.high.into())),
+            volume,
+            amount,
+        ];
+        issues.push(flag("average_price", dumps(&range)));
     }
     issues
 }

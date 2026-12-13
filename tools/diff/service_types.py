@@ -39,6 +39,14 @@ PORTED = ("labels", "schema", "formula_vocab", "strategy_schema")
 CORE = "the core's strategy checks (Strategy.from_form) add details for an inline strategy pydantic refuses (P4)"
 UNTYPED = "the operations outside this track have no request types in Rust yet: any request gets not_ported unchecked"
 LOSSY = "wq op reads the body into a serde_json Value: no NaN or infinity, no int beyond 64 bits, keys sorted"
+APP_REASONS = {  # version reasons only the App makes, after the reason they follow: added to Python's labels answer
+    "daily_update": {
+        "code": "refill",
+        "label": "用原始数据补全",
+        "template": "用原始数据补全 {days} 个交易日的格子",
+        "params": ["days"],
+    },
+}
 
 
 @dataclass(frozen=True)
@@ -214,9 +222,19 @@ def python_answer(case: Case, home: Path) -> str:
         parsed = validated(get_type_hints(operation)["request"], asyncio.run(_body(_Request(case.body))))
         if case.operation not in PORTED:
             return "valid"
-        return operation(parsed, Context(home, clock=lambda: CLOCK)).model_dump_json()
+        answer = operation(parsed, Context(home, clock=lambda: CLOCK)).model_dump_json()
+        return _with_app_reasons(answer) if case.operation == "labels" else answer
     except ServiceError as error:
         return error_body(error).model_dump_json()
+
+
+def _with_app_reasons(answer: str) -> str:
+    """Python's labels answer with APP_REASONS in version_reasons, in the bytes the service writes."""
+    labels = json.loads(answer)
+    reasons = []
+    for reason in labels["version_reasons"]:
+        reasons += [reason, *([APP_REASONS[reason["code"]]] if reason["code"] in APP_REASONS else [])]
+    return json.dumps(labels | {"version_reasons": reasons}, separators=(",", ":"), ensure_ascii=False)
 
 
 def rust_answer(case: Case, home: Path, command: list[str]) -> str:

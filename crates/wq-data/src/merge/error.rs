@@ -19,6 +19,8 @@ pub enum Stop {
     CalendarHole { days: Vec<i32> },
     /// The version already has some of the days.
     DayPresent { days: Vec<i32> },
+    /// Some days to refill are not in the version's calendar.
+    DayAbsent { days: Vec<i32> },
     /// The version changed after the merge was planned.
     StalePlan { planned: u64, current: u64 },
 }
@@ -33,6 +35,7 @@ impl Stop {
             Stop::SnapshotDate { .. } => "snapshot_date",
             Stop::CalendarHole { .. } => "calendar_hole",
             Stop::DayPresent { .. } => "day_present",
+            Stop::DayAbsent { .. } => "day_absent",
             Stop::StalePlan { .. } => "stale_plan",
         }
     }
@@ -67,6 +70,14 @@ impl fmt::Display for Stop {
                 write!(
                     f,
                     "版本里已经有 {} 个要合并的交易日（{}），不能重复合并",
+                    days.len(),
+                    listed(days)
+                )
+            }
+            Stop::DayAbsent { days } => {
+                write!(
+                    f,
+                    "要补格的日子里有 {} 天不在版本日历里（{}），补格只改版本已有的交易日",
                     days.len(),
                     listed(days)
                 )

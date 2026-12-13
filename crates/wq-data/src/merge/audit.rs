@@ -194,6 +194,9 @@ fn close_flags(version: &Version, checked: &[Checked], source: &str) -> Vec<Issu
     issues
 }
 
+/// The kind of a status row and a bar that disagree.
+pub const CONFLICT: &str = "tradestatus_conflict";
+
 /// tradestatus_conflict (daily_status) on the merged days: bar_kept where a bar has a suspended status row, no_bar
 /// where a traded status row has no bar, unless a merge rule dropped that bar (one cause, one issue).
 pub fn status_conflicts(
@@ -219,15 +222,7 @@ pub fn status_conflicts(
             };
             let detail = dumps(&[("tradestatus", Json::Int(tradestatus)), ("volume", volume)]);
             let day = version.calendar[row];
-            issues.push(issue(
-                "daily_status",
-                code,
-                day,
-                "tradestatus_conflict",
-                action,
-                Some(detail),
-                source,
-            ));
+            issues.push(issue("daily_status", code, day, CONFLICT, action, Some(detail), source));
         }
     }
     issues
