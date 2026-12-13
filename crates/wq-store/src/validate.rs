@@ -823,3 +823,20 @@ fn hash_file(path: &Path) -> std::io::Result<String> {
     }
     Ok(hex(&hasher.finalize()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::hash_file;
+    use crate::tests::TempDir;
+
+    #[test]
+    fn a_file_longer_than_the_read_buffer_hashes_whole() {
+        let dir = TempDir::new("hash-file");
+        let path = dir.path().join("three-mib.bin");
+        let bytes: Vec<u8> = (0..=255u8).cycle().take(256 * 12_289).collect(); // 3 MiB + 256: three reads and a bit
+        std::fs::write(&path, &bytes).unwrap();
+        // hashlib.sha256(bytes(range(256)) * 12289).hexdigest()
+        let digest = "679361bf172a2b2f3d48919ee7b2b6fea9cf6e351005736ac7274ac8fde4e0f2";
+        assert_eq!(hash_file(&path).unwrap(), digest);
+    }
+}
