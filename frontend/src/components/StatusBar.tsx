@@ -59,13 +59,17 @@ export function StatusBar({ right }: { right?: ReactNode }) {
           type="button"
           className="btn push"
           disabled={back.isPending}
-          onClick={async () => {
-            await back.mutateAsync({ version: null });
-            void client.invalidateQueries();
-          }}
+          onClick={() =>
+            back.mutateAsync({ version: null }).then(
+              () => void client.invalidateQueries(),
+              () => undefined,
+            )
+          }
         >
           回到最新版本
         </button>
+        {/* A switch back that failed is said here, under the notice that stays. */}
+        {back.isError && <Problem error={back.error} />}
       </section>
     )}
     <section className="statusbar" aria-label={tx.status.label}>
@@ -126,14 +130,18 @@ export function StatusBar({ right }: { right?: ReactNode }) {
             className="btn acc"
             disabled={begin.isPending || (!!fill && !finished(fill))}
             title={fill && !finished(fill) ? "后台正在下载数据，BaoStock 一次只允许一个连接；暂停后再更新" : undefined}
-            onClick={async () => {
-              const j = await begin.mutateAsync({ kind: "data_update", request: {} });
-              setJobId(j.id);
-            }}
+            onClick={() =>
+              begin.mutateAsync({ kind: "data_update", request: {} }).then(
+                (j) => setJobId(j.id),
+                () => undefined,
+              )
+            }
           >
             更新到今天
           </button>
         )}
+        {/* An update that could not start (another job holds the data, say) is said beside its button. */}
+        {canUpdate && begin.isError && <Problem error={begin.error} />}
         {right}
       </div>
     </section>

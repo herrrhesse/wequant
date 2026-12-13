@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { commandOf, useCall, useCallMutation } from "../../api/client";
 import type { Resolution } from "../../api/types.gen";
-import { Problem } from "../../components/Problem";
+import { Problem, ReadFailed } from "../../components/Problem";
 import { StatusBar } from "../../components/StatusBar";
 import { useLabels } from "../../labels";
 import { href, type Route } from "../../router";
@@ -84,6 +84,8 @@ export function DataPage({ route }: { route: DataRoute }) {
           <span className="small muted">{issues.data ? `${issues.data.total} 条` : ""}</span>
           <span className="push small muted">{fold ? "展开 ▸" : "收起 ▾"}</span>
         </button>
+        {/* Said folded or not: a failed read would otherwise read as no count and nothing to unfold. */}
+        <ReadFailed of={[issues]} />
         {!fold && issues.data && (
           <div className="tbl-wrap">
             <table className="tbl">
