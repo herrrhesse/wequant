@@ -109,6 +109,18 @@ pub enum IssueLevel {
     None,
 }
 
+impl IssueLevel {
+    /// Its name as wequant writes levels (error, suspicious, notice); None for IssueLevel::None.
+    pub fn name(self) -> Option<&'static str> {
+        match self {
+            IssueLevel::Error => Some("error"),
+            IssueLevel::Suspicious => Some("suspicious"),
+            IssueLevel::Notice => Some("notice"),
+            IssueLevel::None => None,
+        }
+    }
+}
+
 /// Every data_issues kind and its level, as wequant.data.schema.ISSUE_KINDS has them (a test compares the two).
 pub const ISSUE_KINDS: &[(&str, IssueLevel)] = &[
     ("adj_blip", IssueLevel::Suspicious),
