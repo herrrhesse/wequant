@@ -3,7 +3,7 @@
 //! the Python exporter (tools/app_export) stores from wequant.panel and wequant.rules.tables.load_limits.
 
 mod delisting;
-mod inputs;
+pub(crate) mod inputs;
 mod limits;
 mod listing;
 mod status;
@@ -46,6 +46,17 @@ pub struct Inputs {
     pub voided: Vec<Cell>,
 }
 
+/// A bar outside its limits, with the limits it broke (before the void its record brings).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Breach {
+    pub cell: Cell,
+    /// 厘.
+    pub up: Option<i64>,
+    pub down: Option<i64>,
+    /// The rule book's name of the limit rule.
+    pub rule: Option<&'static str>,
+}
+
 /// The derived fields of a version.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Derived {
@@ -59,7 +70,7 @@ pub struct Derived {
     pub list_days_bound: Vec<bool>,
     /// The bars outside their limits: what the limit check (wequant.rules.tables.check_store) records as limit_breach.
     /// It looks at the limits before any void, so a recorded breach is found again rather than hidden by its own void.
-    pub breaches: Vec<Cell>,
+    pub breaches: Vec<Breach>,
 }
 
 /// Every derived field of inputs, with the packaged rule book and delisting periods.

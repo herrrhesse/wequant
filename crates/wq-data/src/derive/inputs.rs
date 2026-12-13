@@ -24,11 +24,10 @@ impl Inputs {
             .iter()
             .map(|s| s.as_ref().map(listed).transpose())
             .collect::<Result<_>>()?;
-        let issues = store.issues()?;
-        let cells = Cells::new(&calendar, store.codes(), &securities);
+        let (dropped, voided) = issue_cells(&calendar, store.codes(), &securities, &store.issues()?)?;
         Ok(Inputs {
-            dropped: cells.of(&issues, |i| (i.table.as_str(), i.action.as_str()) == DROPPED, true)?,
-            voided: cells.of(&issues, |i| (i.kind.as_str(), i.action.as_str()) == VOIDED, false)?,
+            dropped,
+            voided,
             close: grid(store, "close")?,
             high: grid(store, "high")?,
             low: grid(store, "low")?,
@@ -45,7 +44,22 @@ fn grid<T: GridElement>(store: &Store, name: &str) -> Result<Matrix<T>> {
     store.field::<T>(name)?.matrix(0..store.calendar().len())
 }
 
-fn listed(security: &Security) -> Result<Listed> {
+/// The dropped bars and the voided limits among issues, as cells of the codes securities holds.
+pub(crate) fn issue_cells(
+    calendar: &[i32],
+    codes: &[String],
+    securities: &[Option<Listed>],
+    issues: &[Issue],
+) -> Result<(Vec<Cell>, Vec<Cell>)> {
+    let cells = Cells::new(calendar, codes, securities);
+    Ok((
+        cells.of(issues, |i| (i.table.as_str(), i.action.as_str()) == DROPPED, true)?,
+        cells.of(issues, |i| (i.kind.as_str(), i.action.as_str()) == VOIDED, false)?,
+    ))
+}
+
+/// What the derivations read of a security.
+pub(crate) fn listed(security: &Security) -> Result<Listed> {
     let date = |text: &str| parse_iso(text).ok_or_else(|| bad(&format!("{}: date {text:?}", security.code)));
     let optional = |text: &Option<String>| text.as_deref().map(date).transpose();
     Ok(Listed {

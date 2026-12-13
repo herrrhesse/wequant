@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use wq_data::derive::Cell;
 use wq_data::{Derived, Inputs, derive};
@@ -49,11 +50,11 @@ fn homes() -> Vec<Home> {
 
 fn open(folder: PathBuf) -> Home {
     let name = folder.file_name().unwrap().to_string_lossy().into_owned();
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let scratch = std::env::temp_dir().join(format!("wq-data-{name}-{}-{nanos}", std::process::id()));
+    // Tests run in parallel and the clock can read the same on two of them: the counter keeps their copies apart.
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let scratch = std::env::temp_dir().join(format!("wq-data-{name}-{}-{n}", std::process::id()));
+    let _ = fs::remove_dir_all(&scratch); // left by a run that crashed under the same pid
     copy_dir(&folder.join("data"), &scratch);
     let store = Store::open(&scratch).unwrap();
     let inputs = Inputs::read(&store).unwrap();
@@ -199,7 +200,7 @@ fn limits_are_the_exporters() {
 #[test]
 fn breaches_are_the_limit_checks() {
     for home in homes() {
-        let mut found = home.derived.breaches.clone();
+        let mut found: Vec<Cell> = home.derived.breaches.iter().map(|b| b.cell).collect();
         found.sort_by_key(|&(r, c)| (c, r));
         assert_eq!(found, home.python_breaches(), "{}", home.name);
     }
@@ -223,14 +224,14 @@ fn the_fixtures_hold_every_case() {
         h.derived
             .breaches
             .iter()
-            .filter(|c| h.inputs.voided.contains(c))
+            .filter(|b| h.inputs.voided.contains(&b.cell))
             .count()
     });
     let voids_alone = count(&|h| {
         h.inputs
             .voided
             .iter()
-            .filter(|c| !h.derived.breaches.contains(c))
+            .filter(|c| !h.derived.breaches.iter().any(|b| b.cell == **c))
             .count()
     });
     let dropped = count(&|h| h.inputs.dropped.len());

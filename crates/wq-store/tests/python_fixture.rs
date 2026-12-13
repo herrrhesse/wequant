@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use wq_store::{Matrix, Store, fields, sha256_hex, validate, views};
+use wq_store::{Matrix, Store, fields, issue_lines, sha256_hex, validate, views};
 
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/demo-small");
 
@@ -185,4 +185,18 @@ fn the_rust_reader_reads_what_the_python_panel_reads() {
     );
     assert!(status.contains(&fields::MISSING), "a dropped bar reads as missing");
     assert!(store.table(fields::FACTORS.role).unwrap().rows() > codes.len());
+}
+
+/// The Rust issues writer puts the rows back byte for byte as the Python exporter wrote them.
+#[test]
+fn issues_written_back_are_the_python_bytes() {
+    let scratch = Scratch::new();
+    let store = Store::open(&scratch.0).unwrap();
+    let issues = store.issues().unwrap();
+    assert!(
+        issues.iter().any(|i| i.detail.is_some()),
+        "the fixture has issues with a detail"
+    );
+    let bytes = issue_lines(&issues).unwrap();
+    assert_eq!(sha256_hex(&bytes), store.doc().files[fields::ISSUES].sha256);
 }

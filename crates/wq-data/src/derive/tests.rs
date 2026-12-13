@@ -162,7 +162,7 @@ fn a_recorded_breach_is_found_before_its_void_and_voids_its_own_day() {
     inputs.high.set(3, 0, 11_010); // above the 11.00 元 upper limit
     inputs.voided.push((3, 0)); // the check recorded it
     let derived = derive(&inputs);
-    assert_eq!(derived.breaches, [(3, 0)]);
+    assert_eq!(derived.breaches.iter().map(|b| b.cell).collect::<Vec<_>>(), [(3, 0)]);
     let limits = (
         derived.limit_state.get(3, 0),
         derived.limit_up.get(3, 0),

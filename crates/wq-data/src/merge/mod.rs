@@ -1,0 +1,452 @@
+//! One merge of BaoStock's raw answers into a version of the App's data directory: Python's plan_merge and
+//! apply_merge with check_store after them, in one commit; tools/app_merge is the reference the merge fixtures hold
+//! it to, byte for byte. Where Python stops for a decision the App goes on: a row's or a stock's problem is skipped
+//! or flagged with a data_issues row (flags); only an input unusable as a whole stops it (Stop).
+
+mod audit;
+mod codes;
+mod days;
+mod detect;
+mod error;
+mod factors;
+mod flags;
+mod grid;
+mod issues;
+mod limit;
+mod securities;
+mod snapshot;
+#[cfg(test)]
+mod tests;
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
+
+use serde_json::json;
+use wq_rules::{DELISTING_TOML, RULES_TOML};
+use wq_source::Table;
+use wq_store::date::iso;
+use wq_store::fields::{self, NA_I32, UNKNOWN};
+use wq_store::pytext::{Json, dumps};
+use wq_store::roles::Issue;
+use wq_store::version::Reason;
+use wq_store::{Matrix, Security, Store, TableData, VersionMeta, Writer, sha256_hex};
+
+use crate::derive::inputs::{issue_cells, listed};
+use crate::{Derived, Inputs, derive};
+use audit::{STATE, Version};
+use factors::{Around, Factors};
+use grid::Grids;
+use issues::{day, issue};
+use securities::Spans;
+use snapshot::Day;
+
+pub use error::{MergeError, Result, Stop};
+pub use flags::{CHECKS, CONFLICTS, Check, KINDS};
+
+/// The raw answers a merge reads, as wq-source gives them.
+#[derive(Debug, Clone, Default)]
+pub struct RawInput {
+    /// The BaoStock client version: the merge's rows carry baostock@client.
+    pub client: String,
+    /// query_daily_history_k_AStock of each day to merge.
+    pub snapshots: BTreeMap<i32, Table>,
+    /// query_daily_adjust_factor of each day fetched.
+    pub daily_factors: BTreeMap<i32, Table>,
+    /// query_adjust_factor of each factor code, by its code (600000.SH).
+    pub factors: BTreeMap<String, Table>,
+}
+
+/// What to merge: the days, and the codes whose factors are rebuilt from BaoStock's.
+#[derive(Debug, Clone, Default)]
+pub struct Params {
+    pub days: Vec<i32>,
+    pub factor_codes: Vec<String>,
+}
+
+/// Everything one merge writes, computed from a version and the raw answers.
+pub struct Plan {
+    base: u64,
+    days: Vec<i32>,
+    source: String,
+    calendar: Vec<i32>,
+    axis: Vec<String>,
+    securities: Vec<Option<Security>>,
+    grids: Grids,
+    derived: Derived,
+    factors: Factors,
+    issues: Vec<Issue>,
+    /// The merge's data_issues rows by kind, the limit check's included.
+    pub added: BTreeMap<String, usize>,
+}
+
+/// The merge of raw into store's version; reads only.
+pub fn plan(store: &Store, raw: &RawInput, params: &Params) -> Result<Plan> {
+    let source = format!("baostock@{}", raw.client);
+    let days = days::check(store.calendar(), &params.days)?;
+    let snapshots: Vec<Day> = days
+        .iter()
+        .map(|&d| snapshot::read(d, raw.snapshots.get(&d), &source))
+        .collect::<std::result::Result<_, Stop>>()?;
+    let (calendar, moved) = days::merged(store.calendar(), &days);
+    let rows: Vec<usize> = days
+        .iter()
+        .map(|d| calendar.binary_search(d).expect("a merged day"))
+        .collect();
+    let axis = axis(store.codes(), &days, &snapshots);
+    let mut grids = Grids::read(store, &moved, calendar.len(), axis.len())?;
+    let column: HashMap<&str, usize> = axis.iter().enumerate().map(|(c, code)| (code.as_str(), c)).collect();
+    let mut dropped: HashSet<(&str, i32)> = HashSet::new(); // (code, day) of bars a merge rule dropped
+    for ((&row, &day), snapshot) in rows.iter().zip(&days).zip(&snapshots) {
+        for r in &snapshot.rows {
+            if let (Some(bar), Some(&col)) = (&r.bar, column.get(r.code.as_str())) {
+                grids.put_bar(row, col, bar);
+            }
+            if r.dropped {
+                dropped.insert((r.code.as_str(), day));
+            }
+        }
+    }
+    let spans = spans(&grids, &axis);
+    let mut record: Vec<Issue> = snapshots.iter().flat_map(|s| s.issues.iter().cloned()).collect();
+    record.extend(statuses(
+        &mut grids,
+        &axis,
+        &calendar,
+        &spans,
+        (&rows, &days, &snapshots),
+        &dropped,
+        &source,
+    ));
+    let base_securities = store.securities()?;
+    let (mut securities, removed) = securities::securities(base_securities, &axis, &spans, &calendar, &source);
+    record.extend(removed);
+    let bar_rows: Vec<Vec<usize>> = (0..axis.len()).map(|col| grids.bar_rows(col).collect()).collect();
+    let around = Around {
+        axis: &axis,
+        spans: &spans,
+        calendar: &calendar,
+        bar_rows: &bar_rows,
+    };
+    let base_factors = stored_factors(store, axis.len())?;
+    let last_day = *days.last().expect("days to merge");
+    let (factors, factor_issues) =
+        factors::merge(&base_factors, raw, &params.factor_codes, &around, last_day, &source)?;
+    record.extend(factor_issues);
+    record.extend(flags(&snapshots, &days, &rows, &bar_rows, &column, &grids, &source));
+    let (state, conflicts) = {
+        let version = Version {
+            calendar: &calendar,
+            axis: &axis,
+            grids: &grids,
+            factors: &factors,
+            bar_rows: &bar_rows,
+        };
+        let dropped = cells(&dropped, &column, &calendar);
+        (
+            audit::adjustment(&version, &source),
+            audit::status_conflicts(&version, &rows, &dropped, &source),
+        )
+    };
+    record.extend(conflicts);
+    let mut issues = assembled(store.issues()?, &record, &state);
+    let (derived, breaches) = derived(&mut grids, &calendar, &axis, &securities, &issues)?;
+    let version = Version {
+        calendar: &calendar,
+        axis: &axis,
+        grids: &grids,
+        factors: &factors,
+        bar_rows: &bar_rows,
+    };
+    let limits = limit::rows(&version, &breaches);
+    let mut added = BTreeMap::new();
+    for issue in record.iter().chain(&state).chain(&limits) {
+        *added.entry(issue.kind.clone()).or_default() += 1;
+    }
+    issues.extend(limits);
+    issues.sort_by(|a, b| a.key().cmp(&b.key()));
+    for (col, security) in securities.iter_mut().enumerate() {
+        if let Some(security) = security {
+            security.delisting_days = derived.delisting_days[col];
+            security.list_days_bound = derived.list_days_bound[col];
+        }
+    }
+    Ok(Plan {
+        base: store.id(),
+        days,
+        source,
+        calendar,
+        axis,
+        securities,
+        grids,
+        derived,
+        factors,
+        issues,
+        added,
+    })
+}
+
+/// Commit the plan as a new version of root; Stop::StalePlan when root's current version is no longer the plan's base.
+pub fn commit(root: &Path, plan: Plan, created_at: Option<String>) -> Result<u64> {
+    let mut writer = Writer::begin(root)?;
+    let current = writer.base().map_or(0, |doc| doc.id);
+    if current != plan.base {
+        return Err(Stop::StalePlan {
+            planned: plan.base,
+            current,
+        }
+        .into());
+    }
+    writer.put_calendar(&plan.calendar)?;
+    writer.put_codes(&plan.axis)?;
+    writer.put_securities(&plan.securities)?;
+    let (g, d) = (&plan.grids, &plan.derived);
+    for (name, grid) in [
+        ("open", &g.open),
+        ("high", &g.high),
+        ("low", &g.low),
+        ("close", &g.close),
+    ] {
+        writer.put_field(name, grid)?;
+    }
+    writer.put_field("preclose", &g.preclose)?;
+    writer.put_field("volume", &g.volume)?;
+    writer.put_field("amount", &g.amount)?;
+    writer.put_field("turn", &g.turn)?;
+    writer.put_field("tradestatus", &g.tradestatus)?;
+    writer.put_field("st", &g.st)?;
+    writer.put_field("status", &d.status)?;
+    writer.put_field("list_days", &d.list_days)?;
+    writer.put_field("delisting", &d.delisting)?;
+    writer.put_field("limit_state", &d.limit_state)?;
+    writer.put_field("limit_up", &d.limit_up)?;
+    writer.put_field("limit_down", &d.limit_down)?;
+    writer.put_table(fields::FACTORS.role, &factor_table(&plan.factors, &plan.securities)?)?;
+    writer.keep(fields::MEMBERS.role)?;
+    writer.keep(fields::INDEX_BARS.role)?;
+    writer.put_issues(&plan.issues)?;
+    let days: Vec<String> = plan.days.iter().map(|&d| iso(d)).collect();
+    let meta = VersionMeta {
+        reason: Reason {
+            code: "daily_update".into(),
+            params: json!({ "days": plan.days.len() }),
+        },
+        source: json!({ "kind": "baostock", "source": plan.source, "base_version": plan.base, "days": days }),
+        derived: json!({
+            "rules": sha256_hex(RULES_TOML.as_bytes()),
+            "delisting_toml": sha256_hex(DELISTING_TOML.as_bytes()),
+        }),
+        created_at,
+    };
+    Ok(writer.commit(meta)?)
+}
+
+/// The code axis after the merge: the version's, then each new stock with a bar, by its first day and code.
+fn axis(base: &[String], days: &[i32], snapshots: &[Day]) -> Vec<String> {
+    let known: HashSet<&str> = base.iter().map(String::as_str).collect();
+    let mut first: BTreeMap<&str, i32> = BTreeMap::new();
+    for (&day, snapshot) in days.iter().zip(snapshots) {
+        for row in snapshot
+            .rows
+            .iter()
+            .filter(|r| r.bar.is_some() && !known.contains(r.code.as_str()))
+        {
+            first.entry(row.code.as_str()).or_insert(day);
+        }
+    }
+    let mut new: Vec<(i32, &str)> = first.into_iter().map(|(code, day)| (day, code)).collect();
+    new.sort_unstable();
+    base.iter()
+        .cloned()
+        .chain(new.into_iter().map(|(_, code)| code.to_string()))
+        .collect()
+}
+
+/// Each SH/SZ column's first and last bar row.
+fn spans(grids: &Grids, axis: &[String]) -> Spans {
+    let span = |col: usize| {
+        let mut rows = grids.bar_rows(col);
+        let first = rows.next()?;
+        Some((first, rows.last().unwrap_or(first)))
+    };
+    (0..axis.len())
+        .map(|col| if codes::is_beijing(&axis[col]) { None } else { span(col) })
+        .collect()
+}
+
+/// Write the merged days' status rows, and drop every status row, merged or stored, before its code's first bar
+/// (all of a code without a span), each with a before_first_bar row unless a merge rule dropped that day's bar.
+fn statuses(
+    grids: &mut Grids,
+    axis: &[String],
+    calendar: &[i32],
+    spans: &Spans,
+    merged: (&[usize], &[i32], &[Day]),
+    dropped: &HashSet<(&str, i32)>,
+    source: &str,
+) -> Vec<Issue> {
+    let column: HashMap<&str, usize> = axis.iter().enumerate().map(|(c, code)| (code.as_str(), c)).collect();
+    let first_day = |col: Option<usize>| col.and_then(|c| spans[c]).map(|(first, _)| first);
+    let early = |code: &str, day: i32, first: Option<usize>, tradestatus: i8| {
+        let detail = dumps(&[
+            ("first_date", day_of(calendar, first)),
+            ("tradestatus", Json::Int(tradestatus.into())),
+        ]);
+        let kind = ("before_first_bar", "status_dropped");
+        issue("daily_status", code, day, kind.0, kind.1, Some(detail), source)
+    };
+    let mut issues = Vec::new();
+    let (rows, days, snapshots) = merged;
+    for ((&row, &day), snapshot) in rows.iter().zip(days).zip(snapshots) {
+        for r in snapshot.rows.iter().filter(|r| r.status.is_some()) {
+            let status = r.status.expect("a status row");
+            let col = column.get(r.code.as_str()).copied();
+            match (col, first_day(col)) {
+                (Some(col), Some(first)) if row >= first => grids.put_status(row, col, status),
+                (_, first) if !dropped.contains(&(r.code.as_str(), day)) => {
+                    issues.push(early(&r.code, day, first, status.tradestatus));
+                }
+                _ => {}
+            }
+        }
+    }
+    for (col, code) in axis.iter().enumerate() {
+        let first = first_day(Some(col));
+        for (row, &day) in calendar.iter().enumerate().take(first.unwrap_or(calendar.len())) {
+            if let Some(tradestatus) = grids.status(row, col) {
+                grids.clear_status(row, col);
+                issues.push(early(code, day, first, tradestatus));
+            }
+        }
+    }
+    issues
+}
+
+fn day_of(calendar: &[i32], row: Option<usize>) -> Json {
+    day(row.map(|r| calendar[r]))
+}
+
+/// The version's meta/factors, per column of an axis cols long.
+fn stored_factors(store: &Store, cols: usize) -> Result<Factors> {
+    let table = store.table(fields::FACTORS.role)?;
+    let mut factors: Factors = vec![Vec::new(); cols];
+    let (col, ex_date, factor) = (
+        table.column::<u32>("col")?,
+        table.column::<i32>("ex_date")?,
+        table.column::<f64>("factor")?,
+    );
+    for i in 0..col.len() {
+        factors[col[i] as usize].push((ex_date[i], factor[i]));
+    }
+    Ok(factors)
+}
+
+/// meta/factors of the codes the version holds, by column and ex_date.
+fn factor_table(factors: &Factors, securities: &[Option<Security>]) -> wq_store::Result<TableData> {
+    let held = factors.iter().enumerate().filter(|(col, _)| securities[*col].is_some());
+    let rows: Vec<(u32, i32, f64)> = held
+        .flat_map(|(col, rows)| rows.iter().map(move |&(ex_date, factor)| (col as u32, ex_date, factor)))
+        .collect();
+    TableData::new(rows.len())
+        .column("col", &rows.iter().map(|r| r.0).collect::<Vec<_>>())?
+        .column("ex_date", &rows.iter().map(|r| r.1).collect::<Vec<_>>())?
+        .column("factor", &rows.iter().map(|r| r.2).collect::<Vec<_>>())
+}
+
+/// The flags of the merged bars, which read each code's bar before them.
+fn flags(
+    snapshots: &[Day],
+    days: &[i32],
+    rows: &[usize],
+    bar_rows: &[Vec<usize>],
+    column: &HashMap<&str, usize>,
+    grids: &Grids,
+    source: &str,
+) -> Vec<Issue> {
+    let mut merged: Vec<detect::Merged> = days
+        .iter()
+        .zip(snapshots)
+        .flat_map(|(&day, s)| {
+            s.rows
+                .iter()
+                .filter_map(move |r| r.bar.as_ref().map(|bar| (day, r, bar)))
+        })
+        .map(|(day, r, bar)| detect::Merged {
+            code: &r.code,
+            day,
+            bar,
+            status: r.status,
+        })
+        .collect();
+    merged.sort_by(|a, b| (a.code, a.day).cmp(&(b.code, b.day)));
+    let mut previous = BTreeMap::new();
+    for m in &merged {
+        let col = column[m.code];
+        let before = bar_rows[col].iter().rev().find(|&&r| r < rows[0]);
+        if let Some(&row) = before {
+            previous.insert(m.code, (grids.volume_at(row, col), grids.amount.get(row, col)));
+        }
+    }
+    detect::flags(&merged, &previous, source)
+}
+
+/// The cells of the dropped bars of codes on the axis.
+fn cells(dropped: &HashSet<(&str, i32)>, column: &HashMap<&str, usize>, calendar: &[i32]) -> HashSet<(usize, usize)> {
+    dropped
+        .iter()
+        .filter_map(|(code, day)| Some((calendar.binary_search(day).ok()?, *column.get(code)?)))
+        .collect()
+}
+
+/// The version's rows without the kinds every merge recomputes, the limit check's or the keys record has; then
+/// record and the recomputed state.
+fn assembled(base: Vec<Issue>, record: &[Issue], state: &[Issue]) -> Vec<Issue> {
+    let keys: HashSet<_> = record.iter().map(Issue::key).collect();
+    let mut issues: Vec<Issue> = base
+        .into_iter()
+        .filter(|i| !STATE.contains(&i.kind.as_str()) && i.kind != limit::KIND && !keys.contains(&i.key()))
+        .collect();
+    issues.extend(record.iter().chain(state).cloned());
+    issues
+}
+
+/// The derived fields, voided where the limit check finds a breach, and the breaches.
+fn derived(
+    grids: &mut Grids,
+    calendar: &[i32],
+    axis: &[String],
+    securities: &[Option<Security>],
+    issues: &[Issue],
+) -> Result<(Derived, Vec<crate::Breach>)> {
+    let listed: Vec<_> = securities
+        .iter()
+        .map(|s| s.as_ref().map(listed).transpose())
+        .collect::<wq_store::Result<_>>()?;
+    let (dropped, _) = issue_cells(calendar, axis, &listed, issues)?;
+    let inputs = Inputs {
+        calendar: calendar.to_vec(),
+        securities: listed,
+        close: take(&mut grids.close),
+        high: take(&mut grids.high),
+        low: take(&mut grids.low),
+        preclose: take(&mut grids.preclose),
+        tradestatus: take(&mut grids.tradestatus),
+        st: take(&mut grids.st),
+        dropped,
+        voided: Vec::new(),
+    };
+    let mut out = derive(&inputs);
+    (grids.close, grids.high, grids.low) = (inputs.close, inputs.high, inputs.low);
+    (grids.preclose, grids.tradestatus, grids.st) = (inputs.preclose, inputs.tradestatus, inputs.st);
+    for breach in &out.breaches {
+        let (row, col) = breach.cell;
+        out.limit_state.set(row, col, UNKNOWN);
+        out.limit_up.set(row, col, NA_I32);
+        out.limit_down.set(row, col, NA_I32);
+    }
+    let breaches = out.breaches.clone();
+    Ok((out, breaches))
+}
+
+fn take<T: Copy>(matrix: &mut Matrix<T>) -> Matrix<T> {
+    std::mem::replace(matrix, Matrix::new(0, 0, Vec::new()))
+}

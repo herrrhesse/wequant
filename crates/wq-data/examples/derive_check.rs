@@ -48,7 +48,8 @@ fn main() {
         .filter(|(s, d)| s.as_ref().is_some_and(|s| s.delisting_days != **d));
     println!("list_days_bound: {} of {held} securities differ", bound.count());
     println!("delisting_days: {} of {held} securities differ", days.count());
-    breaches(&store, &derived.breaches, expected.as_deref());
+    let cells: Vec<_> = derived.breaches.iter().map(|b| b.cell).collect();
+    breaches(&store, &cells, expected.as_deref());
 }
 
 /// Prints how many cells of field differ, and the first few.
