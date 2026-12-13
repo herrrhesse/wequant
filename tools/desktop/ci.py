@@ -210,15 +210,18 @@ def nsis_problems(d: Path) -> list[str]:
         strings = lang_strings(f.read_text(encoding="utf-8-sig"))
         problems += [f"{f.name} lacks {name}, which the installer uses" for name in sorted(used - set(strings))]
         if lang in OFFLINE and strings.get("webview2AbortError") != OFFLINE[lang]:
-            problems.append(f"{f.name} says {strings.get('webview2AbortError')!r} when WebView2 cannot be installed")
+            problems.append(
+                f"{f.name} says {ascii(strings.get('webview2AbortError'))} when WebView2 cannot be installed"
+            )
     return problems
 
 
 def check_nsis(d: Path) -> None:
+    # ASCII only: Windows writes CI's log through the ANSI code page, which has no Chinese.
     if problems := nsis_problems(d):
         sys.exit("The NSIS installer's texts:\n  " + "\n  ".join(problems))
-    for lang, text in OFFLINE.items():
-        print(f"NSIS {lang}, when WebView2 cannot be installed: {text}")
+    names = ", ".join(f"{lang}.nsh" for lang in OFFLINE)
+    print(f"NSIS texts: {names} define every string the installer uses and say to go online without WebView2")
 
 
 def format_of(name: str) -> str | None:
