@@ -1350,17 +1350,6 @@
   "labels",
   "setup_status"
  ],
- "pages.spec.ts › 个股 › 个股 while its reads are pending: 正在读取… until the bars, moving averages and issues are all read, never 这段时间没有行情": [
-  "data_bars",
-  "data_calendar",
-  "data_issues",
-  "data_resolve_list",
-  "data_status",
-  "expr_eval",
-  "jobs_list",
-  "labels",
-  "setup_status"
- ],
  "pages.spec.ts › 个股 › 个股 while read: 正在读取… until the bars, never 这段时间没有行情; then the K-line, its moving averages and issues each saying they are being read, joining it after": [
   "data_bars",
   "data_calendar",
@@ -1394,19 +1383,6 @@
   "storage_usage",
   "strategy_save"
  ],
- "pages.spec.ts › 个股 › 个股: a failed read of the bars, any moving average or the issues is said, never 正在读取… for good; an unknown code says there is no such stock; a run's orders that fail are said instead of their count": [
-  "data_bars",
-  "data_calendar",
-  "data_issues",
-  "data_resolve_list",
-  "data_status",
-  "expr_eval",
-  "jobs_list",
-  "labels",
-  "runs_list",
-  "runs_orders",
-  "setup_status"
- ],
  "pages.spec.ts › 个股 › 个股: each range asks for its months of bars up to the last trading day, 全部 from the data's first day; 后复权 draws the moving averages of adjusted closes and says so, 不复权 goes back": [
   "data_bars",
   "data_calendar",
@@ -1432,17 +1408,6 @@
   "setup_status"
  ],
  "pages.spec.ts › 个股 › 个股: the range chosen is kept for the next stock while the page stays open, and not after a reload": [
-  "data_bars",
-  "data_calendar",
-  "data_issues",
-  "data_resolve_list",
-  "data_status",
-  "expr_eval",
-  "jobs_list",
-  "labels",
-  "setup_status"
- ],
- "pages.spec.ts › 个股 › 个股: 数据来源 and each card's 复制命令 and data version show in developer mode only": [
   "data_bars",
   "data_calendar",
   "data_issues",
