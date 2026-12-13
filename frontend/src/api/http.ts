@@ -20,6 +20,12 @@ export class ApiError extends Error {
   }
 }
 
+/** The operation is one the desktop app's backend does not compute yet (wq-service's not_ported, never sent by
+ * `wequant serve`). */
+export function notPorted(e: unknown): boolean {
+  return e instanceof ApiError && (e.body.detail ?? []).some((d) => d.code === "not_ported");
+}
+
 /** No `wequant serve` answered: not started, or the dev proxy has no target. */
 export class Unreachable extends Error {
   readonly operation: Operation;
