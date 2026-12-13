@@ -1,0 +1,124 @@
+//! Why a merge stops: an input it cannot use as a whole, or the store refusing. Nothing is written then.
+
+use std::fmt;
+
+use wq_store::date::iso;
+
+/// A whole input the merge cannot use (one row or one stock's problem is skipped and recorded instead).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stop {
+    /// No day to merge.
+    NoDays,
+    /// A raw table's fields are not the ones its query asks for.
+    Fields { table: String, found: Vec<String> },
+    /// A day's snapshot is missing or has no row.
+    SnapshotMissing { day: i32 },
+    /// A snapshot holds a row of another day.
+    SnapshotDate { day: i32, found: String },
+    /// The days leave out trading days the version has between them.
+    CalendarHole { days: Vec<i32> },
+    /// The version already has some of the days.
+    DayPresent { days: Vec<i32> },
+    /// The version changed after the merge was planned.
+    StalePlan { planned: u64, current: u64 },
+}
+
+impl Stop {
+    /// The stop's name, as the fixtures and the Python reference (tools/app_merge) call it.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Stop::NoDays => "no_days",
+            Stop::Fields { .. } => "fields",
+            Stop::SnapshotMissing { .. } => "snapshot_missing",
+            Stop::SnapshotDate { .. } => "snapshot_date",
+            Stop::CalendarHole { .. } => "calendar_hole",
+            Stop::DayPresent { .. } => "day_present",
+            Stop::StalePlan { .. } => "stale_plan",
+        }
+    }
+}
+
+impl fmt::Display for Stop {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Stop::NoDays => write!(f, "没有指定要合并的交易日"),
+            Stop::Fields { table, found } => write!(
+                f,
+                "{table} 的列和请求的字段对不上（收到 {}），BaoStock 的数据格式可能变了",
+                found.join(",")
+            ),
+            Stop::SnapshotMissing { day } => write!(f, "{} 的全市场行情快照缺失或一行都没有", iso(*day)),
+            Stop::SnapshotDate { day, found } => {
+                write!(
+                    f,
+                    "{} 的行情快照里有日期为 {found} 的行，BaoStock 给错了日子",
+                    iso(*day)
+                )
+            }
+            Stop::CalendarHole { days } => {
+                write!(
+                    f,
+                    "要合并的日子跳过了版本日历里的 {} 个交易日（{}）",
+                    days.len(),
+                    listed(days)
+                )
+            }
+            Stop::DayPresent { days } => {
+                write!(
+                    f,
+                    "版本里已经有 {} 个要合并的交易日（{}），不能重复合并",
+                    days.len(),
+                    listed(days)
+                )
+            }
+            Stop::StalePlan { planned, current } => write!(
+                f,
+                "合并按版本 {planned} 计算，但数据目录已经是版本 {current}，请重新开始这次更新"
+            ),
+        }?;
+        f.write_str("；数据库没有改动")
+    }
+}
+
+/// A merge's failure: a stop, or the store refusing to read or write (a held write lock among them).
+#[derive(Debug)]
+pub enum MergeError {
+    Stop(Stop),
+    Store(wq_store::Error),
+}
+
+impl fmt::Display for MergeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            MergeError::Stop(stop) => stop.fmt(f),
+            MergeError::Store(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for MergeError {}
+
+impl From<Stop> for MergeError {
+    fn from(stop: Stop) -> MergeError {
+        MergeError::Stop(stop)
+    }
+}
+
+impl From<wq_store::Error> for MergeError {
+    fn from(error: wq_store::Error) -> MergeError {
+        MergeError::Store(error)
+    }
+}
+
+pub type Result<T> = std::result::Result<T, MergeError>;
+
+/// Up to five days, then how many more.
+fn listed(days: &[i32]) -> String {
+    let shown: Vec<String> = days.iter().take(5).map(|&d| iso(d)).collect();
+    let more = days.len().saturating_sub(5);
+    if more > 0 {
+        format!("{} 等，另有 {more} 天", shown.join("、"))
+    } else {
+        shown.join("、")
+    }
+}

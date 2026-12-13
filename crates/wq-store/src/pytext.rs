@@ -1,0 +1,191 @@
+//! Python's text of values, where a file has to hold exactly what the Python version writes: repr of a float, and the
+//! JSON of a data_issues detail (wequant.data.issues.encode: json.dumps with sorted keys, ensure_ascii=False).
+
+/// repr(x) of a float: the shortest text that reads back as x, in exponent form below 1e-4 and from 1e16 on.
+/// wq_service::pyfmt keeps the same function (see there why); change both together.
+pub fn repr_float(x: f64) -> String {
+    if x.is_nan() {
+        return "nan".into();
+    }
+    if x.is_infinite() {
+        return if x > 0.0 { "inf".into() } else { "-inf".into() };
+    }
+    let sci = format!("{x:e}"); // shortest round trip: d[.ddd]e[-]n
+    let (mantissa, exponent) = sci.split_once('e').expect("{:e} has an exponent");
+    let exponent: i32 = exponent.parse().expect("an integer exponent");
+    let (sign, mantissa) = mantissa.strip_prefix('-').map_or(("", mantissa), |m| ("-", m));
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    if !(-4..16).contains(&exponent) {
+        let tail = if digits.len() > 1 {
+            format!(".{}", &digits[1..])
+        } else {
+            String::new()
+        };
+        let esign = if exponent < 0 { '-' } else { '+' };
+        return format!("{sign}{}{tail}e{esign}{:02}", &digits[..1], exponent.abs());
+    }
+    let point = exponent + 1; // digits before the point
+    let text = if point <= 0 {
+        format!("0.{}{digits}", "0".repeat(usize::try_from(-point).unwrap_or(0)))
+    } else {
+        let point = usize::try_from(point).unwrap_or(0);
+        if digits.len() <= point {
+            format!("{digits}{}.0", "0".repeat(point - digits.len()))
+        } else {
+            format!("{}.{}", &digits[..point], &digits[point..])
+        }
+    };
+    format!("{sign}{text}")
+}
+
+/// polars' Expr.round(decimals) of a float: half to even at that many places, x itself where the scaling overflows.
+pub fn round_places(x: f64, decimals: i32) -> f64 {
+    let scale = 10f64.powi(decimals);
+    let scaled = x * scale;
+    if scaled.is_finite() {
+        scaled.round_ties_even() / scale
+    } else {
+        x
+    }
+}
+
+/// A value of a detail, as json.dumps writes it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Json {
+    Null,
+    Bool(bool),
+    Int(i64),
+    /// Finite: the Python writers refuse NaN (allow_nan=False).
+    Float(f64),
+    Str(String),
+}
+
+impl From<Option<i64>> for Json {
+    fn from(value: Option<i64>) -> Json {
+        value.map_or(Json::Null, Json::Int)
+    }
+}
+
+impl From<Option<f64>> for Json {
+    fn from(value: Option<f64>) -> Json {
+        value.map_or(Json::Null, Json::Float)
+    }
+}
+
+impl From<Option<bool>> for Json {
+    fn from(value: Option<bool>) -> Json {
+        value.map_or(Json::Null, Json::Bool)
+    }
+}
+
+impl From<Option<String>> for Json {
+    fn from(value: Option<String>) -> Json {
+        value.map_or(Json::Null, Json::Str)
+    }
+}
+
+/// json.dumps(dict(pairs), sort_keys=True, ensure_ascii=False): `{"a": 1, "b": null}`.
+pub fn dumps(pairs: &[(&str, Json)]) -> String {
+    let mut sorted: Vec<&(&str, Json)> = pairs.iter().collect();
+    sorted.sort_by(|a, b| a.0.cmp(b.0));
+    let items: Vec<String> = sorted
+        .iter()
+        .map(|(key, value)| format!("{}: {}", quoted(key), text(value)))
+        .collect();
+    format!("{{{}}}", items.join(", "))
+}
+
+fn text(value: &Json) -> String {
+    match value {
+        Json::Null => "null".into(),
+        Json::Bool(b) => if *b { "true" } else { "false" }.into(),
+        Json::Int(n) => n.to_string(),
+        Json::Float(x) => {
+            assert!(x.is_finite(), "a detail holds no NaN or infinity");
+            repr_float(*x)
+        }
+        Json::Str(s) => quoted(s),
+    }
+}
+
+/// A JSON string as json.dumps writes it with ensure_ascii=False: only the quote, the backslash and control
+/// characters escaped.
+fn quoted(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0c}' => out.push_str("\\f"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn floats_read_as_python_writes_them() {
+        let cases = [
+            (0.0, "0.0"),
+            (-0.0, "-0.0"),
+            (1.0, "1.0"),
+            (0.1, "0.1"),
+            (0.0003, "0.0003"),
+            (0.00001, "1e-05"),
+            (1.5e-7, "1.5e-07"),
+            (123456.789, "123456.789"),
+            (1e15, "1000000000000000.0"),
+            (1e16, "1e+16"),
+            (1.2345e20, "1.2345e+20"),
+            (50_000_000.0, "50000000.0"),
+            (-2.5, "-2.5"),
+            (f64::INFINITY, "inf"),
+            (f64::NAN, "nan"),
+        ];
+        for (x, text) in cases {
+            assert_eq!(repr_float(x), text, "{x}");
+        }
+    }
+
+    #[test]
+    fn rounding_is_half_to_even_at_the_places() {
+        assert_eq!(round_places(0.5, 0), 0.0);
+        assert_eq!(round_places(1.5, 0), 2.0);
+        assert_eq!(round_places(2.5, 0), 2.0);
+        assert_eq!(round_places(1.0000005, 6), 1.000001); // 1000000.5000000001 before rounding, as polars has it
+        assert_eq!(round_places(0.1234565, 6), 0.123456);
+        assert_eq!(round_places(1e300, 9), 1e300);
+    }
+
+    #[test]
+    fn a_detail_is_python_json_with_sorted_keys() {
+        let detail = dumps(&[
+            ("step", Json::Float(1.1)),
+            ("ex_date", Json::Str("2026-11-09".into())),
+            ("gap", Json::Null),
+            ("first", Json::Bool(true)),
+            ("rows", Json::Int(3)),
+            ("name", Json::Str("退市\"A\"\n".into())),
+        ]);
+        let expected =
+            r#"{"ex_date": "2026-11-09", "first": true, "gap": null, "name": "退市\"A\"\n", "rows": 3, "step": 1.1}"#;
+        assert_eq!(detail, expected);
+    }
+
+    #[test]
+    fn control_characters_are_escaped_as_python_escapes_them() {
+        // json.dumps("a\x01\x7f\b\f", ensure_ascii=False): DEL stays as it is
+        assert_eq!(quoted("a\u{01}\u{7f}\u{08}\u{0c}"), "\"a\\u0001\u{7f}\\b\\f\"");
+    }
+}

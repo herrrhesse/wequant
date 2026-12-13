@@ -53,6 +53,7 @@ fn printable(c: char) -> bool {
 }
 
 /// repr(x) of a float: the shortest text that reads back as x, in exponent form below 1e-4 and from 1e16 on.
+/// The same as wq_store::pytext::repr_float, kept here so the app's executable does not take wq-store's crates.
 pub fn repr_float(x: f64) -> String {
     if x.is_nan() {
         return "nan".into();
