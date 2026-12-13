@@ -1,0 +1,130 @@
+// The desktop app's first-run folder step against wq-service's own setup_status, setup_save, folder_check and
+// data_use_home (WQ_BACKEND=rust only; e2e/setup-app.spec.ts shows the step's every case with a scripted backend).
+// A fake app in the browser turns the IPC transport on and sends every operation to the first-run bridge (no data
+// root named, so wq finds it as the App does: WeQuant in the sandbox's home folder, then the one the settings file
+// names); only the system's folder dialog is faked, returning the folder the test chose. The folders are real ones in
+// the sandbox scripts/e2e.mjs makes: the Python demo home, its export to the App format, one of the fake App's own
+// folders (--protected), and the default folder, not made yet. Each test starts with no settings and no default folder.
+import type { Page } from "@playwright/test";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { delimiter, join } from "node:path";
+import { expect, rust, test } from "./fixtures";
+
+test.skip(!rust, "the App's own operations as wq-service answers them: against the Rust version only (WQ_BACKEND=rust)");
+
+const env = (name: string) => process.env[name] ?? "";
+const settings = () => env("WQ_RUST_SETTINGS_EMPTY");
+const defaultFolder = () => join(env("WQ_RUST_USER_HOME"), "WeQuant");
+const saved = () => JSON.parse(readFileSync(settings(), "utf8")) as { home?: string };
+
+// The estimate and the rest of the setup are not ported yet: Chrome logs their 422.
+test.use({ baseURL: env("WQ_EMPTY_URL") || undefined, allowConsole: [/status of 422/] });
+
+test.beforeEach(() => {
+  rmSync(settings(), { force: true });
+  rmSync(defaultFolder(), { recursive: true, force: true });
+});
+
+/** The fake app, before the page's scripts: every operation to the bridge, the folder dialog as the test says. */
+async function app(page: Page) {
+  await page.addInitScript(() => {
+    localStorage.setItem("wequant.transport", "ipc");
+    const w = window as unknown as Record<string, unknown>;
+    const fake = { pick: null as string | null };
+    w.__wqFake = fake;
+    let token: Promise<string> | null = null;
+    const http = async (name: string, request: unknown) => {
+      token ??= fetch("/api/token").then((r) => r.json()).then((t: { token: string }) => t.token);
+      const r = await fetch(`/api/${name}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "X-WeQuant-Token": await token },
+        body: JSON.stringify(request),
+      });
+      const body: unknown = await r.json();
+      if (!r.ok) throw body;
+      return body;
+    };
+    w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => undefined };
+    let next = 1;
+    w.__TAURI_INTERNALS__ = {
+      transformCallback: () => next++,
+      unregisterCallback: () => undefined,
+      invoke: async (command: string, args: Record<string, unknown>) => {
+        if (command === "op") return http(args.name as string, args.request ?? {});
+        if (command === "plugin:dialog|open") return fake.pick;
+        if (command === "update_check") return { current: "0.1.0", os: "linux", update: null };
+        if (command === "plugin:event|listen") return next++;
+        if (command === "plugin:event|unlisten") return null;
+        throw `the fake app has no command ${command}`;
+      },
+    };
+  });
+  await page.goto("#/");
+  await expect(page.getByRole("heading", { name: "先把本地数据准备好" })).toBeVisible();
+}
+
+const facts = (page: Page) => page.getByLabel("文件夹情况");
+const blocked = (page: Page) => page.getByRole("note", { name: "不能继续的原因" });
+const nextButton = (page: Page) => page.getByRole("button", { name: "下一步" });
+
+async function choose(page: Page, path: string) {
+  await page.evaluate((p) => {
+    (window as unknown as { __wqFake: { pick: string | null } }).__wqFake.pick = p;
+  }, path);
+  await page.getByRole("button", { name: "浏览…" }).click();
+  await expect(page.getByLabel("数据文件夹")).toHaveText(path);
+}
+
+test("App 首次启动 on wq-service: the default folder in the home folder, not made yet; 下一步 makes it and the settings remember it", async ({ page }) => {
+  await app(page);
+  await expect(page.getByLabel("数据文件夹")).toHaveText(defaultFolder());
+  await expect(facts(page)).toContainText("这个文件夹还不存在，下一步时会新建。");
+  await page.getByRole("button", { name: /导入自己的数据/ }).click();
+  await nextButton(page).click();
+  await expect(page.getByRole("list", { name: "步骤" }).locator('[aria-current="step"]')).toContainText("选择文件夹");
+  expect(existsSync(defaultFolder())).toBe(true);
+  expect(saved().home).toBe(defaultFolder());
+});
+
+test("App 首次启动 on wq-service: the Python version's data folder is refused with the backend's reason; no 下一步, nothing saved", async ({ page }) => {
+  await app(page);
+  await choose(page, env("WQ_DEMO_HOME"));
+  await expect(blocked(page)).toContainText("Python 版");
+  await expect(nextButton(page)).toBeDisabled();
+  expect(existsSync(settings()) ? saved().home : undefined).toBeUndefined();
+});
+
+test("App 首次启动 on wq-service: a folder inside one of the App's own (--protected) is refused with what to do; the default folder then goes on", async ({ page }) => {
+  const inside = join(env("WQ_RUST_PROTECTED").split(delimiter)[0]!, "data");
+  mkdirSync(inside, { recursive: true });
+  await app(page);
+  await choose(page, inside);
+  // The backend's hint when it gives one, else the refusal's code in the labels' words; the estimate, not ported yet,
+  // says so in an alert of its own.
+  const why = await page.evaluate(async (path) => {
+    const app = (window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    try {
+      await app.invoke("op", { name: "folder_check", request: { path } });
+      return null;
+    } catch (e) {
+      return (e as { detail?: { code: string; hint?: string | null }[] }).detail?.[0] ?? null;
+    }
+  }, inside);
+  expect(why?.code).toBe("inside_app_folder");
+  const refused = page.getByRole("alert").filter({ hasText: why?.hint || "在程序自己的目录里" });
+  await expect(refused).toBeVisible();
+  await expect(nextButton(page)).toBeDisabled();
+  await choose(page, defaultFolder());
+  await expect(refused).toHaveCount(0);
+  await expect(nextButton(page)).toBeEnabled();
+});
+
+test("App 首次启动 on wq-service: the App's own data is recognised; 使用这份数据 switches to it and the settings remember it", async ({ page }) => {
+  await app(page);
+  await page.getByRole("button", { name: /使用已有的数据/ }).click();
+  await choose(page, env("WQ_RUST_APP_HOME"));
+  await expect(facts(page)).toContainText("这里已经有一份 WeQuant 数据");
+  await expect(blocked(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "使用这份数据" }).click();
+  await expect.poll(() => (existsSync(settings()) ? saved().home : undefined)).toBe(env("WQ_RUST_APP_HOME"));
+});

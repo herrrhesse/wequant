@@ -11,6 +11,7 @@ import { about, fillYears } from "./JobBar";
 import type { JobInfo, UpdateResult } from "../api/types.gen";
 import { localTime } from "../format";
 import { Help } from "./Help";
+import { Problem } from "./Problem";
 import { useLabels, type LabelBook } from "../labels";
 import { href } from "../router";
 import { tx, weekday } from "../text";
@@ -75,6 +76,9 @@ export function StatusBar({ right }: { right?: ReactNode }) {
           {s.last_trade_date && `（${weekday(s.last_trade_date)}）`}
           <span className="tag">{tx.status.version(s.data_version_name)}</span>
         </span>
+      ) : status.isError ? (
+        // Every page shows this bar: a data status that could not be read says why, not 正在读取… for good.
+        <Problem error={status.error} />
       ) : (
         <span className="status-day muted">{tx.app.loading}</span>
       )}

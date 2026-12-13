@@ -6,7 +6,7 @@ import { useState } from "react";
 import { useCall } from "../../api/client";
 import type { ScreenRow, StrategyInfo } from "../../api/types.gen";
 import { StatusBar } from "../../components/StatusBar";
-import { Problem } from "../../components/Problem";
+import { Problem, ReadFailed } from "../../components/Problem";
 import { useLabels } from "../../labels";
 import { follows, todayShow, type TodayShow } from "../../local";
 import { href } from "../../router";
@@ -121,6 +121,7 @@ function Followed() {
         <h2>{tt.follow.title}</h2>
         {day && <span className="small muted">{tt.follow.lead(cnDate(day), weekday(day))}</span>}
       </div>
+      <ReadFailed of={[list]} />
       {list.isSuccess && shown.length === 0 && (
         <div className="empty">
           <span>{tt.follow.empty}</span>
@@ -247,7 +248,7 @@ function Indexes() {
         <h2>{tt.index.title}</h2>
         {last && <span className="push small muted">{tt.index.lead(cnDate(last))}</span>}
       </div>
-      {bars.isError && <Problem error={bars.error} />}
+      <ReadFailed of={[status, bars]} />
       {bars.data &&
         INDEXES.map((code) => {
           const rows = bars.data.rows.filter((r) => r.code === code).slice(-60);

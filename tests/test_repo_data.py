@@ -13,6 +13,7 @@ ALLOWED = {
     "tests/data/resolutions_sample.toml",  # synthetic
     "wequant/rules/rules.toml",  # dated trading rules, written from the exchanges' published rules
     "tests/data/rule_examples.toml",  # synthetic, worked out by hand from rules.toml
+    "frontend/e2e/ops.json",  # e2e test names → the operations each calls, not data
 }
 
 

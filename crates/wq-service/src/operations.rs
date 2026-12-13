@@ -157,6 +157,14 @@ operations! {
     folder_check: FolderCheckRequest => FolderCheck = ops::folder_check::folder_check;
 }
 
+/// Every operation of the contract, the App's own included, by name, with whether the Rust version computes it.
+pub fn listed() -> Vec<(&'static str, bool)> {
+    let typed = OPERATIONS.iter().map(|o| (o.name, o.ported));
+    let mut all: Vec<_> = typed.chain(UNTYPED.iter().map(|name| (*name, false))).collect();
+    all.sort_unstable();
+    all
+}
+
 /// The operation called name.
 pub fn find(name: &str) -> Option<&'static Operation> {
     OPERATIONS.iter().find(|o| o.name == name)

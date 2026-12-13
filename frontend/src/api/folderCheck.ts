@@ -1,27 +1,15 @@
 // The folder check's shape and the parts of it that need no React (see folders.ts for the hooks): the setup's folder
-// step and the data page's 存储位置 read it. Until the backend hands over the schema file of the App-only items,
-// FolderCheck is written out here as agreed (2026-12-13); the generated type replaces it then.
+// step and the data page's 存储位置 read it. FolderCheck is generated from the App-only part of the contract
+// (contract/app-models.schema.json).
 import { ApiError } from "./http.ts";
-import type { BuildEstimate, Listing } from "./types.gen";
+import type { BuildEstimate, FolderCheck, Listing } from "./types.gen";
+
+export type { FolderCheck } from "./types.gen";
 
 /** missing: not there (made when used); empty: there, nothing in it; app_data: the desktop app's data, usable as it
  * is; python_data: the Python version's data folder, which the desktop app cannot read; incomplete: WeQuant data of
  * another format or with files missing; other: other files or folders, no WeQuant data. */
-export type FolderKind = "missing" | "empty" | "app_data" | "python_data" | "incomplete" | "other";
-
-export interface FolderCheck {
-  /** The folder as the backend writes paths (absolute, no trailing separator), comparable with setup_status.home. */
-  path: string;
-  kind: FolderKind;
-  /** For python_data, incomplete and other: what data_use_home would say when refusing it; else null. */
-  why: string | null;
-  /** Free space on its disk (for a missing folder, on the disk of its nearest parent there); null when unknown. */
-  free_bytes: number | null;
-  /** app_data only: what the folder takes on the disk; else null. */
-  data_bytes: number | null;
-  /** It has folders in it (moving data there makes a folder of its own inside). */
-  has_dirs: boolean;
-}
+export type FolderKind = FolderCheck["kind"];
 
 /** BuildEstimate's App-only field: about how much the build takes on the disk (estimated on the high side), null when
  * not known. Python's estimate has none; the desktop app's once data_build_estimate is ported there. */
