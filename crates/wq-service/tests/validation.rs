@@ -1,7 +1,8 @@
 //! Request bodies the Python version answered (fixtures/service_cases.json): the Rust version answers each with the
 //! same bytes, its static operations included; a request Python accepts for an operation not ported yet gets
 //! not_ported. The cases marked "expected" differ for the reason they give. The labels answer is compared without the
-//! error codes and version reasons only the App has (wq_service::app_only), and Python's has none of them. The fixture
+//! issue kinds, error codes and version reasons only the App has (wq_service::app_only), and Python's has none of
+//! them. The fixture
 //! is generated, not committed (D20): `uv run python -m tools.fixtures service`.
 
 use std::path::Path;
@@ -70,10 +71,10 @@ fn python_part(answer: &str) -> String {
     app_only::python_labels(JsonValue::parse(answer).unwrap()).to_json()
 }
 
-/// The codes of a labels answer's error_codes and version_reasons.
+/// The codes of a labels answer's issue_kinds, error_codes and version_reasons.
 fn codes(answer: &str) -> Vec<String> {
     let labels: Value = serde_json::from_str(answer).unwrap();
-    ["error_codes", "version_reasons"]
+    ["issue_kinds", "error_codes", "version_reasons"]
         .iter()
         .flat_map(|key| labels[key].as_array().unwrap().clone())
         .map(|entry| entry["code"].as_str().unwrap().to_string())
@@ -81,10 +82,8 @@ fn codes(answer: &str) -> Vec<String> {
 }
 
 fn app_only_codes() -> impl Iterator<Item = &'static str> {
-    app_only::ERROR_CODES
-        .iter()
-        .chain(app_only::VERSION_REASONS)
-        .map(|(code, _)| *code)
+    let listed = app_only::ERROR_CODES.iter().chain(app_only::VERSION_REASONS);
+    listed.map(|(code, _)| *code).chain(app_only::issue_kinds())
 }
 
 #[test]
@@ -106,5 +105,21 @@ fn every_app_only_code_and_reason_is_one_the_app_gives() {
     let rust = codes(&answer);
     for code in app_only_codes() {
         assert!(rust.iter().any(|c| c == code), "{code}");
+    }
+}
+
+#[test]
+fn labels_gives_each_app_issue_kind_its_wq_store_level() {
+    let (answer, _) = call_body(&Context::default(), "labels", b"{}");
+    let labels: Value = serde_json::from_str(&answer).unwrap();
+    for &(kind, level) in wq_store::roles::APP_ISSUE_KINDS {
+        let entries: Vec<&Value> = labels["issue_kinds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["code"] == kind)
+            .collect();
+        assert_eq!(entries.len(), 1, "{kind}");
+        assert_eq!(entries[0]["level"].as_str(), level.name(), "{kind}");
     }
 }

@@ -1575,3 +1575,32 @@ fn the_preclose_summary_counts_each_source_with_beijing_apart() {
     assert_eq!(found.beijing.none, count(1, 1, june, june));
     assert_eq!(found.beijing.sourced, Count::default());
 }
+
+/// The level table of docs/app-format.md ("data_issues 的级别"): every kind in backticks of a row, with its level.
+fn documented_levels() -> BTreeMap<String, String> {
+    let docs = include_str!("../../../docs/app-format.md");
+    let table = docs
+        .split("| 种类 | 级别 | 理由 |")
+        .nth(1)
+        .expect("the docs have the level table");
+    let rows = table.lines().skip(2).take_while(|line| line.starts_with('|'));
+    let mut levels = BTreeMap::new();
+    for row in rows {
+        let cells: Vec<&str> = row.split('|').map(str::trim).collect();
+        for kind in cells[1].split('`').skip(1).step_by(2) {
+            assert!(
+                levels.insert(kind.to_string(), cells[2].to_string()).is_none(),
+                "{kind} twice"
+            );
+        }
+    }
+    levels
+}
+
+#[test]
+fn every_app_kind_has_the_level_the_docs_give_it() {
+    let levels = crate::roles::APP_ISSUE_KINDS
+        .iter()
+        .map(|(kind, level)| (kind.to_string(), level.name().unwrap_or("none").to_string()));
+    assert_eq!(levels.collect::<BTreeMap<_, _>>(), documented_levels());
+}
