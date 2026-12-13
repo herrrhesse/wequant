@@ -22,9 +22,27 @@ use crate::lock::{WriteLock, reader_path, try_unread};
 use crate::read::{
     MANIFEST, Matrix, SecuritiesDoc, Security, Store, VERSIONS, read_manifest, read_version, version_path,
 };
+use crate::roles::Issue;
 use crate::version::{BlockEntry, CalendarInfo, FileEntry, GridEntry, Manifest, Reason, VERSION_FORMAT, VersionDoc};
 
 pub(crate) const TMP: &str = "tmp";
+/// The issues file of these rows: one JSON line each, as the Python writer puts them (compact, UTF-8 as is), in
+/// strictly ascending (table, code, date, kind) order.
+pub fn issue_lines(issues: &[Issue]) -> Result<Vec<u8>> {
+    if let Some(pair) = issues.windows(2).find(|pair| pair[0].key() >= pair[1].key()) {
+        return Err(Error::Invalid(format!(
+            "issues out of order or repeated at {:?}",
+            pair[1].key()
+        )));
+    }
+    let mut bytes = Vec::new();
+    for issue in issues {
+        serde_json::to_writer(&mut bytes, issue).map_err(|e| Error::Invalid(e.to_string()))?;
+        bytes.push(b'\n');
+    }
+    Ok(bytes)
+}
+
 /// The folders data files live in; garbage collection looks only here.
 pub(crate) const DATA_DIRS: [&str; 4] = ["axis", "grid", "meta", "issues"];
 
@@ -228,6 +246,11 @@ impl Writer {
             },
         );
         Ok(())
+    }
+
+    /// issues: the rows as [`issue_lines`] writes them.
+    pub fn put_issues(&mut self, issues: &[Issue]) -> Result<()> {
+        self.put_json(fields::ISSUES, &issue_lines(issues)?)
     }
 
     /// A grid field over the whole calendar and code axis (put_calendar and put_codes first), split into one block per

@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::check::read_check;
 use crate::date;
@@ -44,8 +44,8 @@ pub const BUILT_IN_REASONS: &[&str] = &[
 
 // ------------------------------------------------------------------ data issues
 
-/// One data_issues row of a version (issues/<sha256>.jsonl).
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+/// One data_issues row of a version (issues/<sha256>.jsonl), its fields in the order the file's lines hold them.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Issue {
     pub table: String,
     pub code: String,
@@ -57,7 +57,8 @@ pub struct Issue {
 }
 
 impl Issue {
-    fn key(&self) -> (&str, &str, &str, &str) {
+    /// (table, code, date, kind): the file's order, and unique within it.
+    pub fn key(&self) -> (&str, &str, &str, &str) {
         (&self.table, &self.code, &self.date, &self.kind)
     }
 
