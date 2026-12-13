@@ -22,9 +22,10 @@
 //!   `csp <count>`: the CSP violations the page met from its first load until here, recorded by an init script that
 //!   runs before the page's own (CSP_WATCH); then one `blocked <JSON>` line for each of the first 20 of them;
 //!   `csp unwatched` if the init script did not run;
-//!   `csp-probe <outcome>`: whether the CSP is in force: the page evaluates a string, which `script-src 'self'`
-//!   forbids: `blocked` (refused, and the watch saw the violation), `allowed` (no CSP, as on the dev server), or
-//!   `unseen` (refused, but the watch saw nothing);
+//!   `csp-probe <outcome>`: whether the CSP is in force: an inline script is added to the page, which
+//!   `script-src 'self'` forbids: `blocked` (refused, and the watch saw the violation), `allowed` (no CSP, as on the
+//!   dev server), or `unseen` (refused, but the watch saw nothing). Not an eval: WebView2 lets a script the app runs
+//!   through window.eval evaluate strings under any CSP, so an eval there says nothing about the page's CSP;
 //!   `done` after them, then the app exits; or `error <what>`, and the app exits with 1.
 
 use std::io::Write;
@@ -76,18 +77,18 @@ const CSP_WATCH: &str = r#"(() => {
 })();"#;
 /// The violations so far, or null without the watch.
 const CSP_SEEN: &str = r#"window.__wqCsp ? { count: window.__wqCsp.count, seen: window.__wqCsp.seen } : null"#;
-/// Evaluate a string, which `script-src 'self'` forbids, and remember the count before it and whether it ran.
+/// Add an inline script to the page, which `script-src 'self'` forbids (it has neither a hash nor Tauri's nonce), and
+/// remember the count before it and whether it ran: an inline script runs as it is added, or is refused.
 const CSP_PROBE: &str = r#"(() => {
   const csp = window.__wqCsp;
   csp.probe = { before: csp.count, ran: false };
-  try {
-    csp.probe.ran = (0, eval)("true");
-  } catch {
-    csp.probe.ran = false;
-  }
+  const script = document.createElement("script");
+  script.textContent = "window.__wqCsp.probe.ran = true;";
+  document.head.appendChild(script);
+  script.remove();
   return true;
 })()"#;
-/// The probe has run (it does all of it at once); it evaluated the string; its violation has been recorded.
+/// The probe has run (it does all of it at once); its inline script ran; its violation has been recorded.
 const CSP_PROBED: &str = r#"window.__wqCsp.probe !== null"#;
 const CSP_PROBE_RAN: &str = r#"window.__wqCsp.probe.ran === true"#;
 const CSP_PROBE_SEEN: &str = r#"window.__wqCsp.count > window.__wqCsp.probe.before"#;

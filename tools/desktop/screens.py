@@ -82,9 +82,9 @@ DEV_ORIGIN = f"http://127.0.0.1:{WEB_PORT}"
 # The IPC check's lines: `op` answers labels (ported in wq-service), so the command, the capability and the IPC
 # channel work, and the page heard the app's job event and stopped listening.
 IPC_EXPECTED = ["ipc answered", "event heard"]
-# The CSP check's lines, bundled or not: no violation on any page or in the IPC check; and a string the page evaluates
-# is refused where the CSP is in force (the bundled build) and runs where it is not (Tauri leaves devUrl alone), so the
-# count of 0 is not a watch that sees nothing.
+# The CSP check's lines, bundled or not: no violation on any page or in the IPC check; and an inline script added to
+# the page is refused where the CSP is in force (the bundled build) and runs where it is not (Tauri leaves devUrl
+# alone), so the count of 0 is not a watch that sees nothing.
 CSP_EXPECTED = {True: ["csp 0", "csp-probe blocked"], False: ["csp 0", "csp-probe allowed"]}
 # Windows: the screen at 1920x1080 (the runner's is smaller than the window), then its size, as "<result> <w> <h>".
 SET_SCREEN = r"""
