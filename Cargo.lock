@@ -5201,6 +5201,7 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "wq-rules",
+ "wq-source",
  "wq-store",
 ]
 
@@ -5233,6 +5234,7 @@ dependencies = [
  "serde_json",
  "speedate",
  "strum",
+ "wq-store",
 ]
 
 [[package]]

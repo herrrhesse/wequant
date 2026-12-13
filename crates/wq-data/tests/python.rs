@@ -199,7 +199,7 @@ fn limits_are_the_exporters() {
 #[test]
 fn breaches_are_the_limit_checks() {
     for home in homes() {
-        let mut found = home.derived.breaches.clone();
+        let mut found: Vec<Cell> = home.derived.breaches.iter().map(|b| b.cell).collect();
         found.sort_by_key(|&(r, c)| (c, r));
         assert_eq!(found, home.python_breaches(), "{}", home.name);
     }
@@ -223,14 +223,14 @@ fn the_fixtures_hold_every_case() {
         h.derived
             .breaches
             .iter()
-            .filter(|c| h.inputs.voided.contains(c))
+            .filter(|b| h.inputs.voided.contains(&b.cell))
             .count()
     });
     let voids_alone = count(&|h| {
         h.inputs
             .voided
             .iter()
-            .filter(|c| !h.derived.breaches.contains(c))
+            .filter(|c| !h.derived.breaches.iter().any(|b| b.cell == **c))
             .count()
     });
     let dropped = count(&|h| h.inputs.dropped.len());

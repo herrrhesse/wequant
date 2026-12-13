@@ -16,7 +16,8 @@ pub(crate) fn civil(days: i64) -> (i64, u32, u32) {
     (year, month, day)
 }
 
-/// Days from 1970-01-01 to (year, month, day) (Howard Hinnant's days_from_civil).
+/// Days from 1970-01-01 to (year, month, day) (Howard Hinnant's days_from_civil); the fake server's and the tests'.
+#[cfg(any(test, feature = "fake"))]
 pub(crate) fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let year = if month <= 2 { year - 1 } else { year };
     let era = year.div_euclid(400);

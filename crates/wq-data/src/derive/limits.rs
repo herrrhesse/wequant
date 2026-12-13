@@ -9,13 +9,13 @@ use wq_rules::limits::{Bar, Limit, UNKNOWN, price_limit};
 use wq_store::Matrix;
 use wq_store::fields::{NA_I32, NO_BAR};
 
-use super::{Cell, Inputs, row_on_or_after};
+use super::{Breach, Inputs, row_on_or_after};
 
 pub struct Limits {
     pub state: Matrix<i8>,
     pub up: Matrix<i32>,
     pub down: Matrix<i32>,
-    pub breaches: Vec<Cell>,
+    pub breaches: Vec<Breach>,
 }
 
 /// Each bar's limits by the packaged rule book. In Python's order: the check finds the bars outside their limits
@@ -53,7 +53,12 @@ pub fn limits(inputs: &Inputs) -> Limits {
                 known(inputs.high.get(row, col)).map(i64::from),
                 known(inputs.low.get(row, col)).map(i64::from),
             ) {
-                out.breaches.push((row, col));
+                out.breaches.push(Breach {
+                    cell: (row, col),
+                    up: limit.up,
+                    down: limit.down,
+                    rule: limit.rule,
+                });
             }
             let limit = if voided.get(row, col) { void(limit) } else { limit };
             out.state.set(row, col, limit.state);
