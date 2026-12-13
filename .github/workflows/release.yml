@@ -1,0 +1,116 @@
+# A release of the desktop app, from a v* tag: the deb and the NSIS installer signed with the release key, and a DRAFT
+# GitHub release with them, latest.json (one entry per install format), SHA256SUMS.txt and the release notes. The user
+# reviews the draft and publishes it; installed apps only see it then (releases/latest/download/latest.json).
+#
+# Needs the release key: the public half committed in src-tauri/tauri.conf.json (plugins.updater.pubkey), the private
+# half in the secrets TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD. Without both, the build stops
+# before compiling anything (tools/desktop/ci.py build --release). The repository variable WQ_UPDATE_MIRROR, when set,
+# is the second address the app looks for updates at.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  installers:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            bundle: deb
+          - os: windows-latest
+            bundle: nsis
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_STRIP: "symbols"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: The tag is the workspace's version (Cargo.toml), which the app shows in 关于
+        shell: bash
+        run: |
+          version="$(python tools/desktop/ci.py version)"
+          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} but Cargo.toml's workspace version is ${version}"
+            exit 1
+          fi
+      - name: WebKitGTK, and objdump for the glibc check
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev binutils
+      - name: The toolchain rust-toolchain.toml names
+        run: rustup toolchain install
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: frontend
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: tauri-cli@2.13.0
+      - name: The installer, signed with the release key
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          WQ_UPDATE_MIRROR: ${{ vars.WQ_UPDATE_MIRROR }}
+        run: python tools/desktop/ci.py build --release --version "${GITHUB_REF_NAME#v}" --bundles ${{ matrix.bundle }} --out "${{ runner.temp }}/installers"
+      - name: The newest glibc the deb needs, at most Ubuntu 22.04's 2.35
+        if: runner.os == 'Linux'
+        shell: bash
+        run: python tools/desktop/ci.py glibc "${{ runner.temp }}"/installers/*.deb --max 2.35
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ runner.os }}
+          path: ${{ runner.temp }}/installers
+          retention-days: 7
+
+  publish:
+    needs: installers
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installers-*
+          path: ${{ runner.temp }}/installers
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: latest.json, SHA256SUMS.txt and the release notes, checked against the committed public key
+        shell: bash
+        run: |
+          python tools/desktop/ci.py assets --version "${GITHUB_REF_NAME#v}" --out "${{ runner.temp }}/release" \
+            "${{ runner.temp }}/installers/installers-Linux" "${{ runner.temp }}/installers/installers-Windows"
+          python tools/desktop/ci.py check-assets "${{ runner.temp }}/release" --version "${GITHUB_REF_NAME#v}" --pubkey-from-config
+      - name: A draft release (the user publishes it)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "${{ runner.temp }}/release"
+          gh release create "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --draft --verify-tag \
+            --title "WeQuant 微框 ${GITHUB_REF_NAME#v}" --notes-file release-notes.md \
+            ./*.deb ./*-setup.exe latest.json SHA256SUMS.txt

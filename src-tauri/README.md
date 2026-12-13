@@ -4,7 +4,7 @@
 
 ## 构建
 
-- Linux 需要 `libwebkit2gtk-4.1-dev librsvg2-dev`；打 AppImage 还需要 `patchelf file xdg-utils`。Windows 只需要 Rust 和 Node。
+- Linux 需要 `libwebkit2gtk-4.1-dev librsvg2-dev`。Windows 只需要 Rust 和 Node。
 - 安装 Tauri 命令行：`cargo install tauri-cli --version 2.13.0 --locked`。
 - 桌面版不在默认构建里，单独编译或测试要加 `-p wq-app`，例如 `cargo test -p wq-app`。
 
@@ -18,7 +18,9 @@
 
 ## 安装包
 
-`cargo tauri build` 先构建界面，再把安装包写到 `target/release/bundle/`。GitHub Actions 在 Windows 和 Linux 上都会构建一遍，并测试自动更新。
+`cargo tauri build` 先构建界面，再把安装包写到 `target/release/bundle/`：Windows 上是 NSIS 安装程序（装在当前用户的目录里，不需要管理员权限），Linux 上是 deb。GitHub Actions 在两个系统上都会构建一遍，并测试自动更新。
+
+发布：推一个和 `Cargo.toml` 版本一致的 tag（如 `v0.2.0`），`.github/workflows/release.yml` 会用发布密钥签名，建一个草稿 release，检查后手动发布。发布密钥的公钥在 `tauri.conf.json` 的 `plugins.updater.pubkey`，私钥放在仓库的 secrets 里；缺任何一个，发布都会失败。
 
 ## 第三方许可证
 

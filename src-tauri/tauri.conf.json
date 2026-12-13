@@ -37,14 +37,15 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi", "appimage", "deb"],
+    "targets": ["nsis", "deb"],
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png", "icons/icon.ico"],
     "resources": { "../frontend/public/THIRD-PARTY-LICENSES.md": "THIRD-PARTY-LICENSES.md" },
     "category": "Finance",
     "shortDescription": "A股量化研究：选股、回测、看结果",
     "license": "MIT",
     "windows": {
-      "nsis": { "installMode": "currentUser", "languages": ["SimpChinese", "English"] }
+      "webviewInstallMode": { "type": "embedBootstrapper", "silent": true },
+      "nsis": { "installMode": "currentUser", "languages": ["SimpChinese", "English"], "displayLanguageSelector": false }
     },
     "linux": {
       "deb": { "section": "misc" }
@@ -53,6 +54,7 @@
   "plugins": {
     "updater": {
       "pubkey": "",
+      "requireSignedVersion": true,
       "endpoints": ["https://github.com/herrrhesse/wequant/releases/latest/download/latest.json"]
     }
   }
