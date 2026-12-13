@@ -15,6 +15,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![ops::op]);
+    #[cfg(feature = "screens")]
+    let builder = builder.plugin(screens::plugin());
     #[cfg(any(feature = "update-test", feature = "screens"))]
     let builder = builder.setup(|app| {
         #[cfg(feature = "update-test")]
