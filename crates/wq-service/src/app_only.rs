@@ -40,6 +40,14 @@ pub const VERSION_REASONS: &[(&str, &str)] = &[
     ),
 ];
 
+/// Answers the App gives where the Python version answers otherwise, each by its error code with why.
+pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[(
+    "not_json",
+    "a body nesting deeper than 1000 levels (wq_service::pyjson::MAX_DEPTH): json.loads reads 9,996 levels and fails \
+     past them with a plain-text 500; the App refuses past 1000 so that reading, checking and dropping a request stay \
+     well within a 2 MB stack",
+)];
+
 /// Issue kinds only the App records: its merge flags or skips rows where the Python merge stops for a decision, and only
 /// it refills empty cells from the raw layer (wq_store::roles::APP_ISSUE_KINDS, with their levels).
 pub fn issue_kinds() -> impl Iterator<Item = &'static str> {

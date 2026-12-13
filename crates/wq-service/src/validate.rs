@@ -29,6 +29,7 @@ pub fn validated(model: &str, request: &PyValue) -> Result<JsonValue, (Vec<Error
     let mut validator = Validator {
         defs,
         errors: Vec::new(),
+        guard: Guard::default(),
     };
     let mut loc = Vec::new();
     let found = validator.model(model, request, &mut loc);
@@ -74,9 +75,85 @@ fn fail<T>(kind: &'static str, message: impl Into<String>) -> Check<T> {
     Err((kind, message.into()))
 }
 
+/// pydantic-core's recursion guard over JsonValue, as each platform's build of it runs: a depth counter (a u8) and
+/// the objects in validation. A refusal undoes neither, so both carry on to the rest of the request: on Windows the
+/// counter stays one level higher, and everywhere a refused object CPython shares between equal values (Shared) is
+/// refused again wherever it recurs, as a cycle. pydantic-core's RECURSION_GUARD_LIMIT is itself platform-specific
+/// (255, but 99 on Windows), so the App answers on each as the Python version there does.
+#[derive(Default)]
+struct Guard {
+    depth: u8,
+    refused: Vec<Shared>,
+}
+
+/// An object json.loads gives every equal value: None, True, False, an int from -5 to 256, a str of at most one
+/// char below U+0100 (CPython's cached ones). Any other value is an object of its own, which cannot recur.
+#[derive(PartialEq)]
+enum Shared {
+    None,
+    Bool(bool),
+    Int(i64),
+    Str(Option<char>),
+}
+
+impl Shared {
+    fn of(value: &PyValue) -> Option<Shared> {
+        match value {
+            PyValue::Null => Some(Shared::None),
+            PyValue::Bool(b) => Some(Shared::Bool(*b)),
+            PyValue::Int(i) if (-5..=256).contains(i) => Some(Shared::Int(*i)),
+            PyValue::Str(s) => match s.chars().collect::<Vec<_>>()[..] {
+                [] => Some(Shared::Str(None)),
+                [c] if u32::from(c) < 0x100 => Some(Shared::Str(Some(c))),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+impl Guard {
+    /// RecursionGuard::new: the error type of a value refused, else Ok (and leave() once it is validated).
+    fn enter(&mut self, value: &PyValue) -> Result<(), (&'static str, &'static str)> {
+        let shared = Shared::of(value);
+        if shared.as_ref().is_some_and(|s| self.refused.contains(s)) {
+            return Err(("recursion_loop", "Recursion error - cyclic reference detected"));
+        }
+        if self.incr_depth() {
+            self.refused.extend(shared);
+            return Err((
+                "recursion_depth_exceeded",
+                "Recursion error - maximum validation depth exceeded",
+            ));
+        }
+        Ok(())
+    }
+
+    /// incr_depth as this platform's build has it: true when the limit is hit.
+    fn incr_depth(&mut self) -> bool {
+        if cfg!(windows) {
+            self.depth = self.depth.saturating_add(1);
+            self.depth > 99
+        } else {
+            match self.depth.checked_add(1) {
+                Some(depth) => {
+                    self.depth = depth;
+                    false
+                }
+                None => true,
+            }
+        }
+    }
+
+    fn leave(&mut self) {
+        self.depth = self.depth.saturating_sub(1);
+    }
+}
+
 struct Validator<'a> {
     defs: &'a Object,
     errors: Vec<LineError>,
+    guard: Guard,
 }
 
 impl Validator<'_> {
@@ -86,6 +163,45 @@ impl Validator<'_> {
             message,
             loc: loc.to_vec(),
         });
+    }
+
+    /// pydantic's JsonValue: any JSON, each value through the recursion guard (Guard), the loc naming each list
+    /// ("list", index) and dict ("dict", key) on the way.
+    fn free(&mut self, input: &PyValue, loc: &mut Vec<Loc>) -> Option<JsonValue> {
+        if let Err((kind, message)) = self.guard.enter(input) {
+            self.error(kind, message.to_string(), loc);
+            return None;
+        }
+        let found = self.free_within(input, loc);
+        self.guard.leave();
+        found
+    }
+
+    fn free_within(&mut self, input: &PyValue, loc: &mut Vec<Loc>) -> Option<JsonValue> {
+        let mut step = |tag: &str, at: Loc, item: &PyValue, this: &mut Self| {
+            loc.extend([Loc::from(tag), at]);
+            let found = this.free(item, loc);
+            loc.truncate(loc.len() - 2);
+            found
+        };
+        match input {
+            PyValue::List(items) => {
+                let found: Vec<_> = items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| step("list", i.into(), item, self))
+                    .collect();
+                found.into_iter().collect::<Option<_>>().map(JsonValue::Array)
+            }
+            PyValue::Dict(pairs) => {
+                let found: Vec<_> = pairs
+                    .iter()
+                    .map(|(key, item)| Some((key.clone(), step("dict", key.as_str().into(), item, self)?)))
+                    .collect();
+                found.into_iter().collect::<Option<_>>().map(JsonValue::Object)
+            }
+            other => Some(to_json(other)),
+        }
     }
 
     /// A model (its def's name): a dict with its fields, no others, then its validator.
@@ -145,7 +261,7 @@ impl Validator<'_> {
         if let Some(reference) = schema.get("$ref").and_then(JsonValue::as_str) {
             let name = reference.trim_start_matches("#/$defs/");
             return if name == "JsonValue" {
-                Some(to_json(input))
+                self.free(input, loc)
             } else {
                 self.model(name, input, loc)
             };
@@ -432,7 +548,6 @@ fn repr(value: &JsonValue) -> String {
 
 /// A literal: equal to one of the values (literal_error lists them as Python reprs: 'a', 'b' or 'c').
 fn literal(choices: &[JsonValue], input: &PyValue) -> Check<JsonValue> {
-    let value = to_json(input);
     let same = |c: &JsonValue| match (c, input) {
         (JsonValue::String(a), PyValue::Str(b)) => a == b,
         (JsonValue::Number(a), PyValue::Int(b)) => a.as_i64() == Some(*b),
@@ -440,7 +555,7 @@ fn literal(choices: &[JsonValue], input: &PyValue) -> Check<JsonValue> {
         _ => false,
     };
     if choices.iter().any(same) {
-        return Ok(value);
+        return Ok(to_json(input)); // a scalar: a list or a dict is never a choice, however deep
     }
     let shown: Vec<String> = choices.iter().map(repr).collect();
     let expected = match shown.split_last() {

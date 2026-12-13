@@ -104,6 +104,16 @@ mod tests {
         assert!(answer(&Context::default(), "labels", Value::Null).unwrap()["error_codes"].is_array());
     }
 
+    /// Tauri reads a command's arguments with serde_json, which refuses 128 levels or more unless a crate turns on
+    /// its unbounded_depth feature; only the build tools do (cargo_metadata, through tauri-utils). A deep request is
+    /// refused there, before wq-service's own limit (pyjson::MAX_DEPTH).
+    #[test]
+    fn the_app_s_json_reader_keeps_its_depth_limit() {
+        let deep = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
+        assert!(serde_json::from_str::<Value>(&deep(127)).is_ok());
+        assert!(serde_json::from_str::<Value>(&deep(128)).is_err());
+    }
+
     #[test]
     fn an_operation_that_stopped_is_internal() {
         let error = stopped("panicked");

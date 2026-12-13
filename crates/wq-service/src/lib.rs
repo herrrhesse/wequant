@@ -66,7 +66,15 @@ pub fn call_in(
     name: &str,
     request: serde_json::Value,
 ) -> Result<serde_json::Value, serde_json::Value> {
-    match respond(context, name, || Ok(PyValue::from(request))) {
+    // Refused before respond, which drops the request unread when the name is unknown.
+    let request = match pyjson::nests_too_deep(&request) {
+        true => {
+            pyjson::drop_flat(request);
+            None
+        }
+        false => Some(request),
+    };
+    match respond(context, name, || request.map(PyValue::from).ok_or_else(too_deep)) {
         Ok(json) => Ok(serde_json::from_str(&json).expect("a result is JSON")),
         Err(failure) => Err(serde_json::to_value(&failure).expect("an ErrorBody serializes")),
     }
@@ -132,17 +140,28 @@ pub fn is_operation(name: &str) -> bool {
 /// The hint wq op gives an unknown operation.
 pub const UNKNOWN_HINT: &str = "没有这个操作，操作名单见 wequant schema";
 
+/// The hint of a body nesting deeper than pyjson::MAX_DEPTH, which only the App refuses (app_only::DIFFERENT_ANSWERS).
+pub const TOO_DEEP_HINT: &str = "请求嵌套的层数太多（超过 1000 层），请检查请求内容";
+
+fn not_json(error: impl std::fmt::Display) -> ErrorBody {
+    let message = format!("the body is not JSON: {error}");
+    usage(vec![ErrorDetail::new("not_json", message, vec![])], true)
+}
+
+/// not_json for a body nesting deeper than pyjson::MAX_DEPTH, with its hint.
+fn too_deep() -> ErrorBody {
+    let mut failure = not_json(pyjson::DecodeError::too_deep());
+    failure.detail[0].hint = Some(TOO_DEEP_HINT.to_string());
+    failure
+}
+
 /// app._body: the JSON object of the body, {} when it is blank; USAGE when it is not JSON or not an object.
 pub fn request_body(body: &[u8]) -> Result<PyValue, ErrorBody> {
-    let not_json = |error: String| {
-        let message = format!("the body is not JSON: {error}");
-        usage(vec![ErrorDetail::new("not_json", message, vec![])], true)
-    };
     if body.iter().all(|b| b" \t\n\r\x0b\x0c".contains(b)) {
         return Ok(PyValue::Dict(Vec::new()));
     }
     let text = pyjson::decode(body).map_err(not_json)?;
-    let found = pyjson::loads(&text).map_err(|e| not_json(e.to_string()))?;
+    let found = pyjson::loads(&text).map_err(|e| if e.is_too_deep() { too_deep() } else { not_json(e) })?;
     if !matches!(found, PyValue::Dict(_)) {
         let message = "the body is a JSON object of the request's fields";
         return Err(usage(vec![ErrorDetail::new("wrong_type", message, vec![])], true));
