@@ -157,7 +157,7 @@ fn prices_read_in_li_and_a_preclose_may_be_whole_li() {
     let bar = read(vec![row("sh.600000", &[("preclose", "10.0130")])]).rows[0]
         .bar
         .unwrap();
-    assert_eq!((bar.open, bar.high, bar.preclose), (10_000, 10_500, 10_013));
+    assert_eq!((bar.open, bar.high, bar.preclose), (10_000, 10_500, Some(10_013)));
     let malformed = read(vec![row("sh.600000", &[("preclose", "10.0125")])]);
     assert_eq!(kinds(&malformed), [("600000.SH", "row_malformed", "row_dropped")]);
 }
@@ -186,7 +186,7 @@ fn bar(volume: i64, amount: f64) -> Bar {
         high: 10_500,
         low: 9_800,
         close: 10_200,
-        preclose: 10_000,
+        preclose: Some(10_000),
         volume,
         amount,
         turn: f64::NAN,
@@ -245,7 +245,7 @@ fn an_average_outside_high_and_low_is_flagged() {
 #[test]
 fn a_preclose_not_in_whole_fen_is_flagged_beside_the_amount_flags() {
     let odd = Bar {
-        preclose: 10_005,
+        preclose: Some(10_005),
         ..bar(1000, 0.0)
     };
     assert_eq!(flags(&[(odd, SUSPENDED)], None), ["preclose_odd", "stale_volume"]);

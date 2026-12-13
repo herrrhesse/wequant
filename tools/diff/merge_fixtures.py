@@ -7,7 +7,7 @@ raw tables as {"fields", "rows"}: daily/<day>.json, daily_factor/<day>.json, adj
 stop names a kind is refused with it and has no version. flags.json at the root is the reference's flag table.
 
 Cases: plain days, factors, the adjustment check, limits, flagged rows, skipped rows and stocks, a chain of two
-updates, and one per stop. Every home holds a Beijing stock the merge leaves alone.
+updates, derived precloses, and one per stop. Every home holds a Beijing stock the merge leaves alone.
 
 Synthetic data only, fixed seeds; generated, not committed (D20): uv run python -m tools.fixtures merge.
 """
@@ -86,23 +86,24 @@ def _case(out: Path, scratch: Path, seed: int, case: Callable[[Market], list[Ste
     market.commit(store)
     _export(store, out / "base", scratch)
     _export(store, out / "expected", scratch)
+    derived = []  # (code, date, preclose_source) of every preclose the reference derived so far
     for k, step in enumerate(steps, start=1):
         raw = scratch / f"raw-{k}"
         _write_step(step, raw, out / "steps" / str(k))
         try:
-            merge(store, raw, step.days, step.factor_codes)
+            derived.append(merge(store, raw, step.days, step.factor_codes))
         except Stop as stop:
             if stop.kind != step.stop or k != len(steps):
                 raise
             continue
         if step.stop is not None:
             raise AssertionError(f"{out.name} step {k} should stop with {step.stop}")
-        _export(store, out / "expected", scratch)
+        _export(store, out / "expected", scratch, pl.concat(derived))
 
 
-def _export(store: Store, to: Path, scratch: Path) -> None:
+def _export(store: Store, to: Path, scratch: Path, derived: pl.DataFrame | None = None) -> None:
     cache = Path(tempfile.mkdtemp(prefix="cache-", dir=scratch))
-    export(store.home, to, cache=cache, created_at=STAMP, code_version_as=STAMPED)
+    export(store.home, to, cache=cache, created_at=STAMP, code_version_as=STAMPED, preclose_sources=derived)
 
 
 def _write_step(step: Step, raw_root: Path, out: Path) -> None:
@@ -195,6 +196,13 @@ class Market:
             close, bar_days = bar.close, [*bar_days, day]
         self.close[code] = close
         self._security(code, bar_days[0], bar_days[-1], BASE[first])
+
+    def odd_fen(self, code: str) -> None:
+        """Move the code's last base close up a fen when its fen count is even, so that half of it ends in 5 厘."""
+        bar = next(r for r in reversed(self.rows["bars"]) if r["code"] == code)
+        close = bar["close"] + 10 * (bar["close"] // 10 % 2 == 0)
+        bar |= {"close": close, "high": max(bar["high"], close)}
+        self.close[code] = close
 
     def unbarred(self, code: str, days: tuple[int, ...]) -> None:
         """A stock of the base with suspended status rows on those days and no bar at all."""
@@ -378,9 +386,9 @@ def factor_case(m: Market) -> list[Step]:
 
 
 def adjustment(m: Market) -> list[Step]:
-    """New prev closes against the base's last closes: one fen off on every SH stock (close_preclose_off, and the
-    base's last SH day snapshot_truncated), 5% off without an event on one SZ stock; an unknown prev close; state rows
-    of the base that no longer hold."""
+    """New prev closes against the base's last closes: one fen off on every SH stock but one without a preclose,
+    whose derived one is not checked (close_preclose_off, and the base's last SH day snapshot_truncated), 5% off
+    without an event on one SZ stock; an unknown prev close; state rows of the base that no longer hold."""
     sh = [f"{600010 + 10 * i}.SH" for i in range(22)]
     sz = ["000010.SZ", "000020.SZ", "000030.SZ"]
     for code in sh:
@@ -392,7 +400,7 @@ def adjustment(m: Market) -> list[Step]:
     m.issue("bars", "600010.SH", BASE[3], "close_preclose_off", "flagged", {"close": 1, "next_preclose": 2})
     m.issue("adj_factor", "000030.SZ", BASE[4], "event_missing", "flagged", {"factor_step": 1.0})
     d1, d2 = NEW[:2]
-    day1 = [m.traded(code, d1, pre=m.close[code] + 10) for code in sh]
+    day1 = [m.traded(code, d1, pre=m.close[code] + 10) for code in sh[:-1]] + [m.traded(sh[-1], d1, preclose="")]
     day1 += [m.traded("000010.SZ", d1, pre=fen(m.close["000010.SZ"] * 0.95))]
     day1 += [m.traded(code, d1) for code in sz[1:]]
     day2 = [m.traded(code, d2) for code in sh + sz]
@@ -523,6 +531,44 @@ def chain(m: Market) -> list[Step]:
     return [first_step, Step([d3], ["300020.SZ"], _days({d3: day3}), _quiet(d3), {"300020.SZ": factors()})]
 
 
+def preclose(m: Market) -> list[Step]:
+    """Snapshot rows without a preclose, each derived from the bar before: its close (two days running; after a
+    suspension; a zero preclose; a bar above its limit; after an event on the bar before's own day), its close over a
+    new factor step rounded half-up from a tie at 5 厘, its close on a day a daily factor table lists an event the unusable factors lack; none on a new stock's
+    first bar. A later update rebuilds those factors with the event: the derived preclose stays as it was."""
+    for code in ("600010.SH", "600020.SH", "600040.SH", "000010.SZ", "000020.SZ", BJ):
+        m.stock(code)
+    m.stock("600030.SH", suspended={len(BASE) - 1})
+    m.stock("600050.SH", events={len(BASE) - 1: 1.1})
+    m.odd_fen("600020.SH")
+    m.close["300010.SZ"] = 12_000
+    d1, d2, d3 = NEW
+    half = m.close["600020.SH"] // 20 * 10  # half its close, cut to the fen
+    empty = {"preclose": ""}
+    day1 = [
+        m.traded("600010.SH", d1) | empty,
+        m.traded("600020.SH", d1, pre=half) | empty,
+        m.traded("600030.SH", d1) | empty,
+        m.traded("600040.SH", d1, preclose="0.000"),
+        m.traded("600050.SH", d1) | empty,
+        m.traded("000010.SZ", d1) | empty,
+        _above(m, "000020.SZ", d1) | empty,
+        m.traded("300010.SZ", d1) | empty,
+    ]
+    day2 = [m.traded("600010.SH", d2) | empty]
+    day2 += [m.traded(code, d2) for code in ("600020.SH", "600030.SH", "600040.SH", "000010.SZ", "000020.SZ")]
+    tables = {
+        "600020.SH": factors(factor_row("600020.SH", BASE[0], "1.000000"), factor_row("600020.SH", d1, "2.000000")),
+        "300010.SZ": factors(),
+    }
+    listed = factors(factor_row("600020.SH", d1, "2.000000"), factor_row("000010.SZ", d1, "1.100000"))
+    codes = sorted([*tables, "000010.SZ"])  # 000010.SZ without its own table: unusable, its factors kept
+    first = Step([d1, d2], codes, _days({d1: day1, d2: day2}), {d1: listed, d2: factors()}, tables)
+    day3 = [m.traded(code, d3) for code in ("600010.SH", "600020.SH", "000010.SZ", "300010.SZ")]
+    rebuilt = factors(factor_row("000010.SZ", BASE[0], "1.000000"), factor_row("000010.SZ", d1, "1.100000"))
+    return [first, Step([d3], ["000010.SZ"], _days({d3: day3}), _quiet(d3), {"000010.SZ": rebuilt})]
+
+
 def stopped(kind: str, change: Callable[[Step], None]) -> Callable[[Market], list[Step]]:
     """A case of one step that stops with kind, change making its input unusable."""
 
@@ -597,6 +643,7 @@ CASES = {  # name: seed, case
     "flagged": (25, flagged),
     "skipped": (26, skipped),
     "chain": (27, chain),
+    "preclose": (28, preclose),
     "stop-no-days": (31, stopped("no_days", _no_days)),
     "stop-day-present": (32, stopped("day_present", _present)),
     "stop-calendar-hole": (33, stopped("calendar_hole", _hole)),

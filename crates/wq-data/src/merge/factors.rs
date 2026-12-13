@@ -257,7 +257,7 @@ fn audit(code: &str, new: &[Event], old: &[Event], source: &str) -> Vec<Issue> {
 }
 
 /// YYYY-MM-DD of a real day.
-fn ex_date(text: &str) -> Option<i32> {
+pub fn ex_date(text: &str) -> Option<i32> {
     let digits = text
         .bytes()
         .enumerate()

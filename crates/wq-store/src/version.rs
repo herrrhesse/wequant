@@ -18,8 +18,8 @@ pub const RELIABLE: &str = "reliable";
 /// The format of a version: of versions/<id>.json and of everything it lists (the tables' columns, the grid fields,
 /// meta/securities, which repeats the number). Any change to what a version holds takes the next number, and readers
 /// refuse a version of another number by name rather than by whatever field it lacks. 2: meta/securities gained
-/// list_days_bound.
-pub const VERSION_FORMAT: u32 = 2;
+/// list_days_bound. 3: the grid gained preclose_source.
+pub const VERSION_FORMAT: u32 = 3;
 
 /// manifest.json: the version readers open, the one before it, and the versions marked for a further role
 /// (candidate, reliable). Every version one of them names is kept; no other is.

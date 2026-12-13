@@ -1,6 +1,7 @@
 """The App's checks of one day's snapshot rows: a row or a stock breaking a convention is skipped and recorded, never
 a reason to stop. What passes goes to wequant's merge as text; a dropped bar's prices are blanked so the row still
-merges its status, a malformed status is blanked so the bar still merges."""
+merges its status, a malformed status is blanked so the bar still merges, an empty or zero preclose is blanked for the
+reference to derive."""
 
 from __future__ import annotations
 
@@ -111,7 +112,7 @@ def _row(day, code, row, source, out) -> None:
 
 def _bar_check(row: dict) -> tuple[str, str] | None:
     """(kind, check) of the first check dropping the row's bar: the volume, then on a traded row the price texts and
-    missing or non-positive values."""
+    missing or non-positive prices and amount (a missing preclose is derived instead)."""
     if not VOLUME_TEXT.fullmatch(row["volume"]):
         return "row_malformed", "volume"
     if row["volume"] == "" or int(row["volume"]) == 0:
@@ -122,15 +123,18 @@ def _bar_check(row: dict) -> tuple[str, str] | None:
         return "row_malformed", "preclose"
     if not NUMBER_TEXT.fullmatch(row["amount"]):
         return "row_malformed", "amount"
-    if any(row[f] == "" for f in (*PRICES, "preclose", "amount")):
+    if any(row[f] == "" for f in (*PRICES, "amount")):
         return "price_missing", "price_missing"
-    if min(li(row[p], 2) for p in PRICES) <= 0 or li(row["preclose"], 3) <= 0:
+    if min(li(row[p], 2) for p in PRICES) <= 0:
         return "price_missing", "price_missing"
     return None
 
 
 def _kept(day, code, row, source, out) -> dict:
-    """A traded row whose bar is kept: price_order flagged, a malformed turn recorded and blanked."""
+    """A traded row whose bar is kept: an empty or zero preclose blanked, price_order flagged, a malformed turn
+    recorded and blanked."""
+    if row["preclose"] == "" or li(row["preclose"], 3) <= 0:
+        row = row | {"preclose": ""}
     o, h, low, c = (li(row[p], 2) for p in PRICES)
     if not (low <= min(o, c) and max(o, c) <= h):
         out.issues.append(

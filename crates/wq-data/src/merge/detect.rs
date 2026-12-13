@@ -35,11 +35,8 @@ pub fn flags(bars: &[Merged], previous: &BTreeMap<&str, (i64, f64)>, source: &st
         before = Some((merged.code, bar.volume, bar.amount));
         let flag =
             |kind: &str, detail: String| issue("bars", merged.code, merged.day, kind, "flagged", Some(detail), source);
-        if bar.preclose % 10 != 0 {
-            issues.push(flag(
-                "preclose_odd",
-                dumps(&[("preclose", Json::Int(bar.preclose.into()))]),
-            ));
+        if let Some(preclose) = bar.preclose.filter(|p| p % 10 != 0) {
+            issues.push(flag("preclose_odd", dumps(&[("preclose", Json::Int(preclose.into()))])));
         }
         let paid_for = [("volume", Json::Int(bar.volume)), ("amount", Json::Float(bar.amount))];
         let stale = merged.status.is_some_and(|s| s.tradestatus == 0) && bar.amount == 0.0;

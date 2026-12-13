@@ -26,7 +26,7 @@ from pathlib import Path
 import numpy as np
 
 from tools import demo_home
-from tools.app_export import appfmt
+from tools.app_export import appfmt, preclose
 from tools.app_export.export import _grid, export
 from wequant.data.store import Store
 from wequant.panel import load_panel
@@ -55,8 +55,9 @@ def _expected(home: Path, cache: Path) -> dict:
     floats |= {f"index_close:{c}": panel.index_close(c) for c in ("000300.SH",)}
     integers = {f: getattr(panel, f) for f in ("status", "list_days", "delisting")}
     integers["st"] = np.asarray(panel._src.array("st"))[rows][:, cols]
-    for name in ("tradestatus", "limit_state"):  # not panel fields: placed as the exporter places them
-        integers[name] = np.asarray(_grid(panel._src, appfmt.FIELD[name]))[rows][:, cols]
+    found = preclose.sources(panel._src.scan("bars"), panel._src.scan("adj_factor"))
+    for name in ("tradestatus", "limit_state", "preclose_source"):  # not panel fields: placed as the exporter does
+        integers[name] = np.asarray(_grid(panel._src, appfmt.FIELD[name], found))[rows][:, cols]
     indexes = sorted(set(Store(home).read_table("index_members")["index_code"]))
     integers |= {f"member:{i}": panel.member(i) for i in indexes}
     status = np.asarray(panel.status)

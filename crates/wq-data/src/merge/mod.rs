@@ -13,6 +13,7 @@ mod flags;
 mod grid;
 mod issues;
 mod limit;
+mod preclose;
 mod securities;
 mod snapshot;
 #[cfg(test)]
@@ -132,6 +133,14 @@ pub fn plan(store: &Store, raw: &RawInput, params: &Params) -> Result<Plan> {
     let (factors, factor_issues) =
         factors::merge(&base_factors, raw, &params.factor_codes, &around, last_day, &source)?;
     record.extend(factor_issues);
+    preclose::derive(
+        &mut grids,
+        &rows,
+        &bar_rows,
+        &factors,
+        &listed_events(raw, &column),
+        &calendar,
+    );
     record.extend(flags(&snapshots, &days, &rows, &bar_rows, &column, &grids, &source));
     let (state, conflicts) = {
         let version = Version {
@@ -209,6 +218,7 @@ pub fn commit(root: &Path, plan: Plan, created_at: Option<String>) -> Result<u64
         writer.put_field(name, grid)?;
     }
     writer.put_field("preclose", &g.preclose)?;
+    writer.put_field("preclose_source", &g.preclose_source)?;
     writer.put_field("volume", &g.volume)?;
     writer.put_field("amount", &g.amount)?;
     writer.put_field("turn", &g.turn)?;
@@ -387,6 +397,20 @@ fn flags(
         }
     }
     detect::flags(&merged, &previous, source)
+}
+
+/// Each column's ex_dates as the merge's daily factor tables list them (rows of codes off the axis or with a
+/// malformed date left out).
+fn listed_events(raw: &RawInput, column: &HashMap<&str, usize>) -> preclose::Listed {
+    let mut listed: preclose::Listed = vec![Vec::new(); column.len()];
+    for row in raw.daily_factors.values().flat_map(|t| &t.rows) {
+        let code = codes::from_baostock(&row[0]);
+        let col = code.as_deref().and_then(|c| column.get(c));
+        if let (Some(&col), Some(day)) = (col, factors::ex_date(&row[1])) {
+            listed[col].push(day);
+        }
+    }
+    listed
 }
 
 /// The cells of the dropped bars of codes on the axis.

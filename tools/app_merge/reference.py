@@ -4,7 +4,8 @@ to match byte for byte once both are in the App format (tools.diff.merge_fixture
 wequant.data.merge.plan_merge merges; around it come the App's rules. A whole input the merge cannot use stops it
 (Stop). Rows and stocks that break a convention are skipped and recorded (tools.app_merge.screen, .factors). The
 conflicts Python holds for a resolution are kept as flagged rows. One cause, one row: a cell whose bar the checks
-dropped gets no tradestatus_conflict / no_bar and no before_first_bar. The limit check follows, committed with it.
+dropped gets no tradestatus_conflict / no_bar and no before_first_bar. A merged bar without a preclose gets a derived
+one (tools.app_merge.preclose). The limit check follows, committed with it.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from pathlib import Path
 
 import polars as pl
 
+from tools.app_merge import preclose
 from tools.app_merge.factors import unusable
 from tools.app_merge.flags import CONFLICTS, checked, conflict, issue
 from tools.app_merge.screen import Screened, screen
@@ -73,9 +75,10 @@ class Inputs:
     version: str  # the newest _baostock_version of the snapshots
 
 
-def merge(store: Store, raw_root: Path, days: Iterable[dt.date], factor_codes: Iterable[str]) -> None:
+def merge(store: Store, raw_root: Path, days: Iterable[dt.date], factor_codes: Iterable[str]) -> pl.DataFrame:
     """Merge the days' snapshots and the factor codes' factors into store as one daily_update version, then commit
-    the limit check; Stop when an input cannot be used."""
+    the limit check; Stop when an input cannot be used. Returns (code, date, preclose_source) of each derived
+    preclose: the Python store keeps only preclose_derived, so the export takes these (export's preclose_sources)."""
     days = check_days(store, days)
     codes = sorted(set(factor_codes))
     inputs = read(BaoStockRaw(raw_root), days, codes)
@@ -88,10 +91,12 @@ def merge(store: Store, raw_root: Path, days: Iterable[dt.date], factor_codes: I
     with tempfile.TemporaryDirectory(prefix="app-merge-raw-", ignore_cleanup_errors=True) as scratch:
         raw = _sanitized(Path(scratch), inputs, screened, bad, rebuilt)
         plan = plan_merge(store, raw, days=days, factor_codes=rebuilt, daily=_daily(screened, source))
+    derived = preclose.derive(plan, store, inputs.daily_factors, source)
     rows = [row for s in screened for row in s.issues] + factor_issues + _flagged(plan, source)
     _finish(plan, rows, _cells(s.dropped for s in screened), _cells(s.no_status for s in screened))
     apply_merge(store, plan, reason="daily_update")
     check_store(store, commit=True)
+    return derived
 
 
 def check_days(store: Store, days: Iterable[dt.date]) -> list[dt.date]:

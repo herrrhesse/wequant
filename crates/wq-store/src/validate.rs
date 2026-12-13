@@ -13,7 +13,9 @@ use crate::check::{CHECKS, read_check};
 use crate::date;
 use crate::dtype::{Code, DType, GridElement, code_bytes, code_str};
 use crate::encode::hex;
-use crate::fields::{self, FIELDS, FieldSpec, LIMITED, NA_I32, NA_I64, NO_BAR, TRADED, Values};
+use crate::fields::{
+    self, FIELDS, FieldSpec, LIMITED, NA_I32, NA_I64, NO_BAR, PRECLOSE_NONE, PRECLOSE_SOURCED, TRADED, Values,
+};
 use crate::read::{Security, Store, read_manifest, read_version};
 use crate::version::{CANDIDATE, Manifest, MarkedBy, RELIABLE};
 use crate::write::{DATA_DIRS, TMP, files_under, relative, version_ids, year_ranges};
@@ -744,8 +746,10 @@ impl Checker<'_> {
             .filter_map(|n| store.field::<i32>(n).ok())
             .collect();
         let preclose = store.field::<i32>("preclose").ok();
+        let source = store.field::<i8>("preclose_source").ok();
         let (amount, turn) = (store.field::<f64>("amount").ok(), store.field::<f64>("turn").ok());
         let (mut traded, mut bar, mut limit, mut price) = (Tally::new(), Tally::new(), Tally::new(), Tally::new());
+        let mut sourced = Tally::new();
         let codes = store.codes();
         for (_, rows) in year_ranges(store.calendar()) {
             let read = |r: Result<crate::read::Matrix<i32>, _>| r.ok();
@@ -765,6 +769,7 @@ impl Checker<'_> {
             let p = preclose.as_ref().and_then(|f| f.matrix(rows.clone()).ok());
             let a = amount.as_ref().and_then(|f| f.matrix(rows.clone()).ok());
             let t = turn.as_ref().and_then(|f| f.matrix(rows.clone()).ok());
+            let src = source.as_ref().and_then(|f| f.matrix(rows.clone()).ok());
             for (col, code) in codes.iter().enumerate().take(c.cols()) {
                 for row in 0..c.rows() {
                     let has = c.get(row, col) != NA_I32;
@@ -783,6 +788,11 @@ impl Checker<'_> {
                     if has != (ls.get(row, col) != NO_BAR) {
                         limit.add(at);
                     }
+                    if let (Some(p), Some(src)) = (&p, &src)
+                        && !source_agrees(p.get(row, col), src.get(row, col))
+                    {
+                        sourced.add(at);
+                    }
                     let limited = ls.get(row, col) == LIMITED;
                     if (u.get(row, col) != NA_I32) != limited || (d.get(row, col) != NA_I32) != limited {
                         price.add(at);
@@ -799,9 +809,25 @@ impl Checker<'_> {
         self.tally(vpath, "cells where limit_state and the bar disagree", limit);
         self.tally(
             vpath,
+            "cells whose preclose_source does not fit their preclose (a code without a preclose, none with one, or a \
+             derived preclose not in whole fen)",
+            sourced,
+        );
+        self.tally(
+            vpath,
             "cells with limit prices where limit_state is not 1, or none where it is",
             price,
         );
+    }
+}
+
+/// A preclose and its source code: a code exactly where there is a preclose, and a derived preclose in whole fen (it is
+/// rounded to the fen before it is stored).
+fn source_agrees(preclose: i32, source: i8) -> bool {
+    match (preclose == NA_I32, source) {
+        (true, s) => s == PRECLOSE_NONE,
+        (false, PRECLOSE_SOURCED) => true,
+        (false, s) => s != PRECLOSE_NONE && preclose % 10 == 0,
     }
 }
 

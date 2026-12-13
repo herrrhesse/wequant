@@ -35,7 +35,7 @@ CHECKS = (  # kind, check, the raw-text fields of the detail (code_malformed and
     ("row_malformed", "price", PRICES),
     ("row_malformed", "preclose", ("preclose",)),
     ("row_malformed", "amount", ("amount",)),
-    ("price_missing", "price_missing", (*PRICES, "preclose", "amount")),
+    ("price_missing", "price_missing", (*PRICES, "amount")),
     ("price_order", "price_order", PRICES),
     ("turn_malformed", "turn", ("turn",)),
     ("factor_unusable", "beijing", ()),
