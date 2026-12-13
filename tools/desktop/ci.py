@@ -11,6 +11,8 @@ deb on Linux, an NSIS installer on Windows.
       --release: the public key committed in src-tauri/tauri.conf.json and the private key in
       TAURI_SIGNING_PRIVATE_KEY (with _PASSWORD). Refuses to build if either is missing, and fails if a signature
       was made by a key other than the committed one.
+      An NSIS build also fails unless the installer's language files (src-tauri/nsis) define every text the
+      installer uses and say what to do when WebView2 cannot be installed for want of a network.
   python tools/desktop/ci.py sizes DIR...
       A Markdown table of the installers' sizes, for the job summary.
   python tools/desktop/ci.py glibc DEB [--max 2.35]
@@ -67,6 +69,8 @@ TAURI = ROOT / "src-tauri"
 CONFIG = TAURI / "tauri.conf.json"
 NOTES = Path(__file__).with_name("release-notes.md")
 BUNDLES = ROOT / "target" / "release" / "bundle"
+# Where cargo tauri writes the NSIS script it compiles, with its includes and language files.
+NSIS_SCRIPT = ROOT / "target" / "release" / "nsis" / "x64"
 PORT = 18765
 WINDOWS = sys.platform == "win32"
 REPO = "herrrhesse/wequant"
@@ -76,6 +80,13 @@ DOWNLOAD = "https://github.com/" + REPO + "/releases/download/v{version}/{name}"
 # first and only then the bare os-arch key, which latest.json therefore never has.
 FORMATS = {".deb": "linux-x86_64-deb", "-setup.exe": "windows-x86_64-nsis"}
 OWN = "-setup.exe" if WINDOWS else ".deb"
+# What the NSIS installer says when it cannot install WebView2 (src-tauri/nsis/*.nsh), by NSIS language. With the
+# embedded bootstrapper that is almost always for want of a network.
+OFFLINE = {
+    "SimpChinese": "安装 WeQuant 需要联网下载 WebView2。请连上网络后重新运行安装程序。",
+    "English": "Installing WeQuant needs an internet connection to download WebView2. "
+    "Connect to the internet, then run the installer again.",
+}
 
 
 def endpoints(env: Mapping[str, str]) -> list[str]:
@@ -158,6 +169,8 @@ def build(args: argparse.Namespace) -> None:
         command += ["--features", "update-test"]
     shutil.rmtree(BUNDLES, ignore_errors=True)
     subprocess.run(command, cwd=TAURI, env=env, check=True)
+    if "nsis" in args.bundles.split(","):
+        check_nsis(NSIS_SCRIPT)
     args.out.mkdir(parents=True, exist_ok=True)
     for kind in args.bundles.split(","):
         for file in sorted((BUNDLES / kind).iterdir()):
@@ -168,6 +181,47 @@ def build(args: argparse.Namespace) -> None:
         # cargo tauri only warns when the private key does not belong to the configured public key.
         if key_id(sig.read_text(), "signature") != expected:
             sys.exit(f"{sig.name} was signed by another key than the updater's public key; no app would accept it")
+
+
+def lang_strings(text: str) -> dict[str, str]:
+    """The LangStrings an NSIS file defines, name -> text."""
+    return dict(re.findall(r'^\s*LangString\s+(\w+)\s+\S+\s+"(.*)"\s*$', text, re.MULTILINE))
+
+
+def nsis_problems(d: Path) -> list[str]:
+    """What is wrong with the installer's texts in the NSIS script cargo tauri wrote to d: a language file of
+    src-tauri/nsis replaces tauri's whole file, so it must define every string the script uses (a newer tauri may add
+    some), and say OFFLINE when WebView2 cannot be installed."""
+    script = (d / "installer.nsi").read_text(encoding="utf-8-sig")
+    languages = re.findall(r'^\s*!insertmacro MUI_LANGUAGE "(\w+)"', script, re.MULTILINE)
+    files = {lang: d / f"{lang}.nsh" for lang in languages}
+    used: set[str] = set()
+    for f in [d / "installer.nsi", *sorted(d.rglob("*.nsh"))]:
+        if f not in files.values():
+            used |= set(re.findall(r"\$\((\w+)\)", f.read_text(encoding="utf-8-sig")))
+    used -= set(lang_strings(script))
+    problems = []
+    if sorted(languages) != sorted(OFFLINE):
+        problems.append(f"the installer's languages are {languages}, expected {sorted(OFFLINE)}")
+    for lang, f in files.items():
+        if not f.is_file():
+            problems.append(f"no {f.name} beside installer.nsi")
+            continue
+        strings = lang_strings(f.read_text(encoding="utf-8-sig"))
+        problems += [f"{f.name} lacks {name}, which the installer uses" for name in sorted(used - set(strings))]
+        if lang in OFFLINE and strings.get("webview2AbortError") != OFFLINE[lang]:
+            problems.append(
+                f"{f.name} says {ascii(strings.get('webview2AbortError'))} when WebView2 cannot be installed"
+            )
+    return problems
+
+
+def check_nsis(d: Path) -> None:
+    # ASCII only: Windows writes CI's log through the ANSI code page, which has no Chinese.
+    if problems := nsis_problems(d):
+        sys.exit("The NSIS installer's texts:\n  " + "\n  ".join(problems))
+    names = ", ".join(f"{lang}.nsh" for lang in OFFLINE)
+    print(f"NSIS texts: {names} define every string the installer uses and say to go online without WebView2")
 
 
 def format_of(name: str) -> str | None:
