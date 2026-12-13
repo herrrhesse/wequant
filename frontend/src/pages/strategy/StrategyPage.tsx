@@ -267,7 +267,7 @@ function Editor({ origin, savedSpec }: { origin: Origin | null; savedSpec: Strat
   const following = origin ? followed.includes(origin.id) : false;
 
   const props = { spec, edit, errors, hl, setHl, stNone, delistingNone: delistingNone ? L.warning(delistingNone) : null, drift: check.data?.pool_drift ?? null };
-  const preview = <Preview spec={asked} screen={screen.data} updating={updating} errors={errors.length} blocked={blocked} noFactors={noFactors} hl={hl} setHl={setHl} />;
+  const preview = <Preview spec={asked} screen={screen.data} updating={updating} errors={errors.length} blocked={blocked} noFactors={noFactors} hl={hl} setHl={setHl} saved={origin && !dirty ? origin.id : null} />;
 
   return (
     <main className="page">

@@ -295,7 +295,7 @@ export function CodeEditor({ origin, savedCode, initial }: { origin: Origin | nu
           {side === "help" ? (
             <CodeHelp text={text} onUse={(x) => box.current?.replace(x.code)} onInsert={(piece) => box.current?.insert(piece)} />
           ) : good ? (
-            <Preview spec={good} screen={screen.data} updating={!frozen && (stale || screen.isFetching)} errors={0} blocked={false} noFactors={noFactors} hl={hl} setHl={setHl} frozen={frozen} />
+            <Preview spec={good} screen={screen.data} updating={!frozen && (stale || screen.isFetching)} errors={0} blocked={false} noFactors={noFactors} hl={hl} setHl={setHl} frozen={frozen} saved={origin && !dirty ? origin.id : null} />
           ) : (
             <section className="card" aria-label={st.preview.funnel}>
               <div className="empty">{nErr ? st.code.noPreviewYet : st.code.waiting}</div>

@@ -87,9 +87,15 @@ test("strategy preview: an edit shows updating at once and updated after; result
   await expect(status).not.toHaveText(/正在更新/);
   // The editing column carries no result numbers.
   await expect(page.locator(".strat-main")).not.toContainText(/剩余 \d+ 只|单独剔除|命中 \d+ 只|剩 \d+ 只/);
+  // A factor's column holds its percentile (100 the best), and says so; 选股页 opens the saved strategy while it is
+  // unchanged, as 回测 does, and the draft once it is changed.
+  const picks = page.getByRole("region", { name: "入选名单" });
+  await expect(picks.locator("thead th").filter({ hasText: "20 日涨跌幅" })).toHaveText("20 日涨跌幅 百分位");
+  await expect(picks.getByRole("link", { name: "选股页 ›" })).toHaveAttribute("href", new RegExp(`id=${preset}`));
   await row.getByLabel("数值").fill("3");
   await expect(status).toHaveText("正在更新预览…");
   await expect(status).toHaveText(/已更新/);
+  await expect(picks.getByRole("link", { name: "选股页 ›" })).toHaveAttribute("href", /draft=1/);
   await expect(page.locator(".strat-main")).not.toContainText(/剩余 \d+ 只|单独剔除|命中 \d+ 只|剩 \d+ 只/);
   await row.hover();
   await expect(page.locator(".strat-aside .funnel button[aria-pressed=true]")).toContainText("20 日平均成交额");
@@ -177,18 +183,36 @@ test("picks: each level's reject list has the funnel's count; a weight change ma
   await expect(levels.first()).toBeVisible();
   const n = await levels.count();
   expect(n).toBeGreaterThan(0);
+  const kinds = new Set<boolean>();
   for (let i = 0; i < n; i++) {
     const level = levels.nth(i);
     const out = ((await level.locator(".funnel-out").textContent()) ?? "").replace(/\D/g, "");
     await level.click();
-    await expect(page.getByRole("table", { name: "被剔除的股票" }).locator("tbody tr")).toHaveCount(Number(out));
+    const rejects = page.getByRole("table", { name: "被剔除的股票" });
+    await expect(rejects.locator("tbody tr")).toHaveCount(Number(out));
+    // 实际值和要求 only where some row has one (the backend gives none for steps such as 剔除 ST).
+    const valued = (await rejects.locator("thead th").allInnerTexts()).includes("实际值和要求");
+    if (valued) expect((await rejects.locator("tbody tr td:nth-child(3)").allInnerTexts()).some((t) => t.trim() !== "")).toBe(true);
+    else await expect(rejects.locator("tbody tr").first().locator("td")).toHaveCount(2);
+    kinds.add(valued);
     await level.click();
   }
+  expect([...kinds].sort()).toEqual([false, true]);
   await page.getByRole("button", { name: "临时调整" }).click();
   await page.getByLabel("20 日涨跌幅 权重").fill("4");
   await expect(page.getByText("未保存的变体")).toBeVisible();
   await page.getByRole("button", { name: "还原" }).click();
   await expect(page.getByText("未保存的变体")).toHaveCount(0);
+});
+
+test.describe("a link to a strategy no longer saved", () => {
+  // The backend answers 404 for it, which Chrome logs.
+  test.use({ allowConsole: [/status of 404/] });
+  test("picks: the selector says （没有这个策略） rather than show another strategy or the draft, beside the backend's reason", async ({ page }) => {
+    await page.goto("#/picks?id=s-00000000");
+    await expect(page.getByLabel("策略", { exact: true }).locator("option:checked")).toHaveText("（没有这个策略）");
+    await expect(page.getByRole("alert")).toContainText("没有这个策略");
+  });
 });
 
 test("backtest: default settings run; metrics show a value or a reason; a picked day opens; rerun is identical", async ({ page }) => {
