@@ -11,8 +11,11 @@ mod error;
 mod factors;
 mod flags;
 mod grid;
+mod indexes;
 mod issues;
 mod limit;
+mod members;
+mod names;
 mod preclose;
 mod securities;
 mod snapshot;
@@ -55,6 +58,12 @@ pub struct RawInput {
     pub daily_factors: BTreeMap<i32, Table>,
     /// query_adjust_factor of each factor code, by its code (600000.SH).
     pub factors: BTreeMap<String, Table>,
+    /// query_stock_basic, when fetched: names, listing and delisting dates.
+    pub stock_basic: Option<Table>,
+    /// query_history_k_data_plus of each index over the days, by its code (000300.SH).
+    pub index_bars: BTreeMap<String, Table>,
+    /// Each index's member list as of the last day, by its code.
+    pub members: BTreeMap<String, Table>,
 }
 
 /// What to merge: the days, and the codes whose factors are rebuilt from BaoStock's.
@@ -75,6 +84,8 @@ pub struct Plan {
     grids: Grids,
     derived: Derived,
     factors: Factors,
+    index_bars: indexes::Bars,
+    members: Vec<members::Span>,
     issues: Vec<Issue>,
     /// The merge's data_issues rows by kind, the limit check's included.
     pub added: BTreeMap<String, usize>,
@@ -133,6 +144,13 @@ pub fn plan(store: &Store, raw: &RawInput, params: &Params) -> Result<Plan> {
     let (factors, factor_issues) =
         factors::merge(&base_factors, raw, &params.factor_codes, &around, last_day, &source)?;
     record.extend(factor_issues);
+    check_fields(raw)?;
+    if let Some(basic) = &raw.stock_basic {
+        record.extend(names::apply(&mut securities, &axis, basic, last_day, &source));
+    }
+    let (index_bars, index_issues) = index_bars(store, raw, &days, &source)?;
+    let (members, member_issues) = member_spans(store, raw, &days, &source)?;
+    record.extend(index_issues.into_iter().chain(member_issues));
     preclose::derive(
         &mut grids,
         &rows,
@@ -189,6 +207,8 @@ pub fn plan(store: &Store, raw: &RawInput, params: &Params) -> Result<Plan> {
         grids,
         derived,
         factors,
+        index_bars,
+        members,
         issues,
         added,
     })
@@ -231,8 +251,8 @@ pub fn commit(root: &Path, plan: Plan, created_at: Option<String>) -> Result<u64
     writer.put_field("limit_up", &d.limit_up)?;
     writer.put_field("limit_down", &d.limit_down)?;
     writer.put_table(fields::FACTORS.role, &factor_table(&plan.factors, &plan.securities)?)?;
-    writer.keep(fields::MEMBERS.role)?;
-    writer.keep(fields::INDEX_BARS.role)?;
+    writer.put_table(fields::MEMBERS.role, &members::table(&plan.members)?)?;
+    writer.put_table(fields::INDEX_BARS.role, &indexes::table(&plan.index_bars)?)?;
     writer.put_issues(&plan.issues)?;
     let days: Vec<String> = plan.days.iter().map(|&d| iso(d)).collect();
     let meta = VersionMeta {
@@ -397,6 +417,55 @@ fn flags(
         }
     }
     detect::flags(&merged, &previous, source)
+}
+
+/// A Stop when stock_basic, an index's bars or an index's member list do not have their query's fields.
+fn check_fields(raw: &RawInput) -> std::result::Result<(), Stop> {
+    let basic = raw
+        .stock_basic
+        .iter()
+        .map(|t| ("股票基本资料（stock_basic）".to_string(), t, &names::FIELDS[..]));
+    let bars = raw
+        .index_bars
+        .iter()
+        .map(|(i, t)| (format!("指数 {i} 的日线"), t, &indexes::FIELDS[..]));
+    let lists = raw
+        .members
+        .iter()
+        .map(|(i, t)| (format!("指数 {i} 的成分名单"), t, &members::FIELDS[..]));
+    for (table, found, wanted) in basic.chain(bars).chain(lists) {
+        if found.fields != wanted || found.rows.iter().any(|row| row.len() != wanted.len()) {
+            return Err(Stop::Fields {
+                table,
+                found: found.fields.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// meta/index_bars after the merge: the version's bars and each index's bars on the days; the rows dropped.
+fn index_bars(store: &Store, raw: &RawInput, days: &[i32], source: &str) -> Result<(indexes::Bars, Vec<Issue>)> {
+    let mut bars = indexes::stored(store)?;
+    let mut issues = Vec::new();
+    for (index, table) in &raw.index_bars {
+        let (found, dropped) = indexes::bars(index, table, days, source);
+        bars.extend(found.into_iter().map(|(day, bar)| ((index.clone(), day), bar)));
+        issues.extend(dropped);
+    }
+    Ok((bars, issues))
+}
+
+/// meta/members after the merge, each index's list applied in turn; the list's issues.
+fn member_spans(store: &Store, raw: &RawInput, days: &[i32], source: &str) -> Result<(Vec<members::Span>, Vec<Issue>)> {
+    let before = *store.calendar().last().expect("a version has days");
+    let (mut spans, mut issues, mut seen) = (members::stored(store)?, Vec::new(), HashSet::new());
+    for (index, list) in &raw.members {
+        let (merged, found) = members::merge(spans, index, list, (before, days), &mut seen, source);
+        spans = merged;
+        issues.extend(found);
+    }
+    Ok((spans, issues))
 }
 
 /// Each column's ex_dates as the merge's daily factor tables list them (rows of codes off the axis or with a

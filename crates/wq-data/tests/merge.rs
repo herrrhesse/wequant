@@ -118,6 +118,12 @@ fn step(dir: &Path) -> Step {
             snapshots: tables(&raw.join("daily"), |stem| parse_iso(stem).unwrap()),
             daily_factors: tables(&raw.join("daily_factor"), |stem| parse_iso(stem).unwrap()),
             factors: tables(&raw.join("adjust_factor"), str::to_string),
+            stock_basic: raw
+                .join("stock_basic.json")
+                .exists()
+                .then(|| table(&raw.join("stock_basic.json"))),
+            index_bars: tables(&raw.join("index_bars"), str::to_string),
+            members: tables(&raw.join("members"), str::to_string),
         },
         stop: merge["stop"].as_str().map(str::to_string),
     }
@@ -130,22 +136,24 @@ fn tables<K: Ord>(dir: &Path, key: impl Fn(&str) -> K) -> BTreeMap<K, Table> {
     };
     entries
         .map(|e| e.unwrap().path())
-        .map(|path| {
-            let value = json(&path);
-            let texts = |v: &Value| -> Vec<String> {
-                v.as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|s| s.as_str().unwrap().into())
-                    .collect()
-            };
-            let table = Table {
-                fields: texts(&value["fields"]),
-                rows: value["rows"].as_array().unwrap().iter().map(texts).collect(),
-            };
-            (key(path.file_stem().unwrap().to_str().unwrap()), table)
-        })
+        .map(|path| (key(path.file_stem().unwrap().to_str().unwrap()), table(&path)))
         .collect()
+}
+
+/// One JSON table: {"fields", "rows"}.
+fn table(path: &Path) -> Table {
+    let value = json(path);
+    let texts = |v: &Value| -> Vec<String> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s.as_str().unwrap().into())
+            .collect()
+    };
+    Table {
+        fields: texts(&value["fields"]),
+        rows: value["rows"].as_array().unwrap().iter().map(texts).collect(),
+    }
 }
 
 /// Plan and commit one step on root.
