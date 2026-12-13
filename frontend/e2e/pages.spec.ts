@@ -129,9 +129,11 @@ test.describe("今日", () => {
   });
 
   test("今日 data problems waiting: the block counts them, names each by its kind, and each row and 去数据页处理 open the data page there; 自定义 hides it", async ({ page }) => {
+    // Whole Resolution rows: the data page the links open shows them too.
+    const row = { fields: ["close"], take: "seed", values: {}, category: "rule", level: "suspicious", verifications: [], evidence: "", status: "proposed", approval: "" };
     const rows = [
-      { code: "600030.SH", date: "2024-03-01", kind: "price_mismatch", evidence: "", status: "proposed" },
-      { code: "000001.SZ", date: "2024-03-04", kind: "price_mismatch", evidence: "", status: "proposed" },
+      { ...row, code: "600030.SH", date: "2024-03-01", kind: "price_mismatch" },
+      { ...row, code: "000001.SZ", date: "2024-03-04", kind: "price_mismatch" },
     ];
     await page.route("**/api/data_resolve_list", async (route) => {
       const res = await route.fetch();
@@ -145,6 +147,8 @@ test.describe("今日", () => {
     await expect(block.locator("a.line").first()).toContainText("价格不一致（已改正）");
     await block.locator("a.line").nth(1).click();
     await expect(page).toHaveURL(/#\/data\?code=000001\.SZ&date=2024-03-04$/);
+    await expect(page.getByRole("region", { name: "数据问题" }).locator(".tag.acc")).toContainText("只看 000001.SZ 2024-03-04");
+    await expect(page.getByRole("region", { name: "数据问题" }).locator(".issue").first()).toBeVisible();
     await page.goBack();
     await block.getByRole("link", { name: "去数据页处理 ›" }).click();
     await expect(page).toHaveURL(/#\/data$/);
