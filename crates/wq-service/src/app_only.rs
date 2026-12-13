@@ -40,6 +40,12 @@ pub const VERSION_REASONS: &[(&str, &str)] = &[
     ),
 ];
 
+/// Issue kinds only the App records: its merge flags or skips rows where the Python merge stops for a decision, and only
+/// it refills empty cells from the raw layer (wq_store::roles::APP_ISSUE_KINDS, with their levels).
+pub fn issue_kinds() -> impl Iterator<Item = &'static str> {
+    wq_store::roles::APP_ISSUE_KINDS.iter().map(|(kind, _)| *kind)
+}
+
 const APP_TITLE: &str = "WeQuant App models";
 const APP_DESCRIPTION: &str = "The operations only the desktop App has, beside service-models.schema.json, and the \
                                models only they use. From: WQ_SERVICE_BLESS=1 cargo test -p wq-service --test schema";
@@ -108,20 +114,22 @@ fn references(value: &JsonValue, into: &mut Vec<String>) {
     }
 }
 
-/// A labels answer without the App's error codes and version reasons: the Python version's.
+/// A labels answer without the App's issue kinds, error codes and version reasons: the Python version's.
 pub fn python_labels(mut answer: JsonValue) -> JsonValue {
     if let Some(object) = answer.as_object_mut() {
-        drop_codes(object, "error_codes", ERROR_CODES);
-        drop_codes(object, "version_reasons", VERSION_REASONS);
+        let codes = |items: &[(&'static str, &str)]| items.iter().map(|(code, _)| *code).collect::<Vec<_>>();
+        drop_codes(object, "issue_kinds", &issue_kinds().collect::<Vec<_>>());
+        drop_codes(object, "error_codes", &codes(ERROR_CODES));
+        drop_codes(object, "version_reasons", &codes(VERSION_REASONS));
     }
     answer
 }
 
-fn drop_codes(object: &mut Object, key: &str, items: &[(&str, &str)]) {
+fn drop_codes(object: &mut Object, key: &str, codes: &[&str]) {
     if let Some(JsonValue::Array(entries)) = object.get_mut(key) {
         entries.retain(|entry| {
             let code = entry.get("code").and_then(JsonValue::as_str);
-            !items.iter().any(|(item, _)| Some(*item) == code)
+            !codes.iter().any(|item| Some(*item) == code)
         });
     }
 }

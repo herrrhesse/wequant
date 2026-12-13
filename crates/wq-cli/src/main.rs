@@ -1,6 +1,7 @@
 //! wq, the development command of the Rust rewrite: `wq op <name>` reads an operation's request as JSON on stdin and
 //! writes its result as JSON on stdout, or the ErrorBody of its failure, as `wequant <command> --json` does. The
-//! differential tests (tools/diff) run both and compare. `wq validate <dir>` checks an App data directory, `wq rederive
+//! differential tests (tools/diff) run both and compare. `wq ops` lists the operations with whether each is ported,
+//! for the frontend's end-to-end tests. `wq validate <dir>` checks an App data directory, `wq rederive
 //! <dir>` recomputes its derived fields as a new version.
 
 mod op;
@@ -40,6 +41,9 @@ enum Command {
         #[arg(long, value_parser = absolute)]
         protected: Vec<PathBuf>,
     },
+    /// List every operation of the contract, the App's own included, by name: a JSON array of {"name", "ported"} on
+    /// stdout, ported when the Rust version computes it.
+    Ops,
     /// Check an App data directory (docs/app-format.md), every version its roles keep (current, previous, candidate,
     /// reliable): print every problem and a summary; exit 0 without errors, 1 with errors.
     Validate {
@@ -69,6 +73,13 @@ fn main() -> ExitCode {
             settings,
             protected,
         } => op_main(&name, op::context(home, settings, protected)),
+        Command::Ops => {
+            let rows = wq_service::operations::listed()
+                .into_iter()
+                .map(|(name, ported)| serde_json::json!({ "name": name, "ported": ported }));
+            println!("{}", serde_json::Value::from_iter(rows));
+            ExitCode::SUCCESS
+        }
         Command::Validate {
             dir,
             no_hashes,
