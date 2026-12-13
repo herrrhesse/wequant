@@ -74,8 +74,9 @@ fn fail<T>(kind: &'static str, message: impl Into<String>) -> Check<T> {
     Err((kind, message.into()))
 }
 
-/// The most levels pydantic validates a JsonValue to (pydantic-core's recursion guard).
-const JSON_DEPTH: usize = 255;
+/// The most levels pydantic validates a JsonValue to: pydantic-core's RECURSION_GUARD_LIMIT, which differs by
+/// platform in Python itself (255, but 99 on Windows), so the App answers on each as the Python version there does.
+const JSON_DEPTH: usize = if cfg!(windows) { 99 } else { 255 };
 
 struct Validator<'a> {
     defs: &'a Object,
