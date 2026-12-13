@@ -9,7 +9,8 @@ import { useCall, useCallMutation } from "../../api/client";
 import { size } from "../../api/files";
 import { cancelJob, finished, useJob } from "../../api/jobs";
 import type { JobInfo, Relocated } from "../../api/types.gen";
-import { FolderPicker, useFolder } from "../../components/FolderPicker";
+import { useFolderCheck } from "../../api/folders";
+import { FolderPicker, FolderProblem } from "../../components/FolderPicker";
 import { join } from "../../components/paths";
 import { Problem } from "../../components/Problem";
 import { useLabels } from "../../labels";
@@ -29,7 +30,7 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
   const client = useQueryClient();
   const status = useCall("data_status", {});
   const home = status.data?.home ?? null;
-  const here = useCall("fs_list", home ? { path: home } : null);
+  const here = useFolderCheck(home);
   const usage = useCall("storage_usage", {});
   const jobs = useCall("jobs_list", {}, { staleTime: 0 });
   const running = jobs.data?.jobs.find((j) => j.kind === "data_relocate" && !finished(j)) ?? null;
@@ -38,7 +39,7 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
   const result = useCall("jobs_result", job?.state === "succeeded" && job.kind === "data_relocate" ? { id: job.id } : null);
   const moved = result.data && "previous" in result.data ? (result.data as Relocated) : null;
   // After a copy, the old folder as the backend sees it now (its size, with the cache that was not copied).
-  const old = useFolder(moved?.mode === "copy" ? moved.previous : null);
+  const old = useFolderCheck(moved?.mode === "copy" ? moved.previous : null);
   const begin = useCallMutation("jobs_start", ["jobs_list"]);
   const useHome = useCallMutation("data_use_home");
   const [picking, setPicking] = useState(false);
@@ -52,7 +53,7 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
     if (switched) void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "jobs_result" });
   }, [switched, client]);
 
-  const at = here.data?.path ?? home ?? "";
+  const at = here.check?.path ?? home ?? "";
   // What a move or copy takes: the cache is not copied (it is rebuilt when used).
   const total = usage.data ? usage.data.current + usage.data.versions + usage.data.runs : null;
   const active = !!job && !finished(job);
@@ -67,7 +68,7 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
         </span>
         <span className="small muted">
           {usage.data ? `数据、版本和回测存档共 ${size(total)} · 缓存 ${size(usage.data.cache)}` : ""}
-          {here.data ? ` · 所在磁盘还有 ${size(here.data.free_bytes)} 可用` : ""}
+          {here.check?.free_bytes != null ? ` · 所在磁盘还有 ${size(here.check.free_bytes)} 可用` : ""}
         </span>
         <button
           type="button"
@@ -113,7 +114,7 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
           }}
         />
       )}
-      {job && <JobLine job={job} moved={moved} home={at} left={old.entry?.size_bytes ?? null} />}
+      {job && <JobLine job={job} moved={moved} home={at} left={old.check?.data_bytes ?? null} />}
       {done && (
         <span role="status" className="small ok b">
           {done}
@@ -168,25 +169,25 @@ function Confirm(props: {
   onGo: (m: Mode, to: string) => Promise<void>;
 }) {
   const { chosen, current, total, busy } = props;
-  const inside = useCall("fs_list", { path: chosen }, { staleTime: 0 });
-  const parent = inside.data?.parent ?? null;
-  const above = useCall("fs_list", parent ? { path: parent } : null, { staleTime: 0 });
-  const entry = above.data?.dirs.find((d) => d.path === inside.data?.path);
-  const ready = !!inside.data && (!parent || !!above.data);
-  const isCurrent = inside.data?.path === current;
-  const isHome = !!entry?.is_wequant_home;
+  const { check, error } = useFolderCheck(chosen);
+  const ready = check !== null;
+  const isCurrent = check?.path === current;
+  const isHome = check?.kind === "app_data";
   // Moving or copying needs an empty or new folder: a folder with other folders in it gets one made for the data.
-  const dest = inside.data && inside.data.dirs.length > 0 ? join(chosen, SUB) : chosen;
+  const dest = check?.has_dirs ? join(chosen, SUB) : chosen;
   const allowed = (m: Mode) => ready && !isCurrent && (m === "use" ? isHome : !isHome);
   const mode = props.mode && allowed(props.mode) ? props.mode : isHome ? "use" : "copy";
   const to = mode === "use" ? chosen : dest;
-  const note = !ready
-    ? "正在查看这个文件夹…"
+  const free = check?.free_bytes != null ? `，这个位置所在的磁盘还有 ${size(check.free_bytes)} 可用` : "";
+  const note = !check
+    ? error
+      ? ""
+      : "正在查看这个文件夹…"
     : isCurrent
       ? "这就是现在的数据目录。"
       : isHome
-        ? `这个文件夹里已经有一份 WeQuant 数据${entry?.size_bytes != null ? `（${size(entry.size_bytes)}）` : ""}，可以直接改用它。`
-        : `需要约 ${size(total)}（缓存不复制，用到时会重算），这个位置所在的磁盘还有 ${size(inside.data!.free_bytes)} 可用。${dest !== chosen ? `这个文件夹里已有别的文件夹，数据会放进里面新建的 ${SUB} 文件夹。` : ""}`;
+        ? `这个文件夹里已经有一份 WeQuant 数据${check.data_bytes !== null ? `（${size(check.data_bytes)}）` : ""}，可以直接改用它。`
+        : `需要约 ${size(total)}（缓存不复制，用到时会重算）${free}。${dest !== chosen ? `这个文件夹里已有别的文件夹，数据会放进里面新建的 ${SUB} 文件夹。` : ""}${check.why ? check.why : ""}`;
   return (
     <div className="inner loc-confirm">
       <span className="b">
@@ -196,7 +197,7 @@ function Confirm(props: {
         </span>
       </span>
       <span className="small sub">{note}</span>
-      {inside.isError && <Problem error={inside.error} />}
+      {error !== null && error !== undefined && <FolderProblem error={error} />}
       <div role="radiogroup" aria-label="怎么处理现有数据" className="col tight">
         {MODES.map((m) => (
           <label key={m.mode} className={`loc-mode${mode === m.mode ? " on" : ""}${allowed(m.mode) ? "" : " off"}`}>

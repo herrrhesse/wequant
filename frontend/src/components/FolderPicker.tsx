@@ -1,12 +1,17 @@
-// The folder browser ("选择文件夹"): the browser cannot see the computer's folders, so the backend lists them
-// (fs_places, fs_list; folders only, never files) and makes new ones (fs_mkdir). Places on the left, the path as
-// breadcrumbs (the path can also be typed), the subfolders with WeQuant data folders marked, a new-folder field and
-// the free space on the disk. Used for the data folder (数据页) and by the first-run setup. In the desktop app the
-// system's folder dialog takes its place, with the same props.
+// Choosing a folder for the data (数据页, first-run setup), with the same props in both places:
+//   the desktop app: the system's folder dialog, which also makes new folders. Should it fail to open, the error and
+//     重试; there is no other way to choose in the app (fs_places, fs_list and fs_mkdir are not in wq-service).
+//   the browser (wequant serve): the folder browser ("选择文件夹"), since the browser cannot see the computer's
+//     folders: the backend lists them (fs_places, fs_list; folders only, never files) and makes new ones (fs_mkdir).
+//     Places on the left, the path as breadcrumbs (the path can also be typed), the subfolders with WeQuant data
+//     folders marked, a new-folder field and the free space on the disk.
+// What the chosen folder is (empty, with data, ...) comes from the folder check (api/folders.ts).
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useCall, useCallMutation } from "../api/client";
 import { size } from "../api/files";
+import { ApiError, notPorted } from "../api/http";
 import { IPC, ipc } from "../api/transport";
+import { useLabels } from "../labels";
 import { crumbs } from "./paths";
 import { Problem } from "./Problem";
 
@@ -36,11 +41,12 @@ export function FolderPicker(props: Props) {
   return IPC ? <FolderDialog {...props} /> : <FolderBrowser {...props} />;
 }
 
-/** The desktop app: the system's folder dialog, opened once (also under StrictMode); renders nothing. Should the
- * dialog fail, the browser below opens instead. */
+/** The desktop app: the system's folder dialog, opened once per try (also under StrictMode); renders nothing while it
+ * is open. Should it fail to open, why, with 重试 and 取消. */
 function FolderDialog(props: Props) {
-  const [failed, setFailed] = useState(false);
-  const asked = useRef(false);
+  const [failure, setFailure] = useState<unknown>(null);
+  const [tries, setTries] = useState(0);
+  const asked = useRef(-1);
   const mounted = useRef(false);
   const latest = useRef(props);
   useEffect(() => {
@@ -48,27 +54,61 @@ function FolderDialog(props: Props) {
   });
   useEffect(() => {
     mounted.current = true;
-    if (!asked.current) {
-      asked.current = true;
-      const { title, start } = latest.current;
-      ipc()
-        .then((dialogs) => dialogs.pickFolder({ title, start }))
-        .then(
-          (path) => {
-            if (!mounted.current) return;
-            if (path === null) latest.current.onClose();
-            else latest.current.onChoose(path);
-          },
-          () => {
-            if (mounted.current) setFailed(true);
-          },
-        );
-    }
     return () => {
       mounted.current = false;
     };
   }, []);
-  return failed ? <FolderBrowser {...props} /> : null;
+  useEffect(() => {
+    if (asked.current === tries) return;
+    asked.current = tries;
+    const { title, start } = latest.current;
+    ipc()
+      .then((dialogs) => dialogs.pickFolder({ title, start }))
+      .then(
+        (path) => {
+          if (!mounted.current) return;
+          if (path === null) latest.current.onClose();
+          else latest.current.onChoose(path);
+        },
+        (e: unknown) => {
+          if (mounted.current) setFailure(e ?? new Error("dialog"));
+        },
+      );
+  }, [tries]);
+  useEffect(() => {
+    if (failure === null) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && latest.current.onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [failure]);
+  if (failure === null) return null;
+  const detail = failure instanceof Error ? failure.message : String(failure);
+  return (
+    <div className="modal-back" role="presentation">
+      <section className="modal folder-failed" role="alertdialog" aria-modal="true" aria-label={props.title}>
+        <div className="card-head">
+          <h2>{props.title}</h2>
+        </div>
+        <p className="problem">没能打开系统的文件夹对话框。可以再试一次；还是不行的话，重启 WeQuant 后再试。</p>
+        {detail && <p className="tiny muted mono">详情：{detail}</p>}
+        <div className="row">
+          <button type="button" className="btn soft push" onClick={props.onClose}>
+            取消
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              setFailure(null);
+              setTries((n) => n + 1);
+            }}
+          >
+            重试
+          </button>
+        </div>
+      </section>
+    </div>
+  );
 }
 
 function FolderBrowser({ title, start, openParent = false, current = null, chooseLabel = "选择这个文件夹", onChoose, onClose }: Props) {
@@ -212,12 +252,16 @@ function FolderBrowser({ title, start, openParent = false, current = null, choos
   );
 }
 
-/** A folder as the backend sees it: its listing (free space, subfolders) and whether it holds WeQuant data. */
-export function useFolder(path: string | null) {
-  const listing = useCall("fs_list", path ? { path } : null, { staleTime: 0 });
-  const parent = listing.data?.parent ?? null;
-  const above = useCall("fs_list", parent ? { path: parent } : null, { staleTime: 0 });
-  const entry = above.data?.dirs.find((d) => d.path === listing.data?.path);
-  const ready = !!listing.data && (!parent || !!above.data);
-  return { listing, entry, ready, isHome: !!entry?.is_wequant_home };
+/** Why the folder check refused a folder (inside_app_folder, no_access, ...): the backend's reasons, which say what to
+ * do; anything else as a Problem. */
+export function FolderProblem({ error }: { error: unknown }) {
+  const L = useLabels();
+  if (!(error instanceof ApiError) || notPorted(error) || error.status !== 422 || !error.body.detail?.length) return <Problem error={error} />;
+  return (
+    <div className="problem" role="alert">
+      {error.body.detail.map((d, i) => (
+        <span key={i}>{L.detail(d) || d.message}</span>
+      ))}
+    </div>
+  );
 }
