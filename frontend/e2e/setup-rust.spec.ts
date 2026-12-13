@@ -99,8 +99,19 @@ test("App 首次启动 on wq-service: a folder inside one of the App's own (--pr
   mkdirSync(inside, { recursive: true });
   await app(page);
   await choose(page, inside);
-  // The refusal's code in the labels' words (the estimate, not ported yet, says so in an alert of its own).
-  const refused = page.getByRole("alert").filter({ hasText: "在程序自己的目录里" });
+  // The backend's hint when it gives one, else the refusal's code in the labels' words; the estimate, not ported yet,
+  // says so in an alert of its own.
+  const why = await page.evaluate(async (path) => {
+    const app = (window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    try {
+      await app.invoke("op", { name: "folder_check", request: { path } });
+      return null;
+    } catch (e) {
+      return (e as { detail?: { code: string; hint?: string | null }[] }).detail?.[0] ?? null;
+    }
+  }, inside);
+  expect(why?.code).toBe("inside_app_folder");
+  const refused = page.getByRole("alert").filter({ hasText: why?.hint || "在程序自己的目录里" });
   await expect(refused).toBeVisible();
   await expect(nextButton(page)).toBeDisabled();
   await choose(page, defaultFolder());
