@@ -10,8 +10,8 @@
 //!   WQ_SCREENS_OUT, which the workflow writes after its capture;
 //!   `slow <name>`: the page still showed a loading text or spinner after SETTLE_MAX (its `ready` follows anyway);
 //!   `ipc <outcome>`, after the last page: what the page got from the app's one command through the real IPC
-//!   (`invoke("op", {name: "labels"})`), the ErrorBody's first code (`not_ported` while nothing is ported), else
-//!   `answered` or `refused <why>`;
+//!   (`invoke("op", {name: "labels"})`): `answered` (labels is ported), else the ErrorBody's first code or
+//!   `refused <why>`;
 //!   `event <outcome>`: `heard` when the page, listening to `wq:job` through the IPC, got the job event the app sent and
 //!   then stopped listening; else what went wrong;
 //!   `done` after them, then the app exits; or `error <what>`, and the app exits with 1.

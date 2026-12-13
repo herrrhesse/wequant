@@ -53,9 +53,9 @@ PAGES = [
     ("data", "#/data"),
     ("stock", "#/stock/600030.SH"),
 ]
-# The IPC check's lines while nothing is ported: `op` answers with the not_ported ErrorBody (so the command, the
-# capability and the IPC channel work), and the page heard the app's job event and stopped listening.
-IPC_EXPECTED = ["ipc not_ported", "event heard"]
+# The IPC check's lines: `op` answers labels (ported in wq-service), so the command, the capability and the IPC
+# channel work, and the page heard the app's job event and stopped listening.
+IPC_EXPECTED = ["ipc answered", "event heard"]
 # Windows: the screen at 1920x1080 (the runner's is smaller than the window), then its size, as "<result> <w> <h>".
 SET_SCREEN = r"""
 Add-Type -TypeDefinition @'
