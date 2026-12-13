@@ -5269,6 +5269,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wq-rules"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "wq-service"
 version = "0.1.0"
 dependencies = [
