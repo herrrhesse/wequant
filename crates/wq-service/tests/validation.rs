@@ -1,12 +1,14 @@
 //! Request bodies the Python version answered (fixtures/service_cases.json): the Rust version answers each with the
 //! same bytes, its static operations included; a request Python accepts for an operation not ported yet gets
-//! not_ported. The cases marked "expected" differ for the reason they give. The fixture is generated, not committed
-//! (D20): `uv run python -m tools.fixtures service`.
+//! not_ported. The cases marked "expected" differ for the reason they give. The labels answer is compared without the
+//! error codes and version reasons only the App has (wq_service::app_only), and Python's has none of them. The fixture
+//! is generated, not committed (D20): `uv run python -m tools.fixtures service`.
 
 use std::path::Path;
 
 use serde_json::Value;
-use wq_service::{Context, call_body};
+use wq_service::json::JsonValue;
+use wq_service::{Context, app_only, call_body};
 
 /// The fixture's text; a missing fixture fails the test (it is never skipped) and names the command that writes it.
 fn fixture() -> String {
@@ -42,6 +44,7 @@ fn every_case_gets_the_python_answer() {
             None => case["python"].as_str().unwrap(),
         };
         let (rust, _) = call_body(&Context::default(), name, &body);
+        let rust = if name == "labels" { python_part(&rust) } else { rust };
         let found: Value = serde_json::from_str(&rust).unwrap();
         let same = match python {
             "valid" => found["detail"][0]["code"] == "not_ported",
@@ -60,4 +63,48 @@ fn every_case_gets_the_python_answer() {
         cases.len(),
         differ.join("\n")
     );
+}
+
+/// The labels answer without what only the App has, in the bytes the service writes.
+fn python_part(answer: &str) -> String {
+    app_only::python_labels(JsonValue::parse(answer).unwrap()).to_json()
+}
+
+/// The codes of a labels answer's error_codes and version_reasons.
+fn codes(answer: &str) -> Vec<String> {
+    let labels: Value = serde_json::from_str(answer).unwrap();
+    ["error_codes", "version_reasons"]
+        .iter()
+        .flat_map(|key| labels[key].as_array().unwrap().clone())
+        .map(|entry| entry["code"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn app_only_codes() -> impl Iterator<Item = &'static str> {
+    app_only::ERROR_CODES
+        .iter()
+        .chain(app_only::VERSION_REASONS)
+        .map(|(code, _)| *code)
+}
+
+#[test]
+fn python_has_none_of_the_app_s_codes_and_reasons() {
+    let cases: Vec<Value> = serde_json::from_str(&fixture()).unwrap();
+    let labels = cases
+        .iter()
+        .find(|c| c["operation"] == "labels" && c["body"] == "{}")
+        .expect("the fixture answers labels {}");
+    let python = codes(labels["python"].as_str().unwrap());
+    for code in app_only_codes() {
+        assert!(!python.iter().any(|c| c == code), "{code}");
+    }
+}
+
+#[test]
+fn every_app_only_code_and_reason_is_one_the_app_gives() {
+    let (answer, _) = call_body(&Context::default(), "labels", b"{}");
+    let rust = codes(&answer);
+    for code in app_only_codes() {
+        assert!(rust.iter().any(|c| c == code), "{code}");
+    }
 }

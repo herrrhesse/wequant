@@ -5,10 +5,13 @@
 //!
 //! The JSON written is the Python version's: the same fields in the same order, null for an unset field, enums as
 //! their strings. Every model's JSON Schema equals frontend/contract/service-models.schema.json byte for byte
-//! (tests/schema.rs). A request is checked as pydantic checks it, with the same error details (validate.rs).
+//! (tests/schema.rs), but for what only the App has (app_only.rs). A request is checked as pydantic checks it, with the same error details (validate.rs).
 
+pub mod app_only;
+mod disk;
 pub mod error;
 pub mod events;
+pub mod folders;
 pub mod hints;
 pub mod json;
 pub mod models;
@@ -33,6 +36,9 @@ use crate::pyjson::PyValue;
 pub struct Context {
     /// The data root; None: $WEQUANT_HOME, else the system's default.
     pub home: Option<PathBuf>,
+    /// Folders a data root may not be or be in: the App's own, which an uninstall, an update or a cleanup may delete
+    /// (inside_app_folder).
+    pub protected_dirs: Vec<PathBuf>,
 }
 
 /// An operation's answer to a request, for the desktop shell (P6; it calls this in spawn_blocking): the result's
