@@ -4,10 +4,11 @@
 // against Python the same answers stood in by the fixture (everythingNotPorted). Each "greyed" check holds while the
 // operations it names are not ported; once they are, the page has what it needs and the check no longer applies.
 import type { Page } from "@playwright/test";
-import { expect, PORTED, test, withApi } from "./fixtures";
+import { expect, PORTED, PORTED_KNOWN, test, withApi } from "./fixtures";
 
 test.use({ everythingNotPorted: true, allowConsole: [/status of 422/] });
 test.skip(!withApi, "needs the API");
+test.skip(!PORTED_KNOWN, "needs the operations the Rust version computes, from wq ops: cargo build -p wq-cli");
 
 interface Case {
   hash: string;

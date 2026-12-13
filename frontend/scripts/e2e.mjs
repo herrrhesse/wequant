@@ -85,22 +85,23 @@ const quote = (path) => `"${path}"`;
 const bridgeCmd = (app, port, settings, protectedDirs) =>
   `node ${quote(resolve(root, "scripts/wq-bridge.mjs"))} --wq ${quote(cfg.wq)}${app ? ` --home ${quote(app)}` : ""} --port ${port} --static ${quote(resolve(root, "dist"))} -- --settings ${quote(settings)}${protectedDirs.map((d) => ` --protected ${quote(d)}`).join("")}`;
 
-/** The operations the Rust version computes: `wq ops` when the binary has it, else (until it does) the operation table
- * in crates/wq-service/src/operations.rs, an operation with its implementation named (`name: Request => Result = f;`). */
+/** The operations the Rust version computes, as `wq ops` lists them (every operation by name, with whether it is
+ * ported). Without a wq binary, null: against Python the not-ported tests then skip, saying why; against the Rust
+ * version the run stops. A wq that cannot list them stops the run either way. */
 function portedOps() {
-  if (existsSync(cfg.wq)) {
-    const r = spawnSync(cfg.wq, ["ops"], { encoding: "utf8" });
-    if (r.status === 0) {
-      try {
-        return { source: "wq ops", ops: JSON.parse(r.stdout).filter((o) => o.ported).map((o) => o.name).sort() };
-      } catch {
-        // not that command yet
-      }
-    }
+  if (!existsSync(cfg.wq)) {
+    if (cfg.backend === "rust") throw new Error(`no wq at ${cfg.wq}: build it (cargo build -p wq-cli) or set WQ_WQ`);
+    return null;
   }
-  const table = readFileSync(resolve(repo, "crates/wq-service/src/operations.rs"), "utf8");
-  const ops = [...table.matchAll(/^\s*([a-z][a-z0-9_]*)\s*:\s*\w+\s*=>\s*\w+\s*=\s*[\w:]+\s*;/gm)].map((m) => m[1]).sort();
-  return { source: "crates/wq-service/src/operations.rs (until wq ops)", ops };
+  const r = spawnSync(cfg.wq, ["ops"], { encoding: "utf8" });
+  let listed = null;
+  try {
+    listed = r.status === 0 ? JSON.parse(r.stdout) : null;
+  } catch {
+    // said below
+  }
+  if (!Array.isArray(listed)) throw new Error(`${cfg.wq} ops did not list the operations (exit ${r.status}): ${(r.stderr || r.stdout).trim().slice(0, 300)}; rebuild it (cargo build -p wq-cli) or set WQ_WQ`);
+  return listed.filter((o) => o.ported).map((o) => o.name).sort();
 }
 
 const readLines = (file) => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
@@ -131,7 +132,7 @@ function rustSummary(ported) {
   const lines = [
     "## e2e against the Rust version",
     "",
-    `Operations it computes (${ported.ops.length}, read from ${ported.source}): ${ported.ops.join(", ") || "none"}`,
+    `Operations it computes (${ported.length}, from wq ops): ${ported.join(", ") || "none"}`,
     "",
     stats
       ? `Tests: ${n}. Passed ${stats.expected + stats.flaky}, failed ${stats.unexpected}; skipped ${stats.skipped}, of which ${skipped.length} for operations not in the Rust version yet.`
@@ -237,8 +238,8 @@ try {
   const ported = portedOps();
   let empty = "";
   const rustEnv = {};
+  if (!ported) log(`no wq at ${cfg.wq}: the tests of not-ported operations skip (cargo build -p wq-cli to run them)`);
   if (rust) {
-    if (!existsSync(cfg.wq)) throw new Error(`no wq at ${cfg.wq}: build it (cargo build -p wq-cli) or set WQ_WQ`);
     const app = resolve(sandbox, "app-home");
     run(`${quote(cfg.uv)} run --frozen python -m tools.app_export.export --home ${quote(cfg.home)} --out ${quote(app)}`, repo);
     // The App's own folders (program, settings): refused as data roots with what is inside them.
@@ -258,7 +259,7 @@ try {
     Object.assign(rustEnv, { WQ_RUST_APP_HOME: app, WQ_RUST_USER_HOME: userHome, WQ_RUST_SETTINGS_EMPTY: emptySettingsFile, WQ_RUST_PROTECTED: own.join(delimiter) });
     await waitFor(`http://127.0.0.1:${cfg.apiPort}/`);
     await waitFor(empty);
-    log(`rust: ${ported.ops.length} operations ported (${ported.source}): ${ported.ops.join(", ")}`);
+    log(`rust: ${ported.length} operations ported (wq ops): ${ported.join(", ")}`);
   } else if (cfg.serve) {
     start("serve", fill(cfg.serve), repo, isolated);
     if (cfg.mode !== "dev") {
@@ -309,7 +310,7 @@ try {
       ...env,
       WQ_WEB_URL: web, WQ_API_PORT: cfg.apiPort, WQ_API: cfg.serve ? "1" : "", WQ_NOAPI_URL: noApi, WQ_E2E_MODE: cfg.serve ? cfg.mode : "smoke",
       WQ_DEMO_HOME: cfg.home, WQ_SERVE_CMD: rust ? cfg.serve : fill(cfg.serve), WQ_E2E_SCRATCH: scratch, WQ_EMPTY_URL: empty, WQ_EMPTY_HOME: empty ? emptyHome : "", ...scopedUrls,
-      WQ_BACKEND: cfg.backend, WQ_PORTED: ported.ops.join(","), PLAYWRIGHT_JSON_OUTPUT_NAME: reportFile,
+      WQ_BACKEND: cfg.backend, PLAYWRIGHT_JSON_OUTPUT_NAME: reportFile, ...(ported ? { WQ_PORTED: ported.join(",") } : {}),
       ...(rust ? { WQ_SKIP_LOG: skipFile, ...rustEnv } : cfg.serve ? { WQ_OPS_RECORD: recordFile } : {}),
     },
   });
