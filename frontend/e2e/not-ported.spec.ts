@@ -8,7 +8,7 @@ import { expect, PORTED, PORTED_KNOWN, test, withApi } from "./fixtures";
 
 test.use({ everythingNotPorted: true, allowConsole: [/status of 422/] });
 test.skip(!withApi, "needs the API");
-test.skip(!PORTED_KNOWN, "needs the operations the Rust version computes, from wq ops: cargo build -p wq-cli");
+test.skip(!PORTED_KNOWN, "no wq for the operations the Rust version computes (wq ops; cargo build -p wq-cli): the same checks run against the Rust version itself in desktop.yml's screens job");
 
 interface Case {
   hash: string;

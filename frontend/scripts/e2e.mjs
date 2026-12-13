@@ -119,6 +119,40 @@ function mergeRecorded() {
   log(`e2e/ops.json: ${lines.length} tests recorded, ${Object.keys(sorted).length} listed`);
 }
 
+/** The tests a run skipped, counted by file and reason (the reason test.skip gives), from Playwright's JSON report. */
+function skipsByReason() {
+  if (!existsSync(reportFile)) return [];
+  const counts = new Map();
+  const walk = (suite) => {
+    for (const spec of suite.specs ?? [])
+      for (const t of spec.tests ?? []) {
+        if (t.status !== "skipped") continue;
+        const reason = t.annotations?.find((a) => a.type === "skip")?.description || "(no reason given)";
+        const key = `${spec.file}: ${reason}`;
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+    for (const child of suite.suites ?? []) walk(child);
+  };
+  for (const suite of JSON.parse(readFileSync(reportFile, "utf8")).suites ?? []) walk(suite);
+  return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+}
+
+/** How the run against Python went, with every skip counted by reason: printed, and in the job summary on CI. */
+function pythonSummary() {
+  const stats = existsSync(reportFile) ? JSON.parse(readFileSync(reportFile, "utf8")).stats : null;
+  const n = stats ? stats.expected + stats.unexpected + stats.flaky + stats.skipped : 0;
+  const skips = skipsByReason();
+  const lines = [
+    "## e2e against Python",
+    "",
+    stats ? `Tests: ${n}. Passed ${stats.expected + stats.flaky}, failed ${stats.unexpected}; skipped ${stats.skipped}.` : "Tests: no report (Playwright did not finish).",
+  ];
+  if (skips.length) lines.push("", "Skipped, by file and reason:", ...skips.map(([key, k]) => `- ${k} × ${key}`));
+  const text = lines.join("\n");
+  console.log(`\n${text}\n`);
+  if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${text}\n`);
+}
+
 /** How the run against the Rust version went: printed, and in the job summary on CI. */
 function rustSummary(ported) {
   const stats = existsSync(reportFile) ? JSON.parse(readFileSync(reportFile, "utf8")).stats : null;
@@ -140,6 +174,9 @@ function rustSummary(ported) {
     "",
     `Missed most (tests that need it): ${top.map(([op, k]) => `${op} ${k}`).join(" · ") || "none"}`,
   ];
+  // The other skips, as against Python (those for missing operations are counted above).
+  const other = skipsByReason().filter(([key]) => !key.includes(": not in the Rust version yet: "));
+  if (other.length) lines.push("", "Skipped for other reasons, by file and reason:", ...other.map(([key, k]) => `- ${k} × ${key}`));
   const listed = stale.filter((e) => e.listed);
   const unlisted = stale.filter((e) => !e.listed);
   const named = (es) => es.map((e) => `${e.test} (${e.stale.join(", ")})`).join("; ");
@@ -316,7 +353,10 @@ try {
   });
   code = r.status ?? 1;
   if (rust) rustSummary(ported);
-  else mergeRecorded();
+  else {
+    mergeRecorded();
+    pythonSummary();
+  }
 } catch (e) {
   console.error(String(e));
 } finally {
