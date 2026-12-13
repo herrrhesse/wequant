@@ -12,3 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+wq-store = { path = "../wq-store" }
+
+[dev-dependencies]
+serde_json = "1"

@@ -39,7 +39,7 @@ fn run<Q: DeserializeOwned, R: Serialize>(
     operation: fn(Q, &Context) -> Answer<R>,
 ) -> Result<String, ErrorBody> {
     // The validator accepted the value, so it reads; a failure here is a bug of the validator.
-    let request: Q = serde_json::from_str(&value.to_json()).map_err(|e| {
+    let request = Q::deserialize(value).map_err(|e| {
         ErrorBody::new(
             Exit::Internal,
             format!("ValueError: request does not read: {e}"),
@@ -98,12 +98,12 @@ operations! {
     data_use_home: UseHomeRequest => HomeSwitched = ops::homes::data_use_home;
     setup_status: SetupStatusRequest => SetupStatus = ops::homes::setup_status;
     setup_save: SetupSaveRequest => SetupStatus = ops::homes::setup_save;
-    expr_check: ExprRequest => ExprCheck;
+    expr_check: ExprRequest => ExprCheck = ops::expr::expr_check;
     expr_eval: EvalRequest => EvalResult;
     expr_indicators: IndicatorsRequest => Indicators;
-    formula_check: FormulaRequest => FormulaCheck;
+    formula_check: FormulaRequest => FormulaCheck = ops::formula::formula_check;
     formula_trial: TrialRequest => Trial;
-    formula_format: FormatRequest => Formatted;
+    formula_format: FormatRequest => Formatted = ops::formula::formula_format;
     formula_vocab: VocabRequest => Vocab = ops::formula_vocab::formula_vocab;
     strategy_validate: StrategyRequest => StrategyCheck;
     strategy_summary: StrategyRequest => StrategySummary;
