@@ -25,12 +25,19 @@ const RANGES: [string, string][] = [
 
 type StockRoute = Extract<Route, { page: "stock" }>;
 
+/** The range last chosen, kept while the page stays open (another stock opens with it), never saved. */
+let lastRange = "1";
+
 
 /** The stock page: daily K-line in raw or back-adjusted prices, backend moving averages, limits, halts, ST, issues,
  * and optionally a run's orders of this code. The range is the chosen span around the focus day, or up to the last trading day. */
 export function StockPage({ route }: { route: StockRoute }) {
   const { look } = useUi();
-  const [range, setRange] = useState("1");
+  const [range, setRangeState] = useState(lastRange);
+  const setRange = (r: string) => {
+    lastRange = r;
+    setRangeState(r);
+  };
   const status = useCall("data_status", {});
   const calendar = useCall("data_calendar", {});
   const last = status.data?.last_trade_date ?? null;
@@ -51,20 +58,30 @@ export function StockPage({ route }: { route: StockRoute }) {
   const ordersReq: Request<"runs_orders"> | null = route.run ? { id: route.run, code: route.code, limit: 500 } : null;
   const orders = useCall("runs_orders", ordersReq);
   const mas = [ma0, ma1, ma2, ma3];
+  // The K-line shows as soon as its bars are read; the moving averages join it together once all four are answered
+  // (one redraw), those read drawn and a failure said in the chart's card; the issues fill their own card.
+  const maSettled = mas.every((m) => m.data || m.isError);
   const ma = useMemo(
-    () => (mas.every((m) => m.data) ? mas.map((m, i) => ({ n: MA_WINDOWS[i] ?? 0, result: m.data! })) : null),
-    [ma0.data, ma1.data, ma2.data, ma3.data],
+    () => (maSettled ? mas.flatMap((m, i) => (m.data ? [{ n: MA_WINDOWS[i] ?? 0, result: m.data }] : [])) : []),
+    // Unchanged until all four are answered: the chart is not redrawn for each one.
+    maSettled ? [true, ma0.data, ma1.data, ma2.data, ma3.data] : [false, undefined, undefined, undefined, undefined],
   );
+  const maFailed = mas.find((m) => m.isError)?.error ?? null;
+  const noIssues = useMemo(() => [], []);
 
-  // Any read the view needs that failed is said (never 正在读取… for good): the moving averages and issues too.
-  const error = [status, bars, ma0, ma1, ma2, ma3, issues].find((q) => q.isError)?.error ?? null;
+  // What the page itself needs: the data status and the bars. A failure of either is said instead of the view.
+  const error = [status, bars].find((q) => q.isError)?.error ?? null;
+  const missing = error instanceof ApiError && error.status === 404;
   return (
     <main className="page">
       <StatusBar />
-      <div className="row">
-        <Seg label="区间" value={range} options={RANGES} onChange={setRange} />
-        <span className="small muted">滚轮缩放 · 拖动平移</span>
-      </div>
+      {/* No range to choose without the stock's bars. */}
+      {!error && (
+        <div className="row">
+          <Seg label="区间" value={range} options={RANGES} onChange={setRange} />
+          <span className="small muted">滚轮缩放 · 拖动平移</span>
+        </div>
+      )}
       {route.from && (
         <span className="note">
           {t.stock.fromNames[route.from] && <>{t.stock.from(t.stock.fromNames[route.from]!)} · </>}
@@ -75,9 +92,18 @@ export function StockPage({ route }: { route: StockRoute }) {
       )}
       {error ? (
         <Card title={route.code}>
-          {error instanceof ApiError && error.status === 404 ? <p className="problem">{t.stock.notFound(route.code)}</p> : <Problem error={error} />}
+          {missing ? (
+            <p className="problem">
+              {t.stock.notFound(route.code)}{" "}
+              <a className="link" href={href.dataExtend()}>
+                {t.stock.widen}
+              </a>
+            </p>
+          ) : (
+            <Problem error={error} />
+          )}
         </Card>
-      ) : !bars.data || !ma || !issues.data ? (
+      ) : !bars.data ? (
         <p className="note">{t.app.loading}</p>
       ) : bars.data.rows.length === 0 ? (
         <Card title={route.code}>
@@ -89,10 +115,13 @@ export function StockPage({ route }: { route: StockRoute }) {
           bars={bars.data}
           barsCmd={commandOf("data_bars", barsReq)}
           ma={ma}
+          maPending={!maSettled}
+          maFailed={maFailed}
           maCmds={maReqs.map((r) => commandOf("expr_eval", r))}
-          issues={issues.data.rows}
+          issues={issues.data?.rows ?? noIssues}
+          issuesRead={issues}
           issuesCmd={commandOf("data_issues", issuesReq)}
-          issuesVersion={issues.data.data_version}
+          issuesVersion={issues.data?.data_version}
           trades={orders.data?.rows ?? []}
           orders={orders}
           run={route.run}
@@ -120,10 +149,14 @@ interface ViewProps {
   bars: Bars;
   barsCmd: string;
   ma: { n: number; result: EvalResult }[];
+  /** The moving averages are still being read; maFailed: the first of them that failed. */
+  maPending: boolean;
+  maFailed: unknown;
   maCmds: string[];
   issues: IssueRow[];
+  issuesRead: { isPending: boolean; isError: boolean; error: unknown };
   issuesCmd: string;
-  issuesVersion: number;
+  issuesVersion: number | undefined;
   trades: { date: string; side: "buy" | "sell"; status: string }[];
   /** The run's orders of this code, as read: their count is said only once read, and a failure instead of it. */
   orders: { isError: boolean; error: unknown; isSuccess: boolean };
@@ -136,7 +169,7 @@ interface ViewProps {
   look: string;
 }
 
-function StockView({ code, bars, barsCmd, ma, maCmds, issues, issuesCmd, issuesVersion, trades, orders, run, mode, setMode, focus, early, look }: ViewProps) {
+function StockView({ code, bars, barsCmd, ma, maPending, maFailed, maCmds, issues, issuesRead, issuesCmd, issuesVersion, trades, orders, run, mode, setMode, focus, early, look }: ViewProps) {
   const { dev } = useUi();
   const rows = bars.rows;
   const focusIndex = focus ? rows.findIndex((r) => r.date === focus) : -1;
@@ -190,6 +223,8 @@ function StockView({ code, bars, barsCmd, ma, maCmds, issues, issuesCmd, issuesV
             {stDays && <li>{t.stock.stMarked}</li>}
             {stUnknown && <li>{t.stock.stUnknown}</li>}
           </ul>
+          {maPending && <span className="note">{t.stock.maLoading}</span>}
+          {maFailed !== null && <Problem error={maFailed} />}
           {day && <Legend day={day} ma={ma} />}
           <KChart
             rows={rows}
@@ -205,7 +240,8 @@ function StockView({ code, bars, barsCmd, ma, maCmds, issues, issuesCmd, issuesV
           />
           {run && <ReadFailed of={[orders]} />}
           {run && orders.isSuccess && <span className="note">{t.stock.runTrades(trades.length)}</span>}
-          <span className="note">{t.stock.exNote}</span>
+          {/* A note on what the backend does not give yet: developer mode only. */}
+          {dev && <span className="note">{t.stock.exNote}</span>}
           {/* The commands behind the moving averages: developer mode only, like every card's own. */}
           {dev && (
             <details className="sources">
@@ -219,7 +255,9 @@ function StockView({ code, bars, barsCmd, ma, maCmds, issues, issuesCmd, issuesV
         <div className="side">
           {day && <DayPanel row={day} version={version} />}
           <Card title={t.stock.issues} version={issuesVersion} command={issuesCmd}>
-            {issues.length === 0 && <span className="note">{t.stock.noIssues}</span>}
+            {issuesRead.isPending && <span className="note">{t.stock.issuesLoading}</span>}
+            <ReadFailed of={[issuesRead]} />
+            {!issuesRead.isPending && !issuesRead.isError && issues.length === 0 && <span className="note">{t.stock.noIssues}</span>}
             {issues.map((is) => (
               <div key={`${is.table}/${is.date}/${is.kind}`} className="issue-item">
                 <span className="num">{is.date}</span>
