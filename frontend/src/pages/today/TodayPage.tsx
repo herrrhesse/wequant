@@ -13,6 +13,7 @@ import { href } from "../../router";
 import { cnDate, tx, weekday } from "../../text";
 import { pct, tone } from "../../format";
 import { st } from "../strategy/text";
+import { runName } from "../../runs/compare";
 import { tt } from "./text";
 
 export function TodayPage() {
@@ -20,8 +21,10 @@ export function TodayPage() {
   const show = todayShow.use();
   const pending = useCall("data_resolve_list", { status: "proposed", limit: 3 });
   const hasIssues = (pending.data?.total ?? 0) > 0;
+  // A failed read of them is said in their block: it would otherwise read as none waiting.
+  const issuesShown = show.issues && (hasIssues || pending.isError);
   const set = (k: keyof TodayShow) => todayShow.write({ ...show, [k]: !show[k] });
-  const allHidden = !show.follow && !show.runs && !show.index && !(show.issues && hasIssues);
+  const allHidden = !show.follow && !show.runs && !show.index && !issuesShown;
   return (
     <main className="page">
       <StatusBar
@@ -71,16 +74,17 @@ export function TodayPage() {
           )}
         </div>
       )}
-      {show.issues && hasIssues && pending.data && (
+      {issuesShown && (
         <section className="card" aria-label={tt.issues.title}>
           <div className="card-head">
             <h2>{tt.issues.title}</h2>
-            <span className="tag acc">{tt.issues.count(pending.data.total)}</span>
+            {pending.data && <span className="tag acc">{tt.issues.count(pending.data.total)}</span>}
             <a className="link small push" href={href.data()}>
               {tt.issues.go}
             </a>
           </div>
-          <IssueRows rows={pending.data.rows} />
+          <ReadFailed of={[pending]} />
+          {pending.data && <IssueRows rows={pending.data.rows} />}
         </section>
       )}
       {allHidden && (
@@ -199,7 +203,8 @@ function RecentRuns() {
           {tt.runs.all}
         </a>
       </div>
-      {runs.isError && <Problem error={runs.error} />}
+      {/* Without the strategies' names a run's name would read 未保存的策略: their failure is said instead of rows. */}
+      <ReadFailed of={[runs, list]} />
       {runs.data && runs.data.rows.length === 0 && (
         <div className="empty">
           <span>{tt.runs.none}</span>
@@ -208,7 +213,7 @@ function RecentRuns() {
           </a>
         </div>
       )}
-      {runs.data && runs.data.rows.length > 0 && (
+      {runs.data && list.data && runs.data.rows.length > 0 && (
         <div className="rows" style={{ gridTemplateColumns: "minmax(0, 1fr) 200px 76px 76px 56px" }}>
           <span className="head">{tt.runs.strategy}</span>
           <span className="head">{tt.runs.range}</span>
@@ -216,10 +221,9 @@ function RecentRuns() {
           <span className="head r">{tt.runs.mdd}</span>
           <span className="head r">{tt.runs.sharpe}</span>
           {runs.data.rows.map((r) => {
-            const id = r.saved_as[0]?.id;
             return (
               <a key={r.id} className="line" href={href.backtest({ run: r.id })}>
-                <span className="b ellipsis">{(id && names.get(id)) || tt.runs.unsaved}</span>
+                <span className="b ellipsis">{runName(r.saved_as, names)}</span>
                 <span className="sub small">{tt.runs.span(r.start, r.end)}</span>
                 <span className={`num r b ${r.annual_return === null ? "" : r.annual_return >= 0 ? "up" : "down"}`}>{pct(r.annual_return, 1, true)}</span>
                 <span className="num r">{pct(r.max_drawdown, 1)}</span>

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useCall } from "../api/client";
 import { useDebounced } from "../hooks";
 import type { Conv, Theme } from "../prefs";
@@ -83,6 +83,16 @@ function Search({ from }: { from: Page }) {
     setQ("");
     location.hash = href.stock(code, { from });
   };
+  // Enter opens the first stock found for what is typed: pressed before those results came (the last keys still
+  // waiting their 200 ms, or being looked up), it waits for them rather than open one found for fewer keys.
+  const [entered, setEntered] = useState(false);
+  const typed = q.trim();
+  const answered = typed !== "" && query === typed && found.data !== undefined;
+  useEffect(() => {
+    if (!entered || !answered) return;
+    setEntered(false);
+    if (rows[0]) go(rows[0].code);
+  });
   return (
     <div className="search">
       <label className="sr-only" htmlFor="q-top">
@@ -97,11 +107,12 @@ function Search({ from }: { from: Page }) {
         onChange={(e) => {
           setQ(e.target.value);
           setOpen(true);
+          setEntered(false);
         }}
         onFocus={() => setOpen(true)}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && rows[0]) go(rows[0].code);
+          if (e.key === "Enter" && typed) setEntered(true);
           if (e.key === "Escape") setOpen(false);
         }}
       />
