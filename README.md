@@ -77,6 +77,8 @@ Windows 和 Linux 的桌面版正在做。发布以后，这里会改成下载�
 
 - Windows 安装包没有做代码签名。第一次运行时，SmartScreen 会弹出“Windows 已保护你的电脑”，点“更多信息 → 仍要运行”即可。
 - 每个安装包的 SHA-256 校验值都附在 Release 页面上，可以自己核对。Windows 用 `Get-FileHash 安装包文件名 -Algorithm SHA256`，Linux 用 `sha256sum 安装包文件名`。
+- 数据默认放在用户目录下的 `WeQuant` 文件夹（Windows 上是 `C:\Users\用户名\WeQuant`），不放在“文档”里，因为“文档”常被 OneDrive 同步。也可以选别的文件夹，但不能选桌面版自己的程序和设置目录，因为卸载或更新时它们可能被删掉。卸载桌面版不会删除数据文件夹。
+- 桌面版读不了这里 Python 版的数据文件夹，需要在桌面版里重新建库。
 
 ## 第一次使用
 

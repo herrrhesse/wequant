@@ -1,20 +1,15 @@
 //! folder_check (App only): the kind of a folder, why data_use_home would refuse it, its disk's free space and its
 //! size, on folders made here; refused as data_use_home refuses: a file, a folder in the App's own, one it cannot read.
 
-use std::collections::BTreeMap;
-use std::fs;
-use std::path::{Path, PathBuf};
+mod common;
 
+use std::fs;
+use std::path::Path;
+
+use common::{app_data, folder, write};
 use serde_json::{Value, json};
 use wq_service::{Context, call_in};
-use wq_store::version::{CalendarInfo, FileEntry, MANIFEST_FORMAT, Manifest, Reason, VERSION_FORMAT, VersionDoc};
-
-/// A fresh folder for one test, not made yet.
-fn folder(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("wq-folder-check-{name}"));
-    let _ = fs::remove_dir_all(&dir);
-    dir
-}
+use wq_store::version::{MANIFEST_FORMAT, VERSION_FORMAT};
 
 fn check(path: &Path) -> Result<Value, Value> {
     check_in(&Context::default(), path)
@@ -22,47 +17,6 @@ fn check(path: &Path) -> Result<Value, Value> {
 
 fn check_in(context: &Context, path: &Path) -> Result<Value, Value> {
     call_in(context, "folder_check", json!({"path": path}))
-}
-
-fn write(path: &Path, bytes: &[u8]) -> u64 {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, bytes).unwrap();
-    bytes.len() as u64
-}
-
-/// The App's data in dir: a manifest, version 1 listing files, and those of them written (b"data" each); the bytes
-/// written.
-fn app_data(dir: &Path, listed: &[&str], written: &[&str]) -> u64 {
-    let entry = |path: &str| FileEntry {
-        path: path.to_string(),
-        sha256: String::new(),
-        bytes: 4,
-        rows: None,
-    };
-    let version = VersionDoc {
-        format: VERSION_FORMAT,
-        id: 1,
-        parent: None,
-        created_at: "2026-12-13T00:00:00+00:00".into(),
-        reason: Reason {
-            code: "export".into(),
-            params: Value::Null,
-        },
-        source: Value::Null,
-        derived: Value::Null,
-        calendar: CalendarInfo {
-            days: 0,
-            first: None,
-            last: None,
-        },
-        codes: 0,
-        files: listed.iter().map(|path| (path.to_string(), entry(path))).collect(),
-        grid: BTreeMap::new(),
-    };
-    let manifest = serde_json::to_vec(&Manifest::new(1, None)).unwrap();
-    let mut total = write(&dir.join("manifest.json"), &manifest);
-    total += write(&dir.join("versions/1.json"), &serde_json::to_vec(&version).unwrap());
-    total + written.iter().map(|path| write(&dir.join(path), b"data")).sum::<u64>()
 }
 
 /// A JSON file's "format" changed to format.
