@@ -88,9 +88,25 @@ App 的数据目录按计算时的形状存放：每个字段一个“交易日 
 - **推算**：取同一只股票的上一根 bar（跳过停牌日）的收盘价。两根 bar 之间（不含上一根当天，含这一天）复权因子表有除权事件，就除以因子之比（这一天的因子 ÷ 上一根那天的因子），四舍五入到分（2）；没有事件就是上一根的收盘（1）；当天的复权因子表列出了事件，而合并后的因子表没有它（比如这只股票的因子不可用、沿用了旧的），也取上一根的收盘，记 3，单独统计。没有上一根时昨收留空（-1）。
 - 四舍五入到分是"半分进一"：`floor(厘 / 10 + 0.5) × 10`，在 f64 上按这个顺序算。推算值因此总是整分；来源值可以是厘（除权后交易所给的昨收）。
 - **检查只看来源值**：复权检查（`event_missing`、`event_unimplied`、`event_step_off`）、`close_preclose_off` 和 `snapshot_truncated` 的计数都只用 preclose_source 为 0 的 bar。涨跌停照常用推算的昨收算，`limit_breach` 的 detail 里 `preclose_source` 记着它的来源。
-- **每日合并**：快照的昨收为空或不是正数，这根 bar 照样合并，昨收按上面的规则推算（以前这样的行记 `price_missing` 并丢弃）。开高低收或成交额缺失仍记 `price_missing`。已经存下的格子以后的合并不再改：后来补齐的因子不会改写以前推算的昨收和它的来源码。
+- **每日合并**：快照的昨收为空或不是正数，这根 bar 照样合并，昨收按上面的规则推算（以前这样的行记 `price_missing` 并丢弃）。开高低收或成交额缺失仍记 `price_missing`。已经存下的格子以后的每日合并不再改：后来补齐的因子不会改写以前推算的昨收和它的来源码（补格例外，见下一节）。
 - **导出种子数据**：Python 数据目录只有 `preclose_derived`。导出时 `preclose_derived` 为假记 0；为真时，上一根之后到这一天有除权事件记 2，否则记 1；昨收为空记 -1。种子没有 3。数值原样导出，不按上面的规则重算；和规则不一致的格子列在导出报告里。
 - **北交所**：BaoStock 没有北交所数据，北交所的昨收都是种子推算的，以后也一样。
+
+### 补格
+
+补格（`wq_data::merge::Refill`）把 BaoStock 快照写进版本**已有**的交易日，版本的 `reason.code` 是 `refill`，`params` 是 `{"days": 天数}`，`source` 是 `{"kind": "baostock", "source": "baostock@<客户端版本>", "base_version": …, "first": 第一天, "last": 最后一天}`。日历、代码轴、各股票的区间（first_date 到 last_date）和复权因子都不变。规则只有一条：来源值可以填空格、可以替换推算值，不能覆盖已有的来源值；检查只标记，不阻塞。
+
+- **已有 bar**：
+  - 昨收：推算值（1/2/3）或空（-1）换成快照的昨收，来源码改 0；已有来源值和快照不同时保留原值，记 `source_differs`（flagged，detail 是 `preclose` 和 `store_preclose`）。
+  - 开高低收、成交量、成交额保留原值，和快照不同时各记一条 flagged：`price_differs`（开高低收任一不同，按厘比较；detail 是快照的四个价和 `store_` 开头的原值）、`volume_differs`（相对差 > 1e-6 且绝对差 > 100 股）、`amount_differs`（相对差 > 1e-5）。容差和 Python 合并的核对相同。
+  - 换手率为空时填快照的值。
+- **区间内没有 bar、快照有成交**：加上这根 bar，记 `bar_added`（row_added，detail `{"position": "inside"}`）。快照没给昨收时按上一节的规则推算；它后面那根 bar 的昨收如果仍是推算值（1/2/3），按新的上一根重新推算。
+- **区间外有成交的行**（第一根之前、最后一根之后、代码不在轴上）：不加，记 `outside_span`（bars，row_dropped，detail 的 `position` 是 `before_first`、`after_last` 或 `new_code`）。
+- **状态行**（tradestatus 和 st）：从第一根 bar 起（最后一根之后也算）填进空格，已有的不改；第一根之前和代码不在轴上的状态行丢掉，记 `before_first_bar`，和每日合并相同。
+- 写进来的来源值照每日合并的规则检查：交易所昨收不是整分记 `preclose_odd`；新加的 bar 再查 `stale_volume`、`amount_carried`、`average_price`。快照的逐行检查（`row_malformed`、`price_missing`、`status_malformed` 等）也和每日合并相同。
+- 补过的日子的 `tradestatus_conflict` 重新计算（旧的去掉），每次合并都重算的检查和涨跌停照常重算。
+- 快照所在日子的当日复权因子表如果有，只用来判断推算昨收记 1 还是 3。
+- 用户现有的 Python raw 层用 `tools/app_raw` 转成文本表，再用 `cargo run --release -p wq-data --example refill -- <数据目录> <文本表目录>` 提交；Python 参考实现是 `tools/app_merge/refill.py`。
 
 ### 按年分块和代码轴
 

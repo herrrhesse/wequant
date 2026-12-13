@@ -28,6 +28,12 @@ KINDS = (  # kind, table, action
     ("index_row_malformed", "index_bars", "row_dropped"),
     ("invalid_member_code", "index_members", "span_dropped"),
     ("members_unusable", "index_members", "spans_kept"),
+    ("price_differs", "bars", "flagged"),  # the refill (tools.app_merge.refill)
+    ("volume_differs", "bars", "flagged"),
+    ("amount_differs", "bars", "flagged"),
+    ("source_differs", "bars", "flagged"),
+    ("outside_span", "bars", "row_dropped"),
+    ("bar_added", "bars", "row_added"),
 )
 PRICES = ("open", "high", "low", "close")
 CHECKS = (  # kind, check, the raw-text fields of the detail (code_malformed and duplicate_row count rows instead)

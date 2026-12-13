@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::Value;
-use wq_data::merge::{self, CHECKS, CONFLICTS, KINDS, MergeError, Params, RawInput};
+use wq_data::merge::{self, CHECKS, CONFLICTS, KINDS, MergeError, Params, RawInput, Refill};
 use wq_source::Table;
 use wq_store::date::parse_iso;
 use wq_store::{GridElement, Store, read_version};
@@ -86,6 +86,8 @@ struct Step {
     params: Params,
     raw: RawInput,
     stop: Option<String>,
+    /// The days are the version's: refill them.
+    refill: bool,
 }
 
 fn steps(scenario: &Path) -> Vec<Step> {
@@ -126,6 +128,7 @@ fn step(dir: &Path) -> Step {
             members: tables(&raw.join("members"), str::to_string),
         },
         stop: merge["stop"].as_str().map(str::to_string),
+        refill: merge["refill"].as_bool().unwrap(),
     }
 }
 
@@ -159,7 +162,15 @@ fn table(path: &Path) -> Table {
 /// Plan and commit one step on root.
 fn run(root: &Path, step: &Step) -> Result<u64, MergeError> {
     let store = Store::open(root).unwrap();
-    let plan = merge::plan(&store, &step.raw, &step.params)?;
+    let plan = if step.refill {
+        let mut refill = Refill::begin(&store, &step.raw.client, &step.params.days)?;
+        for day in refill.days().to_vec() {
+            refill.day(step.raw.snapshots.get(&day), step.raw.daily_factors.get(&day))?;
+        }
+        refill.finish()?
+    } else {
+        merge::plan(&store, &step.raw, &step.params)?
+    };
     drop(store);
     merge::commit(root, plan, Some(STAMP.into()))
 }
@@ -174,7 +185,8 @@ fn every_version_is_the_python_bytes() {
         for (k, step) in steps(&scenario).iter().enumerate() {
             match (run(&scratch.0, step), &step.stop) {
                 (Ok(version), None) => {
-                    differences.extend(compare(&name, &scratch.0, &expected, version));
+                    let reason = if step.refill { "refill" } else { "daily_update" };
+                    differences.extend(compare(&name, &scratch.0, &expected, (version, reason)));
                     versions += 1;
                     files += read_version(&expected, version).unwrap().all_files().len();
                 }
@@ -193,8 +205,8 @@ fn every_version_is_the_python_bytes() {
     );
 }
 
-/// The data files of version in root against the same version of expected: one line per file that differs.
-fn compare(name: &str, root: &Path, expected: &Path, version: u64) -> Vec<String> {
+/// The data files of version in root against the same version of expected, and its reason: one line per difference.
+fn compare(name: &str, root: &Path, expected: &Path, (version, reason): (u64, &str)) -> Vec<String> {
     let (ours, theirs) = (
         read_version(root, version).unwrap(),
         read_version(expected, version).unwrap(),
@@ -220,7 +232,7 @@ fn compare(name: &str, root: &Path, expected: &Path, version: u64) -> Vec<String
             ));
         }
     }
-    if ours.reason.code != "daily_update" {
+    if ours.reason.code != reason {
         found.push(format!("{name} v{version}: reason {}", ours.reason.code));
     }
     found
