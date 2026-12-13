@@ -21,8 +21,12 @@ const spec = {
   backups: 2,
 };
 
-test.beforeAll(async ({ request }) => {
-  const saved = await (await request.post("api/strategy_save", { data: { strategy: spec, name: `e2e-preset-${STAMP}` } })).json();
+// The preset goes to the demo home, whichever test the hook runs for: a hook takes the options of the first test it
+// runs for, so with only the first-run setup chosen (-g), or a worker restarted before one of its tests on CI, a
+// relative URL would save it into the setup's empty folder, which is then no longer empty.
+test.beforeAll(async ({ request }, testInfo) => {
+  const demo = new URL("api/strategy_save", testInfo.project.use.baseURL).href;
+  const saved = await (await request.post(demo, { data: { strategy: spec, name: `e2e-preset-${STAMP}` } })).json();
   preset = saved.id;
 });
 
