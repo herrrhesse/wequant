@@ -21,8 +21,8 @@ HEADER_FORMAT = 1  # the .bin header's format version
 MANIFEST_FORMAT = 2  # manifest.json's; 2: marks (candidate, reliable), ruled_out and last_id
 # A version's format, as wq-store's VERSION_FORMAT: versions/<id>.json and everything it lists (meta/securities repeats
 # it). Any change to what a version holds takes the next number. 2: meta/securities gained list_days_bound; 3: the grid
-# gained preclose_source.
-VERSION_FORMAT = 3
+# gained preclose_source; 4: meta/securities gained delisting.
+VERSION_FORMAT = 4
 HEADER = 64
 ENTRY = 32
 KIND_GRID, KIND_TABLE = 1, 2
@@ -98,6 +98,7 @@ SECURITY_KEYS = (
     "source",
     "delisting_days",
     "list_days_bound",
+    "delisting",
 )
 DATA_DIRS = ("axis", "grid", "meta", "issues")
 

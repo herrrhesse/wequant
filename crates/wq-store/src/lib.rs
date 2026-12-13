@@ -12,6 +12,7 @@ compile_error!("wq-store maps little-endian files as they are; big-endian target
 
 mod check;
 pub mod date;
+pub mod delistings;
 mod dtype;
 mod encode;
 mod error;
@@ -33,6 +34,7 @@ mod write;
 mod tests;
 
 pub use check::{CHECK_FORMAT, CheckRecord, read_check, record_check};
+pub use delistings::Delisting;
 pub use dtype::{Code, DType, Element, Fill, GridElement, code_bytes, code_str};
 pub use encode::{TableData, grid_bytes, sha256_hex};
 pub use error::{Error, Result};

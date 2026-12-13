@@ -51,6 +51,7 @@ ERAS = {  # name: seed, first and last weekday, codes
 }
 DEMOS = {"demo-7": (7, "all"), "demo-11-layered": (11, "layered")}
 STALE_VOIDS = 12  # limit_breach records on bars inside their limits, per synthetic home
+OVERRIDDEN = "era-2023"  # the home with an overrides file
 
 
 def write(out: Path) -> None:
@@ -60,6 +61,8 @@ def write(out: Path) -> None:
         scratch = Path(scratch)
         for name, (seed, first, last, codes) in ERAS.items():
             synthetic(scratch / name, seed, first, last, codes)
+            if name == OVERRIDDEN:
+                _overrides(scratch / name)
             _export(scratch / name, out / name, scratch / f"{name}-cache")
         for name, (seed, scope) in DEMOS.items():
             demo_home.build(scratch / name, seed=seed, scope=scope)
@@ -72,6 +75,26 @@ def _export(home: Path, to: Path, cache: Path) -> None:
     issues = check_store(Store(home)).issues.sort("code", "date")
     breaches = [[code, day.isoformat()] for code, day in issues.select("code", "date").iter_rows()]
     (to / "breaches.json").write_text(json.dumps(breaches) + "\n", encoding="utf-8", newline="\n")
+
+
+def _overrides(home: Path) -> None:
+    """An overrides file giving the first two delisted codes the kinds the rule would not, and one for a code still
+    listed (not used); its entries out of code order."""
+    securities = Store(home).read_table("securities").sort("code")
+    calendar = Store(home).read_table("calendar")["date"]
+    left = securities.filter((pl.col("last_date") < calendar.max()) | pl.col("delist_date").is_not_null())
+    listed = securities.filter(pl.col("last_date") == calendar.max(), pl.col("delist_date").is_null())
+    entries = [
+        (left["code"][1], "suspension", "停牌超过一年，仍在上市", "公告 2026-01-02"),
+        (left["code"][0], "merger", "被吸收合并，换股", "交易所公告"),
+        (listed["code"][0], "forced", "这只没有退市，覆盖不起作用", "测试"),
+    ]
+    text = "".join(
+        f'["{code}"]\nkind = "{kind}"\nevidence = "{evidence}"\nsource = "{source}"\n\n'
+        for code, kind, evidence, source in entries
+    )
+    (home / "overrides").mkdir()
+    (home / "overrides" / "delisting.toml").write_text(text, encoding="utf-8", newline="\n")
 
 
 def synthetic(home: Path, seed: int, first: dt.date, last: dt.date, codes: list[str]) -> None:

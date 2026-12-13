@@ -818,6 +818,7 @@ pub const VERSION_REASONS: &[Entry] = &[
     ("limit_check", "提交涨跌停检查", "提交涨跌停检查"),
     ("daily_update", "每日更新", "每日更新，补了 {days} 个交易日"),
     ("refill", "用原始数据补全", "用原始数据补全 {days} 个交易日的格子"),
+    ("rederive", "重新计算派生数据", "按当前规则和覆盖文件重新计算派生数据"),
     ("first_build", "首次建库", "首次建库，从 BaoStock 取了 {days} 个交易日"),
     (
         "history_backfill",

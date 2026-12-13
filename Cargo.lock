@@ -5187,6 +5187,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "serde_json",
+ "wq-data",
  "wq-service",
  "wq-store",
 ]
@@ -5200,6 +5201,7 @@ name = "wq-data"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "toml",
  "wq-rules",
  "wq-source",
  "wq-store",

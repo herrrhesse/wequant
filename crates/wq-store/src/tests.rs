@@ -176,6 +176,7 @@ impl Sample {
             source: "test".into(),
             delisting_days: 0,
             list_days_bound: true,
+            delisting: None,
         }
     }
 

@@ -27,6 +27,7 @@ from tools.app_merge.reference import (
     _rows,
     _snapshot,
     _table,
+    check_overrides,
 )
 from tools.app_merge.screen import screen
 from wequant.data.issues import encode
@@ -47,6 +48,7 @@ VOLUME_RTOL, VOLUME_ATOL, AMOUNT_RTOL = 1e-6, 100, 1e-5  # wequant.data.merge.au
 def refill(store: Store, raw_root: Path, days: Iterable[dt.date]) -> pl.DataFrame:
     """Refill the days from raw_root's snapshots as one version, then commit the limit check; Stop when an input cannot
     be used. Returns (code, date, preclose_source) of each bar whose preclose the refill sourced or derived."""
+    check_overrides(store)
     days = check_days(store, days)
     raw = BaoStockRaw(raw_root)
     source = f"baostock@{_newest(_versions(raw, days))}"

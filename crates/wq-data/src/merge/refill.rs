@@ -14,6 +14,8 @@ use wq_store::pytext::{Json, dumps};
 use wq_store::roles::Issue;
 use wq_store::version::Reason;
 
+use crate::derive::overrides::Loaded;
+
 use super::detect::{self, Merged as Checked};
 use super::error::{Result, Stop};
 use super::grid::Grids;
@@ -43,12 +45,14 @@ pub struct Refill<'a> {
     /// Cells whose bar a snapshot rule dropped: their traded status row is no conflict.
     dropped: HashSet<(usize, usize)>,
     record: Vec<Issue>,
+    overrides: Loaded,
 }
 
 impl<'a> Refill<'a> {
-    /// A refill of days (each once, in order) of store's version by BaoStock client; a Stop when there is no day or
-    /// one is not in the version's calendar.
+    /// A refill of days (each once, in order) of store's version by BaoStock client; a Stop when the overrides file
+    /// cannot be used, there is no day or one is not in the version's calendar.
     pub fn begin(store: &'a Store, client: &str, days: &[i32]) -> Result<Refill<'a>> {
+        let overrides = Loaded::read(store.root()).map_err(|e| Stop::Overrides { problem: e.0 })?;
         let mut days = days.to_vec();
         days.sort_unstable();
         days.dedup();
@@ -79,6 +83,7 @@ impl<'a> Refill<'a> {
             axis,
             grids,
             added: Vec::new(),
+            overrides,
             dropped: HashSet::new(),
             record: Vec::new(),
         })
@@ -155,13 +160,14 @@ impl<'a> Refill<'a> {
             grids: self.grids,
             factors,
             bar_rows,
+            overrides: self.overrides,
         };
         conclude(
             self.store,
             merged,
             self.record,
             (&rows, &self.dropped),
-            &self.source,
+            Some(&self.source),
             (reason, meta),
         )
     }

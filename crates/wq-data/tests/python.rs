@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use wq_data::derive::Cell;
+use wq_data::derive::overrides::Loaded;
 use wq_data::{Derived, Inputs, derive};
 use wq_store::fields::{FREE, LIMITED, MISSING, NO_BAR, NOT_LISTED, SUSPENDED, TRADED, UNKNOWN};
 use wq_store::{GridElement, Matrix, Store};
@@ -57,7 +58,8 @@ fn open(folder: PathBuf) -> Home {
     let _ = fs::remove_dir_all(&scratch); // left by a run that crashed under the same pid
     copy_dir(&folder.join("data"), &scratch);
     let store = Store::open(&scratch).unwrap();
-    let inputs = Inputs::read(&store).unwrap();
+    let overrides = Loaded::read(&scratch).unwrap();
+    let inputs = Inputs::read(&store, &overrides).unwrap();
     let derived = derive(&inputs);
     Home {
         name,
@@ -189,6 +191,18 @@ fn delisting_periods_are_the_exporters() {
 }
 
 #[test]
+fn delisting_kinds_are_the_exporters() {
+    for home in homes() {
+        let securities = home.store.securities().unwrap();
+        let stored: Vec<_> = securities
+            .iter()
+            .map(|s| s.as_ref().and_then(|s| s.delisting.clone()))
+            .collect();
+        assert_eq!(home.derived.delistings, stored, "{}", home.name);
+    }
+}
+
+#[test]
 fn limits_are_the_exporters() {
     for home in homes() {
         home.same("limit_state", &home.derived.limit_state);
@@ -238,6 +252,14 @@ fn the_fixtures_hold_every_case() {
     let periods = count(&|h| h.derived.delisting_days.iter().filter(|&&d| d > 0).count());
     let bounds = count(&|h| h.derived.list_days_bound.iter().filter(|&&b| b).count());
     let unbound = count(&|h| h.derived.list_days_bound.iter().filter(|&&b| !b).count());
+    let classified = |by: &'static str, kind: Option<&'static str>| {
+        count(&move |h| {
+            let found = h.derived.delistings.iter().flatten();
+            found.filter(|d| d.by == by && kind.is_none_or(|k| d.kind == k)).count()
+        })
+    };
+    let kinds = ["forced", "merger", "suspension", "unknown"].map(|k| (k, classified("rule", Some(k))));
+    let overridden = classified("override", None);
     println!(
         "{} homes: {voided_breaches} breaches voided by their own record, {voids_alone} voids alone, {dropped} dropped bars, \
          {periods} delisting periods, list_days bound {bounds} / not {unbound}",
@@ -250,7 +272,11 @@ fn the_fixtures_hold_every_case() {
         ("periods", periods),
         ("bounds", bounds),
         ("unbound", unbound),
+        ("overridden delistings", overridden),
     ] {
         assert!(n > 0, "the fixtures hold no {what}");
+    }
+    for (kind, n) in kinds {
+        assert!(n > 0, "the fixtures hold no delisting the rule classifies {kind}");
     }
 }

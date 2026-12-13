@@ -30,6 +30,7 @@ from tools.app_merge.preclose import half_up_fen
 from tools.app_merge.reference import FACTOR_FIELDS, SNAPSHOT_FIELDS, Stop, merge
 from tools.app_merge.refill import refill
 from wequant.data.codes import board
+from wequant.data.delistings import OVERRIDES
 from wequant.data.raw import BaoStockRaw
 from wequant.data.schema import TABLES
 from wequant.data.store import Store
@@ -72,6 +73,7 @@ class Step:
     stock_basic: Table | None = None
     index_bars: dict[str, Table] = field(default_factory=dict)
     members: dict[str, Table] = field(default_factory=dict)
+    overrides: str | None = None  # the overrides file's new text, put in both homes before the step
     stop: str | None = None
     refill: bool = False  # the days are the version's: refill them (tools.app_merge.refill)
 
@@ -97,6 +99,9 @@ def _case(out: Path, scratch: Path, seed: int, case: Callable[[Market], list[Ste
     for k, step in enumerate(steps, start=1):
         raw = scratch / f"raw-{k}"
         _write_step(step, raw, out / "steps" / str(k))
+        if step.overrides is not None:
+            for home in (store.home, out / "expected"):
+                _put_overrides(home, step.overrides)
         try:
             if step.refill:
                 derived.append(refill(store, raw, step.days))
@@ -109,6 +114,12 @@ def _case(out: Path, scratch: Path, seed: int, case: Callable[[Market], list[Ste
         if step.stop is not None:
             raise AssertionError(f"{out.name} step {k} should stop with {step.stop}")
         _export(store, out / "expected", scratch, pl.concat(derived).unique(KEY, keep="last", maintain_order=True))
+
+
+def _put_overrides(home: Path, text: str) -> None:
+    path = home / OVERRIDES
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def _export(store: Store, to: Path, scratch: Path, derived: pl.DataFrame | None = None) -> None:
@@ -141,6 +152,9 @@ def _write_step(step: Step, raw_root: Path, out: Path) -> None:
             frame.with_columns(_request=pl.lit("fixture"), _fetched_at=pl.lit(STAMP), _baostock_version=pl.lit(CLIENT)),
         )
         _json(text, {"fields": list(table.fields), "rows": rows})
+    if step.overrides is not None:
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "overrides.toml").write_text(step.overrides, encoding="utf-8", newline="\n")
     params = {"days": [d.isoformat() for d in step.days], "factor_codes": step.factor_codes, "client": CLIENT}
     _json(out / "merge.json", params | {"stop": step.stop, "refill": step.refill})
 
@@ -172,6 +186,7 @@ class Market:
         self.rows = {name: [] for name in names}
         self.close: dict[str, int] = {}
         self.last: dict[str, Bar] = {}
+        self.overrides: str | None = None  # the base home's overrides file
 
     def walk(self, pre: int) -> Bar:
         """A bar after an exchange preclose of pre 厘, inside its limits, its amount between low and high."""
@@ -263,6 +278,8 @@ class Market:
         if voids:
             table = pl.concat([store.read_table("data_issues"), _typed("data_issues", _frame("data_issues", voids))])
             store.commit({}, replace={"data_issues": table.sort(list(TABLES["data_issues"].key))}, reason="demo")
+        if self.overrides is not None:
+            _put_overrides(store.home, self.overrides)
 
     def traded(self, code: str, day: dt.date, pre: int | None = None, isST: str = "0", **text) -> dict:
         """A snapshot row of a traded day after the stock's last close (pre: another exchange preclose); text
@@ -847,16 +864,42 @@ def _seeded(m: Market, code: str, holes: tuple[int, ...] = (), sourced: tuple[in
             bar["preclose_derived"] = True
 
 
-def refill_stopped(kind: str, days: Callable[[], list[dt.date]]) -> Callable[[Market], list[Step]]:
-    """A case of one refill that stops with kind, days its days."""
+def refill_stopped(
+    kind: str, days: Callable[[], list[dt.date]], overrides: str | None = None
+) -> Callable[[Market], list[Step]]:
+    """A case of one refill that stops with kind, days its days, overrides the overrides file's text put first."""
 
     def case(m: Market) -> list[Step]:
         m.stock("600010.SH")
         found = days()
         snapshots = {d: Table([m.traded("600010.SH", d)]) for d in found}
-        return [Step(found, daily=snapshots, refill=True, stop=kind)]
+        return [Step(found, daily=snapshots, overrides=overrides, refill=True, stop=kind)]
 
     return case
+
+
+def overrides(*entries: tuple[str, str]) -> str:
+    """An overrides file of (code, kind) entries."""
+    return "".join(f'["{code}"]\nkind = "{kind}"\nevidence = "公告"\nsource = "交易所"\n\n' for code, kind in entries)
+
+
+def overridden(m: Market) -> list[Step]:
+    """The overrides file: the base's classifies the Beijing stock (delisted once the calendar outgrows it) and a
+    stock the first update leaves without a row; the first update's file drops the Beijing entry (the rule's kind
+    again), changes the other's kind and names a listed stock (not used); a refill of that day changes the kind back
+    and drops the listed stock's entry; the second update's file is malformed."""
+    for code in ("600010.SH", "600020.SH", "000010.SZ", BJ):
+        m.stock(code)
+    m.overrides = overrides((BJ, "merger"), ("600020.SH", "forced"))
+    d1, d2 = NEW[:2]
+    day1 = [m.traded(code, d1) for code in ("600010.SH", "000010.SZ")]
+    first = Step(
+        [d1], [], _days({d1: day1}), _quiet(d1), overrides=overrides(("600020.SH", "merger"), ("000010.SZ", "forced"))
+    )
+    again = Step([d1], [], _days({d1: day1}), _quiet(d1), overrides=overrides(("600020.SH", "forced")), refill=True)
+    day2 = [m.traded(code, d2) for code in ("600010.SH", "000010.SZ")]
+    broken = overrides(("600020.SH", "delisted"))
+    return [first, again, Step([d2], [], _days({d2: day2}), _quiet(d2), overrides=broken, stop="overrides")]
 
 
 def stopped(kind: str, change: Callable[[Step], None]) -> Callable[[Market], list[Step]]:
@@ -951,6 +994,11 @@ CASES = {  # name: seed, case
     "refill": (42, refilled),
     "stop-refill-no-days": (43, refill_stopped("no_days", list)),
     "stop-refill-absent": (44, refill_stopped("day_absent", lambda: [BASE[-1], NEW[0]])),
+    "stop-refill-overrides": (
+        46,
+        refill_stopped("overrides", lambda: [BASE[-1]], overrides(("600010.SH", "delisted"))),
+    ),
+    "overrides": (45, overridden),
     "stop-no-days": (31, stopped("no_days", _no_days)),
     "stop-day-present": (32, stopped("day_present", _present)),
     "stop-calendar-hole": (33, stopped("calendar_hole", _hole)),

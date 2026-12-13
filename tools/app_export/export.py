@@ -21,10 +21,12 @@ import numpy as np
 import polars as pl
 
 from tools.app_export import appfmt, preclose
+from wequant.data.delistings import OVERRIDES, classify, delisted, parse_overrides
 from wequant.data.store import Store, tables_digest
 from wequant.panel.cache import FORMAT as PANEL_FORMAT
 from wequant.panel.cache import PanelCache
 from wequant.panel.grid import cells, find_sorted, scatter
+from wequant.panel.status import TRADED
 from wequant.rules.book import default_book
 from wequant.rules.limits import LIMITS_FORMAT
 from wequant.rules.tables import load_limits
@@ -106,8 +108,13 @@ def export(
         writer.put_calendar(calendar)
         writer.put_codes(axis)
         derived = zip(np.asarray(src.array("delisting_days"))[cols], np.asarray(src.array("list_days_bound"))[cols])
+        overrides = _overrides(Path(home), Path(out))
+        cut = {name: np.asarray(src.array(name))[rows][:, cols] for name in ("status", "close")}
+        kinds = _delistings(
+            securities, cut, dates[rows], parse_overrides(None if overrides is None else overrides.decode())
+        )
         entries = {
-            row["code"]: _security(row, int(days), bool(bound))
+            row["code"]: _security(row, int(days), bool(bound)) | {"delisting": kinds.get(row["code"])}
             for row, (days, bound) in zip(securities.iter_rows(named=True), derived)
         }
         writer.put_securities([entries.get(code) for code in axis])
@@ -127,7 +134,8 @@ def export(
         if as_of is not None:
             subset = {"as_of": as_of, "end": str(dates[hi - 1]), "codes": len(held)}
         params = {"store_version": manifest["version"]} | ({"subset": subset} if subset else {})
-        made = writer.commit(REASON, params, _source(manifest, code_version_as), _derived(), created_at)
+        digest = None if overrides is None else hashlib.sha256(overrides).hexdigest()
+        made = writer.commit(REASON, params, _source(manifest, code_version_as), _derived(digest), created_at)
     differ = _differences(src, sources)
     return {"version": made, "days": hi - lo, "codes": len(axis), "seconds": timings, "preclose_differences": differ}
 
@@ -152,6 +160,33 @@ def _security(row: dict, delisting_days: int, list_days_bound: bool) -> dict:
             "list_days_bound": list_days_bound,
         }
     )
+
+
+def _overrides(home: Path, out: Path) -> bytes | None:
+    """The home's overrides file, copied into the App directory: the kinds are derived with it there too. An App
+    directory holding another one is refused rather than overwritten or left to disagree."""
+    given, held = home / OVERRIDES, out / OVERRIDES
+    found = given.read_bytes() if given.is_file() else None
+    if held.is_file() and held.read_bytes() != found:
+        raise ValueError(f"{held} is not the home's {OVERRIDES}: move it into the home, or remove it")
+    if found is not None:
+        held.parent.mkdir(parents=True, exist_ok=True)
+        held.write_bytes(found)
+    return found
+
+
+def _delistings(securities: pl.DataFrame, cut: dict[str, np.ndarray], calendar: np.ndarray, overrides) -> dict:
+    """The meta/securities delisting of each code that left the market, over the exported days
+    (wequant.data.delistings.classify): its last bar is the last traded day among them."""
+    chosen = np.flatnonzero(delisted(securities, calendar))
+    traded = cut["status"][:, chosen] == TRADED
+    row, ever = len(traded) - 1 - np.argmax(traded[::-1], axis=0), traded.any(axis=0)
+    last_bar = np.where(ever, calendar[row], np.datetime64("NaT", "D"))
+    last_close = np.where(ever, cut["close"][row, chosen], np.nan)
+    codes = securities[chosen].with_columns(last_bar=pl.Series(last_bar, dtype=pl.Date), last_close=last_close)
+    found = classify(codes, calendar, overrides)
+    keys = {"kind": "kind", "by": "classified_by", "evidence": "evidence", "source": "source"}
+    return {row["code"]: {k: row[c] for k, c in keys.items()} for row in found.iter_rows(named=True)}
 
 
 def _place(src: PanelCache, frame: pl.DataFrame, values: np.ndarray, fill) -> np.ndarray:
@@ -261,14 +296,16 @@ def _replace(value, key: str, by):
     return value
 
 
-def _derived() -> dict:
-    """What the stored derived fields were computed with; a change in any means exporting again."""
+def _derived(overrides: str | None) -> dict:
+    """What the stored derived fields were computed with; a change in any means exporting again. overrides: the
+    sha256 of the overrides file's bytes (wq_store::delistings::DIGEST_KEY), None without one."""
     delisting = files("wequant.rules").joinpath("delisting.toml").read_bytes()
     return {
         "rules": default_book().digest,
         "limits_format": LIMITS_FORMAT,
         "panel_format": PANEL_FORMAT,
         "delisting_toml": hashlib.sha256(delisting).hexdigest(),
+        "overrides": overrides,
     }
 
 

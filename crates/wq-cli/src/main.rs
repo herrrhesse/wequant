@@ -1,11 +1,12 @@
 //! wq, the development command of the Rust rewrite: `wq op <name>` reads an operation's request as JSON on stdin and
 //! writes its result as JSON on stdout, or the ErrorBody of its failure, as `wequant <command> --json` does. The
-//! differential tests (tools/diff) run both and compare. `wq validate <dir>` checks an App data directory.
+//! differential tests (tools/diff) run both and compare. `wq validate <dir>` checks an App data directory, `wq rederive
+//! <dir>` recomputes its derived fields as a new version.
 
 mod op;
 
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
@@ -43,6 +44,13 @@ enum Command {
         #[arg(long)]
         no_values: bool,
     },
+    /// Recompute the current version's derived fields (day statuses, listing days, delisting periods, price limits,
+    /// delisting kinds) from its own data, the rules and the overrides file as it is now, as a new version (reason
+    /// rederive): print its id, its parent's and how many codes' delisting changed.
+    Rederive {
+        /// The App data directory.
+        dir: PathBuf,
+    },
 }
 
 fn main() -> ExitCode {
@@ -61,7 +69,27 @@ fn main() -> ExitCode {
             println!("{report}");
             ExitCode::from(if report.ok() { 0 } else { 1 })
         }
+        Command::Rederive { dir } => match rederive(&dir) {
+            Ok(done) => {
+                println!("{done}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("wq rederive: {error}");
+                ExitCode::from(1)
+            }
+        },
     }
+}
+
+/// {"version", "parent", "delistings_changed"} of the rederive committed.
+fn rederive(dir: &Path) -> wq_data::merge::Result<serde_json::Value> {
+    let store = wq_store::Store::open(dir)?;
+    let plan = wq_data::merge::rederive(&store)?;
+    let (parent, changed) = (plan.base(), plan.delistings_changed(&store)?);
+    drop(store);
+    let version = wq_data::merge::commit(dir, plan, None)?;
+    Ok(serde_json::json!({ "version": version, "parent": parent, "delistings_changed": changed }))
 }
 
 fn op_main(name: &str, home: Option<PathBuf>) -> ExitCode {
