@@ -27,7 +27,6 @@ export const tt = {
     ann: "年化",
     mdd: "最大回撤",
     sharpe: "夏普",
-    unsaved: "未保存的策略",
     span: (a: string, b: string) => `${a} 至 ${b}`,
   },
   index: {

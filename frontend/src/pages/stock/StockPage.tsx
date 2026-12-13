@@ -5,7 +5,7 @@ import type { Bars, EvalResult, IssueRow, Row } from "../../api/types.gen";
 import { Card } from "../../components/Card";
 import { Command } from "../../components/Command";
 import { KChart, MA_COLORS } from "../../components/KChart";
-import { Problem } from "../../components/Problem";
+import { Problem, ReadFailed } from "../../components/Problem";
 import { show } from "../../format";
 import { t } from "../../i18n";
 import { href, type Route } from "../../router";
@@ -56,7 +56,8 @@ export function StockPage({ route }: { route: StockRoute }) {
     [ma0.data, ma1.data, ma2.data, ma3.data],
   );
 
-  const error = status.error ?? bars.error;
+  // Any read the view needs that failed is said (never 正在读取… for good): the moving averages and issues too.
+  const error = [status, bars, ma0, ma1, ma2, ma3, issues].find((q) => q.isError)?.error ?? null;
   return (
     <main className="page">
       <StatusBar />
@@ -93,6 +94,7 @@ export function StockPage({ route }: { route: StockRoute }) {
           issuesCmd={commandOf("data_issues", issuesReq)}
           issuesVersion={issues.data.data_version}
           trades={orders.data?.rows ?? []}
+          orders={orders}
           run={route.run}
           mode={mode}
           setMode={setMode}
@@ -123,6 +125,8 @@ interface ViewProps {
   issuesCmd: string;
   issuesVersion: number;
   trades: { date: string; side: "buy" | "sell"; status: string }[];
+  /** The run's orders of this code, as read: their count is said only once read, and a failure instead of it. */
+  orders: { isError: boolean; error: unknown; isSuccess: boolean };
   run: string | null;
   mode: PriceMode;
   setMode: (m: PriceMode) => void;
@@ -132,7 +136,8 @@ interface ViewProps {
   look: string;
 }
 
-function StockView({ code, bars, barsCmd, ma, maCmds, issues, issuesCmd, issuesVersion, trades, run, mode, setMode, focus, early, look }: ViewProps) {
+function StockView({ code, bars, barsCmd, ma, maCmds, issues, issuesCmd, issuesVersion, trades, orders, run, mode, setMode, focus, early, look }: ViewProps) {
+  const { dev } = useUi();
   const rows = bars.rows;
   const focusIndex = focus ? rows.findIndex((r) => r.date === focus) : -1;
   const [hovered, setHovered] = useState(focusIndex >= 0 ? focusIndex : rows.length - 1);
@@ -198,14 +203,18 @@ function StockView({ code, bars, barsCmd, ma, maCmds, issues, issuesCmd, issuesV
             onRendered={onRendered}
             trades={trades}
           />
-          {run && <span className="note">{t.stock.runTrades(trades.length)}</span>}
+          {run && <ReadFailed of={[orders]} />}
+          {run && orders.isSuccess && <span className="note">{t.stock.runTrades(trades.length)}</span>}
           <span className="note">{t.stock.exNote}</span>
-          <details className="sources">
-            <summary>{t.stock.sources}</summary>
-            {maCmds.map((c) => (
-              <Command key={c} command={c} />
-            ))}
-          </details>
+          {/* The commands behind the moving averages: developer mode only, like every card's own. */}
+          {dev && (
+            <details className="sources">
+              <summary>{t.stock.sources}</summary>
+              {maCmds.map((c) => (
+                <Command key={c} command={c} />
+              ))}
+            </details>
+          )}
         </Card>
         <div className="side">
           {day && <DayPanel row={day} version={version} />}
