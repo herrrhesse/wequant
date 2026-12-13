@@ -250,7 +250,7 @@ test("backtest: default settings run; metrics show a value or a reason; a picked
 
 test("backtest orders: the pager says it is reading until the first page comes; a rejection reason asks for the rejected orders and says it is picked out of the page shown, with its count over the run", async ({ page }) => {
   const runs = await (await page.request.post("api/runs_list", { data: { limit: 1 } })).json();
-  const run = runs.rows[0].id as string;
+  const run = (runs.rows[0]?.id as string | undefined) ?? (await apiRun(page.request));
   // Played back over the real run: 1300 orders, 1200 of them rejected for two reasons, so three pages of 500.
   let release = () => {};
   const held = new Promise<void>((r) => (release = r));
@@ -266,7 +266,9 @@ test("backtest orders: the pager says it is reading until the first page comes; 
     const offset = req.offset ?? 0;
     asked.push({ status: req.status ?? null, offset });
     await held;
-    const res = await route.fetch();
+    // The real run's first order, whatever its status, as the row played back.
+    const { status: _status, ...any } = req;
+    const res = await route.fetch({ postData: JSON.stringify({ ...any, offset: 0 }) });
     const body = await res.json();
     const total = req.status === "rejected" ? 1200 : 1300;
     const rows = Array.from({ length: Math.min(500, total - offset) }, (_, i) => ({ ...body.rows[0], status: "rejected", shares: 0, reason: i % 5 === 0 ? "limit_up" : "lot" }));
@@ -287,6 +289,17 @@ test("backtest orders: the pager says it is reading until the first page comes; 
   await expect(orders.locator("tbody tr").first()).toBeVisible();
   await orders.getByRole("button", { name: "下一页" }).click();
   await expect(pager).toContainText("第 501–1000 条（共 1200 条）");
+  await orders.getByRole("button", { name: "上一页" }).click();
+  await expect(pager).toContainText("第 1–500 条（共 1200 条）");
+  await expect(orders.getByRole("button", { name: "上一页" })).toBeDisabled();
+  // Back to every reason and every order, then the rejected alone (pages already read come from the cache).
+  await orders.getByLabel("原因").selectOption({ label: "全部原因" });
+  await orders.getByRole("button", { name: "全部", exact: true }).click();
+  await expect(orders.getByRole("button", { name: "全部", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(pager).toHaveText("第 1–500 条，共 1300 条");
+  await orders.getByRole("button", { name: "只看被拒" }).click();
+  await expect(orders.getByRole("button", { name: "只看被拒" })).toHaveAttribute("aria-pressed", "true");
+  await expect(pager).toHaveText("第 1–500 条，共 1200 条");
 });
 
 test("data: the page opens with its sections", async ({ page }) => {
@@ -2408,4 +2421,153 @@ test("backtest 高级: a number typed key by key stays as typed (0.0005, not 5),
   await keep.click();
   await expect(keep).toHaveText("保留");
   await expect(row.getByRole("button", { name: "删除" })).toBeEnabled();
+});
+
+/** A backtest of the preset through the API (no page), waited for: its run id. */
+async function apiRun(request: APIRequestContext, extra: Record<string, unknown> = {}): Promise<string> {
+  const job = (await (await request.post("api/jobs_start", { data: { kind: "backtest", request: { saved: { id: preset }, save: true, ...extra } } })).json()) as { id: number };
+  await expect.poll(async () => ((await (await request.post("api/jobs_show", { data: { id: job.id } })).json()) as { state: string }).state, { timeout: 90_000 }).toBe("succeeded");
+  return ((await (await request.post("api/jobs_result", { data: { id: job.id } })).json()) as { run_id: string }).run_id;
+}
+type RunDays = { daily: { date: string }[]; warnings: unknown[]; anomalies?: { cells?: number } | null };
+const runDays = async (request: APIRequestContext, id: string) => (await (await request.post("api/runs_show", { data: { id } })).json()) as RunDays;
+
+test("backtest result: 年度月度 has a row per year of the run, 持仓 draws the holdings, 退市与异常 is marked when the run warns; each range button zooms the curve to its span", async ({ page, request }) => {
+  const id = await apiRun(request);
+  const run = await runDays(request, id);
+  const days = run.daily.map((d) => d.date);
+  await page.goto(`#/backtest?run=${id}`);
+  const more = page.getByRole("region", { name: "更多结果" });
+  // A tab with something to see says so in its name (the dot is read out).
+  const tab = (name: string) => more.getByRole("tab", { name: new RegExp(`^${name}( 有提示)?$`) });
+  await expect(tab("年度月度")).toHaveAttribute("aria-selected", "true");
+  const years = [...new Set(days.map((d) => d.slice(0, 4)))];
+  await expect(more.locator("table").first().locator("tbody tr td:first-child")).toHaveText(years);
+  await tab("持仓").click();
+  await expect(tab("持仓")).toHaveAttribute("aria-selected", "true");
+  await expect(more.getByRole("img", { name: "持仓数与仓位" }).locator("canvas")).toBeVisible();
+  const warned = run.warnings.length > 0 || (run.anomalies?.cells ?? 0) > 0;
+  await expect(tab("退市与异常").getByLabel("有提示")).toHaveCount(warned ? 1 : 0);
+  await tab("退市与异常").click();
+  const notes = more.getByRole("region", { name: "提示" });
+  await expect(notes).toBeVisible();
+  if (!run.warnings.length) await expect(notes).toContainText("没有提示。");
+  // A range is pressed when the curve shows exactly its last days: a click that did not zoom leaves it off.
+  const ranges = page.getByRole("group", { name: "区间" });
+  const spans: [string, number][] = [["3 个月", 60], ["半年", 121], ["1 年", 242], ["3 年", 726], ["全部", 0]];
+  const span = (k: number) => (k ? Math.min(days.length, k) : days.length);
+  for (const [label, k] of spans) {
+    await ranges.getByRole("button", { name: label, exact: true }).click();
+    for (const [other, j] of spans) await expect(ranges.getByRole("button", { name: other, exact: true })).toHaveAttribute("aria-pressed", String(span(j) === span(k)));
+  }
+});
+
+test("backtest day card: its date moves it to that day; a decision's row opens the judgment chain, named without the command", async ({ page, request }) => {
+  const id = await apiRun(request);
+  const days = (await runDays(request, id)).daily.map((d) => d.date);
+  // A decision day past the middle of the run (the preset rebalances weekly).
+  let open = "";
+  for (const d of days.slice(Math.floor(days.length / 2))) {
+    const day = (await (await request.post("api/runs_day", { data: { id, date: d } })).json()) as { decisions: unknown[] };
+    if (day.decisions.length) {
+      open = d;
+      break;
+    }
+  }
+  expect(open).not.toBe("");
+  await page.goto(`#/backtest?run=${id}&day=${open}`);
+  const card = page.getByTestId("day");
+  const head = card.getByRole("heading", { level: 2 });
+  await expect(head).toHaveText(`某一天 · ${open}`);
+  const input = card.getByLabel("某一天");
+  await expect(input).toHaveValue(open);
+  await expect(input).toHaveAttribute("min", days[0]!);
+  await expect(input).toHaveAttribute("max", days.at(-1)!);
+  const row = card.locator("tr.clickable").first();
+  const code = ((await row.locator("td").first().innerText()).trim().split(/\s+/).at(-1))!;
+  await row.click();
+  await expect(row).toHaveAttribute("aria-selected", "true");
+  const chain = card.locator(".card.inset").filter({ hasText: "判断链" });
+  await expect(chain.getByRole("heading")).toHaveText(`判断链 · ${code}`);
+  await expect(chain).toContainText("综合分");
+  expect(await card.innerText()).not.toMatch(/explain|--[a-z]/);
+  const later = days[days.indexOf(open) + 3]!;
+  await input.fill(later);
+  await expect(page).toHaveURL(new RegExp(`day=${later}`));
+  await expect(head).toHaveText(`某一天 · ${later}`);
+});
+
+test.describe("backtest day card off the run's days", () => {
+  test.use({ allowConsole: [/status of 404/] });
+  test("a date that is not one of the run's days says so, with what to pick", async ({ page, request }) => {
+    const runs = await (await request.post("api/runs_list", { data: { limit: 1 } })).json();
+    const id = (runs.rows[0]?.id as string | undefined) ?? (await apiRun(request));
+    const days = (await runDays(request, id)).daily.map((d) => d.date);
+    const traded = new Set(days);
+    const open = days[Math.floor(days.length / 2)]!;
+    // The first calendar day after it that the run has no row for (a weekend or a holiday).
+    let off = open;
+    do off = new Date(Date.parse(`${off}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+    while (traded.has(off));
+    await page.goto(`#/backtest?run=${id}&day=${open}`);
+    const card = page.getByTestId("day");
+    await card.getByLabel("某一天").fill(off);
+    await expect(card.getByRole("heading", { level: 2 })).toHaveText(`某一天 · ${off}`);
+    await expect(card).toContainText("这一天不在这次回测里");
+  });
+});
+
+test("compare: two ticked runs are lettered in the order ticked, the chart names them, the differences use the letters (with each range when they differ); a third is overlaid without differences; unticked to one, no comparison; the run list holds back all but the latest 5 until asked; a row opens its run", async ({ page, request }) => {
+  // Enough runs for the list to hold some back, then the two compared (the latest two).
+  let total = ((await (await request.post("api/runs_list", { data: { limit: 100 } })).json()) as { rows: unknown[] }).rows.length;
+  for (; total < 5; total++) await apiRun(request, { start: "2024-01-02", end: "2024-06-28", cash: 1_000_000 + total });
+  const a = await apiRun(request, { start: "2024-01-03", end: "2024-11-29" });
+  const b = await apiRun(request, { start: "2024-02-01", end: "2024-11-29", cash: 2_000_000 });
+  total += 2;
+  await page.goto(`#/backtest?run=${b}`);
+  const list = page.getByRole("region", { name: "运行记录" });
+  const rows = list.locator("tbody tr");
+  await expect(rows).toHaveCount(5);
+  await list.getByRole("button", { name: `全部 ${total} 条` }).click();
+  await expect(rows).toHaveCount(total);
+  await list.getByRole("button", { name: "只看最近 5 条" }).click();
+  await expect(rows).toHaveCount(5);
+  const rowA = rows.filter({ hasText: "2024-01-03 至 2024-11-29" }).first();
+  const rowB = rows.filter({ hasText: "2024-02-01 至 2024-11-29" }).first();
+  const tick = (row: Locator) => row.getByRole("checkbox", { name: "勾选比较" });
+  await tick(rowA).click();
+  await expect(page).toHaveURL(new RegExp(`cmp=${a}$`));
+  await expect(tick(rowA)).toBeChecked();
+  const cmp = page.getByRole("region", { name: "比较" });
+  await expect(cmp).toHaveCount(0);
+  await tick(rowB).click();
+  await expect(tick(rowB)).toBeChecked();
+  await expect(cmp.getByRole("heading", { name: "比较 2 次回测" })).toBeVisible();
+  // Each ticked run says its letter, also when the names and times are alike.
+  await expect(rowA.locator("td").first()).toHaveText("A");
+  await expect(rowB.locator("td").first()).toHaveText("B");
+  const when = async (row: Locator) => (await row.locator("td").nth(7).innerText()).trim();
+  const name = `e2e-preset-${STAMP}`;
+  await expect(cmp.getByRole("img", { name: /^叠加净值：/ })).toHaveAttribute("aria-label", `叠加净值：A · ${name} · ${await when(rowA)}；B · ${name} · ${await when(rowB)}`);
+  await expect(cmp.locator("thead th")).toHaveText(["指标", "A", "B"]);
+  await expect(cmp).toContainText("区间：A 2024-01-03 至 2024-11-29；B 2024-02-01 至 2024-11-29");
+  await expect(cmp).not.toContainText("策略不同");
+  let k = 0;
+  while (await tick(rows.nth(k)).isChecked()) k++;
+  const third = rows.nth(k);
+  await tick(third).click();
+  await expect(cmp.getByRole("heading", { name: "比较 3 次回测" })).toBeVisible();
+  await expect(cmp.getByRole("img", { name: /^叠加净值：/ })).toHaveAttribute("aria-label", /；C · /);
+  await expect(third.locator("td").first()).toHaveText("C");
+  await expect(cmp.locator("table")).toHaveCount(0);
+  await tick(third).click();
+  await tick(rowB).click();
+  await expect(page).toHaveURL(new RegExp(`cmp=${a}$`));
+  await expect(cmp).toHaveCount(0);
+  await expect(rowB.locator("td").first()).toHaveText("");
+  // A row opens its run; the tick stays.
+  await rowA.locator("td").nth(2).click();
+  await expect(page).toHaveURL(new RegExp(`run=${a}`));
+  await expect(rowA).toHaveAttribute("aria-selected", "true");
+  await expect(tick(rowA)).toBeChecked();
 });

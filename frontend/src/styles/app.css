@@ -367,6 +367,7 @@ a.line:focus-visible { background: var(--soft2); outline: 2px solid var(--acc); 
 .scope-row.hl .scope-label, .fgroup.hl { background: var(--acc-t); }
 .cond-grid { grid-template-columns: 24px minmax(0, 1fr) 170px 64px; }
 .current-tag { margin-left: 8px; font-size: 11px; }
+.cmp-letter { margin-left: 4px; font-size: 11px; font-weight: 600; }
 .result-tabs { gap: 14px; }
 .seg.tabs button { min-height: 36px; padding: 0 16px; font-size: 13px; position: relative; }
 .tab-dot { position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
