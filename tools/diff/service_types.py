@@ -198,7 +198,12 @@ def _nested(depth: int, leaf=None, key: str | None = None):
 def _deep_cases() -> list[Case]:
     """Deep requests: pydantic validates a JsonValue to 255 levels (99 on Windows: its RECURSION_GUARD_LIMIT differs
     by platform), json.loads reads 9,996, the App 1,000. Both limits are tested on each platform: a form 100 levels deep
-    passes on Linux and is refused on Windows, each as the Python there answers."""
+    passes on Linux and is refused on Windows, each as the Python there answers.
+
+    A refusal leaves pydantic-core's recursion guard as it was mid-way: on Windows each one lowers the limit of the rest
+    of the request by a level, and everywhere a refused None, bool, small int or short str (an object CPython shares
+    between equal values) is refused as a cycle wherever it recurs. Each leaf is refused at both limits, so each case
+    tests one platform's answer and the other's not mistaking an equal value of its own for a shared one."""
     mixed = [{"k": [_nested(126, "x")]}]  # lists and objects in turn
     edges = (98, 99, 100, 101, 254, 255, 256, 257)
     forms = [[_nested(depth, "x")] for depth in edges] + [[_nested(depth, 1, key="k")] for depth in edges]
@@ -208,8 +213,17 @@ def _deep_cases() -> list[Case]:
         [_nested(255, [])],
         [_nested(254, "x"), [_nested(254, "x"), _nested(300)], {"a": _nested(260), "b": 1}],
         [_nested(126, mixed)],
+        [_nested(300)] * 5,
+        [_nested(120)] * 101
+        + ["x", "x", 5, 300, None, [None], {"k": True}],  # Windows: 99 refusals leave the rest no level
     ]
+    leaves = [None, True, False, 0, 1, -5, -6, 256, 257, 1.0, "x", "\xe9", "\xff", "\u0100", "\u4e2d", "", "xy"]
+    forms += [[_nested(depth, leaf), leaf, [leaf], {"k": leaf}] for depth in (99, 255) for leaf in leaves]
+    forms += [[_nested(depth, True), 1, _nested(depth, 1), True, 1] for depth in (99, 255)]  # True is not 1
     found = [Case("formula_format", json.dumps({"forms": f}).encode()) for f in forms]
+    for depth in (99, 255):  # -0 is the int 0, a shared object
+        deep = "[" * depth + "0" + "]" * depth
+        found += [Case("formula_format", f'{{"forms": [{deep}, -0, "\\u0078", "x"]}}'.encode())]
     found += [Case("jobs_start", json.dumps({"kind": "backtest", "request": {"z": _nested(depth)}}).encode())
               for depth in (98, 99, 254, 255)]  # fmt: skip
     found += [Case("labels", json.dumps({"a": _nested(999)}).encode())]  # 1,000 levels with the body's object
