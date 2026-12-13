@@ -1,10 +1,10 @@
 """Fixtures for wq-rules: inputs drawn from a fixed seed around the packaged rule book's dates, and what wequant.rules
 answers for them, saved as one cases.json the Rust tests compare exactly.
 
-They cover the rule book as Python reads it (every row, every decimal as Decimal's exact fraction, refusals), the rule
-in force, fees_in_force, up and down prices, price_limits row by row with the limit check, max_buy and max_sell, trade
-fees and the delisting period. Nothing in them is market data. They are generated, not committed (D20): run
-uv run python -m tools.fixtures rules (tools.fixtures writes every set) before cargo test.
+They cover both packaged books as Python reads them (every row, every decimal as Decimal's exact fraction), refusals
+of small books, the rule in force, fees_in_force, up and down prices, price_limits row by row with the limit check,
+max_buy and max_sell, trade fees and the delisting period. Nothing in them is market data. They are generated, not
+committed (D20): run uv run python -m tools.fixtures rules (tools.fixtures writes every set) before cargo test.
 """
 
 from __future__ import annotations
@@ -40,6 +40,7 @@ def write(out: Path) -> None:
     document = {
         "seed": SEED,
         "book": _book(book),
+        "delisting": [{**vars(p), "since": _iso(p.since)} for p in periods()],
         "decimals": _decimals(),
         "refused": _refused(),
         "in_force": _in_force(book, days),

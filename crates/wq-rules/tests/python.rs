@@ -66,6 +66,15 @@ fn the_rule_book_reads_as_python_reads_it() {
 }
 
 #[test]
+fn the_delisting_periods_read_as_python_reads_them() {
+    let found: Vec<Json> = delisting::periods()
+        .iter()
+        .map(|p| json!({"id": p.id, "since": iso(p.since), "days": p.days, "source": p.source}))
+        .collect();
+    assert_eq!(json!(found), common::cases()["delisting"]);
+}
+
+#[test]
 fn every_decimal_is_the_fraction_of_pythons_decimal() {
     let raw: toml::Table = RULES_TOML.parse().unwrap();
     let floats = raw

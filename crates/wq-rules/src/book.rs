@@ -156,7 +156,8 @@ impl RuleBook {
         BOOK.get_or_init(|| RuleBook::parse(crate::RULES_TOML).expect("the packaged rules.toml is a valid rule book"))
     }
 
-    /// Read and check a rule book as wequant.rules.book.load_book does.
+    /// Read and check a rule book as wequant.rules.book.load_book does, but stricter on types (on purpose: the app's
+    /// books are compiled in): numbers must be TOML numbers, not strings or booleans, and ids and confirm notes strings.
     pub fn parse(text: &str) -> Result<RuleBook> {
         let raw: toml::Table = text.parse().map_err(|e| BookError(format!("rules.toml: {e}")))?;
         if let Some(unknown) = raw.keys().find(|k| !TABLES.contains(&k.as_str())) {
