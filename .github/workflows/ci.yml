@@ -93,8 +93,9 @@ jobs:
         with:
           path: |
             crates/wq-kernels/tests/fixtures
+            crates/wq-rules/tests/fixtures
             crates/wq-service/tests/fixtures
-          key: fixtures-${{ runner.os }}-${{ hashFiles('uv.lock', 'tools/fixtures/**', 'tools/diff/kernel_fixtures.py', 'tools/diff/service_types.py', 'wequant/**') }}
+          key: fixtures-${{ runner.os }}-${{ hashFiles('uv.lock', 'tools/fixtures/**', 'tools/diff/kernel_fixtures.py', 'tools/diff/rules_fixtures.py', 'tools/diff/service_types.py', 'wequant/**') }}
       - if: steps.fixtures.outputs.cache-hit != 'true'
         uses: astral-sh/setup-uv@v6
         with:

@@ -37,6 +37,7 @@ class Fixture:
 
 FIXTURES = {
     "kernels": Fixture("crates/wq-kernels/tests/fixtures", "tools.diff.kernel_fixtures:write"),
+    "rules": Fixture("crates/wq-rules/tests/fixtures", "tools.diff.rules_fixtures:write"),
     "service": Fixture("crates/wq-service/tests/fixtures", "tools.diff.service_types:write_fixture"),
 }
 

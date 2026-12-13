@@ -1,9 +1,15 @@
 //! Exchange trading rules by board and date, bit for bit the Python wequant.rules: the rule book, price limits, lots,
-//! fees and delisting periods. The rule books are the Python package's own files, so there is one copy of each.
+//! fees, delisting periods and the limit check. The rule books are the Python package's own files, so there is one
+//! copy of each.
 
 pub mod book;
+pub mod check;
 pub mod date;
 pub mod decimal;
+pub mod delisting;
+pub mod fees;
+pub mod limits;
+pub mod lots;
 pub mod rounding;
 
 pub use book::{Basis, Board, BookError, Exchange, RuleBook};
