@@ -7,15 +7,13 @@ import { useQuery } from "@tanstack/react-query";
 import { useCall } from "./client";
 import { type FolderCheck, type FolderState, fromListings } from "./folderCheck";
 import { call } from "./http";
-import type { Operation } from "./operations.gen";
 import { IPC } from "./transport";
 
 export type { FolderCheck, FolderKind, FolderState } from "./folderCheck";
 export { buildBytes } from "./folderCheck";
 
-/** folder_check is not in the generated operations yet: the call by its name. */
 function folderCheck(path: string, signal?: AbortSignal): Promise<FolderCheck> {
-  return call("folder_check" as Operation, { path } as never, signal) as Promise<FolderCheck>;
+  return call("folder_check", { path }, signal);
 }
 
 function useAppFolderCheck(path: string | null): FolderState {

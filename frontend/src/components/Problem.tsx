@@ -50,6 +50,13 @@ export function Problem({ error, onRetry }: { error: unknown; onRetry?: () => vo
   );
 }
 
+/** The first failure among the reads a part of the page shows (each a useCall result), else nothing. A read that
+ * failed is said where its result would be: never left blank, never "正在读取…" for good, never shown as empty. */
+export function ReadFailed({ of }: { of: readonly { isError: boolean; error: unknown }[] }) {
+  const failed = of.find((q) => q.isError);
+  return failed ? <Problem error={failed.error} /> : null;
+}
+
 /** An operation the desktop app cannot do yet: the plain sentence; the raw ErrorBody only in developer mode. */
 function NotPorted({ error }: { error: ApiError }) {
   const { dev } = useUi();

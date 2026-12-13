@@ -295,10 +295,11 @@ export function CodeEditor({ origin, savedCode, initial }: { origin: Origin | nu
           {side === "help" ? (
             <CodeHelp text={text} onUse={(x) => box.current?.replace(x.code)} onInsert={(piece) => box.current?.insert(piece)} />
           ) : good ? (
-            <Preview spec={good} screen={screen.data} updating={!frozen && (stale || screen.isFetching)} errors={0} blocked={false} noFactors={noFactors} hl={hl} setHl={setHl} frozen={frozen} saved={origin && !dirty ? origin.id : null} />
+            <Preview spec={good} screen={screen.data} updating={!frozen && (stale || screen.isFetching)} errors={0} blocked={false} noFactors={noFactors} hl={hl} setHl={setHl} frozen={frozen} saved={origin && !dirty ? origin.id : null} failed={screen.error} />
           ) : (
             <section className="card" aria-label={st.preview.funnel}>
-              <div className="empty">{nErr ? st.code.noPreviewYet : st.code.waiting}</div>
+              {/* A check that failed (shown beside the code) gives no preview to wait for. */}
+              <div className="empty">{check.error ? st.preview.failed : nErr ? st.code.noPreviewYet : st.code.waiting}</div>
             </section>
           )}
         </aside>

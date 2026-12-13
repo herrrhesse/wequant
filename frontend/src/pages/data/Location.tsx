@@ -12,7 +12,7 @@ import type { JobInfo, Relocated } from "../../api/types.gen";
 import { useFolderCheck } from "../../api/folders";
 import { FolderPicker, FolderProblem } from "../../components/FolderPicker";
 import { join } from "../../components/paths";
-import { Problem } from "../../components/Problem";
+import { Problem, ReadFailed } from "../../components/Problem";
 import { useLabels } from "../../labels";
 import { href } from "../../router";
 
@@ -82,6 +82,7 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
           更改位置…
         </button>
       </div>
+      <ReadFailed of={[status]} />
       {chosen !== null && !active && (
         <Confirm
           chosen={chosen}
