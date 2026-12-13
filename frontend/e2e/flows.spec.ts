@@ -248,6 +248,47 @@ test("backtest: default settings run; metrics show a value or a reason; a picked
   expect(await page.getByRole("region", { name: "重跑核对" }).innerText()).not.toMatch(/[A-Za-z]{3,}/);
 });
 
+test("backtest orders: the pager says it is reading until the first page comes; a rejection reason asks for the rejected orders and says it is picked out of the page shown, with its count over the run", async ({ page }) => {
+  const runs = await (await page.request.post("api/runs_list", { data: { limit: 1 } })).json();
+  const run = runs.rows[0].id as string;
+  // Played back over the real run: 1300 orders, 1200 of them rejected for two reasons, so three pages of 500.
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  const asked: { status: string | null; offset: number }[] = [];
+  await page.route("**/api/runs_show", async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    body.orders = { total: 1300, filled: 100, partial: 0, rejected: 1200, rejected_by_reason: { lot: 1000, limit_up: 200 }, forced: {} };
+    await route.fulfill({ response: res, json: body });
+  });
+  await page.route("**/api/runs_orders", async (route) => {
+    const req = route.request().postDataJSON();
+    const offset = req.offset ?? 0;
+    asked.push({ status: req.status ?? null, offset });
+    await held;
+    const res = await route.fetch();
+    const body = await res.json();
+    const total = req.status === "rejected" ? 1200 : 1300;
+    const rows = Array.from({ length: Math.min(500, total - offset) }, (_, i) => ({ ...body.rows[0], status: "rejected", shares: 0, reason: i % 5 === 0 ? "limit_up" : "lot" }));
+    await route.fulfill({ response: res, json: { ...body, total, offset, limit: 500, rows } });
+  });
+  await page.goto(`#/backtest?run=${run}`);
+  await page.getByRole("tab", { name: "订单" }).click();
+  const orders = page.getByRole("region", { name: "订单" });
+  const pager = orders.getByLabel("订单分页");
+  await expect(pager).toHaveText("正在读取…");
+  await expect(orders.getByRole("button", { name: "下一页" })).toBeDisabled();
+  release();
+  await expect(pager).toHaveText("第 1–500 条，共 1300 条");
+  await orders.getByLabel("原因").selectOption({ label: "涨停买不进" });
+  await expect(orders.getByRole("button", { name: "只看被拒" })).toHaveAttribute("aria-pressed", "true");
+  await expect(pager).toHaveText("第 1–500 条（共 1200 条）里原因是“涨停买不进”的有 100 条；这个原因一共 200 条，分在各页，翻页查看");
+  expect(asked.at(-1)).toEqual({ status: "rejected", offset: 0 });
+  await expect(orders.locator("tbody tr").first()).toBeVisible();
+  await orders.getByRole("button", { name: "下一页" }).click();
+  await expect(pager).toContainText("第 501–1000 条（共 1200 条）");
+});
+
 test("data: the page opens with its sections", async ({ page }) => {
   await page.goto("#/data");
   await expect(page.getByRole("region", { name: "数据问题" })).toBeVisible();
