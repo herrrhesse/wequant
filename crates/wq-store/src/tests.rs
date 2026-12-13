@@ -1186,11 +1186,31 @@ fn an_error_issue_found_the_next_day_on_the_candidates_last_day_rules_it_out() {
     next_day_issue_on_the_candidates_last_day("next-day", "price_mismatch");
 }
 
-/// The user named close_preclose_off; wequant.data.schema.ISSUE_KINDS (and roles::ISSUE_KINDS) has it suspicious.
 #[test]
-#[ignore = "等 App 级别表定下（close_preclose_off 是否 error 级）"]
-fn a_close_preclose_off_found_the_next_day_on_the_candidates_last_day_rules_it_out() {
-    next_day_issue_on_the_candidates_last_day("next-day-cpo", "close_preclose_off");
+fn a_preclose_odd_found_the_next_day_on_the_candidates_last_day_rules_it_out() {
+    next_day_issue_on_the_candidates_last_day("next-day-odd", "preclose_odd");
+}
+
+/// Day t+1's issue of kind on the candidate's last day: the candidate stays, kind not being error-level.
+fn next_day_issue_on_the_candidates_last_day_leaves_it(name: &str, kind: &str) {
+    let mut sim = Sim::new(name);
+    let t = candidate_of_day_7(&mut sim);
+    let last = sim.last_day(t);
+    sim.update(&[issue_line("bars", "600000.SH", &last, kind)]); // day t+1
+    let m = sim.manifest();
+    assert_eq!((m.candidate(), m.ruled_out(t)), (Some(t), None));
+}
+
+/// close_preclose_off is suspicious, as wequant has it: one stock's cell, marked, not ruling the candidate out.
+#[test]
+fn a_close_preclose_off_found_the_next_day_on_the_candidates_last_day_leaves_it() {
+    next_day_issue_on_the_candidates_last_day_leaves_it("next-day-cpo", "close_preclose_off");
+}
+
+/// A kind only the App records counts at its own level (price_differs: suspicious), not as a kind of unknown level.
+#[test]
+fn an_app_kind_found_the_next_day_on_the_candidates_last_day_counts_at_its_level() {
+    next_day_issue_on_the_candidates_last_day_leaves_it("next-day-app", "price_differs");
 }
 
 /// The boundary: day t+1's error issue is on a day after the candidate's last trading day, in new data only.
