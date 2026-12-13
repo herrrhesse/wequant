@@ -68,7 +68,7 @@ edit by hand.
 | gdkx11-sys | 0.19.0 | MIT | Linux | https://crates.io/crates/gdkx11-sys/0.19.0, https://github.com/gtk-rs/gtk3-rs |
 | getrandom | 0.2.17 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/getrandom/0.2.17, https://github.com/rust-random/getrandom |
 | getrandom | 0.3.4 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/getrandom/0.3.4, https://github.com/rust-random/getrandom |
-| getrandom | 0.4.4 | MIT OR Apache-2.0 | Windows | https://crates.io/crates/getrandom/0.4.4, https://github.com/rust-random/getrandom |
+| getrandom | 0.4.4 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/getrandom/0.4.4, https://github.com/rust-random/getrandom |
 | gio | 0.22.11 | MIT | Linux | https://crates.io/crates/gio/0.22.11, https://github.com/gtk-rs/gtk-rs-core |
 | gio-sys | 0.22.11 | MIT | Linux | https://crates.io/crates/gio-sys/0.22.11, https://github.com/gtk-rs/gtk-rs-core |
 | glib | 0.22.11 | MIT | Linux | https://crates.io/crates/glib/0.22.11, https://github.com/gtk-rs/gtk-rs-core |
