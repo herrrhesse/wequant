@@ -197,30 +197,64 @@ test.describe("今日", () => {
 test.describe("个股", () => {
   test.use({ allowConsole: [/status of (500|404)/] });
 
-  test("个股 while its reads are pending: 正在读取… until the bars, moving averages and issues are all read, never 这段时间没有行情", async ({ page }) => {
-    const release = await hold(page, "expr_eval");
+  test("个股 while read: 正在读取… until the bars, never 这段时间没有行情; then the K-line, its moving averages and issues each saying they are being read, joining it after", async ({ page }) => {
+    const bars = await hold(page, "data_bars");
+    const mas = await hold(page, "expr_eval");
+    const issues = await hold(page, "data_issues");
     await page.goto("#/stock/600030.SH");
     await expect(page.getByText("正在读取…")).toBeVisible();
-    await page.waitForTimeout(500);
+    await page.waitForTimeout(300);
     await expect(page.getByText("这段时间没有行情")).toHaveCount(0);
     await expect(page.locator(".stock-title")).toHaveCount(0);
-    release();
+    bars();
+    const chart = region(page, "日 K 线");
+    const card = region(page, "该股票的数据问题");
     await expect(page.locator(".stock-title")).toContainText("600030.SH");
-    await expect(page.getByText("正在读取…")).toHaveCount(0);
+    await expect(chart.getByText("正在读取均线…")).toBeVisible();
+    await expect(chart.locator(".legend")).not.toContainText("MA5");
+    await expect(card.getByText("正在读取…")).toBeVisible();
+    await expect(card.getByText("没有记录")).toHaveCount(0);
+    mas();
+    await expect(chart.getByText("正在读取均线…")).toHaveCount(0);
+    await expect(chart.locator(".legend")).toContainText("MA60");
+    await expect(card.getByText("正在读取…")).toBeVisible();
+    issues();
+    await expect(card.getByText("正在读取…")).toHaveCount(0);
+    await expect(page.getByText(/正在读取/)).toHaveCount(0);
   });
 
-  test("个股: a failed read of the bars, any moving average or the issues is said, never 正在读取… for good; an unknown code says there is no such stock; a run's orders that fail are said instead of their count", async ({ page, request }) => {
-    for (const op of ["data_bars", "expr_eval", "data_issues"]) {
-      await page.route(`**/api/${op}`, fail);
-      await page.goto("#/stock/600030.SH");
-      await page.reload();
-      await expect(page.getByRole("main").getByRole("alert"), op).toBeVisible();
-      await expect(page.getByText("正在读取…"), op).toHaveCount(0);
-      await page.unroute(`**/api/${op}`);
-    }
+  test("个股: a failed read of the bars is said instead of the page; of a moving average, in the chart's card with the K-line still shown; of the issues, in their card; a code not in the local data says so with the way to widen it; a run's orders that fail are said instead of their count", async ({ page, request }) => {
+    const chart = region(page, "日 K 线");
+    const card = region(page, "该股票的数据问题");
+    const ranges = page.getByRole("group", { name: "区间" });
+    await page.route("**/api/data_bars", fail);
+    await page.goto("#/stock/600030.SH");
+    await page.reload();
+    await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+    await expect(ranges).toHaveCount(0);
+    await page.unroute("**/api/data_bars");
+    await page.route("**/api/expr_eval", fail);
+    await page.reload();
+    await expect(page.locator(".stock-title")).toContainText("600030.SH");
+    await expect(chart.getByRole("alert")).toBeVisible();
+    await expect(chart.locator("canvas").first()).toBeVisible();
+    await expect(card.getByRole("alert")).toHaveCount(0);
+    await expect(card.getByText(/没有记录|在数据页查看/).first()).toBeVisible();
+    await page.unroute("**/api/expr_eval");
+    await page.route("**/api/data_issues", fail);
+    await page.reload();
+    await expect(card.getByRole("alert")).toBeVisible();
+    await expect(card.getByText("没有记录")).toHaveCount(0);
+    await expect(chart.getByRole("alert")).toHaveCount(0);
+    await expect(chart.locator(".legend")).toContainText("MA60");
+    await expect(page.getByText(/正在读取/)).toHaveCount(0);
+    await page.unroute("**/api/data_issues");
     await page.goto("#/stock/999999.SH");
-    await expect(page.getByRole("main")).toContainText("没有这只股票：999999.SH");
-    await expect(page.getByText("正在读取…")).toHaveCount(0);
+    await expect(page.getByRole("main")).toContainText("本地数据里没有 999999.SH");
+    await expect(ranges).toHaveCount(0);
+    await expect(page.getByText("滚轮缩放 · 拖动平移")).toHaveCount(0);
+    await page.getByRole("link", { name: "去扩大数据范围 ›" }).click();
+    await expect(page).toHaveURL(/#\/data\?extend=1$/);
     const runs = (await (await request.post("api/runs_list", { data: { limit: 1 } })).json()) as { rows: { id: string }[] };
     const run = runs.rows[0]?.id ?? (await backtest(request, await save(request, `个股-订单-${STAMP}`)));
     await page.route("**/api/runs_orders", fail);
@@ -228,6 +262,18 @@ test.describe("个股", () => {
     await expect(page.locator(".stock-title")).toBeVisible();
     await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
     await expect(page.getByText(/叠加了这次回测里这只股票的/)).toHaveCount(0);
+  });
+
+  test("个股: the range chosen is kept for the next stock while the page stays open, and not after a reload", async ({ page }) => {
+    const ranges = page.getByRole("group", { name: "区间" });
+    await page.goto("#/stock/600030.SH");
+    await expect(ranges.getByRole("button", { name: "1 年" })).toHaveAttribute("aria-pressed", "true");
+    await ranges.getByRole("button", { name: "3 年" }).click();
+    await page.goto("#/stock/600010.SH");
+    await expect(page.locator(".stock-title")).toContainText("600010.SH");
+    await expect(ranges.getByRole("button", { name: "3 年" })).toHaveAttribute("aria-pressed", "true");
+    await page.reload();
+    await expect(ranges.getByRole("button", { name: "1 年" })).toHaveAttribute("aria-pressed", "true");
   });
 
   test("个股 empty: a range with no bars says so", async ({ page }) => {
@@ -301,14 +347,16 @@ test.describe("个股", () => {
     await expect(page.getByText(`叠加了这次回测里这只股票的 ${orders.rows.length} 笔订单`, { exact: false })).toBeVisible();
   });
 
-  test("个股: 数据来源 and each card's 复制命令 and data version show in developer mode only", async ({ page }) => {
+  test("个股: 数据来源, each card's 复制命令 and data version, and the note on what the backend does not give yet show in developer mode only", async ({ page }) => {
     await page.goto("#/stock/600030.SH");
     await expect(page.locator(".stock-title")).toBeVisible();
     await page.evaluate(() => document.querySelectorAll("details").forEach((d) => (d.open = true)));
     await expect(page.getByText("数据来源")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "复制命令" })).toHaveCount(0);
     await expect(page.getByText(/^数据版本 \d+$/)).toHaveCount(0);
+    await expect(page.getByText("除权标记待后端提供")).toHaveCount(0);
     await page.getByRole("button", { name: "开发者模式" }).click();
+    await expect(page.getByText("除权标记待后端提供")).toBeVisible();
     const sources = page.locator("details.sources");
     await sources.locator("summary", { hasText: "数据来源" }).click();
     await expect(sources.getByRole("button", { name: "复制命令" })).toHaveCount(4);
