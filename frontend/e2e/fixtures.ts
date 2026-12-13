@@ -99,7 +99,7 @@ export const test = base.extend<{ allowConsole: RegExp[]; consoleErrors: string[
       if (RECORD && !RUST && !everythingNotPorted && testInfo.status === "passed") appendFileSync(RECORD, `${JSON.stringify({ test: key, ops: [...seen.ops].sort() })}\n`);
       // A test that failed after an answer of not_ported: e2e/ops.json does not list that operation for it (yet).
       if (RUST && !everythingNotPorted && testInfo.status !== testInfo.expectedStatus && seen.notPorted.size)
-        log({ test: key, stale: [...seen.notPorted].sort() });
+        log({ test: key, stale: [...seen.notPorted].sort(), listed: key in manifest });
     },
     { auto: true },
   ],

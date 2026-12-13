@@ -1,14 +1,16 @@
 // The e2e tests' HTTP face of the Rust version (`npm run e2e` with WQ_BACKEND=rust): the pages and the tests speak
 // HTTP to `wequant serve`; this answers them the same way from `wq op`, one process per operation. It serves the
 // built pages, answers GET /api/token, refuses what wequant/api/guard.py refuses (wrong Host, wrong or missing token,
-// a write that is not JSON) and turns POST /api/<operation> into `wq op <operation> --home <home>`: the result with
+// a write that is not JSON) and turns POST /api/<operation> into `wq op <operation> [--home <home>]`: the result with
 // 200, or the ErrorBody with the status wequant/api/app.py gives its exit (STATUS there). The job event stream,
 // downloads and uploads are not operations `wq op` runs: they answer not_ported as an operation not ported does.
 // An answer of not_ported carries the header x-wq-not-ported (the operation, or the method and path), so the e2e
 // fixtures see it without reading the body. For tests only: no TLS, nothing cached, one process per request.
 //
-//   node scripts/wq-bridge.mjs --wq <wq binary> --home <dir> --port <port> [--static <dist>] [-- <more wq op flags>]
+//   node scripts/wq-bridge.mjs --wq <wq binary> [--home <dir>] --port <port> [--static <dist>] [-- <more wq op flags>]
 //   WEQUANT_TOKEN: the token (default: a new random one)
+// Without --home, wq takes the data root as the App does: $WEQUANT_HOME, else the one the settings file names (pass
+// --settings after --), else WeQuant in the home folder; the first-run setup is tested that way.
 import { spawn } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createReadStream, existsSync, statSync } from "node:fs";
@@ -53,7 +55,8 @@ function parseArgs(argv) {
 /** Run `wq op name` with the request on stdin. */
 function op(cfg, name, request) {
   return new Promise((ok) => {
-    const child = spawn(cfg.wq, ["op", name, "--home", cfg.home, ...cfg.extra], { stdio: ["pipe", "pipe", "pipe"] });
+    const home = cfg.home ? ["--home", cfg.home] : [];
+    const child = spawn(cfg.wq, ["op", name, ...home, ...cfg.extra], { stdio: ["pipe", "pipe", "pipe"] });
     const out = [];
     const err = [];
     child.stdout.on("data", (b) => out.push(b));
@@ -120,10 +123,10 @@ export function bridge(cfg) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const cfg = parseArgs(process.argv.slice(2));
-  if (!cfg.wq || !cfg.home || !cfg.port) {
-    console.error("usage: node scripts/wq-bridge.mjs --wq <wq> --home <dir> --port <port> [--static <dist>] [-- <wq op flags>]");
+  if (!cfg.wq || !cfg.port) {
+    console.error("usage: node scripts/wq-bridge.mjs --wq <wq> [--home <dir>] --port <port> [--static <dist>] [-- <wq op flags>]");
     process.exit(2);
   }
   cfg.dist = resolve(cfg.dist ?? resolve(fileURLToPath(import.meta.url), "../../dist"));
-  bridge(cfg).listen(cfg.port, "127.0.0.1", () => console.log(`wq-bridge: http://127.0.0.1:${cfg.port}/ (wq ${cfg.wq}, home ${cfg.home})`));
+  bridge(cfg).listen(cfg.port, "127.0.0.1", () => console.log(`wq-bridge: http://127.0.0.1:${cfg.port}/ (wq ${cfg.wq}, home ${cfg.home ?? "as the App finds it"}, ${cfg.extra.join(" ")})`));
 }

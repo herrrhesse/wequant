@@ -18,6 +18,9 @@
 //   WQ_WQ            the wq binary, rust backend     (default: ../target/debug/wq, built by cargo build -p wq-cli)
 // The rust backend: the demo home is exported to the App's data format (tools.app_export; a failure fails the run,
 // it never falls back to Python) and scripts/wq-bridge.mjs answers the pages from `wq op` on it, release shape only.
+// Each bridge is a fake App: a settings file of its own and two folders of the App's own (--settings, --protected,
+// all in the sandbox). The first-run bridge names no data root, so wq finds it as the App does, in a home folder of
+// the sandbox (HOME, USERPROFILE), never the user's own.
 // A test calling an operation the Rust version does not compute yet is skipped (e2e/fixtures.ts, e2e/ops.json); the
 // run ends with how many ran and were skipped and the operations missed most (also in $GITHUB_STEP_SUMMARY). A run
 // against Python records the operations each passing test called into e2e/ops.json.
@@ -28,7 +31,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { basename, dirname, resolve } from "node:path";
+import { basename, delimiter, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -77,8 +80,10 @@ const recordFile = resolve(logs, "ops-record.jsonl");
 const skipFile = resolve(logs, "rust-skips.jsonl");
 const reportFile = resolve(logs, "report.json");
 const quote = (path) => `"${path}"`;
-/** The bridge to `wq op` on an App data directory, as WQ_SERVE_CMD is to `wequant serve`. */
-const bridgeCmd = (app, port) => `node ${quote(resolve(root, "scripts/wq-bridge.mjs"))} --wq ${quote(cfg.wq)} --home ${quote(app)} --port ${port} --static ${quote(resolve(root, "dist"))}`;
+/** The bridge to `wq op`, as WQ_SERVE_CMD is to `wequant serve`: on an App data directory, or (app null) on the one wq
+ * finds as the App does; a fake App's settings file and own folders. */
+const bridgeCmd = (app, port, settings, protectedDirs) =>
+  `node ${quote(resolve(root, "scripts/wq-bridge.mjs"))} --wq ${quote(cfg.wq)}${app ? ` --home ${quote(app)}` : ""} --port ${port} --static ${quote(resolve(root, "dist"))} -- --settings ${quote(settings)}${protectedDirs.map((d) => ` --protected ${quote(d)}`).join("")}`;
 
 /** The operations the Rust version computes: `wq ops` when the binary has it, else (until it does) the operation table
  * in crates/wq-service/src/operations.rs, an operation with its implementation named (`name: Request => Result = f;`). */
@@ -134,7 +139,11 @@ function rustSummary(ported) {
     "",
     `Missed most (tests that need it): ${top.map(([op, k]) => `${op} ${k}`).join(" · ") || "none"}`,
   ];
-  if (stale.length) lines.push("", `Failed after an answer of not_ported, so e2e/ops.json is out of date for them (refresh it with npm run e2e against Python): ${stale.map((e) => `${e.test} (${e.stale.join(", ")})`).join("; ")}`);
+  const listed = stale.filter((e) => e.listed);
+  const unlisted = stale.filter((e) => !e.listed);
+  const named = (es) => es.map((e) => `${e.test} (${e.stale.join(", ")})`).join("; ");
+  if (listed.length) lines.push("", `Failed after an answer of not_ported, an operation e2e/ops.json does not list for them (refresh it: npm run e2e against Python): ${named(listed)}`);
+  if (unlisted.length) lines.push("", `Failed after an answer of not_ported, not listed in e2e/ops.json (a new test, or one that runs against the Rust version only): ${named(unlisted)}`);
   const text = lines.join("\n");
   console.log(`\n${text}\n`);
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${text}\n`);
@@ -227,18 +236,26 @@ try {
   mkdirSync(logs, { recursive: true });
   const ported = portedOps();
   let empty = "";
+  const rustEnv = {};
   if (rust) {
     if (!existsSync(cfg.wq)) throw new Error(`no wq at ${cfg.wq}: build it (cargo build -p wq-cli) or set WQ_WQ`);
     const app = resolve(sandbox, "app-home");
     run(`${quote(cfg.uv)} run --frozen python -m tools.app_export.export --home ${quote(cfg.home)} --out ${quote(app)}`, repo);
-    const appEmpty = resolve(sandbox, "app-empty");
-    mkdirSync(appEmpty, { recursive: true });
+    // The App's own folders (program, settings): refused as data roots with what is inside them.
+    const own = ["app-program", "app-config"].map((d) => resolve(sandbox, d));
+    for (const d of own) mkdirSync(d, { recursive: true });
+    const userHome = resolve(sandbox, "user-home");
+    mkdirSync(userHome, { recursive: true });
     mkdirSync(emptySettings, { recursive: true });
-    cfg.serve = bridgeCmd(app, cfg.apiPort);
+    const settingsFile = resolve(sandbox, "app-settings.json");
+    const emptySettingsFile = resolve(sandbox, "app-settings-empty.json");
+    cfg.serve = bridgeCmd(app, cfg.apiPort, settingsFile, own);
     start("bridge", cfg.serve, root, isolated);
     const emptyPort = await freePort();
-    start("bridge-empty", bridgeCmd(appEmpty, emptyPort), root, settingsOf(emptySettings));
+    const home = { HOME: userHome, USERPROFILE: userHome, WEQUANT_HOME: "" };
+    start("bridge-empty", bridgeCmd(null, emptyPort, emptySettingsFile, own), root, { ...settingsOf(emptySettings), ...home });
     empty = `http://127.0.0.1:${emptyPort}/`;
+    Object.assign(rustEnv, { WQ_RUST_APP_HOME: app, WQ_RUST_USER_HOME: userHome, WQ_RUST_SETTINGS_EMPTY: emptySettingsFile, WQ_RUST_PROTECTED: own.join(delimiter) });
     await waitFor(`http://127.0.0.1:${cfg.apiPort}/`);
     await waitFor(empty);
     log(`rust: ${ported.ops.length} operations ported (${ported.source}): ${ported.ops.join(", ")}`);
@@ -293,7 +310,7 @@ try {
       WQ_WEB_URL: web, WQ_API_PORT: cfg.apiPort, WQ_API: cfg.serve ? "1" : "", WQ_NOAPI_URL: noApi, WQ_E2E_MODE: cfg.serve ? cfg.mode : "smoke",
       WQ_DEMO_HOME: cfg.home, WQ_SERVE_CMD: rust ? cfg.serve : fill(cfg.serve), WQ_E2E_SCRATCH: scratch, WQ_EMPTY_URL: empty, WQ_EMPTY_HOME: empty ? emptyHome : "", ...scopedUrls,
       WQ_BACKEND: cfg.backend, WQ_PORTED: ported.ops.join(","), PLAYWRIGHT_JSON_OUTPUT_NAME: reportFile,
-      ...(rust ? { WQ_SKIP_LOG: skipFile } : cfg.serve ? { WQ_OPS_RECORD: recordFile } : {}),
+      ...(rust ? { WQ_SKIP_LOG: skipFile, ...rustEnv } : cfg.serve ? { WQ_OPS_RECORD: recordFile } : {}),
     },
   });
   code = r.status ?? 1;

@@ -607,6 +607,7 @@
   "screen",
   "setup_status",
   "strategy_list",
+  "strategy_schedule",
   "strategy_show",
   "strategy_validate"
  ],
