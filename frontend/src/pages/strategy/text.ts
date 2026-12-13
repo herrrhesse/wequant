@@ -164,6 +164,8 @@ export const st = {
     rank: "名次",
     stock: "股票",
     score: "综合分",
+    /** A factor's column: its percentile among the stocks scored (100 the best), not its value. */
+    factorPct: (name: string) => `${name} 百分位`,
     role: "角色",
     none: "这一天没有股票通过全部条件。看看上面漏斗里哪一级剔除得最多，放宽左边对应的那一条。",
     chain: (code: string) => `${code} 的判断链`,

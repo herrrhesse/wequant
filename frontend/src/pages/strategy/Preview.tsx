@@ -38,6 +38,8 @@ interface Props {
   setHl: (s: string | null) => void;
   /** Code mode with errors: the preview of the last code without errors stays, greyed, with this note. */
   frozen?: string | null;
+  /** The saved strategy the page shows, when it is unchanged: 选股页 opens it rather than the draft (as 回测 does). */
+  saved?: string | null;
   /** The preview could not be computed for a reason outside the strategy (the check or the screen failed): that
    * error, said in place of the preview; not a place to fix on the left. */
   failed?: unknown;
@@ -161,7 +163,7 @@ function Funnel(props: Props & { fading: string }) {
   );
 }
 
-function Picks({ spec, screen, fading, blocked, noFactors }: Props & { fading: string }) {
+function Picks({ spec, screen, fading, blocked, noFactors, saved }: Props & { fading: string }) {
   const L = useLabels();
   const [open, setOpen] = useState<string | null>(null);
   if (noFactors)
@@ -178,7 +180,7 @@ function Picks({ spec, screen, fading, blocked, noFactors }: Props & { fading: s
     <section className={`card ${fading}`} aria-label="入选名单">
       <div className="card-head">
         <h2>{st.preview.picks(nT, rows.length - nT)}</h2>
-        <a className="link small push" href={href.picks({ draft: true })}>
+        <a className="link small push" href={href.picks(saved ? { id: saved } : { draft: true })}>
           选股页 ›
         </a>
       </div>
@@ -193,7 +195,7 @@ function Picks({ spec, screen, fading, blocked, noFactors }: Props & { fading: s
                 <th className="r">{st.preview.score}</th>
                 {factors.map((f) => (
                   <th key={f} className="r">
-                    {f}
+                    {st.preview.factorPct(f)}
                   </th>
                 ))}
                 <th className="r">{st.preview.role}</th>

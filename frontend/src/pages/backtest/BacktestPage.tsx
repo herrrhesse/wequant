@@ -8,6 +8,7 @@ import { INDEX_CHOICES, indexName } from "../../components/IndexSeg";
 import { cancelJob, finished, useJob } from "../../api/jobs";
 import { jobView } from "../../api/jobstate";
 import type { DataSpec, ErrorBody, ExecutionSpec, JobInfo, RunRow } from "../../api/types.gen";
+import { NumInput } from "../../components/NumInput";
 import { Problem, ReadFailed } from "../../components/Problem";
 import { StatusBar } from "../../components/StatusBar";
 import { useElapsed } from "../../hooks";
@@ -98,6 +99,9 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
   const subject = chosen === "__draft" ? (draft && !gap ? { strategy: draft.spec } : null) : chosen ? { saved: { id: chosen } } : null;
   const request = subject && from && to ? { ...subject, start: from, end: to, cash: Number(cash), execution, data, benchmark: benchmark || null, save: true } : null;
   const ex = (k: keyof ExecutionSpec, v: unknown) => setExecution({ ...execution, [k]: v });
+  // A number field as typed: "0." stays while typing (Number("0.") is 0, which rewrote the field), and an emptied
+  // field means the default again.
+  const exNum = (k: "commission_rate" | "min_commission" | "slippage_bps") => (v: number | null) => ex(k, v ?? (defaults.execution as ExecutionSpec)[k]);
   return (
     <section ref={box} className="card new-backtest" aria-label="新建回测">
       <div className="card-head">
@@ -185,15 +189,15 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
           </label>
           <label className="field">
             佣金率
-            <input className="input num" value={String(execution.commission_rate ?? "")} onChange={(e) => ex("commission_rate", Number(e.target.value))} />
+            <NumInput value={execution.commission_rate ?? null} onValue={exNum("commission_rate")} />
           </label>
           <label className="field">
             最低佣金（元）
-            <input className="input num" value={String(execution.min_commission ?? "")} onChange={(e) => ex("min_commission", Number(e.target.value))} />
+            <NumInput value={execution.min_commission ?? null} onValue={exNum("min_commission")} />
           </label>
           <label className="field">
             滑点（基点）
-            <input className="input num" value={String(execution.slippage_bps ?? "")} onChange={(e) => ex("slippage_bps", Number(e.target.value))} />
+            <NumInput value={execution.slippage_bps ?? null} onValue={exNum("slippage_bps")} />
           </label>
           <label className="field">
             退市处理

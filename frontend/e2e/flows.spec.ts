@@ -87,9 +87,15 @@ test("strategy preview: an edit shows updating at once and updated after; result
   await expect(status).not.toHaveText(/正在更新/);
   // The editing column carries no result numbers.
   await expect(page.locator(".strat-main")).not.toContainText(/剩余 \d+ 只|单独剔除|命中 \d+ 只|剩 \d+ 只/);
+  // A factor's column holds its percentile (100 the best), and says so; 选股页 opens the saved strategy while it is
+  // unchanged, as 回测 does, and the draft once it is changed.
+  const picks = page.getByRole("region", { name: "入选名单" });
+  await expect(picks.locator("thead th").filter({ hasText: "20 日涨跌幅" })).toHaveText("20 日涨跌幅 百分位");
+  await expect(picks.getByRole("link", { name: "选股页 ›" })).toHaveAttribute("href", new RegExp(`id=${preset}`));
   await row.getByLabel("数值").fill("3");
   await expect(status).toHaveText("正在更新预览…");
   await expect(status).toHaveText(/已更新/);
+  await expect(picks.getByRole("link", { name: "选股页 ›" })).toHaveAttribute("href", /draft=1/);
   await expect(page.locator(".strat-main")).not.toContainText(/剩余 \d+ 只|单独剔除|命中 \d+ 只|剩 \d+ 只/);
   await row.hover();
   await expect(page.locator(".strat-aside .funnel button[aria-pressed=true]")).toContainText("20 日平均成交额");
@@ -177,18 +183,36 @@ test("picks: each level's reject list has the funnel's count; a weight change ma
   await expect(levels.first()).toBeVisible();
   const n = await levels.count();
   expect(n).toBeGreaterThan(0);
+  const kinds = new Set<boolean>();
   for (let i = 0; i < n; i++) {
     const level = levels.nth(i);
     const out = ((await level.locator(".funnel-out").textContent()) ?? "").replace(/\D/g, "");
     await level.click();
-    await expect(page.getByRole("table", { name: "被剔除的股票" }).locator("tbody tr")).toHaveCount(Number(out));
+    const rejects = page.getByRole("table", { name: "被剔除的股票" });
+    await expect(rejects.locator("tbody tr")).toHaveCount(Number(out));
+    // 实际值和要求 only where some row has one (the backend gives none for steps such as 剔除 ST).
+    const valued = (await rejects.locator("thead th").allInnerTexts()).includes("实际值和要求");
+    if (valued) expect((await rejects.locator("tbody tr td:nth-child(3)").allInnerTexts()).some((t) => t.trim() !== "")).toBe(true);
+    else await expect(rejects.locator("tbody tr").first().locator("td")).toHaveCount(2);
+    kinds.add(valued);
     await level.click();
   }
+  expect([...kinds].sort()).toEqual([false, true]);
   await page.getByRole("button", { name: "临时调整" }).click();
   await page.getByLabel("20 日涨跌幅 权重").fill("4");
   await expect(page.getByText("未保存的变体")).toBeVisible();
   await page.getByRole("button", { name: "还原" }).click();
   await expect(page.getByText("未保存的变体")).toHaveCount(0);
+});
+
+test.describe("a link to a strategy no longer saved", () => {
+  // The backend answers 404 for it, which Chrome logs.
+  test.use({ allowConsole: [/status of 404/] });
+  test("picks: the selector says （没有这个策略） rather than show another strategy or the draft, beside the backend's reason", async ({ page }) => {
+    await page.goto("#/picks?id=s-00000000");
+    await expect(page.getByLabel("策略", { exact: true }).locator("option:checked")).toHaveText("（没有这个策略）");
+    await expect(page.getByRole("alert")).toContainText("没有这个策略");
+  });
 });
 
 test("backtest: default settings run; metrics show a value or a reason; a picked day opens; rerun is identical", async ({ page }) => {
@@ -222,6 +246,47 @@ test("backtest: default settings run; metrics show a value or a reason; a picked
   await expect(page.getByTestId("rerun")).toContainText("逐字节一致", { timeout: 90_000 });
   // The backend's rerun details are technical English: not on the ordinary page.
   expect(await page.getByRole("region", { name: "重跑核对" }).innerText()).not.toMatch(/[A-Za-z]{3,}/);
+});
+
+test("backtest orders: the pager says it is reading until the first page comes; a rejection reason asks for the rejected orders and says it is picked out of the page shown, with its count over the run", async ({ page }) => {
+  const runs = await (await page.request.post("api/runs_list", { data: { limit: 1 } })).json();
+  const run = runs.rows[0].id as string;
+  // Played back over the real run: 1300 orders, 1200 of them rejected for two reasons, so three pages of 500.
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  const asked: { status: string | null; offset: number }[] = [];
+  await page.route("**/api/runs_show", async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    body.orders = { total: 1300, filled: 100, partial: 0, rejected: 1200, rejected_by_reason: { lot: 1000, limit_up: 200 }, forced: {} };
+    await route.fulfill({ response: res, json: body });
+  });
+  await page.route("**/api/runs_orders", async (route) => {
+    const req = route.request().postDataJSON();
+    const offset = req.offset ?? 0;
+    asked.push({ status: req.status ?? null, offset });
+    await held;
+    const res = await route.fetch();
+    const body = await res.json();
+    const total = req.status === "rejected" ? 1200 : 1300;
+    const rows = Array.from({ length: Math.min(500, total - offset) }, (_, i) => ({ ...body.rows[0], status: "rejected", shares: 0, reason: i % 5 === 0 ? "limit_up" : "lot" }));
+    await route.fulfill({ response: res, json: { ...body, total, offset, limit: 500, rows } });
+  });
+  await page.goto(`#/backtest?run=${run}`);
+  await page.getByRole("tab", { name: "订单" }).click();
+  const orders = page.getByRole("region", { name: "订单" });
+  const pager = orders.getByLabel("订单分页");
+  await expect(pager).toHaveText("正在读取…");
+  await expect(orders.getByRole("button", { name: "下一页" })).toBeDisabled();
+  release();
+  await expect(pager).toHaveText("第 1–500 条，共 1300 条");
+  await orders.getByLabel("原因").selectOption({ label: "涨停买不进" });
+  await expect(orders.getByRole("button", { name: "只看被拒" })).toHaveAttribute("aria-pressed", "true");
+  await expect(pager).toHaveText("第 1–500 条（共 1200 条）里原因是“涨停买不进”的有 100 条；这个原因一共 200 条，分在各页，翻页查看");
+  expect(asked.at(-1)).toEqual({ status: "rejected", offset: 0 });
+  await expect(orders.locator("tbody tr").first()).toBeVisible();
+  await orders.getByRole("button", { name: "下一页" }).click();
+  await expect(pager).toContainText("第 501–1000 条（共 1200 条）");
 });
 
 test("data: the page opens with its sections", async ({ page }) => {
@@ -498,6 +563,134 @@ interface Template {
   strategy: { filters: unknown[]; factors: { name: string }[]; top_n: number };
 }
 const strategyCount = async (page: Page) => ((await (await page.request.post("api/strategy_list", { data: {} })).json()).rows as unknown[]).length;
+
+test("修改历史: an older version compares with now part by part; 恢复这一版 puts it back as an unsaved change, 撤销 takes that back, and saving it makes a new version", async ({ page, request }) => {
+  const name = `e2e-history-${STAMP}`;
+  const first = await (await request.post("api/strategy_save", { data: { strategy: spec, name } })).json();
+  await request.post("api/strategy_save", { data: { strategy: { ...spec, top_n: 8 }, id: first.id, name } });
+  await page.goto(`#/strategy?id=${first.id}`);
+  const hold = page.getByLabel("持有", { exact: true });
+  const state = page.locator(".strat-bar .state");
+  await expect(hold).toHaveValue("8");
+  await expect(state).toHaveText("已保存");
+  await page.getByRole("button", { name: "修改历史" }).click();
+  const history = page.getByRole("region", { name: "修改历史" });
+  const versions = history.locator(".hist-list button");
+  await expect(versions).toHaveCount(2);
+  await expect(versions.first()).toContainText("当前保存的");
+  // The newest is the one saved now: nothing to compare, nothing to restore.
+  await expect(history.getByText("和现在一样。")).toBeVisible();
+  await expect(history.getByRole("button", { name: "恢复这一版" })).toHaveCount(0);
+  // The older one: the part that differs, then and now, in the backend's words.
+  await versions.nth(1).click();
+  const diff = history.locator(".hist-diff");
+  await expect(diff).toHaveCount(1);
+  await expect(diff.locator(".was")).toContainText("5");
+  await expect(diff.locator(".now")).toContainText("8");
+  await history.getByRole("button", { name: "恢复这一版" }).click();
+  await expect(hold).toHaveValue("5");
+  // Its content is an older saved version of this strategy, but not the one saved now: unsaved, and 回测 runs it.
+  await expect(state).toHaveText("草稿：有未保存的修改");
+  await expect(page.getByRole("button", { name: "保存", exact: true })).toBeEnabled();
+  await expect(page.locator(".strat-bar a.btn.acc")).toHaveAttribute("href", /use=draft/);
+  // 撤销 takes the restore back as one edit.
+  await page.getByRole("button", { name: "↶ 撤销" }).click();
+  await expect(hold).toHaveValue("8");
+  await expect(state).toHaveText("已保存");
+  // Restored and saved: a third version, current, with the old content.
+  await versions.nth(1).click();
+  await history.getByRole("button", { name: "恢复这一版" }).click();
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(state).toHaveText("已保存");
+  await expect(hold).toHaveValue("5");
+  // The page opens the new version afresh, history closed.
+  await page.getByRole("button", { name: "修改历史" }).click();
+  await expect(versions).toHaveCount(3);
+  await expect(versions.first()).toContainText("当前保存的");
+  const shown = await (await request.post("api/strategy_show", { data: { id: first.id } })).json();
+  expect(shown.strategy.top_n).toBe(5);
+  expect(shown.n).toBe(3);
+});
+
+test("修改历史 in code: 恢复这一版 puts the older text in the editor as one edit Ctrl+Z takes back, and saving it makes a new version", async ({ page, request }) => {
+  const older = `{\n  "factors": [{"name": "20 日涨幅", "expr": {"text": "C / REF(C, 20) - 1"}}],\n  "top_n": 6\n}`;
+  const newer = older.replace(`"top_n": 6`, `"top_n": 7`);
+  const name = `e2e-history-code-${STAMP}`;
+  const first = await (await request.post("api/strategy_save", { data: { code: older, name } })).json();
+  await request.post("api/strategy_save", { data: { code: newer, id: first.id, name } });
+  await page.goto(`#/strategy?id=${first.id}`);
+  const box = page.getByRole("textbox", { name: "策略代码" });
+  const state = page.locator(".strat-bar .state");
+  await expect(box).toHaveValue(newer);
+  await expect(state).toHaveText("已保存");
+  await page.getByRole("button", { name: "修改历史" }).click();
+  const history = page.getByRole("region", { name: "修改历史" });
+  const versions = history.locator(".hist-list button");
+  await expect(versions).toHaveCount(2);
+  await versions.nth(1).click();
+  await history.getByRole("button", { name: "恢复这一版" }).click();
+  await expect(box).toHaveValue(older);
+  await expect(state).toHaveText("草稿：有未保存的修改");
+  await expect(page.locator(".strat-bar a.btn.acc")).toHaveAttribute("href", /use=draft/);
+  await box.focus();
+  await page.keyboard.press("Control+z");
+  await expect(box).toHaveValue(newer);
+  await expect(state).toHaveText("已保存");
+  await history.getByRole("button", { name: "恢复这一版" }).click();
+  await expect(box).toHaveValue(older);
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(state).toHaveText("已保存");
+  const shown = await (await request.post("api/strategy_show", { data: { id: first.id } })).json();
+  expect(shown.code).toBe(older);
+  expect(shown.n).toBe(3);
+});
+
+test("strategy editor: 添加条件组 adds an any-of group the preview counts and 删除这一组 takes away; a factor's 越小越好 and the weighting buttons change the strategy; 另存为 saves all that as a copy and leaves the original", async ({ page, request }) => {
+  const name = `e2e-editor-${STAMP}`;
+  const original = await (await request.post("api/strategy_save", { data: { strategy: spec, name } })).json();
+  await page.goto(`#/strategy?id=${original.id}`);
+  const status = page.locator(".strat-aside .pv-status");
+  await expect(status).toHaveText(/已更新/);
+  const groups = page.locator(".strat-main .fgroup");
+  await expect(groups).toHaveCount(1);
+  // A group of one condition, any of: the funnel has a step for it.
+  await page.getByRole("button", { name: "＋ 添加条件组" }).click();
+  await expect(groups).toHaveCount(2);
+  await expect(groups.nth(1).getByLabel("组内关系")).toHaveValue("any");
+  const step = await groups.nth(1).getAttribute("data-step");
+  expect(step).toBeTruthy();
+  await expect(status).toHaveText(/已更新/);
+  await expect(page.locator(".strat-aside .funnel .funnel-text").getByText(step!, { exact: true })).toHaveCount(1);
+  // 删除这一组 on it, then 撤销 brings it back.
+  await groups.nth(1).getByRole("button", { name: "删除这一组" }).click();
+  await expect(groups).toHaveCount(1);
+  await page.getByRole("button", { name: "↶ 撤销" }).click();
+  await expect(groups).toHaveCount(2);
+  // The factor's direction and the weighting.
+  const prefer = page.getByRole("group", { name: "方向" }).first();
+  await prefer.getByRole("button", { name: "越小越好" }).click();
+  await expect(prefer.getByRole("button", { name: "越小越好" })).toHaveAttribute("aria-pressed", "true");
+  const weighting = page.getByRole("group", { name: "权重", exact: true });
+  await weighting.getByRole("button", { name: "按综合分" }).click();
+  await expect(weighting.getByRole("button", { name: "按综合分" })).toHaveAttribute("aria-pressed", "true");
+  await expect(weighting.getByRole("button", { name: "等权" })).toHaveAttribute("aria-pressed", "false");
+  await expect(status).toHaveText(/已更新/);
+  // 另存为: a new strategy named as a copy, opened; the original as it was.
+  await page.getByRole("button", { name: "另存为" }).click();
+  await expect(page).not.toHaveURL(new RegExp(`id=${original.id}`));
+  await expect(page.locator(".strat-bar .state")).toHaveText("已保存");
+  const id = new URL(page.url()).hash.match(/id=([^&]+)/)![1];
+  const copy = await (await request.post("api/strategy_show", { data: { id } })).json();
+  expect(copy.name).toBe(`${name}（副本）`);
+  expect(copy.strategy.filters).toHaveLength(2);
+  expect(copy.strategy.filters[1].mode).toBe("any");
+  expect(copy.strategy.factors[0].prefer).toBe("low");
+  expect(copy.strategy.weighting).toBe("score");
+  const before = await (await request.post("api/strategy_show", { data: { id: original.id } })).json();
+  expect(before.n).toBe(1);
+  expect(before.strategy.filters).toHaveLength(1);
+  expect(before.strategy.factors[0].prefer).toBe("high");
+});
 
 test("new strategy: a template opens as an unsaved draft with its settings; nothing is saved by choosing; with nothing saved the page starts with the choice", async ({ page }) => {
   const templates = (await (await page.request.post("api/strategy_templates", { data: {} })).json()).rows as Template[];
@@ -2168,4 +2361,51 @@ test("代码模式: a file of several strategies dropped on the code window asks
   await d.getByRole("button", { name: "取消" }).click();
   await expect(d).toHaveCount(0);
   await expect(box).toHaveValue("{}\n");
+});
+
+test("backtest 高级: a number typed key by key stays as typed (0.0005, not 5), an emptied one shows the default again, and the run uses them; 保留 keeps a run from 删除 until taken back", async ({ page }) => {
+  await page.goto("#/backtest");
+  const form = page.getByRole("region", { name: "新建回测" });
+  await form.getByLabel("策略", { exact: true }).selectOption(preset);
+  await form.getByRole("button", { name: /^高级/ }).click();
+  const rate = form.getByLabel("佣金率");
+  const least = form.getByLabel("最低佣金（元）");
+  const slip = form.getByLabel("滑点（基点）");
+  const leastDefault = await least.inputValue();
+  expect(leastDefault).not.toBe("");
+  await rate.selectText();
+  await rate.pressSequentially("0.0005");
+  await expect(rate).toHaveValue("0.0005");
+  await slip.selectText();
+  await slip.pressSequentially("2.5");
+  await expect(slip).toHaveValue("2.5");
+  await least.selectText();
+  await page.keyboard.press("Backspace");
+  await expect(least).toHaveValue("");
+  await least.blur();
+  await expect(least).toHaveValue(leastDefault);
+  await form.getByLabel("成交价").selectOption("close");
+  await expect(form).toContainText("下一交易日按收盘价成交");
+  const started = page.waitForRequest("**/api/jobs_start");
+  await form.getByRole("button", { name: "开始回测" }).click();
+  const execution = (await started).postDataJSON().request.execution;
+  expect(execution).toMatchObject({ commission_rate: 0.0005, slippage_bps: 2.5, min_commission: Number(leastDefault), price: "close" });
+  await expect(page).toHaveURL(/run=[0-9a-f]+/, { timeout: 90_000 });
+  const run = new URL(page.url()).hash.match(/run=([0-9a-f]+)/)![1];
+  const done = await (await page.request.post("api/runs_show", { data: { id: run } })).json();
+  expect(done.execution).toMatchObject({ commission_rate: 0.0005, slippage_bps: 2.5, min_commission: Number(leastDefault), price: "close" });
+  // 保留: the run cannot be deleted while kept; taken back, it can.
+  const row = page.getByRole("region", { name: "运行记录" }).locator("tbody tr").filter({ has: page.locator(".current-tag") });
+  const keep = row.getByRole("button", { name: /^(保留|已保留)$/ });
+  await expect(keep).toHaveText("保留");
+  await expect(row.getByRole("button", { name: "删除" })).toBeEnabled();
+  await keep.click();
+  await expect(keep).toHaveText("已保留");
+  await expect(keep).toHaveAttribute("aria-pressed", "true");
+  await expect(row.getByRole("button", { name: "删除" })).toBeDisabled();
+  const kept = await (await page.request.post("api/runs_show", { data: { id: run } })).json();
+  expect(kept.pinned).toBe(true);
+  await keep.click();
+  await expect(keep).toHaveText("保留");
+  await expect(row.getByRole("button", { name: "删除" })).toBeEnabled();
 });
