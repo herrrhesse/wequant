@@ -8,7 +8,7 @@ import { commandOf, useCall, useCallMutation } from "../../api/client";
 import { IndexSeg, scopeOf } from "../../components/IndexSeg";
 import { fromPool, PoolPicker } from "../strategy/PoolPicker";
 import type { Reject, ScreenResult, ScreenRow, StrategySpec } from "../../api/types.gen";
-import { Problem } from "../../components/Problem";
+import { Problem, ReadFailed } from "../../components/Problem";
 import { StatusBar } from "../../components/StatusBar";
 import { WarningText } from "../../components/WarningText";
 import { pct } from "../../format";
@@ -127,10 +127,10 @@ export function PicksPage({ route }: { route: PicksRoute }) {
               onChange={(e) => setDate(e.target.value)}
             />
           </label>
-          <button type="button" className="btn acc" disabled={!!gap} onClick={() => go({ id, draft: useDraft, date: date || null })}>
+          <button type="button" className="btn acc" disabled={!!gap || (!id && !useDraft)} onClick={() => go({ id, draft: useDraft, date: date || null })}>
             选股
           </button>
-          <button type="button" className="btn soft" aria-pressed={tweak} disabled={!!gap} onClick={() => setTweak(!tweak)}>
+          <button type="button" className="btn soft" aria-pressed={tweak} disabled={!!gap || !spec} onClick={() => setTweak(!tweak)}>
             临时调整
           </button>
           {variant && (
@@ -185,6 +185,8 @@ export function PicksPage({ route }: { route: PicksRoute }) {
           </div>
         )}
         {save.isError && <Problem error={save.error} />}
+        {/* No strategy list or calendar: nothing to pick from, and 选股 has nothing to compute. */}
+        <ReadFailed of={[list, calendar]} />
         {ui.dev && r && (
           <div className="dev-row">
             <span>

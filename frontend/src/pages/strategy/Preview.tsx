@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { useCall } from "../../api/client";
 import type { ScreenResult, StrategySpec } from "../../api/types.gen";
 import { ChainView } from "../../components/ChainView";
+import { Problem } from "../../components/Problem";
 import { Stock } from "../../components/Stock";
 import { useLabels } from "../../labels";
 import { href } from "../../router";
@@ -37,6 +38,9 @@ interface Props {
   setHl: (s: string | null) => void;
   /** Code mode with errors: the preview of the last code without errors stays, greyed, with this note. */
   frozen?: string | null;
+  /** The preview could not be computed for a reason outside the strategy (the check or the screen failed): that
+   * error, said in place of the preview; not a place to fix on the left. */
+  failed?: unknown;
 }
 
 export function Preview(props: Props) {
@@ -56,7 +60,7 @@ function locate(step: string | null) {
   el?.scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
-function Status({ updating, errors, blocked, screen, frozen }: Props) {
+function Status({ updating, errors, blocked, screen, frozen, failed }: Props) {
   const [fresh, setFresh] = useState(false);
   const was = useRef(updating);
   useEffect(() => {
@@ -72,6 +76,12 @@ function Status({ updating, errors, blocked, screen, frozen }: Props) {
     return (
       <span className="pv-status held" role="status">
         {frozen}
+      </span>
+    );
+  if (failed && errors === 0)
+    return (
+      <span className="pv-status err" role="status">
+        {st.preview.failed}
       </span>
     );
   if (errors > 0 || blocked)
@@ -108,6 +118,7 @@ function Funnel(props: Props & { fading: string }) {
         <span className="push" />
         <Status {...props} />
       </div>
+      {!!props.failed && props.errors === 0 && <Problem error={props.failed} />}
       {!blocked && screen && (
         <ol className={`funnel ${fading}`}>
           {steps.map((s, i) => {

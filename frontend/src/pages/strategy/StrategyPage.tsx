@@ -6,7 +6,7 @@ import { formulaTexts } from "../../strategy/formula";
 import { keepPreviousData } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { commandOf, useCall, useCallMutation } from "../../api/client";
-import { ApiError } from "../../api/http";
+import { ApiError, notPorted } from "../../api/http";
 import type { StrategySpec } from "../../api/types.gen";
 import { Problem } from "../../components/Problem";
 import { StatusBar } from "../../components/StatusBar";
@@ -212,7 +212,8 @@ function Editor({ origin, savedSpec }: { origin: Origin | null; savedSpec: Strat
   const noFactors = !(settled.factors ?? []).some((f) => f.enabled !== false);
   const asked = useMemo(() => (noFactors ? { ...settled, top_n: null, backups: 0, hold_rank: null } : settled), [settled, noFactors]);
   const check = useCall("strategy_validate", { strategy: asked }, { placeholderData: keepPreviousData });
-  const apiErr = check.error instanceof ApiError ? check.error : null;
+  // The check's 422 locates problems in the strategy; one the backend cannot run (not_ported) is no such problem.
+  const apiErr = check.error instanceof ApiError && !notPorted(check.error) ? check.error : null;
   const errors: Err[] = (apiErr?.status === 422 ? (apiErr.body.detail ?? []) : []).map((d) => ({
     loc: strategyLoc(d.loc ?? []),
     text: L.detail(d),
@@ -267,7 +268,7 @@ function Editor({ origin, savedSpec }: { origin: Origin | null; savedSpec: Strat
   const following = origin ? followed.includes(origin.id) : false;
 
   const props = { spec, edit, errors, hl, setHl, stNone, delistingNone: delistingNone ? L.warning(delistingNone) : null, drift: check.data?.pool_drift ?? null };
-  const preview = <Preview spec={asked} screen={screen.data} updating={updating} errors={errors.length} blocked={blocked} noFactors={noFactors} hl={hl} setHl={setHl} />;
+  const preview = <Preview spec={asked} screen={screen.data} updating={updating} errors={errors.length} blocked={blocked} noFactors={noFactors} hl={hl} setHl={setHl} failed={check.isError && !apiErr ? check.error : screen.error} />;
 
   return (
     <main className="page">

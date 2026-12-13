@@ -158,6 +158,7 @@ export const st = {
     updated: (d: string) => `已更新 · ${d} 收盘后`,
     fix: (n: number) => `左边有 ${n} 处需要修改`,
     blocked: "改好左边标红的地方后显示预览。",
+    failed: "预览没有算出来",
     funnel: "漏斗",
     picks: (t: number, b: number) => `入选 ${t} 只 + 备选 ${b} 只`,
     rank: "名次",

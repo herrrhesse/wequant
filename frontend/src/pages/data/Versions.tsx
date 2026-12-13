@@ -6,7 +6,7 @@ import { useCall, useCallMutation } from "../../api/client";
 import { EXPORTED, exportFile, importFile, size } from "../../api/files";
 import { ImportButton } from "../../components/FileButton";
 import { NumInput } from "../../components/NumInput";
-import { Problem } from "../../components/Problem";
+import { Problem, ReadFailed } from "../../components/Problem";
 import { localTime } from "../../format";
 import { useLabels } from "../../labels";
 
@@ -96,6 +96,7 @@ export function Versions() {
         </span>
       )}
       {err !== null && <Problem error={err} />}
+      <ReadFailed of={[status, settings]} />
     </section>
   );
 }

@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { useCall } from "../../api/client";
 import { exportFile } from "../../api/files";
 import { FileButton } from "../../components/FileButton";
-import { Problem } from "../../components/Problem";
+import { Problem, ReadFailed } from "../../components/Problem";
 import type { RunRow, StrategyInfo } from "../../api/types.gen";
 import { StatusBar } from "../../components/StatusBar";
 import { localTime, pct } from "../../format";
@@ -68,7 +68,7 @@ export function MyStrategies() {
         )}
         <div className="card-head">
           <h2>{st.list.title}</h2>
-          <span className="small muted">{st.list.count(rows.length)}</span>
+          {list.isSuccess && <span className="small muted">{st.list.count(rows.length)}</span>}
           <div className="row push">
             <a className="btn" href={href.newStrategy()}>
               {st.list.new}
@@ -117,6 +117,7 @@ export function MyStrategies() {
           </p>
         )}
         {err !== null && <Problem error={err} />}
+        <ReadFailed of={[list]} />
         {list.isSuccess && rows.length === 0 && (
           <div className="empty">
             <span>还没有保存过策略。新建一个（可以从模板开始），或者导入别人给你的策略文件。</span>
