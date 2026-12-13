@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::Value;
 use wq_data::merge::{self, CHECKS, CONFLICTS, KINDS, MergeError, Params, RawInput};
@@ -47,11 +48,11 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn copy(from: &Path, name: &str) -> Scratch {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let to = std::env::temp_dir().join(format!("wq-merge-{name}-{}-{nanos}", std::process::id()));
+        // Tests run in parallel and the clock can read the same on two of them: the counter keeps their copies apart.
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let to = std::env::temp_dir().join(format!("wq-merge-{name}-{}-{n}", std::process::id()));
+        let _ = fs::remove_dir_all(&to); // left by a run that crashed under the same pid
         copy_dir(from, &to);
         Scratch(to)
     }
