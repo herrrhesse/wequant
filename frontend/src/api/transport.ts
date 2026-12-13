@@ -1,9 +1,9 @@
 // How the page reaches the backend: one Transport, two implementations.
 //   HTTP (http.ts, jobs.ts, files.ts): `wequant serve`, POST /api/<operation>, the job event stream, downloads and
 //     uploads. The browser, the e2e tests and the desktop app's dev window (Vite proxies /api to Python) use it.
-//   Tauri IPC (ipc.ts): the desktop app's own pages. invoke("op", {name, request}), the "wq:job" event, and the
-//     system's open and save dialogs for files and folders. Loaded on first use, so the web build's main bundle does
-//     not carry it or @tauri-apps/*.
+//   Tauri IPC (ipc.ts): the desktop app's own pages. invoke("op", {name, request}), the "wq:job" event, the system's
+//     open and save dialogs for files and folders, and invoke("save_text") for a text the page made. Loaded on first
+//     use, so the web build's main bundle does not carry it or @tauri-apps/*.
 // IPC is used only on the bundled app's own origin, tauri://localhost (Linux, macOS) or http(s)://tauri.localhost
 // (Windows), with window.__TAURI_INTERNALS__ there; anywhere else HTTP, also in the dev window, which shows
 // http://127.0.0.1:5173 inside Tauri. To try IPC in the dev window, in its devtools:
@@ -30,9 +30,13 @@ export interface Transport {
   importFile<O extends ImportOp>(op: O, file?: File): Promise<Result<O>>;
 }
 
-/** The desktop app's folder dialog (IPC only): the chosen folder, null when closed. */
+/** The desktop app's own dialogs (IPC only). */
 export interface Dialogs {
+  /** The folder dialog: the chosen folder, null when closed. */
   pickFolder(options: { title: string; start: string }): Promise<string | null>;
+  /** A text the page made, saved where the save dialog the app opens says (fileName suggested); the page names no
+   * path. Rejects with Cancelled when the dialog is closed, with Failed when the file could not be written. */
+  saveText(fileName: string, text: string): Promise<void>;
 }
 
 /** The user closed a dialog without choosing: nothing happened, nothing to show. */
@@ -41,6 +45,10 @@ export class Cancelled extends Error {
     super("cancelled");
   }
 }
+
+/** The desktop app could not do what the page asked outside the operations (no ErrorBody): the message is the
+ * sentence to show. */
+export class Failed extends Error {}
 
 /** The localStorage key that turns IPC on in the dev window. */
 export const TRANSPORT_KEY = "wequant.transport";

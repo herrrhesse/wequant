@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { ApiError, backendState, Unreachable } from "./http.ts";
 import { ipcTransport, JOB_EVENT, suggestedName, type Tauri } from "./ipc.ts";
-import { Cancelled } from "./transport.ts";
+import { Cancelled, Failed } from "./transport.ts";
 import type { ErrorBody, JobInfo } from "./types.gen";
 
 /** An ErrorBody as src-tauri/src/ops.rs writes it. */
@@ -210,6 +210,22 @@ test("the folder dialog opens in the folder the page starts from", async () => {
     ["open", { title: "选择数据存放的文件夹", defaultPath: "/home/u/.wequant", directory: true }],
     ["open", { title: "t", defaultPath: undefined, directory: true }],
   ]);
+});
+
+test("a text the page made goes to save_text with its file name; a closed dialog is Cancelled, a failed write Failed", async () => {
+  let answer: unknown = "/home/u/bars.csv";
+  const f = fake(() => {
+    if (answer instanceof Error) throw answer.message;
+    return answer;
+  });
+  const t = ipcTransport(f.tauri);
+  await t.saveText("bars.csv", "code,date\n");
+  assert.deepEqual(f.invoked, [["save_text", { fileName: "bars.csv", text: "code,date\n" }]]);
+  assert.deepEqual(f.dialogs, []); // the app opens the dialog itself: the page names no path
+  answer = null;
+  await assert.rejects(t.saveText("bars.csv", "x"), (e) => e instanceof Cancelled);
+  answer = new Error("没有权限写入 /root/bars.csv");
+  await assert.rejects(t.saveText("bars.csv", "x"), (e) => e instanceof Failed && e.message === "没有权限写入 /root/bars.csv");
 });
 
 test("the save dialog suggests the backend's own file names, as far as the request tells them", () => {

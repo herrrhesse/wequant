@@ -1,7 +1,9 @@
 // How a failed request reads on the page: the backend's ErrorBody explained by its status, or "backend not running".
+// In the desktop app (IPC) the backend is inside the app: nothing tells the user to run a command in a terminal, and
+// an operation it cannot do yet (not_ported) says so in one plain sentence.
 import { useState } from "react";
-import { ApiError, Unreachable } from "../api/http";
-import { Cancelled } from "../api/transport";
+import { ApiError, notPorted, Unreachable } from "../api/http";
+import { Cancelled, Failed, IPC } from "../api/transport";
 import { t } from "../i18n";
 import { useLabels } from "../labels";
 import { useUi } from "../ui";
@@ -16,8 +18,10 @@ export function Problem({ error, onRetry }: { error: unknown; onRetry?: () => vo
   const { dev } = useUi();
   const L = useLabels();
   if (error instanceof Cancelled) return null;
-  if (error instanceof Unreachable) return <p className="problem">{p.unreachable}</p>;
+  if (error instanceof Unreachable) return <p className="problem">{IPC ? p.appUnreachable : p.unreachable}</p>;
+  if (error instanceof Failed) return <p className="problem">{error.message}</p>;
   if (!(error instanceof ApiError)) return <p className="problem">{String(error)}</p>;
+  if (notPorted(error)) return <NotPorted error={error} />;
   const b = error.body;
   const head =
     error.status === 404 ? p.notFound : error.status === 409 ? p.locked : error.status === 503 ? p.unavailable : error.status >= 500 ? p.internal : p.usage;
@@ -46,6 +50,18 @@ export function Problem({ error, onRetry }: { error: unknown; onRetry?: () => vo
   );
 }
 
+/** An operation the desktop app cannot do yet: the plain sentence; the raw ErrorBody only in developer mode. */
+function NotPorted({ error }: { error: ApiError }) {
+  const { dev } = useUi();
+  return (
+    <div className="problem" role="alert">
+      <strong>{p.notPorted}</strong>
+      <span>{p.notPortedNote}</span>
+      {dev && <div className="mono small">{`${error.operation} · ${error.body.name} · ${error.body.message}`}</div>}
+    </div>
+  );
+}
+
 function CopyReport({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
   return (
@@ -67,8 +83,31 @@ function CopyReport({ text }: { text: string }) {
   );
 }
 
-/** Full page: no `wequant serve` answered. Never falls back to sample data. */
+/** Full page: the backend did not answer. Never falls back to sample data. */
 export function BackendDown({ onRetry }: { onRetry: () => void }) {
+  return IPC ? <AppDown onRetry={onRetry} /> : <ServeDown onRetry={onRetry} />;
+}
+
+/** The desktop app's own backend did not answer: retry, else reopen the app. */
+function AppDown({ onRetry }: { onRetry: () => void }) {
+  return (
+    <main className="page">
+      <section className="card backend-down" role="alert" aria-label={p.appDownTitle}>
+        <h1>{p.appDownTitle}</h1>
+        <p className="lead">{p.appDownLead}</p>
+        <div className="cond-row">
+          <button type="button" className="btn" onClick={onRetry}>
+            {p.retry}
+          </button>
+        </div>
+        <span className="note">{p.appDownNote}</span>
+      </section>
+    </main>
+  );
+}
+
+/** No `wequant serve` answered: the command to start it. */
+function ServeDown({ onRetry }: { onRetry: () => void }) {
   const [copied, setCopied] = useState(false);
   return (
     <main className="page">

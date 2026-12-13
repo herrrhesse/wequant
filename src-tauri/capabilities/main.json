@@ -1,10 +1,11 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "The main window may call the one operation command, listen to job events and open the native dialogs: open and save for files and folders, and message, which answers window.confirm once the dialog plugin has replaced it; nothing else.",
+  "description": "The main window may call the app's two commands, op (the operations) and save_text (a text the page made, written where the save dialog the app opens says), listen to job events and open the native dialogs: open and save for files and folders, and message, which answers window.confirm once the dialog plugin has replaced it; nothing else.",
   "windows": ["main"],
   "permissions": [
     "allow-op",
+    "allow-save-text",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "dialog:allow-open",

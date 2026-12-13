@@ -1,0 +1,95 @@
+//! The write lock (.lock) and the reader locks (readers/<id>.lock), as std file locks: flock on Linux, LockFileEx on
+//! Windows.
+
+use std::fs::{File, OpenOptions, TryLockError};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use crate::error::{At, Error, Result};
+
+pub(crate) const WRITE_LOCK: &str = ".lock";
+pub(crate) const READERS: &str = "readers";
+
+/// The single writer's lock, held while it lives.
+#[derive(Debug)]
+pub(crate) struct WriteLock {
+    _file: File,
+}
+
+impl WriteLock {
+    /// Take the lock of root, waiting up to timeout; Error::Locked when another writer keeps it.
+    pub(crate) fn acquire(root: &Path, timeout: Duration) -> Result<WriteLock> {
+        let path = root.join(WRITE_LOCK);
+        let file = open_rw(&path)?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(WriteLock { _file: file }),
+                Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(TryLockError::WouldBlock) => return Err(Error::Locked { path }),
+                Err(TryLockError::Error(e)) => return Err(e).at(&path),
+            }
+        }
+    }
+}
+
+/// A reader's shared lock on one version: garbage collection leaves the version's files while any is held.
+#[derive(Debug)]
+pub(crate) struct ReaderLock {
+    _file: File,
+}
+
+pub(crate) fn reader_path(root: &Path, id: u64) -> PathBuf {
+    root.join(READERS).join(format!("{id}.lock"))
+}
+
+/// Hold version id for reading. None when the directory cannot take lock files (read-only media): the reader then
+/// reads without protection from a concurrent cleanup.
+pub(crate) fn read_lock(root: &Path, id: u64) -> Result<Option<ReaderLock>> {
+    let path = reader_path(root, id);
+    if let Some(parent) = path.parent()
+        && std::fs::create_dir_all(parent).is_err()
+    {
+        return Ok(None);
+    }
+    let file = match open_rw(&path) {
+        Ok(file) => file,
+        Err(Error::Io { source, .. })
+            if matches!(
+                source.kind(),
+                std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(e) => return Err(e),
+    };
+    file.lock_shared().at(&path)?;
+    Ok(Some(ReaderLock { _file: file }))
+}
+
+/// The exclusive lock of version id's reader file when no reader holds it; None while one does.
+pub(crate) fn try_unread(root: &Path, id: u64) -> Result<Option<File>> {
+    let path = reader_path(root, id);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).at(parent)?;
+    }
+    let file = open_rw(&path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(e)) => Err(e).at(&path),
+    }
+}
+
+fn open_rw(path: &Path) -> Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .at(path)
+}

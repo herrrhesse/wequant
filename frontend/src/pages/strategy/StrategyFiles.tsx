@@ -6,8 +6,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useCall, useCallMutation } from "../../api/client";
 import { ApiError, call, Unreachable } from "../../api/http";
+import { IPC } from "../../api/transport";
 import type { CodeIssue, ImportItem, ImportPreview } from "../../api/types.gen";
 import { Problem } from "../../components/Problem";
+import { t } from "../../i18n";
 import { lb } from "../../labels";
 import { href } from "../../router";
 import { baseName, codeText, readStrategyFile, wrapped, type FileText } from "../../strategy/codeFile";
@@ -25,7 +27,7 @@ export function refusal(file: string, r: Extract<FileText, { ok: false }>): stri
 /** An error as one line for a note. */
 function errorWords(e: unknown): string {
   if (e instanceof ApiError) return e.body.detail?.length ? e.body.detail.map((d) => lb().detail(d)).join("；") : e.body.message;
-  if (e instanceof Unreachable) return "连不上 wequant serve";
+  if (e instanceof Unreachable) return IPC ? t.problem.appUnreachable : "连不上 wequant serve";
   return String(e);
 }
 

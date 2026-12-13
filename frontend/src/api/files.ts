@@ -49,6 +49,14 @@ export function size(bytes: number | null | undefined): string {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
+/** A text the page made (an example file) saved as a file: the browser downloads it (downloadText); the desktop app
+ * asks where with the save dialog and writes it there, with the download's BOM. Rejects with Cancelled when the dialog
+ * is closed. */
+export async function saveText(fileName: string, text: string): Promise<void> {
+  if (IPC) return (await ipc()).saveText(fileName, `\uFEFF${text}`);
+  downloadText(fileName, text);
+}
+
 /** A text the browser saves as a file (an example file, an export made in the page). */
 export function downloadText(fileName: string, text: string, type = "text/csv;charset=utf-8") {
   const url = URL.createObjectURL(new Blob(["﻿", text], { type }));
