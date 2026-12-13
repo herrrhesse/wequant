@@ -1,10 +1,11 @@
 // The setup's steps (SetupPage holds the state and the jobs).
 import { useState } from "react";
 import { useCall, useCallMutation } from "../../api/client";
-import { saveText, size } from "../../api/files";
+import { saveText } from "../../api/files";
 import { finished } from "../../api/jobs";
 import type { BuildResult, OwnImported } from "../../api/types.gen";
-import { FolderPicker, useFolder } from "../../components/FolderPicker";
+import { buildBytes, useFolderCheck } from "../../api/folders";
+import { FolderPicker, FolderProblem } from "../../components/FolderPicker";
 import { about, fillYears, JobBar } from "../../components/JobBar";
 import { Problem } from "../../components/Problem";
 import { useLabels } from "../../labels";
@@ -20,6 +21,7 @@ import {
   type Years,
 } from "./SetupPage";
 import { BARS_EXAMPLE, SECURITIES_EXAMPLE } from "./examples";
+import { folderView, switchFirst } from "./folder";
 import { type Pick, ScopeChoice, scopeOf, useEstimate } from "./Scope";
 import { show } from "../../format";
 import { historyStop, stopNote, stopYear } from "../../components/history";
@@ -46,31 +48,20 @@ export function SourceStep(props: {
   const { status, source, years, backfill, folder, pick } = ctx;
   const client = useQueryClient();
   const [picking, setPicking] = useState(false);
-  const here = useFolder(folder);
+  const here = useFolderCheck(folder);
   const scope = scopeOf(pick);
   const estimate = useEstimate(years, scope, source === "baostock");
   // Data downloaded by index goes back to its member lists only (the backend's days for this scope).
   const buildStop = historyStop(estimate.data?.member_floors);
   const useHome = useCallMutation("data_use_home");
-  const current = folder === status.home;
+  const current = (here.check?.path ?? folder) === status.home;
   // Building and importing go into an empty or new folder (the backend switches to it, making it when missing); a
-  // folder with WeQuant data is used as it is. A folder that does not exist yet has no listing.
-  const missing = here.listing.isError;
-  const why = (s: Source): string => {
-    if (!here.ready && !missing) return "";
-    if (s === "existing")
-      return here.isHome
-        ? ""
-        : "选的文件夹里没有 WeQuant 数据：用上面的“浏览…”选一个有数据的文件夹。";
-    if (here.isHome || (current && status.has_data))
-      return "这个文件夹里已经有数据；新建或导入需要一个空的文件夹，可以用“浏览…”新建一个。";
-    if (s === "baostock" && pick.choice === "stocks" && !pick.poolName.trim())
-      return "给名单起个名字，建好后存成股票池。";
-    return "";
-  };
-  const blocked = why(source);
+  // folder with WeQuant data is used as it is (folder.ts).
+  const view = folderView({ check: here.check, source, current, hasData: status.has_data, need: buildBytes(estimate.data) });
+  const unnamed = source === "baostock" && pick.choice === "stocks" && !pick.poolName.trim();
+  const blocked = !!view.blocked || unnamed;
   const next = async () => {
-    if (!current) {
+    if (here.check && switchFirst(here.check, current)) {
       await useHome.mutateAsync(
         source === "existing"
           ? { path: folder }
@@ -97,7 +88,7 @@ export function SourceStep(props: {
           translate="no"
           aria-label="数据文件夹"
         >
-          {here.listing.data?.path ?? folder}
+          {here.check?.path ?? folder}
         </span>
         <button
           type="button"
@@ -107,21 +98,22 @@ export function SourceStep(props: {
           浏览…
         </button>
       </div>
-      <span className="small muted">
-        {here.listing.data
-          ? `所在磁盘还有 ${size(here.listing.data.free_bytes)} 可用。`
-          : ""}
-        {here.isHome
-          ? `这里已经有一份 WeQuant 数据${here.entry?.size_bytes != null ? `（${size(here.entry.size_bytes)}）` : ""}。`
-          : ""}
-        {current
-          ? "这是现在的数据文件夹。"
-          : missing
-            ? "这个文件夹还不存在，下一步时会新建。"
-            : !here.isHome && here.ready
-              ? "下一步时改用这个文件夹。"
-              : ""}
-      </span>
+      {(!here.ready || view.facts) && (
+        <span className="small muted" aria-label="文件夹情况">
+          {here.ready ? view.facts : "正在查看这个文件夹…"}
+        </span>
+      )}
+      {here.error !== null && here.error !== undefined && <FolderProblem error={here.error} />}
+      {view.blocked && (
+        <span className="small warn-text" role="note" aria-label="不能继续的原因">
+          {view.blocked}
+        </span>
+      )}
+      {!view.blocked && view.warning && (
+        <span className="small warn-text" role="note" aria-label="磁盘空间">
+          {view.warning}
+        </span>
+      )}
       <span className="b">数据从哪里来</span>
       <div className="list-grid setup-sources">
         {SOURCES.map((o) => (
@@ -183,14 +175,14 @@ export function SourceStep(props: {
           </span>
         </div>
       )}
-      {blocked && <span className="small warn-text">{blocked}</span>}
+      {!view.blocked && unnamed && <span className="small warn-text">给名单起个名字，建好后存成股票池。</span>}
       {useHome.isError && <Problem error={useHome.error} />}
       <div className="row">
         <button
           type="button"
           className="btn acc push"
           disabled={
-            (!here.ready && !missing) ||
+            !here.check ||
             !!blocked ||
             (source === "baostock" && !scope) ||
             props.busy ||
