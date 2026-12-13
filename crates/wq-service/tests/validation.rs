@@ -46,10 +46,11 @@ fn every_case_gets_the_python_answer() {
         };
         let (rust, _) = call_body(&Context::default(), name, &body);
         let rust = if name == "labels" { python_part(&rust) } else { rust };
-        let found: Value = serde_json::from_str(&rust).unwrap();
+        // parsed only for its code: serde_json's reader stops at 128 levels, short of a formula's tree
+        let code = || serde_json::from_str::<Value>(&rust).unwrap()["detail"][0]["code"].clone();
         let same = match python {
-            "valid" => found["detail"][0]["code"] == "not_ported",
-            "unknown" => found["detail"][0]["code"] == "unknown_operation",
+            "valid" => code() == "not_ported",
+            "unknown" => code() == "unknown_operation",
             _ => rust == python,
         };
         if !same && case.get("expected").is_none() {

@@ -432,12 +432,13 @@ pub const MISSING: &[(&str, &str)] = &[
 ];
 
 /// (code, English message pattern with named groups, Chinese template over those groups), for the rules whose words
-/// name a part of a formula (S4.1); the first that matches wins. Templates are Python format strings.
+/// name a part of a formula (S4.1); the first that matches wins. Templates are Python format strings: a brace is
+/// doubled.
 pub const FORMATS: &[(&str, &str, &str)] = &[
     (
         "formula_syntax",
         r#"never closed"#,
-        "注释少了右大括号 }：每个 { 都要有一个 } 结尾",
+        "注释少了右大括号 }}：每个 {{ 都要有一个 }} 结尾",
     ),
     (
         "formula_syntax",
@@ -679,8 +680,9 @@ fn formats() -> &'static [(&'static str, Regex, &'static str)] {
 
 /// The hint of the rule an error detail's code, loc and English message tell; None without one.
 ///
-/// hints.py fails (ValueError) when a FORMATS template is no valid format string, as the formula_syntax template of
-/// an unclosed comment is; this gives None there. try_hint reports it, for the operations that must fail as Python's.
+/// hints.py fails (ValueError) where a FORMATS template is no valid format string (none is since #29 doubled the
+/// unclosed comment's braces); this gives None there. try_hint reports it, for the operations that must fail as
+/// Python's.
 pub fn hint(code: &str, loc: &[Loc], message: &str) -> Option<String> {
     try_hint(code, loc, message).unwrap_or(None)
 }
