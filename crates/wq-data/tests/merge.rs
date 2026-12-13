@@ -308,3 +308,18 @@ fn the_flag_table_is_the_references() {
         .collect();
     assert_eq!(ours, conflicts);
 }
+
+#[test]
+fn a_plan_made_before_another_commit_stops_and_writes_nothing() {
+    let scenario = fixtures().join("plain");
+    let scratch = Scratch::copy(&scenario.join("base"), "stale");
+    let first = &steps(&scenario)[0];
+    let plan = |root: &Path| merge::plan(&Store::open(root).unwrap(), &first.raw, &first.params).unwrap();
+    let (early, late) = (plan(&scratch.0), plan(&scratch.0));
+    let version = merge::commit(&scratch.0, early, Some(STAMP.into())).unwrap();
+    match merge::commit(&scratch.0, late, Some(STAMP.into())) {
+        Err(MergeError::Stop(stop)) => assert_eq!(stop.kind(), "stale_plan"),
+        other => panic!("the stale plan gave {other:?}"),
+    }
+    assert_eq!(Store::open(&scratch.0).unwrap().id(), version);
+}
