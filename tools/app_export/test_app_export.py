@@ -201,6 +201,19 @@ def test_the_app_s_own_issue_kinds_are_none_of_wequant_s():
     assert app and not set(app) & set(ISSUE_KINDS)
 
 
+def test_the_labels_of_the_app_s_issue_kinds_name_the_tables_its_merge_records_them_in():
+    """labels (wq-service) lists each kind of wq-store's App table once, with a table of the merge's flag table."""
+    crates = fixture.REPO / "crates"
+    labels = (crates / "wq-service" / "src" / "ops" / "labels.rs").read_text("utf-8")
+    block = re.search(r"pub const APP_ISSUE_KINDS: &\[AppIssueKind\] = &\[(.*?)\n\];", labels, re.DOTALL).group(1)
+    labelled = re.findall(r'\(\s*"(\w+)",\s*"(\w+)",', block)
+    flags = (crates / "wq-data" / "src" / "merge" / "flags.rs").read_text("utf-8")
+    recorded = set(re.findall(r'\("(\w+)", "(\w+)", "\w+"\)', flags))
+    app = _rust_kinds("APP_ISSUE_KINDS")
+    assert sorted(kind for kind, _ in labelled) == sorted(app)
+    assert {(kind, table) for kind, table in recorded if kind in app} == set(labelled)
+
+
 def test_the_format_numbers_are_wq_store_s_and_another_format_is_refused_by_its_number(demo, tmp_path):
     crate = fixture.REPO / "crates" / "wq-store" / "src"
     rust = (crate / "version.rs").read_text("utf-8") + (crate / "header.rs").read_text("utf-8")
