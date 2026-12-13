@@ -35,6 +35,8 @@ const LAST = "wequant.strategy.last";
 interface Origin {
   id: string;
   name: string;
+  /** The version saved now: a restored older version has the same id but is not it. */
+  n: number;
 }
 
 function readLast(): string | null {
@@ -151,7 +153,7 @@ function Loader({ id }: { id: string | null }) {
   const saved = useCall("strategy_show", id ? { id } : null);
   if (id && saved.isPending) return <main className="page"><StatusBar /></main>;
   if (id && saved.isError) return <main className="page"><StatusBar /><Problem error={saved.error} /></main>;
-  const origin = saved.data ? { id: saved.data.id, name: saved.data.name } : null;
+  const origin = saved.data ? { id: saved.data.id, name: saved.data.name, n: saved.data.n } : null;
   // A code strategy opens in the code editor only (saved as code, or a new code draft); a form one in the form.
   const v = saved.data;
   const draft = storedDraft(origin);
@@ -240,7 +242,8 @@ function Editor({ origin, savedSpec }: { origin: Origin | null; savedSpec: Strat
   // Saved when the backend has this content (by hash) under this strategy and its formulas read as saved: a comment
   // or a variable name keeps the hash, yet the user wants to find the text as written next time.
   const textsChanged = !!savedSpec && formulaTexts(spec) !== formulaTexts(savedSpec);
-  const dirty = check.data ? !origin || !check.data.saved_as.some((s) => s.id === origin.id) || name !== origin.name || textsChanged : spec !== savedSpec;
+  // saved_as lists every saved version with this content, older ones of this strategy too (修改历史 → 恢复这一版).
+  const dirty = check.data ? !origin || !check.data.saved_as.some((s) => s.id === origin.id && s.n === origin.n) || name !== origin.name || textsChanged : spec !== savedSpec;
   const state = errors.length ? "errors" : !origin ? "never" : dirty ? "dirty" : "saved";
   // A file dropped on the page would start a new strategy in place of these changes: it asks first.
   useUnsavedMark(!!origin && dirty);
@@ -267,7 +270,7 @@ function Editor({ origin, savedSpec }: { origin: Origin | null; savedSpec: Strat
   const following = origin ? followed.includes(origin.id) : false;
 
   const props = { spec, edit, errors, hl, setHl, stNone, delistingNone: delistingNone ? L.warning(delistingNone) : null, drift: check.data?.pool_drift ?? null };
-  const preview = <Preview spec={asked} screen={screen.data} updating={updating} errors={errors.length} blocked={blocked} noFactors={noFactors} hl={hl} setHl={setHl} />;
+  const preview = <Preview spec={asked} screen={screen.data} updating={updating} errors={errors.length} blocked={blocked} noFactors={noFactors} hl={hl} setHl={setHl} saved={origin && !dirty ? origin.id : null} />;
 
   return (
     <main className="page">

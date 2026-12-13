@@ -207,6 +207,11 @@ export const runs = {
   dayPick: "点曲线上的某一天，或选一个日期：",
   dayHint: "还没有选日子。",
   ordersPage: (a: number, b: number, total: number) => `第 ${a}–${b} 条，共 ${total} 条`,
+  ordersPager: "订单分页",
+  /** The reason is picked out of the page shown (runs orders filters by status, not by reason): said so, with the
+   * reason's count over the whole run from the run's own summary. */
+  ordersPageReason: (a: number, b: number, total: number, n: number, reason: string, all: number) =>
+    a === 1 && b >= total ? `原因是“${reason}”的 ${n} 条` : `第 ${a}–${b} 条（共 ${total} 条）里原因是“${reason}”的有 ${n} 条；这个原因一共 ${all} 条，分在各页，翻页查看`,
   prevPage: "上一页",
   nextPage: "下一页",
   rerunButton: "重跑并逐字节比对",
