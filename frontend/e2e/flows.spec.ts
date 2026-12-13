@@ -474,6 +474,134 @@ interface Template {
 }
 const strategyCount = async (page: Page) => ((await (await page.request.post("api/strategy_list", { data: {} })).json()).rows as unknown[]).length;
 
+test("修改历史: an older version compares with now part by part; 恢复这一版 puts it back as an unsaved change, 撤销 takes that back, and saving it makes a new version", async ({ page, request }) => {
+  const name = `e2e-history-${STAMP}`;
+  const first = await (await request.post("api/strategy_save", { data: { strategy: spec, name } })).json();
+  await request.post("api/strategy_save", { data: { strategy: { ...spec, top_n: 8 }, id: first.id, name } });
+  await page.goto(`#/strategy?id=${first.id}`);
+  const hold = page.getByLabel("持有", { exact: true });
+  const state = page.locator(".strat-bar .state");
+  await expect(hold).toHaveValue("8");
+  await expect(state).toHaveText("已保存");
+  await page.getByRole("button", { name: "修改历史" }).click();
+  const history = page.getByRole("region", { name: "修改历史" });
+  const versions = history.locator(".hist-list button");
+  await expect(versions).toHaveCount(2);
+  await expect(versions.first()).toContainText("当前保存的");
+  // The newest is the one saved now: nothing to compare, nothing to restore.
+  await expect(history.getByText("和现在一样。")).toBeVisible();
+  await expect(history.getByRole("button", { name: "恢复这一版" })).toHaveCount(0);
+  // The older one: the part that differs, then and now, in the backend's words.
+  await versions.nth(1).click();
+  const diff = history.locator(".hist-diff");
+  await expect(diff).toHaveCount(1);
+  await expect(diff.locator(".was")).toContainText("5");
+  await expect(diff.locator(".now")).toContainText("8");
+  await history.getByRole("button", { name: "恢复这一版" }).click();
+  await expect(hold).toHaveValue("5");
+  // Its content is an older saved version of this strategy, but not the one saved now: unsaved, and 回测 runs it.
+  await expect(state).toHaveText("草稿：有未保存的修改");
+  await expect(page.getByRole("button", { name: "保存", exact: true })).toBeEnabled();
+  await expect(page.locator(".strat-bar a.btn.acc")).toHaveAttribute("href", /use=draft/);
+  // 撤销 takes the restore back as one edit.
+  await page.getByRole("button", { name: "↶ 撤销" }).click();
+  await expect(hold).toHaveValue("8");
+  await expect(state).toHaveText("已保存");
+  // Restored and saved: a third version, current, with the old content.
+  await versions.nth(1).click();
+  await history.getByRole("button", { name: "恢复这一版" }).click();
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(state).toHaveText("已保存");
+  await expect(hold).toHaveValue("5");
+  // The page opens the new version afresh, history closed.
+  await page.getByRole("button", { name: "修改历史" }).click();
+  await expect(versions).toHaveCount(3);
+  await expect(versions.first()).toContainText("当前保存的");
+  const shown = await (await request.post("api/strategy_show", { data: { id: first.id } })).json();
+  expect(shown.strategy.top_n).toBe(5);
+  expect(shown.n).toBe(3);
+});
+
+test("修改历史 in code: 恢复这一版 puts the older text in the editor as one edit Ctrl+Z takes back, and saving it makes a new version", async ({ page, request }) => {
+  const older = `{\n  "factors": [{"name": "20 日涨幅", "expr": {"text": "C / REF(C, 20) - 1"}}],\n  "top_n": 6\n}`;
+  const newer = older.replace(`"top_n": 6`, `"top_n": 7`);
+  const name = `e2e-history-code-${STAMP}`;
+  const first = await (await request.post("api/strategy_save", { data: { code: older, name } })).json();
+  await request.post("api/strategy_save", { data: { code: newer, id: first.id, name } });
+  await page.goto(`#/strategy?id=${first.id}`);
+  const box = page.getByRole("textbox", { name: "策略代码" });
+  const state = page.locator(".strat-bar .state");
+  await expect(box).toHaveValue(newer);
+  await expect(state).toHaveText("已保存");
+  await page.getByRole("button", { name: "修改历史" }).click();
+  const history = page.getByRole("region", { name: "修改历史" });
+  const versions = history.locator(".hist-list button");
+  await expect(versions).toHaveCount(2);
+  await versions.nth(1).click();
+  await history.getByRole("button", { name: "恢复这一版" }).click();
+  await expect(box).toHaveValue(older);
+  await expect(state).toHaveText("草稿：有未保存的修改");
+  await expect(page.locator(".strat-bar a.btn.acc")).toHaveAttribute("href", /use=draft/);
+  await box.focus();
+  await page.keyboard.press("Control+z");
+  await expect(box).toHaveValue(newer);
+  await expect(state).toHaveText("已保存");
+  await history.getByRole("button", { name: "恢复这一版" }).click();
+  await expect(box).toHaveValue(older);
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(state).toHaveText("已保存");
+  const shown = await (await request.post("api/strategy_show", { data: { id: first.id } })).json();
+  expect(shown.code).toBe(older);
+  expect(shown.n).toBe(3);
+});
+
+test("strategy editor: 添加条件组 adds an any-of group the preview counts and 删除这一组 takes away; a factor's 越小越好 and the weighting buttons change the strategy; 另存为 saves all that as a copy and leaves the original", async ({ page, request }) => {
+  const name = `e2e-editor-${STAMP}`;
+  const original = await (await request.post("api/strategy_save", { data: { strategy: spec, name } })).json();
+  await page.goto(`#/strategy?id=${original.id}`);
+  const status = page.locator(".strat-aside .pv-status");
+  await expect(status).toHaveText(/已更新/);
+  const groups = page.locator(".strat-main .fgroup");
+  await expect(groups).toHaveCount(1);
+  // A group of one condition, any of: the funnel has a step for it.
+  await page.getByRole("button", { name: "＋ 添加条件组" }).click();
+  await expect(groups).toHaveCount(2);
+  await expect(groups.nth(1).getByLabel("组内关系")).toHaveValue("any");
+  const step = await groups.nth(1).getAttribute("data-step");
+  expect(step).toBeTruthy();
+  await expect(status).toHaveText(/已更新/);
+  await expect(page.locator(".strat-aside .funnel .funnel-text").getByText(step!, { exact: true })).toHaveCount(1);
+  // 删除这一组 on it, then 撤销 brings it back.
+  await groups.nth(1).getByRole("button", { name: "删除这一组" }).click();
+  await expect(groups).toHaveCount(1);
+  await page.getByRole("button", { name: "↶ 撤销" }).click();
+  await expect(groups).toHaveCount(2);
+  // The factor's direction and the weighting.
+  const prefer = page.getByRole("group", { name: "方向" }).first();
+  await prefer.getByRole("button", { name: "越小越好" }).click();
+  await expect(prefer.getByRole("button", { name: "越小越好" })).toHaveAttribute("aria-pressed", "true");
+  const weighting = page.getByRole("group", { name: "权重", exact: true });
+  await weighting.getByRole("button", { name: "按综合分" }).click();
+  await expect(weighting.getByRole("button", { name: "按综合分" })).toHaveAttribute("aria-pressed", "true");
+  await expect(weighting.getByRole("button", { name: "等权" })).toHaveAttribute("aria-pressed", "false");
+  await expect(status).toHaveText(/已更新/);
+  // 另存为: a new strategy named as a copy, opened; the original as it was.
+  await page.getByRole("button", { name: "另存为" }).click();
+  await expect(page).not.toHaveURL(new RegExp(`id=${original.id}`));
+  await expect(page.locator(".strat-bar .state")).toHaveText("已保存");
+  const id = new URL(page.url()).hash.match(/id=([^&]+)/)![1];
+  const copy = await (await request.post("api/strategy_show", { data: { id } })).json();
+  expect(copy.name).toBe(`${name}（副本）`);
+  expect(copy.strategy.filters).toHaveLength(2);
+  expect(copy.strategy.filters[1].mode).toBe("any");
+  expect(copy.strategy.factors[0].prefer).toBe("low");
+  expect(copy.strategy.weighting).toBe("score");
+  const before = await (await request.post("api/strategy_show", { data: { id: original.id } })).json();
+  expect(before.n).toBe(1);
+  expect(before.strategy.filters).toHaveLength(1);
+  expect(before.strategy.factors[0].prefer).toBe("high");
+});
+
 test("new strategy: a template opens as an unsaved draft with its settings; nothing is saved by choosing; with nothing saved the page starts with the choice", async ({ page }) => {
   const templates = (await (await page.request.post("api/strategy_templates", { data: {} })).json()).rows as Template[];
   expect(templates.length).toBeGreaterThan(0);
