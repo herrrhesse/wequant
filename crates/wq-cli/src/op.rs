@@ -9,15 +9,25 @@ use wq_service::{Context, call_in, is_operation, parse_request};
 /// The operation's result, or its ErrorBody: unknown_operation for a name the contract does not list (before the
 /// body is read), not_json or wrong_type for a body that is not a JSON object ({} when blank), the request's errors,
 /// then not_ported for an operation the Rust version does not compute yet.
-pub fn run(name: &str, request: &[u8], home: Option<PathBuf>) -> Result<Value, Value> {
-    let context = Context {
-        home,
-        ..Context::default()
-    };
+pub fn run(name: &str, request: &[u8], context: &Context) -> Result<Value, Value> {
     if !is_operation(name) {
-        return call_in(&context, name, json!({}));
+        return call_in(context, name, json!({}));
     }
-    call_in(&context, name, parse_request(request)?)
+    call_in(context, name, parse_request(request)?)
+}
+
+/// What `wq op` tells the operations: the data root --home names, else $WEQUANT_HOME's, else WeQuant in the user's
+/// home folder (the App's default). No settings file: only the App keeps one.
+pub fn context(home: Option<PathBuf>) -> Context {
+    let environment = std::env::var_os("WEQUANT_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    Context {
+        home_from_environment: home.is_none() && environment.is_some(),
+        home: home.or(environment),
+        default_home: std::env::home_dir().map(|home| home.join("WeQuant")),
+        ..Context::default()
+    }
 }
 
 /// The exit code of an answer: 0, or the ErrorBody's.
@@ -33,19 +43,19 @@ mod tests {
     use super::*;
 
     fn failed(name: &str, request: &str) -> Value {
-        run(name, request.as_bytes(), None).unwrap_err()
+        run(name, request.as_bytes(), &Context::default()).unwrap_err()
     }
 
     #[test]
     fn a_known_operation_is_not_ported_yet() {
-        let answer = run("data_status", b"{}", None);
+        let answer = run("data_status", b"{}", &Context::default());
         assert_eq!(exit_of(&answer), 2);
         assert_eq!(answer.unwrap_err()["detail"][0]["code"], "not_ported");
     }
 
     #[test]
     fn a_ported_operation_answers() {
-        let answer = run("labels", b"", None);
+        let answer = run("labels", b"", &Context::default());
         assert_eq!(exit_of(&answer), 0);
         assert!(answer.unwrap()["error_codes"].is_array());
     }

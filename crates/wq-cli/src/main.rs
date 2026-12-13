@@ -28,7 +28,7 @@ enum Command {
     Op {
         /// The operation's name, as in the schema snapshot (e.g. data_status).
         name: String,
-        /// Data root (default: $WEQUANT_HOME, else ~/.wequant).
+        /// Data root (default: $WEQUANT_HOME, else ~/WeQuant, the App's default).
         #[arg(long)]
         home: Option<PathBuf>,
     },
@@ -98,7 +98,7 @@ fn op_main(name: &str, home: Option<PathBuf>) -> ExitCode {
         eprintln!("wq: cannot read stdin: {error}");
         return ExitCode::from(wq_service::Exit::Usage.code());
     }
-    let answer = op::run(name, &request, home);
+    let answer = op::run(name, &request, &op::context(home));
     let exit = op::exit_of(&answer);
     println!("{}", answer.unwrap_or_else(|failure| failure));
     ExitCode::from(exit)

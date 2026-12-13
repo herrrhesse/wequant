@@ -20,6 +20,7 @@ pub mod ops;
 pub mod pyfmt;
 pub mod pyjson;
 pub mod schema;
+pub mod settings;
 pub mod types;
 pub mod validate;
 
@@ -34,8 +35,15 @@ use crate::pyjson::PyValue;
 /// The caller's settings for one call, never part of a request (base.Context).
 #[derive(Clone, Debug, Default)]
 pub struct Context {
-    /// The data root; None: $WEQUANT_HOME, else the system's default.
+    /// The data root the caller names (wq op: --home, else $WEQUANT_HOME); None: the one the settings name, else
+    /// default_home. The App names none, so a Python user's $WEQUANT_HOME never decides its folder.
     pub home: Option<PathBuf>,
+    /// home comes from the environment ($WEQUANT_HOME), not from an argument.
+    pub home_from_environment: bool,
+    /// The data root when nothing names one: WeQuant in the user's home folder.
+    pub default_home: Option<PathBuf>,
+    /// The App's settings file (settings.json in its config folder): the data root chosen and the setup's progress.
+    pub settings: Option<PathBuf>,
     /// Folders a data root may not be or be in: the App's own, which an uninstall, an update or a cleanup may delete
     /// (inside_app_folder).
     pub protected_dirs: Vec<PathBuf>,

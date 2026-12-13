@@ -1461,3 +1461,71 @@ impl Weighting {
         }
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+pub enum HomeSource {
+    Argument,
+    Environment,
+    Config,
+    Default,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+pub enum SetupSource {
+    Baostock,
+    Import,
+    Existing,
+}
+
+/// Years of history a build starts with: Literal[1, 3, 5], written as the number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Years {
+    One,
+    Three,
+    Five,
+}
+
+impl Years {
+    pub fn count(self) -> i64 {
+        match self {
+            Years::One => 1,
+            Years::Three => 3,
+            Years::Five => 5,
+        }
+    }
+}
+
+impl Serialize for Years {
+    fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_i64(self.count())
+    }
+}
+
+impl<'de> Deserialize<'de> for Years {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        match i64::deserialize(from)? {
+            1 => Ok(Years::One),
+            3 => Ok(Years::Three),
+            5 => Ok(Years::Five),
+            other => Err(serde::de::Error::custom(format!("{other} is not 1, 3 or 5"))),
+        }
+    }
+}
+
+impl JsonSchema for Years {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Years".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({"enum": [1, 3, 5], "type": "integer"})
+    }
+}
