@@ -142,6 +142,7 @@ export const zh = {
     notInFixtures: (code: string) => `示例数据不含该股票：${code}`,
     available: "示例数据包含：",
     latest: (date: string) => `最新一根 K 线 ${date}`,
+    rangeEnd: (date: string) => `这段区间的最后一根 K 线 ${date}`,
     chart: "日 K 线",
     raw: "不复权",
     adj: "后复权",
