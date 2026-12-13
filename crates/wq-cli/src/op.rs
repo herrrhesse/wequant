@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
-use wq_service::{Context, call_in, is_operation, parse_request};
+use wq_service::{Context, call_in, folders, is_operation, parse_request};
 
 /// The operation's result, or its ErrorBody: unknown_operation for a name the contract does not list (before the
 /// body is read), not_json or wrong_type for a body that is not a JSON object ({} when blank), the request's errors,
@@ -16,17 +16,18 @@ pub fn run(name: &str, request: &[u8], context: &Context) -> Result<Value, Value
     call_in(context, name, parse_request(request)?)
 }
 
-/// What `wq op` tells the operations: the data root --home names, else $WEQUANT_HOME's, else WeQuant in the user's
-/// home folder (the App's default). No settings file: only the App keeps one.
-pub fn context(home: Option<PathBuf>) -> Context {
+/// What `wq op` tells the operations: the data root --home names, else $WEQUANT_HOME's, else the App's default in the
+/// user's home folder; the settings file and the folders refused as data roots, as the App passes its own.
+pub fn context(home: Option<PathBuf>, settings: Option<PathBuf>, protected_dirs: Vec<PathBuf>) -> Context {
     let environment = std::env::var_os("WEQUANT_HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from);
     Context {
         home_from_environment: home.is_none() && environment.is_some(),
         home: home.or(environment),
-        default_home: std::env::home_dir().map(|home| home.join("WeQuant")),
-        ..Context::default()
+        default_home: std::env::home_dir().map(|home| home.join(folders::DEFAULT_HOME)),
+        settings,
+        protected_dirs,
     }
 }
 
