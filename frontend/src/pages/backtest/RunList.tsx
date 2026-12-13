@@ -16,6 +16,9 @@ import { useUi } from "../../ui";
 
 export type NameOf = (r: Pick<RunRow, "saved_as">) => string;
 const COLORS = ["--acc", "--ink", "--warn"];
+/** The ticked runs' letters, in the order ticked: beside each ticked run, in the legend, and in the differences and the
+ * summaries. */
+const LETTERS = ["A", "B", "C"];
 const RECENT = 5;
 
 export function RunList({ rows, selected, cmp, nameOf }: { rows: RunRow[]; selected: string | null; cmp: string[]; nameOf: NameOf }) {
@@ -86,6 +89,7 @@ export function RunList({ rows, selected, cmp, nameOf }: { rows: RunRow[]; selec
                   <tr key={r.id} className="clickable" aria-selected={r.id === selected} onClick={() => (location.hash = href.backtest({ run: r.id, cmp }))}>
                     <td onClick={(e) => e.stopPropagation()}>
                       <input type="checkbox" aria-label="勾选比较" checked={cmp.includes(r.id)} onChange={() => toggle(r.id)} />
+                      {cmp.includes(r.id) && <span className="cmp-letter">{LETTERS[cmp.indexOf(r.id)]}</span>}
                     </td>
                     <td className="b">
                       {nameOf(r)}
@@ -142,11 +146,14 @@ export function Compare({ ids, nameOf }: { ids: string[]; nameOf: NameOf }) {
   const b = useCall("runs_show", ids[1] ? { id: ids[1] } : null);
   const c = useCall("runs_show", ids[2] ? { id: ids[2] } : null);
   const diff = useCall("runs_diff", ids.length === 2 ? { a: ids[0]!, b: ids[1]! } : null);
+  // Each run keeps its place (letter, colour) while the others are still loading; the chart's label names them too,
+  // since its legend is drawn.
+  const names = [a.data, b.data, c.data].map((r, i) => (r ? `${LETTERS[i]} · ${nameOf(r)} · ${localTime(r.created_at)}` : null));
   const option = useMemo(() => {
-    const shown = [a.data, b.data, c.data].filter((x): x is RunDetail => !!x);
+    const shown = [a.data, b.data, c.data].flatMap((r, i) => (r ? [{ r, i }] : []));
     const ink = cssVar("--muted");
     const line = cssVar("--line");
-    const dates = [...new Set(shown.flatMap((r) => r.daily.map((d) => d.date)))].sort();
+    const dates = [...new Set(shown.flatMap(({ r }) => r.daily.map((d) => d.date)))].sort();
     return {
       animation: false,
       grid: { left: 50, right: 20, top: 28, bottom: 28 },
@@ -154,10 +161,10 @@ export function Compare({ ids, nameOf }: { ids: string[]; nameOf: NameOf }) {
       tooltip: { trigger: "axis" },
       xAxis: { type: "category", data: dates, axisLabel: { color: ink }, axisLine: { lineStyle: { color: line } } },
       yAxis: { type: "value", scale: true, axisLabel: { color: ink }, splitLine: { lineStyle: { color: line } } },
-      series: shown.map((r, i) => {
+      series: shown.map(({ r, i }) => {
         const by = new Map(r.daily.map((d) => [d.date, d.nav]));
         const color = cssVar(COLORS[i]!);
-        return { name: `${nameOf(r)} · ${localTime(r.created_at)}`, type: "line", data: dates.map((d) => by.get(d) ?? null), showSymbol: false, lineStyle: { width: 1.6, color }, itemStyle: { color } };
+        return { name: names[i], type: "line", data: dates.map((d) => by.get(d) ?? null), showSymbol: false, lineStyle: { width: 1.6, color }, itemStyle: { color } };
       }),
     };
     // look: re-read the theme colours.
@@ -168,7 +175,7 @@ export function Compare({ ids, nameOf }: { ids: string[]; nameOf: NameOf }) {
       <div className="card-head">
         <h2>比较 {ids.length} 次回测</h2>
       </div>
-      <EChart option={option} height={240} look={ui.look} label="叠加净值" />
+      <EChart option={option} height={240} look={ui.look} label={`叠加净值：${names.filter(Boolean).join("；")}`} />
       {ids.length === 2 && diff.data && (
         <div className="col">
           <span className="small b">不同的指标</span>

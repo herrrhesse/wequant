@@ -89,7 +89,7 @@ export function ResultView({ id, day, nameOf }: { id: string; day: string | null
           {tabs.map(([k, label, mark]) => (
             <button key={k} type="button" role="tab" aria-selected={tab === k} aria-pressed={tab === k} onClick={() => setTab(k)}>
               {label}
-              {mark && <span className="tab-dot" aria-label="有提示" />}
+              {mark && <span className="tab-dot" role="img" aria-label="有提示" />}
             </button>
           ))}
         </div>
