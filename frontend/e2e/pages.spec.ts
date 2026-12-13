@@ -52,7 +52,7 @@ test.describe("今日", () => {
     if (runs.total === 0) await backtest(request, await save(request, `今日-运行-${STAMP}`), { start: "2024-03-01", end: "2024-05-31" });
   });
 
-  test("今日 while its reads are pending: no block says it is empty or failed; once read, each shows", async ({ page, request }) => {
+  test("今日 while its reads are pending: each block says 正在读取…, none says it is empty or failed; once read, each shows", async ({ page, request }) => {
     const id = await save(request, `今日-读取-${STAMP}`);
     await follow(page, [id]);
     const releases = [await hold(page, "runs_list"), await hold(page, "strategy_list"), await hold(page, "data_index_bars"), await hold(page, "screen")];
@@ -60,12 +60,16 @@ test.describe("今日", () => {
     await expect(region(page, "最近的回测")).toBeVisible();
     await expect(region(page, "我关注的策略")).toBeVisible();
     await page.waitForTimeout(500);
+    for (const name of ["最近的回测", "我关注的策略", "指数行情"]) await expect(region(page, name).getByText("正在读取…"), name).toBeVisible();
     await expect(page.getByText(/还没有回测过|还没有关注的策略/)).toHaveCount(0);
     await expect(page.getByRole("alert")).toHaveCount(0);
     for (const release of releases) release();
     await expect(region(page, "最近的回测").locator("a.line").first()).toBeVisible();
     await expect(region(page, `今日-读取-${STAMP}`).locator("a.line").first()).toBeVisible();
     await expect(region(page, "指数行情").locator(".index-row").first()).toBeVisible();
+    // With a list to show, its day and how to add one.
+    await expect(region(page, "我关注的策略").locator(".card-head")).toContainText("收盘后的入选名单");
+    await expect(page.getByText("正在读取…")).toHaveCount(0);
   });
 
   test("今日: each block's failed read is said in that block, the others still show (最近的回测 also needs the strategies' names; a failed read of the data problems waiting is said, not taken for none)", async ({ page, request }) => {
@@ -100,7 +104,7 @@ test.describe("今日", () => {
     await expect(card.getByText("正在读取…")).toHaveCount(0);
   });
 
-  test("今日 empty: no followed strategy says how to follow one and 去策略页 goes there; no quotes for either index leaves 指数行情 out; with nothing waiting no data-problem block; every block hidden says how to bring them back, and 完成 closes the choice", async ({ page }) => {
+  test("今日 empty: no followed strategy says how to follow one (no list day above it) and 去策略页 goes there; no quotes for either index names both; with nothing waiting no data-problem block; every block hidden says how to bring them back, and 完成 closes the choice", async ({ page }) => {
     await page.route("**/api/data_index_bars", async (route) => {
       const res = await route.fetch();
       await route.fulfill({ response: res, json: { ...(await res.json()), rows: [] } });
@@ -108,8 +112,10 @@ test.describe("今日", () => {
     await page.goto("#/");
     const followed = region(page, "我关注的策略");
     await expect(followed.locator(".empty")).toContainText("还没有关注的策略");
+    await expect(followed.locator(".card-head")).not.toContainText("收盘后的入选名单");
     await expect(region(page, "最近的回测").locator("a.line").first()).toBeVisible();
-    await expect(region(page, "指数行情")).toHaveCount(0);
+    await expect(region(page, "指数行情")).toContainText("本地数据里没有 沪深 300、中证 500 的行情");
+    await expect(region(page, "指数行情").locator(".index-row")).toHaveCount(0);
     await expect(region(page, "待处理的数据问题")).toHaveCount(0);
     // Hiding the three blocks: the data problems' block only shows with some waiting, so the page is all hidden.
     await page.getByRole("button", { name: "自定义" }).click();
@@ -175,6 +181,19 @@ test.describe("今日", () => {
     await page.goBack();
     await region(page, "最近的回测").getByRole("link", { name: "全部运行记录 ›" }).click();
     await expect(page).toHaveURL(/#\/backtest$/);
+  });
+
+  test("今日 指数行情: an index the data has no quotes for is named, the other still shown", async ({ page }) => {
+    await page.route("**/api/data_index_bars", async (route) => {
+      const res = await route.fetch();
+      const body = (await res.json()) as { rows: { code: string }[] };
+      await route.fulfill({ response: res, json: { ...body, rows: body.rows.filter((r) => r.code !== "000905.SH") } });
+    });
+    await page.goto("#/");
+    const block = region(page, "指数行情");
+    await expect(block).toContainText("本地数据里没有 中证 500 的行情");
+    await expect(block.locator(".index-row")).toHaveCount(1);
+    await expect(block.locator(".index-row")).toContainText("沪深 300");
   });
 
   test("今日 指数行情: each index with quotes shows its name, its latest close and change as the backend gives them", async ({ page }) => {
@@ -385,8 +404,11 @@ test("设置: 涨跌颜色 flips which colour is up; 外观 is light, dark or th
   await page.emulateMedia({ colorScheme: "light" });
   await expect.poll(background).toBe(light);
   await looks.getByRole("button", { name: "深色" }).click();
-  // 开发者模式: off by default.
+  // 开发者模式: off by default; what it does in sight beside it (wide enough a window), and on hover.
   const dev = page.locator("header").getByRole("button", { name: /^开发者模式/ });
+  await expect(page.locator("header #dev-note")).toHaveText("显示复制命令、内容哈希、版本号和 JSON 视图");
+  await expect(page.locator("header #dev-note")).toBeVisible();
+  await expect(dev).toHaveAccessibleDescription("显示复制命令、内容哈希、版本号和 JSON 视图");
   await expect(dev).toHaveText("开发者模式");
   await expect(dev).toHaveAttribute("aria-pressed", "false");
   await dev.click();
