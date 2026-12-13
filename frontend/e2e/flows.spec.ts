@@ -238,9 +238,10 @@ test("data: the page opens with its sections", async ({ page }) => {
 
 test("ordinary pages show no developer details: no curl, hashes, decision numbers, code names or English text", async ({ page }) => {
   const runs = await (await page.request.post("api/runs_list", { data: { limit: 1 } })).json();
-  const run = runs.rows[0]?.id as string | undefined;
+  const run = runs.rows[0] as { id: string; end: string } | undefined;
   const pages = ["#/", "#/setup", `#/strategy?id=${preset}`, `#/strategy?view=list`, "#/strategy?new=pick", `#/picks?id=${preset}`, "#/backtest", "#/data", "#/stock/600030.SH"];
-  if (run) pages.push(`#/backtest?run=${run}`);
+  // A run with a day open, and a stock with a run's orders on it.
+  if (run) pages.push(`#/backtest?run=${run.id}`, `#/backtest?run=${run.id}&day=${run.end}`, `#/stock/600030.SH?run=${run.id}&date=${run.end}&from=day`);
   for (const at of pages) {
     await page.goto(at);
     await page.reload();
@@ -254,9 +255,33 @@ test("ordinary pages show no developer details: no curl, hashes, decision number
     expect(text, at).not.toMatch(/curl/);
     expect(text, at).not.toMatch(/\b[0-9a-f]{16}\b/);
     expect(text, at).not.toMatch(/[A-Za-z]{4,} [a-z]{3,} [a-z]{3,} [a-z]{3,}/);
-    expect(text, at).not.toMatch(/\bD\d{2}\b/);
+    expect(text, at).not.toMatch(/\bD\d+\b/);
+    expect(text, at).not.toMatch(/\b[SF]\d+\.\d+\b/);
+    // The commands behind a card are offered in developer mode only.
+    await expect(page.getByRole("button", { name: "复制命令" }), at).toHaveCount(0);
     expect(text, at).not.toMatch(/\b[a-z]+_[a-z_]+\b/);
   }
+});
+
+test("stock page: a day opened from a backtest has bars before and after it, and the note says its range ends early; the last day, as the picks open it, ends the view without empty days after it", async ({ page, request }) => {
+  const cal = await (await request.post("api/data_calendar", { data: {} })).json();
+  const dates = cal.dates as string[];
+  const last = cal.last as string;
+  const chart = page.locator("[data-view-to]");
+  const note = page.locator(".stock-title + .note");
+  const view = async () => ({ from: (await chart.getAttribute("data-view-from")) ?? "", to: (await chart.getAttribute("data-view-to")) ?? "", blank: Number(await chart.getAttribute("data-view-blank")) });
+  // The last trading day: the last bar ends the view, at most a bar's room after it (no weeks of empty days).
+  await page.goto(`#/stock/600030.SH?date=${last}&from=picks`);
+  await expect(chart).toHaveAttribute("data-view-to", last);
+  expect((await view()).blank).toBeLessThanOrEqual(2);
+  await expect(note).toContainText(`最新一根 K 线 ${last}`);
+  // A day in the middle of the data: months of bars before it (what led to the decision) and after it.
+  const mid = dates[Math.floor(dates.length / 2)]!;
+  const before = dates[dates.indexOf(mid) - 100]!;
+  await page.goto(`#/stock/600030.SH?date=${mid}&from=day`);
+  await expect.poll(async () => { const v = await view(); return v.from <= before && v.to > mid; }).toBe(true);
+  await expect(note).toContainText("这段区间的最后一根 K 线");
+  await expect(note).not.toContainText(last);
 });
 
 test("search: from every page a stock found by part of its name opens with its name in the title and no English page name", async ({ page, request }) => {
