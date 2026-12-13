@@ -100,12 +100,14 @@ function portedOps() {
 
 const readLines = (file) => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
 
-/** The operations each passing test called, merged into e2e/ops.json (tests not run keep their entries). */
+/** The operations each passing test called, merged into e2e/ops.json: added to what the file lists for it, never taken
+ * away, since a test may call an operation only some runs (a refetch, a race of two answers); tests not run keep their
+ * entries. To list a test afresh, delete its entry before the run. */
 function mergeRecorded() {
   const lines = readLines(recordFile);
   if (!lines.length) return;
   const all = existsSync(opsFile) ? JSON.parse(readFileSync(opsFile, "utf8")) : {};
-  for (const { test, ops } of lines) all[test] = ops;
+  for (const { test, ops } of lines) all[test] = [...new Set([...(all[test] ?? []), ...ops])].sort();
   const sorted = Object.fromEntries(Object.keys(all).sort().map((k) => [k, all[k]]));
   writeFileSync(opsFile, `${JSON.stringify(sorted, null, 1)}\n`);
   log(`e2e/ops.json: ${lines.length} tests recorded, ${Object.keys(sorted).length} listed`);

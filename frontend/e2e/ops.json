@@ -46,6 +46,17 @@
   "strategy_schedule",
   "strategy_validate"
  ],
+ "flows.spec.ts › a link to a strategy no longer saved › picks: the selector says （没有这个策略） rather than show another strategy or the draft, beside the backend's reason": [
+  "data_calendar",
+  "data_resolve_list",
+  "data_status",
+  "jobs_list",
+  "labels",
+  "screen",
+  "setup_status",
+  "strategy_list",
+  "strategy_show"
+ ],
  "flows.spec.ts › a strategy saved with an index no longer offered opens and shows it as an old option": [
   "data_resolve_list",
   "data_status",
@@ -79,6 +90,19 @@
   "strategy_validate",
   "strategy_versions"
  ],
+ "flows.spec.ts › backtest orders: the pager says it is reading until the first page comes; a rejection reason asks for the rejected orders and says it is picked out of the page shown, with its count over the run": [
+  "data_calendar",
+  "data_resolve_list",
+  "data_status",
+  "jobs_list",
+  "labels",
+  "runs_list",
+  "runs_orders",
+  "runs_show",
+  "setup_status",
+  "strategy_list",
+  "strategy_show"
+ ],
  "flows.spec.ts › backtest results follow the chosen strategy: its latest run, or an empty state when it has none": [
   "data_calendar",
   "data_resolve_list",
@@ -90,6 +114,22 @@
   "setup_status",
   "strategy_list",
   "strategy_save",
+  "strategy_show"
+ ],
+ "flows.spec.ts › backtest 高级: a number typed key by key stays as typed (0.0005, not 5), an emptied one shows the default again, and the run uses them; 保留 keeps a run from 删除 until taken back": [
+  "@job_events",
+  "data_calendar",
+  "data_resolve_list",
+  "data_status",
+  "jobs_list",
+  "jobs_result",
+  "jobs_start",
+  "labels",
+  "runs_list",
+  "runs_pin",
+  "runs_show",
+  "setup_status",
+  "strategy_list",
   "strategy_show"
  ],
  "flows.spec.ts › backtest: a running job's card stays across pages and shows 已取消 after cancel": [
@@ -480,7 +520,8 @@
   "strategy_validate"
  ],
  "flows.spec.ts › navigation order: 今日, 策略, 回测, 选股, 数据": [
-  "labels"
+  "labels",
+  "setup_status"
  ],
  "flows.spec.ts › new strategy: a template opens as an unsaved draft with its settings; nothing is saved by choosing; with nothing saved the page starts with the choice": [
   "data_resolve_list",
@@ -652,6 +693,21 @@
   "storage_usage",
   "strategy_list",
   "strategy_show"
+ ],
+ "flows.spec.ts › strategy editor: 添加条件组 adds an any-of group the preview counts and 删除这一组 takes away; a factor's 越小越好 and the weighting buttons change the strategy; 另存为 saves all that as a copy and leaves the original": [
+  "data_resolve_list",
+  "data_status",
+  "expr_indicators",
+  "formula_vocab",
+  "jobs_list",
+  "labels",
+  "screen",
+  "setup_status",
+  "strategy_list",
+  "strategy_save",
+  "strategy_schedule",
+  "strategy_show",
+  "strategy_validate"
  ],
  "flows.spec.ts › strategy preview: an edit shows updating at once and updated after; results stay on the right; rows and funnel steps light each other": [
   "data_resolve_list",
@@ -900,6 +956,37 @@
   "strategy_code_check",
   "strategy_list",
   "strategy_show"
+ ],
+ "flows.spec.ts › 修改历史 in code: 恢复这一版 puts the older text in the editor as one edit Ctrl+Z takes back, and saving it makes a new version": [
+  "data_resolve_list",
+  "data_status",
+  "jobs_list",
+  "labels",
+  "screen",
+  "setup_status",
+  "strategy_code_check",
+  "strategy_list",
+  "strategy_save",
+  "strategy_show",
+  "strategy_summary",
+  "strategy_versions"
+ ],
+ "flows.spec.ts › 修改历史: an older version compares with now part by part; 恢复这一版 puts it back as an unsaved change, 撤销 takes that back, and saving it makes a new version": [
+  "data_resolve_list",
+  "data_status",
+  "expr_indicators",
+  "formula_vocab",
+  "jobs_list",
+  "labels",
+  "screen",
+  "setup_status",
+  "strategy_list",
+  "strategy_save",
+  "strategy_schedule",
+  "strategy_show",
+  "strategy_summary",
+  "strategy_validate",
+  "strategy_versions"
  ],
  "flows.spec.ts › 公式: a comment with an emoji before a misspelt name: the place and the underline still land on the name (columns in UTF-16)": [
   "data_resolve_list",
