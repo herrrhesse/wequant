@@ -3,7 +3,7 @@
 // an operation it cannot do yet (not_ported) says so in one plain sentence.
 import { useState } from "react";
 import { ApiError, notPorted, Unreachable } from "../api/http";
-import { Cancelled, IPC } from "../api/transport";
+import { Cancelled, Failed, IPC } from "../api/transport";
 import { t } from "../i18n";
 import { useLabels } from "../labels";
 import { useUi } from "../ui";
@@ -19,6 +19,7 @@ export function Problem({ error, onRetry }: { error: unknown; onRetry?: () => vo
   const L = useLabels();
   if (error instanceof Cancelled) return null;
   if (error instanceof Unreachable) return <p className="problem">{IPC ? p.appUnreachable : p.unreachable}</p>;
+  if (error instanceof Failed) return <p className="problem">{error.message}</p>;
   if (!(error instanceof ApiError)) return <p className="problem">{String(error)}</p>;
   if (notPorted(error)) return <NotPorted error={error} />;
   const b = error.body;

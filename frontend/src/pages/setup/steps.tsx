@@ -1,7 +1,7 @@
 // The setup's steps (SetupPage holds the state and the jobs).
 import { useState } from "react";
 import { useCall, useCallMutation } from "../../api/client";
-import { downloadText, size } from "../../api/files";
+import { saveText, size } from "../../api/files";
 import { finished } from "../../api/jobs";
 import type { BuildResult, OwnImported } from "../../api/types.gen";
 import { FolderPicker, useFolder } from "../../components/FolderPicker";
@@ -420,8 +420,14 @@ export function ImportFolderStep({
   );
 }
 
-/** The own-data format (the backend's README) in plain words, with example files. */
+/** The own-data format (the backend's README) in plain words, with example files (downloaded; in the desktop app
+ * saved where the save dialog says). */
 function Format() {
+  const [saveError, setSaveError] = useState<unknown>(null);
+  const save = (fileName: string, text: string) => {
+    setSaveError(null);
+    saveText(fileName, text).catch(setSaveError);
+  };
   const col = (name: string) => (
     <code className="path" translate="no">
       {name}
@@ -469,18 +475,19 @@ function Format() {
           <button
             type="button"
             className="btn sm soft"
-            onClick={() => downloadText("bars.csv", BARS_EXAMPLE)}
+            onClick={() => save("bars.csv", BARS_EXAMPLE)}
           >
             下载示例 bars.csv
           </button>
           <button
             type="button"
             className="btn sm soft"
-            onClick={() => downloadText("securities.csv", SECURITIES_EXAMPLE)}
+            onClick={() => save("securities.csv", SECURITIES_EXAMPLE)}
           >
             下载示例 securities.csv
           </button>
         </div>
+        {saveError !== null && <Problem error={saveError} />}
       </div>
     </details>
   );
