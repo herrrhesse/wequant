@@ -605,6 +605,18 @@ a.line:focus-visible { background: var(--soft2); outline: 2px solid var(--acc); 
 .link-btn { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .link-btn:hover, .link-btn:focus-visible { color: var(--ink); text-decoration: underline; }
 .about-dialog { width: min(980px, 100%); max-height: calc(100vh - 96px); }
+/* 新版本 (desktop app): the bar stays at the window's foot while the page scrolls, above the 关于 link at the end */
+.update-bar { position: sticky; bottom: 0; z-index: 40; width: 100%; max-width: 1400px; margin: 0 auto; padding: 0 24px 12px; }
+.update-card { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: flex-start; padding: 14px 18px; border-radius: 18px; background: var(--card); box-shadow: var(--pop); }
+.update-main { flex: 1 1 420px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.update-notes { max-height: 6.6em; overflow-y: auto; white-space: pre-wrap; font-size: 13px; line-height: 1.6; }
+.update-side { flex: 0 1 380px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.update-side p { margin: 0; }
+.update-progress { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.update-progress .bar { height: 8px; border-radius: 4px; background: var(--soft); overflow: hidden; display: block; }
+.update-progress .bar > span { display: block; height: 100%; background: var(--acc); transition: width 0.3s; }
+.update-detail { display: block; margin-top: 2px; color: var(--muted); font-weight: 400; word-break: break-word; }
+.update-check { gap: 8px 12px; }
 .about-dialog h3 { margin: 4px 0 0; font-size: 15px; font-weight: 700; }
 .about-facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 20px; margin: 0; }
 .about-facts dt { color: var(--muted); }

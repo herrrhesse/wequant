@@ -149,7 +149,8 @@ def key(out: Path) -> None:
 
 def build(args: argparse.Namespace) -> None:
     updater: dict[str, object] = {"endpoints": endpoints(os.environ)}
-    env = dict(os.environ)
+    # The pages' own version (关于) is the one built, also in a test build of another version than Cargo.toml's.
+    env = dict(os.environ) | {"WQ_APP_VERSION": args.version}
     if args.release:
         expected = release_keys(committed_pubkey(), env)
     else:

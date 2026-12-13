@@ -19,6 +19,9 @@
 //!   `refused <why>`;
 //!   `event <outcome>`: `heard` when the page, listening to `wq:job` through the IPC, got the job event the app sent and
 //!   then stopped listening; else what went wrong;
+//!   `update <outcome>`: what the page got from `invoke("update_check")`: `answered` (a version, newer or not), `failed
+//!   <code>` (the app's own reason, e.g. `no_release` while GitHub has no release, `network` offline), or
+//!   `refused <why>` (the command or its permission missing);
 //!   `csp <count>`: the CSP violations the page met from its first load until here, recorded by an init script that
 //!   runs before the page's own (CSP_WATCH); then one `blocked <JSON>` line for each of the first 20 of them;
 //!   `csp unwatched` if the init script did not run;
@@ -99,24 +102,28 @@ const SETTLED: &str = r#"(() => {
     && !/正在(读取|检查|更新预览|试算|统计)/.test(text) && document.querySelector(".spinner") === null;
 })()"#;
 /// The IPC check, as the page's IPC transport does it (frontend/src/api/ipc.ts) but through window.__TAURI_INTERNALS__,
-/// since the dev window's page talks HTTP: call `op` and listen to `wq:job`; the outcomes go to window.__wqIpc.
+/// since the dev window's page talks HTTP: call `op`, listen to `wq:job` and check for updates as frontend/src/update
+/// does; the outcomes go to window.__wqIpc.
 const IPC_START: &str = r#"(() => {
   const tauri = window.__TAURI_INTERNALS__;
-  const check = (window.__wqIpc = { op: null, listening: null, heard: false, unlistened: null });
+  const check = (window.__wqIpc = { op: null, listening: null, heard: false, unlistened: null, update: null });
   if (!tauri) {
-    check.op = check.listening = "refused no __TAURI_INTERNALS__";
+    check.op = check.listening = check.update = "refused no __TAURI_INTERNALS__";
     return true;
   }
   const failed = (e) => "refused " + (typeof e === "string" ? e : JSON.stringify(e));
   const code = (e) => (e && typeof e.exit === "number" && Array.isArray(e.detail) && e.detail[0] ? e.detail[0].code : failed(e));
   tauri.invoke("op", { name: "labels", request: {} }).then(() => (check.op = "answered"), (e) => (check.op = code(e)));
+  tauri.invoke("update_check").then(() => (check.update = "answered"),
+    (e) => (check.update = e && typeof e.code === "string" && typeof e.message === "string" ? "failed " + e.code : failed(e)));
   const handler = tauri.transformCallback((event) => (check.heard = check.heard || (event.payload && event.payload.id === 0)));
   tauri.invoke("plugin:event|listen", { event: "wq:job", target: { kind: "Any" }, handler })
     .then((id) => (check.listening = id), (e) => (check.listening = failed(e)));
   return true;
 })()"#;
-/// Both have answered.
-const IPC_STARTED: &str = r#"!!window.__wqIpc && window.__wqIpc.op !== null && window.__wqIpc.listening !== null"#;
+/// All three have answered (update_check waits at most 10 s for its endpoint).
+const IPC_STARTED: &str = r#"!!window.__wqIpc && window.__wqIpc.op !== null && window.__wqIpc.listening !== null
+  && window.__wqIpc.update !== null"#;
 /// The job event the app sends has arrived.
 const IPC_HEARD: &str = r#"!!window.__wqIpc && window.__wqIpc.heard === true"#;
 /// Stop listening.
@@ -194,9 +201,10 @@ fn walk<R: Runtime>(app: &AppHandle<R>, pages: &[(String, String)], out: &Path) 
     csp(&window, out)
 }
 
-/// The page calls the app's one command and listens to job events through the real IPC, which proves the command, the
-/// capability and the IPC channel in this webview; the app sends one job event (id 0) and the page stops listening.
-/// The outcomes go to the progress file (`ipc ...`, `event ...`); the workflow judges them.
+/// The page calls the app's operations command and update_check and listens to job events through the real IPC, which
+/// proves the commands, the capability and the IPC channel in this webview; the app sends one job event (id 0) and the
+/// page stops listening. The outcomes go to the progress file (`ipc ...`, `update ...`, `event ...`); the workflow
+/// judges them.
 fn ipc<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>, out: &Path) -> Result<(), String> {
     window.eval(IPC_START).map_err(|e| e.to_string())?;
     if !wait(window, IPC_STARTED, IPC_MAX, 1) {
@@ -204,6 +212,7 @@ fn ipc<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>, out: &Path) ->
     }
     let check = state(window)?;
     say(out, &format!("ipc {}", text(&check["op"])));
+    say(out, &format!("update {}", text(&check["update"])));
     let event = if check["listening"].is_u64() {
         let job = json!({"id": 0, "kind": "screens", "state": "running", "seq": 0});
         jobs::emit_job(app, &job).map_err(|e| e.to_string())?;

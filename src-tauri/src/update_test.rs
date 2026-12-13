@@ -5,20 +5,14 @@
 //!   `<its version> up-to-date`, `<its version> installing <new version>` (Windows exits inside the install and the
 //!   installer starts the new version, which writes its own line), `<its version> installed <new version>` (Linux), or
 //!   `<its version> error <what>`.
+//!
+//! It checks and installs with the same functions as the page's update_check and update_install (src/updates.rs).
 
 use std::io::Write;
-use std::time::Duration;
 
 use tauri::{AppHandle, Runtime};
-use tauri_plugin_updater::UpdaterExt;
 
-/// How long a check waits for an endpoint before trying the next one (GitHub may not answer at all where users
-/// are, and the mirror comes after it).
-const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// The download's own limit: the updater would otherwise apply the check's timeout to the whole download, which a
-/// slow connection cannot finish in 10 seconds.
-const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+use crate::updates;
 
 /// Start the check in the background if WQ_UPDATE_TEST asks for it; otherwise the app runs as usual.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
@@ -36,14 +30,12 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
 }
 
 async fn update<R: Runtime>(app: &AppHandle<R>, version: &str) -> Result<(), tauri_plugin_updater::Error> {
-    let updater = app.updater_builder().timeout(CHECK_TIMEOUT).build()?;
-    let Some(mut found) = updater.check().await? else {
+    let Some(mut found) = updates::check(app).await? else {
         say(&format!("{version} up-to-date"));
         return Ok(());
     };
     say(&format!("{version} installing {}", found.version));
-    found.timeout = Some(DOWNLOAD_TIMEOUT);
-    found.download_and_install(|_, _| {}, || {}).await?;
+    updates::install(&mut found, |_, _| {}).await?;
     say(&format!("{version} installed {}", found.version));
     Ok(())
 }
