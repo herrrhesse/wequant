@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { commandOf, modelDefaults, useCall, useCallMutation } from "../../api/client";
 import { INDEX_CHOICES, indexName } from "../../components/IndexSeg";
+import { DELISTING_AUTO, NO_BENCHMARK, PRICE_NAMES, runName, SETTING_NAMES } from "../../runs/compare";
 import { cancelJob, finished, useJob } from "../../api/jobs";
 import { jobView } from "../../api/jobstate";
 import type { DataSpec, ErrorBody, ExecutionSpec, JobInfo, RunRow } from "../../api/types.gen";
@@ -27,7 +28,7 @@ export function BacktestPage({ route }: { route: BacktestRoute }) {
   const runs = useCall("runs_list", { limit: 100 });
   const list = useCall("strategy_list", {});
   const names = useMemo(() => new Map((list.data?.rows ?? []).map((s) => [s.id, s.name])), [list.data]);
-  const nameOf: NameOf = (r) => (r.saved_as[0] && names.get(r.saved_as[0].id)) || "未保存的策略";
+  const nameOf: NameOf = (r) => runName(r.saved_as, names);
   const [started, setStarted] = useState<number | null>(null);
   // The draft's content hash tells which runs were made from it (runs record the hash of what they ran).
   const draft = readPageDraft();
@@ -136,9 +137,9 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
           <input className="input num" inputMode="decimal" aria-label="初始资金" value={cash} onChange={(e) => setCash(e.target.value)} />
         </label>
         <label className="field">
-          基准
-          <select className="select" aria-label="基准" value={benchmark} onChange={(e) => setBenchmark(e.target.value)}>
-            <option value="">不设基准</option>
+          {SETTING_NAMES.benchmark}
+          <select className="select" aria-label={SETTING_NAMES.benchmark} value={benchmark} onChange={(e) => setBenchmark(e.target.value)}>
+            <option value="">{NO_BENCHMARK}</option>
             {[...INDEX_CHOICES.filter((c): c is string => c !== null), ...(benchmark && !INDEX_CHOICES.includes(benchmark) ? [benchmark] : [])].map((c) => (
               <option key={c} value={c}>
                 {indexName(c)}
@@ -181,28 +182,31 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
       {adv && (
         <div className="row">
           <label className="field">
-            成交价
+            {SETTING_NAMES.price}
             <select className="select" value={execution.price ?? "open"} onChange={(e) => ex("price", e.target.value)}>
-              <option value="open">开盘价</option>
-              <option value="close">收盘价</option>
+              {Object.entries(PRICE_NAMES).map(([k, name]) => (
+                <option key={k} value={k}>
+                  {name}
+                </option>
+              ))}
             </select>
           </label>
           <label className="field">
-            佣金率
+            {SETTING_NAMES.commission_rate}
             <NumInput value={execution.commission_rate ?? null} onValue={exNum("commission_rate")} />
           </label>
           <label className="field">
-            最低佣金（元）
+            {SETTING_NAMES.min_commission}
             <NumInput value={execution.min_commission ?? null} onValue={exNum("min_commission")} />
           </label>
           <label className="field">
-            滑点（基点）
+            {SETTING_NAMES.slippage_bps}
             <NumInput value={execution.slippage_bps ?? null} onValue={exNum("slippage_bps")} />
           </label>
           <label className="field">
-            退市处理
+            {SETTING_NAMES.delisting}
             <select className="select" value={execution.delisting ?? "auto"} onChange={(e) => ex("delisting", e.target.value)}>
-              <option value="auto">按原因自动</option>
+              <option value="auto">{DELISTING_AUTO}</option>
               {["write_down", "exit", "hold"].map((k) => (
                 <option key={k} value={k}>
                   {L.of("delisting_treatments", k)}

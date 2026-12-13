@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { MetricOut, Reject } from "../api/types.gen";
-import { metricShown, rejectsAt } from "./display.ts";
+import { around, metricShown, rejectsAt } from "./display.ts";
 
 const reject = (code: string, step: string): Reject => ({
   code, step, kind: "condition", passed: false, value: null, op: null, threshold: null, threshold_hi: null, members: null, missing: null,
@@ -25,4 +25,13 @@ test("a metric shows the backend value in its own unit, and the backend reason w
       { text: "—", reason: "too few days" },
     ],
   );
+});
+
+test("a day among a run's days: one of them, or the days just before and after it, none past either end", () => {
+  const days = ["2024-06-27", "2024-06-28", "2024-07-01"];
+  assert.deepEqual(around(days, "2024-06-28"), { traded: true, before: null, after: null });
+  assert.deepEqual(around(days, "2024-06-29"), { traded: false, before: "2024-06-28", after: "2024-07-01" });
+  assert.deepEqual(around(days, "2024-01-01"), { traded: false, before: null, after: "2024-06-27" });
+  assert.deepEqual(around(days, "2025-01-01"), { traded: false, before: "2024-07-01", after: null });
+  assert.deepEqual(around([], "2024-06-28"), { traded: false, before: null, after: null });
 });

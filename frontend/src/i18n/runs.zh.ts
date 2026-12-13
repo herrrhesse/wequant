@@ -206,6 +206,9 @@ export const runs = {
   day: "某一天",
   dayPick: "点曲线上的某一天，或选一个日期：",
   dayHint: "还没有选日子。",
+  offDay: "这天不是这次回测的交易日",
+  dayBefore: (d: string) => `前一个交易日 ${d}`,
+  dayAfter: (d: string) => `后一个交易日 ${d}`,
   ordersPage: (a: number, b: number, total: number) => `第 ${a}–${b} 条，共 ${total} 条`,
   ordersPager: "订单分页",
   /** The reason is picked out of the page shown (runs orders filters by status, not by reason): said so, with the
