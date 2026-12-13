@@ -95,6 +95,9 @@ operations! {
     data_issues: IssuesRequest => Issues;
     data_delistings: DelistingsRequest => Delistings;
     data_index_bars: IndexBarsRequest => IndexBars;
+    data_use_home: UseHomeRequest => HomeSwitched = ops::homes::data_use_home;
+    setup_status: SetupStatusRequest => SetupStatus = ops::homes::setup_status;
+    setup_save: SetupSaveRequest => SetupStatus = ops::homes::setup_save;
     expr_check: ExprRequest => ExprCheck;
     expr_eval: EvalRequest => EvalResult;
     expr_indicators: IndicatorsRequest => Indicators;
@@ -171,13 +174,10 @@ pub const UNTYPED: &[&str] = &[
     "data_pin_version",
     "data_export",
     "data_import",
-    "data_use_home",
     "data_relocate",
     "fs_places",
     "fs_list",
     "fs_mkdir",
-    "setup_status",
-    "setup_save",
     "data_build_estimate",
     "data_build",
     "data_backfill",

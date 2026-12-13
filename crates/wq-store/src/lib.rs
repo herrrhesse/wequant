@@ -38,6 +38,7 @@ pub use delistings::Delisting;
 pub use dtype::{Code, DType, Element, Fill, GridElement, code_bytes, code_str};
 pub use encode::{TableData, grid_bytes, sha256_hex};
 pub use error::{Error, Result};
+pub use lock::WriteLock;
 pub use read::{Block, Field, Matrix, SecuritiesDoc, Security, Store, Table, read_manifest, read_version};
 pub use roles::{Advanced, Changed, RollbackTo, advance, clear_reliable, mark_bad, rollback, set_reliable};
 pub use validate::{Level, Options, Problem, Report, validate, validate_version, validate_with};
