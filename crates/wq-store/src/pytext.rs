@@ -2,6 +2,7 @@
 //! JSON of a data_issues detail (wequant.data.issues.encode: json.dumps with sorted keys, ensure_ascii=False).
 
 /// repr(x) of a float: the shortest text that reads back as x, in exponent form below 1e-4 and from 1e16 on.
+/// wq_service::pyfmt keeps the same function (see there why); change both together.
 pub fn repr_float(x: f64) -> String {
     if x.is_nan() {
         return "nan".into();

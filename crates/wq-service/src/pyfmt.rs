@@ -1,5 +1,5 @@
-//! Python's text of values, where messages quote them as the Python version does: repr of a str, a float (from
-//! wq_store::pytext) and a list of str, and str.title().
+//! Python's text of values, where messages quote them as the Python version does: repr of a str, a float and a list
+//! of str, and str.title().
 
 /// repr(s): single quotes unless s has one and no double quote, backslash escapes, \x/\u/\U for what Python does not
 /// print.
@@ -52,7 +52,42 @@ fn printable(c: char) -> bool {
         | 0xf0000..=0x10ffff)
 }
 
-pub use wq_store::pytext::repr_float;
+/// repr(x) of a float: the shortest text that reads back as x, in exponent form below 1e-4 and from 1e16 on.
+/// The same as wq_store::pytext::repr_float, kept here so the app's executable does not take wq-store's crates.
+pub fn repr_float(x: f64) -> String {
+    if x.is_nan() {
+        return "nan".into();
+    }
+    if x.is_infinite() {
+        return if x > 0.0 { "inf".into() } else { "-inf".into() };
+    }
+    let sci = format!("{x:e}"); // shortest round trip: d[.ddd]e[-]n
+    let (mantissa, exponent) = sci.split_once('e').expect("{:e} has an exponent");
+    let exponent: i32 = exponent.parse().expect("an integer exponent");
+    let (sign, mantissa) = mantissa.strip_prefix('-').map_or(("", mantissa), |m| ("-", m));
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    if !(-4..16).contains(&exponent) {
+        let tail = if digits.len() > 1 {
+            format!(".{}", &digits[1..])
+        } else {
+            String::new()
+        };
+        let esign = if exponent < 0 { '-' } else { '+' };
+        return format!("{sign}{}{tail}e{esign}{:02}", &digits[..1], exponent.abs());
+    }
+    let point = exponent + 1; // digits before the point
+    let text = if point <= 0 {
+        format!("0.{}{digits}", "0".repeat(usize::try_from(-point).unwrap_or(0)))
+    } else {
+        let point = usize::try_from(point).unwrap_or(0);
+        if digits.len() <= point {
+            format!("{digits}{}.0", "0".repeat(point - digits.len()))
+        } else {
+            format!("{}.{}", &digits[..point], &digits[point..])
+        }
+    };
+    format!("{sign}{text}")
+}
 
 /// str(list) of str items: ['a', 'b'].
 pub fn repr_strs<'a>(items: impl IntoIterator<Item = &'a str>) -> String {
@@ -83,6 +118,30 @@ pub fn title(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn floats_read_as_python_writes_them() {
+        let cases = [
+            (0.0, "0.0"),
+            (-0.0, "-0.0"),
+            (1.0, "1.0"),
+            (0.1, "0.1"),
+            (0.0003, "0.0003"),
+            (0.00001, "1e-05"),
+            (1.5e-7, "1.5e-07"),
+            (123456.789, "123456.789"),
+            (1e15, "1000000000000000.0"),
+            (1e16, "1e+16"),
+            (1.2345e20, "1.2345e+20"),
+            (50_000_000.0, "50000000.0"),
+            (-2.5, "-2.5"),
+            (f64::INFINITY, "inf"),
+            (f64::NAN, "nan"),
+        ];
+        for (x, text) in cases {
+            assert_eq!(repr_float(x), text, "{x}");
+        }
+    }
 
     #[test]
     fn strings_are_quoted_as_python_quotes_them() {
