@@ -1033,6 +1033,18 @@ test.describe("first-run setup", () => {
       }
       expect(missing).toEqual([]);
     });
+
+    test("a page clicked during the setup leads back to the same setup, its choices kept", async ({ page }) => {
+      await page.request.post("api/setup_save", { data: { clear: true } });
+      await page.goto("#/setup");
+      const years = page.getByRole("group", { name: "建最近几年" }).getByRole("button", { name: "1 年" });
+      await years.click();
+      await expect(years).toHaveAttribute("aria-pressed", "true");
+      await page.locator("header").getByRole("link", { name: "数据" }).click();
+      await expect(page).toHaveURL(/#\/setup$/);
+      await expect(page.getByRole("heading", { name: "先把本地数据准备好" })).toBeVisible();
+      await expect(years).toHaveAttribute("aria-pressed", "true");
+    });
   });
 
   test("a build waiting to reach BaoStock again (replayed) says so in Chinese, keeps its bar and still pauses", async ({ page }) => {

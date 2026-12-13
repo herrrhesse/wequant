@@ -59,12 +59,16 @@ export function Header(props: Props) {
               </button>
             ))}
           </div>
-          <button type="button" className="pref-btn dev" aria-pressed={props.dev} title={tx.prefs.devTitle} onClick={() => props.setDev(!props.dev)}>
+          <button type="button" className="pref-btn dev" aria-pressed={props.dev} aria-describedby="dev-note" title={tx.prefs.devTitle} onClick={() => props.setDev(!props.dev)}>
             <svg width="14" height="14" viewBox="0 0 20 20" aria-hidden="true">
               <path d="M7 6 L3 10 L7 14 M13 6 L17 10 L13 14" />
             </svg>
             {props.dev ? tx.prefs.devOn : tx.prefs.dev}
           </button>
+          {/* What it does, in sight rather than on hover only (a narrow window keeps the hover: app.css). */}
+          <span id="dev-note" className="dev-note">
+            {tx.prefs.devTitle}
+          </span>
         </div>
       </div>
     </header>
