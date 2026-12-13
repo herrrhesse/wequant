@@ -1,0 +1,293 @@
+# App 本地数据格式（版本格式 2，manifest 格式 2）
+
+App 的数据目录按计算时的形状存放：每个字段一个“交易日 × 股票”矩阵，按年分块，用 mmap 只读打开。读写和校验的实现在 `crates/wq-store`，Python 专家管线的导出器在 `tools/app_export`，两边写出的字节相同。内置 BaoStock 更新、自备数据导入和专家管线导出，三者都写这一种格式，都必须通过同一个校验器（`wq validate <目录>`）。
+
+所有整数和浮点数都是小端序。日期一律存为 i32“1970-01-01 以来的天数”（numpy 的 `datetime64[D]`），JSON 里写成 `YYYY-MM-DD`。
+
+## 目录布局
+
+```
+<数据目录>/
+  manifest.json                     四个角色：当前版、上一版、候选版、可靠版；提交和改角色的最后一步原子替换
+  versions/<id>.json                每个版本：文件清单、sha256、形状、来源、原因
+  axis/calendar.<sha256>.bin        交易日（表文件，一列 date）
+  axis/codes.<sha256>.bin           代码轴：代码 → 列号，只追加（表文件，一列 code）
+  grid/<字段>/<年>.<sha256>.bin     一个字段一年：当年交易日数 × 列数（网格文件）
+  meta/securities.<sha256>.json     名称、交易所、板块、上市退市日期，按代码轴的列排列
+  meta/factors.<sha256>.bin         复权事件：列号、除权日、因子（表文件）
+  meta/members.<sha256>.bin         指数成分区间（表文件）
+  meta/index_bars.<sha256>.bin      指数日线（表文件）
+  issues/<sha256>.jsonl             data_issues，一行一条
+  checks/<id>.json                  版本的校验记录（可改，不属于版本）；随版本删除
+  .lock                             写锁
+  readers/<id>.lock                 读者锁：打开某个版本的进程对它持共享锁
+  tmp/                              写入中的临时文件；只有写锁的持有者会动它
+  raw/baostock/...                  原始响应缓存（P3），可随时删除，不属于任何版本
+```
+
+数据文件名里的 sha256 是整个文件内容（含文件头）的 sha256，64 位小写十六进制。同样的内容永远是同一个文件名，所以各版本共用没变的文件。
+
+## .bin 文件头
+
+每个 .bin 文件以 64 字节的文件头开始：
+
+| 偏移 | 长度 | 类型 | 内容 |
+| ---: | ---: | --- | --- |
+| 0 | 8 | 字节 | 魔数 `WQSTORE\0` |
+| 8 | 2 | u16 | 格式版本，现在是 1 |
+| 10 | 1 | u8 | 种类：1 网格，2 表 |
+| 11 | 1 | u8 | 网格的数据类型代码；表为 0 |
+| 12 | 4 | | 0 |
+| 16 | 8 | u64 | 行数：网格是当年交易日数，表是记录数 |
+| 24 | 8 | u64 | 列数：网格是代码数，表是列数 |
+| 32 | 8 | i64 | 起始日：网格是本块第一个交易日（1970-01-01 以来的天数）；表为 0 |
+| 40 | 8 | u64 | 文件头之后的字节数 |
+| 48 | 16 | | 0 |
+
+数据类型代码：1 `i8`，2 `i16`，3 `i32`，4 `i64`，5 `f64`，6 `u32`，7 `s16`（16 字节 ASCII，右侧补 0，用于代码）。
+
+起始日存的是日期本身而不是日历行号：日历向前补历史时，已有的年块内容不变，文件名和 sha256 也不变，可以直接复用。读者用日历把起始日换成行号。
+
+### 网格文件
+
+文件头之后是 行数 × 列数 个元素，列优先：第 c 列第 r 行在第 `c × 行数 + r` 个元素。同一只股票一年的各天在文件里连续，时间序列算子按列读正好顺序访问。数据从第 64 字节开始，mmap 的基址按页对齐，所以 8 字节类型也是对齐的。
+
+### 表文件
+
+文件头之后是列目录，每列 32 字节：列名（16 字节 ASCII，右侧补 0）、数据类型代码（1 字节）、7 字节 0、该列数据从文件开头算起的偏移（u64）。列目录之后依次是各列的数据，每列从 8 的倍数开始，末尾补 0 到 8 的倍数，文件在最后一列补齐处结束。偏移必须正好是这个排法算出的值，所以同样内容的表只有一种写法。
+
+## 网格字段
+
+一个版本有下面 16 个字段，每个字段覆盖整个日历和整个代码轴。“无值”是没有数据的格子读出的值，也是块外的列读出的值。
+
+| 字段 | 类型 | 单位 | 无值 | 其余取值 | 来源 |
+| --- | --- | --- | --- | --- | --- |
+| open, high, low, close | i32 | 厘（0.001 元） | i32::MIN | > 0 | bars |
+| preclose | i32 | 厘 | i32::MIN | > 0 | bars；首日等没有昨收时无值 |
+| volume | i64 | 股 | i64::MIN | ≥ 0 | bars |
+| amount | f64 | 元 | NaN | ≥ 0，有限 | bars；未知记 NaN，绝不记 0 |
+| turn | f64 | 流通股的百分比 | NaN | ≥ 0，有限 | bars；没有来源时 NaN |
+| tradestatus | i8 | | -1 | 1 交易，0 停牌 | daily_status；-1 是没有来源说明 |
+| st | i8 | | -1 | 1 是 ST，0 不是 | daily_status；-1 是没有来源说明 |
+| status | i8 | | 0 | 1 交易，2 停牌，3 缺数据 | 提交时算好；0 是未上市或已退市 |
+| list_days | i16 | 交易日 | 0 | ≥ 0 | 提交时算好：上市当天记 1，停牌日也计数 |
+| delisting | i16 | 交易日 | 0 | ≥ 0 | 提交时算好：退市整理期的第几天 |
+| limit_state | i8 | | 0 | 1 有涨跌幅，2 无涨跌幅，3 未知 | 提交时算好；0 是当天没有行情 |
+| limit_up, limit_down | i32 | 厘 | i32::MIN | > 0 | 提交时算好；只在 limit_state 为 1 时有值 |
+
+有行情的格子：close 有值，open、high、low、volume 也一定有值，status 为 1，limit_state 不为 0。没有行情的格子：这些价格和成交量都是无值，amount、turn 是 NaN，preclose 无值。校验器逐格检查这几条。
+
+以上字段是 Python panel（`wequant/panel`）实际读到的全部逐格数据：`Panel.raw` 的 7 个字段、`status` 及其派生的掩码、`st` 和 `st_known`、`list_days`、`delisting`、涨跌停价（由 `load_limits` 得来），再加 panel 还没用但计划要求的 `turn` 和 `tradestatus`。bars 表里的 `preclose_derived`、`source` 和 bars 自带的 `tradestatus`、`is_st` 不存：panel 不读它们，涨跌停在提交时已经用它们算完。
+
+### 按年分块和代码轴
+
+- 每个字段每个日历年一个块，块的行数是当年的交易日数，起始日是当年第一个交易日。块按年份连续排列，正好覆盖整个日历。
+- 代码轴只追加：新股拿到下一个列号，已有代码的列号永远不变。一个块只存从第 0 列到当年最后一个有值的列，后面的列按无值读。写入方必须这样裁剪（校验器对没裁剪的块给出警告），这样同样的数据总是同样的字节。
+- 首次导出时，代码轴按 (first_date, code) 排列，即按首次有数据的日期，日期相同再按代码。早年的块因此只有当时已有的代码，宽度随年份增长。之后的版本只在末尾追加新代码。注意：这和 Python panel 按代码排序的列序不同，按列序取值的地方（排序并列时的次序等）要在 P4 按代码对齐。
+- 一个版本不再持有的代码（比如被剔除的股票）仍留在代码轴上，`meta/securities` 里该位置为 null，各字段该列全是无值。
+
+### 存盘与按需计算的分界
+
+需要交易规则或多张表才能得到的结果，在提交版本时算好存盘：
+
+- status：由 bars、daily_status、被剔除的行情（data_issues 的 row_dropped）和数据区间决定（`wequant.panel.status.classify`）。
+- list_days：由上市日（list_date，未知时用 first_date）和日历决定；上市早于日历时加上下界估计（`earlier_days`）。
+- delisting：由名称里的“退”、退市日期和 `delisting.toml` 的整理期天数决定。
+- limit_state、limit_up、limit_down：由规则书（`rules.toml`）的涨跌幅、最小价位、新股规则，板块、ST、上市第几天、昨收，以及 limit_breach 作废记录决定。计划原文把“涨跌停价”列为按需计算，但它需要规则书和四张表，按计划自己的分界标准属于存盘一类，所以存厘价；按需的只是换成元以及无涨跌幅时的 ±inf。
+- 每只股票的退市整理期天数（delisting_days），以及 list_days 是否只是下界（list_days_bound：上市日未知或早于算 list_days 时的日历首日），存进 `meta/securities`。list_days_bound 和 list_days 一起算：日历向前延长后两者都要重算。
+
+版本文件的 `derived` 记录这些结果用什么算的：规则书摘要、涨跌停格式号、panel 缓存格式号、`delisting.toml` 的 sha256。其中任何一项变了，就要重新提交一个版本。
+
+逐格换算的结果在读取时计算，`crates/wq-store/src/views.rs` 给出与 Python panel 逐位相同的算法：
+
+| 读取结果 | 算法 | 对应的 Python |
+| --- | --- | --- |
+| 价格（元） | 无值为 NaN，否则 `f64::from(v) / 1000.0` | `Panel.raw(price)` |
+| 成交量（f64） | 无值为 NaN，否则 `v as f64` | `Panel.raw("volume")` |
+| 涨跌停价（元） | limit_state 1：价格 / 1000.0；2：+inf / -inf；其余 NaN | `limit_up_price`、`limit_down_price` |
+| 复权因子 | 每只股票的事件按除权日排序，除权日不是交易日时从下一个交易日起生效，同一天的多个事件取最后一个，第一个事件之前为 1.0 | `Panel.factor` |
+| 复权价 | 价格（元）× 复权因子 | `Panel.adjusted` |
+| 指数成分 | 区间内为 1，指数已存区间内的其他日子为 0，区间外为 -1；不在本版本的代码不计 | `Panel.member` |
+| 指数收盘（点） | 收盘 / 1000.0，没有行情的日子 NaN | `Panel.index_close` |
+| named | name 不为空 | `Panel.named` |
+
+## 其他文件
+
+### axis/calendar、axis/codes
+
+表文件，各一列：`date`（i32，严格递增）、`code`（s16，不重复）。
+
+### meta/securities
+
+```json
+{"format":2,"securities":[{"code":"000001.SZ","exchange":"SZ","board":"main","first_date":"2000-01-04","last_date":"2026-11-06","list_date":"1991-04-03","delist_date":null,"name":"平安银行","source":"investment_data@2026-11-08","delisting_days":0,"list_days_bound":true}, null, ...]}
+```
+
+数组与代码轴一一对应，null 表示本版本不持有该代码。字段与 Python 的 securities 表相同，外加提交时算好的 `delisting_days` 和 `list_days_bound`。
+
+### meta/factors
+
+表文件：`col`（u32，代码轴列号）、`ex_date`（i32）、`factor`（f64，有限且大于 0）。按 (col, ex_date) 严格递增。包括每只股票第一天的那一行。
+
+### meta/members
+
+表文件：`index`（s16，指数代码）、`code`（s16，成分代码）、`start`、`end`（i32，两端都含）。按 (index, code, start) 严格递增。保留全部区间，包括代码轴上没有的代码：指数的已存区间由它的全部成分决定。
+
+### meta/index_bars
+
+表文件：`code`（s16）、`date`（i32，必须是交易日）、`open`、`high`、`low`、`close`（i32，0.001 点）、`volume`（i64）、`amount`（f64）。按 (code, date) 严格递增。计划的目录图里没有这一项，但 panel 的 `index_close` 和 `data_index_bars` 要用，所以加上。
+
+### issues
+
+data_issues 的 JSON 行：`{"table","code","date","kind","action","detail","source"}`，`detail` 是 JSON 文本或 null，按 (table, code, date, kind) 严格递增。
+
+## 版本
+
+`manifest.json`：
+
+```json
+{
+ "format": 2, "current": 16, "previous": 15,
+ "marks": {
+  "candidate": {"version": 15, "by": "auto", "at": "2026-12-11T09:01:00+00:00"},
+  "reliable": {"version": 8, "by": "auto", "at": "2026-12-11T09:00:00+00:00"}
+ },
+ "ruled_out": [{"version": 11, "why": "error_issue", "detail": "version 14 recorded error-level data issues on its days: price_mismatch 600000.SH 2026-11-27", "at": "2026-12-09T09:00:00+00:00"}],
+ "last_id": 16
+}
+```
+
+- `current`：读者默认打开的版本；`previous`：它之前的那个，没有时为 null。
+- `marks`：别的角色，角色名 → 标记：`candidate`（候选版）和 `reliable`（可靠版）。标记有 `version`、`by`（`user` 或 `auto`；候选只能是 auto）、`at`（什么时候定的，UTC）。
+- `ruled_out`：不能再被自动选为候选、也不会升为可靠版的版本，和原因：`error_issue`（作为候选时，之后的版本新增了日期不晚于它最后一个交易日的 error 级问题）、`rolled_back`（作为候选时，用户回滚到了比它早的版本）、`marked_bad`（用户标为有问题）。保留着的版本的条目都在；已删除的版本只留最近 16 条，供界面说明候选去哪了。这就是判定结果的存放处：版本文件和 issues 文件都不可变。
+- `last_id`：这个目录用过的最大版本号。版本号不复用：删掉的版本号不会再给别的版本，按版本号记的回测不会读到别的数据。
+- 再加一个角色时，在 `marks` 里加一个名字，manifest 格式号不变：不认识它的写入方照样保留它指的版本、原样带过它的标记；校验器对不认识的角色只给警告。
+
+`versions/<id>.json`：
+
+```json
+{
+ "format": 2, "id": 7, "parent": 6, "created_at": "2026-12-12T20:00:00+00:00",
+ "reason": {"code": "pipeline_export", "params": {"store_version": 4}},
+ "source": {"kind": "wequant", "manifest": {...}, "tables_digest": "...", "code_version": "..."},
+ "derived": {"rules": "...", "limits_format": 1, "panel_format": 2, "delisting_toml": "..."},
+ "calendar": {"days": 6504, "first": "2000-01-04", "last": "2026-11-06"},
+ "codes": 6168,
+ "files": {"axis/calendar": {"path": "axis/calendar.<sha>.bin", "sha256": "...", "bytes": 26176, "rows": 6504}, "...": {}},
+ "grid": {"close": {"dtype": "i32", "blocks": [{"year": 2000, "start": "2000-01-04", "rows": 239, "cols": 1086, "path": "grid/close/2000.<sha>.bin", "sha256": "...", "bytes": 1038280}]}}
+}
+```
+
+版本号是正整数，每次提交取已用过的最大号（`last_id`、磁盘上和 manifest 里的版本号，取最大）加 1。`parent` 是提交时的当前版本。`source` 和 `derived` 由写入方填写，读者不解释。
+
+### 格式号
+
+| 格式号 | 在哪里 | 现在 | 管什么 |
+| --- | --- | ---: | --- |
+| 文件头格式 | 每个 .bin 文件头第 8 字节 | 1 | 文件头和网格、表文件的排法 |
+| manifest 格式 | `manifest.json` 的 `format` | 2 | manifest 的字段 |
+| 校验记录格式 | `checks/<id>.json` 的 `format` | 1 | 校验记录的字段 |
+| 版本格式 | `versions/<id>.json` 的 `format`，`meta/securities` 重复同一个号 | 2 | 版本文件和它列出的一切：表的列、16 个网格字段、securities 的字段、取值的含义 |
+
+- 版本里存的东西有任何变化，版本格式就取下一个号，写入方和读者（`wq-store` 的 `VERSION_FORMAT`、`tools/app_export/appfmt.py` 的 `VERSION_FORMAT`）一起改。历史：1 是最初的格式；2 在 `meta/securities` 里加了 `list_days_bound`。manifest 格式同样：1 是最初的；2 加了 `marks`、`ruled_out` 和 `last_id`。
+- 读者先读格式号，再读别的字段。号不对，就报“某某 of format N, this reader reads format M”，并说明是旧格式（要重新导出或更新）还是更新的程序写的；不会报笼统的“缺某个字段”。
+- 写入方不在别的格式的版本上提交：打开当前版本失败，就什么都不写、什么都不删。旧格式的目录要重新导出到新目录（以后的迁移工具另说）。
+
+## 写入
+
+### 不可变文件和原子提交
+
+数据文件写入后不再修改。一次提交按这个顺序进行：
+
+1. 取得写锁 `.lock`（独占文件锁：Linux 上是 flock，Windows 上是 LockFileEx），拿不到就报“被占用”，不排队。
+2. 清理上次中断留下的东西（见下面的清理）。
+3. 每个新文件先写到 `tmp/`，fsync，再改名为 `<名字>.<sha256>.<扩展名>`，再 fsync 所在目录。同名同大小的文件已经存在就不再写。
+4. 写 `versions/<id>.json`（同样：临时文件、fsync、改名、fsync 目录）。
+5. 最后替换 `manifest.json`：`current` 为新版本，`previous` 为原来的当前版本，`marks` 和 `ruled_out` 带过来，`last_id` 为新版本号，再以新版本的 `created_at` 为时间推进一次角色（见下）。这一步之前读者看到的都是旧版本。
+6. 清理，释放写锁。
+
+在第 5 步之前任何地方中断，`manifest.json` 不变，留下的只是没有版本引用的文件，下一个写入方在第 2 步删掉。不会留下半个版本。
+
+### 保留的版本：当前版、上一版、候选版、可靠版
+
+- 只保留 `manifest.json` 里各角色指的版本，最多 4 个；角色落在同一个版本上时更少。其余版本在没有读者时删除，删法见下面的清理。
+- 提交：新版本成为当前版，原来的当前版成为上一版，候选和可靠标记带过来，然后推进角色。原来的上一版不再有角色就被删除。
+- 读者打开一个版本时，对 `readers/<id>.lock` 持共享锁，直到关闭。清理只删除拿得到这个文件独占锁（即没有读者）的版本；有读者的版本连同它的文件一起留到下次清理。正在跑的回测因此一直能读它打开的版本。读者拿到共享锁后再读 `versions/<id>.json`，读不到就说明清理刚删掉它，重新读 `manifest.json`。
+- 在只读介质上建不了锁文件时，读者不加锁照常读取。
+- 能打开的版本（`Store::open_version`）就是这 4 个角色的版本。P5 的 runs_rerun 能重跑的回测记录也就是这些版本上的；别的版本照旧返回 `version_not_kept`。
+
+### 候选和可靠版本（`wq_store::roles`）
+
+**选候选。** 没有候选时，看当前版能不能当候选（`candidacy`，每条都给出结果和原因）：
+
+1. 由内置 BaoStock 更新提交：版本的 `reason.code` 是 `first_build`、`daily_update`、`history_backfill`、`scope_extend`、`members_joined` 之一。专家管线导出（`pipeline_export`）、自备数据和其他来源的版本只能由用户手动标为可靠，自动规则不选它们；
+2. 不在 `ruled_out` 里；
+3. 比可靠版新（可靠版本身不当候选）；
+4. 这次更新没有新增 error 级 data_issues：它的 issues 里没有父版本（提交时的当前版）没有的 error 级行（按 table、code、date、kind 比）。父版本已删除时，它的任何 error 级行都算新增。data_issues 是累积的，error 级问题被核实的更正一直留在后来的版本里，所以按“新增”算：记录了更正的那个版本本身不当候选，下一个干净的更新可以；
+5. 通过 `wq validate`：有它的校验记录（下一节），校验了 sha256 和取值，0 个错误。
+
+error 级按 `wequant.data.schema.ISSUE_KINDS` 的 level；`wq-store` 里有同一张表（`roles::ISSUE_KINDS`，pytest 核对两边一致）。不认识的 kind 级别未知，按 error 级算。
+
+**作废。** 候选出了下面任一情况，就记进 `ruled_out`，去掉候选标记，它不再有角色就被删除，然后马上按上面的规则重新选：
+
+- 新增 error 级问题：候选等待的 7 天里，之后的更新新增了 error 级问题，而且问题的日期不晚于候选版本的最后一个交易日（`calendar.last`）。也就是比候选新的保留版本里，有候选的 issues 里没有的 error 级行，行的 `date` ≤ 候选的 `calendar.last`。判断的是“不晚于最后一个交易日”，不是“落在候选的日期范围内”：比候选第一天还早的日期也算；日期晚于候选最后一个交易日、只涉及之后新数据的问题不算。只看 error 级（App 自己的级别表待定，见“待定”）。每次推进角色都对当前保留的、比候选新的版本检查；提交时的那次推进保证每个新版本都被检查过。第 t 天的候选在第 t+1 天作废时，它还是上一版，留到下一次提交后才删除；
+- 被回滚：用户回滚到比候选早的版本（上一版或可靠版，版本号小于候选）。回滚到候选本身或比候选新的版本，候选保留；
+- 被标为有问题：`mark_bad(id)`。
+
+**升级。** 候选从提交（版本的 `created_at`）起满 7 天（`MIN_AGE_DAYS`），而且没有被作废，就升为可靠版（`by: auto`）。原来的可靠版不再有角色就被删除。然后再选候选：当前版就是刚升级的版本（期间没有新提交）时，它已是可靠版，不当候选，等下一个版本。用户手动标记的可靠版在时，不升级（候选照常选、照常作废）。
+
+**推进的时机。** 每次提交时（以新版本的 `created_at` 为当前时间），以及调用 `advance(目录, 现在)` 时：更新流程在 `record_check` 校验完新版本之后调一次（新版本这时才有校验记录，才能当候选），App 打开数据目录时调一次。所有操作都以参数传入当前时间（秒），测试用注入的时钟模拟每天一次的更新。
+
+**用户操作**（都在写锁下改 `manifest.json`，再推进一次角色，再按新角色清理；返回写下的 manifest 和这次推进做了什么）：
+
+| 操作 | 做什么 |
+| --- | --- |
+| `rollback(目录, Previous / Candidate / Reliable, 现在)` | 目标成为当前版，被回滚掉的版本成为上一版。目标比候选早就作废候选。不再有角色的版本被删除（有读者时等读者释放）。回滚到上一版可以撤销一次回滚。目标就是当前版时报错。 |
+| `set_reliable(id, 现在)` | 用户把一个保留着的版本标为可靠。原来的可靠版失去角色、被删除；候选保留但暂停升级。标的正是候选时，它直接成为可靠版，不再是候选。 |
+| `clear_reliable(现在)` | 取消可靠标记，也就是恢复自动：被取消的版本失去可靠角色；候选已满 7 天就立即升级。 |
+| `mark_bad(id, 现在)` | 标为有问题：记进 `ruled_out`，以后不当候选、不升可靠。它是候选就立即作废；它是可靠版就失去可靠角色（用户的标记也一样，自动升级随即恢复），到下一次升级之前没有可靠版（见下）。只能标保留着的版本。 |
+
+**没有可靠版的时候。** 第一次升级之前、可靠版被标为有问题之后到下一次升级之前、只有专家管线版本而用户没标过时，都没有可靠版：`manifest.json` 的 `marks` 里没有 `reliable`，`Manifest::reliable()` 返回 `None`，`rollback(Reliable)` 报错。读取端不拿别的版本（候选、上一版）顶替；界面据此显示“暂无可靠版本”。
+
+用户不在时（每天一次更新、没有问题），可靠版的年龄从第一次升级（第 7 天）起一直在 7 到 14 天之间：候选满 7 天升级时，可靠版正好 7 天，下一个候选再过 7 天升级。候选作废会让可靠版超过 14 天（测试里候选在第 3 天作废时最多 17.5 天）。
+
+### 校验记录
+
+版本文件不可变，校验结果放在旁边的 `checks/<id>.json`：
+
+```json
+{"format": 1, "version": 7, "checked_at": "2026-12-12T20:00:00+00:00", "hashes": true, "values": true,
+ "errors": 0, "warnings": 0, "first_errors": [], "checker": "wq-store 0.1.0"}
+```
+
+`record_check(目录, id, 选项)` 对一个保留着的版本做 `wq validate` 对每个版本做的检查（文件、文件头、取值、字段之间、表），持读者锁防止它被清理，再在写锁下写入记录，覆盖旧的。`first_errors` 最多 20 条。记录随版本删除；读不出的记录算没有校验。
+
+### 清理
+
+在写锁下进行：
+
+1. 读各角色版本（当前、上一、`marks` 里的每一个：候选、可靠，以及不认识的角色）的文件清单；读不出来就停止清理，什么都不删。
+2. 其他版本里，没有读者的删除 `versions/<id>.json`，有读者的保留，并把它的文件算作仍被引用。
+3. 删除 `axis/`、`grid/`、`meta/`、`issues/` 下没有被引用的文件（Windows 上被映射的文件删不掉，留到下次）。
+4. 清空 `tmp/`，删除已删版本的读者锁文件，删除 `checks/` 里既不保留也没有读者的版本的记录。
+
+## 校验
+
+`validate` 检查 manifest 各角色的版本（当前、上一、候选、可靠，重合的只查一次）：
+
+- 文件：存在，大小与版本记录一致，sha256 一致（可关），文件名就是内容的 sha256；
+- 文件头：魔数、格式版本、种类、数据类型、保留字节为 0、行列数和起始日与版本记录一致、长度与形状一致；表文件的列名、类型和偏移是规范排法；
+- 版本：manifest、版本文件和 securities 的格式号对（不对就只报这一条，不再逐个报它的文件）；必需的文件和 16 个字段都在，字段类型对，每个字段的块正好是日历的各年，块宽不超过代码轴；
+- manifest：`previous` 不等于 `current`；标记和 `ruled_out` 的 `at` 是时间；候选是 auto 定的、不是可靠版、不在 `ruled_out` 里；`last_id` 不小于保留的版本号；
+- 轴：日历严格递增并与版本记录的首尾日一致；代码不重复、格式合法；各版本之间代码轴只追加；
+- 取值：每个格子都在字段的取值范围内；本版本不持有的代码没有值；
+- 字段之间：有行情的格子各价格、成交量、status、limit_state 一致，涨跌停价只在 limit_state 为 1 时有值；
+- 表：复权事件的列号在轴内、排序、因子有限且为正；成分区间代码合法、起止有序、排序；指数日线排序且都在交易日；securities 与代码轴对齐、日期合法；issues 每行是一条 data_issues 并且排序；
+- 警告（不算错误）：没有版本引用的文件、`tmp/` 里的文件、不再保留但仍有读者的版本、没裁剪的块、不认识的角色、`checks/` 里读不出或版本已不在的记录。
+
+## 待定
+
+- App 自己的 data_issues 级别表：协调者在请用户定，其中包括 `close_preclose_off` 是否算 error 级（用户的作废测试把它当 error 级，`wequant.data.schema.ISSUE_KINDS` 里它是 suspicious）。定下之前，`roles::ISSUE_KINDS` 照抄 `wequant.data.schema.ISSUE_KINDS`，`close_preclose_off` 不触发作废；对应的测试先标为 ignore。
+- 保留 4 个版本比只留 1 个多占的磁盘见 P2 报告的实测表。
+- 撤销 `mark_bad` 的操作还没有：用户标错了，只能等这个版本被删除。
+- 体积实测见 P2 报告；计划的备选方案“每个块只存当年有行情的代码”在报告里给出对比数字，没有采用。

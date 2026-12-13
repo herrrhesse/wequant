@@ -1,0 +1,292 @@
+"""Export one version of a WeQuant home to the App's data format: a new version of the App data directory.
+
+Run: python -m tools.app_export.export --home H --out DIR [--cache C] [--version N] [--codes A,B] [--start D] [--end D]
+
+Reads the home through wequant's own readers (Store, the panel builders, load_limits) and never writes it; the panel
+arrays it builds go to --cache (a temporary folder by default). Every value is the one the Python panel reads: the
+raw bars, daily_status, and the derived status, list_days, delisting and limits as the panel builds them.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import tempfile
+import time
+from importlib.resources import files
+from pathlib import Path
+
+import numpy as np
+import polars as pl
+
+from tools.app_export import appfmt
+from wequant.data.store import Store, tables_digest
+from wequant.panel.cache import FORMAT as PANEL_FORMAT
+from wequant.panel.cache import PanelCache
+from wequant.panel.grid import cells, find_sorted, scatter
+from wequant.rules.book import default_book
+from wequant.rules.limits import LIMITS_FORMAT
+from wequant.rules.tables import load_limits
+from wequant.version import code_version
+
+REASON = "pipeline_export"
+
+
+def export(
+    home: Path,
+    out: Path,
+    *,
+    cache: Path,
+    version: int | None = None,
+    codes: list[str] | None = None,
+    start: str | None = None,
+    end: str | None = None,
+    created_at: str | None = None,
+    code_version_as: str | None = None,
+    as_of: str | None = None,
+) -> dict:
+    """Commit the home's version (current by default) as a new version of out; codes, start and end cut a subset (for
+    test fixtures). code_version_as replaces every code_version the version file would record (the exporter's and the
+    home's own), so that a fixture's bytes do not depend on the commit that wrote it.
+
+    as_of (YYYY-MM-DD) exports the whole market as it stood after that day's update, as near as the home can tell: its
+    days up to then, the codes listed by then, their bar ranges and delistings as known then, adjustment events and
+    index spans up to then (spans still open end there), index bars and issues up to then. For measuring what keeping
+    versions of different days costs (tools.app_export.retention). Returns what was written."""
+    if as_of is not None:
+        if codes is not None or end is not None:
+            raise ValueError("as_of cuts the codes and the days itself")
+        end = as_of
+    store = Store(home)
+    manifest = store.manifest(version)
+    if manifest is None:
+        raise LookupError(f"{home} has no manifest" + ("" if version is None else f" for version {version}"))
+    src = PanelCache(store, manifest, Path(cache))
+    dates, names = np.asarray(src.array("dates")), np.asarray(src.array("codes"))
+    lo = 0 if start is None else int(np.searchsorted(dates, np.datetime64(start, "D"), "left"))
+    hi = len(dates) if end is None else int(np.searchsorted(dates, np.datetime64(end, "D"), "right"))
+    rows = slice(lo, hi)
+    if as_of is not None:
+        listed = src.scan("securities").filter(pl.col("first_date") <= np.datetime64(as_of, "D").item()).collect()
+        codes = listed["code"].to_list()
+    if codes is None:
+        cols = np.arange(len(names))
+    else:
+        cols, found = find_sorted(names, np.asarray(sorted(codes)))
+        if not found.all():
+            raise LookupError(f"codes not in the home: {sorted(set(codes) - set(names.tolist()))}")
+    held = names[cols].tolist()
+    securities = src.scan("securities").sort("code").collect()[cols]
+    day = None if as_of is None else dates[hi - 1].item()  # the last trading day as_of
+    if day is not None:
+        securities = securities.with_columns(
+            last_date=pl.min_horizontal("last_date", pl.lit(day)),
+            delist_date=pl.when(pl.col("delist_date") <= day).then("delist_date"),
+        )
+    with appfmt.Writer(out) as writer:
+        base = writer.base_codes()
+        known = set(base)
+        new = securities.sort("first_date", "code")["code"].to_list()
+        axis = base + [code for code in new if code not in known]
+        position = {code: j for j, code in enumerate(held)}
+        take = np.array([position.get(code, -1) for code in axis], dtype=np.int64)
+
+        def on_axis(grid: np.ndarray, fill) -> np.ndarray:
+            """A full-grid array (panel rows and sorted codes) cut to the export's days and laid on the axis."""
+            part = np.asarray(grid)[rows][:, cols]
+            laid = np.full((part.shape[0], len(axis)), fill, dtype=part.dtype)
+            laid[:, take >= 0] = part[:, take[take >= 0]]
+            return laid
+
+        calendar = appfmt.days(dates[rows])
+        writer.put_calendar(calendar)
+        writer.put_codes(axis)
+        derived = zip(np.asarray(src.array("delisting_days"))[cols], np.asarray(src.array("list_days_bound"))[cols])
+        entries = {
+            row["code"]: _security(row, int(days), bool(bound))
+            for row, (days, bound) in zip(securities.iter_rows(named=True), derived)
+        }
+        writer.put_securities([entries.get(code) for code in axis])
+        timings = {}
+        for field in appfmt.FIELDS:
+            began = time.perf_counter()
+            writer.put_field(field.name, on_axis(_grid(src, field), field.fill))
+            timings[field.name] = round(time.perf_counter() - began, 3)
+        index = {code: j for j, code in enumerate(axis)}
+        writer.put_table("meta/factors", _factors(src, index, held, day))
+        writer.put_table("meta/members", _members(src, day))
+        writer.put_table("meta/index_bars", _index_bars(src, dates[rows]))
+        whole = codes is None and start is None and end is None
+        writer.put_issues(_issues(src, held, dates[rows], whole, day))
+        subset = {"codes": held, "start": str(dates[lo]), "end": str(dates[hi - 1])} if codes or start or end else None
+        if as_of is not None:
+            subset = {"as_of": as_of, "end": str(dates[hi - 1]), "codes": len(held)}
+        params = {"store_version": manifest["version"]} | ({"subset": subset} if subset else {})
+        made = writer.commit(REASON, params, _source(manifest, code_version_as), _derived(), created_at)
+    return {"version": made, "days": hi - lo, "codes": len(axis), "seconds": timings}
+
+
+def _security(row: dict, delisting_days: int, list_days_bound: bool) -> dict:
+    text = {
+        k: (None if row[k] is None else str(row[k])) for k in ("first_date", "last_date", "list_date", "delist_date")
+    }
+    return (
+        {k: row[k] for k in ("code", "exchange", "board", "name", "source")}
+        | text
+        | {
+            "delisting_days": delisting_days,
+            "list_days_bound": list_days_bound,
+        }
+    )
+
+
+def _place(src: PanelCache, frame: pl.DataFrame, values: np.ndarray, fill) -> np.ndarray:
+    dates, codes = src.array("dates"), src.array("codes")
+    rows, cols = cells(frame, dates, codes)
+    return scatter((len(dates), len(codes)), rows, cols, values, fill)
+
+
+def _grid(src: PanelCache, field: appfmt.Field) -> np.ndarray:
+    """The field on the full grid of the panel (its rows, its sorted codes), in the field's App type."""
+    name, numpy_dtype = field.name, appfmt.DTYPES[field.dtype][1]
+    if name in ("open", "high", "low", "close", "preclose", "volume", "amount", "turn"):
+        frame = src.scan("bars", columns=["code", "date", name]).collect()
+        if field.dtype == "f64":
+            values = frame[name].cast(pl.Float64).to_numpy()  # null: NaN
+        else:
+            values = frame[name].fill_null(field.fill).to_numpy().astype(numpy_dtype)
+        return _place(src, frame, values, numpy_dtype.type(field.fill))
+    if name == "tradestatus":
+        daily = src.scan("daily_status", columns=["code", "date", "tradestatus"]).collect()
+        return _place(src, daily, daily["tradestatus"].cast(pl.Int8).to_numpy(), np.int8(-1))
+    if name in ("st", "status", "list_days", "delisting"):
+        grid = np.asarray(src.array(name))  # the panel's own builders
+        assert grid.dtype == numpy_dtype, (name, grid.dtype)
+        return grid
+    limits = load_limits(src.store, manifest=src.manifest)
+    if name == "limit_state":
+        return _place(src, limits, limits["limit_state"].cast(pl.Int8).to_numpy(), np.int8(0))
+    values = limits[name].fill_null(appfmt.NA_I32).cast(pl.Int32).to_numpy()
+    return _place(src, limits, values, np.int32(appfmt.NA_I32))
+
+
+def _factors(src: PanelCache, index: dict[str, int], held: list[str], known=None) -> dict[str, np.ndarray]:
+    events = src.scan("adj_factor").filter(pl.col("code").is_in(held)).collect()
+    if known is not None:
+        events = events.filter(pl.col("ex_date") <= known)
+    events = events.with_columns(col=pl.col("code").replace_strict(index, return_dtype=pl.UInt32)).sort(
+        "col", "ex_date"
+    )
+    return {
+        "col": events["col"].to_numpy(),
+        "ex_date": appfmt.days(events["ex_date"].to_numpy()),
+        "factor": events["factor"].to_numpy(),
+    }
+
+
+def _members(src: PanelCache, known=None) -> dict[str, np.ndarray]:
+    """Every span: the panel's span of an index runs over all of its members, known codes or not. With known (as_of),
+    the spans begun by then, ending there at the latest."""
+    spans = src.scan("index_members").collect().sort("index_code", "code", "start_date")
+    if known is not None:
+        spans = spans.filter(pl.col("start_date") <= known).with_columns(
+            end_date=pl.min_horizontal("end_date", pl.lit(known))
+        )
+    return {
+        "index": appfmt.codes_s16(spans["index_code"].to_list()),
+        "code": appfmt.codes_s16(spans["code"].to_list()),
+        "start": appfmt.days(spans["start_date"].to_numpy()),
+        "end": appfmt.days(spans["end_date"].to_numpy()),
+    }
+
+
+def _index_bars(src: PanelCache, dates: np.ndarray) -> dict[str, np.ndarray]:
+    bars = src.scan("index_bars", start=dates[0].item(), end=dates[-1].item()).collect().sort("code", "date")
+    return {
+        "code": appfmt.codes_s16(bars["code"].to_list()),
+        "date": appfmt.days(bars["date"].to_numpy()),
+        **{k: bars[k].to_numpy().astype(np.int32) for k in ("open", "high", "low", "close")},
+        "volume": bars["volume"].to_numpy().astype(np.int64),
+        "amount": bars["amount"].cast(pl.Float64).to_numpy(),
+    }
+
+
+def _issues(src: PanelCache, held: list[str], dates: np.ndarray, whole: bool, known=None) -> list[dict]:
+    issues = src.scan("data_issues").collect()
+    if known is not None:  # as_of: every issue recorded up to then, a removed code's included
+        issues = issues.filter(pl.col("date") <= known)
+    elif not whole:
+        inside = pl.col("code").is_in(held) & pl.col("date").is_between(dates[0].item(), dates[-1].item())
+        issues = issues.filter(inside)
+    issues = issues.sort("table", "code", "date", "kind")
+    return [row | {"date": str(row["date"])} for row in issues.iter_rows(named=True)]
+
+
+def _source(manifest: dict, code_version_as: str | None = None) -> dict:
+    meta = {k: v for k, v in manifest.items() if k != "tables"}
+    source = {
+        "kind": "wequant",
+        "manifest": meta,
+        "tables_digest": tables_digest(manifest),
+        "code_version": code_version(),
+    }
+    return source if code_version_as is None else _replace(source, "code_version", code_version_as)
+
+
+def _replace(value, key: str, by):
+    """value with every key's value, at any depth, replaced by by."""
+    if isinstance(value, dict):
+        return {k: by if k == key else _replace(v, key, by) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_replace(v, key, by) for v in value]
+    return value
+
+
+def _derived() -> dict:
+    """What the stored derived fields were computed with; a change in any means exporting again."""
+    delisting = files("wequant.rules").joinpath("delisting.toml").read_bytes()
+    return {
+        "rules": default_book().digest,
+        "limits_format": LIMITS_FORMAT,
+        "panel_format": PANEL_FORMAT,
+        "delisting_toml": hashlib.sha256(delisting).hexdigest(),
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m tools.app_export.export", description=__doc__.splitlines()[0])
+    parser.add_argument("--home", type=Path, required=True, help="the WeQuant home to read (never written)")
+    parser.add_argument("--out", type=Path, required=True, help="the App data directory (created, or a new version)")
+    parser.add_argument("--cache", type=Path, help="panel cache folder (default: a temporary one)")
+    parser.add_argument("--version", type=int, help="the home's version to export (default: current)")
+    parser.add_argument("--codes", help="comma-separated codes: a subset, for test fixtures")
+    parser.add_argument("--start", help="first day of a subset, YYYY-MM-DD")
+    parser.add_argument("--end", help="last day of a subset, YYYY-MM-DD")
+    parser.add_argument("--created-at", help="the version's timestamp (default: now)")
+    args = parser.parse_args(argv)
+    if args.out.resolve().is_relative_to(args.home.resolve()):
+        parser.error("--out must not be inside the home")
+    codes = args.codes.split(",") if args.codes else None
+    with tempfile.TemporaryDirectory(prefix="app-export-cache-", ignore_cleanup_errors=True) as scratch:
+        cache = args.cache or Path(scratch)
+        if cache.resolve().is_relative_to(args.home.resolve()):
+            parser.error("--cache must not be inside the home")
+        began = time.perf_counter()
+        done = export(
+            args.home,
+            args.out,
+            cache=cache,
+            version=args.version,
+            codes=codes,
+            start=args.start,
+            end=args.end,
+            created_at=args.created_at,
+        )
+    done["total_seconds"] = round(time.perf_counter() - began, 1)
+    print(json.dumps(done, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

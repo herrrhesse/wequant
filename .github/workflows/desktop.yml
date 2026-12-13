@@ -1,6 +1,7 @@
-# The desktop app (src-tauri, Tauri 2): its checks, its installers on Linux and Windows, an update from v0.1 to v0.2
-# through the real updater, and screens of the real pages in its window on both webviews. The workspace's own Rust job
-# (ci.yml) leaves the app out: it needs WebKitGTK on Linux.
+# The desktop app (src-tauri, Tauri 2): its checks; its installers (a deb, an NSIS installer for the current user),
+# each refusing forged updates and updating itself from v0.1 to v0.2 through the real updater; the deb on a fresh
+# Ubuntu 24.04; the files a release would publish; and screens of the real pages in its window on both webviews. The
+# workspace's own Rust job (ci.yml) leaves the app out: it needs WebKitGTK on Linux. Releases: release.yml.
 name: Desktop
 
 on:
@@ -83,17 +84,18 @@ jobs:
             exit 1
           fi
 
+  # Each installer, signed with a throwaway key: its size; the newest glibc the deb needs; updates the app must refuse
+  # and the real update from v0.1 to v0.2, on Linux once through pkexec and once through sudo (tools/desktop/ci.py);
+  # on Windows, the installer bringing back a WebView2 Runtime that was removed.
   installers:
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-22.04
-            bundles: appimage,deb
-            update: appimage
+            bundle: deb
           - os: windows-latest
-            bundles: nsis,msi
-            update: nsis
+            bundle: nsis
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
@@ -102,21 +104,16 @@ jobs:
       CARGO_PROFILE_RELEASE_STRIP: "symbols"
     steps:
       - uses: actions/checkout@v4
-      - name: WebKitGTK, AppImage tools, and a display and FUSE for the update test
+      - name: WebKitGTK; a display, polkit (pkexec) and objdump for the checks
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev patchelf file xdg-utils libfuse2 xvfb
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev xvfb xauth policykit-1 binutils
       - name: The toolchain rust-toolchain.toml names
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: desktop-installers
-      - uses: actions/cache@v4
-        if: runner.os == 'Linux'
-        with:
-          path: ~/.cache/tauri
-          key: tauri-tools-${{ runner.os }}-2.13
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -132,22 +129,82 @@ jobs:
           tool: tauri-cli@2.13.0
       - name: A throwaway updater key for this run
         run: python tools/desktop/ci.py key "${{ runner.temp }}/key"
-      - name: Installers (v0.1.0, signed with the throwaway key)
-        run: python tools/desktop/ci.py build --key "${{ runner.temp }}/key" --version 0.1.0 --bundles ${{ matrix.bundles }} --out "${{ runner.temp }}/installers"
-      - name: Installer sizes
+      - name: The installer (v0.1.0, signed with the throwaway key)
+        run: python tools/desktop/ci.py build --key "${{ runner.temp }}/key" --version 0.1.0 --bundles ${{ matrix.bundle }} --out "${{ runner.temp }}/installers"
+      - name: Installer size
         shell: bash
         run: python tools/desktop/ci.py sizes "${{ runner.temp }}/installers" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: The newest glibc the deb needs, at most Ubuntu 22.04's 2.35
+        if: runner.os == 'Linux'
+        shell: bash  # with pipefail, so that tee does not hide a failure
+        run: python tools/desktop/ci.py glibc "${{ runner.temp }}"/installers/*.deb --max 2.35 | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: installers-${{ runner.os }}
           path: ${{ runner.temp }}/installers
           retention-days: 7
       - name: Update test, old version (0.1.0, updater on 127.0.0.1)
-        run: python tools/desktop/ci.py build --key "${{ runner.temp }}/key" --version 0.1.0 --bundles ${{ matrix.update }} --update-test --out "${{ runner.temp }}/v1"
+        run: python tools/desktop/ci.py build --key "${{ runner.temp }}/key" --version 0.1.0 --bundles ${{ matrix.bundle }} --update-test --out "${{ runner.temp }}/v1"
       - name: Update test, new version (0.2.0)
-        run: python tools/desktop/ci.py build --key "${{ runner.temp }}/key" --version 0.2.0 --bundles ${{ matrix.update }} --update-test --out "${{ runner.temp }}/v2"
-      - name: Update test, 0.1.0 updates itself to 0.2.0
+        run: python tools/desktop/ci.py build --key "${{ runner.temp }}/key" --version 0.2.0 --bundles ${{ matrix.bundle }} --update-test --out "${{ runner.temp }}/v2"
+      - name: Update test, forged updates refused and the real one installed
         run: python tools/desktop/ci.py update-test --old "${{ runner.temp }}/v1" --new "${{ runner.temp }}/v2"
+      - name: The update-test builds, for the manual update check on a VM (ci.py serve-update)
+        uses: actions/upload-artifact@v4
+        with:
+          name: update-test-${{ runner.os }}
+          path: |
+            ${{ runner.temp }}/v1
+            ${{ runner.temp }}/v2
+          retention-days: 7
+      - name: WebView2 removed, then brought back by the installer
+        if: runner.os == 'Windows'
+        run: python tools/desktop/ci.py webview2-check "${{ runner.temp }}/installers"
+
+  # The deb on a fresh Ubuntu 24.04, a container (a pre-check; the real check is a VM): apt must pull in every
+  # library it needs before anything else is installed, then the app must keep running with its window open.
+  deb-on-ubuntu-24-04:
+    needs: installers
+    runs-on: ubuntu-24.04
+    container: ubuntu:24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: installers-Linux
+          path: installers
+      - name: apt install the deb
+        run: sh tools/desktop/vm/smoke-deb.sh install installers/*.deb
+      - name: A virtual screen, and xdotool to find the window
+        run: DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb xauth xdotool
+      - name: The app starts and opens its window
+        run: xvfb-run -a sh tools/desktop/vm/smoke-deb.sh start installers/*.deb
+
+  # The files a release publishes, made from this run's installers as release.yml makes them (but with the throwaway
+  # signatures): latest.json, SHA256SUMS.txt and the release notes, checked against each other and the installers.
+  release-files:
+    needs: installers
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installers-*
+          path: ${{ runner.temp }}/installers
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: latest.json, SHA256SUMS.txt and the release notes
+        run: python tools/desktop/ci.py assets --version 0.1.0 --out "${{ runner.temp }}/release" "${{ runner.temp }}/installers/installers-Linux" "${{ runner.temp }}/installers/installers-Windows"
+      - name: The release notes, in the job summary
+        run: cat "${{ runner.temp }}/release/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: ${{ runner.temp }}/release
+          retention-days: 7
 
   # The real pages in the app's own window, captured on both webviews (tools/desktop/screens.py): a dev build whose
   # window loads the Vite dev server in front of `wequant serve` on a demo home; then the app with the pages embedded,

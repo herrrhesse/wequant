@@ -1,63 +1,158 @@
-"""The desktop app's installers and update test on CI (.github/workflows/desktop.yml), on Linux and Windows.
+"""The desktop app's installers, update tests and release files on CI (.github/workflows/desktop.yml, release.yml): a
+deb on Linux, an NSIS installer on Windows.
 
   python tools/desktop/ci.py key DIR
-      A throwaway updater signing key in DIR (test.key, test.key.pub). It signs this run's installers only; the
-      release key is the user's decision and lives in a protected CI secret, never here.
-  python tools/desktop/ci.py build --key DIR --version V --bundles B [--update-test] --out DIR
-      cargo tauri build with the key's public half in the updater config, then the bundles and their .sig files
-      copied to --out. --update-test builds the app with the update-test feature and points its updater at
-      http://127.0.0.1:PORT/latest.json (plain http, allowed for this build only).
+      A throwaway updater signing key in DIR (test.key, test.key.pub), for one CI run's installers.
+  python tools/desktop/ci.py build (--key DIR | --release) --version V --bundles B [--update-test] --out DIR
+      cargo tauri build, then the installers and their .sig files copied to --out. The updater looks for updates at
+      GitHub's latest.json, then at $WQ_UPDATE_MIRROR when it is set.
+      --key: signed with that throwaway key, whose public half goes into the build. --update-test adds the
+      update-test feature and points the updater at http://127.0.0.1:PORT/latest.json instead.
+      --release: the public key committed in src-tauri/tauri.conf.json and the private key in
+      TAURI_SIGNING_PRIVATE_KEY (with _PASSWORD). Refuses to build if either is missing, and fails if a signature
+      was made by a key other than the committed one.
   python tools/desktop/ci.py sizes DIR...
       A Markdown table of the installers' sizes, for the job summary.
+  python tools/desktop/ci.py glibc DEB [--max 2.35]
+      The newest glibc symbol version the deb's programs need; fails above --max.
+  python tools/desktop/ci.py assets --version V --out DIR DIR...
+      A release's files from the installers in DIR...: the installers, latest.json (one entry per install format),
+      SHA256SUMS.txt and release-notes.md; then the check-assets checks on them.
+  python tools/desktop/ci.py check-assets DIR [--version V] [--pubkey-from-config]
+      latest.json has exactly the two format entries, each pointing at a file here with a signature bound to the
+      release's version (and made by the committed key with --pubkey-from-config); SHA256SUMS.txt matches the files.
   python tools/desktop/ci.py update-test --old DIR --new DIR
-      Serves DIR --new as an update, installs or runs the old version, lets it update itself through the updater and
-      checks that version 0.2.0 runs afterwards. Exit 1 if it doesn't.
+      Installs the old version (update-test builds), offers it updates it must refuse (tampered, signed by another
+      key, unsigned, an old package announced as new), then the real update to 0.2.0. On Linux the real update runs
+      twice: once with pkexec allowed for dpkg (a polkit rule for this user), once without, so that the updater
+      falls through to sudo. Exit 1 on any failure.
+  python tools/desktop/ci.py serve-update DIR
+      For a manual test (the VM checklist): serves the update-test build of 0.2.0 in DIR as the update an installed
+      update-test build of 0.1.0 finds at http://127.0.0.1:PORT/latest.json, until interrupted.
+  python tools/desktop/ci.py webview2-check DIR
+      Windows: removes the system's WebView2 Runtime, installs the NSIS installer in DIR silently, and checks that
+      WebView2 came back and the app's window opens.
+  python tools/desktop/ci.py version
+      The workspace's version (Cargo.toml), which a release tag must match.
 
-Run from the repository root; cargo-tauri must be on PATH.
+Run from the repository root; cargo-tauri must be on PATH for key, build and update-test.
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime
 import functools
+import getpass
+import hashlib
 import http.server
 import json
 import os
+import re
 import shutil
+import string
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import tomllib
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from urllib.parse import quote, unquote
 
 ROOT = Path(__file__).resolve().parents[2]
 TAURI = ROOT / "src-tauri"
+CONFIG = TAURI / "tauri.conf.json"
+NOTES = Path(__file__).with_name("release-notes.md")
 BUNDLES = ROOT / "target" / "release" / "bundle"
 PORT = 18765
 WINDOWS = sys.platform == "win32"
-INSTALLERS = (".AppImage", ".deb", ".exe", ".msi")
+REPO = "herrrhesse/wequant"
+LATEST = f"https://github.com/{REPO}/releases/latest/download/latest.json"
+DOWNLOAD = "https://github.com/" + REPO + "/releases/download/v{version}/{name}"
+# latest.json's entry for each installer, by the end of its file name. The updater looks up its own install format
+# first and only then the bare os-arch key, which latest.json therefore never has.
+FORMATS = {".deb": "linux-x86_64-deb", "-setup.exe": "windows-x86_64-nsis"}
+OWN = "-setup.exe" if WINDOWS else ".deb"
+
+
+def endpoints(env: Mapping[str, str]) -> list[str]:
+    """Where the app looks for updates: GitHub, then the mirror $WQ_UPDATE_MIRROR names, if any."""
+    mirror = env.get("WQ_UPDATE_MIRROR", "").strip()
+    return [LATEST, mirror] if mirror else [LATEST]
+
+
+def minisign(text: str, kind: str) -> tuple[bytes, str]:
+    """An updater public key's or signature's binary part and its trusted comment ("" for a key). Tauri writes both
+    as base64 of minisign's text; a key holds "Ed" + key id (8) + key (32), a signature "ED" + key id + 64 bytes."""
+    try:
+        lines = base64.b64decode(text.strip(), validate=True).decode().splitlines()
+        blob = base64.b64decode(lines[1], validate=True)
+    except (ValueError, IndexError, UnicodeDecodeError) as error:
+        raise ValueError(f"not a minisign {kind}") from error
+    size = 42 if kind == "public key" else 74
+    if len(blob) != size or blob[:2] not in (b"Ed", b"ED"):
+        raise ValueError(f"not a minisign {kind}")
+    comment = lines[2].removeprefix("trusted comment: ") if len(lines) > 2 else ""
+    return blob, comment
+
+
+def key_id(text: str, kind: str) -> bytes:
+    return minisign(text, kind)[0][2:10]
+
+
+def signed_version(signature: str) -> str | None:
+    """The version a signature was made for: cargo tauri writes `version:V` into its trusted comment."""
+    fields = (f.split(":", 1) for f in minisign(signature, "signature")[1].split("\t") if ":" in f)
+    return dict(fields).get("version")
+
+
+def committed_pubkey() -> str:
+    return json.loads(CONFIG.read_text(encoding="utf-8"))["plugins"]["updater"]["pubkey"]
+
+
+def release_keys(pubkey: str, env: Mapping[str, str]) -> bytes:
+    """The committed public key's id, once a release build has both keys; exits otherwise, before anything builds."""
+    if not pubkey.strip():
+        sys.exit(
+            "release build refused: plugins.updater.pubkey in src-tauri/tauri.conf.json is empty, so no installed "
+            "app could verify an update. Commit the release key's public half (the whole .pub file)."
+        )
+    try:
+        found = key_id(pubkey, "public key")
+    except ValueError:
+        sys.exit("release build refused: plugins.updater.pubkey is not an updater public key (the whole .pub file)")
+    if not env.get("TAURI_SIGNING_PRIVATE_KEY", "").strip():
+        sys.exit("release build refused: TAURI_SIGNING_PRIVATE_KEY (the release key, a CI secret) is not set")
+    return found
 
 
 def key(out: Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["cargo", "tauri", "signer", "generate", "--ci", "--force", "-w", str(out / "test.key")], check=True)
+    generate = ["cargo", "tauri", "signer", "generate", "--ci", "--force", "-w", str(out / "test.key")]
+    subprocess.run(generate, check=True, capture_output=True)
     print(f"throwaway updater key in {out}")
 
 
 def build(args: argparse.Namespace) -> None:
-    pubkey = (args.key / "test.key.pub").read_text().strip()
-    updater: dict[str, object] = {"pubkey": pubkey}
-    if args.update_test:
-        updater |= {"endpoints": [f"http://127.0.0.1:{PORT}/latest.json"], "dangerousInsecureTransportProtocol": True}
+    updater: dict[str, object] = {"endpoints": endpoints(os.environ)}
+    env = dict(os.environ)
+    if args.release:
+        expected = release_keys(committed_pubkey(), env)
+    else:
+        pubkey = (args.key / "test.key.pub").read_text().strip()
+        updater["pubkey"], expected = pubkey, key_id(pubkey, "public key")
+        env |= {"TAURI_SIGNING_PRIVATE_KEY": str(args.key / "test.key"), "TAURI_SIGNING_PRIVATE_KEY_PASSWORD": ""}
+        if args.update_test:
+            updater |= {
+                "endpoints": [f"http://127.0.0.1:{PORT}/latest.json"],
+                "dangerousInsecureTransportProtocol": True,
+            }
     config = {"version": args.version, "bundle": {"createUpdaterArtifacts": True}, "plugins": {"updater": updater}}
     patch = Path(tempfile.mkdtemp()) / "tauri.ci.json"
     patch.write_text(json.dumps(config))
-    env = os.environ | {
-        "TAURI_SIGNING_PRIVATE_KEY": str(args.key / "test.key"),
-        "TAURI_SIGNING_PRIVATE_KEY_PASSWORD": "",
-    }
     command = ["cargo", "tauri", "build", "--ci", "--bundles", args.bundles, "--config", str(patch)]
     if args.update_test:
         command += ["--features", "update-test"]
@@ -65,26 +160,141 @@ def build(args: argparse.Namespace) -> None:
     subprocess.run(command, cwd=TAURI, env=env, check=True)
     args.out.mkdir(parents=True, exist_ok=True)
     for kind in args.bundles.split(","):
-        for file in (BUNDLES / kind).iterdir():
-            if file.is_file() and file.name.endswith(INSTALLERS + tuple(i + ".sig" for i in INSTALLERS)):
+        for file in sorted((BUNDLES / kind).iterdir()):
+            if file.is_file() and format_of(file.name.removesuffix(".sig")):
                 shutil.copy2(file, args.out / file.name)
                 print(f"{file.name}: {file.stat().st_size:,} bytes")
+    for sig in args.out.glob("*.sig"):
+        # cargo tauri only warns when the private key does not belong to the configured public key.
+        if key_id(sig.read_text(), "signature") != expected:
+            sys.exit(f"{sig.name} was signed by another key than the updater's public key; no app would accept it")
+
+
+def format_of(name: str) -> str | None:
+    return next((target for end, target in FORMATS.items() if name.endswith(end)), None)
 
 
 def sizes(dirs: list[Path]) -> None:
     print("| installer | bytes | MB |\n|---|---:|---:|")
     for d in dirs:
         for file in sorted(d.iterdir()):
-            if file.name.endswith(INSTALLERS):
+            if format_of(file.name):
                 size = file.stat().st_size
                 print(f"| {file.name} | {size:,} | {size / 1024**2:.1f} |")
 
 
-def installer(d: Path) -> Path:
-    suffix = "-setup.exe" if WINDOWS else ".AppImage"
-    found = [f for f in d.iterdir() if f.name.endswith(suffix)]
+def glibc_versions(objdump: str) -> list[tuple[int, ...]]:
+    """The glibc symbol versions in `objdump -T` output, oldest first."""
+    found = {tuple(int(p) for p in v.split(".")) for v in re.findall(r"GLIBC_(\d+(?:\.\d+)+)", objdump)}
+    return sorted(found)
+
+
+def dotted(version: tuple[int, ...]) -> str:
+    return ".".join(map(str, version))
+
+
+def glibc(deb: Path, maximum: str) -> None:
+    newest: tuple[int, ...] = ()
+    with tempfile.TemporaryDirectory() as d:
+        subprocess.run(["dpkg-deb", "-x", str(deb), d], check=True)
+        for program in sorted((Path(d) / "usr" / "bin").iterdir()):
+            dump = subprocess.run(["objdump", "-T", str(program)], capture_output=True, text=True, check=True).stdout
+            needed = glibc_versions(dump)[-1]
+            print(f"{program.name} needs GLIBC {dotted(needed)}")
+            newest = max(newest, needed)
+    if newest > tuple(int(p) for p in maximum.split(".")):
+        sys.exit(f"{deb.name} needs GLIBC {dotted(newest)}, newer than {maximum} (Ubuntu 22.04): it won't start there")
+    print(f"{deb.name}: the newest GLIBC it needs is {dotted(newest)} (at most {maximum})")
+
+
+def sha256(file: Path) -> str:
+    digest = hashlib.sha256()
+    with file.open("rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def assets(version: str, out: Path, dirs: list[Path]) -> None:
+    found: dict[str, Path] = {}
+    for file in sorted(f for d in dirs for f in d.iterdir()):
+        target = format_of(file.name)
+        if target in found:
+            sys.exit(f"two installers for {target}: {found[target].name}, {file.name}")
+        if target:
+            found[target] = file
+    if set(found) != set(FORMATS.values()):
+        sys.exit(f"installers found for {sorted(found)}, expected {sorted(FORMATS.values())}")
+    out.mkdir(parents=True, exist_ok=True)
+    platforms, sums = {}, []
+    for target, file in sorted(found.items()):
+        shutil.copy2(file, out / file.name)
+        shutil.copy2(f"{file}.sig", out / f"{file.name}.sig")
+        signature = Path(f"{file}.sig").read_text().strip()
+        platforms[target] = {"signature": signature, "url": DOWNLOAD.format(version=version, name=quote(file.name))}
+        sums.append(f"{sha256(file)}  {file.name}")
+    latest = {"version": version, "notes": f"WeQuant {version}", "pub_date": now(), "platforms": platforms}
+    (out / "latest.json").write_text(json.dumps(latest, indent=2) + "\n")
+    (out / "SHA256SUMS.txt").write_text("\n".join(sums) + "\n")
+    (out / "release-notes.md").write_text(notes(version, out, found), encoding="utf-8")
+    check_assets(out, version)
+
+
+def now() -> str:
+    return datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def notes(version: str, out: Path, found: dict[str, Path]) -> str:
+    """The release notes from tools/desktop/release-notes.md: downloads, the unsigned-installer note, the sums."""
+    deb, exe = found["linux-x86_64-deb"].name, found["windows-x86_64-nsis"].name
+    size = {n: f"{(out / n).stat().st_size / 1024**2:.1f} MB" for n in (deb, exe)}
+    rows = [f"| Windows 10/11 | `{exe}` | {size[exe]} |", f"| Linux | `{deb}` | {size[deb]} |"]
+    sums = (out / "SHA256SUMS.txt").read_text().rstrip()
+    template = string.Template(NOTES.read_text(encoding="utf-8"))
+    return template.substitute(version=version, files="\n".join(rows), deb=deb, exe=exe, sums=sums)
+
+
+def check_assets(d: Path, version: str | None = None, pubkey: str | None = None) -> None:
+    """Exits listing every way the release files in d disagree with each other (see the module's help)."""
+    problems: list[str] = []
+    latest = json.loads((d / "latest.json").read_text())
+    version = version or latest.get("version")
+    if latest.get("version") != version:
+        problems.append(f"latest.json announces {latest.get('version')}, the release is {version}")
+    platforms = latest.get("platforms", {})
+    if set(platforms) != set(FORMATS.values()):
+        problems.append(f"latest.json's platforms are {sorted(platforms)}, expected exactly {sorted(FORMATS.values())}")
+    trusted = key_id(pubkey, "public key") if pubkey else None
+    for target, entry in sorted(platforms.items()):
+        name = unquote(entry.get("url", "").rsplit("/", 1)[-1])
+        if format_of(name) != target or not (d / name).is_file():
+            problems.append(f"{target}: its url names {name!r}, not an installer of that format here")
+            continue
+        try:
+            signed, signer = signed_version(entry.get("signature", "")), key_id(entry["signature"], "signature")
+        except ValueError:
+            problems.append(f"{target}: the signature is not a minisign signature")
+            continue
+        if signed != version:
+            problems.append(f"{target}: signed for version {signed}, announced as {version}")
+        if trusted is not None and signer != trusted:
+            problems.append(f"{target}: signed by another key than src-tauri/tauri.conf.json's")
+    listed = dict(reversed(line.split("  ", 1)) for line in (d / "SHA256SUMS.txt").read_text().splitlines())
+    files = {f.name for f in d.iterdir() if format_of(f.name)}
+    if set(listed) != files:
+        problems.append(f"SHA256SUMS.txt lists {sorted(listed)}, the installers here are {sorted(files)}")
+    for name in sorted(set(listed) & files):
+        if sha256(d / name) != listed[name]:
+            problems.append(f"SHA256SUMS.txt's hash of {name} is not the file's")
+    if problems:
+        sys.exit("release files disagree:\n  " + "\n  ".join(problems))
+    print(f"release files in {d}: latest.json has {sorted(platforms)}; SHA256SUMS.txt matches {len(files)} installers")
+
+
+def installer(d: Path, end: str = OWN) -> Path:
+    found = [f for f in d.iterdir() if f.name.endswith(end)]
     if len(found) != 1:
-        sys.exit(f"expected one *{suffix} in {d}, found {[f.name for f in found]}")
+        sys.exit(f"expected one *{end} in {d}, found {[f.name for f in found]}")
     return found[0]
 
 
@@ -98,58 +308,245 @@ def lines(log: Path) -> list[str]:
     return log.read_text().splitlines() if log.exists() else []
 
 
-def wait_for(log: Path, prefix: str, seconds: int) -> bool:
+def wait(condition: Callable[[], bool], seconds: int) -> bool:
     end = time.monotonic() + seconds
     while time.monotonic() < end:
-        if any(line.startswith(prefix) for line in lines(log)):
+        if condition():
             return True
         time.sleep(2)
-    return False
+    return condition()
 
 
-def update_test(old: Path, new: Path) -> None:
+# Updates the app must refuse, each served as version 0.2.0 under the real update's file name.
+REFUSED = {
+    "tampered": "the real update with one byte changed, under its real signature",
+    "other key": "the real update, signed by a key the app does not trust",
+    "unsigned": "the real update with an empty signature",
+    "replayed": "the old version's real package and signature, announced as 0.2.0",
+}
+
+
+def offer(served: Path, variant: str, update: Path, old: Path, work: Path) -> None:
+    """Puts one update and its latest.json into the served folder."""
+    for file in served.iterdir():
+        file.unlink()
+    package = served / update.name
+    shutil.copy2(old if variant == "replayed" else update, package)
+    signature = Path(f"{old if variant == 'replayed' else update}.sig").read_text().strip()
+    if variant == "tampered":
+        data = bytearray(package.read_bytes())
+        data[len(data) // 2] ^= 0xFF
+        package.write_bytes(bytes(data))
+    elif variant == "other key":
+        key(work / "other")
+        copy = work / update.name
+        shutil.copy2(update, copy)
+        sign = ["cargo", "tauri", "signer", "sign", "-f", str(work / "other" / "test.key"), "-p", ""]
+        subprocess.run([*sign, "--app-version", "0.2.0", str(copy)], check=True, capture_output=True)
+        signature = Path(f"{copy}.sig").read_text().strip()
+    elif variant == "unsigned":
+        signature = ""
+    entry = {"url": f"http://127.0.0.1:{PORT}/{quote(update.name)}", "signature": signature}
+    latest = {"version": "0.2.0", "notes": variant, "pub_date": now(), "platforms": {FORMATS[OWN]: entry}}
+    (served / "latest.json").write_text(json.dumps(latest, indent=2))
+
+
+def update_test(old_dir: Path, new_dir: Path) -> None:
     work = Path(tempfile.mkdtemp(prefix="wq-update-"))
     served = work / "served"
     served.mkdir()
-    update = installer(new)
-    shutil.copy2(update, served / update.name)
-    target = "windows-x86_64-nsis" if WINDOWS else "linux-x86_64-appimage"
-    entry = {"url": f"http://127.0.0.1:{PORT}/{update.name}", "signature": Path(f"{update}.sig").read_text().strip()}
-    now = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    latest = {"version": "0.2.0", "notes": "update test", "pub_date": now, "platforms": {target: entry}}
-    (served / "latest.json").write_text(json.dumps(latest, indent=2))
+    old, update = installer(old_dir), installer(new_dir)
     serve(served)
-    log = work / "update.log"
-    env = os.environ | {"WQ_UPDATE_TEST": "update", "WQ_UPDATE_TEST_OUT": str(log)}
-    if WINDOWS:
-        app = install_windows(installer(old))
-        subprocess.Popen([str(app)], env=env)
-        # The app exits inside the install; the installer starts the new version (/R), which says it is up to date.
-        ok = wait_for(log, "0.2.0 ", 300)
-        if not ok:
-            subprocess.Popen([str(app)], env=env)
-            ok = wait_for(log, "0.2.0 ", 120)
-        version = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", f"(Get-Item '{app}').VersionInfo.ProductVersion"],
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-        print(f"installed {app}: ProductVersion {version}")
-    else:
-        app = work / "WeQuant.AppImage"
-        shutil.copy2(installer(old), app)
-        app.chmod(0o755)
-        run = ["xvfb-run", "-a", str(app)]
-        subprocess.run(run, env=env, timeout=300)
-        subprocess.run(run, env=env, timeout=300)
-        ok = any(line.startswith("0.2.0 ") for line in lines(log))
-    print("update log:\n  " + "\n  ".join(lines(log) or ["(empty)"]))
-    if not ok or not any(line.startswith("0.1.0 install") for line in lines(log)):
-        sys.exit("the update from 0.1.0 to 0.2.0 did not happen")
-    print("updated 0.1.0 -> 0.2.0 through the updater")
+    app = Windows(old) if WINDOWS else Linux(old)
+    failures = []
+    for variant, what in REFUSED.items():
+        offer(served, variant, update, old, work)
+        said = app.run(work / f"{variant}.log", lambda s: any(" error " in line for line in s))
+        version = app.version()
+        refused = bool(said) and said[-1].startswith("0.1.0 error ") and version == "0.1.0"
+        print(f"{variant} ({what}): {'refused' if refused else 'NOT REFUSED'}; app said {said}; installed {version}")
+        if not refused:
+            failures.append(variant)
+    offer(served, "genuine", update, old, work)
+    failures += app.genuine(work)
+    if failures:
+        sys.exit(f"update test failed: {', '.join(failures)}")
+    print("every refused update was refused; the real update installed 0.2.0")
+
+
+def serve_update(new_dir: Path) -> None:
+    work = Path(tempfile.mkdtemp(prefix="wq-serve-"))
+    served = work / "served"
+    served.mkdir()
+    update = installer(new_dir)
+    offer(served, "genuine", update, update, work)
+    serve(served)
+    print(f"serving {update.name} as version 0.2.0 at http://127.0.0.1:{PORT}/latest.json; Ctrl-C stops", flush=True)
+    try:
+        threading.Event().wait()
+    except KeyboardInterrupt:
+        pass
+
+
+class Linux:
+    """The deb, installed with apt; the app runs on an Xvfb screen."""
+
+    POLICY = Path("/usr/share/polkit-1/actions/io.github.herrrhesse.wequant.ci-dpkg.policy")
+    RULE = Path("/etc/polkit-1/localauthority/50-local.d/wequant-ci-dpkg.pkla")
+
+    def __init__(self, deb: Path) -> None:
+        self.deb = deb
+        field = ["dpkg-deb", "-f", str(deb), "Package"]
+        self.package = subprocess.run(field, capture_output=True, text=True, check=True).stdout.strip()
+        self.install()
+        files = subprocess.run(["dpkg", "-L", self.package], capture_output=True, text=True, check=True).stdout
+        self.app = next(line for line in files.splitlines() if line.startswith("/usr/bin/"))
+
+    def install(self) -> None:
+        subprocess.run(["sudo", "apt-get", "install", "-y", "--allow-downgrades", str(self.deb.resolve())], check=True)
+
+    def version(self) -> str:
+        query = ["dpkg-query", "-W", "-f=${Version}", self.package]
+        return subprocess.run(query, capture_output=True, text=True).stdout.strip()
+
+    def run(self, log: Path, _done: Callable[[list[str]], bool] | None = None) -> list[str]:
+        env = os.environ | {"WQ_UPDATE_TEST": "update", "WQ_UPDATE_TEST_OUT": str(log)}
+        ran = subprocess.run(["xvfb-run", "-a", self.app], env=env, timeout=300, capture_output=True, text=True)
+        for line in (ran.stdout + ran.stderr).strip().splitlines()[-6:]:
+            print(f"  app output: {line}")
+        return lines(log)
+
+    def genuine(self, work: Path) -> list[str]:
+        """The real update twice: pkexec allowed for dpkg, then not, so that the updater falls through to sudo."""
+        failures = []
+        for allowed, expected in ((True, "pkexec"), (False, "sudo")):
+            if not allowed:
+                self.install()
+                if shutil.which("zenity") or shutil.which("kdialog"):
+                    sys.exit("zenity or kdialog is installed: the updater would wait on its password dialog")
+            self.polkit(allowed)
+            since = time.time() - 1
+            said = self.run(work / f"genuine-{expected}.log") + self.run(work / f"genuine-{expected}-again.log")
+            path, version = self.privilege(since), self.version()
+            ok = "0.1.0 installed 0.2.0" in said and said[-1] == "0.2.0 up-to-date" and version == "0.2.0"
+            ok = ok and path == expected
+            rule = "with" if allowed else "without"
+            print(
+                f"real update {rule} the polkit rule: {'OK' if ok else 'FAILED'}; app said {said}; dpkg has {version}; dpkg ran through {path}"
+            )
+            if not ok:
+                failures.append(f"real update {rule} the polkit rule")
+        self.polkit(False)
+        return failures
+
+    def polkit(self, allow: bool) -> None:
+        """A polkit action for `pkexec dpkg` that this user may take without a password, or none (polkit 0.105's
+        .pkla files, as on Ubuntu 22.04)."""
+        if allow:
+            sudo_write(self.POLICY, POLICY.format(dpkg=shutil.which("dpkg")))
+            sudo_write(self.RULE, RULE.format(user=getpass.getuser()))
+        else:
+            subprocess.run(["sudo", "rm", "-f", str(self.POLICY), str(self.RULE)], check=True)
+        subprocess.run(["sudo", "systemctl", "restart", "polkit"], check=True)
+
+    def privilege(self, since: float) -> str:
+        """How the updater ran dpkg since then, from the journal: pkexec, sudo, or none."""
+
+        def logged(identifier: str) -> list[str]:
+            query = ["sudo", "journalctl", "--since", f"@{int(since)}", "-o", "cat", f"SYSLOG_IDENTIFIER={identifier}"]
+            out = subprocess.run(query, capture_output=True, text=True).stdout
+            return [line for line in out.splitlines() if "dpkg -i" in line]
+
+        pkexec, sudo = logged("pkexec"), logged("sudo")
+        for line in pkexec + sudo:
+            print(f"  journal: {line.strip()}")
+        if any("Executing command" in line for line in pkexec) and not sudo:
+            return "pkexec"
+        return "sudo" if sudo else "none"
+
+
+POLICY = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <action id="io.github.herrrhesse.wequant.ci-dpkg">
+    <description>Install a package with dpkg (WeQuant's CI update test)</description>
+    <message>Authentication is required to install a package</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">{dpkg}</annotate>
+  </action>
+</policyconfig>
+"""
+
+RULE = """[WeQuant CI: {user} may run dpkg through pkexec]
+Identity=unix-user:{user}
+Action=io.github.herrrhesse.wequant.ci-dpkg
+ResultAny=yes
+ResultInactive=yes
+ResultActive=yes
+"""
+
+
+def sudo_write(path: Path, text: str) -> None:
+    subprocess.run(["sudo", "tee", str(path)], input=text, text=True, check=True, stdout=subprocess.DEVNULL)
+
+
+class Windows:
+    """The NSIS installer, installed silently for the current user."""
+
+    def __init__(self, setup: Path) -> None:
+        self.app = install_windows(setup)
+
+    def version(self) -> str:
+        command = f"(Get-Item '{self.app}').VersionInfo.ProductVersion"
+        ran = subprocess.run(["powershell", "-NoProfile", "-Command", command], capture_output=True, text=True)
+        return ran.stdout.strip()
+
+    def run(self, log: Path, done: Callable[[list[str]], bool]) -> list[str]:
+        env = os.environ | {"WQ_UPDATE_TEST": "update", "WQ_UPDATE_TEST_OUT": str(log)}
+        app = subprocess.Popen([str(self.app)], env=env)
+        wait(lambda: done(lines(log)) or app.poll() is not None, 300)
+        try:
+            app.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            app.kill()
+        return lines(log)
+
+    def genuine(self, work: Path) -> list[str]:
+        """The real update: the app exits inside the install and the installer starts the new version (/R), which
+        says it is up to date."""
+        log = work / "genuine.log"
+
+        def new_version_spoke(said: list[str]) -> bool:
+            return any(line.startswith("0.2.0 ") for line in said)
+
+        self.run(log, new_version_spoke)
+        wait(lambda: new_version_spoke(lines(log)), 120)
+        if not new_version_spoke(lines(log)):
+            self.run(log, new_version_spoke)
+        said, version = lines(log), self.version()
+        ok = any(line.startswith("0.1.0 install") for line in said) and "0.2.0 up-to-date" in said
+        ok = ok and version == "0.2.0"
+        print(f"real update: {'OK' if ok else 'FAILED'}; app said {said}; installed ProductVersion {version}")
+        return [] if ok else ["real update"]
+
+
+def execution_level(exe: Path) -> str:
+    """The requestedExecutionLevel in an installer's manifest: asInvoker runs as the user and never asks for
+    administrator rights (no UAC)."""
+    found = re.search(rb'requestedExecutionLevel\s+level="(\w+)"', exe.read_bytes())
+    return found.group(1).decode() if found else "none"
 
 
 def install_windows(setup: Path) -> Path:
+    level = execution_level(setup)
+    print(f"{setup.name}: requestedExecutionLevel {level}")
+    if level != "asInvoker":
+        sys.exit(f"{setup.name} asks for {level}: a currentUser installer must run as the user, with no UAC prompt")
     subprocess.run([str(setup), "/S"], check=True)
     base = Path(os.environ["LOCALAPPDATA"])
     for d in (base / "WeQuant", base / "Programs" / "WeQuant"):
@@ -161,31 +558,116 @@ def install_windows(setup: Path) -> Path:
     return found[0]
 
 
-def main() -> None:
+WEBVIEW2 = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+WEBVIEW2_KEYS = [
+    rf"HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{WEBVIEW2}",
+    rf"HKCU\Software\Microsoft\EdgeUpdate\Clients\{WEBVIEW2}",
+]
+
+
+def webview2_versions() -> list[str]:
+    """The WebView2 Runtime versions in the registry, where the NSIS installer looks."""
+    found = []
+    for key_path in WEBVIEW2_KEYS:
+        out = subprocess.run(["reg", "query", key_path, "/v", "pv"], capture_output=True, text=True).stdout
+        found += [v for v in re.findall(r"pv\s+REG_SZ\s+(\S+)", out) if v != "0.0.0.0"]
+    return found
+
+
+def webview2_check(d: Path) -> None:
+    setup = installer(d, "-setup.exe")
+    base = Path(os.environ["LOCALAPPDATA"])
+    for folder in (base / "WeQuant", base / "Programs" / "WeQuant"):
+        if (folder / "uninstall.exe").exists():
+            subprocess.run([str(folder / "uninstall.exe"), "/S"], check=False)
+            wait(lambda: not (folder / "wq-app.exe").exists(), 60)
+    print(f"WebView2 before: {webview2_versions() or 'none'}")
+    programs = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
+    for remover in programs.glob("Microsoft/EdgeWebView/Application/*/Installer/setup.exe"):
+        flags = ["--uninstall", "--msedgewebview", "--system-level", "--verbose-logging", "--force-uninstall"]
+        subprocess.run([str(remover), *flags], check=False)
+    for key_path in WEBVIEW2_KEYS:
+        subprocess.run(["reg", "delete", key_path, "/f"], capture_output=True)
+    if webview2_versions():
+        sys.exit(f"WebView2 is still registered after removing it: {webview2_versions()}")
+    print("WebView2 removed")
+    app = install_windows(setup)
+    versions = webview2_versions()
+    print(f"WebView2 after installing {setup.name}: {versions or 'none'}")
+    if not versions:
+        sys.exit("the installer did not install WebView2")
+    running = subprocess.Popen([str(app)])
+    time.sleep(20)
+    query = f"(Get-Process -Id {running.pid} -ErrorAction SilentlyContinue).MainWindowTitle"
+    title = subprocess.run(["powershell", "-NoProfile", "-Command", query], capture_output=True, text=True).stdout
+    alive = running.poll() is None
+    running.kill()
+    print(f"the app after 20 s: {'running' if alive else 'exited'}, window title {title.strip()!r}")
+    if not alive or not title.strip():
+        sys.exit("the app did not open its window on the WebView2 the installer installed")
+
+
+def workspace_version() -> str:
+    return tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
+
+
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("key")
     p.add_argument("dir", type=Path)
     p = sub.add_parser("build")
-    p.add_argument("--key", type=Path, required=True)
+    keys = p.add_mutually_exclusive_group(required=True)
+    keys.add_argument("--key", type=Path)
+    keys.add_argument("--release", action="store_true")
     p.add_argument("--version", required=True)
     p.add_argument("--bundles", required=True)
     p.add_argument("--update-test", action="store_true")
     p.add_argument("--out", type=Path, required=True)
     p = sub.add_parser("sizes")
     p.add_argument("dirs", type=Path, nargs="+")
+    p = sub.add_parser("glibc")
+    p.add_argument("deb", type=Path)
+    p.add_argument("--max", default="2.35")
+    p = sub.add_parser("assets")
+    p.add_argument("--version", required=True)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("dirs", type=Path, nargs="+")
+    p = sub.add_parser("check-assets")
+    p.add_argument("dir", type=Path)
+    p.add_argument("--version")
+    p.add_argument("--pubkey-from-config", action="store_true")
     p = sub.add_parser("update-test")
     p.add_argument("--old", type=Path, required=True)
     p.add_argument("--new", type=Path, required=True)
-    args = parser.parse_args()
+    p = sub.add_parser("serve-update")
+    p.add_argument("dir", type=Path)
+    p = sub.add_parser("webview2-check")
+    p.add_argument("dir", type=Path)
+    sub.add_parser("version")
+    args = parser.parse_args(argv)
+    if args.command == "build" and args.release and args.update_test:
+        parser.error("--update-test builds use a throwaway --key, never the release key")
     if args.command == "key":
         key(args.dir)
     elif args.command == "build":
         build(args)
     elif args.command == "sizes":
         sizes(args.dirs)
-    else:
+    elif args.command == "glibc":
+        glibc(args.deb, args.max)
+    elif args.command == "assets":
+        assets(args.version, args.out, args.dirs)
+    elif args.command == "check-assets":
+        check_assets(args.dir, args.version, committed_pubkey() if args.pubkey_from_config else None)
+    elif args.command == "update-test":
         update_test(args.old, args.new)
+    elif args.command == "serve-update":
+        serve_update(args.dir)
+    elif args.command == "webview2-check":
+        webview2_check(args.dir)
+    else:
+        print(workspace_version())
 
 
 if __name__ == "__main__":

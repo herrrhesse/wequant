@@ -1,0 +1,63 @@
+//! The errors of reading, writing and checking a data directory.
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+/// What went wrong, and where.
+#[derive(Debug)]
+pub enum Error {
+    /// The operating system refused a file operation on path.
+    Io { path: PathBuf, source: std::io::Error },
+    /// A file is not what the format says it must be.
+    Format { path: PathBuf, message: String },
+    /// Another writer holds the write lock.
+    Locked { path: PathBuf },
+    /// The directory has no committed version (or not the one asked for).
+    NoVersion { root: PathBuf, message: String },
+    /// The caller asked for something the format does not allow: an unknown field, a wrong type, a shrinking axis.
+    Invalid(String),
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Io { path, source } => write!(f, "{}: {source}", path.display()),
+            Error::Format { path, message } => write!(f, "{}: {message}", path.display()),
+            Error::Locked { path } => write!(f, "{} is held by another writer", path.display()),
+            Error::NoVersion { root, message } => write!(f, "{}: {message}", root.display()),
+            Error::Invalid(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Error::Io { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
+
+pub(crate) fn format_error(path: &Path, message: impl Into<String>) -> Error {
+    Error::Format {
+        path: path.to_path_buf(),
+        message: message.into(),
+    }
+}
+
+/// Attach the path to an io::Error.
+pub(crate) trait At<T> {
+    fn at(self, path: &Path) -> Result<T>;
+}
+
+impl<T> At<T> for std::io::Result<T> {
+    fn at(self, path: &Path) -> Result<T> {
+        self.map_err(|source| Error::Io {
+            path: path.to_path_buf(),
+            source,
+        })
+    }
+}
