@@ -4,26 +4,50 @@
 //! that is not a JSON object, the request's errors, then not_ported for an operation the Rust version does not
 //! compute yet.
 
+use std::path::PathBuf;
+
 use serde_json::{Map, Value};
-use wq_service::{ErrorBody, Exit};
+use tauri::{AppHandle, Manager};
+use wq_service::{Context, ErrorBody, Exit};
 
 /// `invoke("op", {name, request})`: the operation's result, or its ErrorBody as the error. It runs off the IPC thread,
 /// since a ported operation may compute for a while.
 #[tauri::command]
-pub async fn op(name: String, request: Value) -> Result<Value, Value> {
-    tauri::async_runtime::spawn_blocking(move || answer(&name, request))
+pub async fn op(app: AppHandle, name: String, request: Value) -> Result<Value, Value> {
+    let context = context(&app);
+    tauri::async_runtime::spawn_blocking(move || answer(&context, &name, request))
         .await
         .unwrap_or_else(|error| Err(stopped(&error.to_string())))
 }
 
+/// What the operations know of the app: its own folders, which an uninstall, an update or a cleanup may delete, so
+/// never a data root (inside_app_folder): data, local data, config, cache, logs, and the program's own folder.
+pub fn context(app: &AppHandle) -> Context {
+    let paths = app.path();
+    let own = [
+        paths.app_data_dir(),
+        paths.app_local_data_dir(),
+        paths.app_config_dir(),
+        paths.app_cache_dir(),
+        paths.app_log_dir(),
+    ];
+    let program = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(PathBuf::from));
+    Context {
+        protected_dirs: own.into_iter().filter_map(Result::ok).chain(program).collect(),
+        ..Context::default()
+    }
+}
+
 /// One operation's answer. A null request is `{}`, as a blank HTTP body is; wq-service would refuse it as wrong_type.
-pub fn answer(name: &str, request: Value) -> Result<Value, Value> {
+pub fn answer(context: &Context, name: &str, request: Value) -> Result<Value, Value> {
     let request = if request.is_null() {
         Value::Object(Map::new())
     } else {
         request
     };
-    wq_service::call(name, request)
+    wq_service::call_in(context, name, request)
 }
 
 /// The INTERNAL ErrorBody of an operation that stopped without an answer (it panicked), as the Python version reports
@@ -46,12 +70,12 @@ mod tests {
 
     #[test]
     fn a_ported_operation_answers() {
-        assert!(answer("labels", json!({})).unwrap()["error_codes"].is_array());
+        assert!(answer(&Context::default(), "labels", json!({})).unwrap()["error_codes"].is_array());
     }
 
     #[test]
     fn an_operation_not_in_the_rust_version_is_not_ported() {
-        let error = answer("data_status", json!({})).unwrap_err();
+        let error = answer(&Context::default(), "data_status", json!({})).unwrap_err();
         assert_eq!(
             (error["exit"].as_u64(), error["name"].as_str()),
             (Some(2), Some("USAGE"))
@@ -61,19 +85,19 @@ mod tests {
 
     #[test]
     fn an_unknown_operation_says_so() {
-        let error = answer("no_such_op", json!({})).unwrap_err();
+        let error = answer(&Context::default(), "no_such_op", json!({})).unwrap_err();
         assert_eq!(error["detail"][0]["code"], "unknown_operation");
     }
 
     #[test]
     fn a_request_must_be_an_object() {
-        let error = answer("labels", json!([1])).unwrap_err();
+        let error = answer(&Context::default(), "labels", json!([1])).unwrap_err();
         assert_eq!(error["detail"][0]["code"], "wrong_type");
     }
 
     #[test]
     fn a_null_request_is_an_empty_one() {
-        assert!(answer("labels", Value::Null).unwrap()["error_codes"].is_array());
+        assert!(answer(&Context::default(), "labels", Value::Null).unwrap()["error_codes"].is_array());
     }
 
     #[test]

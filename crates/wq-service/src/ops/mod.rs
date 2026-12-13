@@ -1,5 +1,7 @@
-//! The operations the Rust version computes so far: those whose result is fixed content, read from no data.
+//! The operations the Rust version computes so far: those whose result is fixed content, read from no data, and the
+//! App's own folder_check.
 
+pub mod folder_check;
 pub mod formula_vocab;
 pub mod labels;
 

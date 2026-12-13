@@ -10,7 +10,10 @@ use wq_service::{Context, call_in, is_operation, parse_request};
 /// body is read), not_json or wrong_type for a body that is not a JSON object ({} when blank), the request's errors,
 /// then not_ported for an operation the Rust version does not compute yet.
 pub fn run(name: &str, request: &[u8], home: Option<PathBuf>) -> Result<Value, Value> {
-    let context = Context { home };
+    let context = Context {
+        home,
+        ..Context::default()
+    };
     if !is_operation(name) {
         return call_in(&context, name, json!({}));
     }

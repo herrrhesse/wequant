@@ -19,6 +19,7 @@ fn main() -> ExitCode {
     std::io::stdin().read_to_end(&mut body).expect("stdin reads");
     let context = wq_service::Context {
         home: home.map(PathBuf::from),
+        ..wq_service::Context::default()
     };
     let (json, exit) = wq_service::call_body(&context, name, &body);
     std::io::stdout().write_all(json.as_bytes()).expect("stdout writes");

@@ -20,22 +20,28 @@ edit by hand.
 | atomic-waker | 1.1.2 | Apache-2.0 OR MIT | Linux, Windows | https://crates.io/crates/atomic-waker/1.1.2, https://github.com/smol-rs/atomic-waker |
 | base64 | 0.23.1 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/base64/0.23.1, https://github.com/marshallpierce/rust-base64 |
 | bitflags | 2.13.2 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/bitflags/2.13.2, https://github.com/bitflags/bitflags |
+| block-buffer | 0.12.2 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/block-buffer/0.12.2, https://github.com/RustCrypto/utils |
 | brotli | 9.1.5 | BSD-3-Clause AND MIT | Linux, Windows | https://crates.io/crates/brotli/9.1.5, https://github.com/dropbox/rust-brotli |
 | brotli-decompressor | 6.4.2 | BSD-3-Clause OR MIT | Linux, Windows | https://crates.io/crates/brotli-decompressor/6.4.2, https://github.com/dropbox/rust-brotli-decompressor |
+| bytemuck | 1.25.2 | Zlib OR Apache-2.0 OR MIT | Linux, Windows | https://crates.io/crates/bytemuck/1.25.2, https://github.com/Lokathor/bytemuck |
 | bytes | 1.12.2 | MIT | Linux, Windows | https://crates.io/crates/bytes/1.12.2, https://github.com/tokio-rs/bytes |
 | cairo-rs | 0.22.11 | MIT | Linux | https://crates.io/crates/cairo-rs/0.22.11, https://github.com/gtk-rs/gtk-rs-core |
 | cairo-sys-rs | 0.22.9 | MIT | Linux | https://crates.io/crates/cairo-sys-rs/0.22.9, https://github.com/gtk-rs/gtk-rs-core |
 | cfb | 0.14.0 | MIT | Linux, Windows | https://crates.io/crates/cfb/0.14.0, https://github.com/mdsteele/rust-cfb |
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/cfg-if/1.0.5, https://github.com/rust-lang/cfg-if |
 | concurrent-queue | 2.5.0 | Apache-2.0 OR MIT | Linux | https://crates.io/crates/concurrent-queue/2.5.0, https://github.com/smol-rs/concurrent-queue |
+| const-oid | 0.10.3 | Apache-2.0 OR MIT | Linux, Windows | https://crates.io/crates/const-oid/0.10.3, https://github.com/RustCrypto/formats |
 | constant_time_eq | 0.6.2 | CC0-1.0 OR MIT-0 OR Apache-2.0 | Windows | https://crates.io/crates/constant_time_eq/0.6.2, https://codeberg.org/cesarb/constant_time_eq |
 | cookie | 0.18.4 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/cookie/0.18.4, https://github.com/SergioBenitez/cookie-rs |
+| cpufeatures | 0.3.2 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/cpufeatures/0.3.2, https://github.com/RustCrypto/utils |
 | crc32fast | 1.5.6 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/crc32fast/1.5.6, https://github.com/srijs/rust-crc32fast |
 | crossbeam-channel | 0.5.17 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/crossbeam-channel/0.5.17, https://github.com/crossbeam-rs/crossbeam |
 | crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/crossbeam-utils/0.8.23, https://github.com/crossbeam-rs/crossbeam |
+| crypto-common | 0.2.2 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/crypto-common/0.2.2, https://github.com/RustCrypto/traits |
 | ctor | 1.0.14 | Apache-2.0 OR MIT | Linux, Windows | https://crates.io/crates/ctor/1.0.14, https://github.com/mmastrac/linktime |
 | dbus | 0.9.12 | Apache-2.0 OR MIT | Linux | https://crates.io/crates/dbus/0.9.12, https://github.com/diwic/dbus-rs |
 | deranged | 0.5.9 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/deranged/0.5.9, https://github.com/jhpratt/deranged |
+| digest | 0.11.3 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/digest/0.11.3, https://github.com/RustCrypto/traits |
 | dirs | 7.0.0 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/dirs/7.0.0, https://codeberg.org/dirs/dirs-rs |
 | dirs-sys | 0.5.0 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/dirs-sys/0.5.0, https://github.com/dirs-dev/dirs-sys-rs |
 | dlopen2 | 0.8.2 | MIT | Linux | https://crates.io/crates/dlopen2/0.8.2, https://github.com/OpenByteDev/dlopen2 |
@@ -82,6 +88,7 @@ edit by hand.
 | http-body | 1.1.0 | MIT | Linux, Windows | https://crates.io/crates/http-body/1.1.0, https://github.com/hyperium/http-body |
 | http-body-util | 0.1.5 | MIT | Linux, Windows | https://crates.io/crates/http-body-util/0.1.5, https://github.com/hyperium/http-body |
 | httparse | 1.10.1 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/httparse/1.10.1, https://github.com/seanmonstar/httparse |
+| hybrid-array | 0.4.16 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/hybrid-array/0.4.16, https://github.com/RustCrypto/hybrid-array |
 | hyper | 1.13.1 | MIT | Linux, Windows | https://crates.io/crates/hyper/1.13.1, https://github.com/hyperium/hyper |
 | hyper-rustls | 0.27.10 | Apache-2.0 OR ISC OR MIT | Linux, Windows | https://crates.io/crates/hyper-rustls/0.27.10, https://github.com/rustls/hyper-rustls |
 | hyper-util | 0.1.22 | MIT | Linux, Windows | https://crates.io/crates/hyper-util/0.1.22, https://github.com/hyperium/hyper-util |
@@ -113,6 +120,7 @@ edit by hand.
 | lock_api | 0.4.14 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/lock_api/0.4.14, https://github.com/Amanieu/parking_lot |
 | log | 0.4.35 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/log/0.4.35, https://github.com/rust-lang/log |
 | memchr | 2.8.4 | Unlicense OR MIT | Linux, Windows | https://crates.io/crates/memchr/2.8.4, https://github.com/BurntSushi/memchr |
+| memmap2 | 0.9.12 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/memmap2/0.9.12, https://github.com/RazrFalcon/memmap2-rs |
 | memoffset | 0.9.1 | MIT | Linux | https://crates.io/crates/memoffset/0.9.1, https://github.com/Gilnaa/memoffset |
 | mime | 0.3.18 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/mime/0.3.18, https://github.com/hyperium/mime |
 | minisign-verify | 0.3.2 | MIT | Linux, Windows | https://crates.io/crates/minisign-verify/0.3.2, https://github.com/jedisct1/rust-minisign-verify |
@@ -161,6 +169,7 @@ edit by hand.
 | serde_spanned | 1.1.3 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/serde_spanned/1.1.3, https://github.com/toml-rs/toml |
 | serde_with | 3.25.0 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/serde_with/3.25.0, https://github.com/jonasbb/serde_with/ |
 | serialize-to-javascript | 0.1.2 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/serialize-to-javascript/0.1.2, https://github.com/chippers/serialize-to-javascript |
+| sha2 | 0.11.3 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/sha2/0.11.3, https://github.com/RustCrypto/hashes |
 | simd-adler32 | 0.3.10 | MIT | Linux | https://crates.io/crates/simd-adler32/0.3.10, https://github.com/mcountryman/simd-adler32 |
 | siphasher | 1.0.5 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/siphasher/1.0.5, https://github.com/jedisct1/rust-siphash |
 | slab | 0.4.12 | MIT | Linux, Windows | https://crates.io/crates/slab/0.4.12, https://github.com/tokio-rs/slab |
@@ -204,6 +213,7 @@ edit by hand.
 | try-lock | 0.2.5 | MIT | Linux, Windows | https://crates.io/crates/try-lock/0.2.5, https://github.com/seanmonstar/try-lock |
 | typed-path | 0.13.0 | MIT OR Apache-2.0 | Windows | https://crates.io/crates/typed-path/0.13.0, https://github.com/chipsenkbeil/typed-path |
 | typeid | 1.0.3 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/typeid/1.0.3, https://github.com/dtolnay/typeid |
+| typenum | 1.20.1 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/typenum/1.20.1, https://github.com/paholg/typenum |
 | unicode-segmentation | 1.14.0 | MIT OR Apache-2.0 | Windows | https://crates.io/crates/unicode-segmentation/1.14.0, https://github.com/unicode-rs/unicode-segmentation |
 | untrusted | 0.9.0 | ISC | Linux, Windows | https://crates.io/crates/untrusted/0.9.0, https://github.com/briansmith/untrusted |
 | url | 2.5.9 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/url/2.5.9, https://github.com/servo/rust-url |
@@ -1971,6 +1981,38 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
+Used by: block-buffer 0.12.2.
+
+````text
+Copyright (c) 2018-2025 The RustCrypto Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+````
+
+### MIT License
+
 Used by: brotli 9.1.5.
 
 ````text
@@ -2018,6 +2060,22 @@ LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE A
 EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
 USE OR OTHER DEALINGS IN THE SOFTWARE.
+````
+
+### MIT License
+
+Used by: bytemuck 1.25.2.
+
+````text
+MIT License
+
+Copyright (c) 2019 Daniel "Lokathor" Gee.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice (including the next paragraph) shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ````
 
 ### MIT License
@@ -2086,6 +2144,38 @@ Used by: cfg-if 1.0.5, filetime 0.2.30, openssl-probe 0.2.2, socket2 0.6.7.
 
 ````text
 Copyright (c) 2014 Alex Crichton
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+````
+
+### MIT License
+
+Used by: const-oid 0.10.3, cpufeatures 0.3.2.
+
+````text
+Copyright (c) 2020-2026 The RustCrypto Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -2209,6 +2299,38 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
+Used by: crypto-common 0.2.2.
+
+````text
+Copyright (c) 2021-2026 RustCrypto Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+````
+
+### MIT License
+
 Used by: ctor 1.0.14.
 
 ````text
@@ -2269,6 +2391,39 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+````
+
+### MIT License
+
+Used by: digest 0.11.3.
+
+````text
+Copyright (c) 2017-2025 RustCrypto Developers
+Copyright (c) 2017 Artyom Pavlov
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 ````
 
 ### MIT License
@@ -2705,6 +2860,38 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+````
+
+### MIT License
+
+Used by: hybrid-array 0.4.16.
+
+````text
+Copyright (c) 2022-2026 The RustCrypto Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 ````
 
 ### MIT License
@@ -3149,6 +3336,39 @@ Used by: lock_api 0.4.14, parking_lot 0.12.5, parking_lot_core 0.9.12.
 
 ````text
 Copyright (c) 2016 The Rust Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+````
+
+### MIT License
+
+Used by: memmap2 0.9.12.
+
+````text
+Copyright (c) 2020 Yevhenii Reizner
+Copyright (c) 2015 Dan Burkert
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -3946,6 +4166,41 @@ SOFTWARE.
 
 ### MIT License
 
+Used by: sha2 0.11.3.
+
+````text
+Copyright (c) 2016-2026 The RustCrypto Project Developers
+Copyright (c) 2016 Artyom Pavlov
+Copyright (c) 2009-2013 Mozilla Foundation
+Copyright (c) 2006-2009 Graydon Hoare
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+````
+
+### MIT License
+
 Used by: simd-adler32 0.3.10.
 
 ````text
@@ -4477,6 +4732,34 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+````
+
+### MIT License
+
+Used by: typenum 1.20.1.
+
+````text
+The MIT License (MIT)
+
+Copyright (c) 2014 Paho Lurie-Gregg
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ````
 
 ### MIT License
