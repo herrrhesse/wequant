@@ -1,7 +1,7 @@
 // 数据: data problems with their proposed handling (approve or reject, view on the K-line), what the import changed,
 // version history and storage, delisting handling (folded), and where the data is kept (存储位置, with the trading
 // calendar's span). The first-run setup is round 3 phase E.
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { commandOf, useCall, useCallMutation } from "../../api/client";
 import type { Resolution } from "../../api/types.gen";
 import { Problem, ReadFailed } from "../../components/Problem";
@@ -13,6 +13,7 @@ import { show } from "../../format";
 import { DelistingsSection } from "./DelistingsSection";
 import { Location } from "./Location";
 import { ScopeCard } from "./ScopeCard";
+import { fieldNames, suggestion } from "./resolution";
 import { Storage, Versions } from "./Versions";
 
 type DataRoute = Extract<Route, { page: "data" }>;
@@ -29,6 +30,9 @@ export function DataPage({ route }: { route: DataRoute }) {
   const res = useCall("data_resolve_list", { status: tab, limit: 200, code: route.code, date: route.date });
   const issues = useCall("data_issues", { limit: 200, codes: route.code ? [route.code] : null });
   const calendar = useCall("data_calendar", {});
+  // The bar columns' names for the suggestions (formula_vocab's own words); unread, the columns' codes.
+  const vocab = useCall("formula_vocab", {});
+  const names = useMemo(() => fieldNames(vocab.data?.fields ?? []), [vocab.data]);
   const L = useLabels();
   return (
     <main className="page">
@@ -68,7 +72,7 @@ export function DataPage({ route }: { route: DataRoute }) {
             </span>
           </div>
         )}
-        {res.data?.rows.map((r) => <ResolutionRow key={`${r.code}/${r.date}/${r.kind}`} r={r} />)}
+        {res.data?.rows.map((r) => <ResolutionRow key={`${r.code}/${r.date}/${r.kind}`} r={r} names={names} />)}
       </section>
       <div className="split">
         <div className="main">
@@ -86,7 +90,8 @@ export function DataPage({ route }: { route: DataRoute }) {
         </button>
         {/* Said folded or not: a failed read would otherwise read as no count and nothing to unfold. */}
         <ReadFailed of={[issues]} />
-        {!fold && issues.data && (
+        {!fold && issues.data && issues.data.rows.length === 0 && <span className="note">导入时没有改动数据。</span>}
+        {!fold && issues.data && issues.data.rows.length > 0 && (
           <div className="tbl-wrap">
             <table className="tbl">
               <thead>
@@ -136,7 +141,7 @@ export function DataPage({ route }: { route: DataRoute }) {
   );
 }
 
-function ResolutionRow({ r }: { r: Resolution }) {
+function ResolutionRow({ r, names }: { r: Resolution; names: Map<string, string> }) {
   const L = useLabels();
   const ui = useUi();
   const [note, setNote] = useState("");
@@ -155,10 +160,17 @@ function ResolutionRow({ r }: { r: Resolution }) {
         </a>
       </div>
       <span className="small sub">{L.help("issue_kinds", r.kind)}</span>
-      <span className="small">
-        建议：采用 {r.take}
-        {r.fields.length > 0 && `（${r.fields.join("、")}）`}
-      </span>
+      <span className="small">建议：{suggestion(r.take, r.fields, names)}</span>
+      {/* The backend's own sentence, in English: folded away outside developer mode. */}
+      {r.evidence &&
+        (ui.dev ? (
+          <span className="mono small">{r.evidence}</span>
+        ) : (
+          <details className="small">
+            <summary>原始说明（英文）</summary>
+            <span className="sub">{r.evidence}</span>
+          </details>
+        ))}
       {r.status === "proposed" && (
         <div className="row">
           <input className="input grow" aria-label="批注" placeholder="批注（可选）" value={note} onChange={(e) => setNote(e.target.value)} />

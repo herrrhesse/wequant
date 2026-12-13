@@ -123,8 +123,10 @@ function Followed() {
     <section className="card" aria-label={tt.follow.title}>
       <div className="card-head">
         <h2>{tt.follow.title}</h2>
-        {day && <span className="small muted">{tt.follow.lead(cnDate(day), weekday(day))}</span>}
+        {/* The lists' day and how to add one: with lists to show (the empty state says how otherwise). */}
+        {day && shown.length > 0 && <span className="small muted">{tt.follow.lead(cnDate(day), weekday(day))}</span>}
       </div>
+      {list.isPending && <span className="note">{tx.app.loading}</span>}
       <ReadFailed of={[list]} />
       {list.isSuccess && shown.length === 0 && (
         <div className="empty">
@@ -204,6 +206,7 @@ function RecentRuns() {
         </a>
       </div>
       {/* Without the strategies' names a run's name would read 未保存的策略: their failure is said instead of rows. */}
+      {(runs.isPending || list.isPending) && !runs.isError && !list.isError && <span className="note">{tx.app.loading}</span>}
       <ReadFailed of={[runs, list]} />
       {runs.data && runs.data.rows.length === 0 && (
         <div className="empty">
@@ -244,15 +247,17 @@ function Indexes() {
   const last = status.data?.last_trade_date ?? null;
   const start = last ? new Date(Date.parse(`${last}T00:00:00Z`) - 100 * 864e5).toISOString().slice(0, 10) : null;
   const bars = useCall("data_index_bars", start ? { codes: INDEXES, start, end: last } : null);
-  // Indexes the data has no quotes for are left out; with none, the block is left out.
-  if (bars.data && !INDEXES.some((c) => bars.data.rows.some((r) => r.code === c))) return null;
+  // Indexes the data has no quotes for are named in one sentence (all of them, on data without index quotes).
+  const missing = bars.data ? INDEXES.filter((c) => !bars.data.rows.some((r) => r.code === c)) : [];
   return (
     <section className="card" aria-label={tt.index.title}>
       <div className="card-head">
         <h2>{tt.index.title}</h2>
         {last && <span className="push small muted">{tt.index.lead(cnDate(last))}</span>}
       </div>
+      {(status.isPending || (start !== null && bars.isPending)) && !status.isError && <span className="note">{tx.app.loading}</span>}
       <ReadFailed of={[status, bars]} />
+      {missing.length > 0 && <span className="note">{tt.index.missing(missing.map((c) => st.scope.indexNames[c] ?? c).join("、"))}</span>}
       {bars.data &&
         INDEXES.map((code) => {
           const rows = bars.data.rows.filter((r) => r.code === code).slice(-60);

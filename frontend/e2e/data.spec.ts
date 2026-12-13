@@ -51,8 +51,8 @@ test("数据问题 while read: no tab says there is nothing to decide; each tab'
 });
 
 test("数据问题 to decide: a proposal shows its level, kind and help; 批准 sends the 批注 typed and 驳回 its default; a failed decision is said; 在 K 线上查看 opens the stock on that day; a link for one stock and day lists only those, × lists all", async ({ page }) => {
-  const row = { code: "600030.SH", date: "2024-03-01", kind: "price_mismatch", fields: ["close"], take: "seed", values: {}, category: "rule", level: "suspicious", verifications: [], evidence: "", status: "proposed", approval: "" };
-  const other = { ...row, code: "000001.SZ", date: "2024-03-04" };
+  const row = { code: "600030.SH", date: "2024-03-01", kind: "price_mismatch", fields: ["close", "amount"], take: "seed", values: {}, category: "rule", level: "suspicious", verifications: [], evidence: "closes 10.00 and 10.10; the stored close repeats the seed's", status: "proposed", approval: "" };
+  const other = { ...row, code: "000001.SZ", date: "2024-03-04", take: "mystery", fields: ["turnover"], evidence: "" };
   const asked: Record<string, unknown>[] = [];
   await page.route("**/api/data_resolve_list", async (route) => {
     const body = route.request().postDataJSON() as Record<string, unknown>;
@@ -73,6 +73,15 @@ test("数据问题 to decide: a proposal shows its level, kind and help; 批准 
   await expect(item.locator(".badge")).toHaveText("可疑");
   await expect(item).toContainText("价格不一致（已改正）");
   await expect(item).toContainText("两个来源的开高低收不一致");
+  // What it suggests, by name; the backend's English sentence folded away; a take or field with no name as it is.
+  await expect(item).toContainText("建议：保留本地原有的数据（收盘价、成交额）");
+  const raw = item.locator("details");
+  await expect(raw.locator("summary")).toHaveText("原始说明（英文）");
+  await expect(raw.getByText(row.evidence)).toBeHidden();
+  await raw.locator("summary").click();
+  await expect(raw.getByText(row.evidence)).toBeVisible();
+  await expect(card.locator(".issue").nth(1)).toContainText("建议：采用 mystery（turnover）");
+  await expect(card.locator(".issue").nth(1).locator("details")).toHaveCount(0);
   await item.getByLabel("批注").fill("已核对交易所公告");
   await item.getByRole("button", { name: "批准" }).click();
   await expect.poll(() => sent).toEqual([{ code: "600030.SH", date: "2024-03-01", kind: "price_mismatch", note: "已核对交易所公告" }]);
@@ -119,6 +128,39 @@ test("导入时的改动: folded with the backend's count; 展开 lists each cha
   await page.reload();
   await expect(card.getByRole("alert")).toBeVisible();
   await expect(fold).toHaveAttribute("aria-expanded", "false");
+});
+
+test("导入时的改动 with none: unfolded, it says the import changed nothing", async ({ page }) => {
+  await changed(page, "data_issues", () => ({ total: 0, rows: [], counts: [] }));
+  await page.goto("#/data");
+  const card = region(page, "导入时的改动");
+  await card.getByRole("button", { name: /导入时的改动/ }).click();
+  await expect(card).toContainText("导入时没有改动数据。");
+  await expect(card.locator("table")).toHaveCount(0);
+});
+
+test("导入时的改动 opens folded each time the page is entered, also when the page left was gone back from before its code had loaded", async ({ page }) => {
+  await page.goto("#/data");
+  const card = region(page, "导入时的改动");
+  const fold = card.getByRole("button", { name: /导入时的改动/ });
+  await fold.click();
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
+  // The stock page's code held: going back before it loads.
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  await page.route("**/assets/StockPage-*.js", async (route) => {
+    await gate;
+    await route.fallback();
+  });
+  await card.locator("tbody tr").first().getByRole("link").click();
+  await expect(page).toHaveURL(/#\/stock\//);
+  // The stock page waiting for its code: the data page is no longer shown.
+  await expect(page.getByRole("main").getByText("正在读取…")).toBeVisible();
+  await expect(card).toBeHidden();
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/data$/);
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  release();
 });
 
 test("退市处理: folded at first; open, the backend's counts and every delisted stock, each kind filtering the table, an empty kind said; a failed read is said", async ({ page, request }) => {
@@ -189,7 +231,7 @@ test("版本历史: each version with its reason; 导出 downloads it; 从文件
   await expect(page.getByRole("region", { name: "正在使用旧版本" })).toHaveCount(0);
 });
 
-test("存储: 清理 offers what it would free and says what it removed; the archive limit and versions kept are sent as typed (a version count whole), a limit of 0 not at all; a failed preview, change or cleanup is said", async ({ page }) => {
+test("存储: 清理 offers what it would free and says what it removed; the archive limit and versions kept are saved when the box is left, never key by key (a version count whole); 0 or less refused beside the box and not saved; a failed preview, change or cleanup is said", async ({ page }) => {
   const cleanups: unknown[] = [];
   await page.route("**/api/storage_cleanup", async (route) => {
     const body = route.request().postDataJSON() as { dry_run: boolean };
@@ -221,6 +263,23 @@ test("存储: 清理 offers what it would free and says what it removed; the arc
   await limit.fill("0");
   await limit.press("Tab");
   await expect.poll(() => updates).toEqual([{ runs_limit_gb: 3.5 }, { keep_versions: 3 }]);
+  // Refused where it is typed, not saved, the box back at the saved value.
+  await expect(card.getByRole("alert")).toHaveText("上限要大于 0，没有保存");
+  await expect(limit).toHaveValue("2");
+  await keep.fill("0.4");
+  await keep.press("Enter");
+  await expect(card.getByText("至少保留 1 个版本，没有保存")).toBeVisible();
+  await expect(keep).toHaveValue("5");
+  // Typed key by key: saved once, when the box is left (not 1, then 12).
+  updates.length = 0;
+  await limit.click();
+  await limit.press("Control+a");
+  await limit.pressSequentially("12");
+  await page.waitForTimeout(300);
+  expect(updates).toEqual([]);
+  await limit.press("Tab");
+  await expect.poll(() => updates).toEqual([{ runs_limit_gb: 12 }]);
+  await expect(card.getByText("上限要大于 0，没有保存")).toHaveCount(0);
   // Failures.
   await page.unroute("**/api/storage_cleanup");
   await page.route("**/api/storage_cleanup", fail(500));
