@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Manager};
-use wq_service::{Context, ErrorBody, Exit};
+use wq_service::{Context, ErrorBody, Exit, folders};
 
 /// `invoke("op", {name, request})`: the operation's result, or its ErrorBody as the error. It runs off the IPC thread,
 /// since a ported operation may compute for a while.
@@ -20,8 +20,10 @@ pub async fn op(app: AppHandle, name: String, request: Value) -> Result<Value, V
         .unwrap_or_else(|error| Err(stopped(&error.to_string())))
 }
 
-/// What the operations know of the app: its own folders, which an uninstall, an update or a cleanup may delete, so
-/// never a data root (inside_app_folder): data, local data, config, cache, logs, and the program's own folder.
+/// What the operations know of the app: the default data root (WeQuant in the user's home folder, which no sync
+/// service takes over as it may take Documents), its settings file, and its own folders, which an uninstall, an update
+/// or a cleanup may delete, so never a data root (inside_app_folder): data, local data, config, cache, logs, and the
+/// program's own folder. It names no data root, so the settings' choice or the default decides.
 pub fn context(app: &AppHandle) -> Context {
     let paths = app.path();
     let own = [
@@ -35,6 +37,8 @@ pub fn context(app: &AppHandle) -> Context {
         .ok()
         .and_then(|exe| exe.parent().map(PathBuf::from));
     Context {
+        default_home: paths.home_dir().ok().map(|home| home.join(folders::DEFAULT_HOME)),
+        settings: paths.app_config_dir().ok().map(|config| config.join("settings.json")),
         protected_dirs: own.into_iter().filter_map(Result::ok).chain(program).collect(),
         ..Context::default()
     }

@@ -174,6 +174,15 @@ def cases() -> list[Case]:
     ]
     found += [Case(op, json.dumps(r).encode()) for op, r in requests]
     found += [Case("nothing", b"{}"), Case("data_build", b'{"anything": 1}', UNTYPED)]
+    found += [  # refused only: an accepted body would run the operation, which writes the user's settings
+        Case("setup_status", b'{"x": 1}'),
+        Case("setup_save", b'{"years": 2}'),
+        Case("setup_save", b'{"source": "web", "job_id": "x"}'),
+        Case("setup_save", b'{"clear": 2}'),
+        Case("data_use_home", b"{}"),
+        Case("data_use_home", b'{"path": 5}'),
+        Case("data_use_home", b'{"path": "/x", "empty_ok": "maybe"}'),
+    ]
     return found
 
 

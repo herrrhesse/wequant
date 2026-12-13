@@ -7,8 +7,9 @@ Homes: the demo home (tools.demo_home, seed 7 whole and seed 11 layered) and fou
 1996 bands, the 2014 first-day bands and the 2012 delisting rules, STAR and ChiNext's 2020 reform with the BSE and
 the 2020 delisting rules, the main board's 2023 reform and its 2026 ST band. They hold every board, suspended and
 missing days, days without a daily_status row (some at a data span's ends), dropped bars, unknown prev closes, prices under one yuan, ST spans,
-new listings, unknown and early listing dates, delisted codes with and without 退 or a delist_date, breaches (each
-voided by its own record) and voids on bars inside their limits.
+new listings, unknown and early listing dates, delisted codes with and without 退 or a delist_date, one delisted at a
+last close of exactly one yuan (not forced), breaches (each voided by its own record) and voids on bars inside their
+limits.
 
 Synthetic data only, fixed seeds; generated, not committed (D20): uv run python -m tools.fixtures derive.
 """
@@ -43,10 +44,11 @@ MAIN = ["600010.SH", "600020.SH", "601030.SH", "603040.SH", "605050.SH", "600060
 CHINEXT = ["300130.SZ", "300140.SZ", "300150.SZ", "301160.SZ", "301170.SZ", "300180.SZ"]
 STAR = ["688190.SH", "688200.SH", "688210.SH", "689220.SH", "688230.SH", "688240.SH"]
 BSE = ["830250.BJ", "430260.BJ", "870270.BJ", "920280.BJ", "830290.BJ", "430300.BJ"]
+AT_FACE_VALUE = "600990.SH"  # delisted at a last close of exactly one yuan: a merger, not forced (面值退市 is below)
 ERAS = {  # name: seed, first and last weekday, codes
     "era-1996": (11, dt.date(1995, 6, 1), dt.date(1998, 6, 30), MAIN),
     "era-2014": (12, dt.date(2012, 3, 1), dt.date(2015, 3, 31), MAIN + CHINEXT),
-    "era-2020": (13, dt.date(2018, 9, 3), dt.date(2021, 9, 30), MAIN + CHINEXT + STAR + BSE),
+    "era-2020": (13, dt.date(2018, 9, 3), dt.date(2021, 9, 30), MAIN + CHINEXT + STAR + BSE + [AT_FACE_VALUE]),
     "era-2023": (14, dt.date(2022, 9, 1), dt.date(2026, 11, 30), MAIN + CHINEXT + STAR + BSE),
 }
 DEMOS = {"demo-7": (7, "all"), "demo-11-layered": (11, "layered")}
@@ -104,7 +106,7 @@ def synthetic(home: Path, seed: int, first: dt.date, last: dt.date, codes: list[
     days = [d for d in weekdays if rng.random() > 0.03]
     rows = {name: [] for name in ("securities", "bars", "daily_status", "adj_factor", "data_issues")}
     for i, code in enumerate(codes):
-        _stock(rng, i, code, days, rows)
+        (_at_face_value if code == AT_FACE_VALUE else _stock)(rng, i, code, days, rows)
     tables = {"calendar": pl.DataFrame({"date": days}), **{name: pl.DataFrame(found) for name, found in rows.items()}}
     tables |= {name: pl.DataFrame(schema=TABLES[name].schema) for name in ("index_bars", "index_members")}
     store = Store(home, clock=lambda: STAMP)
@@ -145,6 +147,20 @@ def _stock(rng: np.random.Generator, i: int, code: str, days: list[dt.date], row
             rows["daily_status"].append(
                 {"code": code, "date": day, "tradestatus": reported, "is_st": st[0] <= t <= st[1]}
             )
+
+
+def _at_face_value(rng: np.random.Generator, i: int, code: str, days: list[dt.date], rows: dict[str, list]) -> None:
+    """A named code listed on the first day that trades at 1.00 yuan for 20 days, then leaves with a delist_date."""
+    end = 19
+    span = {"first_date": days[0], "last_date": days[end], "list_date": days[0]}
+    listing = {"delist_date": days[end] + dt.timedelta(days=7), "name": f"股票{i}"}
+    rows["securities"].append({"code": code, "exchange": code[-2:], "board": board(code), **span, **listing})
+    rows["adj_factor"].append({"code": code, "ex_date": days[0], "factor": 1.0})
+    for t in range(end + 1):
+        bar = dict.fromkeys(("open", "high", "low", "close"), 1000)
+        known = {"preclose": None if t == 0 else 1000, "preclose_derived": False, "tradestatus": 1, "source": "fixture"}
+        rows["bars"].append({"code": code, "date": days[t], **bar, "volume": 1000, "amount": 1000.0, **known})
+        rows["daily_status"].append({"code": code, "date": days[t], "tradestatus": 1, "is_st": False})
 
 
 def _bar(rng: np.random.Generator, code: str, day: dt.date, pre: int, preclose: int | None, bars: list) -> int:

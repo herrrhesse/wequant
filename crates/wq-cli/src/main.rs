@@ -28,9 +28,17 @@ enum Command {
     Op {
         /// The operation's name, as in the schema snapshot (e.g. data_status).
         name: String,
-        /// Data root (default: $WEQUANT_HOME, else ~/.wequant).
+        /// Data root (default: $WEQUANT_HOME, else ~/WeQuant, the App's default).
         #[arg(long)]
         home: Option<PathBuf>,
+        /// The App's settings file, where setup_save and data_use_home remember the setup and the data root; without
+        /// one they fail, and setup_status finds nothing saved.
+        #[arg(long)]
+        settings: Option<PathBuf>,
+        /// A folder of the App's own (program, settings, cache, log), refused as a data root with what is inside it;
+        /// may be given more than once.
+        #[arg(long, value_parser = absolute)]
+        protected: Vec<PathBuf>,
     },
     /// Check an App data directory (docs/app-format.md), every version its roles keep (current, previous, candidate,
     /// reliable): print every problem and a summary; exit 0 without errors, 1 with errors.
@@ -55,7 +63,12 @@ enum Command {
 
 fn main() -> ExitCode {
     match Cli::parse().command {
-        Command::Op { name, home } => op_main(&name, home),
+        Command::Op {
+            name,
+            home,
+            settings,
+            protected,
+        } => op_main(&name, op::context(home, settings, protected)),
         Command::Validate {
             dir,
             no_hashes,
@@ -92,13 +105,18 @@ fn rederive(dir: &Path) -> wq_data::merge::Result<serde_json::Value> {
     Ok(serde_json::json!({ "version": version, "parent": parent, "delistings_changed": changed }))
 }
 
-fn op_main(name: &str, home: Option<PathBuf>) -> ExitCode {
+/// A folder as the operations compare folders: absolute, ~ expanded, . and .. resolved.
+fn absolute(text: &str) -> Result<PathBuf, String> {
+    wq_service::folders::normalized(Path::new(text)).map_err(|error| error.to_string())
+}
+
+fn op_main(name: &str, context: wq_service::Context) -> ExitCode {
     let mut request = Vec::new();
     if let Err(error) = std::io::stdin().read_to_end(&mut request) {
         eprintln!("wq: cannot read stdin: {error}");
         return ExitCode::from(wq_service::Exit::Usage.code());
     }
-    let answer = op::run(name, &request, home);
+    let answer = op::run(name, &request, &context);
     let exit = op::exit_of(&answer);
     println!("{}", answer.unwrap_or_else(|failure| failure));
     ExitCode::from(exit)
