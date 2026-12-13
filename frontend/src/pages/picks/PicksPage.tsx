@@ -108,6 +108,8 @@ export function PicksPage({ route }: { route: PicksRoute }) {
             策略
             <select className="select" aria-label="策略" value={useDraft ? "__draft" : (id ?? "")} onChange={(e) => (e.target.value === "__draft" ? go({ draft: true }) : go({ id: e.target.value }))}>
               {stored && <option value="__draft">策略页的草稿：{stored.name}</option>}
+              {/* A link to a strategy no longer saved (deleted, or from elsewhere): the selector says so rather than show the draft. */}
+              {!useDraft && id && list.isSuccess && !list.data.rows.some((s) => s.id === id) && <option value={id}>（没有这个策略）</option>}
               {(list.data?.rows ?? []).map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}
@@ -363,6 +365,9 @@ function Rejects({ r, step, back, pick, units }: { r: ScreenResult; step: string
   const L = useLabels();
   const rows = r.rejects.filter((x) => x.step === step);
   const kind = rows[0]?.kind ?? "condition";
+  const reasons = rows.map((x) => why(x, units, r));
+  // Some steps (剔除 ST, 剔除次新股, no bar) come with no value or requirement from the backend: no empty column then.
+  const withReasons = reasons.some((s) => s !== "");
   return (
     <>
       <div className="card-head">
@@ -380,18 +385,18 @@ function Rejects({ r, step, back, pick, units }: { r: ScreenResult; step: string
             <tr>
               <th>股票</th>
               <th>被剔除在</th>
-              <th>实际值和要求</th>
+              {withReasons && <th>实际值和要求</th>}
             </tr>
           </thead>
           <tbody>
-            {rows.map((x) => (
+            {rows.map((x, i) => (
               <tr key={x.code} className="clickable" onClick={() => pick(x.code)}>
                 <td><Stock code={x.code} name={x.name} to={href.stock(x.code, { date: r.date, from: "picks" })} /></td>
                 <td>
                   {stepName(x.step, x.kind, L.of)}
                   <PeriodTag value={r.periods?.[x.step]} />
                 </td>
-                <td className="sub num">{why(x, units, r)}</td>
+                {withReasons && <td className="sub num">{reasons[i]}</td>}
               </tr>
             ))}
           </tbody>
