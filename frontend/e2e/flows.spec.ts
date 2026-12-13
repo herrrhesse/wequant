@@ -2614,6 +2614,7 @@ test("compare, what else differs: only the settings (the sell rules and the sent
   // Only a setting: the commission rate.
   await page.goto(`#/backtest?run=${plain}&cmp=${plain},${dearer}`);
   await expect(rows("设置不同")).toHaveText(["佣金率0.00030.001"]);
+  await expect(cmp.getByText("两次的设置和策略都一样")).toHaveCount(0);
   await expect(section("卖出规则不同")).toHaveCount(0);
   await expect(section("策略不同")).toHaveCount(0);
   // Only the sell rules: strategy_summary says the same of both, so the sentences are left out.
@@ -2621,14 +2622,16 @@ test("compare, what else differs: only the settings (the sell rules and the sent
   await expect(rows("卖出规则不同")).toHaveText(["卖出方式调仓时不再入选就卖入选只决定买入", "止损不设10%", "持满卖出不设40 个交易日"]);
   await expect(section("设置不同")).toHaveCount(0);
   await expect(section("策略不同")).toHaveCount(0);
-  // Nothing: no section, and the numbers say they are alike.
+  // Nothing: no section; the inputs say they are alike, and so do the numbers (in the metrics' place).
   await page.goto(`#/backtest?run=${plain}&cmp=${plain},${twin}`);
+  await expect(cmp.getByText("两次的设置和策略都一样")).toBeVisible();
   await expect(cmp.getByText("两次的指标都一样")).toBeVisible();
   for (const name of ["设置不同", "策略不同", "卖出规则不同"]) await expect(section(name)).toHaveCount(0);
 });
 
 test("a run made from content several saved strategies share is named by all of them, the rest counted past two; none is guessed", async ({ page, request }) => {
-  const shared = { top_n: 7 };
+  // Content no other test saves: a filter named after this run.
+  const shared = { filters: [{ ...spec.filters[0], name: `同内容-${STAMP}` }] };
   const names = ["同甲", "同乙", "同丙"].map((n) => `${n}-${STAMP}`);
   const ids: string[] = [];
   for (const n of names.slice(0, 2)) ids.push(await savedVariant(request, n, shared));

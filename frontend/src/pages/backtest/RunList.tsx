@@ -213,14 +213,15 @@ export function Compare({ ids, nameOf }: { ids: string[]; nameOf: NameOf }) {
   );
 }
 
-/** What else two runs differ in: their settings, and for two strategies the backend's sentences and the sell rules
- * (which the sentences leave out), each listing only what differs. */
+/** What else two runs differ in, their inputs: the settings, and for two strategies the backend's sentences and the
+ * sell rules (which the sentences leave out), each listing only what differs; alike, said so. */
 function Differences({ a, b }: { a: RunDetail; b: RunDetail }) {
   const L = useLabels();
   const words: Words = { of: L.of, index: indexName };
   const settings = settingsDiff(a, b, words);
   const strategies = a.strategy_hash !== b.strategy_hash;
   const sell = strategies ? sellDiff(a.strategy.sell, b.strategy.sell, words) : [];
+  if (!settings.length && !strategies) return <span className="small">两次的设置和策略都一样</span>;
   return (
     <>
       {settings.length > 0 && <DiffTable title="设置不同" rows={settings} />}

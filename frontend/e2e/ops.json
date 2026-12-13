@@ -106,19 +106,6 @@
   "strategy_validate",
   "strategy_versions"
  ],
- "flows.spec.ts › backtest day card off the run's days › a date that is not one of the run's days says so, with what to pick": [
-  "data_calendar",
-  "data_resolve_list",
-  "data_status",
-  "jobs_list",
-  "labels",
-  "runs_day",
-  "runs_list",
-  "runs_show",
-  "setup_status",
-  "strategy_list",
-  "strategy_show"
- ],
  "flows.spec.ts › backtest day card: a date that is not one of the run's days is said so without asking the backend, with the trading days before and after it; past either end, the one there is": [
   "data_calendar",
   "data_resolve_list",
