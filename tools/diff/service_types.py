@@ -39,6 +39,7 @@ PORTED = ("labels", "schema", "formula_vocab", "strategy_schema")
 CORE = "the core's strategy checks (Strategy.from_form) add details for an inline strategy pydantic refuses (P4)"
 UNTYPED = "the operations outside this track have no request types in Rust yet: any request gets not_ported unchecked"
 LOSSY = "wq op reads the body into a serde_json Value: no NaN or infinity, no int beyond 64 bits, keys sorted"
+TOO_DEEP = "the App refuses a body nesting deeper than 1000 levels (wq_service::app_only::DIFFERENT_ANSWERS)"
 
 
 @dataclass(frozen=True)
@@ -173,6 +174,7 @@ def cases() -> list[Case]:
         ("schema", {"operations": True}),
     ]
     found += [Case(op, json.dumps(r).encode()) for op, r in requests]
+    found += _deep_cases()
     found += [Case("nothing", b"{}"), Case("data_build", b'{"anything": 1}', UNTYPED)]
     found += [  # refused only: an accepted body would run the operation, which writes the user's settings
         Case("setup_status", b'{"x": 1}'),
@@ -183,6 +185,34 @@ def cases() -> list[Case]:
         Case("data_use_home", b'{"path": 5}'),
         Case("data_use_home", b'{"path": "/x", "empty_ok": "maybe"}'),
     ]
+    return found
+
+
+def _nested(depth: int, leaf=None, key: str | None = None):
+    """leaf inside depth lists, or depth objects of one key when key is given."""
+    for _ in range(depth):
+        leaf = [leaf] if key is None else {key: leaf}
+    return leaf
+
+
+def _deep_cases() -> list[Case]:
+    """Deep requests: pydantic validates a JsonValue to 255 levels, json.loads reads 9,996, the App 1,000."""
+    mixed = [{"k": [_nested(126, "x")]}]  # lists and objects in turn
+    forms = [
+        [_nested(254, "x")],
+        [_nested(255, "x")],
+        [_nested(300, "x")],
+        [_nested(254, [])],
+        [_nested(255, [])],
+        [_nested(255, 1, key="k")],
+        [_nested(254, "x"), [_nested(254, "x"), _nested(300)], {"a": _nested(260), "b": 1}],
+        [_nested(126, mixed)],
+    ]
+    found = [Case("formula_format", json.dumps({"forms": f}).encode()) for f in forms]
+    found += [Case("jobs_start", json.dumps({"kind": "backtest", "request": {"z": _nested(depth)}}).encode())
+              for depth in (254, 255)]  # fmt: skip
+    found += [Case("labels", json.dumps({"a": _nested(999)}).encode())]  # 1,000 levels with the body's object
+    found += [Case("labels", json.dumps({"a": _nested(1000)}).encode(), TOO_DEEP)]
     return found
 
 

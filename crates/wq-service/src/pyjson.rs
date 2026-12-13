@@ -77,23 +77,75 @@ impl From<serde_json::Value> for PyValue {
     }
 }
 
-/// json.JSONDecodeError: the message and where, as str() gives it.
+/// The most levels of lists and objects a body may nest. json.loads reads 9,996 (Python 3.12's C recursion limit);
+/// beyond 1,000 the App refuses instead, so that reading, checking and dropping a request stay within a 2 MB stack
+/// (wq_service::app_only::DIFFERENT_ANSWERS).
+pub const MAX_DEPTH: usize = 1000;
+
+/// json.JSONDecodeError: the message and where, as str() gives it; or a body nesting deeper than MAX_DEPTH.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DecodeError {
     pub msg: String,
-    pub pos: usize,
-    text: String,
+    /// Where, in characters, and the text; None for a body nesting too deep.
+    place: Option<(usize, String)>,
+}
+
+/// Whether a value nests deeper than MAX_DEPTH, counted without recursion (a deeper one would overflow the stack of
+/// the recursive conversions and drops it meets).
+pub fn nests_too_deep(value: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    let mut todo = vec![(value, 0)];
+    while let Some((value, depth)) = todo.pop() {
+        let items: Box<dyn Iterator<Item = &Value>> = match value {
+            Value::Array(items) => Box::new(items.iter()),
+            Value::Object(map) => Box::new(map.values()),
+            _ => continue,
+        };
+        if depth == MAX_DEPTH {
+            return true;
+        }
+        todo.extend(items.map(|item| (item, depth + 1)));
+    }
+    false
+}
+
+/// Drop a value without recursion: serde_json's own drop recurses once per level.
+pub fn drop_flat(value: serde_json::Value) {
+    use serde_json::Value;
+    let mut todo = vec![value];
+    while let Some(value) = todo.pop() {
+        match value {
+            Value::Array(items) => todo.extend(items),
+            Value::Object(map) => todo.extend(map.into_iter().map(|(_, item)| item)),
+            _ => {}
+        }
+    }
+}
+
+impl DecodeError {
+    pub fn too_deep() -> DecodeError {
+        let msg = format!("it nests deeper than {MAX_DEPTH} levels");
+        DecodeError { msg, place: None }
+    }
+
+    /// Whether the body nests deeper than MAX_DEPTH.
+    pub fn is_too_deep(&self) -> bool {
+        self.place.is_none()
+    }
 }
 
 impl fmt::Display for DecodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let before: Vec<char> = self.text.chars().take(self.pos).collect();
+        let Some((pos, text)) = &self.place else {
+            return f.write_str(&self.msg);
+        };
+        let before: Vec<char> = text.chars().take(*pos).collect();
         let line = before.iter().filter(|c| **c == '\n').count() + 1;
         let col = match before.iter().rposition(|c| *c == '\n') {
-            Some(at) => self.pos - at,
-            None => self.pos + 1,
+            Some(at) => pos - at,
+            None => pos + 1,
         };
-        write!(f, "{}: line {} column {} (char {})", self.msg, line, col, self.pos)
+        write!(f, "{}: line {} column {} (char {})", self.msg, line, col, pos)
     }
 }
 
@@ -225,10 +277,10 @@ fn utf8(mut bytes: &[u8]) -> Result<String, String> {
 pub fn loads(text: &str) -> Result<PyValue, DecodeError> {
     let chars: Vec<char> = text.chars().collect();
     if chars.first() == Some(&'\u{feff}') {
-        let parser = Parser { s: &chars, text };
+        let parser = Parser::new(&chars, text);
         return Err(parser.error("Unexpected UTF-8 BOM (decode using utf-8-sig)", 0));
     }
-    let parser = Parser { s: &chars, text };
+    let parser = Parser::new(&chars, text);
     let start = parser.ws(0);
     let (value, end) = parser
         .scan(start)?
@@ -245,14 +297,35 @@ struct Parser<'a> {
     text: &'a str,
 }
 
+/// A list or an object being read: what it holds so far; an object also the key whose value is read next.
+enum Open {
+    List(Vec<PyValue>),
+    Dict(Vec<(String, PyValue)>, String),
+}
+
+/// What follows a list's or an object's opening bracket: it is empty, or its first value starts at an index.
+enum Opened {
+    Empty(PyValue, usize),
+    First(Open, usize),
+}
+
+/// What follows a value inside a list or an object: another value starting at an index, or the closing bracket.
+enum Next {
+    Value(usize),
+    Closed(usize),
+}
+
 type Scanned = Option<(PyValue, usize)>;
 
-impl Parser<'_> {
+impl<'a> Parser<'a> {
+    fn new(s: &'a [char], text: &'a str) -> Parser<'a> {
+        Parser { s, text }
+    }
+
     fn error(&self, msg: &str, pos: usize) -> DecodeError {
         DecodeError {
             msg: msg.to_string(),
-            pos,
-            text: self.text.to_string(),
+            place: Some((pos, self.text.to_string())),
         }
     }
 
@@ -277,14 +350,66 @@ impl Parser<'_> {
     }
 
     /// scanner.scan_once: the value at idx and where it ends; None (StopIteration) when no value starts there.
-    fn scan(&self, idx: usize) -> Result<Scanned, DecodeError> {
+    ///
+    /// The lists and objects being read are kept on a stack of their own, not the thread's: Python's scanner recurses
+    /// once per level, which takes kilobytes of a debug build's stack. Past MAX_DEPTH open ones it fails too_deep.
+    fn scan(&self, mut idx: usize) -> Result<Scanned, DecodeError> {
+        let mut open: Vec<Open> = Vec::new();
+        loop {
+            let (mut value, mut end) = match self.at(idx) {
+                Some(bracket @ ('{' | '[')) => {
+                    if open.len() == MAX_DEPTH {
+                        return Err(DecodeError::too_deep());
+                    }
+                    let opened = if bracket == '{' {
+                        self.object(idx + 1)?
+                    } else {
+                        self.array(idx + 1)
+                    };
+                    match opened {
+                        Opened::Empty(value, end) => (value, end),
+                        Opened::First(container, first) => {
+                            open.push(container);
+                            idx = first;
+                            continue;
+                        }
+                    }
+                }
+                _ => match self.scalar(idx)? {
+                    Some(found) => found,
+                    None if open.is_empty() => return Ok(None),
+                    None => return Err(self.error("Expecting value", idx)),
+                },
+            };
+            loop {
+                let Some(container) = open.last_mut() else {
+                    return Ok(Some((value, end)));
+                };
+                match self.after(container, value, end)? {
+                    Next::Value(next) => {
+                        idx = next;
+                        break;
+                    }
+                    Next::Closed(after) => {
+                        value = match open.pop() {
+                            Some(Open::List(values)) => PyValue::List(values),
+                            Some(Open::Dict(pairs, _)) => PyValue::Dict(pairs),
+                            None => unreachable!("a container was open"),
+                        };
+                        end = after;
+                    }
+                }
+            }
+        }
+    }
+
+    /// A value that is not a list or an object at idx; None when none starts there.
+    fn scalar(&self, idx: usize) -> Result<Scanned, DecodeError> {
         let Some(c) = self.at(idx) else {
             return Ok(None);
         };
         match c {
             '"' => return self.string(idx + 1).map(|(s, end)| Some((PyValue::Str(s), end))),
-            '{' => return self.object(idx + 1).map(Some),
-            '[' => return self.array(idx + 1).map(Some),
             'n' if self.starts(idx, "null") => return Ok(Some((PyValue::Null, idx + 4))),
             't' if self.starts(idx, "true") => return Ok(Some((PyValue::Bool(true), idx + 4))),
             'f' if self.starts(idx, "false") => return Ok(Some((PyValue::Bool(false), idx + 5))),
@@ -417,8 +542,8 @@ impl Parser<'_> {
             .try_fold(0u32, |n, c| c.to_digit(16).map(|d| n * 16 + d))
     }
 
-    fn object(&self, mut end: usize) -> Result<(PyValue, usize), DecodeError> {
-        let mut pairs: Vec<(String, PyValue)> = Vec::new();
+    /// An object after its '{': empty, or its first key read and where its value starts.
+    fn object(&self, mut end: usize) -> Result<Opened, DecodeError> {
         let mut next = self.at(end);
         if next != Some('"') {
             if Self::is_ws(next) {
@@ -426,66 +551,71 @@ impl Parser<'_> {
                 next = self.at(end);
             }
             if next == Some('}') {
-                return Ok((PyValue::Dict(pairs), end + 1));
+                return Ok(Opened::Empty(PyValue::Dict(Vec::new()), end + 1));
             } else if next != Some('"') {
                 return Err(self.error("Expecting property name enclosed in double quotes", end));
             }
         }
-        end += 1;
-        loop {
-            let (key, after) = self.string(end)?;
-            end = after;
-            if self.at(end) != Some(':') {
-                end = self.ws(end);
-                if self.at(end) != Some(':') {
-                    return Err(self.error("Expecting ':' delimiter", end));
-                }
-            }
-            end = self.ws(end + 1);
-            let (value, after) = self.scan(end)?.ok_or_else(|| self.error("Expecting value", end))?;
-            end = after;
-            match pairs.iter_mut().find(|(k, _)| *k == key) {
-                Some(pair) => pair.1 = value,
-                None => pairs.push((key, value)),
-            }
-            end = self.ws(end);
-            let next = self.at(end);
-            end += 1;
-            if next == Some('}') {
-                break;
-            } else if next != Some(',') {
-                return Err(self.error("Expecting ',' delimiter", end - 1));
-            }
-            end = self.ws(end);
-            let next = self.at(end);
-            end += 1;
-            if next != Some('"') {
-                return Err(self.error("Expecting property name enclosed in double quotes", end - 1));
-            }
-        }
-        Ok((PyValue::Dict(pairs), end))
+        let (key, first) = self.key(end + 1)?;
+        Ok(Opened::First(Open::Dict(Vec::new(), key), first))
     }
 
-    fn array(&self, mut end: usize) -> Result<(PyValue, usize), DecodeError> {
-        let mut values = Vec::new();
-        end = self.ws(end);
-        if self.at(end) == Some(']') {
-            return Ok((PyValue::List(values), end + 1));
-        }
-        loop {
-            let (value, after) = self.scan(end)?.ok_or_else(|| self.error("Expecting value", end))?;
-            values.push(value);
-            end = self.ws(after);
-            let next = self.at(end);
-            end += 1;
-            if next == Some(']') {
-                break;
-            } else if next != Some(',') {
-                return Err(self.error("Expecting ',' delimiter", end - 1));
-            }
+    /// A key from just after its opening quote, its ':' and the blanks after it: the key and where its value starts.
+    fn key(&self, start: usize) -> Result<(String, usize), DecodeError> {
+        let (key, mut end) = self.string(start)?;
+        if self.at(end) != Some(':') {
             end = self.ws(end);
+            if self.at(end) != Some(':') {
+                return Err(self.error("Expecting ':' delimiter", end));
+            }
         }
-        Ok((PyValue::List(values), end))
+        Ok((key, self.ws(end + 1)))
+    }
+
+    /// A list after its '[': empty, or where its first value starts.
+    fn array(&self, end: usize) -> Opened {
+        let end = self.ws(end);
+        if self.at(end) == Some(']') {
+            return Opened::Empty(PyValue::List(Vec::new()), end + 1);
+        }
+        Opened::First(Open::List(Vec::new()), end)
+    }
+
+    /// value, ending at end, put in the container being read; then its ',' and where the next value starts (after the
+    /// next key in an object), or its closing bracket.
+    fn after(&self, container: &mut Open, value: PyValue, end: usize) -> Result<Next, DecodeError> {
+        let close = match container {
+            Open::List(values) => {
+                values.push(value);
+                ']'
+            }
+            Open::Dict(pairs, key) => {
+                let key = std::mem::take(key);
+                match pairs.iter_mut().find(|(k, _)| *k == key) {
+                    Some(pair) => pair.1 = value,
+                    None => pairs.push((key, value)),
+                }
+                '}'
+            }
+        };
+        let mut end = self.ws(end);
+        let next = self.at(end);
+        end += 1;
+        if next == Some(close) {
+            return Ok(Next::Closed(end));
+        } else if next != Some(',') {
+            return Err(self.error("Expecting ',' delimiter", end - 1));
+        }
+        end = self.ws(end);
+        let Open::Dict(_, key) = container else {
+            return Ok(Next::Value(end));
+        };
+        if self.at(end) != Some('"') {
+            return Err(self.error("Expecting property name enclosed in double quotes", end));
+        }
+        let (next_key, start) = self.key(end + 1)?;
+        *key = next_key;
+        Ok(Next::Value(start))
     }
 }
 

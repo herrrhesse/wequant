@@ -74,6 +74,9 @@ fn fail<T>(kind: &'static str, message: impl Into<String>) -> Check<T> {
     Err((kind, message.into()))
 }
 
+/// The most levels pydantic validates a JsonValue to (pydantic-core's recursion guard).
+const JSON_DEPTH: usize = 255;
+
 struct Validator<'a> {
     defs: &'a Object,
     errors: Vec<LineError>,
@@ -86,6 +89,41 @@ impl Validator<'_> {
             message,
             loc: loc.to_vec(),
         });
+    }
+
+    /// pydantic's JsonValue at depth (1 for the field's own): any JSON, but each value nested deeper than
+    /// JSON_DEPTH levels refused (recursion_depth_exceeded), the loc naming each list ("list", index) and dict
+    /// ("dict", key) on the way.
+    fn free(&mut self, input: &PyValue, depth: usize, loc: &mut Vec<Loc>) -> Option<JsonValue> {
+        if depth > JSON_DEPTH {
+            let message = "Recursion error - maximum validation depth exceeded".to_string();
+            self.error("recursion_depth_exceeded", message, loc);
+            return None;
+        }
+        let mut step = |tag: &str, at: Loc, item: &PyValue, this: &mut Self| {
+            loc.extend([Loc::from(tag), at]);
+            let found = this.free(item, depth + 1, loc);
+            loc.truncate(loc.len() - 2);
+            found
+        };
+        match input {
+            PyValue::List(items) => {
+                let found: Vec<_> = items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| step("list", i.into(), item, self))
+                    .collect();
+                found.into_iter().collect::<Option<_>>().map(JsonValue::Array)
+            }
+            PyValue::Dict(pairs) => {
+                let found: Vec<_> = pairs
+                    .iter()
+                    .map(|(key, item)| Some((key.clone(), step("dict", key.as_str().into(), item, self)?)))
+                    .collect();
+                found.into_iter().collect::<Option<_>>().map(JsonValue::Object)
+            }
+            other => Some(to_json(other)),
+        }
     }
 
     /// A model (its def's name): a dict with its fields, no others, then its validator.
@@ -145,7 +183,7 @@ impl Validator<'_> {
         if let Some(reference) = schema.get("$ref").and_then(JsonValue::as_str) {
             let name = reference.trim_start_matches("#/$defs/");
             return if name == "JsonValue" {
-                Some(to_json(input))
+                self.free(input, 1, loc)
             } else {
                 self.model(name, input, loc)
             };

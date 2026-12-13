@@ -40,6 +40,14 @@ pub const VERSION_REASONS: &[(&str, &str)] = &[
     ),
 ];
 
+/// Answers the App gives where the Python version answers otherwise, each by its error code with why.
+pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[(
+    "not_json",
+    "a body nesting deeper than 1000 levels (wq_service::pyjson::MAX_DEPTH): json.loads reads 9,996 levels and fails \
+     past them with a plain-text 500; the App refuses past 1000 so that reading, checking and dropping a request stay \
+     well within a 2 MB stack",
+)];
+
 const APP_TITLE: &str = "WeQuant App models";
 const APP_DESCRIPTION: &str = "The operations only the desktop App has, beside service-models.schema.json, and the \
                                models only they use. From: WQ_SERVICE_BLESS=1 cargo test -p wq-service --test schema";
