@@ -711,6 +711,7 @@ pub const ERROR_CODES: &[Entry] = &[
     ("bad_name", "名称不能用", "文件夹名称为空，或者含有不能用的字符"),
     ("exists", "已经存在", "同名的文件夹已经存在"),
     ("not_a_data_root", "不是数据目录", "这个文件夹里没有 WeQuant 数据"),
+    ("python_data_root", "Python 版的数据", crate::folders::PYTHON_DATA),
     (
         "data_root_incomplete",
         "数据不完整",
@@ -725,6 +726,11 @@ pub const ERROR_CODES: &[Entry] = &[
         "inside",
         "位置互相包含",
         "新位置不能在当前数据目录里面，当前数据目录也不能在新位置里面",
+    ),
+    (
+        "inside_app_folder",
+        "在程序自己的目录里",
+        "这个文件夹在 WeQuant 自己的目录里，卸载或更新时可能被一起删掉：请换一个位置",
     ),
     ("no_space", "空间不够", "新位置所在的磁盘可用空间不够放下这些数据"),
     (

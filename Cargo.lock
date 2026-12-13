@@ -5231,11 +5231,14 @@ version = "0.1.0"
 dependencies = [
  "indexmap 2.15.0",
  "regex",
+ "rustix",
  "schemars 1.2.3",
  "serde",
  "serde_json",
  "speedate",
  "strum",
+ "windows-sys 0.61.2",
+ "wq-store",
 ]
 
 [[package]]

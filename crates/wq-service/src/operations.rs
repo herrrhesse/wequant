@@ -151,6 +151,7 @@ operations! {
     settings_update: SettingsUpdate => SettingsOut;
     labels: LabelsRequest => Labels = ops::labels::labels;
     schema: SchemaRequest => ServiceSchema = ops::schema;
+    folder_check: FolderCheckRequest => FolderCheck = ops::folder_check::folder_check;
 }
 
 /// The operation called name.

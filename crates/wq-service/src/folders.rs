@@ -1,0 +1,268 @@
+//! What a folder holds, as the App sees it when the user picks a data root (folder_check, data_use_home): nothing,
+//! the App's data, the Python version's, data it cannot open, or other files. Reading a folder never writes to it.
+
+use std::fs;
+use std::io;
+use std::path::{Component, Path, PathBuf};
+
+use serde_json::Value;
+use wq_store::version::{MANIFEST_FORMAT, VERSION_FORMAT};
+
+use crate::models::FolderKind;
+
+/// What the App says of the Python version's data (python_data_root).
+pub const PYTHON_DATA: &str =
+    "这是 Python 版 WeQuant 的数据文件夹，桌面版读不了。请选一个空文件夹重新建库，或者选桌面版用过的数据文件夹";
+
+/// What a folder holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Holds {
+    Missing,
+    Empty,
+    AppData,
+    PythonData,
+    Incomplete(Incomplete),
+    Other,
+}
+
+/// Why the App's data in a folder cannot be opened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Incomplete {
+    /// Written before its format changed.
+    Older,
+    /// Written by a newer App.
+    Newer,
+    /// Files the current version lists are not there.
+    Missing { files: usize, version: u64 },
+    /// The manifest or the current version's file cannot be read.
+    Unreadable,
+}
+
+impl Holds {
+    pub fn kind(&self) -> FolderKind {
+        match self {
+            Holds::Missing => FolderKind::Missing,
+            Holds::Empty => FolderKind::Empty,
+            Holds::AppData => FolderKind::AppData,
+            Holds::PythonData => FolderKind::PythonData,
+            Holds::Incomplete(_) => FolderKind::Incomplete,
+            Holds::Other => FolderKind::Other,
+        }
+    }
+
+    /// Why data_use_home refuses such a folder, in Chinese; None for one it takes.
+    pub fn why(&self) -> Option<String> {
+        let why = match self {
+            Holds::Missing | Holds::Empty | Holds::AppData => return None,
+            Holds::PythonData => PYTHON_DATA.to_string(),
+            Holds::Incomplete(Incomplete::Older) => {
+                "这里的数据格式旧了，桌面版读不了，需要重新建库：请选一个空文件夹".to_string()
+            }
+            Holds::Incomplete(Incomplete::Newer) => {
+                "这里的数据是更新的桌面版写的，这个版本打不开：请先更新桌面版".to_string()
+            }
+            Holds::Incomplete(Incomplete::Missing { files, version }) => format!(
+                "这里的数据缺了 {files} 个文件（版本 {version}），打不开：请选别的文件夹，或者选一个空文件夹重新建库"
+            ),
+            Holds::Incomplete(Incomplete::Unreadable) => {
+                "这里的数据版本记录读不出来，打不开：请选别的文件夹，或者选一个空文件夹重新建库".to_string()
+            }
+            Holds::Other => "这个文件夹里有别的文件，没有 WeQuant 数据：请选一个空文件夹，或者新建一个".to_string(),
+        };
+        Some(why)
+    }
+}
+
+/// path as every data root is written (Python's paths.absolute): ~ expanded, absolute, "." and ".." resolved by name,
+/// no separator at the end. Symbolic links stay as they are, and Windows paths get no \\?\ (canonicalize adds it).
+pub fn normalized(path: &str) -> io::Result<PathBuf> {
+    Ok(lexical(&std::path::absolute(expanded(path))?))
+}
+
+fn expanded(path: &str) -> PathBuf {
+    let rest = path
+        .strip_prefix('~')
+        .filter(|rest| rest.is_empty() || rest.starts_with('/') || rest.starts_with(std::path::MAIN_SEPARATOR));
+    match (rest, std::env::home_dir()) {
+        (Some(rest), Some(home)) => home.join(rest.trim_start_matches(['/', std::path::MAIN_SEPARATOR])),
+        _ => PathBuf::from(path),
+    }
+}
+
+/// An absolute path with "." and ".." resolved by name (".." at the root stays at the root).
+fn lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// The protected folder that folder is or is inside of: compared part by part (io.x2 is not inside io.x), without
+/// case on Windows, whose paths ignore it.
+pub fn protected<'a>(folder: &Path, protected: &'a [PathBuf]) -> Option<&'a Path> {
+    protected
+        .iter()
+        .find(|outer| within(folder, outer, cfg!(windows)))
+        .map(PathBuf::as_path)
+}
+
+fn within(inner: &Path, outer: &Path, fold_case: bool) -> bool {
+    let parts = |path: &Path| -> Vec<String> {
+        lexical(path)
+            .components()
+            .map(|c| {
+                let part = c.as_os_str().to_string_lossy();
+                if fold_case {
+                    part.to_lowercase()
+                } else {
+                    part.into_owned()
+                }
+            })
+            .collect()
+    };
+    parts(inner).starts_with(&parts(outer))
+}
+
+/// What folder holds; NotADirectory for a file, the system's error for a folder it cannot read.
+pub fn holds(folder: &Path) -> io::Result<Holds> {
+    match fs::metadata(folder) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Holds::Missing),
+        Err(e) => return Err(e),
+        Ok(found) if !found.is_dir() => return Err(io::ErrorKind::NotADirectory.into()),
+        Ok(_) => {}
+    }
+    if fs::read_dir(folder)?.next().transpose()?.is_none() {
+        return Ok(Holds::Empty);
+    }
+    let manifest = folder.join("manifest.json");
+    if manifest.is_file() {
+        return Ok(of_manifest(folder, &fs::read(&manifest)?));
+    }
+    if python_versions(folder) {
+        return Ok(Holds::PythonData);
+    }
+    Ok(Holds::Other)
+}
+
+/// The Python version's manifest always lists its tables; the App's names its format instead.
+fn of_manifest(folder: &Path, text: &[u8]) -> Holds {
+    let Ok(Value::Object(head)) = serde_json::from_slice(text) else {
+        return Holds::Incomplete(Incomplete::Unreadable);
+    };
+    if head.contains_key("tables") {
+        return Holds::PythonData;
+    }
+    match head.get("format").and_then(Value::as_u64) {
+        Some(format) => app_data(folder, format),
+        None => Holds::Incomplete(Incomplete::Unreadable),
+    }
+}
+
+/// The Python version's kept versions without a current manifest (relocate.is_data_root).
+fn python_versions(folder: &Path) -> bool {
+    fs::read_dir(folder.join("manifests")).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name.starts_with("manifest.v") && name.ends_with(".json")
+        })
+    })
+}
+
+/// The App's data with a manifest of that format: complete when the current version opens and all its files are
+/// there.
+fn app_data(folder: &Path, format: u64) -> Holds {
+    if let Some(stale) = stale(format, MANIFEST_FORMAT) {
+        return Holds::Incomplete(stale);
+    }
+    let Ok(Some(manifest)) = wq_store::read_manifest(folder) else {
+        return Holds::Incomplete(Incomplete::Unreadable);
+    };
+    let version_file = folder.join("versions").join(format!("{}.json", manifest.current));
+    let format = fs::read(&version_file)
+        .ok()
+        .and_then(|text| serde_json::from_slice::<Value>(&text).ok())
+        .and_then(|doc| doc.get("format").and_then(Value::as_u64));
+    if let Some(stale) = format.and_then(|format| stale(format, VERSION_FORMAT)) {
+        return Holds::Incomplete(stale);
+    }
+    let Ok(version) = wq_store::read_version(folder, manifest.current) else {
+        return Holds::Incomplete(Incomplete::Unreadable);
+    };
+    let files = version
+        .all_files()
+        .iter()
+        .filter(|(path, ..)| !folder.join(path).is_file())
+        .count();
+    if files > 0 {
+        return Holds::Incomplete(Incomplete::Missing {
+            files,
+            version: manifest.current,
+        });
+    }
+    Holds::AppData
+}
+
+fn stale(found: u64, reads: u32) -> Option<Incomplete> {
+    match found.cmp(&u64::from(reads)) {
+        std::cmp::Ordering::Less => Some(Incomplete::Older),
+        std::cmp::Ordering::Greater => Some(Incomplete::Newer),
+        std::cmp::Ordering::Equal => None,
+    }
+}
+
+/// The bytes of every file under folder; symbolic links are not followed, nor counted.
+pub fn data_bytes(folder: &Path) -> io::Result<u64> {
+    let mut total = 0;
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            total += data_bytes(&entry.path())?;
+        } else if kind.is_file() {
+            total += entry.metadata()?.len();
+        }
+    }
+    Ok(total)
+}
+
+/// Whether folder holds a folder (false for one that is missing or cannot be read).
+pub fn has_dirs(folder: &Path) -> bool {
+    fs::read_dir(folder).is_ok_and(|entries| entries.flatten().any(|entry| entry.path().is_dir()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_is_compared_part_by_part() {
+        let outer = Path::new("/home/a/.config/io.x");
+        assert!(within(Path::new("/home/a/.config/io.x"), outer, false));
+        assert!(within(Path::new("/home/a/.config/io.x/data"), outer, false));
+        assert!(!within(Path::new("/home/a/.config/io.x2"), outer, false));
+        assert!(!within(Path::new("/home/a/.config"), outer, false));
+    }
+
+    #[test]
+    fn case_is_ignored_where_paths_ignore_it() {
+        let outer = Path::new("/Home/A/.config/IO.X");
+        assert!(within(Path::new("/home/a/.config/io.x/data"), outer, true));
+        assert!(!within(Path::new("/home/a/.config/io.x/data"), outer, false));
+        assert!(!within(Path::new("/home/a/.config/io.x2"), outer, true));
+    }
+
+    #[test]
+    fn dots_are_resolved_by_name() {
+        assert_eq!(lexical(Path::new("/a/./b/../c/")), PathBuf::from("/a/c"));
+        assert_eq!(lexical(Path::new("/../a")), PathBuf::from("/a"));
+        assert_eq!(lexical(Path::new("/")), PathBuf::from("/"));
+    }
+}

@@ -39,22 +39,6 @@ PORTED = ("labels", "schema", "formula_vocab", "strategy_schema")
 CORE = "the core's strategy checks (Strategy.from_form) add details for an inline strategy pydantic refuses (P4)"
 UNTYPED = "the operations outside this track have no request types in Rust yet: any request gets not_ported unchecked"
 LOSSY = "wq op reads the body into a serde_json Value: no NaN or infinity, no int beyond 64 bits, keys sorted"
-APP_REASONS = {  # version reasons only the App makes, after the Python reason they follow: added to its labels answer
-    "daily_update": [
-        {
-            "code": "refill",
-            "label": "用原始数据补全",
-            "template": "用原始数据补全 {days} 个交易日的格子",
-            "params": ["days"],
-        },
-        {
-            "code": "rederive",
-            "label": "重新计算派生数据",
-            "template": "按当前规则和覆盖文件重新计算派生数据",
-            "params": [],
-        },
-    ],
-}
 
 
 @dataclass(frozen=True)
@@ -230,19 +214,9 @@ def python_answer(case: Case, home: Path) -> str:
         parsed = validated(get_type_hints(operation)["request"], asyncio.run(_body(_Request(case.body))))
         if case.operation not in PORTED:
             return "valid"
-        answer = operation(parsed, Context(home, clock=lambda: CLOCK)).model_dump_json()
-        return _with_app_reasons(answer) if case.operation == "labels" else answer
+        return operation(parsed, Context(home, clock=lambda: CLOCK)).model_dump_json()
     except ServiceError as error:
         return error_body(error).model_dump_json()
-
-
-def _with_app_reasons(answer: str) -> str:
-    """Python's labels answer with APP_REASONS in version_reasons, in the bytes the service writes."""
-    labels = json.loads(answer)
-    reasons = []
-    for reason in labels["version_reasons"]:
-        reasons += [reason, *APP_REASONS.get(reason["code"], [])]
-    return json.dumps(labels | {"version_reasons": reasons}, separators=(",", ":"), ensure_ascii=False)
 
 
 def rust_answer(case: Case, home: Path, command: list[str]) -> str:
@@ -262,9 +236,28 @@ def compared(case: Case, python: str, rust: str) -> tuple[list[str], bool]:
         return ([] if ok else [f"$: Python {python}, Rust {rust[:200]}"]), True
     expected = json.loads(python)
     if case.operation == "schema" and "operations" in expected:
+        found = schema_subset(found, expected)[0]  # without the operations only the App has (wq_service::app_only)
         expected = schema_subset(expected, found)[0]
-        return differences(expected, found), json.dumps(expected, separators=(",", ":"), ensure_ascii=False) == rust
+        return differences(expected, found), _bytes(expected) == _bytes(found)
+    if case.operation == "labels" and "error_codes" in expected:
+        found = _python_labels(found, expected)
+        return differences(expected, found), _bytes(found) == python
     return differences(expected, found), python == rust
+
+
+def _bytes(value) -> str:
+    """value in the bytes the service writes."""
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+
+
+def _python_labels(rust: dict, python: dict) -> dict:
+    """Rust's labels answer without the error codes and version reasons Python lacks: those only the App has
+    (wq_service::app_only, whose tests hold the rest to Python's answer byte for byte)."""
+    cut = dict(rust)
+    for key in ("error_codes", "version_reasons"):
+        known = {entry["code"] for entry in python[key]}
+        cut[key] = [entry for entry in rust.get(key, []) if entry["code"] in known]
+    return cut
 
 
 def fixture_rows(home: Path) -> list[dict]:

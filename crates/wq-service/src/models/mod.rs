@@ -1,5 +1,5 @@
 //! Every request and result type of the operations ported so far, one module per Python module of
-//! wequant/service, each type field for field its pydantic model.
+//! wequant/service, each type field for field its pydantic model; folders.rs holds the App's own (app_only.rs).
 
 mod backtest;
 mod bars;
@@ -14,6 +14,7 @@ mod contract;
 mod delistings;
 mod explain;
 mod expr;
+mod folders;
 mod formula;
 mod formula_values;
 mod formula_vocab;
@@ -56,6 +57,7 @@ pub use contract::*;
 pub use delistings::*;
 pub use explain::*;
 pub use expr::*;
+pub use folders::*;
 pub use formula::*;
 pub use formula_values::*;
 pub use formula_vocab::*;
