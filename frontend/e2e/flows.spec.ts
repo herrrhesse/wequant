@@ -2497,24 +2497,44 @@ test("backtest day card: its date moves it to that day; a decision's row opens t
   await expect(head).toHaveText(`某一天 · ${later}`);
 });
 
-test.describe("backtest day card off the run's days", () => {
-  test.use({ allowConsole: [/status of 404/] });
-  test("a date that is not one of the run's days says so, with what to pick", async ({ page, request }) => {
-    const runs = await (await request.post("api/runs_list", { data: { limit: 1 } })).json();
-    const id = (runs.rows[0]?.id as string | undefined) ?? (await apiRun(request));
-    const days = (await runDays(request, id)).daily.map((d) => d.date);
-    const traded = new Set(days);
-    const open = days[Math.floor(days.length / 2)]!;
-    // The first calendar day after it that the run has no row for (a weekend or a holiday).
-    let off = open;
-    do off = new Date(Date.parse(`${off}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
-    while (traded.has(off));
-    await page.goto(`#/backtest?run=${id}&day=${open}`);
-    const card = page.getByTestId("day");
-    await card.getByLabel("某一天").fill(off);
-    await expect(card.getByRole("heading", { level: 2 })).toHaveText(`某一天 · ${off}`);
-    await expect(card).toContainText("这一天不在这次回测里");
-  });
+test("backtest day card: a date that is not one of the run's days is said so without asking the backend, with the trading days before and after it; past either end, the one there is", async ({ page, request }) => {
+  const runs = await (await request.post("api/runs_list", { data: { limit: 1 } })).json();
+  const id = (runs.rows[0]?.id as string | undefined) ?? (await apiRun(request));
+  const days = (await runDays(request, id)).daily.map((d) => d.date);
+  const traded = new Set(days);
+  const open = days[Math.floor(days.length / 2)]!;
+  // The first calendar day after it that the run has no row for (a weekend or a holiday), and its neighbours.
+  let off = open;
+  do off = new Date(Date.parse(`${off}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  while (traded.has(off));
+  const before = days.filter((d) => d < off).at(-1)!;
+  const after = days.find((d) => d > off)!;
+  await page.goto(`#/backtest?run=${id}&day=${open}`);
+  const card = page.getByTestId("day");
+  await expect(card.locator("tbody tr").first()).toBeVisible();
+  const asked: string[] = [];
+  page.on("request", (r) => /\/api\/(runs_day|explain)$/.test(r.url()) && asked.push(r.url()));
+  const input = card.getByLabel("某一天");
+  const note = card.getByRole("note", { name: "这天不是这次回测的交易日" });
+  await input.fill(off);
+  await expect(card.getByRole("heading", { level: 2 })).toHaveText(`某一天 · ${off}`);
+  await expect(note).toBeVisible();
+  await expect(note.getByRole("button")).toHaveText([`前一个交易日 ${before}`, `后一个交易日 ${after}`]);
+  await expect(card.locator("table")).toHaveCount(0);
+  expect(asked).toEqual([]);
+  await note.getByRole("button", { name: `后一个交易日 ${after}` }).click();
+  await expect(page).toHaveURL(new RegExp(`day=${after}`));
+  await expect(note).toHaveCount(0);
+  await expect(card.locator("tbody tr").first()).toBeVisible();
+  // Past either end of the run: the one neighbour there is.
+  asked.length = 0;
+  await input.fill("2000-01-03");
+  await expect(note.getByRole("button")).toHaveText([`后一个交易日 ${days[0]}`]);
+  await input.fill("2099-12-31");
+  await expect(note.getByRole("button")).toHaveText([`前一个交易日 ${days.at(-1)}`]);
+  expect(asked).toEqual([]);
+  await note.getByRole("button").click();
+  await expect(page).toHaveURL(new RegExp(`day=${days.at(-1)}`));
 });
 
 test("compare: two ticked runs are lettered in the order ticked, the chart names them, the differences use the letters (with each range when they differ); a third is overlaid without differences; unticked to one, no comparison; the run list holds back all but the latest 5 until asked; a row opens its run", async ({ page, request }) => {
@@ -2550,9 +2570,11 @@ test("compare: two ticked runs are lettered in the order ticked, the chart names
   const named = async (row: Locator) =>
     `${await row.locator("td").nth(1).evaluate((td) => td.firstChild?.textContent ?? "")} · ${(await row.locator("td").nth(7).innerText()).trim()}`;
   await expect(cmp.getByRole("img", { name: /^叠加净值：/ })).toHaveAttribute("aria-label", `叠加净值：A · ${await named(rowA)}；B · ${await named(rowB)}`);
-  await expect(cmp.locator("thead th")).toHaveText(["指标", "A", "B"]);
-  await expect(cmp).toContainText("区间：A 2024-01-03 至 2024-11-29；B 2024-02-01 至 2024-11-29");
-  await expect(cmp).not.toContainText("策略不同");
+  await expect(cmp.locator("table").first().locator("thead th")).toHaveText(["指标", "A", "B"]);
+  // The same strategy and settings but the range (and the cash): those alone, by the form's names.
+  await expect(cmp.getByRole("region", { name: "设置不同" }).locator("tbody tr")).toHaveText(["区间2024-01-03 至 2024-11-292024-02-01 至 2024-11-29", "初始资金1,000,000 元2,000,000 元"]);
+  await expect(cmp.getByRole("region", { name: "策略不同" })).toHaveCount(0);
+  await expect(cmp.getByRole("region", { name: "卖出规则不同" })).toHaveCount(0);
   let k = 0;
   while (await tick(rows.nth(k)).isChecked()) k++;
   const third = rows.nth(k);
@@ -2571,4 +2593,53 @@ test("compare: two ticked runs are lettered in the order ticked, the chart names
   await expect(page).toHaveURL(new RegExp(`run=${a}`));
   await expect(rowA).toHaveAttribute("aria-selected", "true");
   await expect(tick(rowA)).toBeChecked();
+});
+
+/** A saved copy of the preset's strategy with these changes (a name of its own): its id. */
+async function savedVariant(request: APIRequestContext, name: string, changes: Record<string, unknown>): Promise<string> {
+  const saved = await (await request.post("api/strategy_save", { data: { strategy: { ...spec, ...changes }, name } })).json();
+  return saved.id as string;
+}
+
+test("compare, what else differs: only the settings (the sell rules and the sentences not shown), only the sell rules (by their names, the alike sentences left out), or nothing (no such section)", async ({ page, request }) => {
+  const range = { start: "2024-03-01", end: "2024-09-30" };
+  const plain = await apiRun(request, range);
+  const dearer = await apiRun(request, { ...range, execution: { commission_rate: 0.001 } });
+  const twin = await apiRun(request, range);
+  const sells = await savedVariant(request, `卖出-${STAMP}`, { sell: { mode: "rules", stop_loss: 0.1, max_hold_days: 40 } });
+  const ruled = await apiRun(request, { ...range, saved: { id: sells } });
+  const cmp = page.getByRole("region", { name: "比较" });
+  const section = (name: string) => cmp.getByRole("region", { name });
+  const rows = (name: string) => section(name).locator("tbody tr");
+  // Only a setting: the commission rate.
+  await page.goto(`#/backtest?run=${plain}&cmp=${plain},${dearer}`);
+  await expect(rows("设置不同")).toHaveText(["佣金率0.00030.001"]);
+  await expect(section("卖出规则不同")).toHaveCount(0);
+  await expect(section("策略不同")).toHaveCount(0);
+  // Only the sell rules: strategy_summary says the same of both, so the sentences are left out.
+  await page.goto(`#/backtest?run=${plain}&cmp=${plain},${ruled}`);
+  await expect(rows("卖出规则不同")).toHaveText(["卖出方式调仓时不再入选就卖入选只决定买入", "止损不设10%", "持满卖出不设40 个交易日"]);
+  await expect(section("设置不同")).toHaveCount(0);
+  await expect(section("策略不同")).toHaveCount(0);
+  // Nothing: no section, and the numbers say they are alike.
+  await page.goto(`#/backtest?run=${plain}&cmp=${plain},${twin}`);
+  await expect(cmp.getByText("两次的指标都一样")).toBeVisible();
+  for (const name of ["设置不同", "策略不同", "卖出规则不同"]) await expect(section(name)).toHaveCount(0);
+});
+
+test("a run made from content several saved strategies share is named by all of them, the rest counted past two; none is guessed", async ({ page, request }) => {
+  const shared = { top_n: 7 };
+  const names = ["同甲", "同乙", "同丙"].map((n) => `${n}-${STAMP}`);
+  const ids: string[] = [];
+  for (const n of names.slice(0, 2)) ids.push(await savedVariant(request, n, shared));
+  const run = await apiRun(request, { start: "2024-03-01", end: "2024-06-28", saved: { id: ids[0] } });
+  await page.goto(`#/backtest?run=${run}`);
+  const head = page.getByRole("region", { name: "回测结果" }).getByRole("heading", { level: 2 }).first();
+  const pair = new RegExp(`^(${names[0]}、${names[1]}|${names[1]}、${names[0]})（内容相同）$`);
+  await expect(head).toHaveText(pair);
+  const cell = page.getByRole("region", { name: "运行记录" }).locator("tbody tr").filter({ has: page.locator(".current-tag") }).locator("td").nth(1);
+  expect(await cell.evaluate((td) => td.firstChild?.textContent ?? "")).toMatch(pair);
+  ids.push(await savedVariant(request, names[2]!, shared));
+  await page.reload();
+  await expect(head).toHaveText(/^同.-\d+、同.-\d+ 等 3 个（内容相同）$/);
 });

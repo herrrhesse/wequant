@@ -16,7 +16,7 @@ import { t } from "../../i18n";
 import { lb } from "../../labels";
 import { href } from "../../router";
 import { useUi } from "../../ui";
-import { metricShown, percent, shares } from "../../runs/display";
+import { around, metricShown, percent, shares } from "../../runs/display";
 import { ChainView } from "../../components/ChainView";
 import { AnomalyTable } from "./shared";
 import { useScopes } from "../../components/IndexSeg";
@@ -427,7 +427,10 @@ export function Day({ run, day, onPick }: { run: RunDetail; day: string | null; 
   const { dev } = useUi();
   const id = run.id;
   const shown = day;
-  const request: Request<"runs_day"> | null = shown ? { id, date: shown } : null;
+  // A day that is not one of the run's is said here, with its neighbours, and never asked for.
+  const days = useMemo(() => run.daily.map((d) => d.date), [run.daily]);
+  const near = shown ? around(days, shown) : null;
+  const request: Request<"runs_day"> | null = shown && near?.traded ? { id, date: shown } : null;
   const q = useCall("runs_day", request);
   const [explained, setExplained] = useState<string | null>(null);
   const first = run.daily[0]?.date;
@@ -445,6 +448,21 @@ export function Day({ run, day, onPick }: { run: RunDetail; day: string | null; 
       </div>
       {q.error && <Problem error={q.error} />}
       {!shown && <span className="note">{r.dayHint}</span>}
+      {near && !near.traded && (
+        <div className="cond-row" role="note" aria-label={r.offDay}>
+          <span className="note">{r.offDay}</span>
+          {near.before && (
+            <button type="button" className="cmd" onClick={() => onPick(near.before!)}>
+              {r.dayBefore(near.before)}
+            </button>
+          )}
+          {near.after && (
+            <button type="button" className="cmd" onClick={() => onPick(near.after!)}>
+              {r.dayAfter(near.after)}
+            </button>
+          )}
+        </div>
+      )}
       {q.data && (
         <>
           <span className="note">

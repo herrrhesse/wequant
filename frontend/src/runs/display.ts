@@ -7,6 +7,14 @@ export function rejectsAt(rejects: Reject[], step: string): Reject[] {
   return rejects.filter((r) => r.step === step);
 }
 
+/** Where a day falls among a run's days (ascending): whether it is one, else the run's days just before and after it
+ * (null past either end). */
+export function around(days: string[], day: string): { traded: boolean; before: string | null; after: string | null } {
+  const i = days.findIndex((d) => d >= day);
+  if (i >= 0 && days[i] === day) return { traded: true, before: null, after: null };
+  return { traded: false, before: (i < 0 ? days.at(-1) : days[i - 1]) ?? null, after: i < 0 ? null : days[i]! };
+}
+
 /** A ratio as a percent string; small values keep two significant digits instead of rounding to 0. */
 export function percent(value: number, digits = 2): string {
   const p = value * 100;
