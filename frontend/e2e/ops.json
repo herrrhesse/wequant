@@ -825,6 +825,7 @@
  ],
  "flows.spec.ts › the history backfill shows in the status bar and on the data page, waits for BaoStock in Chinese, pauses and carries on; the setup can be run again": [
   "@job_events",
+  "data_build_estimate",
   "data_calendar",
   "data_delistings",
   "data_issues",

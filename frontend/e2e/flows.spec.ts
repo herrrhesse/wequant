@@ -2546,9 +2546,10 @@ test("compare: two ticked runs are lettered in the order ticked, the chart names
   // Each ticked run says its letter, also when the names and times are alike.
   await expect(rowA.locator("td").first()).toHaveText("A");
   await expect(rowB.locator("td").first()).toHaveText("B");
-  const when = async (row: Locator) => (await row.locator("td").nth(7).innerText()).trim();
-  const name = `e2e-preset-${STAMP}`;
-  await expect(cmp.getByRole("img", { name: /^叠加净值：/ })).toHaveAttribute("aria-label", `叠加净值：A · ${name} · ${await when(rowA)}；B · ${name} · ${await when(rowB)}`);
+  // Each run as its row names it (the first saved strategy with its content) and when it ran.
+  const named = async (row: Locator) =>
+    `${await row.locator("td").nth(1).evaluate((td) => td.firstChild?.textContent ?? "")} · ${(await row.locator("td").nth(7).innerText()).trim()}`;
+  await expect(cmp.getByRole("img", { name: /^叠加净值：/ })).toHaveAttribute("aria-label", `叠加净值：A · ${await named(rowA)}；B · ${await named(rowB)}`);
   await expect(cmp.locator("thead th")).toHaveText(["指标", "A", "B"]);
   await expect(cmp).toContainText("区间：A 2024-01-03 至 2024-11-29；B 2024-02-01 至 2024-11-29");
   await expect(cmp).not.toContainText("策略不同");
