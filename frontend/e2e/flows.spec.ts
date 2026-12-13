@@ -1507,7 +1507,11 @@ test("公式: an existing JSON expression opens as text; leaving it unchanged ke
   await expect(page.getByRole("button", { name: "保存", exact: true })).toBeDisabled();
   await box.fill("{五日均线在二十日均线上}\nMA(CLOSE, 5) > MA(CLOSE, 20)");
   await blur(page);
+  // The button is off while the save is under way, too: wait for the save's answer, then for the page to say saved.
+  const saving = page.waitForResponse((r) => r.url().endsWith("/api/strategy_save"));
   await page.getByRole("button", { name: "保存", exact: true }).click();
+  expect((await saving).ok()).toBe(true);
+  await expect(page.locator(".strat-bar .state")).toHaveText("已保存");
   await expect(page.getByRole("button", { name: "保存", exact: true })).toBeDisabled();
   const after = await (await request.post("api/strategy_show", { data: { id: saved.id } })).json();
   expect(after.strategy.filters[0].expr.text).toBe("{五日均线在二十日均线上}\nMA(CLOSE, 5) > MA(CLOSE, 20)");
