@@ -327,6 +327,8 @@ test("ordinary pages show no developer details: no curl, hashes, decision number
     // Hash routes load their data after the page itself: give the requests time to finish.
     await page.waitForTimeout(1500);
     await page.waitForLoadState("networkidle");
+    // What folds away counts too (the stock page's 数据来源 once held commands): every <details> opened.
+    await page.evaluate(() => document.querySelectorAll("details").forEach((d) => (d.open = true)));
     // Folder paths and file column names are literal text, not page text.
     await page.evaluate(() => document.querySelectorAll('.path, [translate="no"]').forEach((e) => e.remove()));
     const text = await page.locator("body").innerText();
