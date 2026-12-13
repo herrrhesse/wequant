@@ -702,6 +702,21 @@ def other_tables(m: Market) -> list[Step]:
     return [first, second]
 
 
+def members_on_a_day(m: Market) -> list[Step]:
+    """One update of three days with a member list dated its middle day: a member staying, one leaving (its span
+    ends the day before) and a new one (its span starts that day)."""
+    for code in ("600010.SH", "600020.SH", "600030.SH"):
+        m.stock(code)
+    end = len(BASE) - 1
+    for code in ("600010.SH", "600020.SH"):
+        m.span("399300.SZ", code, 0, end)
+    d1, d2, d3 = NEW
+    held = ("600010.SH", "600020.SH", "600030.SH")
+    days = _days({d: [m.traded(code, d) for code in held] for d in NEW})
+    lists = {"000300.SH": member_list(d2.isoformat(), "600010.SH", "600030.SH")}
+    return [Step([d1, d2, d3], [], days, _quiet(d1, d2, d3), members=lists)]
+
+
 def stopped(kind: str, change: Callable[[Step], None]) -> Callable[[Market], list[Step]]:
     """A case of one step that stops with kind, change making its input unusable."""
 
@@ -790,6 +805,7 @@ CASES = {  # name: seed, case
     "chain": (27, chain),
     "preclose": (28, preclose),
     "tables": (29, other_tables),
+    "members-on-a-day": (30, members_on_a_day),
     "stop-no-days": (31, stopped("no_days", _no_days)),
     "stop-day-present": (32, stopped("day_present", _present)),
     "stop-calendar-hole": (33, stopped("calendar_hole", _hole)),
