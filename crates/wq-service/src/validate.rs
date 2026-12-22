@@ -343,8 +343,10 @@ impl Validator<'_> {
             match schema.get("type").and_then(JsonValue::as_str) {
                 Some("string") if schema.get("format") == Some(&"date".into()) => date(input, strict),
                 Some("string") => string(schema, input),
-                Some("integer") => integer(input, strict).and_then(|n| bounded(schema, n)),
-                Some("number") => number(input, strict).and_then(|n| bounded(schema, n)),
+                Some("integer") => integer(input, strict)
+                    .and_then(|n| bounded(schema, &n).map(|_| n))
+                    .and_then(in_64_bits),
+                Some("number") => number(input, strict).and_then(|n| bounded(schema, &n).map(|_| n.json())),
                 Some("boolean") => boolean(input, strict),
                 Some("array") => return self.list(schema, input, strict, loc),
                 Some("object") => return self.dict(schema, input, strict, loc),
@@ -618,7 +620,7 @@ impl Num {
     fn json(&self) -> JsonValue {
         match self {
             Num::Int(i) => JsonValue::from(*i),
-            // beyond i64: as a float (an operation reading it as an int refuses it; see the report)
+            // beyond i64: as a float, in free JSON only (in_64_bits refuses it elsewhere)
             Num::Big(_) | Num::Float(_) => {
                 serde_json::Number::from_f64(self.as_f64()).map_or(JsonValue::Null, JsonValue::Number)
             }
@@ -750,7 +752,7 @@ fn without_underscores(s: &str) -> Option<String> {
 }
 
 /// The bounds of a number, checked in pydantic-core's order (le, lt, ge, gt), the first broken one reported.
-fn bounded(schema: &JsonValue, n: Num) -> Check<JsonValue> {
+fn bounded(schema: &JsonValue, n: &Num) -> Check<()> {
     let x = n.as_f64();
     let bound = |key: &str| {
         schema.get(key).and_then(|b| match b {
@@ -784,7 +786,23 @@ fn bounded(schema: &JsonValue, n: Num) -> Check<JsonValue> {
     {
         return fail("greater_than", format!("Input should be greater than {text}"));
     }
-    Ok(n.json())
+    Ok(())
+}
+
+/// An integer Python's own bounds take, refused when it does not fit i64: every request holds its integers in one
+/// (app_only::DIFFERENT_ANSWERS, out_of_range).
+fn in_64_bits(n: Num) -> Check<JsonValue> {
+    match n {
+        Num::Big(digits) if digits.starts_with('-') => fail(
+            "greater_than_equal",
+            format!("Input should be greater than or equal to {}", i64::MIN),
+        ),
+        Num::Big(_) => fail(
+            "less_than_equal",
+            format!("Input should be less than or equal to {}", i64::MAX),
+        ),
+        _ => Ok(n.json()),
+    }
 }
 
 /// A bound as Python prints it: an int as its digits, a float as repr.
@@ -993,5 +1011,21 @@ mod tests {
         assert!(int_of_str("1__0").is_err());
         assert!(int_of_str("1e3").is_err());
         assert!(matches!(int_of_str("123456789012345678901234567890"), Ok(Num::Big(_))));
+    }
+
+    #[test]
+    fn an_integer_fits_64_bits_or_is_refused_with_the_bound_it_passes() {
+        let checked = |n: &str| int_of_str(n).and_then(in_64_bits).map_err(|(_, message)| message);
+        assert_eq!(checked("9223372036854775807"), Ok(i64::MAX.into()));
+        assert_eq!(checked("-9223372036854775808"), Ok(i64::MIN.into()));
+        let refusal = |bound: &str| Err(format!("Input should be {bound}"));
+        assert_eq!(
+            checked("9223372036854775808"),
+            refusal("less than or equal to 9223372036854775807")
+        );
+        assert_eq!(
+            checked("-9223372036854775809"),
+            refusal("greater than or equal to -9223372036854775808")
+        );
     }
 }

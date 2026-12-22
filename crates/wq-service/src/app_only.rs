@@ -160,6 +160,14 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          significant digits, so every rate of 1e-7 or more and every slippage of 0.001 basis points or more is taken",
     ),
     (
+        "out_of_range",
+        "an integer beyond 64 bits (2**63) in any field of a request, or in a strategy Python saved with one: Python \
+         has no such limit and takes it, or looks for a version of that number and refuses with another name and exit \
+         code (unknown_version, version_not_kept, exit 3); the App refuses it at that field with exit 2, before it \
+         checks the strategy as a whole. Where Python's own bounds refuse the integer, the App answers the same; a \
+         version number that fits 64 bits and is not there gets Python's answer",
+    ),
+    (
         "meta_rebuilt",
         "a saved strategy's meta.json that does not read as WeQuant writes it (not JSON, a key missing, a value of \
          another type, such as n 1.0): Python fails on most (INTERNAL) and reads some as they are; the App reads it as \
@@ -213,6 +221,18 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
 /// come first without changing a hint of Python's.
 pub const HINTS: &[(&str, Option<&str>, &str, &str)] = &[
     (
+        "out_of_range",
+        None,
+        "less than or equal to 9223372036854775807$",
+        "这个数太大了，请改小一些",
+    ),
+    (
+        "out_of_range",
+        None,
+        "greater than or equal to -9223372036854775808$",
+        "这个数太小了，请改大一些",
+    ),
+    (
         "bad_file",
         Some("id"),
         "saved by a newer WeQuant",
@@ -243,6 +263,9 @@ pub const HINTS: &[(&str, Option<&str>, &str, &str)] = &[
         "最低佣金最多 1 万亿元",
     ),
 ];
+
+/// The hint of an integer beyond 64 bits in a saved strategy, which the App cannot open to have it made smaller.
+pub const SAVED_BEYOND_HINT: &str = "这个策略里保存的数太大，打不开；请新建一个策略，把这个数填小一些";
 
 /// Hints of the errors only the App gives that name a part of the message, in hints::FORMATS' form; they come first
 /// too.

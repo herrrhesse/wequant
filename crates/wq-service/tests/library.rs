@@ -161,12 +161,13 @@ fn every_field_listed_as_different_differs_somewhere() {
     }
 }
 
-/// Every version strategy_versions names as unreadable is refused as such by strategy_show; every other one opens, or
-/// was changed by hand, which both the App and Python refuse in the same words, without a hint.
+/// Every version strategy_versions names as unreadable is refused as such by strategy_show; every other one opens, but
+/// for two kinds whose file reads: one changed by hand, which both the App and Python refuse in the same words, without
+/// a hint, and one Python saved with an integer beyond 64 bits, which only the App refuses.
 #[test]
 fn strategy_show_refuses_the_versions_strategy_versions_calls_unreadable_and_no_other() {
-    let (mut unreadable, mut by_hand, mut opened) = (0, 0, 0);
-    for home in ["demo", "damaged"] {
+    let (mut unreadable, mut by_hand, mut beyond, mut opened) = (0, 0, 0, 0);
+    for home in ["demo", "damaged", "wide"] {
         let ask = |operation: &str, body: Value| -> Value {
             let (text, _) = call_body(&context(home), operation, body.to_string().as_bytes());
             serde_json::from_str(&text).unwrap()
@@ -189,6 +190,9 @@ fn strategy_show_refuses_the_versions_strategy_versions_calls_unreadable_and_no_
                 } else if message.contains("was changed after it was saved") {
                     assert!(detail["hint"].is_null(), "{id} {n}: {shown}");
                     by_hand += 1;
+                } else if detail["code"] == "out_of_range" {
+                    assert_eq!(detail["hint"], app_only::SAVED_BEYOND_HINT, "{id} {n}: {shown}");
+                    beyond += 1;
                 } else {
                     assert_eq!(shown["n"], n, "{id}: {shown}");
                     opened += 1;
@@ -197,7 +201,7 @@ fn strategy_show_refuses_the_versions_strategy_versions_calls_unreadable_and_no_
         }
     }
     assert!(
-        unreadable > 0 && by_hand > 0 && opened > 0,
-        "{unreadable} {by_hand} {opened}"
+        unreadable > 0 && by_hand > 0 && beyond > 0 && opened > 0,
+        "{unreadable} {by_hand} {beyond} {opened}"
     );
 }
