@@ -635,6 +635,16 @@ export function TradeCard({ spec, edit, errors, schedule, unread }: EditorProps 
   const L = useLabels();
   const weightExample = useExample("formula");
   const [adv, setAdv] = useState(false);
+  // The backend takes a weight formula only with weighting "formula": another weighting drops it from the strategy,
+  // and it is kept here for choosing 公式 again.
+  const [formula, setFormula] = useState(spec.formula ?? null);
+  const weigh = (weighting: "equal" | "score") => {
+    if (spec.formula) setFormula(spec.formula);
+    edit((d) => {
+      d.weighting = weighting;
+      d.formula = null;
+    });
+  };
   const n = spec.top_n ?? 0;
   const k = spec.hold_rank && spec.hold_rank > n ? spec.hold_rank : n;
   const m = spec.backups ?? 0;
@@ -713,20 +723,20 @@ export function TradeCard({ spec, edit, errors, schedule, unread }: EditorProps 
         "weighting",
         st.trade.weighting,
         <div className="seg" role="group" aria-label={st.trade.weighting}>
-          <button type="button" aria-pressed={(spec.weighting ?? "equal") === "equal"} onClick={() => edit((d) => void (d.weighting = "equal"))}>
+          <button type="button" aria-pressed={(spec.weighting ?? "equal") === "equal"} onClick={() => weigh("equal")}>
             {st.trade.equal}
           </button>
-          <button type="button" aria-pressed={spec.weighting === "score"} onClick={() => edit((d) => void (d.weighting = "score"))}>
+          <button type="button" aria-pressed={spec.weighting === "score"} onClick={() => weigh("score")}>
             {st.trade.score}
           </button>
           <button
             type="button"
             aria-pressed={spec.weighting === "formula"}
-            disabled={spec.weighting !== "formula" && !spec.formula && !weightExample}
+            disabled={spec.weighting !== "formula" && !formula && !weightExample}
             onClick={() =>
               edit((d) => {
                 d.weighting = "formula";
-                if (!d.formula && weightExample) d.formula = formulaExpr(weightExample.text, weightExample.period);
+                d.formula ??= formula ?? (weightExample ? formulaExpr(weightExample.text, weightExample.period) : null);
               })
             }
           >
@@ -735,6 +745,8 @@ export function TradeCard({ spec, edit, errors, schedule, unread }: EditorProps 
         </div>,
         spec.weighting === "formula" ? st.trade.formulaNote : undefined,
       )}
+      {/* A draft left with a weight formula its weighting does not take: said here, as the formula itself is not shown. */}
+      {spec.weighting !== "formula" && <ErrText errors={errsAt(errors, ["formula"])} />}
       {spec.weighting === "formula" && spec.formula && (
         <div id="loc-formula" className="col tight">
           <ExprFormula expr={spec.formula} role="formula" label={st.trade.formulaLabel} onCommit={(e) => edit((d) => void (d.formula = e))} />

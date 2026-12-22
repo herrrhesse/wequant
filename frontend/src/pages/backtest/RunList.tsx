@@ -197,7 +197,7 @@ export function Compare({ ids, nameOf }: { ids: string[]; nameOf: NameOf }) {
                 <tbody>
                   {diff.data.metrics.map((m) => (
                     <tr key={m.name}>
-                      <td>{L.of("metrics", m.name)}</td>
+                      <td>{L.name("metrics", m.name)}</td>
                       <td className="r num">{metricShown({ value: m.a, unit: m.unit, reason: null }).text}</td>
                       <td className="r num">{metricShown({ value: m.b, unit: m.unit, reason: null }).text}</td>
                     </tr>
@@ -220,7 +220,7 @@ export function Compare({ ids, nameOf }: { ids: string[]; nameOf: NameOf }) {
  * sell rules (which the sentences leave out), each listing only what differs; alike, said so. */
 function Differences({ a, b }: { a: RunDetail; b: RunDetail }) {
   const L = useLabels();
-  const words: Words = { of: L.of, index: indexName };
+  const words: Words = { of: L.name, index: indexName };
   const settings = settingsDiff(a, b, words);
   const strategies = a.strategy_hash !== b.strategy_hash;
   const sell = strategies ? sellDiff(a.strategy.sell, b.strategy.sell, words) : [];
