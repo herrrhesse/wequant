@@ -40,6 +40,11 @@ pub const WARNINGS: &[(&str, &str)] = &[
         "a saved strategy's meta.json the system does not let be read (no permission, open in another program) fails \
          Python (INTERNAL); the App reads the versions from their files and says why, never that it is damaged",
     ),
+    (
+        "pool_unreadable",
+        "a strategy's stock pool whose file is damaged, a newer WeQuant's or not let be read fails Python (INTERNAL); \
+         the App says why it cannot compare the list with it, never that the pool is gone (wq_service::pools)",
+    ),
 ];
 
 /// Version reasons only the App writes.
@@ -72,6 +77,13 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
         "unreadable",
         "a saved strategy that cannot be opened (hash_mismatch, bad_file) fails Python's whole list (INTERNAL): the App \
          lists the others and names it, archived or not",
+    ),
+    (
+        "PoolList",
+        "unreadable",
+        "a stock pool's file that cannot be opened (bad_file, no_access, file_in_use) fails Python's whole list \
+         (INTERNAL), and one named as no pool is (bad_name), such as a copy a file manager made, Python lists by the \
+         id in it, a second time: the App lists the others and names both",
     ),
     (
         "StrategyVersions",
@@ -238,12 +250,14 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          names it (unreadable). While the folder of them all is not listed, strategy_list and strategy import are \
          refused, and validate, code-check and import-preview answer without saved_as. A meta.json the user may not \
          read may be whole: strategy save, archive and export are refused and write nothing, while the operations that \
-         show the strategy read its version files (meta_unreadable)",
+         show the strategy read its version files (meta_unreadable). A stock pool's file the user may not read or \
+         delete, and a pools folder that is not listed or not written to, are refused the same way: nothing is \
+         changed, and pools_list says which file (unreadable)",
     ),
     (
         "file_in_use",
-        "a meta.json another program has open and shares with none (Windows) fails Python (INTERNAL): the App tries \
-         again for 3 seconds, then answers as for one the user may not read, with file_in_use",
+        "a meta.json or a stock pool's file another program has open and shares with none (Windows) fails Python \
+         (INTERNAL): the App tries again for 3 seconds, then answers as for one the user may not read, with file_in_use",
     ),
     (
         "no_space",
@@ -338,24 +352,39 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          update WeQuant; nothing is written, also where no version file is left",
     ),
     (
+        "bad_file",
+        "a stock pool's file that is not as WeQuant writes it (not UTF-8 JSON, a key missing, another type, a format \
+         other than 1) fails Python (INTERNAL) or is read as it is: the App refuses to show, save, delete or export the \
+         pool and leaves its file, names it in pools_list (unreadable), and checks a strategy that copied it with \
+         pool_unreadable, without pool_drift",
+    ),
+    (
         "unknown_pool",
-        "a stock pool file that does not read as WeQuant writes it (not JSON, a key missing, codes not a list of \
-         strings, an id or a name that is no string) fails Python (INTERNAL) or is read as it is: the App answers as \
-         for a pool it cannot read, pool_drift with no name and every copied code removed (wq_service::pools)",
+        "a stock pool's id that is not p- and eight lowercase hexadecimal digits, as every id Python gives, is none: \
+         Python puts it into the path, so that ../x names a file of another folder. A pool's id is its file's name: \
+         where the file says another id, Python answers with that one, which names no pool or another one",
     ),
     (
         "no_store",
         "a data root whose current version does not read (its version file, its securities list) fails Python's scope \
          warnings (INTERNAL), and so strategy validate, code-check and import-preview: the App checks the strategy as \
          on a data root without data, without stocks_not_in_data, scope_beyond_data and bars_beyond_data; the data's \
-         own checks report the damage",
+         own checks report the damage. The stock pools are shown, saved and deleted there without their stocks' names",
+    ),
+    (
+        "no_store",
+        "pools parse and pools import on a data root without a version: Python fetches BaoStock's list of securities, \
+         the App does not connect yet and refuses, saying that the data is built first. With a version, Python takes \
+         the names of that list in the raw layer too: the App reads the version's stocks alone, so one outside its \
+         scope is not_found, until the update driver is ported",
     ),
     (
         "data_root_incomplete",
         "data status, data calendar, data index-bars and strategy schedule where the manifest, the current version or \
          the version asked for does not read, or its index bars, or where it has no trading day (status and schedule), \
          fail Python (INTERNAL): the App refuses with what the folder check says of the folder, or names the version \
-         asked for. Another kept version that does not read is no error (FIELDS, unreadable_versions)",
+         asked for. Another kept version that does not read is no error (FIELDS, unreadable_versions). So are pools \
+         parse, import, from-index and export, which need the data's stocks or their names",
     ),
     (
         "no_job_queue",

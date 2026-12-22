@@ -279,14 +279,17 @@ fn ledger_difference(ledger: &Ledger, python: &Json) -> Option<String> {
 
 // ------------------------------------------------------------ what must hold of any run
 
-fn close_to(a: f64, b: f64) -> bool {
-    (a - b).abs() <= 1e-9 * a.abs().max(1.0)
+/// Whether a and b differ by no more than rounding leaves in a step whose largest amount (or number of shares) is
+/// largest: what is left of a big one may be small, its rounding is not.
+fn close_to(a: f64, b: f64, largest: f64) -> bool {
+    (a - b).abs() <= 1e-13 * largest
 }
 
 /// What the account held at the last close.
 struct Opened {
     shares: Vec<f64>,
     cash: i64,
+    equity: f64,
 }
 
 impl Opened {
@@ -294,6 +297,7 @@ impl Opened {
         Opened {
             shares: account.shares(),
             cash: li(account.cash()),
+            equity: account.equity(),
         }
     }
 
@@ -316,7 +320,8 @@ impl Opened {
         }
         assert!(li(account.cash()) >= self.cash);
         let values: f64 = account.values().iter().sum();
-        assert!(close_to(account.cash() + values, account.equity()), "row {t}");
+        let largest = self.equity.max(account.equity());
+        assert!(close_to(account.cash() + values, account.equity(), largest), "row {t}");
     }
 }
 
@@ -341,6 +346,7 @@ impl Mirror {
     fn check(mut self, batch: &[(usize, f64)], got: &[Order], account: &Account<'_>) {
         assert_eq!(batch.len(), got.len());
         let (market, t) = (account.market(), account.row());
+        let before = self.shares.clone();
         let whole = |li: i64| li % 10 == 0;
         let fen = whole(self.cash) && got.iter().filter_map(|order| order.price).all(|price| whole(li(price)));
         for (&(col, qty), order) in batch.iter().zip(got) {
@@ -368,12 +374,14 @@ impl Mirror {
         }
         assert_eq!(self.cash, li(account.cash()));
         assert!(self.cash >= 0 && (whole(self.cash) || !fen));
-        let same = |ours: &[f64], theirs: &[f64]| {
-            ours.iter()
-                .zip(theirs)
-                .all(|(a, b)| (a - b).abs() <= 1e-9 && *a > -1e-9)
-        };
-        assert!(same(&self.sellable, account.sellable()) && same(&self.shares, &account.shares()));
+        let after = account.shares();
+        for (col, (&held, &now)) in before.iter().zip(&after).enumerate() {
+            let largest = held.max(now);
+            let sellable = account.sellable()[col];
+            assert!(close_to(self.shares[col], now, largest), "row {t}, column {col}");
+            assert!(close_to(self.sellable[col], sellable, largest), "row {t}, column {col}");
+            assert!(now >= 0.0 && sellable >= 0.0, "row {t}, column {col}");
+        }
     }
 }
 
@@ -382,7 +390,11 @@ fn check_ledger(ledger: &Ledger) {
     for (before, day) in ledger.daily.iter().zip(&ledger.daily[1..]) {
         let held = ledger.positions.iter().filter(|held| held.row == day.row);
         assert!(
-            close_to(day.cash + held.map(|held| held.value).sum::<f64>(), day.equity),
+            close_to(
+                day.cash + held.map(|held| held.value).sum::<f64>(),
+                day.equity,
+                day.equity
+            ),
             "row {}",
             day.row
         );

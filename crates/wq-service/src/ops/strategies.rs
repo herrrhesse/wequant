@@ -20,7 +20,8 @@ use crate::models::{
 };
 use crate::operations::Answer;
 use crate::ops::homes::home;
-use crate::ops::pools::{pool_drift, scope_warnings};
+use crate::ops::pools::pool_drift;
+use crate::ops::scopes::scope_warnings;
 use crate::pyjson;
 use crate::types::{Exit, Loc};
 use crate::validate::validated;
@@ -32,13 +33,15 @@ pub fn strategy_validate(request: StrategyRequest, context: &Context) -> Answer<
     let (strategy, mut warnings) = resolve(&request, &library)?;
     let found = strategy.hash();
     warnings.extend(scope_warnings(&strategy, &home));
+    let (pool_drift, pool_unreadable) = pool_drift(&strategy, &home);
+    warnings.extend(pool_unreadable);
     Ok(StrategyCheck {
         form: spec_of(&strategy)?,
         saved_as: library.saved_as(&found),
         strategy_hash: found,
         weight_shares: weight_shares(&strategy).into_iter().collect(),
         warnings,
-        pool_drift: pool_drift(&strategy, &home),
+        pool_drift,
     })
 }
 
@@ -228,13 +231,15 @@ pub fn strategy_show(request: ShowRequest, context: &Context) -> Answer<SavedStr
     let code = library.code(&entry, version.n).map_err(refuse)?;
     let mut warnings = read_warnings(&entry, &version, &strategy);
     warnings.extend(scope_warnings(&strategy, &home));
+    let (pool_drift, pool_unreadable) = pool_drift(&strategy, &home);
+    warnings.extend(pool_unreadable);
     Ok(SavedStrategy {
         strategy: spec_of(&strategy)?,
         mode: library.mode(&entry.id, version.n),
         code,
         summary: sentence(&summary(&strategy)),
         warnings,
-        pool_drift: pool_drift(&strategy, &home),
+        pool_drift,
         id: entry.id,
         name: entry.name,
         n: version.n,

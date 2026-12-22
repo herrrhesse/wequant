@@ -9,10 +9,10 @@ mod common;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::path::{Path, PathBuf};
+use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-use common::{call, files};
+use common::{call, files, placed};
 use serde_json::{Value, json};
 use wq_service::{Context, Fresh, app_only, call_body};
 
@@ -90,12 +90,6 @@ fn home(name: &str, files: &BTreeMap<String, Vec<u8>>) -> PathBuf {
     home
 }
 
-/// text with the home's path for {home}, as JSON writes it.
-fn placed(text: &Value, home: &Path) -> String {
-    let path = serde_json::to_string(home.to_str().unwrap()).unwrap();
-    text.as_str().unwrap().replace("{home}", path.trim_matches('"'))
-}
-
 #[test]
 fn every_sequence_gets_its_answers_and_leaves_its_files() {
     let mut differ = Vec::new();
@@ -103,8 +97,10 @@ fn every_sequence_gets_its_answers_and_leaves_its_files() {
         let home = home(&format!("writes-{k}"), &listed(&sequence["before"]));
         let context = context(&home, fresh(sequence["now"].as_str().unwrap()));
         for step in sequence["steps"].as_array().unwrap() {
-            let (operation, body) = (step["operation"].as_str().unwrap(), placed(&step["body"], &home));
-            let answer = placed(&step["answer"], &home);
+            let text = |field: &str| step[field].as_str().unwrap();
+            let operation = text("operation");
+            let body = placed(text("body"), &home, '/'); // as asked: a path may be typed with `/` on Windows too
+            let answer = placed(text("answer"), &home, MAIN_SEPARATOR);
             let (rust, _) = call_body(&context, operation, body.as_bytes());
             if rust != answer {
                 differ.push(format!(

@@ -161,6 +161,13 @@ pub const WARNINGS: &[Warning] = &[
         None,
     ),
     (
+        "pool_unreadable",
+        "股票池现在读不出来",
+        "这个策略引用的股票池{pool}现在读不出来（{reason}），没法比较名单有没有变化；策略仍用它自己存的那份名单",
+        &[],
+        None,
+    ),
+    (
         "version_unreadable",
         "版本文件读不出来",
         "版本 {versions} 的文件读不出来，已略过这些版本，其余版本照常读取",

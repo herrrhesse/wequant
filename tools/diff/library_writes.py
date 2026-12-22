@@ -22,6 +22,7 @@ from tools.app_export.fixture import STAMP
 from tools.diff import service_types
 from tools.diff.service_types import Case, python_answer
 from wequant.canonical import digest, document
+from wequant.pools import book
 from wequant.service.base import ErrorDetail, error_body, not_found
 from wequant.service.details import usage
 from wequant.strategy import library
@@ -70,6 +71,9 @@ def rows() -> list[dict]:
     """Every sequence with Python's answers, as the fixture holds it."""
     found = [*_saved(), *_archived(), *_exported(), *_imported()]
     found += [*_saved_over_damage(), *_other_damage(), *_not_exported(), *_not_written()]
+    from tools.diff.pool_fixtures import sequences  # it builds on this module
+
+    found += sequences()
     return [_row(sequence) for sequence in found]
 
 
@@ -90,10 +94,11 @@ def _row(sequence: Sequence) -> dict:
 
 
 def _with_counted_ids(steps: list[Step], now: str):
-    """steps, each taken with the clock at now and the ids counted from s-00000001 over all of them."""
+    """steps, each taken with the clock at now and the ids counted from 00000001 over all of them."""
     count = itertools.count(1)
     ids = SimpleNamespace(token_hex=lambda _: f"{next(count):08x}")
-    with mock.patch.object(library, "secrets", ids), mock.patch.object(service_types, "CLOCK", now):
+    counted = [mock.patch.object(module, "secrets", ids) for module in (library, book)]
+    with counted[0], counted[1], mock.patch.object(service_types, "CLOCK", now):
         yield from steps
 
 

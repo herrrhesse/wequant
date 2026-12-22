@@ -475,6 +475,25 @@ pub fn loads_form(text: &str) -> Result<PyValue, DecodeError> {
     loads_within(text, usize::MAX)
 }
 
+/// What the "format" of a file of the user's says.
+pub enum Format {
+    Known,
+    /// A newer WeQuant wrote the file.
+    Newer(String),
+    /// None WeQuant ever wrote.
+    Unknown,
+}
+
+/// The format of a file's value, where this version reads and writes known.
+pub fn format_of(found: &PyValue, known: i64) -> Format {
+    match found.get("format") {
+        Some(PyValue::Int(n)) if *n == known => Format::Known,
+        Some(PyValue::Int(n)) if *n > known => Format::Newer(n.to_string()),
+        Some(PyValue::BigInt(digits)) if !digits.starts_with('-') => Format::Newer(digits.clone()),
+        _ => Format::Unknown,
+    }
+}
+
 /// A file of the data root (a saved strategy, a stock pool) as json.loads reads it, at most MAX_DEPTH levels; None
 /// where it does not read, or where it holds a lone surrogate, which no file WeQuant writes holds (Python fails
 /// hashing or writing it).

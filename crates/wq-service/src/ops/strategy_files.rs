@@ -16,7 +16,7 @@ use crate::models::{
 };
 use crate::operations::Answer;
 use crate::ops::homes::home;
-use crate::ops::pools::Data;
+use crate::ops::scopes::Data;
 use crate::ops::strategies::{library, not_listed, not_saved};
 use crate::strategy_file::{Held, read_file};
 use crate::{Context, Fresh};

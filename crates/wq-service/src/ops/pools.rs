@@ -1,214 +1,345 @@
-//! What a strategy's stock list and scope meet in the data root (wequant/service/pools.py, scopes.py): how the copied
-//! list differs from its pool now, and the scope warnings.
+//! pools list | show | save | delete | parse | from-index | export | import (wequant/service/pools.py): the user's
+//! stock pools, and how a strategy that copied one compares with it now.
+//!
+//! Where the data does not read, what only names the stocks of a pool answers as without data; what needs the data's
+//! stocks is refused (app_only::DIFFERENT_ANSWERS, data_root_incomplete).
 
 use std::collections::HashSet;
 use std::path::Path;
 
+use wq_core::expr::vocab::STORED_AS;
 use wq_core::strategy::Strategy;
-use wq_store::Store;
-use wq_store::scope::{self, LEGACY, Layer, Scope};
+use wq_store::fields::MEMBERS;
+use wq_store::{Code, Store, code_str};
 
+use super::data::{day_of, open, reading, trading_range};
+use super::homes::home;
+use super::strategies::spec_details;
+use crate::Context;
+use crate::error::{closed, not_deleted, not_written, usage};
 use crate::library::warning;
-use crate::models::{PoolDrift, Warning};
-use crate::ops::labels::{LEGACY_SCOPES, SCOPES};
-use crate::pools;
-use crate::types::Param;
+use crate::models::{
+    ErrorBody, ErrorDetail, IndexPool, IndexPoolRequest, ParseRequest, ParsedStocks, PoolCsv, PoolDrift,
+    PoolImportRequest, PoolImported, PoolList, PoolOut, PoolRequest, PoolRow, PoolSaveRequest, PoolStock,
+    PoolsListRequest, UnparsedItem, UnreadablePool, Warning,
+};
+use crate::operations::Answer;
+use crate::pools::parse::{Parsed, Stocks, parse};
+use crate::pools::{NotRead, NotSaved, PoolBook, StockPool};
+use crate::types::{Exit, Loc, Param};
 
-/// The codes a stocks_not_in_data warning names before "…".
-const SHOWN_MISSING: usize = 20;
-
-/// How the strategy's copied list differs from its stock pool now; None without a pool or without a difference. A
-/// pool whose file does not read is answered as a pool that is gone (app_only::DIFFERENT_ANSWERS, unknown_pool).
-pub fn pool_drift(strategy: &Strategy, home: &Path) -> Option<PoolDrift> {
-    let stocks = strategy.pool.stocks.as_ref()?;
-    let pool_id = stocks.pool_id.as_ref()?;
-    let Some(pool) = pools::load(home, pool_id) else {
-        return Some(PoolDrift {
-            pool_id: pool_id.clone(),
-            pool_name: None,
-            added: Vec::new(),
-            removed: stocks.codes.clone(),
-        });
+/// The stock pools, oldest first, and the files the App cannot open as one.
+pub fn pools_list(_: PoolsListRequest, context: &Context) -> Answer<PoolList> {
+    let (home, _) = home(context)?;
+    let listed = PoolBook::new(&home).listed().map_err(|why| located(why, vec![]))?;
+    let row = |pool: StockPool| PoolRow {
+        count: pool.codes.len() as i64,
+        id: pool.id,
+        name: pool.name,
+        created_at: pool.created_at,
+        modified_at: pool.modified_at,
     };
-    let copied: HashSet<&String> = stocks.codes.iter().collect();
-    let now: HashSet<&String> = pool.codes.iter().collect();
-    if copied == now {
-        return None;
-    }
-    let added = pool.codes.iter().filter(|c| !copied.contains(c)).cloned().collect();
-    let removed = stocks.codes.iter().filter(|c| !now.contains(c)).cloned().collect();
-    Some(PoolDrift {
-        pool_id: pool.id,
-        pool_name: Some(pool.name),
-        added,
-        removed,
+    Ok(PoolList {
+        rows: listed.pools.into_iter().map(row).collect(),
+        unreadable: listed.unreadable.into_iter().map(unreadable_pool).collect(),
     })
 }
 
-/// legacy_index for an index no longer offered; stocks_not_in_data for listed codes the data lacks; scope_beyond_data
-/// for a scope the current version's data does not cover (S2.11). A data root whose current version does not read
-/// gives neither data warning, as one without data (app_only::DIFFERENT_ANSWERS, no_store).
-pub fn scope_warnings(strategy: &Strategy, home: &Path) -> Vec<Warning> {
-    scope_warnings_on(strategy, Data::read(home).as_ref())
+/// A file that is no pool, with the code and hint pools_show refuses it with.
+fn unreadable_pool((file, why): (String, NotRead)) -> UnreadablePool {
+    let refusal = located(why, vec![]);
+    let detail = refusal
+        .detail
+        .into_iter()
+        .next()
+        .expect("a pool's refusal has a detail");
+    UnreadablePool {
+        file,
+        code: detail.code,
+        hint: detail.hint.expect("a hint for every file the App cannot open"),
+    }
 }
 
-/// scope_warnings with the data read before, for a check of several strategies.
-pub(crate) fn scope_warnings_on(strategy: &Strategy, data: Option<&Data>) -> Vec<Warning> {
-    let mut found = Vec::new();
-    let pool = &strategy.pool;
-    if let Some(index) = pool.index.filter(|index| LEGACY.contains(index)) {
-        let name = LEGACY_SCOPES
-            .iter()
-            .find(|(code, ..)| *code == index)
-            .expect("a legacy scope")
-            .1;
-        let text = format!("the older scope option {name} is no longer offered to new strategies");
-        found.push(warning("legacy_index", text, [("name", Param::Str(name.into()))]));
-    }
-    if let (Some(stocks), Some(data)) = (&pool.stocks, data) {
-        found.extend(not_in_data(&stocks.codes, &data.stocks));
-    }
-    found.extend(data.and_then(|data| beyond_data(strategy, &data.layers)));
-    found
+/// One stock pool with its stocks' names.
+pub fn pools_show(request: PoolRequest, context: &Context) -> Answer<PoolOut> {
+    let (home, _) = home(context)?;
+    let pool = PoolBook::new(&home).load(&request.id).map_err(at_id)?;
+    Ok(pool_out(pool, &names(&home)))
 }
 
-/// stocks_not_in_data for listed codes that are no stock of the data, the first 20 named; none when the data lists no
-/// stock at all.
-fn not_in_data(codes: &[String], stocks: &HashSet<String>) -> Option<Warning> {
-    let missing: Vec<&str> = codes
-        .iter()
-        .map(String::as_str)
-        .filter(|code| !stocks.contains(*code))
-        .collect();
-    if stocks.is_empty() || missing.is_empty() {
-        return None;
-    }
-    let shown = missing[..missing.len().min(SHOWN_MISSING)].join("、");
-    let shown = if missing.len() > SHOWN_MISSING {
-        shown + "…"
-    } else {
-        shown
+/// Save a new stock pool, or rename and refill one; strategies that copied it keep their copies.
+pub fn pools_save(request: PoolSaveRequest, context: &Context) -> Answer<PoolOut> {
+    let (home, _) = home(context)?;
+    let codes = request.codes.iter().map(|code| code.0.clone()).collect();
+    let pool = save(&home, &request.name, codes, request.id.as_deref(), context)?;
+    Ok(pool_out(pool, &names(&home)))
+}
+
+fn save(home: &Path, name: &str, codes: Vec<String>, id: Option<&str>, context: &Context) -> Answer<StockPool> {
+    let (now, token) = ((context.fresh.now)(), context.fresh.token);
+    let saved = PoolBook::new(home).save(name, codes, id, &now, token);
+    saved.map_err(|why| not_saved(why, |error| not_written(error, Vec::new())))
+}
+
+/// Delete a stock pool; strategies that copied it keep their copies.
+pub fn pools_delete(request: PoolRequest, context: &Context) -> Answer<PoolOut> {
+    let (home, _) = home(context)?;
+    let deleted = PoolBook::new(&home).delete(&request.id);
+    let pool = deleted.map_err(|why| not_saved(why, not_deleted))?;
+    Ok(pool_out(pool, &names(&home)))
+}
+
+/// Each item of a pasted list or file resolved to a stock of the data, or the reason it names none.
+pub fn pools_parse(request: ParseRequest, context: &Context) -> Answer<ParsedStocks> {
+    let (home, _) = home(context)?;
+    let stocks = market(&home)?;
+    Ok(parsed_stocks(parse(&request.text, &stocks), &stocks))
+}
+
+/// The index's members on the data's last day with members.
+pub fn pools_from_index(request: IndexPoolRequest, context: &Context) -> Answer<IndexPool> {
+    let (home, _) = home(context)?;
+    let store = open(&home, request.data_version)?;
+    let index = request.index.as_str();
+    let spans = reading(&home, &store, |store| members(store, index))?;
+    let Some(until) = spans.iter().map(|span| span.end).max() else {
+        let message = format!("store version {} has no {index} members", store.id());
+        let detail = ErrorDetail::new("no_data", message.clone(), vec!["index".into()]);
+        return Err(ErrorBody::new(Exit::NotFound, message, vec![detail], true));
     };
-    let count = missing.len();
-    let text = format!("{count} listed codes are not stocks of the data: {shown}");
-    let params = [("count", Param::Int(count as i64)), ("codes", Param::Str(shown))];
-    Some(warning("stocks_not_in_data", text, params))
+    let day = reading(&home, &store, trading_range)?.1.min(until);
+    let on_day = spans.into_iter().filter(|span| span.start <= day && day <= span.end);
+    let mut codes: Vec<String> = on_day.map(|span| span.code).collect();
+    codes.sort();
+    let names = stocks_of(&home)?;
+    Ok(IndexPool {
+        index: index.to_string(),
+        date: day_of(day),
+        data_version: store.id() as i64,
+        data_version_name: store.doc().name.clone(),
+        stocks: codes.into_iter().map(|code| pool_stock(code, &names)).collect(),
+    })
 }
 
-/// What a version of the data holds.
-pub(crate) struct Data {
-    /// Its trading days.
-    pub days: usize,
-    /// The stocks of its securities list.
-    stocks: HashSet<String>,
-    /// Its layers, widest first; never empty.
-    layers: Vec<Layer>,
+/// A stock's days in an index.
+struct Span {
+    code: String,
+    start: i32,
+    end: i32,
 }
 
-impl Data {
-    /// The data root's current version; None without one, or when it does not read.
-    // TODO: once data_use_version is ported, stocks_not_in_data reads the version in use (pools._stocks), as Python
-    // does; with a test. Until then the version in use is always the current one.
-    pub fn read(home: &Path) -> Option<Data> {
-        Data::of(&Store::open(home).ok()?).ok()
-    }
-
-    pub fn of(store: &Store) -> wq_store::Result<Data> {
-        let securities = store.securities()?;
-        let layers = scope::held(store.doc()).map_err(wq_store::Error::Invalid)?;
-        if layers.is_empty() {
-            return Err(wq_store::Error::Invalid("the version's scope has no layer".into()));
-        }
-        Ok(Data {
-            days: store.calendar().len(),
-            stocks: securities.iter().flatten().map(|s| s.code.clone()).collect(),
-            layers,
+fn members(store: &Store, index: &str) -> wq_store::Result<Vec<Span>> {
+    let stored_as = STORED_AS
+        .iter()
+        .find(|(code, _)| *code == index)
+        .map_or(index, |found| found.1);
+    let table = store.table(MEMBERS.role)?;
+    let (indexes, codes) = (table.column::<Code>("index")?, table.column::<Code>("code")?);
+    let (starts, ends) = (table.column::<i32>("start")?, table.column::<i32>("end")?);
+    let rows = (0..table.rows()).filter(|&k| code_str(&indexes[k]) == stored_as);
+    Ok(rows
+        .map(|k| Span {
+            code: code_str(&codes[k]).to_string(),
+            start: starts[k],
+            end: ends[k],
         })
+        .collect())
+}
+
+/// A stock pool as CSV text, code and name per row.
+pub fn pools_export(request: PoolRequest, context: &Context) -> Answer<PoolCsv> {
+    let (home, _) = home(context)?;
+    let pool = PoolBook::new(&home).load(&request.id).map_err(at_id)?;
+    let names = stocks_of(&home)?;
+    let mut csv = "\u{feff}代码,名称\n".to_string();
+    for code in &pool.codes {
+        let name = names.get(code).and_then(Option::as_deref).unwrap_or_default();
+        csv.push_str(&format!("{code},{name}\n"));
+    }
+    Ok(PoolCsv {
+        file_name: format!("{}.csv", pool.name),
+        csv,
+    })
+}
+
+/// A new stock pool of the stocks a CSV or TXT file names, with the items that named none.
+pub fn pools_import(request: PoolImportRequest, context: &Context) -> Answer<PoolImported> {
+    let (home, _) = home(context)?;
+    let stocks = market(&home)?;
+    let parsed = parse(&request.text, &stocks);
+    let pool = save(&home, &request.name, parsed.codes.clone(), None, context)?;
+    let ParsedStocks {
+        unparsed, duplicates, ..
+    } = parsed_stocks(parsed, &stocks);
+    Ok(PoolImported {
+        pool: pool_out(pool, &stocks),
+        unparsed,
+        duplicates,
+    })
+}
+
+/// How the strategy's copied list differs from its stock pool now: None without a pool or without a difference, and
+/// for a pool that does not read, with a warning that says why.
+pub fn pool_drift(strategy: &Strategy, home: &Path) -> (Option<PoolDrift>, Option<Warning>) {
+    let Some(stocks) = &strategy.pool.stocks else {
+        return (None, None);
+    };
+    let Some(id) = &stocks.pool_id else {
+        return (None, None);
+    };
+    let (name, now) = match PoolBook::new(home).load(id) {
+        Ok(pool) => (Some(pool.name), pool.codes),
+        Err(NotRead::Unknown(_)) => (None, Vec::new()),
+        Err(why) => return (None, Some(pool_unreadable(&why, stocks.pool_name.as_deref()))),
+    };
+    let (copied, listed): (HashSet<_>, HashSet<_>) = (stocks.codes.iter().collect(), now.iter().collect());
+    if name.is_some() && copied == listed {
+        return (None, None);
+    }
+    let drift = PoolDrift {
+        pool_id: id.clone(),
+        pool_name: name,
+        added: now.iter().filter(|code| !copied.contains(code)).cloned().collect(),
+        removed: stocks
+            .codes
+            .iter()
+            .filter(|code| !listed.contains(code))
+            .cloned()
+            .collect(),
+    };
+    (Some(drift), None)
+}
+
+/// Why a strategy's pool cannot be compared with its copy, the pool named as the copy names it.
+fn pool_unreadable(why: &NotRead, name: Option<&str>) -> Warning {
+    let reason = match why {
+        NotRead::Newer(..) => "它是用更新版本的 WeQuant 保存的".to_string(),
+        NotRead::Closed(closed) => closed.reason(),
+        _ => "它的文件坏了".to_string(),
+    };
+    let pool = name.map_or_else(String::new, |name| format!("「{name}」"));
+    let text =
+        format!("the strategy's stock pool {pool} cannot be read now ({reason}); its own copy of the list is used");
+    let params = [("pool", Param::Str(pool)), ("reason", Param::Str(reason))];
+    warning("pool_unreadable", text, params)
+}
+
+// ------------------------------------------------------------ the data's stocks
+
+/// code -> name of each stock of the current version; none without data.
+fn stocks_of(home: &Path) -> Answer<Stocks> {
+    if let Ok(None) = wq_store::read_manifest(home) {
+        return Ok(Stocks::new());
+    }
+    let store = open(home, None)?;
+    reading(home, &store, |store| {
+        let stocks = store.securities()?.iter().flatten();
+        Ok(stocks.map(|s| (s.code.clone(), s.name.clone())).collect())
+    })
+}
+
+/// The names to show a pool's stocks with: none where the data does not read.
+fn names(home: &Path) -> Stocks {
+    stocks_of(home).unwrap_or_default()
+}
+
+/// The stocks a list is read against; refused without any.
+// TODO: once the update driver is ported, BaoStock's securities list in the raw layer too, and on an empty data root
+// that list fetched first, as Python does.
+fn market(home: &Path) -> Answer<Stocks> {
+    let stocks = stocks_of(home)?;
+    if !stocks.is_empty() {
+        return Ok(stocks);
+    }
+    let message = format!("no list of stocks at {}: build the data first", home.display());
+    let detail = ErrorDetail {
+        hint: Some("还没有股票名单，要先建库".into()),
+        ..ErrorDetail::new("no_store", message.clone(), Vec::new())
+    };
+    Err(ErrorBody::new(Exit::NotFound, message, vec![detail], true))
+}
+
+fn pool_stock(code: String, names: &Stocks) -> PoolStock {
+    let name = names.get(&code).cloned().flatten();
+    PoolStock { code, name }
+}
+
+fn pool_out(pool: StockPool, names: &Stocks) -> PoolOut {
+    let is_missing = |code: &&String| !names.is_empty() && !names.contains_key(*code);
+    PoolOut {
+        missing: pool.codes.iter().filter(is_missing).cloned().collect(),
+        stocks: pool.codes.into_iter().map(|code| pool_stock(code, names)).collect(),
+        id: pool.id,
+        name: pool.name,
+        created_at: pool.created_at,
+        modified_at: pool.modified_at,
     }
 }
 
-/// scope_beyond_data when no layer of the data covers the strategy's scope (scopes.beyond_warnings without a day).
-fn beyond_data(strategy: &Strategy, layers: &[Layer]) -> Option<Warning> {
-    if strategy.pool.stocks.is_some() {
-        return None;
+fn parsed_stocks(parsed: Parsed, names: &Stocks) -> ParsedStocks {
+    let named = |codes: Vec<String>| codes.into_iter().map(|code| pool_stock(code, names)).collect();
+    let unparsed = parsed.unparsed.into_iter().map(|item| UnparsedItem {
+        item: item.item,
+        reason: item.reason,
+        candidates: named(item.candidates),
+    });
+    ParsedStocks {
+        unparsed: unparsed.collect(),
+        stocks: named(parsed.codes),
+        duplicates: parsed.duplicates,
     }
-    let code = strategy.pool.index.unwrap_or("all");
-    let covered = scope::covers(layers).iter().any(|(covered, _)| *covered == code);
-    if covered {
-        return None;
-    }
-    let names = SCOPES.iter().map(|&(c, name, ..)| (c, name));
-    let name = names
-        .chain(LEGACY_SCOPES.iter().map(|&(c, name, _)| (c, name)))
-        .find(|(c, _)| *c == code)?
-        .1;
-    let data = scope_label(&layers[0].scope);
-    let text = format!("the data holds only {data}; {name} picks among those stocks alone");
-    let params = [("scope", Param::Str(name.into())), ("data", Param::Str(data))];
-    Some(warning("scope_beyond_data", text, params))
 }
 
-/// The Chinese name of a data scope; the same in layers, warnings and job params.
-pub fn scope_label(scope: &Scope) -> String {
-    let name = |code: &str| SCOPES.iter().find(|(c, ..)| *c == code).expect("an offered scope").1;
-    if scope.all {
-        return name("all").to_string();
-    }
-    let mut names: Vec<String> = scope.indexes.iter().map(|index| name(index).to_string()).collect();
-    if !scope.stocks.is_empty() {
-        names.push(format!("{} {} 只", name("stocks"), scope.stocks.len()));
-    }
-    names.join(" + ")
+// ------------------------------------------------------------ refusals
+
+fn at_id(why: NotRead) -> ErrorBody {
+    located(why, vec!["id".into()])
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use wq_core::expr::Value;
-
-    fn scope(all: bool, indexes: &[&str], stocks: &[&str]) -> Scope {
-        let owned = |codes: &[&str]| codes.iter().map(|c| c.to_string()).collect::<Vec<_>>();
-        Scope::new(all, &owned(indexes), &owned(stocks)).unwrap()
+/// The pool book's refusal to read as the service's, at loc.
+fn located(why: NotRead, loc: Vec<Loc>) -> ErrorBody {
+    let refused = |code: &str, path: &Path, why: &str, hint: String| {
+        let detail = ErrorDetail::new(code, format!("{}: {why}", path.display()), loc.clone());
+        usage(
+            vec![ErrorDetail {
+                hint: Some(hint),
+                ..detail
+            }],
+            true,
+        )
+    };
+    match why {
+        NotRead::Unknown(message) => {
+            let detail = ErrorDetail::new("unknown_pool", message.clone(), loc);
+            ErrorBody::new(Exit::NotFound, message, vec![detail], true)
+        }
+        NotRead::Damaged(path) => {
+            let hint = format!(
+                "股票池文件 {} 坏了，读不出来，没有改动它：可以用备份替换它，不要了就把它删掉",
+                path.display()
+            );
+            refused("bad_file", &path, "not a stock pool as WeQuant writes it", hint)
+        }
+        NotRead::Newer(path, format) => {
+            let why = format!("saved by a newer WeQuant: a stock pool of format {format}");
+            let hint = "这个股票池是用更新版本的 WeQuant 保存的，请先把 WeQuant 更新到最新版再打开";
+            refused("bad_file", &path, &why, hint.into())
+        }
+        NotRead::Misnamed(path) => {
+            let name = path.file_name().unwrap_or_default().display();
+            let hint = format!("文件名 “{name}” 不是 WeQuant 的写法，没有当作股票池：不要了就把它删掉");
+            refused("bad_name", &path, "no file name of a stock pool", hint)
+        }
+        NotRead::Closed(what) => closed(what, loc),
     }
+}
 
-    #[test]
-    fn a_data_scope_is_named_by_its_indexes_then_its_count_of_stocks() {
-        assert_eq!(scope_label(&scope(true, &[], &[])), "沪深全部");
-        assert_eq!(
-            scope_label(&scope(false, &["000905.SH", "000300.SH"], &[])),
-            "沪深300 + 中证500"
-        );
-        let listed = scope(false, &["000300.SH"], &["600000.SH", "000001.SZ", "600519.SH"]);
-        assert_eq!(scope_label(&listed), "沪深300 + 自定义名单 3 只");
-        assert_eq!(scope_label(&scope(false, &[], &["600000.SH"])), "自定义名单 1 只");
-    }
-
-    #[test]
-    fn data_that_lists_no_stock_misses_none() {
-        let codes = vec!["600000.SH".to_string()];
-        assert_eq!(not_in_data(&codes, &HashSet::new()), None);
-        let other = HashSet::from(["000001.SZ".to_string()]);
-        assert_eq!(
-            not_in_data(&codes, &other).map(|w| w.params["count"].clone()),
-            Some(Some(Param::Int(1)))
-        );
-    }
-
-    #[test]
-    fn data_short_of_a_scope_is_named_by_its_first_layer() {
-        let every = Strategy::from_form(&Value::Dict(Vec::new())).unwrap();
-        let layers = [
-            Layer {
-                scope: scope(false, &["000300.SH", "000905.SH"], &[]),
-                since: 200,
-            },
-            Layer {
-                scope: scope(false, &["000300.SH"], &[]),
-                since: 100,
-            },
-        ];
-        let found = beyond_data(&every, &layers).expect("every stock is beyond two indexes");
-        assert_eq!(found.params["data"], Some(Param::Str("沪深300 + 中证500".into())));
-        assert_eq!(found.params["scope"], Some(Param::Str("沪深全部".into())));
+/// The pool book's refusal to write or delete, failed saying what the system refused.
+fn not_saved(why: NotSaved, failed: fn(&crate::files::NotWritten) -> ErrorBody) -> ErrorBody {
+    match why {
+        NotSaved::Refused(why) => at_id(why),
+        NotSaved::Spec(error) => usage(spec_details(&error.into(), &[]), true),
+        NotSaved::Outside(message) => ErrorBody::one(Exit::Usage, "outside_data_root", message),
+        NotSaved::Failed(error) => failed(&error),
     }
 }
