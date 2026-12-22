@@ -56,6 +56,7 @@ export const st = {
     universeDefault: "默认：不含北交所",
     universeEdit: "用公式改范围",
     fromPool: (name: string, n: number) => `来自股票池“${name}”（${n} 只）`,
+    poolDeleted: "这个股票池已经删除，策略仍用自己存的那份名单",
     poolHelp: "自定义股票池是一份固定名单，回测时不会随时间变化；名单里当时还没上市的股票，会在上市后才参与。改了股票池以后，策略里的名单不会自己变，点“更新为最新名单”才会换成新的。",
     legacy: (name: string) => `${name}是旧选项，新建策略不再提供；这个策略照常能用，也可以换成上面的其他范围`,
   },

@@ -40,7 +40,7 @@ export function PoolEditor({ id, onClose, onSaved }: { id: string | null; onClos
   const query = useDebounced(q.trim(), 200);
   const found = useCall("data_securities", query ? { query, limit: 8 } : null);
   const saveIt = useCallMutation("pools_save", ["pools_list", "pools_show", "strategy_validate"]);
-  const remove = useCallMutation("pools_delete", ["pools_list"]);
+  const remove = useCallMutation("pools_delete", ["pools_list", "strategy_validate"]);
 
   const list = stocks ?? loaded.data?.stocks ?? [];
   const title = name ?? loaded.data?.name ?? "";
