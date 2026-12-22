@@ -14,6 +14,9 @@ export interface LabelBook {
   ready: boolean;
   /** The label of a code in a table; "" while labels load or when the code is unknown. */
   of: (table: Table, code: string | null | undefined) => string;
+  /** As of, for what a result says: a code the labels do not have (from a newer version, say) shows as itself, never
+   * blank. While they load, "". */
+  name: (table: Table, code: string | null | undefined) => string;
   /** The help sentence of a code. */
   help: (table: Table, code: string | null | undefined) => string;
   /** A warning as a full sentence, filled from its template and params. */
@@ -56,6 +59,7 @@ export function makeBook(labels: Labels | undefined): LabelBook {
   return {
     ready: labels !== undefined,
     of: (table, code) => (code ? (index.get(table)?.get(code)?.label ?? "") : ""),
+    name: (table, code) => (code ? index.get(table)?.get(code)?.label || (labels ? code : "") : ""),
     help: (table, code) => (code ? (index.get(table)?.get(code)?.help ?? "") : ""),
     warning: (w) => {
       const label = warnings.get(w.code);

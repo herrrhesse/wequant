@@ -30,14 +30,8 @@ import { metricUnit } from "../../strategy/fields";
 import { cnDate, tx } from "../../text";
 import { st } from "./text";
 import { formulaExpr } from "../../strategy/formula";
+import { ErrText, type Err } from "./ErrText";
 import { ExprFormula, useExample } from "./ExprFormula";
-
-export interface Err {
-  loc: Loc;
-  text: string;
-  /** At a place in a formula's text (ErrorDetail.position): shown by the formula editor itself. */
-  inFormula?: boolean;
-}
 
 export interface EditorProps {
   spec: StrategySpec;
@@ -57,12 +51,6 @@ export interface EditorProps {
 /** Whether a name is the automatic one (or it with a number added to keep it unique). */
 const isAuto = (name: string, auto: string) => name === auto || new RegExp(`^${auto.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\d+$`).test(name);
 const errsAt = (errors: Err[], at: Loc) => errors.filter((e) => concerns(e.loc, at));
-
-function ErrText({ errors }: { errors: Err[] }) {
-  // A problem at a place in a formula's text is said by the formula editor, underlined there.
-  const shown = errors.filter((e) => !e.inFormula);
-  return shown.length ? <span className="err-text">{shown.map((e) => e.text).join(" ")}</span> : null;
-}
 
 /* ---------- 1 · scope ---------- */
 
@@ -635,6 +623,16 @@ export function TradeCard({ spec, edit, errors, schedule, unread }: EditorProps 
   const L = useLabels();
   const weightExample = useExample("formula");
   const [adv, setAdv] = useState(false);
+  // The backend takes a weight formula only with weighting "formula": another weighting drops it from the strategy,
+  // and it is kept here for choosing 公式 again.
+  const [formula, setFormula] = useState(spec.formula ?? null);
+  const weigh = (weighting: "equal" | "score") => {
+    if (spec.formula) setFormula(spec.formula);
+    edit((d) => {
+      d.weighting = weighting;
+      d.formula = null;
+    });
+  };
   const n = spec.top_n ?? 0;
   const k = spec.hold_rank && spec.hold_rank > n ? spec.hold_rank : n;
   const m = spec.backups ?? 0;
@@ -713,20 +711,20 @@ export function TradeCard({ spec, edit, errors, schedule, unread }: EditorProps 
         "weighting",
         st.trade.weighting,
         <div className="seg" role="group" aria-label={st.trade.weighting}>
-          <button type="button" aria-pressed={(spec.weighting ?? "equal") === "equal"} onClick={() => edit((d) => void (d.weighting = "equal"))}>
+          <button type="button" aria-pressed={(spec.weighting ?? "equal") === "equal"} onClick={() => weigh("equal")}>
             {st.trade.equal}
           </button>
-          <button type="button" aria-pressed={spec.weighting === "score"} onClick={() => edit((d) => void (d.weighting = "score"))}>
+          <button type="button" aria-pressed={spec.weighting === "score"} onClick={() => weigh("score")}>
             {st.trade.score}
           </button>
           <button
             type="button"
             aria-pressed={spec.weighting === "formula"}
-            disabled={spec.weighting !== "formula" && !spec.formula && !weightExample}
+            disabled={spec.weighting !== "formula" && !formula && !weightExample}
             onClick={() =>
               edit((d) => {
                 d.weighting = "formula";
-                if (!d.formula && weightExample) d.formula = formulaExpr(weightExample.text, weightExample.period);
+                d.formula ??= formula ?? (weightExample ? formulaExpr(weightExample.text, weightExample.period) : null);
               })
             }
           >

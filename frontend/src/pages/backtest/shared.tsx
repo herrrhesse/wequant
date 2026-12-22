@@ -5,6 +5,7 @@ import { Stock } from "../../components/Stock";
 import { WarningText } from "../../components/WarningText";
 import { href } from "../../router";
 import { lb } from "../../labels";
+import { named } from "../../runs/compare";
 
 const r = t.runs;
 
@@ -46,19 +47,19 @@ export function AnomalyTable({ rows }: { rows: AnomalyUse[] }) {
           {rows.map((a, i) => (
             <tr key={`${a.date}/${a.code}/${a.channel}/${a.seq}/${i}`} className={`level-${a.level}`}>
               <td>
-                <span className={a.level === "error" ? "badge level-error" : a.level === "suspicious" ? "badge warn" : "badge"}>{lb().of("anomaly_levels", a.level)}</span>
+                <span className={a.level === "error" ? "badge level-error" : a.level === "suspicious" ? "badge warn" : "badge"}>{lb().name("anomaly_levels", a.level)}</span>
               </td>
               <td className="num">{a.date}</td>
               <td>
                 <Stock code={a.code} to={href.stock(a.code, { date: a.anomaly_date ?? a.date, from: "run" })} />
               </td>
-              <td>{r.channels[a.channel]}</td>
+              <td>{named(r.channels, a.channel)}</td>
               <td className="num">{a.anomaly_date}</td>
               <td>
-                {lb().of("issue_kinds", a.kind)} <span className="code-sub">{lb().of("anomaly_classes", a.anomaly_class)}</span>
+                {lb().name("issue_kinds", a.kind)} <span className="code-sub">{lb().name("anomaly_classes", a.anomaly_class)}</span>
               </td>
               <td>{a.root ?? t.common.none}</td>
-              <td>{a.decision ? (r.actions[a.decision] ?? a.decision) : a.order_status ?? t.common.none}</td>
+              <td>{a.decision ? named(r.actions, a.decision) : a.order_status ?? t.common.none}</td>
             </tr>
           ))}
         </tbody>
