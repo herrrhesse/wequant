@@ -11,7 +11,7 @@ use crate::app_only::SAVED_BEYOND_HINT;
 use crate::code;
 use crate::error::{closed, not_written, usage};
 use crate::json;
-use crate::library::{Content, Entry, Library, NotRead, NotSaved, read_warnings};
+use crate::library::{Content, Entry, Library, NotRead, NotSaved, meta_unreadable, read_warnings};
 use crate::models::{
     ArchiveRequest, ErrorBody, ErrorDetail, SaveRequest, SavedStrategy, SavedVersion, ShowRequest, StrategyCheck,
     StrategyInfo, StrategyList, StrategyListRequest, StrategyRequest, StrategySpec, StrategySummary,
@@ -169,6 +169,7 @@ fn strategy_info(entry: &Entry, library: &Library) -> StrategyInfo {
         current_hash: current.strategy_hash.clone(),
         current_saved_at: current.saved_at.clone(),
         mode: library.mode(&entry.id, current.n),
+        meta_unreadable: meta_unreadable(entry),
     }
 }
 
@@ -210,6 +211,7 @@ pub fn strategy_versions(request: VersionsRequest, context: &Context) -> Answer<
     Ok(StrategyVersions {
         rows: entry.versions.iter().map(row).collect(),
         unreadable: unreadable.collect(),
+        meta_unreadable: meta_unreadable(&entry),
         id: entry.id.clone(),
         name: entry.name.clone(),
         archived: entry.archived,
@@ -302,14 +304,14 @@ pub(crate) fn located(error: NotRead, loc: &[&str]) -> ErrorBody {
         NotRead::Newer(message) => usage(vec![ErrorDetail::new("bad_file", message, under("id"))], true),
         NotRead::Spec(error) => usage(spec_details(&error.into(), loc), true),
         NotRead::Form(error) => refused(error, loc),
-        NotRead::Closed(path, error) => closed(&path, error, under("id")),
+        NotRead::Closed(what) => closed(what, under("id")),
     }
 }
 
 /// The refusal to list the library, which no field of a request names.
 pub(crate) fn not_listed(error: NotRead) -> ErrorBody {
     match error {
-        NotRead::Closed(path, error) => closed(&path, error, Vec::new()),
+        NotRead::Closed(what) => closed(what, Vec::new()),
         other => located(other, &[]),
     }
 }

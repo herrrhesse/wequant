@@ -134,6 +134,15 @@ pub fn read(path: &Path) -> io::Result<Vec<u8>> {
     fs::read(path)
 }
 
+/// Why the system does not let something be read, in the App's words where it has them.
+pub fn reason(error: &io::Error) -> String {
+    match error.kind() {
+        _ if is_in_use(error) => "正被别的程序打开".to_string(),
+        ErrorKind::PermissionDenied => "没有权限".to_string(),
+        _ => error.to_string(),
+    }
+}
+
 /// Windows: another program has the file open and shares it with none (ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION).
 fn is_in_use(error: &io::Error) -> bool {
     cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33))
