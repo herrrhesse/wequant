@@ -15,7 +15,7 @@ mod write;
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -27,9 +27,9 @@ use wq_store::date;
 use wq_store::pytext::repr_str;
 
 use crate::error::Closed;
-use crate::files;
+use crate::files::{self, is_absent};
 use crate::models::{SavedRef, StrategyMode, Warning};
-use crate::pyjson::{self, PyValue};
+use crate::pyjson::{self, Format, PyValue};
 use crate::types::Param;
 
 pub use write::{Content, NotSaved};
@@ -458,11 +458,6 @@ fn names_in(folder: &Path) -> Result<Vec<String>, NotRead> {
     }
 }
 
-/// Whether error says that nothing is there, or nothing in it as it is no folder.
-fn is_absent(error: &io::Error) -> bool {
-    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
-}
-
 /// The version files of a folder by n, and the names of those whose n is beyond i64 (lost).
 fn version_files(directory: &Path) -> Result<(BTreeMap<i64, PathBuf>, Vec<String>), NotRead> {
     let (mut files, mut lost) = (BTreeMap::new(), Vec::new());
@@ -569,11 +564,10 @@ fn meta_of(found: &PyValue) -> Meta {
         return Meta::None;
     };
     let get = |key: &str| pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v);
-    match get("format") {
-        Some(PyValue::Int(FORMAT)) => {}
-        Some(PyValue::Int(n)) if *n > FORMAT => return Meta::Newer(n.to_string()),
-        Some(PyValue::BigInt(digits)) if !digits.starts_with('-') => return Meta::Newer(digits.clone()),
-        _ => return Meta::None,
+    match pyjson::format_of(found, FORMAT) {
+        Format::Known => {}
+        Format::Newer(format) => return Meta::Newer(format),
+        Format::Unknown => return Meta::None,
     }
     let (
         Some(PyValue::Str(name)),

@@ -4,6 +4,7 @@
 
 pub mod book;
 pub mod check;
+pub mod codes;
 pub mod date;
 pub mod decimal;
 pub mod delisting;

@@ -79,6 +79,11 @@ impl Closed {
             error,
         }
     }
+
+    /// Why, in the App's words where it has them.
+    pub fn reason(&self) -> String {
+        reason(&self.error)
+    }
 }
 
 /// What the system does not let the App read, at loc.
@@ -107,6 +112,19 @@ pub fn closed(Closed { path, what, error }: Closed, loc: Vec<Loc>) -> ErrorBody 
         Exit::Usage => usage(vec![detail], true),
         exit => ErrorBody::new(exit, message, vec![detail], true),
     }
+}
+
+/// A file that was not deleted; it is there as it was.
+pub fn not_deleted(error: &NotWritten) -> ErrorBody {
+    if !matches!(error.why, Why::NoAccess) {
+        return not_written(error, Vec::new());
+    }
+    let path = error.path.display();
+    let detail = ErrorDetail {
+        hint: Some(format!("没有权限删除 {path}，请检查它所在文件夹的权限")),
+        ..ErrorDetail::new("no_access", format!("no permission to delete {path}"), Vec::new())
+    };
+    usage(vec![detail], true)
 }
 
 /// A file that was not written, at loc. One in use is the Python version's own refusal (base.failure): LOCKED, at no
