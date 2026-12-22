@@ -4,6 +4,7 @@ use std::fmt;
 
 use ndarray::{ArrayView2, ShapeBuilder, Zip};
 
+use crate::drivers::fortran;
 use crate::{Grid, Result};
 
 /// An operator argument: a grid, or a number that has a value every day.
@@ -108,10 +109,20 @@ pub(crate) fn spread<'b>(value: &'b Value<'_>, shape: (usize, usize)) -> ArrayVi
     }
 }
 
+/// A cell-by-cell operator's result, still zeros: column-major when every grid among values is, as numpy keeps such
+/// inputs' order, else row-major. The order never changes a cell.
+fn output(shape: (usize, usize), values: &[&Value]) -> Grid {
+    let column_major = values.iter().all(|value| match value {
+        Value::Grid(grid) => fortran(grid),
+        Value::Scalar(_) => true,
+    });
+    Grid::zeros(shape.set_f(column_major))
+}
+
 /// op over one value, NaN wherever the input or the result is not finite.
 pub(crate) fn elementwise1(a: Value<'_>, op: impl Fn(f64) -> f64 + Sync) -> Result {
     let shape = broadcast_shape(&[a])?;
-    let mut out = Grid::zeros(shape);
+    let mut out = output(shape, &[&a]);
     Zip::from(&mut out)
         .and(spread(&a, shape))
         .par_for_each(|o, &a| *o = defined(op(a), &[a]));
@@ -121,7 +132,7 @@ pub(crate) fn elementwise1(a: Value<'_>, op: impl Fn(f64) -> f64 + Sync) -> Resu
 /// op over two values, NaN wherever an input or the result is not finite.
 pub(crate) fn elementwise2<'a>(a: Value<'a>, b: Value<'a>, op: impl Fn(f64, f64) -> f64 + Sync) -> Result {
     let shape = broadcast_shape(&[a, b])?;
-    let mut out = Grid::zeros(shape);
+    let mut out = output(shape, &[&a, &b]);
     Zip::from(&mut out)
         .and(spread(&a, shape))
         .and(spread(&b, shape))
@@ -147,7 +158,7 @@ pub(crate) fn cellwise3<'a>(
     op: impl Fn(f64, f64, f64) -> f64 + Sync,
 ) -> Result {
     let shape = broadcast_shape(&[a, b, c])?;
-    let mut out = Grid::zeros(shape);
+    let mut out = output(shape, &[&a, &b, &c]);
     Zip::from(&mut out)
         .and(spread(&a, shape))
         .and(spread(&b, shape))
