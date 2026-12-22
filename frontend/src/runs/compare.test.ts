@@ -9,7 +9,7 @@ const base = {
   end: "2024-12-31",
   cash: 1_000_000,
   benchmark: "000300.SH",
-  execution: { price: "open" as const, commission_rate: 0.0003, min_commission: 5, slippage_bps: 10, delisting: "auto", failure_recovery: 0 },
+  execution: { price: "open" as const, commission_rate: 0.0003, min_commission: 5, slippage_bps: 10, delisting: "auto" as const, failure_recovery: 0 },
 };
 
 test("two runs with the same settings differ in none; the defaults left out count as given", () => {
@@ -18,13 +18,13 @@ test("two runs with the same settings differ in none; the defaults left out coun
 });
 
 test("only the settings that differ are listed, by the form's names, in the form's order", () => {
-  const b = { ...base, cash: 2_000_000, benchmark: null, execution: { ...base.execution, price: "close" as const, slippage_bps: 2.5, delisting: "exit" } };
+  const b = { ...base, cash: 2_000_000, benchmark: null, execution: { ...base.execution, price: "close" as const, slippage_bps: 2.5, delisting: "hold" as const } };
   assert.deepEqual(settingsDiff(base, b, w), [
     { name: "初始资金", a: "1,000,000 元", b: "2,000,000 元" },
     { name: "基准", a: "指数000300.SH", b: "不设基准" },
     { name: "成交价", a: "开盘价", b: "收盘价" },
     { name: "滑点（基点）", a: "10", b: "2.5" },
-    { name: "退市处理", a: "按原因自动", b: "delisting_treatments:exit" },
+    { name: "退市处理", a: "按原因自动", b: "delisting_treatments:hold" },
   ]);
   assert.deepEqual(settingsDiff(base, { ...base, start: "2024-02-01" }, w), [{ name: "区间", a: "2024-01-02 至 2024-12-31", b: "2024-02-01 至 2024-12-31" }]);
 });

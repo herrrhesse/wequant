@@ -54,7 +54,7 @@ test("a refused token is read again and the request sent once more, and only onc
   assert.deepEqual(await http.call("labels", {}), { ok: 1 });
   const read = seen.length;
   const refuses = await client((path) => (path === "/api/token" ? { status: 200, body: { token: "x" } } : { status: 403, body: refused("wrong_token") }));
-  await assert.rejects(refuses.http.call("labels", {}), (e) => e instanceof refuses.http.ApiError && e.body.detail[0].code === "wrong_token");
+  await assert.rejects(refuses.http.call("labels", {}), (e) => e instanceof refuses.http.ApiError && e.body.detail?.[0]?.code === "wrong_token");
   assert.deepEqual(seen.slice(0, read), ["/api/token -", "/api/labels old", "/api/labels old", "/api/token -", "/api/labels new"]);
   assert.deepEqual(refuses.seen, ["/api/token -", "/api/labels x", "/api/token -", "/api/labels x"]); // refused even when fresh
 });
