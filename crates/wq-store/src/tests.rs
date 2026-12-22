@@ -428,8 +428,6 @@ fn views_compute_what_the_panel_computes() {
     );
 }
 
-/// A code the version no longer holds stays on the axis with securities null; it is no index member, though the
-/// members table still holds its span (Panel.member counts the version's codes only).
 /// from_columns hands each column its own cells, zeroed; without rows or columns there is nothing to fill.
 #[test]
 fn a_matrix_is_filled_column_by_column() {
@@ -444,6 +442,80 @@ fn a_matrix_is_filled_column_by_column() {
     }
 }
 
+/// A commit names its version by its last trading day and one past the highest number of that day among the versions
+/// on disk; a name once given stays.
+#[test]
+fn a_version_is_named_by_its_last_day_and_the_next_number_of_that_day() {
+    let dir = TempDir::new("names");
+    let root = dir.path();
+    let (earlier, later) = (Sample::new(3).first(20), Sample::new(3).first(21));
+    let days = [&earlier, &later].map(|sample| iso(*sample.calendar.last().unwrap()).replace('-', ""));
+    let name = |id| read_version(root, id).unwrap().name;
+    for id in 1..=4 {
+        assert_eq!(earlier.commit(root, "daily_update"), id);
+        assert_eq!(
+            name(id),
+            format!("{}.{id}", days[0]),
+            "two versions stay, so a count would repeat"
+        );
+    }
+    assert_eq!(later.commit(root, "daily_update"), 5);
+    assert_eq!((name(4), name(5)), (format!("{}.4", days[0]), format!("{}.1", days[1])));
+    clean(&validate(root));
+}
+
+/// A version no role keeps but a reader still holds keeps its name to itself.
+#[test]
+fn a_version_a_reader_holds_keeps_its_name() {
+    let dir = TempDir::new("names-held");
+    let root = dir.path();
+    let (earlier, later) = (Sample::new(3).first(20), Sample::new(3).first(21));
+    earlier.commit(root, "daily_update");
+    earlier.commit(root, "daily_update");
+    let held = Store::open_version(root, 2).unwrap();
+    rollback(root, RollbackTo::Previous, NOW).unwrap();
+    later.commit(root, "daily_update");
+    assert!(!read_manifest(root).unwrap().unwrap().kept().contains(&2));
+    let made = earlier.commit(root, "daily_update");
+    let number = |id| crate::name::parts(&read_version(root, id).unwrap().name).unwrap().1;
+    assert_eq!((number(2), number(made)), (2, 3));
+    drop(held);
+}
+
+#[test]
+fn a_commit_that_finds_no_number_left_for_its_day_is_refused() {
+    let dir = fresh("names-full");
+    let day = iso(*Sample::new(29).calendar.last().unwrap()).replace('-', "");
+    edit_version(dir.path(), |doc| doc["name"] = format!("{day}.{}", u32::MAX).into());
+    clean(&validate(dir.path()));
+    let mut writer = Writer::begin(dir.path()).unwrap();
+    Sample::new(29).put(&mut writer);
+    let Err(Error::Invalid(message)) = writer.commit(meta("daily_update")) else {
+        panic!("a version was committed without a valid name");
+    };
+    assert!(message.contains("YYYYMMDD.N"), "{message}");
+    assert!(read_version(dir.path(), 2).is_err(), "nothing is written");
+}
+
+#[test]
+fn the_validator_finds_a_name_that_is_none_and_one_two_versions_share() {
+    let dir = fresh("names-shape");
+    edit_version(dir.path(), |doc| doc["name"] = "2024-01-19.1".into());
+    has_error(&validate(dir.path()), "is not YYYYMMDD.N");
+    let dir = fresh("names-missing");
+    edit_version(dir.path(), |doc| {
+        doc.as_object_mut().unwrap().remove("name");
+    });
+    has_error(&validate(dir.path()), "missing field `name`");
+    let dir = fresh("names-shared");
+    Sample::new(29).commit(dir.path(), "daily_update");
+    let second = read_version(dir.path(), 2).unwrap().name;
+    edit_version(dir.path(), |doc| doc["name"] = second.clone().into());
+    has_error(&validate(dir.path()), &format!("its name {second} is version 1's too"));
+}
+
+/// A code the version no longer holds stays on the axis with securities null; it is no index member, though the
+/// members table still holds its span (Panel.member counts the version's codes only).
 #[test]
 fn a_code_the_version_does_not_hold_is_no_member() {
     let dir = TempDir::new("member-held");

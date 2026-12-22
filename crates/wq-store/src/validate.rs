@@ -1,7 +1,7 @@
 //! wq validate: check a data directory against docs/app-format.md. Every writer (the built-in update, the own-data
 //! import, the Python expert pipeline) must leave a directory this accepts.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs::File;
 use std::io::Read;
@@ -17,6 +17,7 @@ use crate::encode::hex;
 use crate::fields::{
     self, FIELDS, FieldSpec, LIMITED, NA_I32, NA_I64, NO_BAR, PRECLOSE_NONE, PRECLOSE_SOURCED, TRADED, Values,
 };
+use crate::name;
 use crate::read::{Security, Store, read_manifest, read_version};
 use crate::scope;
 use crate::version::{CANDIDATE, Manifest, MarkedBy, RELIABLE};
@@ -202,8 +203,23 @@ impl Checker<'_> {
                 );
             }
         }
+        self.names(&manifest);
         self.leftovers(&manifest);
         self.overrides(&manifest);
+    }
+
+    /// No two kept versions share a name.
+    fn names(&mut self, manifest: &Manifest) {
+        let mut held: HashMap<String, u64> = HashMap::new();
+        for id in manifest.kept() {
+            let Ok(doc) = read_version(self.root, id) else { continue };
+            if let Some(older) = held.insert(doc.name.clone(), id) {
+                self.error(
+                    format!("versions/{id}.json"),
+                    format!("its name {} is version {older}'s too", doc.name),
+                );
+            }
+        }
     }
 
     /// The marks and the ruled-out versions make sense together.
@@ -314,6 +330,9 @@ impl Checker<'_> {
                 return None;
             }
         };
+        if name::parts(&doc.name).is_none() {
+            self.error(&vpath, format!("name {:?} is not YYYYMMDD.N", doc.name));
+        }
         let mut intact = true;
         for (role, entry) in &doc.files {
             let known = fields::table_spec(role).is_some() || role == fields::SECURITIES || role == fields::ISSUES;
