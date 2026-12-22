@@ -3,6 +3,7 @@
 //! Python's panel's, bit for bit.
 
 mod anomalies;
+mod delistings;
 mod error;
 mod periods;
 mod select;
@@ -16,6 +17,7 @@ use wq_store::pytext::repr_str;
 use wq_store::{Matrix, Security, Store, views};
 
 pub use anomalies::{AnomalyCell, EXCLUDABLE};
+pub use delistings::Delisted;
 pub use error::{PanelError, Result};
 pub use periods::{Period, PeriodView, period_ends, weekday};
 

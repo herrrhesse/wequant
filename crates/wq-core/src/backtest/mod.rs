@@ -1,9 +1,9 @@
 //! A backtest (wequant/backtest/backtest.py and data.py): a strategy, its window, cash, execution, benchmark, metric
 //! conventions and data options, read from its form and checked.
 
-use wq_store::pytext::{repr_float, repr_str};
+use wq_store::pytext::repr_str;
 
-use crate::account::execution::{Execution, decimal};
+use crate::account::execution::{Execution, check_cash, limit_cash};
 use crate::analytics::metrics::MetricSpec;
 use crate::canonical::canonical;
 use crate::expr::Value;
@@ -176,7 +176,8 @@ impl Described for Backtest {
         Ok(())
     }
 
-    /// The window inside the strategy's anchor, cash a positive whole number of fen, a benchmark not empty.
+    /// The window inside the strategy's anchor, cash a positive whole number of fen, a benchmark not empty; then the
+    /// App's limit on cash.
     fn build(p: BacktestForm) -> Read<Backtest> {
         let backtest = Backtest {
             strategy: p.strategy.expect("a required field"),
@@ -202,22 +203,18 @@ impl Described for Backtest {
                 format!("{} is before the strategy's anchor {}", start.iso(), anchor.iso()),
             );
         }
-        let cash = backtest.cash;
-        if !cash.is_finite() {
-            return out("cash", format!("{} is not finite", repr_float(cash)));
-        }
-        if cash <= 0.0 || decimal(cash).1 > 2 {
-            return out(
-                "cash",
-                format!("{} is not a positive whole number of fen", repr_float(cash)),
-            );
+        if let Err(message) = check_cash(backtest.cash) {
+            return out("cash", message);
         }
         if backtest.benchmark.as_deref() == Some("") {
             let message = "'' is neither None nor an index code".to_string();
             return Err(SpecError::at("wrong_type", "benchmark", message).into());
         }
+        if let Err(message) = limit_cash(backtest.cash) {
+            return out("cash", message);
+        }
         Ok(Backtest {
-            cash: cash + 0.0,
+            cash: backtest.cash + 0.0,
             ..backtest
         })
     }

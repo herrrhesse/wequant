@@ -114,12 +114,13 @@ fn python_part(answer: &str) -> String {
     app_only::python_labels(JsonValue::parse(answer).unwrap()).to_json()
 }
 
-/// The codes of a labels answer's issue_kinds, error_codes, version_reasons and warnings.
+/// The codes of a labels answer's issue_kinds, error_codes, exits, version_reasons, warnings and code_issues.
 fn codes(answer: &str) -> Vec<String> {
     let labels: Value = serde_json::from_str(answer).unwrap();
     [
         "issue_kinds",
         "error_codes",
+        "exits",
         "version_reasons",
         "warnings",
         "code_issues",
