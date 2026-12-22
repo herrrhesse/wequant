@@ -3,12 +3,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { mergedModels } from "../../scripts/app-models.mjs";
+import { mergedModels, type Model } from "../../scripts/app-models.mjs";
 
 const model = (properties: Record<string, unknown>, required: string[]) => ({ type: "object", title: "M", properties, required });
 const service = { M: model({ a: { type: "string" }, b: { type: "integer" } }, ["a", "b"]) };
 const differently = /^Error: M: the App contract and the service snapshot define it differently$/;
-const refused = (app: unknown) => assert.throws(() => mergedModels(service, { M: app }), differently);
+const refused = (app: Model) => assert.throws(() => mergedModels(service, { M: app }), differently);
 
 test("a service model with an optional field more is the app's", () => {
   const app = { M: model({ a: { type: "string" }, extra: { type: "array" }, b: { type: "integer" } }, ["a", "b"]) };
@@ -44,5 +44,5 @@ test("another description is refused", () => {
 test("the two contracts in the repository fit", () => {
   const models = (file: string) => JSON.parse(readFileSync(new URL(`../../contract/${file}`, import.meta.url), "utf8")).$defs;
   const merged = mergedModels(models("service-models.schema.json"), models("app-models.schema.json"));
-  assert.ok(merged.DataStatus.properties.unreadable_versions);
+  assert.ok(merged.DataStatus?.properties?.unreadable_versions);
 });
