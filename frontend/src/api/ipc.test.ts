@@ -2,7 +2,8 @@
 // only (D20).
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
-import { ApiError, backendState, Unreachable } from "./http.ts";
+import { isDeepStrictEqual } from "node:util";
+import { ApiError, backendState, isErrorBody, Unreachable } from "./http.ts";
 import { ipcTransport, JOB_EVENT, suggestedName, type Tauri } from "./ipc.ts";
 import { Cancelled, Failed } from "./transport.ts";
 import type { ErrorBody, JobInfo } from "./types.gen";
@@ -13,7 +14,12 @@ const failure = (exit: number, name: string, code: string) =>
 
 const job = (id: number, state: JobInfo["state"], seq: number) => ({ id, state, seq, kind: "backtest", fraction: 0 }) as JobInfo;
 
-/** Tauri scripted: invoke answers with answer() (a throw is a rejection); listen keeps the handler until unlistened. */
+/** The raw bytes of a JSON text, as Tauri gives the page an answer the app sends raw. */
+const bytes = (text: string) => new TextEncoder().encode(text).buffer;
+
+/** Tauri scripted: invoke answers with answer() (a throw is a rejection), op as src-tauri/src/ops.rs answers: a result
+ * as the raw bytes of its JSON text (a string is that text, kept as it is), an ErrorBody as its JSON text; listen keeps
+ * the handler until unlistened. */
 function fake(answer: (command: string, args: Record<string, unknown>) => unknown, options: { listen?: () => Promise<void> } = {}) {
   const invoked: [string, Record<string, unknown>][] = [];
   const dialogs: [string, Record<string, unknown>][] = [];
@@ -23,7 +29,14 @@ function fake(answer: (command: string, args: Record<string, unknown>) => unknow
   const tauri: Tauri = {
     invoke: async (command, args) => {
       invoked.push([command, args]);
-      return answer(command, args);
+      if (command !== "op") return answer(command, args);
+      let value: unknown;
+      try {
+        value = await answer(command, args);
+      } catch (e) {
+        throw isErrorBody(e) ? JSON.stringify(e) : e;
+      }
+      return bytes(typeof value === "string" ? value : JSON.stringify(value));
     },
     listen: async (event, handler) => {
       assert.equal(event, JOB_EVENT);
@@ -50,6 +63,27 @@ test("a call is invoke('op', {name, request}) and resolves with its answer", asy
   assert.deepEqual(f.invoked, [["op", { name: "runs_show", request: { id: "r1" } }]]);
 });
 
+test("a result is read from the bytes of its JSON text: its maps keep the text's key order, as over HTTP", async () => {
+  // Not sorted, as the Python version's models write them; the page shows such maps in this order.
+  const text = '{"counts":{"kind":{"st":3,"delisted":5,"merged":1}},"metrics":{"sharpe":1.5,"annual_return":0.12,"alpha":0},"name":"策略"}';
+  const encoded = new TextEncoder().encode(text);
+  const shifted = new Uint8Array(encoded.length + 2);
+  shifted.set(encoded, 2);
+  // An ArrayBuffer, a view into a larger one, or numbers (Tauri writes the answer into a script when its IPC protocol
+  // is blocked).
+  for (const raw of [encoded.buffer, shifted.subarray(2), Array.from(encoded)]) {
+    const f = fake(() => undefined);
+    f.tauri.invoke = async () => raw;
+    const got = (await ipcTransport(f.tauri).call("data_delistings", {})) as unknown as {
+      counts: { kind: Record<string, number> };
+      metrics: Record<string, number>;
+    };
+    assert.deepEqual(Object.keys(got.counts.kind), ["st", "delisted", "merged"]);
+    assert.deepEqual(Object.keys(got.metrics), ["sharpe", "annual_return", "alpha"]);
+    assert.equal(JSON.stringify(got), text);
+  }
+});
+
 test("an ErrorBody is an ApiError with the status wequant serve gives its exit; any other failure is no backend", async () => {
   const cases: [number, string, number][] = [
     [2, "USAGE", 422],
@@ -67,7 +101,7 @@ test("an ErrorBody is an ApiError with the status wequant serve gives its exit; 
         throw body;
       }).tauri,
     );
-    await assert.rejects(t.call("labels", {}), (e) => e instanceof ApiError && e.status === status && e.body === body && e.operation === "labels");
+    await assert.rejects(t.call("labels", {}), (e) => e instanceof ApiError && e.status === status && isDeepStrictEqual(e.body, body) && e.operation === "labels");
     assert.equal(backendState.get(), false);
   }
   const refused = ipcTransport(
@@ -77,6 +111,10 @@ test("an ErrorBody is an ApiError with the status wequant serve gives its exit; 
   );
   await assert.rejects(refused.call("labels", {}), (e) => e instanceof Unreachable && e.operation === "labels");
   assert.equal(backendState.get(), true); // the App shows its full-page notice
+  for (const other of ['{"detail":"not an ErrorBody"}', "[]"]) {
+    const t = ipcTransport({ ...fake(() => undefined).tauri, invoke: () => Promise.reject(other) });
+    await assert.rejects(t.call("labels", {}), (e) => e instanceof Unreachable, other);
+  }
   await ipcTransport(fake(() => ({})).tauri).call("labels", {});
   assert.equal(backendState.get(), false);
 });

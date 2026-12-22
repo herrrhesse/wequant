@@ -217,7 +217,7 @@ mod tests {
 
     #[test]
     fn no_jobs_while_the_app_runs_none() {
-        let answer = crate::ops::answer(&wq_service::Context::default(), "jobs_list", Value::Null);
+        let answer = wq_service::call("jobs_list", json!({}));
         assert_eq!(answer.as_ref().unwrap_err()["detail"][0]["code"], "not_ported");
         assert_eq!(busy(&answer), Ok(0));
     }

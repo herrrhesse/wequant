@@ -15,7 +15,9 @@
 //!   `slow <name>`: the page still showed a loading text or spinner after SETTLE_MAX (its `ready` follows anyway);
 //!   `blank <name>`: the app's root was gone when the page was ready (React unmounted it on an error; `ready` follows);
 //!   `ipc <outcome>`, after the last page: what the page got from the app's one command through the real IPC
-//!   (`invoke("op", {name: "labels"})`): `answered` (labels is ported), else the ErrorBody's first code or
+//!   (`invoke("op", {name: "labels"})`): `answered` (labels is ported) when it got raw bytes, an ArrayBuffer, that are
+//!   call_text's text (src/ops.rs); `answered numbers` (the bytes as an array of numbers: Tauri wrote them into a
+//!   script), `answered <type>`, or `answered other bytes ...` otherwise; else the ErrorBody's first code or
 //!   `refused <why>`;
 //!   `event <outcome>`: `heard` when the page, listening to `wq:job` through the IPC, got the job event the app sent and
 //!   then stopped listening; else what went wrong;
@@ -41,7 +43,7 @@ use serde_json::{Value, json};
 use tauri::plugin::TauriPlugin;
 use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, Runtime, WebviewWindow};
 
-use crate::jobs;
+use crate::{jobs, ops};
 
 /// The window's size in every capture: the default config's.
 const SIZE: LogicalSize<f64> = LogicalSize::new(1440.0, 960.0);
@@ -103,7 +105,7 @@ const SETTLED: &str = r#"(() => {
 })()"#;
 /// The IPC check, as the page's IPC transport does it (frontend/src/api/ipc.ts) but through window.__TAURI_INTERNALS__,
 /// since the dev window's page talks HTTP: call `op`, listen to `wq:job` and check for updates as frontend/src/update
-/// does; the outcomes go to window.__wqIpc.
+/// does; the outcomes go to window.__wqIpc, with op's answer as text (`text`) for the app to compare.
 const IPC_START: &str = r#"(() => {
   const tauri = window.__TAURI_INTERNALS__;
   const check = (window.__wqIpc = { op: null, listening: null, heard: false, unlistened: null, update: null });
@@ -112,8 +114,16 @@ const IPC_START: &str = r#"(() => {
     return true;
   }
   const failed = (e) => "refused " + (typeof e === "string" ? e : JSON.stringify(e));
-  const code = (e) => (e && typeof e.exit === "number" && Array.isArray(e.detail) && e.detail[0] ? e.detail[0].code : failed(e));
-  tauri.invoke("op", { name: "labels", request: {} }).then(() => (check.op = "answered"), (e) => (check.op = code(e)));
+  const read = (e) => { try { return JSON.parse(e); } catch { return null; } };
+  const code = (e) => {
+    const body = typeof e === "string" ? read(e) : null; // op rejects with the ErrorBody's JSON text
+    return body && typeof body.exit === "number" && Array.isArray(body.detail) && body.detail[0] ? body.detail[0].code : failed(e);
+  };
+  tauri.invoke("op", { name: "labels", request: {} }).then((raw) => {
+    const bytes = raw instanceof ArrayBuffer || Array.isArray(raw);
+    check.text = bytes ? new TextDecoder().decode(new Uint8Array(raw)) : null;
+    check.op = raw instanceof ArrayBuffer ? "answered" : "answered " + (Array.isArray(raw) ? "numbers" : typeof raw);
+  }, (e) => (check.op = code(e)));
   tauri.invoke("update_check").then(() => (check.update = "answered"),
     (e) => (check.update = e && typeof e.code === "string" && typeof e.message === "string" ? "failed " + e.code : failed(e)));
   const handler = tauri.transformCallback((event) => (check.heard = check.heard || (event.payload && event.payload.id === 0)));
@@ -211,7 +221,7 @@ fn ipc<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>, out: &Path) ->
         return Err(format!("the IPC check got no answer in {} s", IPC_MAX.as_secs()));
     }
     let check = state(window)?;
-    say(out, &format!("ipc {}", text(&check["op"])));
+    say(out, &format!("ipc {}", op_outcome(app, &check)));
     say(out, &format!("update {}", text(&check["update"])));
     let event = if check["listening"].is_u64() {
         let job = json!({"id": 0, "kind": "screens", "state": "running", "seq": 0});
@@ -233,6 +243,23 @@ fn ipc<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>, out: &Path) ->
     };
     say(out, &format!("event {event}"));
     Ok(())
+}
+
+/// The `ipc` line: `answered` only if the page's text of op's answer is call_text's, the bytes the app means to send.
+fn op_outcome<R: Runtime>(app: &AppHandle<R>, check: &Value) -> String {
+    let outcome = text(&check["op"]);
+    if outcome != "answered" {
+        return outcome;
+    }
+    let (expected, _) = ops::answer(&ops::context(app), "labels", json!({}));
+    match check["text"].as_str() {
+        Some(got) if got == expected => outcome,
+        got => format!(
+            "answered other bytes than call_text's: {} chars, expected {}",
+            got.map_or(0, |got| got.chars().count()),
+            expected.chars().count()
+        ),
+    }
 }
 
 /// The CSP violations the page met (`csp`, `blocked`), then whether the CSP is in force (`csp-probe`). The workflow

@@ -1,6 +1,8 @@
 // The Tauri IPC transport (see transport.ts), for the desktop app's own pages. Operations go through the app's one
-// command, invoke("op", {name, request}), which answers with the result or rejects with the operation's ErrorBody
-// (src-tauri/src/ops.rs); job progress comes as the "wq:job" event, a JobInfo at each change (src-tauri/src/jobs.rs);
+// command, invoke("op", {name, request}), which answers with the result's JSON text as raw bytes or rejects with the
+// ErrorBody's JSON text (src-tauri/src/ops.rs): the text as wq-service writes it, the bytes `wequant serve` sends, so
+// the page reads the same objects as over HTTP, keys in the same order, which some maps are shown in (a delisting's
+// counts, a run's metrics); job progress comes as the "wq:job" event, a JobInfo at each change (src-tauri/src/jobs.rs);
 // files go through the system's open and save dialogs, and only their paths reach the export and import ops: nothing
 // is uploaded or downloaded. A text the page made (an example file) goes to the app's save_text command, which asks
 // where with the save dialog and writes it (src-tauri/src/files.rs). transport.ts loads this module on first use, and
@@ -9,7 +11,7 @@ import { ApiError, isErrorBody, setDown, Unreachable } from "./http.ts";
 import { finished } from "./jobstate.ts";
 import type { Operation, Operations } from "./operations.gen";
 import { Cancelled, type Dialogs, type ExportOp, type ImportOp, Failed, type Transport } from "./transport.ts";
-import type { JobInfo } from "./types.gen";
+import type { ErrorBody, JobInfo } from "./types.gen";
 
 type Request<O extends Operation> = Operations[O]["request"];
 type Result<O extends Operation> = Operations[O]["result"];
@@ -69,6 +71,24 @@ function abortable<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
   });
 }
 
+/** The result op answers with, its JSON text as raw bytes (an ArrayBuffer; numbers where Tauri writes the answer into
+ * a script), read as fetch's json() reads a body: UTF-8, the objects' keys in the text's order. */
+function result(raw: unknown): unknown {
+  const bytes = Array.isArray(raw) ? new Uint8Array(raw) : (raw as ArrayBuffer | ArrayBufferView);
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
+/** The ErrorBody op rejects with, from its JSON text; null for anything else, such as Tauri refusing the call. */
+function errorBody(rejected: unknown): ErrorBody | null {
+  if (typeof rejected !== "string") return null;
+  try {
+    const body: unknown = JSON.parse(rejected);
+    return isErrorBody(body) ? body : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Stop listening; a failure to stop is nothing the page can act on. */
 function quietly(unlisten: () => void) {
   void Promise.resolve()
@@ -82,20 +102,21 @@ export function ipcTransport(tauri: Tauri): Transport & Dialogs {
    * as Unreachable, like HTTP without a server. */
   const call = async <O extends Operation>(op: O, request: Request<O>, signal?: AbortSignal): Promise<Result<O>> => {
     if (signal?.aborted) throw signal.reason;
-    let value: unknown;
+    let raw: unknown;
     try {
-      value = await abortable(tauri.invoke("op", { name: op, request }), signal);
+      raw = await abortable(tauri.invoke("op", { name: op, request }), signal);
     } catch (e) {
       if (signal?.aborted) throw e;
-      if (!isErrorBody(e)) {
+      const body = errorBody(e);
+      if (!body) {
         setDown(true);
         throw new Unreachable(op);
       }
       setDown(false);
-      throw new ApiError(STATUS[e.exit] ?? 500, e, op);
+      throw new ApiError(STATUS[body.exit] ?? 500, body, op);
     }
     setDown(false);
-    return value as Result<O>;
+    return result(raw) as Result<O>;
   };
 
   /** The job's changes from the event, newest only (by seq), after its state now from jobs_show, which the event does
