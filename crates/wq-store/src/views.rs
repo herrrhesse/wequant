@@ -50,35 +50,37 @@ pub fn limit_yuan(price: &Matrix<i32>, state: &Matrix<i8>, free: f64) -> Matrix<
 /// the day, an event on a non-trading day counting from the next trading day and the later of two on the same day
 /// winning; 1.0 before a code's first event.
 pub fn factor(store: &Store, rows: Range<usize>) -> Result<Matrix<f64>> {
+    factor_of(store, rows, &every_column(store))
+}
+
+/// [`factor`] for the given columns of the axis, in that order.
+pub fn factor_of(store: &Store, rows: Range<usize>, of: &[usize]) -> Result<Matrix<f64>> {
     let calendar = store.calendar();
     check_rows(&rows, calendar.len())?;
+    check_columns(of, store.codes().len())?;
     let table = store.table(fields::FACTORS.role)?;
     let (cols, ex_dates, factors) = (
         table.column::<u32>("col")?,
         table.column::<i32>("ex_date")?,
         table.column::<f64>("factor")?,
     );
-    let n = rows.len();
-    let mut out = Matrix::filled(n, store.codes().len(), 1.0);
-    let mut i = 0;
-    while i < cols.len() {
-        let col = cols[i] as usize;
-        let mut j = i;
-        while j < cols.len() && cols[j] as usize == col {
-            j += 1;
-        }
-        if col >= out.cols() {
-            return Err(Error::Invalid(format!(
-                "factor event of column {col}, the axis has {}",
-                out.cols()
-            )));
-        }
-        // Events are sorted by ex_date within a column: each holds from its first trading day to the next one's.
-        let events: Vec<(usize, f64)> = (i..j)
+    // The table is sorted by (col, ex_date): its last row holds the highest column.
+    if let Some(&last) = cols.last().filter(|&&c| c as usize >= store.codes().len()) {
+        return Err(Error::Invalid(format!(
+            "factor event of column {last}, the axis has {}",
+            store.codes().len()
+        )));
+    }
+    let mut out = Matrix::filled(rows.len(), of.len(), 1.0);
+    for (at, &col) in of.iter().enumerate() {
+        let lo = cols.partition_point(|&c| (c as usize) < col);
+        let hi = cols.partition_point(|&c| (c as usize) <= col);
+        // Each event holds from its first trading day to the next one's.
+        let events: Vec<(usize, f64)> = (lo..hi)
             .map(|k| (calendar.partition_point(|&d| d < ex_dates[k]), factors[k]))
             .take_while(|&(row, _)| row < calendar.len())
             .collect();
-        let column = out.column_mut(col);
+        let column = out.column_mut(at);
         for (e, &(row, value)) in events.iter().enumerate() {
             let end = events.get(e + 1).map_or(calendar.len(), |next| next.0);
             let (a, b) = (row.max(rows.start), end.min(rows.end));
@@ -86,7 +88,6 @@ pub fn factor(store: &Store, rows: Range<usize>) -> Result<Matrix<f64>> {
                 column[a - rows.start..b - rows.start].fill(value);
             }
         }
-        i = j;
     }
     Ok(out)
 }
@@ -94,14 +95,19 @@ pub fn factor(store: &Store, rows: Range<usize>) -> Result<Matrix<f64>> {
 /// Membership of an index on each day of rows for every code (Panel.member): 1 from a member's start to its end
 /// (both included), 0 on the other days of the index's stored span, -1 outside it.
 pub fn member(store: &Store, index: &str, rows: Range<usize>) -> Result<Matrix<i8>> {
+    member_of(store, index, rows, &every_column(store))
+}
+
+/// [`member`] for the given columns of the axis, in that order.
+pub fn member_of(store: &Store, index: &str, rows: Range<usize>, of: &[usize]) -> Result<Matrix<i8>> {
     let calendar = store.calendar();
     check_rows(&rows, calendar.len())?;
+    check_columns(of, store.codes().len())?;
     let table = store.table(fields::MEMBERS.role)?;
     let (indexes, codes) = (table.column::<Code>("index")?, table.column::<Code>("code")?);
     let (starts, ends) = (table.column::<i32>("start")?, table.column::<i32>("end")?);
     let securities = store.securities()?;
-    let n = rows.len();
-    let mut out = Matrix::filled(n, store.codes().len(), -1i8);
+    let mut out = Matrix::filled(rows.len(), of.len(), -1i8);
     let spans: Vec<usize> = (0..table.rows()).filter(|&k| code_str(&indexes[k]) == index).collect();
     if spans.is_empty() {
         return Ok(out);
@@ -110,6 +116,7 @@ pub fn member(store: &Store, index: &str, rows: Range<usize>) -> Result<Matrix<i
     let last = |k: usize| calendar.partition_point(|&d| d <= ends[k]);
     let span =
         spans.iter().map(|&k| first(k)).min().expect("spans")..spans.iter().map(|&k| last(k)).max().expect("spans");
+    // (column, first row, row after the last) of each span of a code the version holds, by column.
     let mut known: Vec<(usize, usize, usize)> = spans
         .iter()
         .filter_map(|&k| {
@@ -118,18 +125,23 @@ pub fn member(store: &Store, index: &str, rows: Range<usize>) -> Result<Matrix<i
         })
         .collect();
     known.sort_unstable();
+    let inside = span.start.max(rows.start)..span.end.min(rows.end);
     let mut change = vec![0i32; calendar.len() + 1];
-    let mut at = 0;
-    while at < known.len() {
-        let col = known[at].0;
+    for (at, &col) in of.iter().enumerate() {
+        let column = out.column_mut(at);
+        for row in inside.clone() {
+            column[row - rows.start] = 0;
+        }
+        let held = &known[known.partition_point(|k| k.0 < col)..known.partition_point(|k| k.0 <= col)];
+        if held.is_empty() {
+            continue;
+        }
         change.fill(0);
-        while at < known.len() && known[at].0 == col {
-            change[known[at].1] += 1;
-            change[known[at].2] -= 1;
-            at += 1;
+        for &(_, from, until) in held {
+            change[from] += 1;
+            change[until] -= 1;
         }
         let mut running = 0i32;
-        let column = out.column_mut(col);
         for (row, step) in change.iter().enumerate().take(rows.end) {
             running += step;
             if row >= rows.start && span.contains(&row) {
@@ -137,15 +149,23 @@ pub fn member(store: &Store, index: &str, rows: Range<usize>) -> Result<Matrix<i
             }
         }
     }
-    // Codes without a span read 0 inside the index's span.
-    let held: std::collections::HashSet<usize> = known.iter().map(|k| k.0).collect();
-    for col in (0..out.cols()).filter(|c| !held.contains(c)) {
-        let column = out.column_mut(col);
-        for row in span.start.max(rows.start)..span.end.min(rows.end) {
-            column[row - rows.start] = 0;
-        }
-    }
     Ok(out)
+}
+
+/// The first start and the last end of an index's member spans, None without one (Panel.index_span): every span of
+/// the index counts, a code the version does not hold too.
+pub fn index_span(store: &Store, index: &str) -> Result<Option<(i32, i32)>> {
+    let table = store.table(fields::MEMBERS.role)?;
+    let (indexes, starts, ends) = (
+        table.column::<Code>("index")?,
+        table.column::<i32>("start")?,
+        table.column::<i32>("end")?,
+    );
+    let spans = (0..table.rows()).filter(|&k| code_str(&indexes[k]) == index);
+    Ok(spans.fold(None, |found, k| match found {
+        None => Some((starts[k], ends[k])),
+        Some((first, last)) => Some((first.min(starts[k]), last.max(ends[k]))),
+    }))
 }
 
 /// An index's close in points on each day of rows, NaN where it has no bar (Panel.index_close).
@@ -177,6 +197,17 @@ pub fn index_close(store: &Store, code: &str, rows: Range<usize>) -> Result<Vec<
         out[row - rows.start] = f64::from(closes[k]) / PRICE_SCALE;
     }
     Ok(out)
+}
+
+fn every_column(store: &Store) -> Vec<usize> {
+    (0..store.codes().len()).collect()
+}
+
+fn check_columns(of: &[usize], codes: usize) -> Result<()> {
+    match of.iter().find(|&&c| c >= codes) {
+        Some(bad) => Err(Error::Invalid(format!("column {bad} outside the axis' {codes} codes"))),
+        None => Ok(()),
+    }
 }
 
 fn check_rows(rows: &Range<usize>, days: usize) -> Result<()> {
