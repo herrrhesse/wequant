@@ -21,7 +21,7 @@ The homes (synthetic data only, tools/demo_home):
 - kinds: every kind of day, of missing value and of name (read_fixtures).
 - leavers: stocks that left the market in every way, some by an override; untraded-1 and untraded-3: and as
   many that never traded (read_fixtures).
-- indexed: csi300's data with index members that end before its last day (pool_fixtures).
+- indexed: csi300's data with index members that end before its last day, and without its first version (pool_fixtures).
 - broken-data, no-securities: demo's library on the CSI 300 data, its current version unreadable; Python's answers
   are those of the same library without data (no_store).
 
@@ -139,9 +139,13 @@ def write(out: Path) -> None:
         _install(csi300_app, csi300, out / "homes" / "csi300")
 
         indexed = pool_fixtures.indexed(csi300, scratch / "indexed")
+        indexed_app = _app(indexed, scratch / "indexed-app")
+        Store(indexed).cleanup(keep=2, dry_run=False)  # version 1 goes, as in the App
         names = [pool_fixtures.SAME, pool_fixtures.CHANGED, pool_fixtures.REORDERED]
-        cases += _cases("indexed", indexed, _pool_requests(indexed, names) + _asked([("expr_indicators", {})]))
-        _install(_app(indexed, scratch / "indexed-app"), indexed, out / "homes" / "indexed")
+        asked = _pool_requests(indexed, names) + _status_requests()
+        asked += _asked([("expr_indicators", {}), ("expr_indicators", {"data_version": 1})])
+        cases += _cases("indexed", indexed, asked)
+        _install(indexed_app, indexed, out / "homes" / "indexed")
 
         kinds = read_fixtures.kinds(scratch / "kinds")
         found = _cases("kinds", kinds, _asked(read_fixtures.of_kinds()))
