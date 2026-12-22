@@ -36,7 +36,12 @@ pub fn read_manifest(root: &Path) -> Result<Option<Manifest>> {
 
 /// A JSON document that names its format: its format number is checked before anything else, so a document of
 /// another format is refused as such, not by the first field it lacks.
-pub(crate) fn parse_format<T: DeserializeOwned>(path: &Path, text: &[u8], what: &str, expected: u32) -> Result<T> {
+pub(crate) fn parse_format<T: DeserializeOwned>(
+    path: &Path,
+    text: &[u8],
+    what: &'static str,
+    expected: u32,
+) -> Result<T> {
     #[derive(Deserialize)]
     struct Head {
         format: Option<u64>,
@@ -45,15 +50,12 @@ pub(crate) fn parse_format<T: DeserializeOwned>(path: &Path, text: &[u8], what: 
     match head.format {
         None => return Err(format_error(path, format!("not a {what}: it has no format number"))),
         Some(found) if found != u64::from(expected) => {
-            let why = if found < u64::from(expected) {
-                "written before the format changed: export or update it again"
-            } else {
-                "written by a newer WeQuant: update this one"
-            };
-            return Err(format_error(
-                path,
-                format!("{what} of format {found}, this reader reads format {expected} ({why})"),
-            ));
+            return Err(Error::OtherFormat {
+                path: path.to_path_buf(),
+                what,
+                found,
+                reads: expected,
+            });
         }
         Some(_) => {}
     }

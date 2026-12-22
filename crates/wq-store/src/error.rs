@@ -10,6 +10,13 @@ pub enum Error {
     Io { path: PathBuf, source: std::io::Error },
     /// A file is not what the format says it must be.
     Format { path: PathBuf, message: String },
+    /// A file of another format number than this reader's: older, or written by a newer WeQuant.
+    OtherFormat {
+        path: PathBuf,
+        what: &'static str,
+        found: u64,
+        reads: u32,
+    },
     /// Another writer holds the write lock.
     Locked { path: PathBuf },
     /// The directory has no committed version (or not the one asked for).
@@ -25,6 +32,23 @@ impl fmt::Display for Error {
         match self {
             Error::Io { path, source } => write!(f, "{}: {source}", path.display()),
             Error::Format { path, message } => write!(f, "{}: {message}", path.display()),
+            Error::OtherFormat {
+                path,
+                what,
+                found,
+                reads,
+            } => {
+                let why = if *found < u64::from(*reads) {
+                    "written before the format changed: export or update it again"
+                } else {
+                    "written by a newer WeQuant: update this one"
+                };
+                write!(
+                    f,
+                    "{}: {what} of format {found}, this reader reads format {reads} ({why})",
+                    path.display()
+                )
+            }
             Error::Locked { path } => write!(f, "{} is held by another writer", path.display()),
             Error::NoVersion { root, message } => write!(f, "{}: {message}", root.display()),
             Error::Invalid(message) => f.write_str(message),
