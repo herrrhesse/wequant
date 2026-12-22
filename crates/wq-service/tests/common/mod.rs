@@ -80,6 +80,27 @@ pub fn files(home: &Path) -> BTreeMap<String, Vec<u8>> {
     found
 }
 
+/// text, JSON of a fixture, with home's path for each {home}, and separator for each `/` of the path that goes on from
+/// it: the fixture writes `/` in the answers it makes itself. That path ends at a space, a quote or a colon; every other
+/// `/` stays.
+pub fn placed(text: &str, home: &Path, separator: char) -> String {
+    let json = |text: &str| {
+        let quoted = serde_json::to_string(text).unwrap();
+        quoted[1..quoted.len() - 1].to_string()
+    };
+    let (home, separator) = (json(home.to_str().unwrap()), json(&separator.to_string()));
+    let ends = |c: char| c.is_whitespace() || matches!(c, '"' | ':' | '：');
+    let mut parts = text.split("{home}");
+    let mut found = parts.next().unwrap().to_string();
+    for part in parts {
+        let (path, rest) = part.split_at(part.find(ends).unwrap_or(part.len()));
+        found += &home;
+        found += &path.replace('/', &separator);
+        found += rest;
+    }
+    found
+}
+
 pub fn call(context: &Context, operation: &str, body: &Value) -> Value {
     let (answer, _) = call_body(context, operation, body.to_string().as_bytes());
     serde_json::from_str(&answer).unwrap()
