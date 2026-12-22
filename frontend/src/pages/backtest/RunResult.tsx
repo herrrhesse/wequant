@@ -18,6 +18,7 @@ import { href } from "../../router";
 import { useUi } from "../../ui";
 import { around, metricShown, percent, shares } from "../../runs/display";
 import { ChainView } from "../../components/ChainView";
+import { named } from "../../runs/compare";
 import { AnomalyTable } from "./shared";
 import { useScopes } from "../../components/IndexSeg";
 
@@ -71,7 +72,7 @@ export function Info({ run, command }: { run: RunDetail; command: string }) {
         />
         <Item k={r.cash} v={`${yuan(run.cash)} 元`} />
         <Item k={r.benchmark} v={run.benchmark ? scopeName(run.benchmark) : t.common.none} />
-        <Item k={r.data} v={`${r.dataModes[run.data.anomalies ?? "flag"]}${run.data.exclude_suspicious ? " · exclude_suspicious" : ""}`} />
+        <Item k={r.data} v={`${named(r.dataModes, run.data.anomalies ?? "flag")}${run.data.exclude_suspicious ? " · exclude_suspicious" : ""}`} />
       </dl>
       <details className="sources">
         <summary>{r.strategyView}</summary>
@@ -85,11 +86,11 @@ export function Info({ run, command }: { run: RunDetail; command: string }) {
       <h3 className="sub-h">{r.execution}</h3>
       <span className="note">{r.executionNote}</span>
       <dl className="info-grid">
-        <Item k={r.exec.priceLabel} v={r.exec.price[ex.price ?? "open"] ?? String(ex.price)} />
+        <Item k={r.exec.priceLabel} v={named(r.exec.price, ex.price ?? "open")} />
         <Item k={r.exec.commission_rate} v={String(ex.commission_rate)} />
         <Item k={r.exec.min_commission} v={String(ex.min_commission)} />
         <Item k={r.exec.slippage_bps} v={String(ex.slippage_bps)} />
-        <Item k={r.exec.delisting} v={r.delistingModes[ex.delisting ?? "auto"] ?? String(ex.delisting)} />
+        <Item k={r.exec.delisting} v={named(r.delistingModes, ex.delisting ?? "auto")} />
         <Item k={r.exec.failure_recovery} v={String(ex.failure_recovery)} />
       </dl>
       <h3 className="sub-h">{r.versions}</h3>
@@ -136,10 +137,10 @@ export function Kpis({ run }: { run: RunDetail }) {
   const tile = (k: string) => {
     const m = metricShown(run.metrics[k]);
     return (
-      <div key={k} className="stat" tabIndex={0} data-tip={[lb().of("metrics", k), lb().help("metrics", k)].filter(Boolean).join("：")}>
-        <span className="stat-l">{lb().of("metrics", k)}</span>
+      <div key={k} className="stat" tabIndex={0} data-tip={[lb().name("metrics", k), lb().help("metrics", k)].filter(Boolean).join("：")}>
+        <span className="stat-l">{lb().name("metrics", k)}</span>
         <span className="stat-v num">{m.text}</span>
-        {m.reason && <span className="stat-s">{lb().of("metric_reasons", m.reason)}</span>}
+        {m.reason && <span className="stat-s">{lb().name("metric_reasons", m.reason)}</span>}
       </div>
     );
   };
@@ -222,7 +223,7 @@ export function Periods({ run, look, conv }: { run: RunDetail; look: string; con
 /** Why an order was placed (labels.order_causes) and, when it did not fill, why not. */
 function orderWhy(o: OrderRow): string {
   const cause = lb().cause(o.cause, o.cause_params);
-  const miss = o.reason ? `没成交：${lb().of("order_reasons", o.reason)}` : "";
+  const miss = o.reason ? `没成交：${lb().name("order_reasons", o.reason)}` : "";
   return [cause, miss].filter(Boolean).join("；");
 }
 
@@ -249,8 +250,8 @@ export function Orders({ run }: { run: RunDetail }) {
         // The row opens the stock page too; the link is what the keyboard reaches.
         cell: (c) => <Stock code={c.row.original.code} name={c.row.original.name} to={href.stock(c.row.original.code, { date: c.row.original.date, run: run.id, from: "run" })} />,
       },
-      { header: r.ocols.side, id: "side", cell: (c) => r.sides[c.row.original.side] },
-      { header: r.ocols.status, id: "status", cell: (c) => <span className={c.row.original.status === "rejected" ? "badge warn" : "badge"}>{lb().of("order_statuses", c.row.original.status)}</span> },
+      { header: r.ocols.side, id: "side", cell: (c) => named(r.sides, c.row.original.side) },
+      { header: r.ocols.status, id: "status", cell: (c) => <span className={c.row.original.status === "rejected" ? "badge warn" : "badge"}>{lb().name("order_statuses", c.row.original.status)}</span> },
       { header: r.ocols.requested, id: "requested", meta: { className: "r num" }, cell: (c) => (c.row.original.requested === null ? r.wholeHolding : c.row.original.requested.toLocaleString("zh-CN")) },
       { header: r.ocols.shares, id: "shares", meta: { className: "r num" }, cell: (c) => c.row.original.shares.toLocaleString("zh-CN") },
       { header: r.ocols.price, id: "price", meta: { className: "r num" }, cell: (c) => yuan(c.row.original.price) },
@@ -274,13 +275,13 @@ export function Orders({ run }: { run: RunDetail }) {
       <p className="note">
         {r.rejectedBy}：
         {Object.entries(counts.rejected_by_reason)
-          .map(([k, n]) => `${lb().of("order_reasons", k)} ${n}`)
+          .map(([k, n]) => `${lb().name("order_reasons", k)} ${n}`)
           .join(" · ") || t.common.none}
       </p>
       <p className="note">
         {r.forced}：
         {Object.entries(counts.forced)
-          .map(([k, n]) => `${lb().of("order_reasons", k)} ${n}`)
+          .map(([k, n]) => `${lb().name("order_reasons", k)} ${n}`)
           .join(" · ") || r.noForced}
       </p>
       <div className="filters">
@@ -313,7 +314,7 @@ export function Orders({ run }: { run: RunDetail }) {
             <option value="">{r.reasonAll}</option>
             {[...Object.keys(counts.rejected_by_reason), ...Object.keys(counts.forced)].map((k) => (
               <option key={k} value={k}>
-                {lb().of("order_reasons", k)}
+                {lb().name("order_reasons", k)}
               </option>
             ))}
           </select>
@@ -325,7 +326,7 @@ export function Orders({ run }: { run: RunDetail }) {
           {!page.data
             ? t.app.loading
             : filter.reason
-              ? r.ordersPageReason(offset + 1, Math.min(offset + ORDERS_PAGE, total), total, rows.length, lb().of("order_reasons", filter.reason), counts.rejected_by_reason[filter.reason] ?? counts.forced[filter.reason] ?? 0)
+              ? r.ordersPageReason(offset + 1, Math.min(offset + ORDERS_PAGE, total), total, rows.length, lb().name("order_reasons", filter.reason), counts.rejected_by_reason[filter.reason] ?? counts.forced[filter.reason] ?? 0)
               : r.ordersPage(offset + 1, Math.min(offset + ORDERS_PAGE, total), total)}
         </span>
         <button type="button" className="cmd" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - ORDERS_PAGE))}>
@@ -376,7 +377,7 @@ export function Delisted({ run }: { run: RunDetail }) {
                   {approx && <span className="badge approx">{t.data.delistings.approximate}</span>}
                 </td>
                 <td>{d.code}</td>
-                <td>{lb().of("delisting_treatments", d.treatment)}</td>
+                <td>{lb().name("delisting_treatments", d.treatment)}</td>
                 <td className="r num" title={String(d.shares)}>{shares(d.shares).text}</td>
                 <td className="r num">{yuan(d.value)}</td>
                 <td className="r num">{yuan(d.cash)}</td>
@@ -402,7 +403,7 @@ export function Anomalies({ run }: { run: RunDetail }) {
           <div className="grid">
             {(["error", "suspicious", "notice"] as const).map((lv) => (
               <div key={lv} className={`stat level-${lv}`}>
-                <span className="stat-l">{lb().of("anomaly_levels", lv)}</span>
+                <span className="stat-l">{lb().name("anomaly_levels", lv)}</span>
                 <span className="stat-v num">{a.levels[lv]}</span>
               </div>
             ))}
@@ -410,7 +411,7 @@ export function Anomalies({ run }: { run: RunDetail }) {
           <p className="note">
             {r.anomalySummary(a.codes, a.cells, a.decisions, a.fills)} ·{" "}
             {Object.entries(a.kinds)
-              .map(([k, n]) => `${lb().of("issue_kinds", k)} ${n}`)
+              .map(([k, n]) => `${lb().name("issue_kinds", k)} ${n}`)
               .join(" · ")}
           </p>
           <AnomalyTable rows={rows} />
@@ -532,15 +533,15 @@ export function Day({ run, day, onPick }: { run: RunDetail; day: string | null; 
                         <td>
                           <Stock code={d.code} name={d.name} to={href.stock(d.code, { date: shown, run: id, from: "day" })} />
                         </td>
-                        <td>{lb().of("funnel_kinds", d.role === "target" ? "targets" : d.role === "backup" ? "backups" : "scored")}</td>
+                        <td>{lb().name("funnel_kinds", d.role === "target" ? "targets" : d.role === "backup" ? "backups" : "scored")}</td>
                         <td className="r num">{d.rank ?? "—"}</td>
                         <td className="r num">{d.score === null ? "—" : d.score.toFixed(3)}</td>
                         <td className="r num">{pct(d.weight)}</td>
                         <td>{d.held ? r.yes : ""}</td>
-                        <td>{r.actions[d.action]}</td>
+                        <td>{named(r.actions, d.action)}</td>
                         <td>
                           {d.sell_reason &&
-                            `${lb().of("sell_kinds", d.sell_reason.kind) ?? d.sell_reason.kind}${d.sell_reason.step ? ` · ${d.sell_reason.step}` : ""}${d.sell_reason.rank !== null ? ` · ${d.sell_reason.rank}/${d.sell_reason.limit ?? ""}` : ""}`}
+                            `${lb().name("sell_kinds", d.sell_reason.kind)}${d.sell_reason.step ? ` · ${d.sell_reason.step}` : ""}${d.sell_reason.rank !== null ? ` · ${d.sell_reason.rank}/${d.sell_reason.limit ?? ""}` : ""}`}
                         </td>
                       </tr>
                     ))}
@@ -568,8 +569,8 @@ export function Day({ run, day, onPick }: { run: RunDetail; day: string | null; 
                 {q.data.orders.map((o, i) => (
                   <tr key={`${o.code}/${o.side}/${i}`}>
                     <td><Stock code={o.code} name={o.name} to={href.stock(o.code, { date: shown, run: id, from: "day" })} /></td>
-                    <td>{r.sides[o.side]}</td>
-                    <td>{lb().of("order_statuses", o.status)}</td>
+                    <td>{named(r.sides, o.side)}</td>
+                    <td>{lb().name("order_statuses", o.status)}</td>
                     <td className="r num">{o.requested === null ? r.wholeHolding : o.requested.toLocaleString("zh-CN")}</td>
                     <td className="r num">{o.shares.toLocaleString("zh-CN")}</td>
                     <td className="r num">{yuan(o.price)}</td>

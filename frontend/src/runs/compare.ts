@@ -1,7 +1,8 @@
 // What two runs differ in beyond their numbers (the settings, the sell rules) and what a run is called. Only
 // selection and wording of what the backend returned: no number here is computed (D20/F6).
 import { MODEL_DEFAULTS } from "../api/contract.gen.ts";
-import type { ConditionSpec, RunDetail, SavedRef, SellSpec } from "../api/types.gen";
+import type { ConditionSpec, ExecutionSpec, RunDetail, SavedRef, SellSpec } from "../api/types.gen";
+import { runs } from "../i18n/runs.zh.ts";
 import { formulaOf } from "../strategy/formula.ts";
 
 /** The backtest settings by the names the 新建回测 form gives them (labels has none for these). */
@@ -15,8 +16,7 @@ export const SETTING_NAMES = {
   slippage_bps: "滑点（基点）",
   delisting: "退市处理",
 } as const;
-export const PRICE_NAMES: Record<string, string> = { open: "开盘价", close: "收盘价" };
-export const DELISTING_AUTO = "按原因自动";
+export const PRICE_NAMES = { open: "开盘价", close: "收盘价" } satisfies Record<NonNullable<ExecutionSpec["price"]>, string>;
 export const NO_BENCHMARK = "不设基准";
 
 /** A difference between run A and run B, as shown. */
@@ -26,9 +26,12 @@ export interface DiffRow {
   b: string;
 }
 
+/** A value's name; a value without one (from a newer version, say) as it is, never blank. */
+export const named = (names: Readonly<Record<string, string>>, value: unknown): string => names[String(value)] ?? String(value);
+
 /** The words the comparison takes from elsewhere: a labels section's label for a code, an index's name. */
 export interface Words {
-  of: (section: "delisting_treatments" | "sell_modes" | "strategy_fields", code: string) => string;
+  of: (section: "sell_modes" | "strategy_fields", code: string) => string;
   index: (code: string) => string;
 }
 
@@ -41,11 +44,11 @@ export function settingsDiff(a: Settings, b: Settings, w: Words): DiffRow[] {
     ["range", (r) => `${r.start} 至 ${r.end}`],
     ["cash", (r) => `${r.cash.toLocaleString("zh-CN")} 元`],
     ["benchmark", (r) => (r.benchmark ? w.index(r.benchmark) : NO_BENCHMARK)],
-    ["price", (r) => PRICE_NAMES[String(ex(r).price)] ?? String(ex(r).price)],
+    ["price", (r) => named(PRICE_NAMES, ex(r).price)],
     ["commission_rate", (r) => String(ex(r).commission_rate)],
     ["min_commission", (r) => String(ex(r).min_commission)],
     ["slippage_bps", (r) => String(ex(r).slippage_bps)],
-    ["delisting", (r) => (ex(r).delisting === "auto" ? DELISTING_AUTO : w.of("delisting_treatments", String(ex(r).delisting)))],
+    ["delisting", (x) => named(runs.delistingModes, ex(x).delisting)],
   ];
   return fields.flatMap(([key, shown]) => {
     const [x, y] = [shown(a), shown(b)];
