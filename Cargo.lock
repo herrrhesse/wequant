@@ -5195,6 +5195,10 @@ dependencies = [
 [[package]]
 name = "wq-core"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "wq-store",
+]
 
 [[package]]
 name = "wq-data"
@@ -5238,6 +5242,7 @@ dependencies = [
  "speedate",
  "strum",
  "windows-sys 0.61.2",
+ "wq-core",
  "wq-store",
 ]
 

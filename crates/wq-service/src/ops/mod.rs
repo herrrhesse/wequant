@@ -1,7 +1,9 @@
 //! The operations the Rust version computes so far: those whose result is fixed content, read from no data, and which
 //! folder is the data root (folder_check, data_use_home, setup_status, setup_save).
 
+pub mod expr;
 pub mod folder_check;
+pub mod formula;
 pub mod formula_vocab;
 pub mod homes;
 pub mod labels;

@@ -1,58 +1,7 @@
-//! Python's text of values, where messages quote them as the Python version does: repr of a str, a float (wq-store's)
-//! and a list of str, and str.title().
+//! Python's text of values, where messages quote them as the Python version does: repr of a str and a float
+//! (wq-store's), of a list of str, and str.title().
 
-pub use wq_store::pytext::repr_float;
-
-/// repr(s): single quotes unless s has one and no double quote, backslash escapes, \x/\u/\U for what Python does not
-/// print.
-pub fn repr_str(s: &str) -> String {
-    let quote = if s.contains('\'') && !s.contains('"') {
-        '"'
-    } else {
-        '\''
-    };
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push(quote);
-    for c in s.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '\t' => out.push_str("\\t"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            c if c == quote => {
-                out.push('\\');
-                out.push(c);
-            }
-            c if !printable(c) => {
-                let n = u32::from(c);
-                if n < 0x100 {
-                    out.push_str(&format!("\\x{n:02x}"));
-                } else if n < 0x10000 {
-                    out.push_str(&format!("\\u{n:04x}"));
-                } else {
-                    out.push_str(&format!("\\U{n:08x}"));
-                }
-            }
-            c => out.push(c),
-        }
-    }
-    out.push(quote);
-    out
-}
-
-/// str.isprintable() of one character, for the characters a request may hold: controls, separators other than the
-/// space, format characters and private use are not printable. (Unassigned code points, which Python also escapes,
-/// are printed as they are.)
-fn printable(c: char) -> bool {
-    let n = u32::from(c);
-    !matches!(n,
-        0x00..=0x1f | 0x7f..=0xa0 | 0xad
-        | 0x600..=0x605 | 0x61c | 0x6dd | 0x70f | 0x890..=0x891 | 0x8e2 | 0x1680 | 0x180e
-        | 0x2000..=0x200f | 0x2028..=0x202f | 0x205f..=0x2064 | 0x2066..=0x206f | 0x3000
-        | 0xd800..=0xf8ff | 0xfeff | 0xfff9..=0xfffb | 0x110bd | 0x110cd | 0x13430..=0x1343f
-        | 0x1bca0..=0x1bca3 | 0x1d173..=0x1d17a | 0xe0001 | 0xe0020..=0xe007f
-        | 0xf0000..=0x10ffff)
-}
+pub use wq_store::pytext::{repr_float, repr_str};
 
 /// str(list) of str items: ['a', 'b'].
 pub fn repr_strs<'a>(items: impl IntoIterator<Item = &'a str>) -> String {
@@ -93,6 +42,29 @@ mod tests {
         assert_eq!(repr_str("中文\u{3000}"), "'中文\\u3000'");
         assert_eq!(repr_str("\u{7}"), "'\\x07'");
         assert_eq!(repr_strs(["a", "b"]), "['a', 'b']");
+    }
+
+    /// Results are written by serde_json, whose floats are pydantic's: plain from 1e-5 up to below 1e16, else in
+    /// exponent form without repr's zero padding. A serde_json that wrote them otherwise fails here.
+    #[test]
+    fn serde_json_writes_floats_as_pydantic_writes_them() {
+        let cases = [
+            (0.0, "0.0"),
+            (-0.0, "-0.0"),
+            (1e15, "1000000000000000.0"),
+            (1e16, "1e+16"),
+            (1e-5, "0.00001"),
+            (1.23e-5, "0.0000123"),
+            (1e-6, "1e-6"),
+            (1.5e-6, "1.5e-6"),
+            (123.0, "123.0"),
+            (0.1 + 0.2, "0.30000000000000004"),
+            (5e-324, "5e-324"),
+            (-1.7976931348623157e308, "-1.7976931348623157e+308"),
+        ];
+        for (x, text) in cases {
+            assert_eq!(serde_json::to_string(&x).unwrap(), text);
+        }
     }
 
     #[test]

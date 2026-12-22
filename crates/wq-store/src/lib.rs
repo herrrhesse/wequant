@@ -23,6 +23,7 @@ mod mmap;
 pub mod npy;
 pub mod preclose;
 pub mod pytext;
+pub mod pyunicode;
 mod read;
 pub mod roles;
 mod validate;

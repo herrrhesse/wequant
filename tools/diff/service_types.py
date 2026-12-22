@@ -2,7 +2,7 @@
 both, as POST /api/<operation> reads them, and the answers compared.
 
 Each case is an operation and a body's bytes. Python: app._body, details.validated, then the operation for the ones
-Rust computes (labels, schema, formula_vocab, strategy_schema), or error_body of the failure; Rust: the call example
+Rust computes (PORTED), or error_body of the failure; Rust: the call example
 of wq-service (wq_service::call_body), or with --wq `wq op` (wq_service::call on a serde_json Value). Answers are compared as tools.diff.compare compares them (keys in any order,
 floats by their bits); a request Python accepts for an operation Rust does not compute yet must get not_ported. The
 bytes are compared too, and reported.
@@ -35,9 +35,22 @@ CALL = REPO / "target" / "debug" / "examples" / ("call.exe" if os.name == "nt" e
 FIXTURES = REPO / "crates" / "wq-service" / "tests" / "fixtures"
 FIXTURE = "service_cases.json"
 CLOCK = "2024-01-02T07:00:00+00:00"  # what a call would stamp; none of the answers here holds a time, but none can
-PORTED = ("labels", "schema", "formula_vocab", "strategy_schema")
+PORTED = ("labels", "schema", "expr_check", "formula_check", "formula_format", "formula_vocab", "strategy_schema")
 CORE = "the core's strategy checks (Strategy.from_form) add details for an inline strategy pydantic refuses (P4)"
 UNTYPED = "the operations outside this track have no request types in Rust yet: any request gets not_ported unchecked"
+SURROGATE = "a lone surrogate has no Rust char: the App reads it as U+FFFD (pyjson), so a message quoting it differs"
+CONSTANT = "Python fails INTERNAL building FormulaVariable (value: float) for a constant line that is no finite number"
+TREE = (
+    "Python fails INTERNAL building FormulaCheck for a tree 256 levels deep (about 100 on Windows): pydantic validates"
+)
+TREE += " its tree, a JsonValue, no deeper; the App answers the check"
+NESTING = (
+    "Python's recursion fails INTERNAL on a formula nesting a few hundred levels; the App reads 500 (too_deep past)"
+)
+DEEP_FORM = (
+    "Python's json.loads reads 9,996 levels, about 3,000 on Windows (its C recursion limit), then fails INTERNAL"
+)
+BIG_INT = "the App reads a JsonValue field's int beyond u64 as a float: needs_integer, where Python gives out_of_range"
 LOSSY = "wq op reads the body into a serde_json Value: no NaN or infinity, no int beyond 64 bits, keys sorted"
 TOO_DEEP = "the App refuses a body nesting deeper than 1000 levels (wq_service::app_only::DIFFERENT_ANSWERS)"
 
@@ -175,6 +188,7 @@ def cases() -> list[Case]:
     ]
     found += [Case(op, json.dumps(r).encode()) for op, r in requests]
     found += _deep_cases()
+    found += _formula_cases()
     found += [Case("nothing", b"{}"), Case("data_build", b'{"anything": 1}', UNTYPED)]
     found += [  # refused only: an accepted body would run the operation, which writes the user's settings
         Case("setup_status", b'{"x": 1}'),
@@ -186,6 +200,52 @@ def cases() -> list[Case]:
         Case("data_use_home", b'{"path": "/x", "empty_ok": "maybe"}'),
     ]
     return found
+
+
+def _formula_cases() -> list[Case]:
+    """expr check, formula check and formula format: every refusal of a form and of a text, warnings, roles, periods,
+    a quoted name as a constant (Python's FormulaVariable takes a float: pydantic reads the text as a number or fails),
+    and the hint Python cannot fill (an unclosed comment)."""
+    forms = ['"close"', '["MA","close",20]', '["GT",["MA","adj_close",5],10]', '["WEEK",["MA","close",5]]', "5", "[]",
+             '["MA","close",0]', '["MA","close",2.5]', '["MA","close",1000000000000000000000000000000]', '["REF","close",-1]',
+             '["NOSUCH","close"]', '["ZIG","close"]', '"turn"', '"board@xx"', '["CODES","60000"]', '["ADD","close",1e999]',
+             '["NOT","close"]', '["IF","st",1]', "", "nope", "[1,", '{"a": 1}', '["MA", "close", 20]  x', '"\\ud800"',
+             "[" * 300 + '"close"' + "]" * 300]  # fmt: skip
+    found = [Case("expr_check", json.dumps({"form": f}).encode(), SURROGATE if "ud800" in f else "") for f in forms]
+    texts = ["C>1", "C", "c > ma(c, 5)", "XG: CROSS(MA(C,5), MA(C,20)), COLORRED", "N:=5; M:=N*2; MA(C,M) > C",
+             "C:=O; C>1", "A:C>1; B:C<1", "MEMBER('000300.SH') AND C>10", "WEEK(C)>MA(C,5)", "CS_RANK(C) > 0.5",
+             "", "C>", "(C>1", "C @ O", "{open", "C>1 {x} AND", "1/0", "MA(C,N)", "N:=C; MA(C,N)", "MA(C)", "ZIG(C,5)",
+             "FINANCE(1)", "DRAWTEXT(C>1, L, 'x')", "MACD", "CLSE > 1", "X1 > 1", "A:=C; A:=O; A", "C:=1",
+             "A:='1_000'; C>1", "A:=' 5 '; C>1", "A:='5'; C>A", "A:='abc'; A>1", "A:=1e999; C>A", "C>1e16", "C>1e-7",
+             "C>0.1", "VOL>100", "C＞１；O＜2", "{\U0001f600} C > 1 @", "C" * 20000]  # fmt: skip
+    found += [Case("formula_check", json.dumps({"text": t}, ensure_ascii=False).encode()) for t in texts]
+    constants = ["A:='abc'; C>1", "A:='inf'; C>1", "A:='" + "x" * 80 + "'; C>1", "A:'abc'; C>1", "A:='abc'; B:=A; C>1",
+                 "A:=1e999; C>1", "A:=1e308*10; C>1", "A:=1e999-1e999; C>1", "X:=5;\n  A:=-1e999 ; C>1"]  # fmt: skip
+    found += [Case("formula_check", json.dumps({"text": t}).encode(), CONSTANT) for t in constants]
+    deep = [("ABS(" * n + "C" + ")" * n + ">1", TREE) for n in (98, 120, 253, 254)]  # 254: 256 levels with GT's
+    # too_deep as a tree, before Python's recursion fails
+    deep += [("ABS(" * n + "C" + ")" * n + ">1", "") for n in (255, 300)]
+    deep += [("(" * n + "C" + ")" * n + ">1", NESTING) for n in (450, 499, 500, 600)]
+    found += [Case("formula_check", json.dumps({"text": t}).encode(), why) for t, why in deep]
+    found += [Case("expr_check", json.dumps({"form": f}).encode()) for f in _deep_forms(1001) + _deep_forms(2500)]
+    found += [Case("expr_check", json.dumps({"form": f}).encode(), DEEP_FORM) for f in _deep_forms(5000)]
+    found += [Case("formula_format", b'{"forms": [["MA", "close", 1000000000000000000000000000000]]}', BIG_INT)]
+    found += [Case("formula_check", json.dumps({"text": t, "period": p, "role": r}).encode())
+              for t in ("C>1", "C", "ST", "CS_RANK(C)") for p in ("day", "week") for r in (None, "condition", "factor")]  # fmt: skip
+    trees = ["close", ["MA", "close", 20], ["GT", ["MA", "adj_close", 5], 10], ["WEEK", ["MA", "close", 5]],
+             ["MONTH", ["GT", "close", 1]], ["SUB", 0.0, "close"], ["DIV", "volume", 100.0], ["ADD", "close", None],
+             ["MA", ["ADD", "close", None], 5], ["CODES", "600000.SH", "000001.SZ"], "member@000300.SH", 5, [],
+             ["MA", "close", 0], ["NOSUCH", "close"], ["NOT", ["NOT", "st"]], ["ADD", "close", 1e16], {"a": 1}]  # fmt: skip
+    found += [Case("formula_format", json.dumps({"forms": trees}).encode())]
+    found += [Case("formula_format", json.dumps({"forms": [t]}).encode()) for t in trees[:6]]
+    return found
+
+
+def _deep_forms(depth: int) -> list[str]:
+    """Forms nesting depth levels, as text: Python reads 9,996 (about 3,000 on Windows), the App any (loads_form)."""
+    calls = '["ABS",' * depth + '"close"' + "]" * depth  # too_deep by its depth alone
+    dicts = '["ABS",' + '{"a":' * depth + "1" + "}" * depth + "]"  # bad_constant, the dict's repr shown whole
+    return [calls, "[" * depth + "]" * depth, dicts, "[" * depth, calls[:-1]]
 
 
 def _nested(depth: int, leaf=None, key: str | None = None):
@@ -257,7 +317,7 @@ def python_answer(case: Case, home: Path) -> str:
 
     from wequant.api.app import _body
     from wequant.service import Context, ServiceError
-    from wequant.service.base import error_body
+    from wequant.service.base import error_body, failure
     from wequant.service.contract import OPERATIONS
     from wequant.service.details import validated
 
@@ -271,6 +331,8 @@ def python_answer(case: Case, home: Path) -> str:
         return operation(parsed, Context(home, clock=lambda: CLOCK)).model_dump_json()
     except ServiceError as error:
         return error_body(error).model_dump_json()
+    except Exception as error:  # as app._respond: anything else is failure's body (INTERNAL)
+        return failure(error).model_dump_json()
 
 
 def rust_answer(case: Case, home: Path, command: list[str]) -> str:
