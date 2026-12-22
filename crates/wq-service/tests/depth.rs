@@ -11,7 +11,7 @@
 
 use std::path::Path;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use wq_core::expr::MAX_DEPTH as MAX_TREE;
 use wq_core::formula::MAX_NESTING;
 use wq_service::pyjson::{self, MAX_DEPTH, drop_flat};
@@ -259,6 +259,38 @@ fn a_formula_nesting_as_deep_as_the_app_reads_is_read_and_a_deeper_one_is_refuse
             assert_eq!(first_errors(strategy), ["too_deep"; 4]);
         }
     }
+}
+
+/// NOT makes a condition of a number in two nodes the text has no place for: the error of the one too deep is said of
+/// the whole expression, and of the rules, which could not run, nothing.
+#[test]
+fn a_formula_too_deep_in_a_node_it_does_not_write_is_refused_where_it_stands() {
+    let deep = 254;
+    let formula = format!("NOT {}C{}", "(".repeat(deep), "+O)".repeat(deep));
+    let strategy = json!({"factors": [{"name": "a", "expr": {"text": formula}}]}).to_string();
+    let col = strategy.find("\"expr\"").unwrap() + 1;
+    let request = json!({"code": strategy, "trial": false}).to_string();
+    let (answer, exit) = on_stack(STRATEGY_STACK, move || {
+        call_body(&bare(), "strategy_code_check", request.as_bytes())
+    });
+    let answer: Value = serde_json::from_str(&answer).unwrap();
+    assert_eq!(exit, Exit::Ok);
+    let issues = answer["issues"].as_array().unwrap();
+    let found: Vec<_> = issues
+        .iter()
+        .map(|i| (&i["code"], &i["loc"], &i["position"]["col"]))
+        .collect();
+    assert_eq!(
+        found,
+        [(&json!("too_deep"), &json!(["factors", 0, "expr"]), &json!(col))]
+    );
+    let states: Vec<_> = answer["layers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| &l["state"])
+        .collect();
+    assert_eq!(states, ["ok", "ok", "skipped", "errors", "skipped", "skipped"]);
 }
 
 #[test]
