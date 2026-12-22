@@ -67,6 +67,13 @@ pub(crate) fn reading<T>(home: &Path, store: &Store, read: impl Fn(&Store) -> wq
     })
 }
 
+/// The version's first and last trading day.
+pub(crate) fn trading_range(store: &Store) -> wq_store::Result<(i32, i32)> {
+    let days = store.calendar();
+    let range = days.first().copied().zip(days.last().copied());
+    range.ok_or_else(|| wq_store::Error::Invalid("the version has no trading day".into()))
+}
+
 /// day is in [start, end], either end open when None.
 pub(crate) fn within(day: Date, start: Option<Date>, end: Option<Date>) -> bool {
     start.is_none_or(|start| start <= day) && end.is_none_or(|end| day <= end)
