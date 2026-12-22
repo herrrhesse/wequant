@@ -6,10 +6,13 @@
 // file). A run against the Rust version (WQ_BACKEND=rust) skips a test that calls an operation the Rust version does
 // not compute yet (WQ_PORTED lists those it does), saying which, and logs it for the run's summary (WQ_SKIP_LOG). A
 // test the file does not list yet runs; one that fails after an answer of not_ported is logged as the file being out
-// of date: nothing is skipped quietly. A test about failing operations themselves (everythingNotPorted) is never
-// skipped: against Python, every operation the Rust version does not compute answers not_ported as it would there.
+// of date: nothing is skipped quietly. A test that holds without the answer of an operation it calls says so
+// (doesNotNeed, notNeeded.ts) and is not skipped for it. A test about failing operations themselves
+// (everythingNotPorted) is never skipped: against Python, every operation the Rust version does not compute answers
+// not_ported as it would there.
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { expect, test as base, type APIRequestContext, type APIResponse, type BrowserContext, type Response } from "@playwright/test";
+import { notNeeded, unexplained, type Logged } from "./notNeeded";
 
 const RECORD = process.env.WQ_OPS_RECORD ?? "";
 const RUST = process.env.WQ_BACKEND === "rust";
@@ -37,12 +40,17 @@ export function operationOf(url: string, method: string): string | null {
   return name && method === "POST" ? name : null;
 }
 
-/** What the running test called, and which answers were not_ported (the Rust bridge marks them). */
-const seen = { ops: new Set<string>(), notPorted: new Set<string>() };
+/** What the running test called, which answers were not_ported (the Rust bridge marks them), and how many of those each
+ * operation gave the page (Chrome logs an error for each). */
+const seen = { ops: new Set<string>(), notPorted: new Set<string>(), toPage: new Map<string, number>() };
 
-function note(op: string | null, notPorted: string | undefined) {
+/** Notes an answer: the operation it is of, and that one again when it was not_ported (marked: the bridge's header,
+ * which gives a route beside the operations by its method and path). */
+function note(op: string | null, marked: string | undefined): string | undefined {
   if (op) seen.ops.add(op);
+  const notPorted = marked && (op ?? marked);
   if (notPorted) seen.notPorted.add(notPorted);
+  return notPorted;
 }
 
 type Send = (url: string, options?: { method?: string }) => Promise<APIResponse>;
@@ -63,7 +71,10 @@ function watch(api: APIRequestContext) {
 }
 
 function watchContext(context: BrowserContext) {
-  context.on("response", (r: Response) => note(operationOf(r.url(), r.request().method()), r.headers()["x-wq-not-ported"]));
+  context.on("response", (r: Response) => {
+    const notPorted = note(operationOf(r.url(), r.request().method()), r.headers()["x-wq-not-ported"]);
+    if (notPorted) seen.toPage.set(notPorted, (seen.toPage.get(notPorted) ?? 0) + 1);
+  });
   watch(context.request);
 }
 
@@ -71,20 +82,23 @@ function log(entry: object) {
   if (SKIP_LOG) appendFileSync(SKIP_LOG, `${JSON.stringify(entry)}\n`);
 }
 
-export const test = base.extend<{ allowConsole: RegExp[]; consoleErrors: string[]; quietRoutes: void; everythingNotPorted: boolean; operations: void }>({
+export const test = base.extend<{ allowConsole: RegExp[]; consoleErrors: Logged[]; quietRoutes: void; everythingNotPorted: boolean; operations: void }>({
   everythingNotPorted: [false, { option: true }],
   // Skip (Rust) or record (Python); the stand-in for the Rust version's answers.
   operations: [
     async ({ context, everythingNotPorted }, use, testInfo) => {
       seen.ops.clear();
       seen.notPorted.clear();
+      seen.toPage.clear();
       const key = testInfo.titlePath.join(" › ");
+      const spared = RUST ? notNeeded(testInfo.annotations, PORTED) : [];
       if (RUST && !everythingNotPorted) {
-        const missing = (manifest[key] ?? []).filter((op) => !PORTED.has(op));
+        const missing = (manifest[key] ?? []).filter((op) => !PORTED.has(op) && !spared.includes(op));
         if (missing.length) {
           log({ test: key, missing });
           testInfo.skip(true, `not in the Rust version yet: ${missing.join(", ")}`);
         }
+        if (spared.length) log({ test: key, without: spared });
       }
       if (everythingNotPorted && !RUST) {
         await context.route("**/api/**", async (route) => {
@@ -100,8 +114,10 @@ export const test = base.extend<{ allowConsole: RegExp[]; consoleErrors: string[
       await use();
       if (RECORD && !RUST && !everythingNotPorted && testInfo.status === "passed") appendFileSync(RECORD, `${JSON.stringify({ test: key, ops: [...seen.ops].sort() })}\n`);
       // A test that failed after an answer of not_ported: e2e/ops.json does not list that operation for it (yet).
-      if (RUST && !everythingNotPorted && testInfo.status !== testInfo.expectedStatus && seen.notPorted.size)
-        log({ test: key, stale: [...seen.notPorted].sort(), listed: key in manifest });
+      const others = [...seen.notPorted].filter((op) => !spared.includes(op)).sort();
+      if (RUST && !everythingNotPorted && others.length && (testInfo.status !== testInfo.expectedStatus || spared.length))
+        log({ test: key, stale: others, listed: key in manifest });
+      if (spared.length) expect(others, "operations that answered not_ported, which the test does not say it can do without").toEqual([]);
     },
     { auto: true },
   ],
@@ -123,15 +139,15 @@ export const test = base.extend<{ allowConsole: RegExp[]; consoleErrors: string[
   // 404 of /api.
   allowConsole: [[], { option: true }],
   consoleErrors: [
-    async ({ page, allowConsole }, use) => {
-      const errors: string[] = [];
+    async ({ page, allowConsole }, use, testInfo) => {
+      const errors: Logged[] = [];
       const allowed = (text: string) => allowConsole.some((re) => re.test(text));
       page.on("console", (m) => {
-        if (m.type() === "error" && !allowed(m.text())) errors.push(m.text());
+        if (m.type() === "error" && !allowed(m.text())) errors.push({ text: m.text(), op: operationOf(m.location().url, "POST") });
       });
-      page.on("pageerror", (e) => errors.push(String(e)));
+      page.on("pageerror", (e) => errors.push({ text: String(e), op: null }));
       await use(errors);
-      expect(errors, "browser console errors").toEqual([]);
+      expect(unexplained(errors, seen.toPage, RUST ? notNeeded(testInfo.annotations, PORTED) : []), "browser console errors").toEqual([]);
     },
     { auto: true },
   ],

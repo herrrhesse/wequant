@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { expect, test, withApi } from "./fixtures";
+import { doesNotNeed } from "./notNeeded";
 
 test.skip(!withApi, "needs the API");
 
@@ -105,7 +106,7 @@ test("a setting, an order's side and its status without a name (a run of a newer
   await expect(order).toContainText("new_status");
 });
 
-test("strategy editor 权重: from 公式 to another the strategy still checks and saves, and 公式 again brings the same formula back", async ({ page, request }) => {
+test("strategy editor 权重: from 公式 to another the strategy still checks and saves, and 公式 again brings the same formula back", doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
   const id = await saved(request, "权重", { top_n: 18, weighting: "formula", formula: { text: "1/C", period: "day" } });
   const now = async () => (await (await request.post("api/strategy_show", { data: { id } })).json()).strategy as { weighting: string; formula: { text: string } | null };
   await page.goto(`#/strategy?id=${id}`);
@@ -138,26 +139,28 @@ test("strategy editor 权重: from 公式 to another the strategy still checks a
 /** The page's unsaved draft, as left in the browser. */
 const draft = (page: Page, d: Record<string, unknown>) => page.addInitScript((v) => sessionStorage.getItem("left") ?? (sessionStorage.setItem("left", "1"), localStorage.setItem("wequant.strategy.draft", v)), JSON.stringify(d));
 
-test("a draft an earlier version left with a formula beside 等权 saves as it is on opening, of a saved strategy or a new one, and 回测 takes it", async ({ page, request }) => {
-  const kept = {
-    pool: { index: "000300.SH", exclude_st: true, min_list_days: 60 },
-    filters: [
-      { name: "价格", expr: ["GT", "close", 1], enabled: false },
-      { name: "组", mode: "any", conditions: [{ name: "甲", expr: { text: "C > 2 { 注释 }", period: "week" } }, { name: "乙", expr: ["LT", "close", 500] }] },
-    ],
-    factors: [factor, { name: "公式因子", expr: { text: "C/REF(C,5)-1", period: "day" }, prefer: "low", weight: 0.5 }],
-    top_n: 19,
-    backups: 3,
-    hold_rank: 30,
-    period: "month",
-    max_weight: 0.2,
-    band: 0.1,
-    weighting: "equal",
-    sell: { mode: "rebalance", stop_loss: 0.1, max_hold_days: 40 },
-  };
-  const left = { ...kept, top_n: 20, formula: { text: "1/C", period: "day" } };
-  // Only the unused formula goes; everything else stays as it was left.
-  const mended = { ...left, formula: null };
+/** What an earlier version saved, and the draft it could leave of it: with a formula no weighting used. */
+const kept = {
+  pool: { index: "000300.SH", exclude_st: true, min_list_days: 60 },
+  filters: [
+    { name: "价格", expr: ["GT", "close", 1], enabled: false },
+    { name: "组", mode: "any", conditions: [{ name: "甲", expr: { text: "C > 2 { 注释 }", period: "week" } }, { name: "乙", expr: ["LT", "close", 500] }] },
+  ],
+  factors: [factor, { name: "公式因子", expr: { text: "C/REF(C,5)-1", period: "day" }, prefer: "low", weight: 0.5 }],
+  top_n: 19,
+  backups: 3,
+  hold_rank: 30,
+  period: "month",
+  max_weight: 0.2,
+  band: 0.1,
+  weighting: "equal",
+  sell: { mode: "rebalance", stop_loss: 0.1, max_hold_days: 40 },
+};
+const left = { ...kept, top_n: 20, formula: { text: "1/C", period: "day" } };
+// Only the unused formula goes; everything else stays as it was left.
+const mended = { ...left, formula: null };
+
+test("strategy editor: a draft an earlier version left with a formula beside 等权 saves as it is on opening, of a saved strategy or a new one; a formula in use stays", doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
   /** Open the strategy page on this draft of a new strategy. The editor open before writes its own draft when its check
    * answers, which may be late: it is left first. */
   const openNew = async (d: Record<string, unknown>) => {
@@ -172,17 +175,6 @@ test("a draft an earlier version left with a formula beside 等权 saves as it i
   expect((await request.post("api/strategy_save", { data: { strategy: left, name: `不收-${STAMP}` } })).status()).toBe(422);
   const id = await saved(request, "旧草稿", kept);
   await draft(page, { id, name: `旧草稿-${STAMP}`, spec: left, errors: 1 });
-  // 回测 first: the draft still has the count of errors of the check of then.
-  await page.goto("#/backtest?use=draft");
-  const form = page.getByRole("region", { name: "新建回测" });
-  await expect(form.getByRole("button", { name: "开始回测" })).toBeEnabled();
-  await expect(form.getByRole("note", { name: "为什么不能回测" })).toHaveCount(0);
-  await form.getByLabel("开始日").fill(RANGE.start);
-  await form.getByLabel("结束日").fill(RANGE.end);
-  const started = page.waitForRequest("**/api/jobs_start");
-  await form.getByRole("button", { name: "开始回测" }).click();
-  expect((await started).postDataJSON().request.strategy).toEqual(mended);
-  await expect(page).toHaveURL(/run=[0-9a-f]+/, { timeout: 90_000 });
   await page.goto(`#/strategy?id=${id}`);
   const state = page.locator(".strat-bar .state");
   const save = page.locator(".strat-bar").getByRole("button", { name: "保存", exact: true });
@@ -204,10 +196,26 @@ test("a draft an earlier version left with a formula beside 等权 saves as it i
   expect((await stored()).spec).toEqual(used);
 });
 
+test("新建回测: a draft an earlier version left with a formula beside 等权 is taken, without the formula", async ({ page, request }) => {
+  const id = await saved(request, "旧草稿回测", kept);
+  await draft(page, { id, name: `旧草稿回测-${STAMP}`, spec: left, errors: 1 });
+  // Straight to 回测: the draft still has the count of errors of the check of then.
+  await page.goto("#/backtest?use=draft");
+  const form = page.getByRole("region", { name: "新建回测" });
+  await expect(form.getByRole("button", { name: "开始回测" })).toBeEnabled();
+  await expect(form.getByRole("note", { name: "为什么不能回测" })).toHaveCount(0);
+  await form.getByLabel("开始日").fill(RANGE.start);
+  await form.getByLabel("结束日").fill(RANGE.end);
+  const started = page.waitForRequest("**/api/jobs_start");
+  await form.getByRole("button", { name: "开始回测" }).click();
+  expect((await started).postDataJSON().request.strategy).toEqual(mended);
+  await expect(page).toHaveURL(/run=[0-9a-f]+/, { timeout: 90_000 });
+});
+
 test.describe("errors", () => {
   // The backend refuses the drafts below on purpose.
   test.use({ allowConsole: [/status of 422/] });
-  test("strategy editor: an error no control shows is said at the top in the backend's words, one folded away until it is unfolded; one beside its control is said only there", async ({ page, request }) => {
+  test("strategy editor: an error no control shows is said at the top in the backend's words, one folded away until it is unfolded; one beside its control is said only there", doesNotNeed("expr_indicators", "pools_list"), async ({ page, request }) => {
     const spec = { pool: { index: "000300.SH", stocks: { codes: ["600000.SH"] } }, factors: [factor], top_n: 10, hold_rank: 5, band: -1 };
     /** What the backend says of the draft: each error's place and words. */
     const said = async (s: object) => ((await (await request.post("api/strategy_validate", { data: { strategy: s } })).json()).detail as { loc: string[]; hint: string }[]).map((d) => [d.loc.slice(1).join("."), d.hint]);

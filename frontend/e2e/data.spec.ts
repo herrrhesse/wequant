@@ -5,6 +5,7 @@
 // checked is what the page sends and says. Synthetic values only (D20).
 import type { Page, Route } from "@playwright/test";
 import { expect, test, withApi } from "./fixtures";
+import { doesNotNeed } from "./notNeeded";
 
 test.skip(!withApi, "needs the API");
 test.use({ allowConsole: [/status of (409|500)/] });
@@ -357,7 +358,7 @@ test("更新到今天: shown only when the backend says an update is due; one th
   await expect(bar.getByRole("status", { name: "正在更新" })).toHaveCount(0);
 });
 
-test("回到最新版本 that fails is said under the notice, which stays", async ({ page }) => {
+test("回到最新版本 that fails is said under the notice, which stays", doesNotNeed("data_use_version"), async ({ page }) => {
   await changed(page, "data_status", (s) => ({ using_old_version: true, version_in_use: (s.version_list as { id: number }[]).at(-1)?.id ?? s.current_version }));
   await page.route("**/api/data_use_version", fail(500));
   await page.goto("#/");
