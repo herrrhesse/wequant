@@ -7,12 +7,13 @@
 // not compute yet (WQ_PORTED lists those it does), saying which, and logs it for the run's summary (WQ_SKIP_LOG). A
 // test the file does not list yet runs; one that fails after an answer of not_ported is logged as the file being out
 // of date: nothing is skipped quietly. A test that holds without the answer of an operation it calls says so
-// (doesNotNeed, notNeeded.ts) and is not skipped for it. A test about failing operations themselves
+// (doesNotNeed, notNeeded.ts) and is not skipped for it; nor is one for an operation the page has another way for there
+// (otherwise, notNeeded.ts). A test about failing operations themselves
 // (everythingNotPorted) is never skipped: against Python, every operation the Rust version does not compute answers
 // not_ported as it would there.
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
-import { expect, test as base, type APIRequestContext, type APIResponse, type BrowserContext, type Response } from "@playwright/test";
-import { notNeeded, unexplained, type Logged } from "./notNeeded";
+import { expect, test as base, type APIRequestContext, type APIResponse, type BrowserContext, type Response, type TestInfo } from "@playwright/test";
+import { notNeeded, otherwise, unexplained, type Logged } from "./notNeeded";
 
 const RECORD = process.env.WQ_OPS_RECORD ?? "";
 const RUST = process.env.WQ_BACKEND === "rust";
@@ -53,6 +54,10 @@ function note(op: string | null, marked: string | undefined): string | undefined
   return notPorted;
 }
 
+/** The operations a test may see answer not_ported: those it does not need, and those the page has another way for. */
+const allowed = (testInfo: TestInfo): string[] =>
+  RUST ? [...notNeeded(testInfo.annotations, PORTED), ...otherwise(manifest[testInfo.titlePath.join(" › ")] ?? [], PORTED)] : [];
+
 type Send = (url: string, options?: { method?: string }) => Promise<APIResponse>;
 
 /** Calls a test makes itself (request, page.request) fire no browser events: they are seen here. */
@@ -91,7 +96,7 @@ export const test = base.extend<{ allowConsole: RegExp[]; consoleErrors: Logged[
       seen.notPorted.clear();
       seen.toPage.clear();
       const key = testInfo.titlePath.join(" › ");
-      const spared = RUST ? notNeeded(testInfo.annotations, PORTED) : [];
+      const spared = allowed(testInfo);
       if (RUST && !everythingNotPorted) {
         const missing = (manifest[key] ?? []).filter((op) => !PORTED.has(op) && !spared.includes(op));
         if (missing.length) {
@@ -104,6 +109,8 @@ export const test = base.extend<{ allowConsole: RegExp[]; consoleErrors: Logged[
         await context.route("**/api/**", async (route) => {
           const request = route.request();
           const op = operationOf(request.url(), request.method());
+          // The desktop app's own operation, which the page asks once fs_list is not ported: Python has none.
+          if (op === "folder_check") return route.fulfill({ json: { path: request.postDataJSON().path, kind: "app_data", why: null, free_bytes: null, data_bytes: null, has_dirs: true } });
           if (op === null || PORTED.has(op)) return route.fallback();
           const message = `operation ${op} is not in the Rust version yet`;
           const detail = { code: "not_ported", message, loc: [], path: null, position: null, hint: NOT_PORTED_HINT };
@@ -141,13 +148,13 @@ export const test = base.extend<{ allowConsole: RegExp[]; consoleErrors: Logged[
   consoleErrors: [
     async ({ page, allowConsole }, use, testInfo) => {
       const errors: Logged[] = [];
-      const allowed = (text: string) => allowConsole.some((re) => re.test(text));
+      const ignored = (text: string) => allowConsole.some((re) => re.test(text));
       page.on("console", (m) => {
-        if (m.type() === "error" && !allowed(m.text())) errors.push({ text: m.text(), op: operationOf(m.location().url, "POST") });
+        if (m.type() === "error" && !ignored(m.text())) errors.push({ text: m.text(), op: operationOf(m.location().url, "POST") });
       });
       page.on("pageerror", (e) => errors.push({ text: String(e), op: null }));
       await use(errors);
-      expect(unexplained(errors, seen.toPage, RUST ? notNeeded(testInfo.annotations, PORTED) : []), "browser console errors").toEqual([]);
+      expect(unexplained(errors, seen.toPage, allowed(testInfo)), "browser console errors").toEqual([]);
     },
     { auto: true },
   ],

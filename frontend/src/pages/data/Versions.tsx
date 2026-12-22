@@ -21,6 +21,10 @@ export function Versions() {
   const s = status.data;
   const unreadable = s?.unreadable_versions ?? [];
   const pinned = new Set(settings.data?.pinned_versions ?? []);
+  // Not said before it is read: null in the desktop app, which keeps versions by their roles, not a number of them, and
+  // pins none.
+  const keep = settings.data?.keep_versions;
+  const kept = keep === undefined ? "" : keep === null ? "自动保留当前版、上一版，以及候选和可靠的版本。" : `自动保留最近 ${keep} 个版本，另外保留固定的版本。`;
   // What an action says when done can depend on its result (the imported version's name).
   const run = async <T,>(fn: () => Promise<T>, done: string | ((result: T) => string)) => {
     setErr(null);
@@ -53,7 +57,7 @@ export function Versions() {
         </ImportButton>
       </div>
       <span className="small muted">
-        版本号是数据的最新交易日加当天第几版，例如 20261107.2 是数据到 2026 年 11 月 7 日的第 2 版。自动保留最近 {settings.data?.keep_versions ?? "—"} 个版本，另外保留固定的版本。切换到旧版本后，选股、回测和个股都按它计算，顶部会一直提示。
+        版本号是数据的最新交易日加当天第几版，例如 20261107.2 是数据到 2026 年 11 月 7 日的第 2 版。{kept}切换到旧版本后，选股、回测和个股都按它计算，顶部会一直提示。
       </span>
       {s?.version_list.map((v) => {
         const active = v.id === s.version_in_use;
@@ -65,15 +69,17 @@ export function Versions() {
               <span className="num b big">{v.name}</span>
               {newest && <span className="tag acc">最新</span>}
               {active && <span className="tag">正在使用</span>}
-              {isPinned && <span className="tag">已固定</span>}
+              {keep !== null && isPinned && <span className="tag">已固定</span>}
             </div>
             <span className="small sub">
               {L.reason(v.reason_code, v.reason_params) || v.reason} · 生成于 {localTime(v.created_at)}
             </span>
             <div className="row">
-              <button type="button" className="btn sm soft" disabled={pin.isPending} onClick={() => void run(() => pin.mutateAsync({ version: v.id, pinned: !isPinned }), isPinned ? "已取消固定" : "已固定，不会被自动清理")}>
-                {isPinned ? "取消固定" : "固定"}
-              </button>
+              {keep !== null && (
+                <button type="button" className="btn sm soft" disabled={pin.isPending} onClick={() => void run(() => pin.mutateAsync({ version: v.id, pinned: !isPinned }), isPinned ? "已取消固定" : "已固定，不会被自动清理")}>
+                  {isPinned ? "取消固定" : "固定"}
+                </button>
+              )}
               <button type="button" className="btn sm soft" onClick={() => void run(() => exportFile("data_export", { data_version: v.id }), EXPORTED)}>
                 导出
               </button>
@@ -179,20 +185,22 @@ export function Storage() {
               onSave={(v) => update.mutate({ runs_limit_gb: v })}
             />
           </label>
-          <label className="row small">
-            数据版本保留个数
-            <SettingBox
-              label="数据版本保留个数"
-              width={60}
-              saved={settings.data.keep_versions}
-              refused="至少保留 1 个版本，没有保存"
-              accept={(v) => (Math.round(v) >= 1 ? Math.round(v) : null)}
-              onSave={(v) => update.mutate({ keep_versions: v })}
-            />
-          </label>
+          {settings.data.keep_versions !== null && (
+            <label className="row small">
+              数据版本保留个数
+              <SettingBox
+                label="数据版本保留个数"
+                width={60}
+                saved={settings.data.keep_versions}
+                refused="至少保留 1 个版本，没有保存"
+                accept={(v) => (Math.round(v) >= 1 ? Math.round(v) : null)}
+                onSave={(v) => update.mutate({ keep_versions: v })}
+              />
+            </label>
+          )}
         </div>
       )}
-      <span className="note">回测存档超过上限时，自动删除最旧的未保留存档；保留的存档和固定的版本不会被自动删除。</span>
+      <span className="note">回测存档超过上限时，自动删除最旧的未保留存档；保留的存档{settings.data?.keep_versions === null ? "" : "和固定的版本"}不会被自动删除。</span>
       {/* A failed preview of the cleanup is said: its button would otherwise stay greyed without a reason. */}
       <ReadFailed of={[usage, preview]} />
       {(update.isError || cleanup.isError) && <Problem error={update.error ?? cleanup.error} />}
