@@ -12,7 +12,7 @@ use wq_core::strategy::Strategy;
 use wq_store::fields::MEMBERS;
 use wq_store::{Code, Store, code_str};
 
-use super::data::{day_of, open, reading, trading_range};
+use super::data::{day_of, kept, open, reading, trading_range};
 use super::homes::home;
 use super::strategies::spec_details;
 use crate::Context;
@@ -224,10 +224,9 @@ fn pool_unreadable(why: &NotRead, name: Option<&str>) -> Warning {
 
 /// code -> name of each stock of the current version; none without data.
 fn stocks_of(home: &Path) -> Answer<Stocks> {
-    if let Ok(None) = wq_store::read_manifest(home) {
+    let Some(store) = kept(home, None)? else {
         return Ok(Stocks::new());
-    }
-    let store = open(home, None)?;
+    };
     reading(home, &store, |store| {
         let stocks = store.securities()?.iter().flatten();
         Ok(stocks.map(|s| (s.code.clone(), s.name.clone())).collect())

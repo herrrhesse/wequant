@@ -1,0 +1,484 @@
+//! settings_show | _update and storage_usage | _cleanup where the App's answer is its own: what a clean-up deletes and
+//! what it never touches, when it is refused, and who may write at the same time. What they answer as Python does is in
+//! tests/library.rs and tests/writes.rs; what survives a clean-up cut short is in wq-store's tests.
+
+mod common;
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use common::{call, copy, detail, files, write};
+use serde_json::{Value, json};
+use wq_service::Context;
+use wq_store::WriteLock;
+
+fn context(home: &Path) -> Context {
+    Context {
+        home: Some(home.to_path_buf()),
+        ..Context::default()
+    }
+}
+
+fn edit(path: &Path, change: impl FnOnce(&mut Value)) {
+    let mut found = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    change(&mut found);
+    fs::write(path, found.to_string()).unwrap();
+}
+
+/// Data the user, another program or WeQuant itself keeps in a data root, none of it a clean-up's.
+const KEPT: [&str; 22] = [
+    "strategies/s1/meta.json",
+    "strategies/s1/1.json",
+    "pools/p-00000001.json",
+    "overrides/delisting.toml",
+    "settings.json",
+    "settings.damaged-1.json",
+    "raw/baostock/bars/2024.parquet",
+    "cache/panel/1.bin",
+    "runs/0123456789abcdef/meta.json",
+    "tables/bars/2024.parquet",
+    "manifests/manifest.v1.json",
+    "reports/我的报告.md",
+    "备份/versions/2.json",
+    "axis/calendar.bin",
+    "axis/calendar.0123.bin",
+    "grid/close/notes.txt",
+    "meta/securities.json",
+    "issues/list.jsonl",
+    "versions/2.json.bak",
+    "versions/02.json",
+    "tmp/photo.jpg",
+    "tmp/123-0.tmp",
+];
+/// What a clean-up removes beside version 2's own files: a half-written file, a check record, reader files.
+const LEFT_BEHIND: [&str; 5] = [
+    "tmp/123-0-456.tmp",
+    "tmp/123-py-0a1b.tmp",
+    "checks/2.json",
+    "readers/2.lock",
+    "readers/1.lock",
+];
+
+/// A data root of version 3 and a version 2 no role keeps any more, with every kind of file beside them.
+fn littered(test: &str) -> PathBuf {
+    let home = copy("indexed", test);
+    edit(&home.join("manifest.json"), |manifest| {
+        manifest["previous"] = Value::Null
+    });
+    for name in KEPT {
+        write(&home.join(name), format!("{name}: mine").as_bytes());
+    }
+    for name in LEFT_BEHIND {
+        write(&home.join(name), b"");
+    }
+    write(
+        &home.join("settings.json"),
+        br#"{"keep_versions": 9, "pinned_versions": [2]}"#,
+    );
+    write(&home.join("readers/3.lock"), b""); // opening the version makes it
+    home
+}
+
+fn sum(files: &BTreeMap<String, Vec<u8>>) -> i64 {
+    files.values().map(|bytes| bytes.len() as i64).sum()
+}
+
+/// The data files of version id.
+fn of_version(home: &Path, id: u64) -> Vec<String> {
+    let doc = wq_store::read_version(home, id).unwrap();
+    doc.all_files().iter().map(|file| file.0.to_string()).collect()
+}
+
+#[test]
+fn a_clean_up_removes_what_no_version_needs_and_nothing_else() {
+    let home = littered("storage-clean");
+    let context = context(&home);
+    let before = files(&home);
+    let needed = of_version(&home, 3);
+    let mut going: Vec<String> = of_version(&home, 2)
+        .into_iter()
+        .filter(|file| !needed.contains(file))
+        .collect();
+    going.extend(LEFT_BEHIND.map(String::from));
+    going.push("versions/2.json".to_string());
+    let (going, staying): (BTreeMap<_, _>, BTreeMap<_, _>) =
+        before.clone().into_iter().partition(|(name, _)| going.contains(name));
+    let current: i64 = needed.iter().map(|name| before[name].len() as i64).sum();
+    assert!(going.len() > LEFT_BEHIND.len() + 1, "version 2 has files of its own");
+
+    let used = json!({
+        "current": current, "versions": 0, "cache": 0, "runs": 0, "runs_limit": 2_i64 << 30, "keep_versions": null,
+        "free_versions": sum(&going), "free_cache": 0, "free_runs": 0, "free": sum(&going),
+    });
+    assert_eq!(call(&context, "storage_usage", &json!({})), used);
+    let nothing = json!({"before": used, "after": used, "files_removed": 0, "runs_removed": [], "panels_removed": 0});
+    assert_eq!(call(&context, "storage_cleanup", &json!({"dry_run": true})), nothing);
+    assert_eq!(files(&home), before, "neither writes anything");
+    let mut listed = wq_store::removable(&home).unwrap();
+    listed.sort();
+    assert_eq!(listed, going.keys().cloned().collect::<Vec<_>>());
+
+    let done = call(&context, "storage_cleanup", &json!({}));
+    let mut after = files(&home);
+    after.remove(".lock").expect("the lock of the data");
+    assert_eq!(after, staying);
+    assert_eq!((&done["before"], &done["files_removed"]), (&used, &json!(going.len())));
+    let mut free_no_more = used.clone();
+    free_no_more["free_versions"] = json!(0);
+    free_no_more["free"] = json!(0);
+    assert_eq!(done["after"], free_no_more);
+    assert_eq!(call(&context, "storage_cleanup", &json!({}))["files_removed"], json!(0));
+    assert_eq!(call(&context, "data_status", &json!({}))["data_version"], json!(3));
+}
+
+/// The previous version stays whatever number of versions the settings of the Python version say.
+#[test]
+fn the_versions_the_roles_keep_stay_whatever_the_settings_say() {
+    let home = copy("indexed", "storage-roles");
+    let before = files(&home);
+    let done = call(&context(&home), "storage_cleanup", &json!({}));
+    assert_eq!(done["files_removed"], json!(0), "{done}");
+    assert!(done["before"]["versions"].as_i64().unwrap() > 0);
+    let mut after = files(&home);
+    after.remove(".lock");
+    assert_eq!(after, before);
+}
+
+/// No lock file either: the folder may be another program's.
+#[test]
+fn a_folder_without_data_stays_as_it_is() {
+    for (test, exists) in [("storage-empty", true), ("storage-missing", false)] {
+        let home = common::folder(test);
+        if exists {
+            write(&home.join("photo.jpg"), b"mine");
+        }
+        for body in [json!({}), json!({"dry_run": true})] {
+            let done = call(&context(&home), "storage_cleanup", &body);
+            assert_eq!(
+                (&done["files_removed"], &done["after"]["current"]),
+                (&json!(0), &json!(0))
+            );
+        }
+        assert_eq!(home.exists(), exists);
+        if exists {
+            assert_eq!(files(&home).len(), 1);
+        }
+    }
+}
+
+/// Both a preview and a clean-up are refused, nothing deleted; hint is what the user reads.
+fn refuses(home: &Path, name: &str, code: &str, hint: &str) {
+    let before = files(home);
+    for body in [json!({"dry_run": true}), json!({})] {
+        let answer = call(&context(home), "storage_cleanup", &body);
+        assert_eq!(answer["name"], json!(name), "{answer}");
+        assert_eq!(detail(&answer), (code, &json!([]), hint), "{body}");
+        let mut after = files(home);
+        if !before.contains_key(".lock") {
+            after.remove(".lock");
+        }
+        assert_eq!(after, before, "{body}");
+    }
+}
+
+/// Without its record nothing tells which files a version needs. The settings are another matter.
+#[test]
+fn an_older_version_that_does_not_read_stops_the_clean_up_and_is_named() {
+    for lost in [true, false] {
+        let home = copy("indexed", &format!("storage-old-unread-{lost}"));
+        write(&home.join("tmp/123-0-456.tmp"), b"x");
+        let record = home.join("versions/2.json");
+        match lost {
+            true => fs::remove_file(&record).unwrap(),
+            false => fs::write(&record, b"{").unwrap(),
+        }
+        let hint =
+            |undone: &str| format!("数据版本 2 的记录读不出来，算不出哪些文件还要用，所以{undone}；当前数据照常能用");
+        refuses(&home, "USAGE", "data_root_incomplete", &hint("没有清理"));
+        let answer = call(&context(&home), "storage_usage", &json!({}));
+        assert_eq!(
+            detail(&answer),
+            ("data_root_incomplete", &json!([]), hint("没有统计").as_str())
+        );
+        let set = call(&context(&home), "settings_update", &json!({"runs_limit_gb": 3}));
+        assert_eq!(set["runs_limit_gb"], json!(3.0));
+    }
+}
+
+/// It would be no comfort then that the current data still works.
+#[test]
+fn a_current_version_that_does_not_read_is_what_is_said_whatever_else_does_not() {
+    let hint = "这里的数据版本记录读不出来，打不开：请选别的文件夹，或者选一个空文件夹重新建库";
+    for (broken, test) in [
+        (&["versions/3.json"][..], "one"),
+        (&["versions/2.json", "versions/3.json"], "two"),
+        (&["manifest.json"], "manifest"),
+    ] {
+        let home = copy("indexed", &format!("storage-current-unread-{test}"));
+        for name in broken {
+            fs::write(home.join(name), b"{").unwrap();
+        }
+        refuses(&home, "USAGE", "data_root_incomplete", hint);
+        let answer = call(&context(&home), "storage_usage", &json!({}));
+        assert_eq!(detail(&answer), ("data_root_incomplete", &json!([]), hint));
+    }
+}
+
+/// A data file gone, or a folder of its name, and a folder in the place of manifest.json: whoever repairs the data may
+/// need what a clean-up would remove.
+#[test]
+fn a_file_missing_from_a_version_that_stays_stops_the_clean_up() {
+    let only = |home: &Path, id: u64, other: u64| {
+        let others = of_version(home, other);
+        let mut files = of_version(home, id).into_iter().filter(|rel| !others.contains(rel));
+        files.next().unwrap()
+    };
+    for (id, folder) in [(3, false), (3, true), (2, false), (2, true)] {
+        let home = copy("indexed", &format!("storage-lost-{id}-{folder}"));
+        write(&home.join("tmp/123-0-456.tmp"), b"x");
+        let path = home.join(only(&home, id, 5 - id));
+        fs::remove_file(&path).unwrap();
+        if folder {
+            write(&path.join("mine.txt"), b"x");
+        }
+        let hint = match id {
+            3 => "这里的数据缺了 1 个文件（版本 3），打不开：请选别的文件夹，或者选一个空文件夹重新建库".to_string(),
+            _ => format!(
+                "一个旧的数据版本缺了文件 {}，所以没有清理；当前数据照常能用",
+                path.display()
+            ),
+        };
+        refuses(&home, "USAGE", "data_root_incomplete", &hint);
+    }
+    let home = copy("indexed", "storage-manifest-folder");
+    write(&home.join("tmp/123-0-456.tmp"), b"x");
+    fs::remove_file(home.join("manifest.json")).unwrap();
+    write(&home.join("manifest.json/mine.txt"), b"x");
+    let hint = "这里有数据，但是 manifest.json 不见了，打不开：请先从备份恢复 manifest.json；确定不要这些数据，就选一个空文件夹重新建库";
+    refuses(&home, "USAGE", "data_root_incomplete", hint);
+}
+
+/// The answer is the same whether there would have been something to remove.
+#[test]
+fn a_clean_up_with_nothing_to_remove_is_refused_too_while_the_data_is_being_written() {
+    let home = copy("indexed", "storage-busy-clean");
+    let _lock = WriteLock::acquire(&home, Duration::ZERO).unwrap();
+    let answer = call(&context(&home), "storage_cleanup", &json!({}));
+    assert_eq!(detail(&answer).0, "store_busy", "{answer}");
+}
+
+/// An update may run for minutes: the clean-up answers at once, and settings are saved meanwhile.
+#[test]
+fn while_the_data_is_being_written_nothing_is_cleaned_up_and_settings_are_saved() {
+    let home = littered("storage-busy");
+    let lock = WriteLock::acquire(&home, Duration::ZERO).unwrap();
+    let before = files(&home);
+    let started = Instant::now();
+    let answer = call(&context(&home), "storage_cleanup", &json!({}));
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert_eq!(answer["name"], json!("LOCKED"));
+    let hint = "正在更新数据，等它结束后再清理；没有删除任何文件";
+    assert_eq!(detail(&answer), ("store_busy", &json!([]), hint));
+    assert_eq!(files(&home), before);
+    assert_eq!(
+        call(&context(&home), "storage_cleanup", &json!({"dry_run": true}))["files_removed"],
+        json!(0)
+    );
+    let set = call(&context(&home), "settings_update", &json!({"runs_limit_gb": 3}));
+    assert_eq!(set["runs_limit_gb"], json!(3.0));
+    drop(lock);
+    assert!(
+        call(&context(&home), "storage_cleanup", &json!({}))["files_removed"]
+            .as_i64()
+            .unwrap()
+            > 0
+    );
+}
+
+/// The lock another program changing the settings holds: Python's too (wequant/data/store.py exclusive).
+#[cfg(unix)]
+fn hold(home: &Path) -> fs::File {
+    let file = fs::File::create(home.join(".settings.lock")).unwrap();
+    file.lock().unwrap();
+    file
+}
+
+#[cfg(unix)] // Windows locks one byte past the text, as Python does (tests/lock.rs)
+#[test]
+fn settings_being_saved_elsewhere_are_waited_for_a_little_then_refused() {
+    let home = common::folder("storage-settings-busy");
+    write(&home.join("settings.json"), br#"{"runs_limit_gb": 5}"#);
+    let ask = || call(&context(&home), "settings_update", &json!({"runs_limit_gb": 3}));
+
+    let held = hold(&home);
+    let started = Instant::now();
+    let answer = ask();
+    let waited = started.elapsed();
+    assert!(
+        (Duration::from_secs(1)..Duration::from_secs(3)).contains(&waited),
+        "{waited:?}"
+    );
+    assert_eq!(answer["name"], json!("LOCKED"));
+    let hint = "另一个程序正在保存设置，请再试一次；设置没有改动";
+    assert_eq!(detail(&answer), ("store_busy", &json!([]), hint));
+    assert_eq!(
+        fs::read(home.join("settings.json")).unwrap(),
+        br#"{"runs_limit_gb": 5}"#
+    );
+
+    let soon = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        drop(held);
+    });
+    assert_eq!(ask()["runs_limit_gb"], json!(3.0));
+    soon.join().unwrap();
+}
+
+/// None of these is a value Python gives, so the comparison with Python leaves them out.
+#[test]
+fn the_settings_only_python_uses_are_null_or_empty() {
+    let home = copy("settings", "storage-null");
+    let expected = |limit: f64| {
+        json!({
+            "runs_limit_gb": limit, "keep_versions": null, "version_in_use": null, "pinned_versions": [],
+            "pinned_runs": ["0123456789abcdef"], "problems": ["colour is not a setting; it is ignored"],
+        })
+    };
+    assert_eq!(call(&context(&home), "settings_show", &json!({})), expected(0.5));
+    assert_eq!(
+        call(&context(&home), "settings_update", &json!({"runs_limit_gb": 4})),
+        expected(4.0)
+    );
+}
+
+#[test]
+fn a_limit_of_more_bytes_than_64_bits_count_is_the_most_they_do() {
+    let home = common::folder("storage-most");
+    write(&home.join("settings.json"), br#"{"runs_limit_gb": 1e300}"#);
+    assert_eq!(
+        call(&context(&home), "storage_usage", &json!({}))["runs_limit"],
+        json!(i64::MAX)
+    );
+}
+
+#[cfg(unix)]
+mod unix {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    use super::*;
+
+    #[test]
+    fn data_behind_a_link_is_counted_and_never_cleaned_up() {
+        for name in [
+            "manifest.json",
+            "versions",
+            "checks",
+            "readers",
+            "tmp",
+            "axis",
+            "grid",
+            "meta",
+            "issues",
+        ] {
+            let home = littered(&format!("storage-link-{name}"));
+            let whole = call(&context(&home), "storage_usage", &json!({}));
+            let outside = common::folder(&format!("storage-outside-{name}"));
+            fs::create_dir_all(&outside).unwrap();
+            fs::rename(home.join(name), outside.join(name)).unwrap();
+            symlink(outside.join(name), home.join(name)).unwrap();
+            let behind = files(&outside);
+            let hint = format!(
+                "{} 是指向别处的链接，这样的数据文件夹只能读，不能清理，以免删掉别处的文件：请把链接换成它指向的文件或文件夹本身；没有删除任何文件",
+                home.join(name).display()
+            );
+            refuses(&home, "USAGE", "outside_data_root", &hint);
+            assert_eq!(files(&outside), behind, "{name}");
+            let found = call(&context(&home), "storage_usage", &json!({}));
+            assert_eq!(
+                (&found["current"], &found["versions"]),
+                (&whole["current"], &whole["versions"]),
+                "{name}"
+            );
+            assert_eq!(
+                (&found["free_versions"], &found["free"]),
+                (&json!(0), &json!(0)),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_data_root_that_is_itself_a_link_is_cleaned_up() {
+        let (home, at) = (littered("storage-root"), common::folder("storage-root-link"));
+        fs::create_dir_all(at.parent().unwrap()).unwrap();
+        let _ = fs::remove_file(&at);
+        symlink(&home, &at).unwrap();
+        assert!(
+            call(&context(&at), "storage_cleanup", &json!({}))["files_removed"]
+                .as_i64()
+                .unwrap()
+                > 0
+        );
+        assert!(!home.join("versions/2.json").exists());
+    }
+
+    #[test]
+    fn settings_the_user_may_not_read_are_refused_and_never_written_over() {
+        let home = copy("indexed", "storage-closed");
+        let path = home.join("settings.json");
+        let before = fs::read(&path).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read(&path).is_ok() {
+            return; // root reads everything
+        }
+        let hint = format!("没有权限打开 {}，请检查这个文件的权限", path.display());
+        for operation in ["settings_show", "settings_update", "storage_usage", "storage_cleanup"] {
+            let answer = call(&context(&home), operation, &json!({}));
+            assert_eq!(detail(&answer), ("no_access", &json!([]), hint.as_str()), "{operation}");
+        }
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert!(!home.join(".settings.lock").exists() && !home.join(".lock").exists());
+    }
+
+    /// What cannot be looked through may hold files still needed.
+    #[test]
+    fn a_folder_or_reader_file_that_does_not_open_stops_the_clean_up_and_is_named() {
+        for (name, hint) in [
+            ("grid", "没有权限打开 {}，请检查这个文件夹的权限"),
+            ("readers/2.lock", "没有权限打开 {}，请检查这个文件的权限"),
+        ] {
+            let home = littered(&format!("storage-unopened-{}", name.replace('/', "-")));
+            let path = home.join(name);
+            let before = files(&home);
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+            let closed = fs::read_dir(&path).is_err() && fs::read(&path).is_err();
+            let answers = ["storage_usage", "storage_cleanup"].map(|o| call(&context(&home), o, &json!({})));
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            let hint = hint.replace("{}", &path.display().to_string());
+            for answer in answers.iter().filter(|_| closed) {
+                assert_eq!(detail(answer), ("no_access", &json!([]), hint.as_str()), "{name}");
+                assert_eq!(files(&home), before, "{name}");
+            }
+        }
+    }
+
+    /// The damaged file could not be kept, so nothing is written over it.
+    #[test]
+    fn settings_whose_damaged_file_cannot_be_renamed_are_not_saved() {
+        let home = common::folder("storage-not-renamed");
+        write(&home.join("settings.json"), b"{");
+        write(&home.join(".settings.lock"), b"");
+        fs::set_permissions(&home, fs::Permissions::from_mode(0o555)).unwrap();
+        let refused = fs::write(home.join("probe"), b"").is_err();
+        let answer = call(&context(&home), "settings_update", &json!({"runs_limit_gb": 3}));
+        fs::set_permissions(&home, fs::Permissions::from_mode(0o755)).unwrap();
+        if refused {
+            assert_eq!(detail(&answer).0, "no_access", "{answer}");
+            assert_eq!(fs::read(home.join("settings.json")).unwrap(), b"{");
+            assert_eq!(files(&home).len(), 2);
+        }
+    }
+}

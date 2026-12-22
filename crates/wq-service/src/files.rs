@@ -2,6 +2,7 @@
 //! renamed over it, so a write that fails or a power cut leaves the file as it was. Not in <home>/tmp, where the
 //! store writes: a data update empties that folder under a lock of its own.
 
+use std::ffi::OsStr;
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
@@ -210,6 +211,18 @@ impl Prepared {
         Ok(())
     }
 
+    /// The file at its path, where one lies that does not read: it is kept beside it as <stem>.damaged-<n>.<extension>,
+    /// the first name that is free, for a person to look into, and gets its name back when this fails.
+    pub fn put_beside_damaged(self) -> Result<(), NotWritten> {
+        let path = self.path.clone();
+        let aside = set_aside(&path)?;
+        let put = self.put();
+        if put.is_err() {
+            let _ = rename(&aside, &path);
+        }
+        put
+    }
+
     /// The file at its path where none is: one that is there stays as it is.
     pub fn put_new(self) -> Result<(), NotWritten> {
         match is_free(&self.path) {
@@ -223,6 +236,16 @@ impl Drop for Prepared {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.temporary); // once put, there is none
     }
+}
+
+/// Rename the damaged file at path to the first free <stem>.damaged-<n>.<extension>: the name it has then.
+fn set_aside(path: &Path) -> Result<PathBuf, NotWritten> {
+    let part = |part: Option<&OsStr>| part.unwrap_or_default().to_string_lossy().into_owned();
+    let (stem, extension) = (part(path.file_stem()), part(path.extension()));
+    let mut names = (1..).map(|n| path.with_file_name(format!("{stem}.damaged-{n}.{extension}")));
+    let free: PathBuf = names.find(|name| !name.exists()).expect("one of them is free");
+    rename(path, &free)?;
+    Ok(free)
 }
 
 /// Whether nothing is at path; false where the system does not say.

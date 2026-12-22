@@ -26,6 +26,11 @@ pub const ERROR_CODES: &[(&str, &str)] = &[
         "inside_app_folder",
         "an uninstall, an update or a cleanup may delete the App's own folders (folder_check, data_use_home)",
     ),
+    (
+        "not_a_setting",
+        "settings_update with keep_versions, which Python sets: the App keeps versions by their roles, not a number of \
+         them, and changes nothing",
+    ),
 ];
 
 /// Warnings only the App gives.
@@ -113,6 +118,17 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// Fields of the Python version's models that are null in the App's answers, and never in Python's, by model and field
+/// with why: in the App's schema their type takes null.
+pub const NULLABLE: &[(&str, &str, &str)] = &[
+    (
+        "SettingsOut",
+        "keep_versions",
+        "the App keeps the current, previous, candidate and reliable version (wq_store::roles): no number to set",
+    ),
+    ("StorageUsage", "keep_versions", "as settings_show's"),
+];
+
 /// Fields the App answers with another value than Python does for the same data, by operation and field with why.
 /// The rest of such an answer is Python's byte for byte.
 pub const DIFFERENT_FIELDS: &[(&str, &str, &str)] = &[
@@ -155,6 +171,50 @@ pub const DIFFERENT_FIELDS: &[(&str, &str, &str)] = &[
         "calendar_until",
         "null: the App keeps no trading calendar beyond the data's own yet",
     ),
+    (
+        "settings_show",
+        "keep_versions",
+        "null: the App keeps versions by their roles, no number to set (NULLABLE). The setting stays in settings.json as \
+         the Python version left it, and settings_update answers the same",
+    ),
+    (
+        "settings_show",
+        "version_in_use",
+        "null: the App has no version in use but the current one yet; the setting stays in settings.json",
+    ),
+    (
+        "settings_show",
+        "pinned_versions",
+        "empty: the App has no pinned version yet; the setting stays in settings.json",
+    ),
+    (
+        "storage_usage",
+        "current",
+        "bytes of the App's files, which hold the same data in another format",
+    ),
+    (
+        "storage_usage",
+        "versions",
+        "bytes of the App's files; a version no longer kept that is still read counts here, not as free",
+    ),
+    (
+        "storage_usage",
+        "keep_versions",
+        "null: the App keeps versions by their roles, no number to set (NULLABLE)",
+    ),
+    (
+        "storage_usage",
+        "free_versions",
+        "what a clean-up of the App's removes: files no kept or still-read version needs, half-written files, and the \
+         check records and reader files of versions gone",
+    ),
+    (
+        "storage_usage",
+        "free",
+        "the App's free_versions: it keeps no panels on disk and no archive of runs yet",
+    ),
+    ("storage_cleanup", "before", "as storage_usage's fields"),
+    ("storage_cleanup", "after", "as storage_usage's fields"),
 ];
 
 /// Answers the App gives where the Python version answers otherwise, each by its error code with why; by the exit
@@ -259,7 +319,20 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          read may be whole: strategy save, archive and export are refused and write nothing, while the operations that \
          show the strategy read its version files (meta_unreadable). A stock pool's file the user may not read or \
          delete, and a pools folder that is not listed or not written to, are refused the same way: nothing is \
-         changed, and pools_list says which file (unreadable)",
+         changed, and pools_list says which file (unreadable). A settings.json the user may not read is refused so by \
+         settings show, settings update, storage usage and storage cleanup, where Python says that another program has \
+         it open (file_in_use)",
+    ),
+    (
+        "store_busy",
+        "settings update while another program changes the settings, and storage cleanup while one writes the data, fail \
+         Python (INTERNAL, StoreLocked): the App refuses with LOCKED, and nothing is changed or deleted",
+    ),
+    (
+        "outside_data_root",
+        "storage cleanup of a data root where manifest.json or a folder is a link: Python refuses it only where the link \
+         leads out of the data root, and never the preview (dry_run); the App refuses both, wherever it leads, and \
+         names the link. Storage usage answers there in both; as nothing is removed, the App says that nothing is free",
     ),
     (
         "file_in_use",
@@ -372,6 +445,17 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          the version's own, and data delistings says what is wrong with the file (FIELDS, overrides_pending)",
     ),
     (
+        "bad_file",
+        "settings.json, written by settings update. Of a file that is no JSON object Python keeps nothing: the App \
+         renames it to settings.damaged-1.json (2, 3 … while taken) first, and saves nothing where it cannot. A wrong \
+         value of a setting that is not being set stays, where Python replaces it by the default. What is no setting \
+         stays too, after the settings and as it was written, where Python drops it: a newer WeQuant's setting is not \
+         lost by saving with an older one. keep_versions, version_in_use and pinned_versions mean nothing to the App, \
+         so none of their values is a problem. Nothing is cleaned up, as every commit does it. A runs_limit_gb no float \
+         holds (Infinity, 1 and 400 zeros) fails settings show, storage usage and cleanup in Python (INTERNAL): the App \
+         reads the default and says so (problems). A runs_limit of 2**63 bytes or more is 2**63 - 1 in the App",
+    ),
+    (
         "unknown_pool",
         "a stock pool's id that is not p- and eight lowercase hexadecimal digits, as every id Python gives, is none: \
          Python puts it into the path, so that ../x names a file of another folder. A pool's id is its file's name: \
@@ -398,8 +482,13 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          fail Python (INTERNAL): the App refuses with what the folder check says of the folder, or names the version \
          asked for. Another kept version that does not read is no error (FIELDS, unreadable_versions). So are data \
          securities, data bars (whose names are the current version's), data issues, data delistings, expr indicators \
-         and pools parse, import, from-index and export, where a file they read does not read. Sound data fails Python \
-         too (INTERNAL) where a delisted stock never traded, in data delistings: the App answers, its last close null",
+         and pools parse, import, from-index and export, where a file they read does not read; and storage usage and \
+         storage cleanup where a version that stays does not read, as nothing tells then which files are needed: \
+         nothing is deleted. Nor is anything where such a version lacks a file, which Python's storage cleanup does not \
+         look at. A data root with versions but no manifest.json is refused by all of these in the folder check's \
+         words, to restore the file from a backup, where Python says that no version is kept (version_not_kept) or \
+         answers as without a current one (expr indicators, storage usage and cleanup). Sound data fails Python too \
+         (INTERNAL) where a delisted stock never traded, in data delistings: the App answers, its last close null",
     ),
     (
         "no_job_queue",
@@ -493,11 +582,12 @@ pub fn issue_kinds() -> impl Iterator<Item = &'static str> {
 
 const APP_TITLE: &str = "WeQuant App models";
 const APP_DESCRIPTION: &str = "The operations only the desktop App has, beside service-models.schema.json, the models \
-                               only they use, and the models of that file with the fields only the App answers. From: \
+                               only they use, and the models of that file with the fields only the App answers, or \
+                               answers with null. From: \
                                WQ_SERVICE_BLESS=1 cargo test -p wq-service --test schema";
 
 /// The schema document in two: the Python version's, and the App's own operations with the models only they use and
-/// each model that has FIELDS, whole (the Python version's has it without them).
+/// each model that has FIELDS or NULLABLE ones, whole (the Python version's has it without them).
 pub fn split(document: &ServiceSchema) -> (ServiceSchema, ServiceSchema) {
     let (ours, theirs): (Vec<_>, Vec<_>) = document
         .operations
@@ -512,7 +602,8 @@ pub fn split(document: &ServiceSchema) -> (ServiceSchema, ServiceSchema) {
     };
     let python_defs = without_fields(&document.defs);
     let python_models = reached(&python_defs, roots(&theirs).into_iter().chain(["ErrorBody".into()]));
-    let extended: BTreeSet<String> = FIELDS.iter().map(|(model, ..)| model.to_string()).collect();
+    let extended = FIELDS.iter().chain(NULLABLE).map(|(model, ..)| model.to_string());
+    let extended: BTreeSet<String> = extended.collect();
     let reached_by_app = reached(&document.defs, roots(&ours).into_iter().chain(extended.clone()));
     let app_models: BTreeSet<String> = &(&reached_by_app - &python_models) | &extended;
     let of = |defs: &IndexMap<String, JsonValue>, models: &BTreeSet<String>| -> IndexMap<String, JsonValue> {
@@ -534,16 +625,38 @@ pub fn split(document: &ServiceSchema) -> (ServiceSchema, ServiceSchema) {
     (python, app)
 }
 
-/// The models without the fields only the App's have.
+/// The models without the fields only the App's have, and without null in the fields only the App answers so.
 fn without_fields(defs: &IndexMap<String, JsonValue>) -> IndexMap<String, JsonValue> {
     let mut defs = defs.clone();
-    for (model, field, _) in FIELDS {
-        let model = defs.get_mut(*model).and_then(JsonValue::as_object_mut);
+    let mut change = |model: &str, change: &dyn Fn(&mut Object)| {
+        let model = defs.get_mut(model).and_then(JsonValue::as_object_mut);
         if let Some(JsonValue::Object(properties)) = model.and_then(|model| model.get_mut("properties")) {
-            properties.shift_remove(*field);
+            change(properties);
         }
+    };
+    for (model, field, _) in FIELDS {
+        change(model, &|properties| drop(properties.shift_remove(*field)));
+    }
+    for (model, field, _) in NULLABLE {
+        change(model, &|properties| {
+            if let Some(schema) = properties.get_mut(*field) {
+                *schema = never_null(schema);
+            }
+        });
     }
     defs
+}
+
+/// A nullable field's schema, {"anyOf": [T, null], …}, as T's: {…T, …}.
+fn never_null(schema: &JsonValue) -> JsonValue {
+    let mut found = schema.as_object().expect("a field's schema is an object").clone();
+    let types = found.shift_remove("anyOf");
+    let types = types.as_ref().and_then(JsonValue::as_array).expect("a nullable field");
+    let own = types.iter().filter_map(JsonValue::as_object);
+    for (key, value) in own.filter(|t| t.get("type") != Some(&"null".into())).flatten() {
+        found.insert(key.clone(), value.clone());
+    }
+    crate::schema::sorted(&JsonValue::Object(found), None)
 }
 
 /// The models roots refer to, at any depth, roots included.

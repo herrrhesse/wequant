@@ -6,7 +6,7 @@ use crate::{WriteLock, mark_bad, record_check};
 
 /// Every file below root with its bytes, a link left out, and the reader and write locks: they come and go with every
 /// reader.
-fn files(root: &Path) -> BTreeMap<String, Vec<u8>> {
+pub(super) fn files(root: &Path) -> BTreeMap<String, Vec<u8>> {
     let found = crate::clean::files_under(root).unwrap();
     let named = found.iter().map(|path| (crate::clean::relative(root, path), path));
     named
@@ -15,13 +15,13 @@ fn files(root: &Path) -> BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
-fn put(root: &Path, rel: &str, bytes: &[u8]) {
+pub(super) fn put(root: &Path, rel: &str, bytes: &[u8]) {
     let path = root.join(rel);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, bytes).unwrap();
 }
 
-fn copy(from: &Path, name: &str) -> TempDir {
+pub(super) fn copy(from: &Path, name: &str) -> TempDir {
     let to = TempDir::new(name);
     for path in crate::clean::files_under(from).unwrap() {
         put(
@@ -36,7 +36,7 @@ fn copy(from: &Path, name: &str) -> TempDir {
 /// Versions 2 and 3 kept, and one of everything a clean-up removes: version 1 with its data files and check record,
 /// left behind by a reader that has let go; a data file of an interrupted commit; half-written files of wq-store and
 /// of the exporter; the reader file of a version long gone.
-fn littered(name: &str) -> TempDir {
+pub(super) fn littered(name: &str) -> TempDir {
     let dir = TempDir::new(name);
     let mut sample = Sample::new(31);
     sample.commit(dir.path(), "first_build");
@@ -59,7 +59,7 @@ fn littered(name: &str) -> TempDir {
 }
 
 /// Files no WeQuant writes, in the folders a clean-up looks through and beside them.
-fn foreign() -> Vec<String> {
+pub(super) fn foreign() -> Vec<String> {
     let digest = sha256_hex(b"a copy");
     let fixed = [
         "axis/note.txt",
@@ -265,13 +265,13 @@ fn refuses(root: &Path, expected: fn(&Error) -> bool) {
 }
 
 #[cfg(unix)]
-fn link(target: &Path, at: &Path) {
+pub(super) fn link(target: &Path, at: &Path) {
     std::os::unix::fs::symlink(target, at).unwrap();
 }
 
 /// A junction, which needs no rights a user lacks. mklink takes a / within a path for an option.
 #[cfg(windows)]
-fn link(target: &Path, at: &Path) {
+pub(super) fn link(target: &Path, at: &Path) {
     let native = |path: &Path| path.to_str().expect("a Unicode path").replace('/', "\\");
     let made = std::process::Command::new("cmd")
         .args(["/C", "mklink", "/J"])

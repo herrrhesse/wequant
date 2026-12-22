@@ -8,7 +8,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use wq_service::{Context, call_body};
+use wq_service::json::JsonValue;
+use wq_service::{Context, app_only, call_body};
 use wq_store::version::{CalendarInfo, FileEntry, Manifest, Reason, VERSION_FORMAT, VersionDoc};
 
 /// A fresh folder for one test, not made yet.
@@ -61,6 +62,29 @@ pub fn app_data(dir: &Path, listed: &[&str], written: &[&str]) -> u64 {
     total + written.iter().map(|path| write(&dir.join(path), b"data")).sum::<u64>()
 }
 
+/// A copy of a home of the library fixture for one test.
+pub fn copy(home: &str, test: &str) -> PathBuf {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/library-fixtures/homes")
+        .join(home);
+    let target = folder(test);
+    let mut todo = vec![PathBuf::new()];
+    while let Some(folder) = todo.pop() {
+        fs::create_dir_all(target.join(&folder)).unwrap();
+        let entries = fs::read_dir(source.join(&folder))
+            .unwrap_or_else(|e| panic!("{}: {e}; run uv run python -m tools.fixtures library", source.display()));
+        for entry in entries {
+            let entry = entry.unwrap();
+            let path = folder.join(entry.file_name());
+            match entry.file_type().unwrap().is_dir() {
+                true => todo.push(path),
+                false => drop(fs::copy(entry.path(), target.join(&path)).unwrap()),
+            }
+        }
+    }
+    target
+}
+
 /// Every file under home, each path from it with its bytes.
 pub fn files(home: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut found = BTreeMap::new();
@@ -78,6 +102,25 @@ pub fn files(home: &Path) -> BTreeMap<String, Vec<u8>> {
         }
     }
     found
+}
+
+/// An operation's answer without the fields whose value is the App's own (app_only::DIFFERENT_FIELDS), everything else as
+/// it was written; settings_update answers as settings_show.
+pub fn shared(operation: &str, answer: &str) -> String {
+    let operation = match operation {
+        "settings_update" => "settings_show",
+        other => other,
+    };
+    let listed = app_only::DIFFERENT_FIELDS.iter().filter(|(o, ..)| *o == operation);
+    let fields: Vec<&str> = listed.map(|(_, field, _)| *field).collect();
+    if fields.is_empty() {
+        return answer.to_string();
+    }
+    let mut value = JsonValue::parse(answer).unwrap();
+    for field in fields {
+        value.as_object_mut().unwrap().shift_remove(field);
+    }
+    value.to_json()
 }
 
 /// text, JSON of a fixture, with home's path for each {home}, and separator for each `/` of the path that goes on from

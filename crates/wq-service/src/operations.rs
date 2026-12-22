@@ -149,10 +149,10 @@ operations! {
     jobs_show: JobRef => JobInfo;
     jobs_cancel: JobRef => JobInfo;
     jobs_result: JobRef => JobOutput;
-    storage_usage: UsageRequest => StorageUsage;
-    storage_cleanup: CleanupRequest => Cleanup;
-    settings_show: SettingsRequest => SettingsOut;
-    settings_update: SettingsUpdate => SettingsOut;
+    storage_usage: UsageRequest => StorageUsage = ops::storage::storage_usage;
+    storage_cleanup: CleanupRequest => Cleanup = ops::storage::storage_cleanup;
+    settings_show: SettingsRequest => SettingsOut = ops::storage::settings_show;
+    settings_update: SettingsUpdate => SettingsOut = ops::storage::settings_update;
     labels: LabelsRequest => Labels = ops::labels::labels;
     schema: SchemaRequest => ServiceSchema = ops::schema;
     folder_check: FolderCheckRequest => FolderCheck = ops::folder_check::folder_check;

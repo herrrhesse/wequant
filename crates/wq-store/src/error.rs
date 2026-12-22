@@ -31,6 +31,20 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+impl Error {
+    /// The file or folder that is wrong, where it is one.
+    pub fn path(&self) -> Option<&Path> {
+        match self {
+            Error::Io { path, .. }
+            | Error::Format { path, .. }
+            | Error::OtherFormat { path, .. }
+            | Error::Locked { path }
+            | Error::Linked { path } => Some(path),
+            Error::NoVersion { .. } | Error::NoManifest { .. } | Error::Invalid(_) => None,
+        }
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

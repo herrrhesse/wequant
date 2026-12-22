@@ -13,8 +13,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
+use common::shared;
 use serde_json::Value;
-use wq_service::json::JsonValue;
 use wq_service::pyfmt::is_word;
 use wq_service::{Context, app_only, call_body};
 
@@ -43,27 +43,6 @@ fn cases() -> Vec<Value> {
 fn answer(case: &Value) -> String {
     let home = std::path::absolute(fixtures().join("homes").join(case["home"].as_str().unwrap())).unwrap();
     common::placed(case["answer"].as_str().unwrap(), &home, MAIN_SEPARATOR)
-}
-
-/// The fields of an operation's answer whose value is the App's own.
-fn different_fields(operation: &str) -> Vec<&'static str> {
-    let listed = app_only::DIFFERENT_FIELDS.iter();
-    listed
-        .filter(|(o, ..)| *o == operation)
-        .map(|(_, field, _)| *field)
-        .collect()
-}
-
-/// An answer without those fields, everything else as it was written.
-fn shared(answer: &str, fields: &[&str]) -> String {
-    if fields.is_empty() {
-        return answer.to_string();
-    }
-    let mut value = JsonValue::parse(answer).unwrap();
-    for field in fields {
-        value.as_object_mut().unwrap().shift_remove(*field);
-    }
-    value.to_json()
 }
 
 fn context(home: &str) -> Context {
@@ -123,8 +102,7 @@ fn every_case_gets_its_answer_and_no_file_changes() {
         let (home, operation) = (case["home"].as_str().unwrap(), case["operation"].as_str().unwrap());
         let body = case["body"].as_str().unwrap();
         let (rust, _) = call_body(&context(home), operation, body.as_bytes());
-        let fields = different_fields(operation);
-        let (rust, answer) = (shared(&rust, &fields), shared(&answer(case), &fields));
+        let (rust, answer) = (shared(operation, &rust), shared(operation, &answer(case)));
         if rust != answer {
             differ.push(format!(
                 "{home}: {operation} {body}\n  answer: {answer}\n  rust:   {rust}"
