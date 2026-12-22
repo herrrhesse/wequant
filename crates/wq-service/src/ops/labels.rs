@@ -149,6 +149,13 @@ pub const WARNINGS: &[Warning] = &[
         None,
     ),
     (
+        "version_unreadable",
+        "版本文件读不出来",
+        "版本 {versions} 的文件读不出来，已略过这些版本，其余版本照常读取",
+        &[],
+        None,
+    ),
+    (
         "formula_recompiled",
         "公式编译结果变了",
         "这个版本保存以后，公式按现在的规则编译出来不一样了：策略的哈希从 {saved} 变成了 {now}，回测结果可能不同",

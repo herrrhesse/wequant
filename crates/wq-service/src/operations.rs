@@ -105,7 +105,7 @@ operations! {
     formula_trial: TrialRequest => Trial;
     formula_format: FormatRequest => Formatted = ops::formula::formula_format;
     formula_vocab: VocabRequest => Vocab = ops::formula_vocab::formula_vocab;
-    strategy_validate: StrategyRequest => StrategyCheck;
+    strategy_validate: StrategyRequest => StrategyCheck = ops::strategies::strategy_validate;
     strategy_summary: StrategyRequest => StrategySummary;
     strategy_schema: StrategySchemaRequest => StrategySchema = ops::strategy_schema;
     strategy_save: SaveRequest => SavedVersion;

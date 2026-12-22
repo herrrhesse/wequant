@@ -28,6 +28,13 @@ pub const ERROR_CODES: &[(&str, &str)] = &[
     ),
 ];
 
+/// Warnings only the App gives.
+pub const WARNINGS: &[(&str, &str)] = &[(
+    "version_unreadable",
+    "a saved strategy's version file that does not read fails Python (INTERNAL); the App leaves that version out and \
+     says which (wq_service::library)",
+)];
+
 /// Version reasons only the App writes.
 pub const VERSION_REASONS: &[(&str, &str)] = &[
     (
@@ -93,11 +100,53 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          products and refuses it at execution.<field> (wq_core::account::execution). The backtest form sends 12 \
          significant digits, so every rate of 1e-7 or more and every slippage of 0.001 basis points or more is taken",
     ),
+    (
+        "meta_rebuilt",
+        "a saved strategy's meta.json that does not read as WeQuant writes it (not JSON, a key missing, a value of \
+         another type, such as n 1.0): Python fails on most (INTERNAL) and reads some as they are; the App reads it as \
+         missing, its versions rebuilt from their files, with meta_rebuilt. A version file meta.json does not list that \
+         does not read (not UTF-8 JSON of finite numbers, a lone surrogate, more than 1000 levels, a number beyond i64 \
+         in its name) fails Python (INTERNAL); the App leaves that version out, of saved_as too, and reading its \
+         strategy says which (version_unreadable). Python's strategy validate of any strategy fails on such a file, \
+         as saved_as reads every saved strategy; the App's does not (wq_service::library)",
+    ),
+    (
+        "hash_mismatch",
+        "a saved version whose file does not read (not UTF-8 JSON of finite numbers, a lone surrogate, more than 1000 \
+         levels) fails Python reading it (INTERNAL); the App refuses it as a file changed after it was saved, in \
+         Python's words. A saved strategy whose meta.json is missing or does not read and none of whose version files \
+         reads fails Python too (INTERNAL); the App refuses reading it with hash_mismatch at saved, naming the versions \
+         that do not read (x: none of its version files can be read: 1、2), and leaves it out of saved_as",
+    ),
+    (
+        "bad_file",
+        "a saved strategy whose meta.json has a newer format (an integer above 1) fails Python (INTERNAL), and so does \
+         the check of every other strategy (saved_as): the App leaves it out of saved_as, and refuses to read it with \
+         bad_file at saved.id, asking to update WeQuant",
+    ),
+    (
+        "unknown_pool",
+        "a stock pool file that does not read as WeQuant writes it (not JSON, a key missing, codes not a list of \
+         strings, an id or a name that is no string) fails Python (INTERNAL) or is read as it is: the App answers as \
+         for a pool it cannot read, pool_drift with no name and every copied code removed (wq_service::pools)",
+    ),
+    (
+        "no_store",
+        "a data root whose current version does not read (its version file, its securities list) fails Python's scope \
+         warnings (INTERNAL): the App checks the strategy as on a data root without data, without stocks_not_in_data \
+         and scope_beyond_data; the data's own checks report the damage",
+    ),
 ];
 
 /// Hints of the errors only the App gives, in hints::HINTS' form: their patterns fit no message Python gives, so they
 /// come first without changing a hint of Python's.
 pub const HINTS: &[(&str, Option<&str>, &str, &str)] = &[
+    (
+        "bad_file",
+        Some("id"),
+        "saved by a newer WeQuant",
+        "这个策略是用更新版本的 WeQuant 保存的，请先把 WeQuant 更新到最新版再打开",
+    ),
     (
         "out_of_range",
         Some("commission_rate"),
@@ -192,13 +241,14 @@ fn references(value: &JsonValue, into: &mut Vec<String>) {
     }
 }
 
-/// A labels answer without the App's issue kinds, error codes and version reasons: the Python version's.
+/// A labels answer without the App's issue kinds, error codes, version reasons and warnings: the Python version's.
 pub fn python_labels(mut answer: JsonValue) -> JsonValue {
     if let Some(object) = answer.as_object_mut() {
         let codes = |items: &[(&'static str, &str)]| items.iter().map(|(code, _)| *code).collect::<Vec<_>>();
         drop_codes(object, "issue_kinds", &issue_kinds().collect::<Vec<_>>());
         drop_codes(object, "error_codes", &codes(ERROR_CODES));
         drop_codes(object, "version_reasons", &codes(VERSION_REASONS));
+        drop_codes(object, "warnings", &codes(WARNINGS));
     }
     answer
 }

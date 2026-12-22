@@ -394,7 +394,22 @@ pub fn loads_form(text: &str) -> Result<PyValue, DecodeError> {
     loads_within(text, usize::MAX)
 }
 
+/// A file of the data root (a saved strategy, a stock pool) as json.loads reads it, at most MAX_DEPTH levels; None
+/// where it does not read, or where it holds a lone surrogate, which no file WeQuant writes holds (Python fails
+/// hashing or writing it).
+pub fn loads_file(text: &str) -> Option<PyValue> {
+    parse(text, MAX_DEPTH)
+        .ok()
+        .filter(|(_, lone)| !lone)
+        .map(|(value, _)| value)
+}
+
 fn loads_within(text: &str, limit: usize) -> Result<PyValue, DecodeError> {
+    parse(text, limit).map(|(value, _)| value)
+}
+
+/// The value of text, and whether it read a lone surrogate (as U+FFFD).
+fn parse(text: &str, limit: usize) -> Result<(PyValue, bool), DecodeError> {
     let chars: Vec<char> = text.chars().collect();
     if chars.first() == Some(&'\u{feff}') {
         let parser = Parser::new(&chars, text, limit);
@@ -409,7 +424,7 @@ fn loads_within(text: &str, limit: usize) -> Result<PyValue, DecodeError> {
     if end != chars.len() {
         return Err(parser.error("Extra data", end));
     }
-    Ok(value)
+    Ok((value, parser.lone.get()))
 }
 
 struct Parser<'a> {
@@ -417,6 +432,8 @@ struct Parser<'a> {
     text: &'a str,
     /// The most lists and objects open at once.
     limit: usize,
+    /// A lone surrogate was read.
+    lone: std::cell::Cell<bool>,
 }
 
 /// A list or an object being read: what it holds so far; an object also the key whose value is read next.
@@ -441,7 +458,12 @@ type Scanned = Option<(PyValue, usize)>;
 
 impl<'a> Parser<'a> {
     fn new(s: &'a [char], text: &'a str, limit: usize) -> Parser<'a> {
-        Parser { s, text, limit }
+        Parser {
+            s,
+            text,
+            limit,
+            lone: std::cell::Cell::new(false),
+        }
     }
 
     fn error(&self, msg: &str, pos: usize) -> DecodeError {
@@ -644,7 +666,9 @@ impl<'a> Parser<'a> {
                         i += 6;
                     }
                     // a lone surrogate, which Python's str keeps, has no Rust char: U+FFFD stands for it
-                    out.push(char::from_u32(code).unwrap_or('\u{fffd}'));
+                    let found = char::from_u32(code);
+                    self.lone.set(self.lone.get() || found.is_none());
+                    out.push(found.unwrap_or('\u{fffd}'));
                 }
                 c if u32::from(c) < 0x20 => return Err(self.error("Invalid control character at", i)),
                 c => {

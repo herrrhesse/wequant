@@ -35,8 +35,16 @@ CALL = REPO / "target" / "debug" / "examples" / ("call.exe" if os.name == "nt" e
 FIXTURES = REPO / "crates" / "wq-service" / "tests" / "fixtures"
 FIXTURE = "service_cases.json"
 CLOCK = "2024-01-02T07:00:00+00:00"  # what a call would stamp; none of the answers here holds a time, but none can
-PORTED = ("labels", "schema", "expr_check", "formula_check", "formula_format", "formula_vocab", "strategy_schema")
-CORE = "the core's strategy checks (Strategy.from_form) add details for an inline strategy pydantic refuses (P4)"
+PORTED = (
+    "labels",
+    "schema",
+    "expr_check",
+    "formula_check",
+    "formula_format",
+    "formula_vocab",
+    "strategy_schema",
+    "strategy_validate",
+)
 UNTYPED = "the operations outside this track have no request types in Rust yet: any request gets not_ported unchecked"
 SURROGATE = "a lone surrogate has no Rust char: the App reads it as U+FFFD (pyjson), so a message quoting it differs"
 CONSTANT = "Python fails INTERNAL building FormulaVariable (value: float) for a constant line that is no finite number"
@@ -121,18 +129,16 @@ def cases() -> list[Case]:
         {"formula": 5},
         {"formula": {"text": "C", "period": "year"}},
         {"filters": [{"name": "a", "conditions": []}]},
+        {"filters": [{"name": "a", "expr": {"text": "C >"}}]},  # located in the formula's text
+        {"filters": [{"name": "a", "expr": ["ADD", "close", ["REF", "close"]]}]},  # located in the expression
     ]
     found += [Case("strategy_validate", json.dumps({"strategy": s}).encode()) for s in strategy]
     found += [
         Case("strategy_validate", b'{"strategy": {"max_weight": NaN}}'),
         Case("strategy_validate", json.dumps({"strategy": {"filters": [{"conditions": 5}]}}).encode()),
+        Case("strategy_validate", json.dumps({"strategy": {"filters": [{"name": "", "expr": "close"}]}}).encode()),
         Case(
-            "strategy_validate", json.dumps({"strategy": {"filters": [{"name": "", "expr": "close"}]}}).encode(), CORE
-        ),
-        Case(
-            "strategy_validate",
-            json.dumps({"strategy": {"pool": {"stocks": {"codes": ["600000.SH"] * 2}}}}).encode(),
-            CORE,
+            "strategy_validate", json.dumps({"strategy": {"pool": {"stocks": {"codes": ["600000.SH"] * 2}}}}).encode()
         ),
     ]
     requests = [
@@ -140,6 +146,11 @@ def cases() -> list[Case]:
         ("strategy_validate", {"strategy": None}),
         ("strategy_validate", {}),
         ("strategy_validate", {"strategy": {}, "saved": {"id": "x"}}),
+        # Both given, the strategy's only error a formula's: complete as far as the core's errors are.
+        (
+            "strategy_validate",
+            {"strategy": {"filters": [{"name": "a", "expr": {"text": "C >"}}]}, "saved": {"id": "x"}},
+        ),
         ("strategy_validate", {"saved": {"id": ""}}),
         ("strategy_validate", {"saved": {"id": "x", "n": 0}, "bogus": 1, "zzz": 2}),
         ("strategy_validate", {"saved": {"id": "x"}}),
