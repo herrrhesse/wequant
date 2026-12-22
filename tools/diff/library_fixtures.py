@@ -66,6 +66,8 @@ ALL_LOST_HINT = "这个策略的版本文件都读不出来，打不开"
 BEYOND = 2**63  # the first integer 64 bits do not hold
 BEYOND_TEXT = "Input should be less than or equal to 9223372036854775807"
 BEYOND_HINT = "这个数太大了，请改小一些"
+BELOW_TEXT = "Input should be greater than or equal to -9223372036854775808"
+BELOW_HINT = "这个数太小了，请改大一些"
 SAVED_BEYOND_HINT = "这个策略里保存的数太大，打不开；请新建一个策略，把这个数填小一些"
 WRITTEN = int(dt.datetime.fromisoformat(STAMP).timestamp())  # version file n's time: n minutes later (saved_at)
 # why each home's first version was made, by the Python home and the App's alike (params by name, the order the App
@@ -523,7 +525,10 @@ def _wide_cases(demo: Path, wide: Path) -> list[dict]:
         for case, loc in cases:
             answer = _refusal("out_of_range", BEYOND_TEXT, loc, hint, complete=False)
             found.append(_row(case, answer, "out_of_range", home))
-    return found
+    # explain's data_version has no lower bound of its own
+    explain = {"saved": {"id": "demo-momentum"}, "code": "600030.SH", "date": "2024-06-03", "data_version": -BEYOND - 1}
+    below = _refusal("out_of_range", BELOW_TEXT, ["data_version"], BELOW_HINT, complete=False)
+    return [*found, _row(_ask("explain", explain), below, "out_of_range", "demo")]
 
 
 def _row(case: Case, answer: str, differs: str, home: str = "damaged") -> dict:
