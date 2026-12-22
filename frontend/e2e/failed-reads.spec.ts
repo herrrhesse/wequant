@@ -10,8 +10,8 @@ test.use({ allowConsole: [/status of 500/] });
 const STAMP = Date.now();
 const spec = { factors: [{ name: "20 日涨跌幅", expr: ["SUB", ["DIV", "adj_close", ["REF", "adj_close", 20]], 1], prefer: "high", weight: 1 }], top_n: 9, backups: 3 };
 const fail = (route: Route) => route.fulfill({ status: 500, json: { name: "INTERNAL", exit: 1, message: "failed on purpose in the test", detail: [], complete: true } });
-const save = async (page: Page, name: string, pool?: object): Promise<{ id: string; name: string }> =>
-  (await page.request.post("api/strategy_save", { data: { strategy: { ...spec, ...(pool ? { pool } : {}) }, name: `${name}-${STAMP}` } })).json();
+const save = async (page: Page, name: string, change: object = {}): Promise<{ id: string; name: string }> =>
+  (await page.request.post("api/strategy_save", { data: { strategy: { ...spec, ...change }, name: `${name}-${STAMP}` } })).json();
 
 test("我的策略: backtests that fail to read are said, and no strategy is then (or while they are read) said to have none", async ({ page }) => {
   const own = await save(page, "e2e-runs-unread");
@@ -59,6 +59,33 @@ test("选股: a trading calendar that fails to read is said beside the decision 
   await expect(card.getByRole("alert")).toHaveCount(0);
 });
 
+test("回测: while the strategies are read, and when that fails, the selector does not show the draft for the strategy 开始回测 sends", async ({ page }) => {
+  // Content of its own: a run belongs to every strategy with its content.
+  const own = await save(page, "e2e-list-unread", { top_n: 11, backups: 4 });
+  const job = (await (await page.request.post("api/jobs_start", { data: { kind: "backtest", request: { saved: { id: own.id }, save: true } } })).json()) as { id: number };
+  await expect.poll(async () => ((await (await page.request.post("api/jobs_show", { data: { id: job.id } })).json()) as { state: string }).state, { timeout: 90_000 }).toBe("succeeded");
+  const run = ((await (await page.request.post("api/jobs_result", { data: { id: job.id } })).json()) as { run_id: string }).run_id;
+  await page.addInitScript((s) => localStorage.setItem("wequant.strategy.draft", JSON.stringify({ id: null, name: "草稿", spec: s })), spec);
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  await page.route("**/api/strategy_list", async (route) => {
+    await gate;
+    await fail(route);
+  });
+  await page.goto(`#/backtest?run=${run}`);
+  const choice = page.getByLabel("策略", { exact: true });
+  const shown = () => choice.evaluate((x: HTMLSelectElement) => [x.value, x.selectedOptions[0]?.textContent]);
+  await expect(choice.locator("option", { hasText: "草稿" })).toBeAttached();
+  await expect.poll(shown).toEqual([own.id, "正在读取…"]);
+  release();
+  await expect.poll(shown).toEqual([own.id, "（名字没有读出来）"]);
+  await expect(page.getByRole("region", { name: "新建回测" }).getByRole("alert")).toBeVisible();
+  const sent = page.waitForRequest("**/api/jobs_start");
+  await page.route("**/api/jobs_start", () => undefined);
+  await page.getByRole("button", { name: "开始回测" }).click();
+  expect((await sent).postDataJSON()).toMatchObject({ request: { saved: { id: own.id } } });
+});
+
 test("with no strategy, 我的策略 does not read the backtests nor 选股 the calendar: neither would be shown", async ({ page }) => {
   await page.route("**/api/strategy_list", (r) => r.fulfill({ json: { rows: [] } }));
   const asked: string[] = [];
@@ -75,7 +102,7 @@ test("with no strategy, 我的策略 does not read the backtests nor 选股 the 
 
 test("stock pools that fail to read are not 还没有股票池, and a pool that does cannot be edited as an empty one", async ({ page }) => {
   const pool = await (await page.request.post("api/pools_save", { data: { name: `e2e-pool-unread-${STAMP}`, codes: ["600030.SH", "600036.SH"] } })).json();
-  const own = await save(page, "e2e-pools-unread", { stocks: { codes: ["600030.SH", "600036.SH"], pool_id: pool.id, pool_name: pool.name } });
+  const own = await save(page, "e2e-pools-unread", { pool: { stocks: { codes: ["600030.SH", "600036.SH"], pool_id: pool.id, pool_name: pool.name } } });
   const picker: Locator = page.locator(".pool-picker");
   const choice = picker.getByLabel("股票池");
   await page.route("**/api/pools_list", fail);

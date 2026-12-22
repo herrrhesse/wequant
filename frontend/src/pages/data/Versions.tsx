@@ -1,5 +1,5 @@
-// 版本历史 and 存储 (round 2, chunk 4): versions with their reasons, pin, export and "use this version"; import a
-// version file; storage usage by part, cleanup, the run archive limit and how many versions to keep.
+// 版本历史 and 存储 (round 2, chunk 4): versions with their reasons, pin, export and "use this version"; the kept
+// versions that do not read, with the backend's reason; import a version file; storage usage by part, cleanup, the run archive limit and how many versions to keep.
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useCall, useCallMutation } from "../../api/client";
@@ -19,6 +19,7 @@ export function Versions() {
   const [note, setNote] = useState("");
   const [err, setErr] = useState<unknown>(null);
   const s = status.data;
+  const unreadable = s?.unreadable_versions ?? [];
   const pinned = new Set(settings.data?.pinned_versions ?? []);
   // What an action says when done can depend on its result (the imported version's name).
   const run = async <T,>(fn: () => Promise<T>, done: string | ((result: T) => string)) => {
@@ -93,6 +94,17 @@ export function Versions() {
           </div>
         );
       })}
+      {unreadable.length > 0 && (
+        <section className="inner version-row" aria-label="读不出来的旧版本">
+          <span className="small b warn-text">有 {unreadable.length} 个旧版本读不出来</span>
+          {unreadable.map((v) => (
+            <div key={v.id} className="col tight">
+              <span className="b">版本 {v.id}</span>
+              <span className="small sub">{v.hint}</span>
+            </div>
+          ))}
+        </section>
+      )}
       {note && (
         <span role="status" className="small ok b">
           {note}

@@ -16,6 +16,8 @@ import { useElapsed } from "../../hooks";
 import { useLabels, type LabelBook } from "../../labels";
 import { href, type Route } from "../../router";
 import { draftGap, readPageDraft } from "../../strategy/pageDraft";
+import { strategyNames, unreadableName, unreadableOf } from "../../strategy/unreadable";
+import { tx } from "../../text";
 import { useUi } from "../../ui";
 import { ResultView } from "./ResultView";
 import { Compare, RunList, type NameOf } from "./RunList";
@@ -27,7 +29,7 @@ const DRAFT_KEY = "__draft";
 export function BacktestPage({ route }: { route: BacktestRoute }) {
   const runs = useCall("runs_list", { limit: 100 });
   const list = useCall("strategy_list", {});
-  const names = useMemo(() => new Map((list.data?.rows ?? []).map((s) => [s.id, s.name])), [list.data]);
+  const names = useMemo(() => strategyNames(list.data), [list.data]);
   const nameOf: NameOf = (r) => runName(r.saved_as, names);
   const [started, setStarted] = useState<number | null>(null);
   // The draft's content hash tells which runs were made from it (runs record the hash of what they ran).
@@ -44,6 +46,7 @@ export function BacktestPage({ route }: { route: BacktestRoute }) {
   // The result shown: the run asked for, else the chosen strategy's latest run.
   const latest = chosen ? rows.find((r) => (chosen === DRAFT_KEY ? !!draftHash && r.strategy_hash === draftHash : r.saved_as.some((x) => x.id === chosen))) : undefined;
   const id = route.run ?? latest?.id ?? null;
+  const noneReads = list.data?.rows.length === 0 && unreadableOf(list.data).length > 0;
   const choose = (key: string) => (location.hash = href.backtest({ use: key === DRAFT_KEY ? "draft" : key }));
   return (
     <main className="page">
@@ -55,8 +58,13 @@ export function BacktestPage({ route }: { route: BacktestRoute }) {
       {id && <ResultView key={id} id={id} day={route.day} nameOf={nameOf} />}
       {!id && runs.isSuccess && (
         <section className="card" aria-label="回测结果">
-          <div className="empty">{chosen ? "这个策略还没有回测过，设好日期和资金后点开始回测。" : "还没有策略。先在策略页写一个策略，再回来回测。"}</div>
-          {!chosen && (
+          <div className="empty">{chosen ? "这个策略还没有回测过，设好日期和资金后点开始回测。" : noneReads ? tx.unreadable.all : "还没有策略。先在策略页写一个策略，再回来回测。"}</div>
+          {!chosen && noneReads && (
+            <a className="btn" style={{ alignSelf: "flex-start" }} href={href.strategy(null, true)}>
+              {tx.unreadable.why}
+            </a>
+          )}
+          {!chosen && !noneReads && (
             <a className="btn" style={{ alignSelf: "flex-start" }} href={href.newStrategy()}>
               去策略页新建
             </a>
@@ -76,6 +84,7 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
   const calendar = useCall("data_calendar", {});
   const draft = readPageDraft();
   const gap = chosen === "__draft" ? draftGap(draft) : null;
+  const unreadableIn = unreadableOf(list.data).find((u) => u.id === chosen);
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [cash, setCash] = useState(String(defaults.cash ?? ""));
@@ -115,6 +124,13 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
             {draft && (
               <option value="__draft">
                 {DRAFT_NAME}：{draft.name}
+              </option>
+            )}
+            {/* The strategy of the run shown (or of a link) that the list does not have, or not yet: named, or the
+                selector would show another one than 开始回测 sends. */}
+            {chosen && chosen !== DRAFT_KEY && !list.data?.rows.some((s) => s.id === chosen) && (
+              <option value={chosen}>
+                {unreadableIn ? tx.unreadable.option(unreadableName(unreadableIn)) : list.data ? "（不在我的策略里）" : list.isError ? "（名字没有读出来）" : tx.app.loading}
               </option>
             )}
             {(list.data?.rows ?? []).map((s) => (

@@ -1,7 +1,7 @@
 // F8 end-to-end flows on the demo home. They assert rules, never the synthetic numbers.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import type { APIRequestContext, Locator, Page } from "@playwright/test";
+import type { APIRequestContext, Locator, Page, Route } from "@playwright/test";
 import { expect, test, withApi } from "./fixtures";
 
 // Locally a run stops at its first failure; on CI every test runs, so one failure does not hide the ones after it
@@ -629,6 +629,116 @@ test("修改历史: an older version compares with now part by part; 恢复这�
   const shown = await (await request.post("api/strategy_show", { data: { id: first.id } })).json();
   expect(shown.strategy.top_n).toBe(5);
   expect(shown.n).toBe(3);
+});
+
+test("修改历史: versions whose files do not read (the App's strategy_versions) are listed with the backend's reason and cannot be picked, those not in rows by their number; with none, nothing is said", async ({ page, request }) => {
+  const name = `e2e-history-unreadable-${STAMP}`;
+  const first = await (await request.post("api/strategy_save", { data: { strategy: spec, name } })).json();
+  for (const top_n of [6, 7, 8]) await request.post("api/strategy_save", { data: { strategy: { ...spec, top_n }, id: first.id, name } });
+  const history = page.getByRole("region", { name: "修改历史" });
+  const items = history.locator(".hist-list > *");
+  const open = async () => {
+    await page.goto(`#/strategy?id=${first.id}`);
+    await page.reload();
+    await page.getByRole("button", { name: "修改历史" }).click();
+    await expect(items).toHaveCount(4);
+  };
+  // The answer as it is, without the field: every version can be picked.
+  await open();
+  await expect(history.locator(".hist-list button")).toHaveCount(4);
+  await expect(history.locator(".hist-bad")).toHaveCount(0);
+  // The 4th (the one saved now) does not read and is in rows; the 2nd neither, and is only in the field.
+  const hints = { 4: "〔后端〕这一版的文件读不出来。", 2: "〔后端〕这一版的文件不见了。" };
+  await page.route("**/api/strategy_versions", async (route) => {
+    const body = await (await route.fetch()).json();
+    const rows = (body.rows as { n: number }[]).filter((r) => r.n !== 2);
+    await route.fulfill({ json: { ...body, rows, unreadable: [{ n: 2, hint: hints[2] }, { n: 4, hint: hints[4] }] } });
+  });
+  const asked: unknown[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/strategy_show")) asked.push((r.postDataJSON() as { n?: number }).n ?? null);
+  });
+  await open();
+  await expect(items.nth(0)).toContainText("当前保存的");
+  await expect(items.nth(0)).toContainText(hints[4]);
+  await expect(items.nth(2)).toHaveText(`第 2 版${hints[2]}`);
+  for (const i of [0, 2]) {
+    await expect(items.nth(i)).toHaveClass("hist-bad");
+    await expect(items.nth(i).locator("button, a, input")).toHaveCount(0);
+  }
+  await expect(history.locator(".hist-list button")).toHaveCount(2);
+  // The newest that reads is compared at first; the others that read are picked and restored as before.
+  await expect(items.nth(1)).toHaveAttribute("aria-pressed", "true");
+  const diff = history.locator(".hist-diff");
+  await expect(diff).toHaveCount(1);
+  await expect(diff.locator(".was")).toContainText("7");
+  await items.nth(3).click();
+  await expect(diff).toHaveCount(1);
+  await expect(diff.locator(".was")).toContainText("5");
+  await history.getByRole("button", { name: "恢复这一版" }).click();
+  await expect(page.getByLabel("持有", { exact: true })).toHaveValue("5");
+  // The versions that do not read are never asked for (null: the strategy as the page opens it).
+  expect([...new Set(asked)]).toEqual([null, 3, 1]);
+  // With no version that reads there is nothing to compare, and it is not "还没保存过".
+  await page.unroute("**/api/strategy_versions");
+  await page.route("**/api/strategy_versions", async (route) => {
+    const body = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...body, rows: [], unreadable: [1, 2, 3, 4].map((n) => ({ n, hint: hints[4] })) } });
+  });
+  await open();
+  await expect(history.locator(".hist-bad")).toHaveCount(4);
+  await expect(history.getByText("还没保存过。")).toHaveCount(0);
+  await expect(history.getByText(/的快照和现在相比/)).toHaveCount(0);
+});
+
+test.describe("修改历史 that fails to read", () => {
+  // The failures are on purpose; Chrome logs each.
+  test.use({ allowConsole: [/status of 500/] });
+
+  test("says so: a version not read is not compared as having nothing in it, nor the list as empty; one that reads can still be restored", async ({ page, request }) => {
+    const first = await (await request.post("api/strategy_save", { data: { strategy: spec, name: `e2e-history-failed-${STAMP}` } })).json();
+    await request.post("api/strategy_save", { data: { strategy: { ...spec, top_n: 8 }, id: first.id } });
+    const history = page.getByRole("region", { name: "修改历史" });
+    const versions = history.locator(".hist-list button");
+    const diff = history.locator(".hist-diff");
+    const fail = (route: Route) => route.fulfill({ status: 500, json: { name: "INTERNAL", exit: 1, message: "failed on purpose in the test", detail: [], complete: true } });
+    await page.goto(`#/strategy?id=${first.id}`);
+    // The older version: held while read, then failing.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    await page.route("**/api/strategy_show", async (route) => {
+      if ((route.request().postDataJSON() as { n?: number }).n !== 1) return route.fallback();
+      await gate;
+      await fail(route);
+    });
+    await page.getByRole("button", { name: "修改历史" }).click();
+    await expect(history.getByText("和现在一样。")).toBeVisible();
+    await versions.nth(1).click();
+    await expect(history.getByText("正在读取…")).toBeVisible();
+    await expect(diff).toHaveCount(0);
+    release();
+    await expect(history.getByRole("alert")).toBeVisible();
+    await expect(history.getByText("正在读取…")).toHaveCount(0);
+    await expect(diff).toHaveCount(0);
+    await expect(history.getByRole("button", { name: "恢复这一版" })).toHaveCount(0);
+    await page.unroute("**/api/strategy_show");
+    // The version reads, the summaries do not: no comparison, but it can be restored.
+    await page.route("**/api/strategy_summary", fail);
+    await page.reload();
+    await page.getByRole("button", { name: "修改历史" }).click();
+    await versions.nth(1).click();
+    await expect(history.getByRole("alert")).toBeVisible();
+    await expect(diff).toHaveCount(0);
+    await expect(history.getByText("和现在一样。")).toHaveCount(0);
+    await history.getByRole("button", { name: "恢复这一版" }).click();
+    await expect(page.getByLabel("持有", { exact: true })).toHaveValue("5");
+    // The list itself.
+    await page.route("**/api/strategy_versions", fail);
+    await page.reload();
+    await page.getByRole("button", { name: "修改历史" }).click();
+    await expect(history.getByRole("alert")).toBeVisible();
+    await expect(history.getByText("还没保存过。")).toHaveCount(0);
+  });
 });
 
 test("修改历史 in code: 恢复这一版 puts the older text in the editor as one edit Ctrl+Z takes back, and saving it makes a new version", async ({ page, request }) => {
@@ -2345,6 +2455,137 @@ test("我的策略: strategies whose files do not read are named under the list 
   await page.reload();
   await expect(items).toHaveCount(2);
   await expect(page.getByText("还没有保存过策略")).toHaveCount(0);
+});
+
+/** A strategy of the test's own: no other has its content, as a run is named after every strategy with the content. */
+const ownStrategy = async (request: APIRequestContext, name: string, top_n: number) =>
+  (await (await request.post("api/strategy_save", { data: { strategy: { ...spec, top_n, backups: 1 }, name: `${name}-${STAMP}` } })).json()) as { id: string; name: string };
+
+/** 开始回测 pressed on 回测: the strategy its request names, which must be the one the selector has chosen and shows.
+ * Nothing is run; the page is loaded afresh after. */
+async function startedStrategy(page: Page): Promise<string | undefined> {
+  const choice = page.getByLabel("策略", { exact: true });
+  const [value, option] = await choice.evaluate((x: HTMLSelectElement) => [x.value, x.selectedOptions[0]?.value]);
+  expect(option).toBe(value);
+  await page.route("**/api/jobs_start", () => undefined); // never answered; the reload below drops it
+  const sent = page.waitForRequest("**/api/jobs_start");
+  await page.getByRole("button", { name: "开始回测" }).click();
+  const id = ((await sent).postDataJSON() as { request: { saved?: { id: string } } }).request.saved?.id;
+  await page.unroute("**/api/jobs_start");
+  await page.reload();
+  expect(id).toBe(value);
+  return id;
+}
+
+test.describe("a saved strategy whose files do not read, on the other pages", () => {
+  // The strategy itself is refused (422, logged by Chrome).
+  test.use({ allowConsole: [/status of 422/] });
+  const hint = "〔后端〕这个策略的版本文件都读不出来。";
+
+  /** A saved strategy left out of strategy_list as the App leaves it (with `only`, every other one too), and refused. */
+  async function unreadable(page: Page, { id, name }: { id: string; name: string }, only = false) {
+    await page.route("**/api/strategy_list", async (route) => {
+      const body = await (await route.fetch()).json();
+      const rows = only ? [] : (body.rows as { id: string }[]).filter((s) => s.id !== id);
+      await route.fulfill({ json: { ...body, rows, unreadable: [{ id, name, code: "hash_mismatch", hint }] } });
+    });
+    for (const op of ["strategy_show", "screen"])
+      await page.route(`**/api/${op}`, async (route) => {
+        const asked = route.request().postDataJSON() as { id?: string; saved?: { id?: string } };
+        if ((asked.id ?? asked.saved?.id) !== id) return route.fallback();
+        const detail = [{ code: "hash_mismatch", message: "none of its version files can be read: 1", loc: [], path: [], position: null, hint }];
+        await route.fulfill({ status: 422, json: { name: "USAGE", exit: 2, message: "refused", detail, complete: true } });
+      });
+  }
+
+  test("今日 says why a followed one is missing, its backtests keep its name, 回测 and 选股 show it as chosen, and 策略 opened on it says why", async ({ page, request }) => {
+    const own = await ownStrategy(request, "e2e-lost", 3);
+    const { id, name } = own;
+    const run = await apiRun(request, { saved: { id } });
+    await unreadable(page, own);
+    await page.addInitScript((id) => {
+      localStorage.setItem("wequant.follow", JSON.stringify([id]));
+      localStorage.setItem("wequant.strategy.last", id);
+    }, id);
+    const shown = () => page.getByLabel("策略", { exact: true }).evaluate((x: HTMLSelectElement) => x.selectedOptions[0]?.textContent);
+    await page.goto("#/");
+    const follow = page.getByRole("region", { name: "我关注的策略" });
+    await expect(follow.getByText(`${name}（读不出来）`, { exact: true })).toBeVisible();
+    await expect(follow.getByText(hint, { exact: true })).toBeVisible();
+    await expect(follow.getByText("还没有关注的策略")).toHaveCount(0);
+    const runs = page.getByRole("region", { name: "最近的回测" });
+    await expect(runs.locator(`a[href*="${run}"]`)).toContainText(name);
+    await expect(runs.locator(`a[href*="${run}"]`)).not.toContainText("未保存的策略");
+    // The strategy the new backtest would run is the one the selector shows.
+    await page.goto(`#/backtest?run=${run}`);
+    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+    await expect.poll(shown).toBe(`${name}（读不出来）`);
+    expect(await startedStrategy(page)).toBe(id);
+    await page.goto(`#/picks?id=${id}`);
+    await expect.poll(shown).toBe(`${name}（读不出来）`);
+    await page.goto("#/strategy");
+    await expect(page.getByText("打不开这个策略")).toBeVisible();
+    await expect(page.getByText(hint)).toBeVisible();
+  });
+
+  test("with no other strategy: 选股 and 回测 say that none reads and lead to 我的策略, which 策略 opens on", async ({ page }) => {
+    await unreadable(page, { id: preset, name: `e2e-preset-${STAMP}` }, true);
+    await page.route("**/api/runs_list", (r) => r.fulfill({ json: { total: 0, offset: 0, limit: 100, rows: [] } }));
+    const all = "已保存的策略都读不出来，文件还在，没有被删除。";
+    for (const [hash, block] of [["#/picks", "选股设置"], ["#/backtest", "回测结果"]] as const) {
+      await page.goto(hash);
+      const card = page.getByRole("region", { name: block });
+      await expect(card.getByText(all)).toBeVisible();
+      await expect(card.getByText("还没有策略")).toHaveCount(0);
+      await expect(card.getByRole("link", { name: "去策略页新建" })).toHaveCount(0);
+      await card.getByRole("link", { name: "去我的策略看原因" }).click();
+      await expect(page).toHaveURL(/#\/strategy\?view=list$/);
+    }
+    await page.goto("#/strategy");
+    await expect(page.getByRole("region", { name: "读不出来的策略" }).getByText(hint)).toBeVisible();
+    await expect(page.getByRole("region", { name: "新建策略" })).toHaveCount(0);
+  });
+});
+
+test("回测: a run's strategy that is not in 我的策略 any more is chosen as such, not shown as another strategy", async ({ page, request }) => {
+  const { id } = await ownStrategy(request, "e2e-gone", 4);
+  const run = await apiRun(request, { saved: { id } });
+  await page.route("**/api/strategy_list", async (route) => {
+    const body = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...body, rows: (body.rows as { id: string }[]).filter((s) => s.id !== id) } });
+  });
+  await page.goto(`#/backtest?run=${run}`);
+  const choice = page.getByLabel("策略", { exact: true });
+  await expect.poll(() => choice.evaluate((x: HTMLSelectElement) => x.selectedOptions[0]?.textContent)).toBe("（不在我的策略里）");
+  expect(await startedStrategy(page)).toBe(id);
+  // Another one chosen: shown and sent alike.
+  await expect(choice.locator("option").nth(1)).toBeAttached();
+  const other = (await choice.locator("option").evaluateAll((all) => all.map((x) => (x as HTMLOptionElement).value))).find((v) => v !== id && v !== "__draft")!;
+  await choice.selectOption(other);
+  await expect(choice).toHaveValue(other);
+  expect(await startedStrategy(page)).toBe(other);
+});
+
+test("导入: a name that a strategy whose files do not read has is said to be taken; one without a name is not compared", async ({ page }) => {
+  const [lost, free] = [`e2e-import-lost-${STAMP}`, `e2e-import-free-${STAMP}`];
+  await page.route("**/api/strategy_list", async (route) => {
+    const body = await (await route.fetch()).json();
+    const row = { code: "hash_mismatch", hint: "〔后端〕读不出来。" };
+    await route.fulfill({ json: { ...body, unreadable: [{ ...row, id: "s-lost", name: lost }, { ...row, id: "s-nameless", name: null }] } });
+  });
+  await page.goto("#/strategy?view=list");
+  const file = JSON.stringify([{ name: lost, strategy: { ...spec, top_n: 12 } }, { name: free, strategy: { ...spec, top_n: 13 } }]);
+  await listRegion(page).locator("input[type=file]").setInputFiles({ name: "两个.json", mimeType: "application/json", buffer: Buffer.from(file) });
+  const rows = importDialog(page).getByRole("table", { name: "文件里的策略" }).locator("tbody tr");
+  const said = "已有同名，那个策略现在读不出来";
+  await expect(rows.nth(0)).toContainText(said);
+  await expect(rows.nth(1)).not.toContainText(said);
+  await rows.nth(0).getByLabel("第 1 个策略的名字").fill(`${lost}-改`);
+  await expect(rows.nth(0)).not.toContainText(said);
+  await rows.nth(1).getByLabel("第 2 个策略的名字").fill(lost);
+  await expect(rows.nth(1)).toContainText(said);
+  await rows.nth(1).getByLabel("第 2 个策略的名字").fill("");
+  await expect(rows.nth(1)).not.toContainText(said);
 });
 
 test("我的策略: 全选 is checked, half or not as strategies are chosen; one chosen exports the strategy itself named after it (a code strategy as typed); several with their history export one array; a row's 导出 exports that one alone", async ({ page, request }) => {
