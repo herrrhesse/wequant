@@ -156,6 +156,21 @@
   "storage_cleanup",
   "storage_usage"
  ],
+ "data.spec.ts › 版本历史: kept versions that do not read (the App's data_status) are named under the list with the backend's reason and no buttons; with none, nothing is said": [
+  "data_calendar",
+  "data_delistings",
+  "data_issues",
+  "data_resolve_list",
+  "data_status",
+  "formula_vocab",
+  "fs_list",
+  "jobs_list",
+  "labels",
+  "settings_show",
+  "setup_status",
+  "storage_cleanup",
+  "storage_usage"
+ ],
  "data.spec.ts › 退市处理: folded at first; open, the backend's counts and every delisted stock, each kind filtering the table, an empty kind said; a failed read is said": [
   "data_calendar",
   "data_delistings",
