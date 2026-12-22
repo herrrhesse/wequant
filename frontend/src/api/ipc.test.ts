@@ -127,7 +127,7 @@ test("an operation the app does not know is its USAGE unknown_operation, as `wq 
       throw body;
     }).tauri,
   );
-  await assert.rejects(t.call("op_from_a_newer_page" as "labels", {}), (e) => e instanceof ApiError && e.status === 422 && e.body.detail[0]?.code === "unknown_operation");
+  await assert.rejects(t.call("op_from_a_newer_page" as "labels", {}), (e) => e instanceof ApiError && e.status === 422 && e.body.detail?.[0]?.code === "unknown_operation");
   assert.equal(backendState.get(), false); // the app answered: no full-page notice
 });
 
