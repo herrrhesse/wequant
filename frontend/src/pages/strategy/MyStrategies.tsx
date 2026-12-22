@@ -12,6 +12,7 @@ import { StatusBar } from "../../components/StatusBar";
 import { localTime, pct } from "../../format";
 import { follows, setFollow } from "../../local";
 import { href } from "../../router";
+import { NEWEST_RUNS, noRunOf } from "../../runs/latest";
 import { askImport, setImported, useDragging, useDropTargetOf, useImported } from "../../strategy/fileDrop";
 import { unreadableName, unreadableOf } from "../../strategy/unreadable";
 import { readForImport } from "./StrategyFiles";
@@ -26,7 +27,7 @@ export function MyStrategies() {
   const rows = list.data?.rows ?? [];
   const unreadable = unreadableOf(list.data);
   // Only with strategies to show them on.
-  const runs = useCall("runs_list", rows.length > 0 ? { limit: 100 } : null);
+  const runs = useCall("runs_list", rows.length > 0 ? NEWEST_RUNS : null);
   const followed = follows.use();
   const [err, setErr] = useState<unknown>(null);
   const [note, setNote] = useState("");
@@ -136,7 +137,8 @@ export function MyStrategies() {
             <Item
               key={s.id}
               s={s}
-              run={runs.data && (runs.data.rows.find((r) => r.saved_as.some((x) => x.id === s.id)) ?? null)}
+              run={runs.data?.rows.find((r) => r.saved_as.some((x) => x.id === s.id))}
+              noRun={runs.data ? noRunOf(runs.data) : st.list.runUnknown}
               on={followed.includes(s.id)}
               picked={picked.has(s.id)}
               fresh={!!imported?.ids.includes(s.id)}
@@ -163,8 +165,8 @@ export function MyStrategies() {
   );
 }
 
-/** run: the strategy's latest backtest; null: it has none; undefined: not read (yet, or it failed), so neither is said. */
-function Item(props: { s: StrategyInfo; run: RunRow | null | undefined; on: boolean; picked: boolean; fresh: boolean; toggle: () => void; exportOne: () => void }) {
+/** run: the strategy's latest backtest among those read; noRun: what is said without one. */
+function Item(props: { s: StrategyInfo; run: RunRow | undefined; noRun: string; on: boolean; picked: boolean; fresh: boolean; toggle: () => void; exportOne: () => void }) {
   const { s, run, on } = props;
   return (
     <div className={`inner strategy-item ${props.picked ? "picked" : ""} ${props.fresh ? "fresh" : ""}`}>
@@ -181,7 +183,7 @@ function Item(props: { s: StrategyInfo; run: RunRow | null | undefined; on: bool
         {props.fresh && <span className="tag acc">刚导入</span>}
         <span className="push tiny muted">{st.list.savedAt(localTime(s.current_saved_at))}</span>
       </div>
-      <span className="small muted">{run ? `最近回测：年化 ${pct(run.annual_return, 1, true)} · 最大回撤 ${pct(run.max_drawdown, 1)}` : run === null ? st.preview.noRun : st.list.runUnknown}</span>
+      <span className="small muted">{run ? `最近回测：年化 ${pct(run.annual_return, 1, true)} · 最大回撤 ${pct(run.max_drawdown, 1)}` : props.noRun}</span>
       <div className="row">
         <label className="switch card-switch" title={st.followTitle}>
           <input type="checkbox" role="switch" checked={on} onChange={() => setFollow(s.id, !on)} />

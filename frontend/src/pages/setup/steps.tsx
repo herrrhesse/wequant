@@ -7,7 +7,7 @@ import type { BuildResult, OwnImported } from "../../api/types.gen";
 import { buildBytes, useFolderCheck } from "../../api/folders";
 import { FolderPicker, FolderProblem } from "../../components/FolderPicker";
 import { about, fillYears, JobBar } from "../../components/JobBar";
-import { Problem } from "../../components/Problem";
+import { Problem, ReadFailed } from "../../components/Problem";
 import { useLabels } from "../../labels";
 import { href } from "../../router";
 import { facts, startDraft } from "../strategy/NewStrategy";
@@ -695,6 +695,7 @@ export function ReadyStep({ ctx, back }: { ctx: Ctx; back: () => void }) {
           </button>
         ))}
       </div>
+      <ReadFailed of={[templates]} />
       <div className="row">
         <button type="button" className="btn soft" onClick={back}>
           ‹ 上一步

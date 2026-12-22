@@ -26,6 +26,7 @@ export const st = {
   newOne: "新建",
   // A saved strategy that does not open: the heading over the backend's reason.
   openFailed: "打不开这个策略",
+  listUnread: "已保存的策略没有读出来，所以没有打开任何一个。",
   backtest: "回测",
   backtestTitle: "打开回测页，用当前策略设置日期和资金后开始回测",
   saved: "已保存，修改历史里多了一条。",
@@ -181,7 +182,6 @@ export const st = {
     picked: (code: string, role: string) => `${code}：${role}`,
     pickedLine: (score: string, rank: number) => `通过全部条件，综合分 ${score}，第 ${rank} 名`,
     lastRun: "最近一次回测",
-    noRun: "这个策略还没回测过",
     stale: "这次回测之后策略改过，结果按改动前的策略。",
     full: "完整结果 ›",
     shortRange: (y: string) => `回测区间只有 ${y} 年，不到 5 年，结论不稳。`,

@@ -1,5 +1,6 @@
-// A read that fails is said, and never shown as "there is none": 最近回测 on 我的策略, the decision day on 选股, the
-// stock pools. With no strategy, the pages do not read what they would not show.
+// A read that fails, or gives only a part, is said, and never shown as "there is none": the cases with more to them than
+// reads.spec.ts checks of every read (最近回测, the decision day, the stock pools, the stock searches, the setup). With no
+// strategy, the pages do not read what they would not show.
 import type { Locator, Page, Route } from "@playwright/test";
 import { expect, test, withApi } from "./fixtures";
 
@@ -17,7 +18,7 @@ test("我的策略: backtests that fail to read are said, and no strategy is the
   const own = await save(page, "e2e-runs-unread");
   const list = page.getByRole("region", { name: "我的策略" });
   const row = list.locator(".strategy-item", { hasText: own.name });
-  const none = list.getByText("还没回测过");
+  const none = list.getByText(/还没有?回测过/);
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
   await page.route("**/api/runs_list", async (route) => {
@@ -36,7 +37,7 @@ test("我的策略: backtests that fail to read are said, and no strategy is the
   // Read: this one has none, and it is said.
   await page.unroute("**/api/runs_list");
   await page.reload();
-  await expect(row).toContainText("这个策略还没回测过");
+  await expect(row).toContainText("这个策略还没有回测过");
   await expect(list.getByText("回测记录没有读出来")).toHaveCount(0);
   await expect(list.getByRole("alert")).toHaveCount(0);
 });
@@ -130,4 +131,148 @@ test("stock pools that fail to read are not 还没有股票池, and a pool that 
   await choice.selectOption(other.id);
   await expect(picker).toContainText(`来自股票池“${other.name}”（1 只）`);
   await expect(picker.getByRole("alert")).toHaveCount(0);
+});
+
+/** A run of the strategy, by the backend. */
+async function backtest(page: Page, id: string): Promise<string> {
+  const job = (await (await page.request.post("api/jobs_start", { data: { kind: "backtest", request: { saved: { id }, save: true } } })).json()) as { id: number };
+  await expect.poll(async () => ((await (await page.request.post("api/jobs_show", { data: { id: job.id } })).json()) as { state: string }).state, { timeout: 90_000 }).toBe("succeeded");
+  return ((await (await page.request.post("api/jobs_result", { data: { id: job.id } })).json()) as { run_id: string }).run_id;
+}
+
+test("runs older than those read: a strategy without one among them is not said never to have been run, on 我的策略 and 回测 alike; a run asked for is still its strategy's", async ({ page }) => {
+  const own = await save(page, "e2e-runs-older", { top_n: 12, backups: 4 });
+  const run = await backtest(page, own.id);
+  // The answer without that run, as if the newest left no room for it; at least 6 rows, for the list to hold some back.
+  let read = 0;
+  const asked: unknown[] = [];
+  await page.route("**/api/runs_list", async (route) => {
+    asked.push(route.request().postDataJSON());
+    const body = (await (await route.fetch()).json()) as { rows: { id: string }[] };
+    const newer = body.rows.filter((r) => r.id !== run);
+    const rows = newer.length ? Array.from({ length: Math.max(6, newer.length) }, (_, i) => newer[i] ?? { ...newer[0]!, id: `copy-${i}` }) : [];
+    read = rows.length;
+    await route.fulfill({ json: { ...body, total: rows.length + 1, rows } });
+  });
+  await backtest(page, (await save(page, "e2e-runs-newer", { top_n: 14, backups: 4 })).id);
+  const said = () => `最近 ${read} 次回测里没有这个策略`;
+  await page.goto("#/strategy?view=list");
+  const row = page.locator(".strategy-item", { hasText: own.name });
+  await expect(row).toContainText("次回测里没有这个策略");
+  await expect(row).toContainText(said());
+  await page.goto(`#/backtest?use=${own.id}`);
+  const result = page.getByRole("region", { name: "回测结果" });
+  await expect(result).toContainText(`${said()}，设好日期和资金后点开始回测。`);
+  await expect(page.locator("main")).not.toContainText(/还没有?回测过/);
+  await expect(page.getByRole("region", { name: "运行记录" }).getByRole("button", { name: `最近 ${read} 条（共 ${read + 1} 条）` })).toBeVisible();
+  expect(asked.every((r) => (r as { limit: number }).limit === 500)).toBe(true);
+  // Its result, opened by a link: the form chooses the strategy that made it, not the newest run's.
+  await page.goto(`#/backtest?run=${run}`);
+  await expect(result.getByRole("heading", { level: 2 }).first()).toHaveText(own.name);
+  await expect(page.getByLabel("策略", { exact: true })).toHaveValue(own.id);
+});
+
+test("退市与异常: when the full list of anomalies fails to read, the first few shown are said to be only those", async ({ page }) => {
+  const own = await save(page, "e2e-anomalies-unread", { top_n: 15, backups: 4 });
+  const run = await backtest(page, own.id);
+  // The run with some anomalies of its own, whatever the demo data has.
+  const use = { date: "2024-01-02", code: "600030.SH", channel: "signal", seq: 0, anomaly_date: "2024-01-02", kind: "price_gap", level: "notice", anomaly_class: "gap", root: null, decision: null, order_status: null };
+  const anomalies = { codes: 1, cells: 9, levels: { error: 0, suspicious: 0, notice: 9 }, kinds: {}, decisions: 0, fills: 0, max_share: 0, max_share_day: null, unavoidable: 0, sample: [use, { ...use, seq: 1 }] };
+  await page.route("**/api/runs_show", async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, json: { ...((await res.json()) as object), anomalies } });
+  });
+  const part = page.getByText("完整的清单没有读出来，上面是按日期最早的 2 条，可能还有更多。");
+  const open = async () => {
+    await page.goto(`#/backtest?run=${run}`);
+    await page.reload();
+    await page.getByRole("tab", { name: "退市与异常" }).click();
+  };
+  await page.route("**/api/runs_anomalies", fail);
+  await open();
+  await expect(part).toBeVisible();
+  await expect(page.getByRole("region", { name: "更多结果" }).getByRole("alert")).toBeVisible();
+  // Read: how many there are, and nothing of a part.
+  await page.unroute("**/api/runs_anomalies");
+  await page.route("**/api/runs_anomalies", (r) => r.fulfill({ json: { total: 9, offset: 0, limit: 500, rows: Array.from({ length: 9 }, (_, seq) => ({ ...use, seq })) } }));
+  await open();
+  await expect(page.getByText("显示 9 条，共 9 条")).toBeVisible();
+  await expect(part).toHaveCount(0);
+});
+
+test("策略: strategies that fail to read are not none: no blank new strategy opens; a check that fails is no unsaved change", async ({ page }) => {
+  await page.route("**/api/strategy_list", fail);
+  await page.goto("#/strategy");
+  await expect(page.getByText("已保存的策略没有读出来，所以没有打开任何一个。")).toBeVisible();
+  await expect(page.locator("main").getByRole("alert")).toBeVisible();
+  await expect(page.getByLabel("策略名称")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "新建策略" })).toHaveCount(0);
+  await page.getByRole("link", { name: "新建", exact: true }).click();
+  await expect(page.getByRole("region", { name: "新建策略" })).toBeVisible();
+  await page.unroute("**/api/strategy_list");
+  // One opened as saved, whose check the backend fails at: neither changed nor to be put right on the left.
+  const own = await save(page, "e2e-check-unread");
+  await page.route("**/api/strategy_validate", fail);
+  await page.goto(`#/strategy?id=${own.id}`);
+  const funnel = page.getByRole("region", { name: "漏斗" });
+  await expect(funnel.getByRole("alert")).toBeVisible();
+  await expect(funnel).toContainText("预览没有算出来");
+  await expect(funnel).not.toContainText("需要修改");
+  await expect(page.locator(".strat-bar .state")).toHaveText("已保存");
+  // Left and come back to, with the draft the page keeps: still the strategy as saved.
+  await page.reload();
+  await expect(funnel.getByRole("alert")).toBeVisible();
+  await expect(page.locator(".strat-bar .state")).toHaveText("已保存");
+  await page.getByLabel("策略名称").fill(`${own.name}-改`);
+  await expect(page.locator(".strat-bar .state")).toHaveText("草稿：有未保存的修改");
+});
+
+test("a stock search that fails says 搜索失败, never that no stock matches: in the top bar, the formula's trial and a stock pool", async ({ page }) => {
+  const own = await save(page, "e2e-search-unread", { pool: { stocks: { codes: ["600030.SH", "600036.SH"] } } });
+  await page.route("**/api/data_securities", fail);
+  await page.goto(`#/strategy?id=${own.id}`);
+  const failed = async (box: Locator) => {
+    await box.fill("6000");
+    const pop = box.locator("xpath=..").locator(".search-pop");
+    await expect(pop.getByRole("alert")).toHaveText("搜索失败");
+    await expect(pop).toHaveText("搜索失败");
+  };
+  await failed(page.getByRole("searchbox", { name: "搜索股票" }));
+  await page.locator(".pool-picker").getByRole("button", { name: "新建" }).click();
+  const pool = page.getByRole("dialog", { name: "编辑股票池" });
+  await failed(pool.getByRole("searchbox", { name: "添加股票" }));
+  await pool.getByRole("button", { name: "关闭" }).click();
+  await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();
+  await page.getByRole("button", { name: /自定义公式/ }).click();
+  await page.getByRole("button", { name: "展开编辑、帮助和试算" }).click();
+  await failed(page.getByRole("dialog").getByRole("searchbox", { name: "试算的股票" }));
+});
+
+test.describe("the first-run setup", () => {
+  test.skip(!process.env.WQ_EMPTY_URL, "needs npm run e2e's empty serve (release shape)");
+  test.use({ baseURL: process.env.WQ_EMPTY_URL });
+
+  test("an estimate that fails is one small line, once, and holds nothing back; templates that fail to read are said", async ({ page }) => {
+    await page.request.post("api/setup_save", { data: { clear: true } });
+    await page.route("**/api/data_build_estimate", fail);
+    await page.goto("#/setup");
+    const line = page.getByText("股票数和预计耗时没有读出来。", { exact: true });
+    await expect(line).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(1);
+    await expect(page.locator(".problem")).toHaveCount(0);
+    await expect(page.getByRole("status", { name: "预计耗时" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "下一步" })).toBeEnabled();
+    // Only the total of what is chosen: said too.
+    await page.unroute("**/api/data_build_estimate");
+    await page.route("**/api/data_build_estimate", (route) => ((route.request().postDataJSON() as { scope: { indexes: string[] } }).scope.indexes.length > 1 ? fail(route) : route.fallback()));
+    await page.reload();
+    await expect(page.getByLabel("沪深300的股票数和耗时")).toContainText("预计");
+    await expect(line).toBeVisible();
+    await page.request.post("api/setup_save", { data: { step: "ready", source: "baostock" } });
+    await page.route("**/api/strategy_templates", fail);
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "准备好了" })).toBeVisible();
+    await expect(page.getByRole("alert")).toBeVisible();
+    await page.request.post("api/setup_save", { data: { clear: true } });
+  });
 });

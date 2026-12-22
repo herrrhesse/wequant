@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { commandOf, modelDefaults, useCall, useCallMutation } from "../../api/client";
 import { INDEX_CHOICES, indexName } from "../../components/IndexSeg";
+import { NEWEST_RUNS, noRunOf } from "../../runs/latest";
 import { DELISTING_AUTO, NO_BENCHMARK, PRICE_NAMES, runName, SETTING_NAMES } from "../../runs/compare";
 import { cancelJob, finished, useJob } from "../../api/jobs";
 import { jobView } from "../../api/jobstate";
@@ -27,7 +28,7 @@ const DRAFT_NAME = "策略页的草稿";
 const DRAFT_KEY = "__draft";
 
 export function BacktestPage({ route }: { route: BacktestRoute }) {
-  const runs = useCall("runs_list", { limit: 100 });
+  const runs = useCall("runs_list", NEWEST_RUNS);
   const list = useCall("strategy_list", {});
   const names = useMemo(() => strategyNames(list.data), [list.data]);
   const nameOf: NameOf = (r) => runName(r.saved_as, names);
@@ -38,9 +39,13 @@ export function BacktestPage({ route }: { route: BacktestRoute }) {
   const draftCheck = useCall("strategy_validate", draft && !draftGap(draft) ? { strategy: draft.spec } : null);
   const draftHash = draftCheck.data?.strategy_hash ?? null;
   const rows = runs.data?.rows ?? [];
-  const keyOf = (r: RunRow): string | null => r.saved_as[0]?.id ?? (draftHash && r.strategy_hash === draftHash ? DRAFT_KEY : null);
+  const keyOf = (r: Pick<RunRow, "saved_as" | "strategy_hash">): string | null => r.saved_as[0]?.id ?? (draftHash && r.strategy_hash === draftHash ? DRAFT_KEY : null);
   // The chosen strategy: as opened (?use), else the strategy of the run shown, else of the newest run.
-  const shownRun = route.run ? rows.find((r) => r.id === route.run) : rows[0];
+  // A run asked for that is not among those read (an older one) is asked for by itself, as its result below is: the
+  // form would else name another strategy than the result's.
+  const listed = route.run ? rows.find((r) => r.id === route.run) : rows[0];
+  const older = useCall("runs_show", route.run && !listed && !runs.isPending ? { id: route.run } : null);
+  const shownRun = listed ?? older.data;
   const chosen =
     (route.use === "draft" ? (draft ? DRAFT_KEY : null) : route.use) ?? (shownRun ? keyOf(shownRun) : null) ?? list.data?.rows[0]?.id ?? (draft ? DRAFT_KEY : null);
   // The result shown: the run asked for, else the chosen strategy's latest run.
@@ -58,7 +63,7 @@ export function BacktestPage({ route }: { route: BacktestRoute }) {
       {id && <ResultView key={id} id={id} day={route.day} nameOf={nameOf} />}
       {!id && runs.isSuccess && (
         <section className="card" aria-label="回测结果">
-          <div className="empty">{chosen ? "这个策略还没有回测过，设好日期和资金后点开始回测。" : noneReads ? tx.unreadable.all : "还没有策略。先在策略页写一个策略，再回来回测。"}</div>
+          <div className="empty">{chosen ? `${noRunOf(runs.data)}，设好日期和资金后点开始回测。` : noneReads ? tx.unreadable.all : "还没有策略。先在策略页写一个策略，再回来回测。"}</div>
           {!chosen && noneReads && (
             <a className="btn" style={{ alignSelf: "flex-start" }} href={href.strategy(null, true)}>
               {tx.unreadable.why}
@@ -71,7 +76,7 @@ export function BacktestPage({ route }: { route: BacktestRoute }) {
           )}
         </section>
       )}
-      {runs.data && <RunList rows={runs.data.rows} selected={id} cmp={route.cmp} nameOf={nameOf} />}
+      {runs.data && <RunList runs={runs.data} selected={id} cmp={route.cmp} nameOf={nameOf} />}
     </main>
   );
 }

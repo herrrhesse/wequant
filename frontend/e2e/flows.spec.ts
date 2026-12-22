@@ -2882,6 +2882,15 @@ test("backtest day card: its date moves it to that day; a decision's row opens t
   await input.fill(later);
   await expect(page).toHaveURL(new RegExp(`day=${later}`));
   await expect(head).toHaveText(`某一天 · ${later}`);
+  // A day that decided nothing has no chain: none is asked for (the backend refuses it), and the stock's is back with
+  // its day.
+  expect(((await (await request.post("api/runs_day", { data: { id, date: later } })).json()) as { decisions: unknown[] }).decisions).toEqual([]);
+  await expect(card.getByRole("heading", { name: "当天的成交" })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await expect(chain).toHaveCount(0);
+  await expect(card.getByRole("alert")).toHaveCount(0);
+  await input.fill(open);
+  await expect(chain.getByRole("heading")).toHaveText(`判断链 · ${code}`);
 });
 
 test("backtest day card: a date that is not one of the run's days is said so without asking the backend, with the trading days before and after it; past either end, the one there is", async ({ page, request }) => {

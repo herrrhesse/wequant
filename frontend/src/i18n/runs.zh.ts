@@ -198,6 +198,8 @@ export const runs = {
   anomalies: "用到的异常数据",
   anomaliesNote: "当前设置：使用异常数据并标记。选择“剔除当天的异常数据”会生成另一次回测。",
   anomaliesNone: "这次运行没有用到异常数据",
+  /** The full list did not read: what is shown is the run's own first few. */
+  anomaliesPart: (n: number) => `完整的清单没有读出来，上面是按日期最早的 ${n} 条，可能还有更多。`,
   channels: { signal: "信号", fill: "成交", valuation: "估值" } as Record<string, string>,
   anomalySummary: (codes: number, cells: number, decisions: number, fills: number) => `${codes} 只股票、${cells} 个数据点；影响 ${decisions} 个决策、${fills} 笔成交`,
   acols: { date: "日期", code: "代码", channel: "用途", anomaly: "异常日", kind: "类型", level: "级别", root: "来源", decision: "决策" },
@@ -268,6 +270,9 @@ export const problem = {
   appDownTitle: "后端没有回应",
   appDownLead: "页面上的所有结果都由桌面版自带的后端计算，它这次没有回应。",
   appDownNote: "先点“重试”；还是不行，请关闭 WeQuant 再重新打开。",
+  // Something minor that did not read, in one line.
+  unread: (what: string) => `${what}没有读出来。`,
+  unreadWhy: (what: string, why: string) => `${what}没有读出来：${why}`,
   // An operation the desktop app cannot do yet (not_ported).
   notPorted: "桌面版还不能做这一步",
   notPortedNote: "其他功能照常可用。",

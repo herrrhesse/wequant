@@ -5,7 +5,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { useMemo, useState } from "react";
 import { commandOf, useCall, useCallMutation, type Request } from "../../api/client";
 import type { OrderRow, RunDetail } from "../../api/types.gen";
-import { Problem } from "../../components/Problem";
+import { Problem, ReadFailed } from "../../components/Problem";
 import { Card } from "../../components/Card";
 import { Command } from "../../components/Command";
 import { cssVar, EChart, type ChartOption } from "../../components/EChart";
@@ -415,6 +415,9 @@ export function Anomalies({ run }: { run: RunDetail }) {
           </p>
           <AnomalyTable rows={rows} />
           {page.data && <span className="note">{r.ordersShown(page.data.rows.length, page.data.total)}</span>}
+          {page.isPending && <span className="note">{t.app.loading}</span>}
+          {page.isError && <span className="small warn-text">{r.anomaliesPart(rows.length)}</span>}
+          <ReadFailed of={[page]} />
         </>
       ) : (
         <span className="note">{r.anomaliesNone}</span>
@@ -432,6 +435,8 @@ export function Day({ run, day, onPick }: { run: RunDetail; day: string | null; 
   const near = shown ? around(days, shown) : null;
   const request: Request<"runs_day"> | null = shown && near?.traded ? { id, date: shown } : null;
   const q = useCall("runs_day", request);
+  // The stock whose judgment chain is open. It stays chosen from day to day, and is asked for on the days that decided
+  // on it only: the backend has no chain for another.
   const [explained, setExplained] = useState<string | null>(null);
   const first = run.daily[0]?.date;
   const last = run.daily[run.daily.length - 1]?.date;
@@ -577,7 +582,7 @@ export function Day({ run, day, onPick }: { run: RunDetail; day: string | null; 
           ) : (
             <span className="note">{t.common.none}</span>
           )}
-          {explained && <RunExplain key={explained} id={id} date={shown!} code={explained} />}
+          {explained && q.data.decisions.some((d) => d.code === explained) && <RunExplain key={explained} id={id} date={shown!} code={explained} />}
         </>
       )}
     </section>

@@ -3,17 +3,18 @@
 import { useMemo, useState } from "react";
 import { useCall, useCallMutation } from "../../api/client";
 import { EXPORTED, exportFile, importFile } from "../../api/files";
-import type { RunDetail, RunRow } from "../../api/types.gen";
+import type { RunDetail, RunRow, RunsPage } from "../../api/types.gen";
 import { cssVar, EChart } from "../../components/EChart";
 import { confirmed } from "../../components/confirmed";
 import { ImportButton } from "../../components/FileButton";
 import { indexName } from "../../components/IndexSeg";
-import { Problem } from "../../components/Problem";
+import { Problem, ReadFailed } from "../../components/Problem";
 import { localTime, pct, tone } from "../../format";
 import { useLabels } from "../../labels";
 import { href } from "../../router";
 import { sellDiff, settingsDiff, type DiffRow, type Words } from "../../runs/compare";
 import { metricShown } from "../../runs/display";
+import { olderLeft } from "../../runs/latest";
 import { useUi } from "../../ui";
 
 export type NameOf = (r: Pick<RunRow, "saved_as">) => string;
@@ -23,7 +24,8 @@ const COLORS = ["--acc", "--ink", "--warn"];
 const LETTERS = ["A", "B", "C"];
 const RECENT = 5;
 
-export function RunList({ rows, selected, cmp, nameOf }: { rows: RunRow[]; selected: string | null; cmp: string[]; nameOf: NameOf }) {
+export function RunList({ runs, selected, cmp, nameOf }: { runs: RunsPage; selected: string | null; cmp: string[]; nameOf: NameOf }) {
+  const rows = runs.rows;
   const pin = useCallMutation("runs_pin", ["runs_list", "settings_show"]);
   const del = useCallMutation("runs_delete", ["runs_list", "storage_usage"]);
   const [note, setNote] = useState("");
@@ -133,7 +135,7 @@ export function RunList({ rows, selected, cmp, nameOf }: { rows: RunRow[]; selec
         )}
         {rows.length > RECENT && (
           <button type="button" className="link small inline-btn" style={{ alignSelf: "flex-start", marginLeft: 0 }} onClick={() => setAll(!all)}>
-            {all ? "只看最近 5 条" : `全部 ${rows.length} 条`}
+            {all ? "只看最近 5 条" : olderLeft(runs) ? `最近 ${rows.length} 条（共 ${runs.total} 条）` : `全部 ${rows.length} 条`}
           </button>
         )}
       </section>
@@ -178,6 +180,7 @@ export function Compare({ ids, nameOf }: { ids: string[]; nameOf: NameOf }) {
         <h2>比较 {ids.length} 次回测</h2>
       </div>
       <EChart option={option} height={240} look={ui.look} label={`叠加净值：${names.filter(Boolean).join("；")}`} />
+      <ReadFailed of={[a, b, c, diff]} />
       {ids.length === 2 && diff.data && (
         <div className="col">
           {diff.data.metrics.length > 0 ? (
@@ -262,6 +265,7 @@ function DiffTable({ title, rows }: { title: string; rows: DiffRow[] }) {
 function CompareSummaries({ a, b, sellDiffers }: { a: RunDetail; b: RunDetail; sellDiffers: boolean }) {
   const sa = useCall("strategy_summary", { strategy: a.strategy });
   const sb = useCall("strategy_summary", { strategy: b.strategy });
+  if (sa.isError || sb.isError) return <ReadFailed of={[sa, sb]} />;
   if (!sa.data || !sb.data || (sa.data.text === sb.data.text && sellDiffers)) return null;
   return (
     <section className="col tight small" aria-label="策略不同">
