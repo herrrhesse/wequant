@@ -1,11 +1,13 @@
 //! Request bodies the Python version answered (fixtures/service_cases.json): the Rust version answers each with the
 //! same bytes, its static operations included; a request Python accepts for an operation not ported yet gets
 //! not_ported. The cases marked "expected" differ for the reason they give. The labels answer is compared without the
-//! issue kinds, error codes and version reasons only the App has (wq_service::app_only), and Python's has none of
-//! them. The fixture
-//! is generated, not committed (D20): `uv run python -m tools.fixtures service`.
+//! issue kinds, error codes, version reasons and warnings only the App has (wq_service::app_only), and Python's has
+//! none of them. Both answer in an empty data root. The fixture is generated, not committed (D20):
+//! `uv run python -m tools.fixtures service`.
 
-use std::path::Path;
+mod common;
+
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use wq_service::json::JsonValue;
@@ -30,9 +32,20 @@ fn hex(text: &str) -> Vec<u8> {
         .collect()
 }
 
+/// A context whose data root is an empty folder, as Python's answers were given.
+fn empty_home() -> Context {
+    let home: PathBuf = common::folder("validation-home");
+    std::fs::create_dir_all(&home).unwrap();
+    Context {
+        home: Some(home),
+        ..Context::default()
+    }
+}
+
 #[test]
 fn every_case_gets_the_python_answer() {
     let cases: Vec<Value> = serde_json::from_str(&fixture()).unwrap();
+    let context = empty_home();
     let mut differ = Vec::new();
     for case in &cases {
         let name = case["operation"].as_str().unwrap();
@@ -44,7 +57,7 @@ fn every_case_gets_the_python_answer() {
             Some(first) => cases[first as usize]["python"].as_str().unwrap(),
             None => case["python"].as_str().unwrap(),
         };
-        let (rust, _) = call_body(&Context::default(), name, &body);
+        let (rust, _) = call_body(&context, name, &body);
         let rust = if name == "labels" { python_part(&rust) } else { rust };
         // parsed only for its code: serde_json's reader stops at 128 levels, short of a formula's tree
         let code = || serde_json::from_str::<Value>(&rust).unwrap()["detail"][0]["code"].clone();
@@ -72,10 +85,10 @@ fn python_part(answer: &str) -> String {
     app_only::python_labels(JsonValue::parse(answer).unwrap()).to_json()
 }
 
-/// The codes of a labels answer's issue_kinds, error_codes and version_reasons.
+/// The codes of a labels answer's issue_kinds, error_codes, version_reasons and warnings.
 fn codes(answer: &str) -> Vec<String> {
     let labels: Value = serde_json::from_str(answer).unwrap();
-    ["issue_kinds", "error_codes", "version_reasons"]
+    ["issue_kinds", "error_codes", "version_reasons", "warnings"]
         .iter()
         .flat_map(|key| labels[key].as_array().unwrap().clone())
         .map(|entry| entry["code"].as_str().unwrap().to_string())
@@ -83,7 +96,10 @@ fn codes(answer: &str) -> Vec<String> {
 }
 
 fn app_only_codes() -> impl Iterator<Item = &'static str> {
-    let listed = app_only::ERROR_CODES.iter().chain(app_only::VERSION_REASONS);
+    let listed = app_only::ERROR_CODES
+        .iter()
+        .chain(app_only::VERSION_REASONS)
+        .chain(app_only::WARNINGS);
     listed.map(|(code, _)| *code).chain(app_only::issue_kinds())
 }
 
@@ -123,17 +139,24 @@ fn every_answer_only_the_app_gives_has_a_code_python_gives_too() {
 }
 
 #[test]
-fn labels_gives_each_app_issue_kind_its_wq_store_level() {
+fn labels_gives_each_app_issue_kind_its_wq_store_table_class_and_level() {
     let (answer, _) = call_body(&Context::default(), "labels", b"{}");
     let labels: Value = serde_json::from_str(&answer).unwrap();
-    for &(kind, level) in wq_store::roles::APP_ISSUE_KINDS {
+    for kind in wq_store::issue_kinds::APP_ISSUE_KINDS {
         let entries: Vec<&Value> = labels["issue_kinds"]
             .as_array()
             .unwrap()
             .iter()
-            .filter(|entry| entry["code"] == kind)
+            .filter(|entry| entry["code"] == kind.kind)
             .collect();
-        assert_eq!(entries.len(), 1, "{kind}");
-        assert_eq!(entries[0]["level"].as_str(), level.name(), "{kind}");
+        assert_eq!(entries.len(), 1, "{}", kind.kind);
+        assert_eq!(entries[0]["table"].as_str(), Some(kind.table), "{}", kind.kind);
+        assert_eq!(
+            entries[0]["anomaly"].as_str(),
+            kind.anomaly.map(|a| a.name()),
+            "{}",
+            kind.kind
+        );
+        assert_eq!(entries[0]["level"].as_str(), kind.level.name(), "{}", kind.kind);
     }
 }

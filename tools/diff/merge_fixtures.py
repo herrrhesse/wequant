@@ -1,13 +1,15 @@
 """Fixtures for wq-data's merge: synthetic WeQuant homes merged by the App's Python reference (tools.app_merge), each
 version exported to the App format, so the files the Rust merge writes can be compared byte for byte.
 
-One directory per case: base/ (the home exported as the App's version 1), expected/ (version 1 again, then one
-version per step), steps/<k>/merge.json ({"days", "factor_codes", "client", "stop"}) and steps/<k>/raw/ (the step's
-raw tables as {"fields", "rows"}: daily/<day>.json, daily_factor/<day>.json, adjust_factor/<code>.json). A step whose
-stop names a kind is refused with it and has no version. flags.json at the root is the reference's flag table.
+One directory per case: base/ (the home exported as the App's version 1), scope.json (the home manifest's scope key,
+null without one), expected/ (version 1 again, then one version per step), steps/<k>/merge.json ({"days",
+"factor_codes", "client", "stop"}) and steps/<k>/raw/ (the step's raw tables as {"fields", "rows"}: daily/<day>.json,
+daily_factor/<day>.json, adjust_factor/<code>.json). A step whose stop names a kind is refused with it and has no
+version. flags.json at the root is the reference's flag table.
 
 Cases: plain days, factors, the adjustment check, limits, flagged rows, skipped rows and stocks, a chain of two
-updates, derived precloses, and one per stop. Every home holds a Beijing stock the merge leaves alone.
+updates, derived precloses, and one per stop. Every home holds a Beijing stock the merge leaves alone; four have a data
+scope (SCOPES), which every version after them keeps.
 
 Synthetic data only, fixed seeds; generated, not committed (D20): uv run python -m tools.fixtures merge.
 """
@@ -31,8 +33,10 @@ from tools.app_merge.reference import FACTOR_FIELDS, SNAPSHOT_FIELDS, Stop, merg
 from tools.app_merge.refill import refill
 from wequant.data.codes import board
 from wequant.data.delistings import OVERRIDES
+from wequant.data.indexes import OFFERED
 from wequant.data.raw import BaoStockRaw
 from wequant.data.schema import TABLES
+from wequant.data.scope import ALL, Layer, Scope, as_meta
 from wequant.data.store import Store
 from wequant.rules.tables import check_store
 
@@ -92,7 +96,8 @@ def _case(out: Path, scratch: Path, seed: int, case: Callable[[Market], list[Ste
     store = Store(scratch / "home", clock=lambda: STAMP)
     market = Market(seed)
     steps = case(market)
-    market.commit(store)
+    market.commit(store, SCOPES.get(out.name))
+    _json(out / "scope.json", store.manifest().get("scope"))
     _export(store, out / "base", scratch)
     _export(store, out / "expected", scratch)
     derived = []  # (code, date, preclose_source) of every preclose the reference derived so far
@@ -159,7 +164,7 @@ def _write_step(step: Step, raw_root: Path, out: Path) -> None:
     _json(out / "merge.json", params | {"stop": step.stop, "refill": step.refill})
 
 
-def _json(path: Path, value: dict) -> None:
+def _json(path: Path, value: dict | None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
 
@@ -267,13 +272,14 @@ class Market:
         cell = {"table": table, "code": code, "date": day}
         self.rows["data_issues"].append({**cell, "kind": kind, "action": action, "detail": text})
 
-    def commit(self, store: Store) -> None:
-        """The base as one version, its limits checked; limit_breach rows asked for come after the check, as voids
-        it did not make."""
+    def commit(self, store: Store, scope: list[Layer] | None = None) -> None:
+        """The base as one version (with scope's layers in its manifest), its limits checked; limit_breach rows asked
+        for come after the check, as voids it did not make."""
         voids = [r for r in self.rows["data_issues"] if r["kind"] == "limit_breach"]
         rows = self.rows | {"data_issues": [r for r in self.rows["data_issues"] if r not in voids]}
         frames = {"calendar": pl.DataFrame({"date": BASE}), **{n: _frame(n, r) for n, r in rows.items()}}
-        store.commit({"source": "fixture"}, replace={n: _typed(n, f) for n, f in frames.items()}, reason="demo")
+        meta = {"source": "fixture"} | (as_meta(scope) if scope else {})
+        store.commit(meta, replace={n: _typed(n, f) for n, f in frames.items()}, reason="demo")
         check_store(store, commit=True)
         if voids:
             table = pl.concat([store.read_table("data_issues"), _typed("data_issues", _frame("data_issues", voids))])
@@ -979,6 +985,13 @@ def _quiet(*days: dt.date) -> dict[dt.date, Table]:
     """Daily factor tables without an event."""
     return {day: factors() for day in days}
 
+
+SCOPES = {  # the data scope of a case's home: every stock, one index, and layers with since (one with a list)
+    "factors": [Layer(ALL, BASE[0])],
+    "chain": [Layer(Scope(indexes=("000300.SH",)), BASE[0])],
+    "refill": [Layer(ALL, BASE[5]), Layer(Scope(indexes=OFFERED, stocks=("600010.SH",)), BASE[0])],
+    "overrides": [Layer(Scope(indexes=OFFERED), BASE[3]), Layer(Scope(indexes=("000905.SH",)), BASE[0])],
+}
 
 CASES = {  # name: seed, case
     "plain": (21, plain),

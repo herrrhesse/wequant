@@ -11,8 +11,8 @@
 //! order: a model's fields in declaration order, then its unknown keys in the input's order, its validator only when
 //! every field passed.
 //!
-//! Not here: what the core adds for an inline strategy that pydantic refuses (Strategy.from_form's details, such as
-//! needs_condition); that needs the strategy core (wq-core, P4).
+//! What the core adds for an inline strategy that pydantic refuses (Strategy.from_form's details, such as
+//! needs_condition) is added by the caller, lib.rs's refused.
 
 use speedate::{Date as SpeedDate, DateTime, DateTimeConfig, MicrosecondsPrecisionOverflowBehavior, TimeConfig};
 

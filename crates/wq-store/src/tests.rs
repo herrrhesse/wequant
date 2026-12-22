@@ -428,6 +428,31 @@ fn views_compute_what_the_panel_computes() {
     );
 }
 
+/// A code the version no longer holds stays on the axis with securities null; it is no index member, though the
+/// members table still holds its span (Panel.member counts the version's codes only).
+#[test]
+fn a_code_the_version_does_not_hold_is_no_member() {
+    let dir = TempDir::new("member-held");
+    Sample::new(3).commit(dir.path(), "first_build");
+    let base = Store::open(dir.path()).unwrap();
+    let keys: Vec<String> = base.doc().files.keys().chain(base.doc().grid.keys()).cloned().collect();
+    let mut securities = base.securities().unwrap().to_vec();
+    drop(base);
+    securities[1] = None;
+    let mut writer = Writer::begin(dir.path()).unwrap();
+    for key in keys.iter().filter(|key| *key != fields::SECURITIES) {
+        writer.keep(key).unwrap();
+    }
+    writer.put_securities(&securities).unwrap();
+    writer.commit(VersionMeta::new("test")).unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let member = views::member(&store, "000300.SH", 0..store.calendar().len()).unwrap();
+    assert!(
+        member.column(1).iter().all(|&m| m == 0),
+        "held, the code is a member throughout"
+    );
+}
+
 #[test]
 fn a_second_version_reuses_unchanged_blocks_and_the_axis_grows() {
     let dir = TempDir::new("reuse");
@@ -517,6 +542,46 @@ fn a_reader_keeps_its_version_until_it_lets_go() {
     assert_eq!(collected.versions, vec![1]);
     assert!(collected.files.contains(&held));
     clean(&validate(dir.path()));
+}
+
+/// The user's own files beside the data (docs/app-format.md 目录布局): saved strategies and stock pools, named as
+/// Python's library and pool book name them, one of them like a data file, and lock files.
+const USER_FILES: [(&str, &[u8]); 7] = [
+    ("strategies/momentum/meta.json", b"{\"format\": 1}\n"),
+    ("strategies/momentum/1.json", b"{\"top_n\": 5}\n"),
+    ("strategies/momentum/.lock", b""),
+    ("strategies/momentum/grid/close.2024.json", b"not data"),
+    ("strategies/broken/meta.json", b"\xff not json"),
+    ("pools/p-0001.json", b"{\"codes\": [\"600000.SH\"]}\n"),
+    ("pools/.tmp-p-0002.json", b"half written"),
+];
+
+#[test]
+fn cleanup_and_validate_leave_the_user_s_strategies_and_pools_alone() {
+    let dir = TempDir::new("user-files");
+    let mut sample = Sample::new(21);
+    sample.commit(dir.path(), "first_build");
+    for (path, bytes) in USER_FILES {
+        let path = dir.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+    for id in 2..=3 {
+        sample.i32("open").set(0, 0, 9_000 + id);
+        sample.commit(dir.path(), "daily_update"); // each commit cleans up too
+    }
+    let collected = gc(dir.path()).unwrap();
+    assert!(
+        collected
+            .files
+            .iter()
+            .all(|f| !f.starts_with("strategies") && !f.starts_with("pools"))
+    );
+    let report = validate(dir.path());
+    clean(&report);
+    for (path, bytes) in USER_FILES {
+        assert_eq!(fs::read(dir.path().join(path)).unwrap(), bytes, "{path}");
+    }
 }
 
 #[test]
@@ -723,8 +788,9 @@ fn the_validator_finds_bad_headers() {
 
 #[test]
 fn the_validator_finds_values_out_of_range_and_fields_that_disagree() {
-    let cases: [(&str, &str, Damage); 5] = [
+    let cases: [(&str, &str, Damage); 6] = [
         ("status", "outside the field's range", |b| b[64] = 7),
+        ("st", "outside the field's range", |b| b[64] = 2),
         ("open", "outside the field's range", |b| {
             b[64..68].copy_from_slice(&(-5i32).to_le_bytes())
         }),
@@ -1525,8 +1591,8 @@ fn a_versions_issues_read_back() {
     let issues = store.issues().unwrap();
     assert_eq!(issues.len(), 1);
     assert_eq!(
-        crate::roles::issue_level(&issues[0].kind),
-        Some(crate::roles::IssueLevel::Suspicious)
+        crate::issue_kinds::issue_level(&issues[0].kind),
+        Some(crate::issue_kinds::IssueLevel::Suspicious)
     );
     assert!(!issues[0].counts_as_error());
     let unknown = crate::roles::Issue {
@@ -1577,10 +1643,11 @@ fn the_preclose_summary_counts_each_source_with_beijing_apart() {
 }
 
 /// The level table of docs/app-format.md ("data_issues 的级别"): every kind in backticks of a row, with its level.
-fn documented_levels() -> BTreeMap<String, String> {
+/// The App kinds' level and class as docs/app-format.md's table gives them (none: "无").
+fn documented_levels() -> BTreeMap<String, (String, String)> {
     let docs = include_str!("../../../docs/app-format.md");
     let table = docs
-        .split("| 种类 | 级别 | 理由 |")
+        .split("| 种类 | 级别 | 类别 | 理由 |")
         .nth(1)
         .expect("the docs have the level table");
     let rows = table.lines().skip(2).take_while(|line| line.starts_with('|'));
@@ -1589,7 +1656,9 @@ fn documented_levels() -> BTreeMap<String, String> {
         let cells: Vec<&str> = row.split('|').map(str::trim).collect();
         for kind in cells[1].split('`').skip(1).step_by(2) {
             assert!(
-                levels.insert(kind.to_string(), cells[2].to_string()).is_none(),
+                levels
+                    .insert(kind.to_string(), (cells[2].to_string(), cells[3].to_string()))
+                    .is_none(),
                 "{kind} twice"
             );
         }
@@ -1598,9 +1667,122 @@ fn documented_levels() -> BTreeMap<String, String> {
 }
 
 #[test]
-fn every_app_kind_has_the_level_the_docs_give_it() {
-    let levels = crate::roles::APP_ISSUE_KINDS
-        .iter()
-        .map(|(kind, level)| (kind.to_string(), level.name().unwrap_or("none").to_string()));
+fn every_app_kind_has_the_level_and_class_the_docs_give_it() {
+    let levels = crate::issue_kinds::APP_ISSUE_KINDS.iter().map(|k| {
+        let level = k.level.name().unwrap_or("none").to_string();
+        (
+            k.kind.to_string(),
+            (level, k.anomaly.map_or("无", |a| a.name()).to_string()),
+        )
+    });
     assert_eq!(levels.collect::<BTreeMap<_, _>>(), documented_levels());
+}
+
+/// A scope key of layers (all, indexes, stocks, since), widest first.
+fn scope_of(layers: &[(bool, &[&str], &[&str], &str)]) -> crate::scope::DataScope {
+    let strings = |list: &[&str]| list.iter().map(|s| s.to_string()).collect();
+    let layers = layers
+        .iter()
+        .map(|&(all, indexes, stocks, since)| crate::scope::ScopeLayer {
+            all,
+            indexes: strings(indexes),
+            stocks: strings(stocks),
+            since: since.into(),
+        });
+    crate::scope::DataScope {
+        layers: layers.collect(),
+    }
+}
+
+/// The sample committed again over root with scope (None: the commit names none).
+fn commit_scoped(root: &Path, scope: Option<crate::scope::DataScope>) -> crate::Result<u64> {
+    let mut writer = Writer::begin(root).unwrap();
+    Sample::new(29).put(&mut writer);
+    writer.commit(VersionMeta {
+        scope,
+        ..meta("daily_update")
+    })
+}
+
+/// A version names the scope its commit gives (a first build's); a commit that gives none keeps the base version's, as
+/// every update does; a first version without one has no scope key.
+#[test]
+fn a_commit_writes_the_scope_it_names_and_otherwise_keeps_the_base_s() {
+    let dir = fresh("scope-carried");
+    let scope = |id| read_version(dir.path(), id).unwrap().scope;
+    assert_eq!(scope(1), None);
+    let text = fs::read_to_string(dir.path().join("versions/1.json")).unwrap();
+    assert!(!text.contains("\"scope\""), "a version without a scope writes no key");
+    let layered = scope_of(&[
+        (true, &[], &[], "2024-06-03"),
+        (false, &["000300.SH"], &["600000.SH"], "2023-12-15"),
+    ]);
+    let named = commit_scoped(dir.path(), Some(layered.clone())).unwrap();
+    assert_eq!(scope(named), Some(layered.clone()));
+    let carried = commit_scoped(dir.path(), None).unwrap();
+    assert_eq!(scope(carried), Some(layered));
+    let index = scope_of(&[(false, &["000905.SH"], &[], "2023-12-15")]);
+    let replaced = commit_scoped(dir.path(), Some(index.clone())).unwrap();
+    assert_eq!(scope(replaced), Some(index));
+}
+
+/// A scope the App cannot read is refused at commit, which writes no version; in a version file the validator names
+/// what is wrong with it.
+#[test]
+fn a_scope_that_cannot_be_read_is_refused_at_commit_and_named_by_the_validator() {
+    let dir = fresh("scope-refused");
+    let both = scope_of(&[(true, &["000300.SH"], &[], "2023-12-15")]);
+    match commit_scoped(dir.path(), Some(both)) {
+        Err(Error::Invalid(message)) => assert!(message.contains("names no index and no stock"), "{message}"),
+        other => panic!("a scope of every stock and an index was committed: {other:?}"),
+    }
+    assert_eq!(read_manifest(dir.path()).unwrap().unwrap().current, 1);
+    let cases: [(Value, &str); 8] = [
+        (serde_json::json!({"layers": []}), "the scope has no layer"),
+        (
+            serde_json::json!({"layers": [{"indexes": ["000906.SH"], "since": "2023-12-15"}]}),
+            "not an offered index: 000906.SH",
+        ),
+        (
+            serde_json::json!({"layers": [{"stocks": ["600000"], "since": "2023-12-15"}]}),
+            "not a stock code: 600000",
+        ),
+        (
+            serde_json::json!({"layers": [{"all": true, "since": "2023-12-32"}]}),
+            "since \"2023-12-32\" is not a date",
+        ),
+        (
+            serde_json::json!({"layers": [
+                {"all": true, "since": "2023-12-15"},
+                {"indexes": ["000300.SH"], "since": "2024-06-03"}
+            ]}),
+            "scope layer 0 starts no later than layer 1",
+        ),
+        (
+            serde_json::json!({"layers": [
+                {"all": true, "since": "2024-06-03"},
+                {"indexes": ["000300.SH"], "since": "2024-06-03"}
+            ]}),
+            "scope layer 0 starts no later than layer 1",
+        ),
+        (
+            serde_json::json!({"layers": [
+                {"indexes": ["000300.SH"], "since": "2024-06-03"},
+                {"indexes": ["000905.SH"], "since": "2023-12-15"}
+            ]}),
+            "scope layer 1 holds stocks layer 0 does not",
+        ),
+        (
+            serde_json::json!({"layers": [
+                {"indexes": ["000300.SH"], "stocks": ["600000.SH"], "since": "2024-06-03"},
+                {"indexes": ["000300.SH"], "stocks": ["000001.SZ"], "since": "2023-12-15"}
+            ]}),
+            "scope layer 1 holds stocks layer 0 does not",
+        ),
+    ];
+    for (scope, words) in cases {
+        let dir = fresh("scope-validated");
+        edit_version(dir.path(), |doc| doc["scope"] = scope);
+        has_error(&validate(dir.path()), words);
+    }
 }

@@ -21,8 +21,9 @@ HEADER_FORMAT = 1  # the .bin header's format version
 MANIFEST_FORMAT = 2  # manifest.json's; 2: marks (candidate, reliable), ruled_out and last_id
 # A version's format, as wq-store's VERSION_FORMAT: versions/<id>.json and everything it lists (meta/securities repeats
 # it). Any change to what a version holds takes the next number. 2: meta/securities gained list_days_bound; 3: the grid
-# gained preclose_source; 4: meta/securities gained delisting.
-VERSION_FORMAT = 4
+# gained preclose_source; 4: meta/securities gained delisting; 5: the version file gained scope (no migration: format 4
+# was the desktop App's before its release).
+VERSION_FORMAT = 5
 HEADER = 64
 ENTRY = 32
 KIND_GRID, KIND_TABLE = 1, 2
@@ -450,9 +451,16 @@ class Writer:
         self.grid[name] = {"dtype": field.dtype, "blocks": blocks}
 
     def commit(
-        self, reason: str, params: dict | None = None, source=None, derived=None, created_at: str | None = None
+        self,
+        reason: str,
+        params: dict | None = None,
+        source=None,
+        derived=None,
+        created_at: str | None = None,
+        scope: dict | None = None,
     ) -> int:
-        """Write versions/<id>.json, then manifest.json; drop the version no role keeps any more."""
+        """Write versions/<id>.json, then manifest.json; drop the version no role keeps any more. scope is the version's
+        scope key, as a WeQuant manifest's; None writes none (every stock from the first day)."""
         missing = [r for r in [*TABLES, SECURITIES, ISSUES] if r not in self.files] + [
             f.name for f in FIELDS if f.name not in self.grid
         ]
@@ -469,6 +477,7 @@ class Writer:
             "reason": {"code": reason, "params": params or {}},
             "source": source,
             "derived": derived,
+            **({"scope": scope} if scope is not None else {}),
             "calendar": {
                 "days": len(self.calendar),
                 "first": iso(self.calendar[0]) if len(self.calendar) else None,

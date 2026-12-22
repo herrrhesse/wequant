@@ -49,9 +49,10 @@ def export(
     as_of: str | None = None,
     preclose_sources: pl.DataFrame | None = None,
 ) -> dict:
-    """Commit the home's version (current by default) as a new version of out; codes, start and end cut a subset (for
-    test fixtures). code_version_as replaces every code_version the version file would record (the exporter's and the
-    home's own), so that a fixture's bytes do not depend on the commit that wrote it.
+    """Commit the home's version (current by default) as a new version of out, with the home's scope key when it has
+    one; codes, start and end cut a subset (for test fixtures; the scope stays the home's). code_version_as replaces
+    every code_version the version file would record (the exporter's and the home's own), so that a fixture's bytes do
+    not depend on the commit that wrote it.
 
     as_of (YYYY-MM-DD) exports the whole market as it stood after that day's update, as near as the home can tell: its
     days up to then, the codes listed by then, their bar ranges and delistings as known then, adjustment events and
@@ -135,7 +136,8 @@ def export(
             subset = {"as_of": as_of, "end": str(dates[hi - 1]), "codes": len(held)}
         params = {"store_version": manifest["version"]} | ({"subset": subset} if subset else {})
         digest = None if overrides is None else hashlib.sha256(overrides).hexdigest()
-        made = writer.commit(REASON, params, _source(manifest, code_version_as), _derived(digest), created_at)
+        source, scope = _source(manifest, code_version_as), manifest.get("scope") or None
+        made = writer.commit(REASON, params, source, _derived(digest), created_at, scope)
     differ = _differences(src, sources)
     return {"version": made, "days": hi - lo, "codes": len(axis), "seconds": timings, "preclose_differences": differ}
 

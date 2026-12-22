@@ -149,6 +149,13 @@ pub const WARNINGS: &[Warning] = &[
         None,
     ),
     (
+        "version_unreadable",
+        "版本文件读不出来",
+        "版本 {versions} 的文件读不出来，已略过这些版本，其余版本照常读取",
+        &[],
+        None,
+    ),
+    (
         "formula_recompiled",
         "公式编译结果变了",
         "这个版本保存以后，公式按现在的规则编译出来不一样了：策略的哈希从 {saved} 变成了 {now}，回测结果可能不同",
@@ -339,212 +346,86 @@ pub const ISSUE_KIND_TEXT: &[Entry] = &[
     ),
 ];
 
-/// (kind, table, whether it is a state, the anomaly it marks, its level).
-pub type IssueKind = (
-    &'static str,
-    &'static str,
-    bool,
-    Option<&'static str>,
-    Option<&'static str>,
-);
-
-/// wequant.data.schema.ISSUE_KINDS, what labels reads of each kind: (code, table, state, anomaly, level).
-pub const ISSUE_KINDS: &[IssueKind] = &[
-    ("own_row_dropped", "bars", false, Some("gap"), Some("suspicious")),
-    ("own_price_order", "bars", false, Some("price"), Some("error")),
-    ("off_scale", "bars", false, Some("gap"), Some("suspicious")),
-    ("removed_security", "bars", false, None, None),
-    ("adj_blip", "adj_factor", false, Some("adjustment"), Some("suspicious")),
-    ("invalid_member_code", "index_members", false, None, None),
-    ("bar_added", "bars", false, Some("bar"), Some("notice")),
-    ("bar_unconfirmed", "bars", false, Some("gap"), Some("suspicious")),
-    ("duplicate_code", "bars", false, None, None),
-    ("price_mismatch", "bars", false, Some("price"), Some("error")),
-    ("average_price", "bars", false, Some("volume"), Some("error")),
-    ("amount_carried", "bars", false, Some("volume"), Some("error")),
-    ("stale_volume", "bars", false, Some("status"), Some("error")),
-    ("volume_truncated", "bars", false, Some("volume"), Some("error")),
-    ("preclose_odd", "bars", false, Some("price"), Some("error")),
-    ("price_noted", "bars", false, Some("price"), Some("notice")),
-    ("price_unverified", "bars", false, Some("price"), Some("suspicious")),
-    ("volume_noted", "bars", false, Some("volume"), Some("notice")),
-    ("volume_unverified", "bars", false, Some("volume"), Some("suspicious")),
-    ("close_preclose_off", "bars", true, Some("price"), Some("suspicious")),
-    ("snapshot_truncated", "bars", true, Some("volume"), Some("suspicious")),
-    ("volume_mismatch", "bars", false, Some("volume"), Some("suspicious")),
-    ("amount_mismatch", "bars", false, Some("volume"), Some("suspicious")),
-    ("preclose_mismatch", "bars", false, Some("price"), Some("suspicious")),
-    (
-        "tradestatus_conflict",
-        "daily_status",
-        false,
-        Some("status"),
-        Some("suspicious"),
-    ),
-    ("before_first_bar", "daily_status", false, None, None),
-    (
-        "event_unconfirmed",
-        "adj_factor",
-        false,
-        Some("adjustment"),
-        Some("suspicious"),
-    ),
-    ("event_added", "adj_factor", false, Some("adjustment"), Some("notice")),
-    (
-        "step_mismatch",
-        "adj_factor",
-        false,
-        Some("adjustment"),
-        Some("suspicious"),
-    ),
-    (
-        "event_missing",
-        "adj_factor",
-        true,
-        Some("adjustment"),
-        Some("suspicious"),
-    ),
-    (
-        "event_unimplied",
-        "adj_factor",
-        true,
-        Some("adjustment"),
-        Some("suspicious"),
-    ),
-    (
-        "event_step_off",
-        "adj_factor",
-        true,
-        Some("adjustment"),
-        Some("suspicious"),
-    ),
-    ("no_bars", "securities", false, None, None),
-    ("limit_breach", "bars", true, Some("limits"), Some("notice")),
-];
-
-/// (code, table, the anomaly it marks, name, sentence) of a kind only the App records; its level is
-/// wq_store::roles::APP_ISSUE_KINDS', and it is never a state (each row records what one merge did).
-pub type AppIssueKind = (
-    &'static str,
-    &'static str,
-    Option<&'static str>,
-    &'static str,
-    &'static str,
-);
-
-/// The kinds only the App's merge records, in the order of docs/app-format.md's level table (app_only: Python has none
-/// of them). The anomaly is the one of the wequant kind nearest in meaning, as the level is; tools/app_export checks
-/// each table against the merge's flag table (wq_data::merge::flags::KINDS).
-pub const APP_ISSUE_KINDS: &[AppIssueKind] = &[
+/// The names and sentences of the kinds only the App's merge records, in the order of wq_store::issue_kinds'
+/// APP_ISSUE_KINDS (app_only: Python has none of them), which gives their table, class and level.
+pub const APP_ISSUE_KIND_TEXT: &[Entry] = &[
     (
         "price_order",
-        "bars",
-        Some("price"),
         "价格不合理",
         "BaoStock 这根 K 线的开高低收对不上（有价格不大于 0，或最高价低于其他价格、最低价高于其他价格），按原样保留",
     ),
     (
         "price_differs",
-        "bars",
-        Some("price"),
         "补数据时价格不一致",
         "补数据时 BaoStock 的开高低收和已存的不一样，保留已存的值，不知道哪边对",
     ),
     (
         "volume_differs",
-        "bars",
-        Some("volume"),
         "补数据时成交量不一致",
         "补数据时 BaoStock 的成交量和已存的相差超过容差，保留已存的值，不知道哪边对",
     ),
     (
         "amount_differs",
-        "bars",
-        Some("volume"),
         "补数据时成交额不一致",
         "补数据时 BaoStock 的成交额和已存的相差超过容差，保留已存的值，不知道哪边对",
     ),
     (
         "source_differs",
-        "bars",
-        Some("price"),
         "补数据时昨收不一致",
         "已存的昨收本来就来自 BaoStock，和这次补数据的昨收不一样，保留已存的值",
     ),
     (
         "row_malformed",
-        "bars",
-        Some("gap"),
         "行读不出来",
         "BaoStock 这一行的价格、昨收、成交量或成交额读不出来，没有导入，那天读成缺数据",
     ),
     (
         "price_missing",
-        "bars",
-        Some("gap"),
         "缺价格",
         "BaoStock 这一行的开高低收或成交额是空的，没有导入，那天读成缺数据",
     ),
     (
         "outside_span",
-        "bars",
-        Some("gap"),
         "区间外有成交",
         "这一行在股票已有 K 线的区间之外（第一根之前、最后一根之后，或代码不在已有的股票里），没有导入；可能是区间本身不对",
     ),
     (
         "duplicate_row",
-        "bars",
-        Some("gap"),
         "同一天重复的行",
         "BaoStock 同一只股票同一天有不止一行：内容相同只留一行，内容不同整天都不导入",
     ),
     (
         "status_malformed",
-        "daily_status",
-        Some("status"),
         "交易状态读不出来",
         "BaoStock 这一行的交易状态或 ST 标记读不出来，没有导入，那天的停牌和 ST 读成未知",
     ),
     (
         "index_row_malformed",
-        "index_bars",
-        Some("gap"),
         "指数日线的行读不出来",
         "指数日线这一行的日期、代码或数字读不出来，或者同一天有两行内容不同，没有导入，那天读成缺数据",
     ),
     (
         "members_unusable",
-        "index_members",
-        None,
         "成分名单没用上",
         "成分名单里有更新日期读不出来的行，整份名单没有用，这个指数的成分区间保持原样，可能过时",
     ),
     (
         "basic_malformed",
-        "securities",
-        None,
         "股票资料读不出来",
         "这只股票的上市或退市日期读不出来，或者同一只股票出现两次而内容不同，名称和日期沿用已有的",
     ),
     (
         "factor_unusable",
-        "adj_factor",
-        Some("adjustment"),
         "复权因子没用上",
         "BaoStock 的复权因子读不出来、缺失或互相冲突，保留已存的因子；如果因此漏了除权，会另外记一条除权事件缺失",
     ),
     (
         "code_malformed",
-        "bars",
-        None,
         "不是沪深股票的行",
         "这一行的代码读不出来，或者是 B 股、基金等不是沪深股票的代码，没有导入，不碰任何股票的数据",
     ),
     (
         "turn_malformed",
-        "bars",
-        None,
         "换手率读不出来",
         "BaoStock 这一行的换手率读不出来，换手率留空，这根 K 线照常导入",
     ),
@@ -1830,7 +1711,7 @@ pub fn labels(_: LabelsRequest, _: &Context) -> Answer<Labels> {
         issue_kinds: ISSUE_KIND_TEXT
             .iter()
             .map(|&(code, name, help)| issue_kind(code, name, help))
-            .chain(APP_ISSUE_KINDS.iter().map(app_issue_kind))
+            .chain(APP_ISSUE_KIND_TEXT.iter().map(app_issue_kind))
             .collect(),
         issue_actions: labelled(ISSUE_ACTION_TEXT),
         metrics: labelled(METRICS),
@@ -1940,35 +1821,31 @@ fn template(code: &str, name: &str, template: &str) -> TemplateLabel {
     }
 }
 
-fn app_issue_kind(&(code, table, anomaly, name, help): &AppIssueKind) -> IssueKindLabel {
-    let &(_, level) = wq_store::roles::APP_ISSUE_KINDS
+fn app_issue_kind(&(code, name, help): &Entry) -> IssueKindLabel {
+    let kind = wq_store::issue_kinds::APP_ISSUE_KINDS
         .iter()
-        .find(|k| k.0 == code)
-        .expect("every App issue kind with a text has a level in wq-store");
-    IssueKindLabel {
-        code: code.into(),
-        label: name.into(),
-        help: help.into(),
-        table: table.into(),
-        state: false,
-        anomaly: anomaly.map(str::to_string),
-        level: level.name().map(str::to_string),
-    }
+        .find(|k| k.kind == code)
+        .expect("every App issue kind with a text is one of wq-store's");
+    issue_kind_label(kind, name, help)
 }
 
 fn issue_kind(code: &str, name: &str, help: &str) -> IssueKindLabel {
-    let &(_, table, state, anomaly, level) = ISSUE_KINDS
+    let kind = wq_store::issue_kinds::ISSUE_KINDS
         .iter()
-        .find(|k| k.0 == code)
+        .find(|k| k.kind == code)
         .expect("every issue kind with a text is a kind of data/schema.py");
+    issue_kind_label(kind, name, help)
+}
+
+fn issue_kind_label(kind: &wq_store::issue_kinds::IssueKind, name: &str, help: &str) -> IssueKindLabel {
     IssueKindLabel {
-        code: code.into(),
+        code: kind.kind.into(),
         label: name.into(),
         help: help.into(),
-        table: table.into(),
-        state,
-        anomaly: anomaly.map(str::to_string),
-        level: level.map(str::to_string),
+        table: kind.table.into(),
+        state: kind.state,
+        anomaly: kind.anomaly.map(|a| a.name().to_string()),
+        level: kind.level.name().map(str::to_string),
     }
 }
 

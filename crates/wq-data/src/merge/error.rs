@@ -1,6 +1,7 @@
 //! Why a merge stops: an input it cannot use as a whole, or the store refusing. Nothing is written then.
 
 use std::fmt;
+use std::path::PathBuf;
 
 use wq_store::date::iso;
 
@@ -25,6 +26,8 @@ pub enum Stop {
     StalePlan { planned: u64, current: u64 },
     /// The data directory's overrides file cannot be read or holds a mistake.
     Overrides { problem: String },
+    /// A file of the data directory has another format number than this WeQuant reads and writes.
+    OtherFormat { path: PathBuf, found: u64, reads: u32 },
 }
 
 impl Stop {
@@ -40,6 +43,7 @@ impl Stop {
             Stop::DayAbsent { .. } => "day_absent",
             Stop::StalePlan { .. } => "stale_plan",
             Stop::Overrides { .. } => "overrides",
+            Stop::OtherFormat { .. } => "other_format",
         }
     }
 }
@@ -90,6 +94,16 @@ impl fmt::Display for Stop {
                 "合并按版本 {planned} 计算，但数据目录已经是版本 {current}，请重新开始这次更新"
             ),
             Stop::Overrides { problem } => write!(f, "{problem}。改好后再运行一次刚才的更新、补格或重新计算"),
+            Stop::OtherFormat { path, found, reads } if *found < u64::from(*reads) => write!(
+                f,
+                "这个数据目录是旧格式（{} 是格式 {found}，这个 WeQuant 读写格式 {reads}），不能在上面更新：请重新导出，或者选一个空文件夹重新建库",
+                path.display()
+            ),
+            Stop::OtherFormat { path, found, reads } => write!(
+                f,
+                "这个数据目录是更新的 WeQuant 写的（{} 是格式 {found}，这个 WeQuant 读写格式 {reads}），不能在上面更新：请先更新 WeQuant",
+                path.display()
+            ),
         }?;
         f.write_str("；数据库没有改动")
     }
@@ -121,7 +135,10 @@ impl From<Stop> for MergeError {
 
 impl From<wq_store::Error> for MergeError {
     fn from(error: wq_store::Error) -> MergeError {
-        MergeError::Store(error)
+        match error {
+            wq_store::Error::OtherFormat { path, found, reads, .. } => Stop::OtherFormat { path, found, reads }.into(),
+            error => MergeError::Store(error),
+        }
     }
 }
 

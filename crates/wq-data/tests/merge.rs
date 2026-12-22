@@ -1,7 +1,7 @@
 //! The merge against its Python reference (tools/app_merge): each scenario of the merge fixtures
 //! (tools/diff/merge_fixtures.py), merged step by step from a copy of its base, commits versions whose every data file
-//! is byte for byte the Python export of the reference's merge; a step the reference stops at stops here with the
-//! same kind, and the flag table is the reference's.
+//! is byte for byte the Python export of the reference's merge, with its scope; a step the reference stops at stops
+//! here with the same kind, and the flag table is the reference's.
 //!
 //! The fixtures are generated, not committed (D20): `uv run python -m tools.fixtures merge` writes them (CI caches
 //! them under a key of their generators). Without them these tests fail; they never pass by skipping.
@@ -16,7 +16,8 @@ use wq_data::merge::{self, CHECKS, CONFLICTS, KINDS, MergeError, Params, RawInpu
 use wq_source::Table;
 use wq_store::date::parse_iso;
 use wq_store::delistings;
-use wq_store::roles::issue_level;
+use wq_store::issue_kinds::issue_level;
+use wq_store::version::VERSION_FORMAT;
 use wq_store::{GridElement, Store, read_version};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/merge-fixtures");
@@ -283,7 +284,46 @@ fn compare(name: &str, root: &Path, expected: &Path, (version, reason): (u64, &s
     if ours.reason.code != reason {
         found.push(format!("{name} v{version}: reason {}", ours.reason.code));
     }
+    if ours.scope != theirs.scope {
+        found.push(format!(
+            "{name} v{version}: scope {:?}, the reference's {:?}",
+            ours.scope, theirs.scope
+        ));
+    }
     found
+}
+
+/// The scope key of a version file, as JSON (null without one).
+fn scope_of(root: &Path, version: u64) -> Value {
+    serde_json::to_value(read_version(root, version).unwrap().scope).unwrap()
+}
+
+/// The home's scope key, as the generator read it from the Python manifest, reaches the exported version and every
+/// version of the reference's merges: the scopes the merges here are compared with.
+#[test]
+fn the_export_and_the_reference_keep_the_scope_of_the_home() {
+    let mut scoped = 0;
+    for scenario in scenarios() {
+        let home = json(&scenario.join("scope.json"));
+        assert_eq!(scope_of(&scenario.join("base"), 1), home, "{}", scenario.display());
+        let expected = scenario.join("expected");
+        for entry in fs::read_dir(expected.join("versions")).unwrap() {
+            let id: u64 = entry
+                .unwrap()
+                .path()
+                .file_stem()
+                .unwrap()
+                .to_string_lossy()
+                .parse()
+                .unwrap();
+            assert_eq!(scope_of(&expected, id), home, "{} version {id}", scenario.display());
+        }
+        scoped += usize::from(!home.is_null());
+    }
+    assert!(
+        scoped >= 4,
+        "the fixtures hold {scoped} homes with a scope, fewer than they should"
+    );
 }
 
 /// Where a file differs: the first differing line of an issues or securities file, else the sizes.
@@ -471,6 +511,13 @@ fn a_rederive_follows_a_changed_overrides_file_and_changes_nothing_else() {
         .collect();
     assert_eq!(differ, ["meta/securities"], "only the securities change");
     assert!(overrides_warnings(root).is_empty());
+    let scope = scope_of(root, version);
+    assert!(!scope.is_null(), "the overrides home has a scope");
+    assert_eq!(
+        scope,
+        json(&scenario.join("scope.json")),
+        "the rederive keeps the scope"
+    );
 }
 
 #[test]
@@ -519,4 +566,49 @@ fn a_rederive_with_nothing_changed_keeps_every_file_the_adjustment_rows_included
 
     assert_eq!(changed, 0);
     assert_eq!(hashes(root, version), hashes(root, merged));
+}
+
+/// A data directory of an older format stops a writer with a Chinese sentence that says to export it again or to build
+/// anew in an empty folder; one of a newer format, to update WeQuant. Opening it for a rederive stops the same way, and
+/// nothing is written.
+#[test]
+fn a_data_directory_of_another_format_stops_a_writer_in_chinese() {
+    let cases = [
+        (
+            VERSION_FORMAT - 1,
+            "这个数据目录是旧格式",
+            "请重新导出，或者选一个空文件夹重新建库",
+        ),
+        (
+            VERSION_FORMAT + 1,
+            "这个数据目录是更新的 WeQuant 写的",
+            "请先更新 WeQuant",
+        ),
+    ];
+    for (format, what, how) in cases {
+        let scenario = fixtures().join("plain");
+        let scratch = Scratch::copy(&scenario.join("base"), "format");
+        let first = &steps(&scenario)[0];
+        let plan = merge::plan(&Store::open(&scratch.0).unwrap(), &first.raw, &first.params).unwrap();
+        let path = scratch.0.join("versions/1.json");
+        let mut doc = json(&path);
+        doc["format"] = format.into();
+        fs::write(&path, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+        let stopped = |error: MergeError| match error {
+            MergeError::Stop(stop) if stop.kind() == "other_format" => stop.to_string(),
+            other => panic!("format {format}: {other:?}"),
+        };
+        let texts = [
+            stopped(merge::commit(&scratch.0, plan, Some(STAMP.into())).unwrap_err()),
+            stopped(MergeError::from(Store::open(&scratch.0).unwrap_err())),
+        ];
+        for text in texts {
+            assert!(text.starts_with(what) && text.contains(how), "{text}");
+            assert!(text.ends_with("数据库没有改动"), "{text}");
+        }
+        assert!(
+            !scratch.0.join("versions/2.json").exists(),
+            "format {format}: a version was written"
+        );
+    }
 }

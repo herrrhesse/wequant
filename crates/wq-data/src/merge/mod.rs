@@ -330,6 +330,7 @@ pub fn commit(root: &Path, plan: Plan, created_at: Option<String>) -> Result<u64
             "delisting_toml": sha256_hex(DELISTING_TOML.as_bytes()),
             delistings::DIGEST_KEY: plan.overrides,
         }),
+        scope: None, // the base version's: an update, a refill or a rederive keeps the stocks the data holds
         created_at,
     };
     Ok(writer.commit(meta)?)
