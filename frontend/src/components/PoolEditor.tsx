@@ -71,6 +71,8 @@ export function PoolEditor({ id, onClose, onSaved }: { id: string | null; onClos
   };
   const allPicked = list.length > 0 && list.every((s) => picked.has(s.code));
   const loading = !!id && loaded.isPending;
+  // A pool that did not read is not an empty one: saved from here, it would replace the stocks it has.
+  const unread = !!id && !loaded.data && loaded.isError;
 
   return (
     <div className="modal-back" role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -83,6 +85,8 @@ export function PoolEditor({ id, onClose, onSaved }: { id: string | null; onClos
         </div>
         {loading ? (
           <span className="note">正在读取…</span>
+        ) : unread ? (
+          <Problem error={loaded.error} />
         ) : (
           <>
             <label className="row small">
