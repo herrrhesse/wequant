@@ -89,7 +89,7 @@ fn requests() -> [(&'static str, Value); 2] {
 #[test]
 fn the_app_waits_for_no_python_process_and_names_it() {
     let (home, context) = home("lock-python");
-    let folder = home.join("strategies/s1");
+    let folder = home.join("strategies").join("s1"); // its lock is named with the system's separators
     let lock = folder.join(".lock");
     let mut holding: Child = python(HOLD)
         .arg(&lock)
@@ -127,7 +127,7 @@ fn the_app_waits_for_no_python_process_and_names_it() {
 #[test]
 fn python_waits_for_no_app_and_names_it() {
     let (home, _) = home("lock-app");
-    let lock = home.join("strategies/s1/.lock");
+    let lock = home.join("strategies").join("s1").join(".lock");
     let held = Lock::take(&lock, "2026-01-01T00:00:00+00:00").unwrap();
     let mut holder = String::new();
     fs::File::open(&lock).unwrap().read_to_string(&mut holder).unwrap();
