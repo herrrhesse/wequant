@@ -17,3 +17,6 @@ toml = "1.2.3"
 wq-rules = { path = "../wq-rules" }
 wq-source = { path = "../wq-source" }
 wq-store = { path = "../wq-store" }
+
+[dev-dependencies]
+wq-service = { path = "../wq-service" }

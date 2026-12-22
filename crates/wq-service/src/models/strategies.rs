@@ -138,6 +138,24 @@ pub struct StrategyListRequest {
 #[schemars(transform = crate::schema::ordered::<Self>)]
 pub struct StrategyList {
     pub rows: Vec<StrategyInfo>,
+    /// Saved strategies the App cannot open, by id, archived ones too; left out when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("x-optional" = true))]
+    pub unreadable: Vec<UnreadableStrategy>,
+}
+
+/// A saved strategy the App cannot open (the App's own model).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct UnreadableStrategy {
+    pub id: String,
+    /// null: its meta.json gives no name.
+    pub name: Option<String>,
+    /// hash_mismatch: none of its version files reads; bad_file: a newer WeQuant saved it.
+    pub code: String,
+    /// Why, in one Chinese sentence for the user.
+    pub hint: String,
 }
 
 /// One saved strategy.
@@ -175,6 +193,21 @@ pub struct StrategyVersions {
     pub name: String,
     pub archived: bool,
     pub rows: Vec<StrategyVersionInfo>,
+    /// Versions whose file does not read, oldest first, whether rows lists them or not: strategy_show refuses them; left
+    /// out when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("x-optional" = true))]
+    pub unreadable: Vec<UnreadableVersion>,
+}
+
+/// A saved version whose file does not read (the App's own model).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct UnreadableVersion {
+    pub n: i64,
+    /// Why, in one Chinese sentence for the user.
+    pub hint: String,
 }
 
 /// One saved version.

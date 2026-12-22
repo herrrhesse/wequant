@@ -1,11 +1,12 @@
 // Generate src/api/types.gen.ts from the backend's schema snapshot (`wequant schema --json`).
 // Usage: npm run gen:types [-- path/to/schema.json]; default: contract/service-models.schema.json.
 // The desktop app's own models and operations (contract/app-models.schema.json, written by the Rust backend) are added
-// to the types and the operations; contract.gen.ts, the facts the pages read, comes from the service snapshot alone.
+// to the types and the operations, with the optional fields it adds to the service's models (app-models.mjs); contract.gen.ts, the facts the pages read, comes from the service snapshot alone.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compile } from "json-schema-to-typescript";
+import { mergedModels } from "./app-models.mjs";
 import { contractModule } from "./contract-facts.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -16,9 +17,7 @@ const schema = JSON.parse(readFileSync(source, "utf8"));
 const appSource = `${root}/contract/app-models.schema.json`;
 const app = existsSync(appSource) ? JSON.parse(readFileSync(appSource, "utf8")) : { $defs: {}, operations: [] };
 const serviceDefs = schema.$defs ?? schema.definitions ?? {};
-for (const [name, model] of Object.entries(app.$defs ?? {}))
-  if (name in serviceDefs && JSON.stringify(serviceDefs[name]) !== JSON.stringify(model)) throw new Error(`${name}: the App contract and the service snapshot define it differently`);
-const defs = { ...serviceDefs, ...(app.$defs ?? {}) };
+const defs = mergedModels(serviceDefs, app.$defs ?? {});
 const from = existsSync(appSource) ? `${relative(root, source)} and ${relative(root, appSource)}` : relative(root, source);
 const names = Object.keys(defs).sort();
 if (names.length === 0) throw new Error(`${source}: no $defs to generate types from`);

@@ -45,6 +45,65 @@ pub const VERSION_REASONS: &[(&str, &str)] = &[
         "rederive",
         "only the App recomputes the derived data with the overrides file",
     ),
+    (
+        "pipeline_export",
+        "only the exporter writes it, for the App's version made from one of the Python version's (tools/app_export)",
+    ),
+];
+
+/// Fields only the App's models have, by model and field with why. An answer leaves out an empty one, so it is
+/// Python's then.
+pub const FIELDS: &[(&str, &str, &str)] = &[
+    (
+        "DataStatus",
+        "unreadable_versions",
+        "a kept version whose record does not read fails Python (INTERNAL), whichever version is asked for: the App \
+         answers for the version asked for and names each such version, which versions and version_list leave out",
+    ),
+    (
+        "StrategyList",
+        "unreadable",
+        "a saved strategy that cannot be opened (hash_mismatch, bad_file) fails Python's whole list (INTERNAL): the App \
+         lists the others and names it, archived or not",
+    ),
+    (
+        "StrategyVersions",
+        "unreadable",
+        "Python says nothing of a version meta.json lists whose file does not read, and fails on one it does not list \
+         (INTERNAL): the App names both, as strategy_show refuses them. A version changed by hand is none of them, as \
+         its file reads: both refuse it in the same words",
+    ),
+];
+
+/// Fields the App answers with another value than Python does for the same data, by operation and field with why.
+/// The rest of such an answer is Python's byte for byte.
+pub const DIFFERENT_FIELDS: &[(&str, &str, &str)] = &[
+    (
+        "data_status",
+        "next_trading_day",
+        "null: the App keeps no trading calendar beyond the data's own yet",
+    ),
+    (
+        "data_status",
+        "update_due",
+        "null: the App keeps no trading calendar beyond the data's own yet",
+    ),
+    (
+        "data_status",
+        "limit_check_current",
+        "the App computes and checks the price limits as it writes a version, so it compares the rules and the limit \
+         format the version records with its own; Python compares the inputs of a check run by itself",
+    ),
+    (
+        "data_status",
+        "tables",
+        "empty: an App version holds grids and lists, not Python's tables",
+    ),
+    (
+        "data_status",
+        "meta",
+        "what an App version records of its making: source and derived, not Python's manifest keys",
+    ),
 ];
 
 /// Answers the App gives where the Python version answers otherwise, each by its error code with why.
@@ -113,16 +172,17 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     (
         "hash_mismatch",
         "a saved version whose file does not read (not UTF-8 JSON of finite numbers, a lone surrogate, more than 1000 \
-         levels) fails Python reading it (INTERNAL); the App refuses it as a file changed after it was saved, in \
-         Python's words. A saved strategy whose meta.json is missing or does not read and none of whose version files \
-         reads fails Python too (INTERNAL); the App refuses reading it with hash_mismatch at saved, naming the versions \
-         that do not read (x: none of its version files can be read: 1、2), and leaves it out of saved_as",
+         levels), or whose code file is not UTF-8, fails Python reading it (INTERNAL); the App refuses it with \
+         hash_mismatch (x@2: its file cannot be read), and a hint naming the version. A saved strategy none of whose \
+         versions reads is refused with the versions that do not (x: none of its version files can be read: 1、2), \
+         whether meta.json lists them or not; one without a meta.json that reads is left out of saved_as and named by \
+         strategy_list (unreadable). A version changed by hand, whose file reads, is refused in Python's words",
     ),
     (
         "bad_file",
-        "a saved strategy whose meta.json has a newer format (an integer above 1) fails Python (INTERNAL), and so does \
-         the check of every other strategy (saved_as): the App leaves it out of saved_as, and refuses to read it with \
-         bad_file at saved.id, asking to update WeQuant",
+        "a saved strategy whose meta.json has a newer format (an integer above 1) fails Python (INTERNAL), and so do \
+         the check of every other strategy (saved_as) and strategy_list: the App leaves it out of saved_as, names it in \
+         strategy_list (unreadable), and refuses to read it with bad_file at its id, asking to update WeQuant",
     ),
     (
         "unknown_pool",
@@ -136,6 +196,17 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          warnings (INTERNAL): the App checks the strategy as on a data root without data, without stocks_not_in_data \
          and scope_beyond_data; the data's own checks report the damage",
     ),
+    (
+        "data_root_incomplete",
+        "data status where the manifest, the current version or the version asked for does not read fails Python \
+         (INTERNAL): the App refuses with what the folder check says of the folder, or names the version asked for. \
+         Another kept version that does not read is no error (FIELDS, unreadable_versions)",
+    ),
+    (
+        "no_job_queue",
+        "jobs list on Python's command line, which has no job queue, is refused; the App answers as wequant serve does \
+         before the first job: none",
+    ),
 ];
 
 /// Hints of the errors only the App gives, in hints::HINTS' form: their patterns fit no message Python gives, so they
@@ -146,6 +217,12 @@ pub const HINTS: &[(&str, Option<&str>, &str, &str)] = &[
         Some("id"),
         "saved by a newer WeQuant",
         "这个策略是用更新版本的 WeQuant 保存的，请先把 WeQuant 更新到最新版再打开",
+    ),
+    (
+        "hash_mismatch",
+        None,
+        ": none of its version files can be read: ",
+        "这个策略的版本文件都读不出来，打不开",
     ),
     (
         "out_of_range",
@@ -167,6 +244,14 @@ pub const HINTS: &[(&str, Option<&str>, &str, &str)] = &[
     ),
 ];
 
+/// Hints of the errors only the App gives that name a part of the message, in hints::FORMATS' form; they come first
+/// too.
+pub const FORMATS: &[(&str, &str, &str)] = &[(
+    "hash_mismatch",
+    r"@(?P<n>\d+): its file cannot be read$",
+    "这个策略的第 {n} 版读不出来，打不开。可以在「我的策略」里打开其他版本",
+)];
+
 /// Issue kinds only the App records: its merge flags or skips rows where the Python merge stops for a decision, and only
 /// it refills empty cells from the raw layer (wq_store::issue_kinds::APP_ISSUE_KINDS, with their levels).
 pub fn issue_kinds() -> impl Iterator<Item = &'static str> {
@@ -174,10 +259,12 @@ pub fn issue_kinds() -> impl Iterator<Item = &'static str> {
 }
 
 const APP_TITLE: &str = "WeQuant App models";
-const APP_DESCRIPTION: &str = "The operations only the desktop App has, beside service-models.schema.json, and the \
-                               models only they use. From: WQ_SERVICE_BLESS=1 cargo test -p wq-service --test schema";
+const APP_DESCRIPTION: &str = "The operations only the desktop App has, beside service-models.schema.json, the models \
+                               only they use, and the models of that file with the fields only the App answers. From: \
+                               WQ_SERVICE_BLESS=1 cargo test -p wq-service --test schema";
 
-/// The schema document in two: the Python version's, and the App's own operations with the models only they use.
+/// The schema document in two: the Python version's, and the App's own operations with the models only they use and
+/// each model that has FIELDS, whole (the Python version's has it without them).
 pub fn split(document: &ServiceSchema) -> (ServiceSchema, ServiceSchema) {
     let (ours, theirs): (Vec<_>, Vec<_>) = document
         .operations
@@ -190,32 +277,40 @@ pub fn split(document: &ServiceSchema) -> (ServiceSchema, ServiceSchema) {
             .flat_map(|o| [o.request.clone(), o.result.clone()])
             .collect()
     };
-    let python_models = reached(&document.defs, roots(&theirs).into_iter().chain(["ErrorBody".into()]));
-    let app_models: BTreeSet<String> = reached(&document.defs, roots(&ours))
-        .difference(&python_models)
-        .cloned()
-        .collect();
-    let defs = |app: bool| -> IndexMap<String, JsonValue> {
-        document
-            .defs
-            .iter()
-            .filter(|(name, _)| app_models.contains(*name) == app)
-            .map(|(name, schema)| (name.clone(), schema.clone()))
-            .collect()
+    let python_defs = without_fields(&document.defs);
+    let python_models = reached(&python_defs, roots(&theirs).into_iter().chain(["ErrorBody".into()]));
+    let extended: BTreeSet<String> = FIELDS.iter().map(|(model, ..)| model.to_string()).collect();
+    let reached_by_app = reached(&document.defs, roots(&ours).into_iter().chain(extended.clone()));
+    let app_models: BTreeSet<String> = &(&reached_by_app - &python_models) | &extended;
+    let of = |defs: &IndexMap<String, JsonValue>, models: &BTreeSet<String>| -> IndexMap<String, JsonValue> {
+        let kept = defs.iter().filter(|(name, _)| models.contains(*name));
+        kept.map(|(name, schema)| (name.clone(), schema.clone())).collect()
     };
     let python = ServiceSchema {
         operations: theirs,
-        defs: defs(false),
+        defs: of(&python_defs, &python_models),
         ..document.clone()
     };
     let app = ServiceSchema {
         title: APP_TITLE.into(),
         description: APP_DESCRIPTION.into(),
         operations: ours,
-        defs: defs(true),
+        defs: of(&document.defs, &app_models),
         ..document.clone()
     };
     (python, app)
+}
+
+/// The models without the fields only the App's have.
+fn without_fields(defs: &IndexMap<String, JsonValue>) -> IndexMap<String, JsonValue> {
+    let mut defs = defs.clone();
+    for (model, field, _) in FIELDS {
+        let model = defs.get_mut(*model).and_then(JsonValue::as_object_mut);
+        if let Some(JsonValue::Object(properties)) = model.and_then(|model| model.get_mut("properties")) {
+            properties.shift_remove(*field);
+        }
+    }
+    defs
 }
 
 /// The models roots refer to, at any depth, roots included.

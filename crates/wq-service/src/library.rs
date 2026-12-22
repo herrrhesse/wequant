@@ -4,41 +4,48 @@
 //!
 //! A file WeQuant never writes is damaged, even where Python happens to read it (app_only::DIFFERENT_ANSWERS): a
 //! meta.json that does not read as WeQuant writes it is read as missing, its versions rebuilt from their files; a
-//! version file that does not read is no version, and reading its strategy says so (version_unreadable); a meta.json
-//! of a newer format leaves its strategy out of every list.
+//! version file that does not read is no version, and reading its strategy says so (version_unreadable); a strategy
+//! with a meta.json of a newer format, or without one version that reads, is refused, and strategy_list names it.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use indexmap::IndexMap;
 use wq_core::canonical::digest;
 use wq_core::expr::Value;
 use wq_core::strategy::{FormError, STRATEGY_VERSION, SpecError, Strategy, identity};
+use wq_store::date;
 use wq_store::pytext::repr_str;
 
-use crate::models::{SavedRef, Warning};
+use crate::models::{SavedRef, StrategyMode, Warning};
 use crate::pyjson::{self, PyValue};
 use crate::types::Param;
 
 /// The meta.json format this version reads.
 pub const FORMAT: i64 = 1;
 
-/// What strategy validate reads of one saved version's index entry (its saved_at and note are checked, not kept).
+/// One saved version's index entry.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Version {
     pub n: i64,
     pub strategy_hash: String,
+    /// UTC ISO 8601 to the second, with offset.
+    pub saved_at: String,
     /// STRATEGY_VERSION when saved; None: unknown, rebuilt from its file.
     pub strategy_version: Option<i64>,
+    pub note: Option<String>,
 }
 
-/// What strategy validate reads of a saved strategy's index (its name, creation time and archived flag are checked,
-/// not kept): rebuilt counts the versions meta.json and the readable files disagree on, lost names the version files
-/// that do not read, in order.
+/// A saved strategy's index: rebuilt counts the versions meta.json and the readable files disagree on, lost names the
+/// version files meta.json does not list that do not read, in order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     pub id: String,
+    pub name: String,
+    pub created_at: String,
+    pub archived: bool,
     /// By n, never empty.
     pub versions: Vec<Version>,
     pub rebuilt: usize,
@@ -46,10 +53,14 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// The newest version.
+    pub fn current(&self) -> &Version {
+        self.versions.last().expect("a saved strategy has a version")
+    }
+
     /// Version n (None: the current one), or unknown_version.
     pub fn version(&self, n: Option<i64>) -> Result<&Version, NotRead> {
-        let current = self.versions.last().expect("a saved strategy has a version");
-        let Some(n) = n else { return Ok(current) };
+        let Some(n) = n else { return Ok(self.current()) };
         self.versions.iter().find(|v| v.n == n).ok_or_else(|| {
             let held: Vec<String> = self.versions.iter().map(|v| v.n.to_string()).collect();
             let message = format!("strategy {} has no version {n}; it has [{}]", self.id, held.join(", "));
@@ -71,14 +82,27 @@ pub enum NotRead {
     Form(FormError),
 }
 
-/// What an id's folder holds.
-enum Held {
-    Nothing,
-    Saved(Entry),
-    /// Its meta.json's format, newer than FORMAT.
-    Newer(String),
-    /// No meta.json to go by and not one version file that reads: those that do not, in order.
-    Unreadable(Vec<String>),
+impl NotRead {
+    /// hash_mismatch for version n, whose file does not read.
+    fn version(id: &str, n: i64) -> NotRead {
+        NotRead::Spec(SpecError::new(
+            "hash_mismatch",
+            Vec::new(),
+            format!("{id}@{n}: its file cannot be read"),
+        ))
+    }
+
+    /// hash_mismatch for a strategy none of whose versions reads.
+    fn every_version(id: &str, versions: &[String]) -> NotRead {
+        let message = format!("{id}: none of its version files can be read: {}", versions.join("、"));
+        NotRead::Spec(SpecError::new("hash_mismatch", Vec::new(), message))
+    }
+}
+
+/// The saved strategies by id: those that read, and those that do not with why and their name if meta.json gives one.
+pub struct Listed {
+    pub entries: Vec<Entry>,
+    pub unreadable: Vec<(String, Option<String>, NotRead)>,
 }
 
 /// The saved strategies under root (<home>/strategies).
@@ -91,8 +115,8 @@ impl Library {
         Library { root }
     }
 
-    /// Every saved strategy that reads, archived ones included, by id.
-    pub fn entries(&self) -> Vec<Entry> {
+    /// Every saved strategy, archived ones included.
+    pub fn listed(&self) -> Listed {
         let mut ids: Vec<String> = fs::read_dir(&self.root)
             .into_iter()
             .flatten()
@@ -101,12 +125,17 @@ impl Library {
             .filter(|name| is_id(name))
             .collect();
         ids.sort();
-        ids.iter()
-            .filter_map(|id| match self.read(id) {
-                Held::Saved(entry) => Some(entry),
-                Held::Nothing | Held::Newer(_) | Held::Unreadable(_) => None,
-            })
-            .collect()
+        let (mut entries, mut unreadable) = (Vec::new(), Vec::new());
+        for id in ids {
+            match self.read(&id) {
+                Ok(entry) => entries.extend(entry),
+                Err(why) => {
+                    let name = name_of(&self.root.join(&id).join("meta.json"));
+                    unreadable.push((id, name, why));
+                }
+            }
+        }
+        Listed { entries, unreadable }
     }
 
     /// The saved strategy id: bad_ref unless it is an id, unknown_strategy without one, bad_file for a newer format.
@@ -118,21 +147,8 @@ impl Library {
             );
             return Err(NotRead::Spec(SpecError::new("bad_ref", vec!["id".into()], message)));
         }
-        match self.read(id) {
-            Held::Saved(entry) => Ok(entry),
-            Held::Nothing => Err(NotRead::NotSaved(
-                "unknown_strategy",
-                format!("no saved strategy {}", repr_str(id)),
-            )),
-            Held::Unreadable(lost) => {
-                let message = format!("{id}: none of its version files can be read: {}", lost.join("、"));
-                Err(NotRead::Spec(SpecError::new("hash_mismatch", Vec::new(), message)))
-            }
-            Held::Newer(format) => Err(NotRead::Newer(format!(
-                "{id} was saved by a newer WeQuant: its meta.json has format {format}, this version reads format \
-                 {FORMAT}; update WeQuant to read it"
-            ))),
-        }
+        self.read(id)?
+            .ok_or_else(|| NotRead::NotSaved("unknown_strategy", format!("no saved strategy {}", repr_str(id))))
     }
 
     /// Version n of id (None: the current one) with its strategy, its formulas compiled anew from their text;
@@ -140,21 +156,59 @@ impl Library {
     pub fn load(&self, id: &str, n: Option<i64>) -> Result<(Entry, Version, Strategy), NotRead> {
         let entry = self.entry(id)?;
         let version = entry.version(n)?.clone();
-        let form = read_form(&self.root.join(id).join(format!("{}.json", version.n)));
-        let Some(form) = form.filter(|form| digest(&identity(form)) == version.strategy_hash) else {
+        let Some(form) = read_form(&self.file(id, version.n)) else {
+            return Err(unreadable(&entry, version.n));
+        };
+        if digest(&identity(&form)) != version.strategy_hash {
             let message = format!(
                 "{id}@{} was changed after it was saved: its hash is no longer {}",
                 version.n, version.strategy_hash
             );
             return Err(NotRead::Spec(SpecError::new("hash_mismatch", Vec::new(), message)));
-        };
+        }
         let strategy = Strategy::from_form(&form).map_err(NotRead::Form)?;
         Ok((entry, version, strategy))
     }
 
+    /// The text version n of entry was written as, byte for byte; None for a version saved from the form.
+    pub fn code(&self, entry: &Entry, n: i64) -> Result<Option<String>, NotRead> {
+        let path = self.code_file(&entry.id, n);
+        if !path.exists() {
+            return Ok(None);
+        }
+        let text = fs::read(path).ok().and_then(|bytes| String::from_utf8(bytes).ok());
+        text.map(Some).ok_or_else(|| unreadable(entry, n))
+    }
+
+    /// The versions of entry whose file or code does not read, those meta.json does not list included; not those whose
+    /// number is beyond i64. Reading one of them is refused.
+    pub fn unreadable(&self, entry: &Entry) -> Vec<i64> {
+        let reads = |n: i64| read_form(&self.file(&entry.id, n)).is_some() && self.code(entry, n).is_ok();
+        let listed = entry.versions.iter().map(|v| v.n).filter(|&n| !reads(n));
+        let mut found: Vec<i64> = listed.chain(entry.lost.iter().filter_map(|n| n.parse().ok())).collect();
+        found.sort_unstable();
+        found
+    }
+
+    /// code when version n of id was written as code, else form.
+    pub fn mode(&self, id: &str, n: i64) -> StrategyMode {
+        match self.code_file(id, n).exists() {
+            true => StrategyMode::Code,
+            false => StrategyMode::Form,
+        }
+    }
+
+    fn file(&self, id: &str, n: i64) -> PathBuf {
+        self.root.join(id).join(format!("{n}.json"))
+    }
+
+    fn code_file(&self, id: &str, n: i64) -> PathBuf {
+        self.root.join(id).join(format!("{n}.code.json"))
+    }
+
     /// Every saved version with this content, archived strategies included.
     pub fn saved_as(&self, strategy_hash: &str) -> Vec<SavedRef> {
-        let entries = self.entries();
+        let entries = self.listed().entries;
         let saved = entries.iter().flat_map(|e| e.versions.iter().map(move |v| (e, v)));
         saved
             .filter(|(_, v)| v.strategy_hash == strategy_hash)
@@ -165,18 +219,29 @@ impl Library {
             .collect()
     }
 
-    /// id's index, rebuilt from the version files where meta.json disagrees with them or does not read.
-    fn read(&self, id: &str) -> Held {
+    /// id's index, rebuilt from the version files where meta.json disagrees with them or does not read; None without a
+    /// version file.
+    fn read(&self, id: &str) -> Result<Option<Entry>, NotRead> {
         let directory = self.root.join(id);
         let (files, mut lost) = version_files(&directory);
         if files.is_empty() && lost.is_empty() {
-            return Held::Nothing;
+            return Ok(None);
         }
-        let indexed: BTreeMap<i64, Version> = match read_meta(&directory.join("meta.json")) {
-            Meta::Newer(format) => return Held::Newer(format),
-            Meta::Read(versions) => versions.into_iter().map(|v| (v.n, v)).collect(),
-            Meta::None => BTreeMap::new(),
+        let index = match read_meta(&directory.join("meta.json")) {
+            Meta::Newer(format) => {
+                return Err(NotRead::Newer(format!(
+                    "{id} was saved by a newer WeQuant: its meta.json has format {format}, this version reads format \
+                     {FORMAT}; update WeQuant to read it"
+                )));
+            }
+            Meta::Read(index) => Some(index),
+            Meta::None => None,
         };
+        let indexed: BTreeMap<i64, Version> = index
+            .iter()
+            .flat_map(|index| &index.versions)
+            .map(|v| (v.n, v.clone()))
+            .collect();
         let mut versions = Vec::new();
         for (&n, path) in &files {
             match indexed.get(&n).cloned().or_else(|| rebuilt(n, path)) {
@@ -184,20 +249,45 @@ impl Library {
                 None => lost.push(n.to_string()),
             }
         }
-        lost.sort_by(|a, b| (a.len(), a).cmp(&(b.len(), b)));
+        let lost = in_order(lost);
         if versions.is_empty() {
-            return Held::Unreadable(lost);
+            return Err(NotRead::every_version(id, &lost));
         }
         let read: Vec<i64> = versions.iter().map(|v| v.n).collect();
         let rebuilt = read.iter().filter(|n| !indexed.contains_key(n)).count()
             + indexed.keys().filter(|n| !files.contains_key(n)).count();
-        Held::Saved(Entry {
+        let index = index.unwrap_or_else(|| Index {
+            name: id.to_string(),
+            created_at: versions[0].saved_at.clone(),
+            archived: false,
+            versions: Vec::new(),
+        });
+        Ok(Some(Entry {
             id: id.to_string(),
+            name: index.name,
+            created_at: index.created_at,
+            archived: index.archived,
             versions,
             rebuilt,
             lost,
-        })
+        }))
     }
+}
+
+/// Why version n of entry does not read, its file or its code's; as every_version when entry has no other version.
+fn unreadable(entry: &Entry, n: i64) -> NotRead {
+    if entry.versions.iter().any(|v| v.n != n) {
+        return NotRead::version(&entry.id, n);
+    }
+    let mut versions = entry.lost.clone();
+    versions.push(n.to_string());
+    NotRead::every_version(&entry.id, &in_order(versions))
+}
+
+/// Version numbers by their value, which may be beyond i64.
+fn in_order(mut versions: Vec<String>) -> Vec<String> {
+    versions.sort_by(|a, b| (a.len(), a).cmp(&(b.len(), b)));
+    versions
 }
 
 /// What reading a saved version cannot vouch for, as warnings: strategy_version_changed, meta_rebuilt,
@@ -279,14 +369,18 @@ fn version_files(directory: &Path) -> (BTreeMap<i64, PathBuf>, Vec<String>) {
     (files, lost)
 }
 
-/// The index entry of a version file meta.json does not list, its strategy version unknown; None if the file does
-/// not read.
+/// The index entry of a version file meta.json does not list: saved_at the time the file was written, its strategy
+/// version and note unknown; None if the file does not read.
 fn rebuilt(n: i64, path: &Path) -> Option<Version> {
     let form = read_form(path)?;
+    let written = fs::metadata(path).and_then(|found| found.modified()).ok()?;
+    let seconds = written.duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
     Some(Version {
         n,
         strategy_hash: digest(&identity(&form)),
+        saved_at: date::timestamp(i64::try_from(seconds).ok()?),
         strategy_version: None,
+        note: None,
     })
 }
 
@@ -314,10 +408,29 @@ fn finite(value: &Value) -> bool {
 enum Meta {
     /// Missing, or damaged: read as missing.
     None,
-    /// Its versions.
-    Read(Vec<Version>),
+    Read(Index),
     /// Of a newer format: the format, as written.
     Newer(String),
+}
+
+/// A meta.json as WeQuant writes it.
+#[derive(Debug, PartialEq)]
+struct Index {
+    name: String,
+    created_at: String,
+    archived: bool,
+    versions: Vec<Version>,
+}
+
+/// The name a meta.json gives, whatever else it holds.
+fn name_of(path: &Path) -> Option<String> {
+    let PyValue::Dict(ref pairs) = read_json(path)? else {
+        return None;
+    };
+    pairs.iter().find_map(|(key, value)| match value {
+        PyValue::Str(name) if key == "name" => Some(name.clone()),
+        _ => None,
+    })
 }
 
 fn read_meta(path: &Path) -> Meta {
@@ -336,14 +449,24 @@ fn meta_of(found: &PyValue) -> Meta {
         Some(PyValue::BigInt(digits)) if !digits.starts_with('-') => return Meta::Newer(digits.clone()),
         _ => return Meta::None,
     }
-    let written = matches!(get("name"), Some(PyValue::Str(_)))
-        && matches!(get("created_at"), Some(PyValue::Str(_)))
-        && matches!(get("archived"), Some(PyValue::Bool(_)));
-    let versions = match get("versions") {
-        Some(PyValue::List(items)) if written => items.iter().map(meta_version).collect::<Option<Vec<_>>>(),
-        _ => None,
+    let (
+        Some(PyValue::Str(name)),
+        Some(PyValue::Str(created_at)),
+        Some(PyValue::Bool(archived)),
+        Some(PyValue::List(versions)),
+    ) = (get("name"), get("created_at"), get("archived"), get("versions"))
+    else {
+        return Meta::None;
     };
-    versions.map_or(Meta::None, Meta::Read)
+    let versions = versions.iter().map(meta_version).collect::<Option<Vec<_>>>();
+    versions.map_or(Meta::None, |versions| {
+        Meta::Read(Index {
+            name: name.clone(),
+            created_at: created_at.clone(),
+            archived: *archived,
+            versions,
+        })
+    })
 }
 
 /// One version of meta.json: exactly n, strategy_hash, saved_at, strategy_version and note, of WeQuant's types.
@@ -354,16 +477,22 @@ fn meta_version(value: &PyValue) -> Option<Version> {
         return None;
     }
     let get = |key: &str| pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v);
-    let note = matches!(get("note")?, PyValue::Str(_) | PyValue::Null);
+    let note = match get("note")? {
+        PyValue::Str(note) => Some(note.clone()),
+        PyValue::Null => None,
+        _ => return None,
+    };
     match (
         get("n")?,
         get("strategy_hash")?,
         get("saved_at")?,
         get("strategy_version")?,
     ) {
-        (PyValue::Int(n), PyValue::Str(hash), PyValue::Str(_), version) if note => Some(Version {
+        (PyValue::Int(n), PyValue::Str(hash), PyValue::Str(saved_at), version) => Some(Version {
             n: *n,
             strategy_hash: hash.clone(),
+            saved_at: saved_at.clone(),
+            note,
             strategy_version: match version {
                 PyValue::Int(v) => Some(*v),
                 PyValue::Null => None,
@@ -393,11 +522,19 @@ mod tests {
 
     #[test]
     fn a_meta_json_reads_only_as_wequant_writes_it() {
-        let read = Meta::Read(vec![Version {
+        let version = Version {
             n: 1,
             strategy_hash: "abc".into(),
+            saved_at: "t".into(),
             strategy_version: Some(2),
-        }]);
+            note: None,
+        };
+        let read = Meta::Read(Index {
+            name: "s".into(),
+            created_at: "t".into(),
+            archived: false,
+            versions: vec![version],
+        });
         assert_eq!(meta(&written(FIELDS, VERSION)), read);
         let damaged = [
             written(r#""name": 5, "created_at": "t", "archived": false"#, VERSION),
