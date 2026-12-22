@@ -104,6 +104,19 @@ pub const DIFFERENT_FIELDS: &[(&str, &str, &str)] = &[
         "meta",
         "what an App version records of its making: source and derived, not Python's manifest keys",
     ),
+    (
+        "strategy_schedule",
+        "days",
+        "the App keeps no trading calendar beyond the data's own yet, so the days after it are weekdays, estimated: \
+         they can differ only around a holiday, and in their source. An anchor beyond the days estimated (400 after \
+         the data's last) fails Python (INTERNAL): the App answers with no day, as both do where a long interval has \
+         none",
+    ),
+    (
+        "strategy_schedule",
+        "calendar_until",
+        "null: the App keeps no trading calendar beyond the data's own yet",
+    ),
 ];
 
 /// Answers the App gives where the Python version answers otherwise, each by its error code with why.

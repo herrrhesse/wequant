@@ -17,6 +17,7 @@ pub mod labels;
 pub mod pools;
 pub mod resolutions;
 pub mod runs;
+pub mod schedule;
 pub mod status;
 pub mod strategies;
 

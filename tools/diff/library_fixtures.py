@@ -1,6 +1,7 @@
 """The fixture of what wq-service reads from a data root: its versions (data_status), saved strategies (strategy_list,
-_versions, _show, _summary, _validate) and stock pools. Data roots Python builds, every version exported to the App
-format with the same reason and time, their strategies/ and pools/ copied byte for byte, and Python's answers in them.
+_versions, _show, _summary, _validate, _schedule) and stock pools. Data roots Python builds, every version exported to
+the App format with the same reason and time, their strategies/ and pools/ copied byte for byte, and Python's answers
+in them.
 
 The homes (synthetic data only, tools/demo_home):
 - demo: the demo home with strategies saved in several versions, archived, changed by hand, of an older strategy
@@ -20,7 +21,8 @@ The homes (synthetic data only, tools/demo_home):
   are those of the same library without data (no_store).
 
 Each case: its home, the operation and body, the answer the App must give ({home}: the data root's path), and differs:
-the DIFFERENT_ANSWERS code of a case whose answer is not Python's own.
+the DIFFERENT_ANSWERS code of a case whose answer is not Python's own (but where only a field of DIFFERENT_FIELDS is:
+an anchor beyond strategy_schedule's days).
 """
 
 from __future__ import annotations
@@ -96,6 +98,7 @@ QUOTES = {
     },
     "399001.SZ": {QUOTED_DAYS[0]: (10_659_983, 10_700_000, 10_600_000, 10_659_984, 9, 123_456.789)},
 }
+ESTIMATED_LAST = dt.date(2027, 2, 4)  # the last day strategy_schedule estimates: 400 after the demo data's, a Thursday
 # homes whose history cannot go further back: their first day and the indexes of their scope
 BACKFILLED = {
     "first-list-day": (dt.date(2006, 1, 4), ("000300.SH",)),  # the first day of the CSI 300's member lists
@@ -111,13 +114,15 @@ def write(out: Path) -> None:
         demo = _home(scratch / "demo", "all")
         _demo_library(demo)
         _raw_calendar(demo)
-        cases += _cases("demo", demo, _demo_requests() + _library_requests(demo) + _status_requests())
+        asked = _demo_requests() + _library_requests(demo) + _status_requests() + _schedule_requests()
+        cases += _cases("demo", demo, asked)  # with a calendar beyond the data, which the App has not
         app = _app(demo, scratch / "demo-app")
         _install(app, demo, out / "homes" / "demo")
 
         csi300 = _home(scratch / "csi300", "csi300")
         asked = _scope_requests() + _library_requests(csi300) + _status_requests()  # strategies beyond its data
-        cases += _cases("csi300", csi300, asked)
+        cases += _cases("csi300", csi300, asked + _schedule_requests() + _schedule_refusals())
+        cases += _beyond_the_days(csi300)
         csi300_app = _app(csi300, scratch / "csi300-app")
         _install(csi300_app, csi300, out / "homes" / "csi300")
 
@@ -131,7 +136,7 @@ def write(out: Path) -> None:
             _install(_app(home, scratch / f"{name}-app"), home, out / "homes" / name)
 
         quoted = _quoted(scratch / "quoted")
-        cases += _cases("quoted", quoted, _calendar_requests() + _index_requests())
+        cases += _cases("quoted", quoted, _calendar_requests() + _index_requests() + _short_schedules())
         _install(_app(quoted, scratch / "quoted-app"), quoted, out / "homes" / "quoted")
 
         wide = scratch / "wide"
@@ -153,7 +158,7 @@ def write(out: Path) -> None:
             shutil.copytree(demo / part, bare / part)
             shutil.copytree(demo / part, out / "homes" / "bare" / part)
         asked = [Case(name, b"{}") for name in ("strategy_list", "jobs_list", "runs_list", "data_calendar")]
-        asked += [_ask("data_index_bars", {"codes": ["000300.SH"]}), *_status_requests()]
+        asked += [_ask("data_index_bars", {"codes": ["000300.SH"]}), *_status_requests(), _schedule({})]
         cases += _cases("bare", bare, asked)
         for name, broken in (("broken-data", _break_version), ("no-securities", _drop_securities)):
             cases += _cases(name, bare, _data_requests(), differs="no_store")
@@ -366,6 +371,46 @@ def _index_requests() -> list[Case]:
     return [_ask("data_index_bars", {"codes": asked} | body) for asked in codes for body in _ranges()]
 
 
+def _schedule(form: dict, **request) -> Case:
+    return _ask("strategy_schedule", {"strategy": form} | request)
+
+
+def _schedule_requests() -> list[Case]:
+    """Every period and some intervals, from each kind of anchor: none, before the data, in it, its last day, a weekend
+    after it, and the last day estimated."""
+    forms = [{"period": period, "every": n} for period in ("day", "week", "month") for n in (1, 2, 7)]
+    anchors = ["2020-01-01", "2024-02-10", "2025-12-31", "2026-01-03", ESTIMATED_LAST.isoformat()]
+    found = [_schedule(form | anchor) for form in forms for anchor in ({}, *({"anchor": day} for day in anchors))]
+    found += [_schedule({"period": "month", "every": n}) for n in (100, BEYOND - 1)]  # no day known is one
+    found += [_schedule({"period": "week"}, count=n) for n in (1, 20)]
+    found += [_schedule({}, data_version=n) for n in (1, 2)]
+    return [*found, _ask("strategy_schedule", {"saved": {"id": "demo-momentum"}, "count": 5})]
+
+
+def _schedule_refusals() -> list[Case]:
+    """A strategy is judged before the data is opened."""
+    bodies = [{}, {"saved": {"id": "nobody"}}, {"saved": {"id": "nobody"}, "data_version": 9}]
+    found = [_ask("strategy_schedule", body) for body in bodies]
+    found += [_schedule({}, count=n) for n in (0, 21)]
+    return [*found, _schedule({}, data_version=9), _schedule({"top_n": 5}), _schedule({"every": 0})]
+
+
+def _short_schedules() -> list[Case]:
+    """Over QUOTED_DAYS and their version without the last: a week and a year end between them."""
+    forms = [{"period": period, "every": n} for period in ("day", "week", "month") for n in (1, 3)]
+    return [_schedule(form, data_version=n) for form in forms for n in (1, 2)]
+
+
+def _beyond_the_days(csi300: Path) -> list[dict]:
+    """Anchors after the last day estimated: Python fails (INTERNAL), the App answers as on that day, but no day."""
+    found = []
+    for days in (1, 2, 3000):
+        case = _schedule({"period": "week", "anchor": (ESTIMATED_LAST + dt.timedelta(days)).isoformat()})
+        answer = _python(_schedule({"period": "week", "anchor": ESTIMATED_LAST.isoformat()}), csi300)
+        found.append(_row(case, _with(answer, lambda value: value.update(days=[])), None, "csi300"))
+    return found
+
+
 def _library_requests(home: Path) -> list[Case]:
     """The lists, and every version of every strategy of home that is read by its number."""
     found = [_ask("strategy_list", {}), _ask("strategy_list", {"archived": True})]
@@ -448,8 +493,7 @@ def _cases(home: str, root: Path, requests: list[Case], differs: str | None = No
     found = []
     for case in requests:
         answer = _python(case, root)
-        row = {"home": home, "operation": case.operation, "body": case.body.decode("utf-8"), "answer": answer}
-        found.append(row | ({"differs": differs} if differs else {}))
+        found.append(_row(case, answer, differs, home))
     return found
 
 
@@ -607,9 +651,9 @@ def _wide_cases(demo: Path, wide: Path) -> list[dict]:
     return [*found, _row(_ask("explain", explain), below, "out_of_range", "demo")]
 
 
-def _row(case: Case, answer: str, differs: str, home: str = "damaged") -> dict:
-    row = {"home": home, "operation": case.operation, "body": case.body.decode("utf-8")}
-    return row | {"answer": answer, "differs": differs}
+def _row(case: Case, answer: str, differs: str | None, home: str = "damaged") -> dict:
+    row = {"home": home, "operation": case.operation, "body": case.body.decode("utf-8"), "answer": answer}
+    return row | ({"differs": differs} if differs else {})
 
 
 def _with(answer: str, change: callable) -> str:

@@ -161,6 +161,25 @@ fn every_field_listed_as_different_differs_somewhere() {
     }
 }
 
+/// The days of strategy_schedule are listed as different only for the calendar the App has not: where Python has none
+/// beyond the data either, every day and its source is the fixture's.
+#[test]
+fn the_scheduled_days_are_python_s_where_neither_has_a_later_calendar() {
+    let days = values("strategy_schedule", "days");
+    let until = values("strategy_schedule", "calendar_until");
+    let same = days.iter().zip(&until).filter(|(_, (_, python))| python.is_null());
+    let (mut compared, mut empty) = (0, 0);
+    for ((rust, python), _) in same {
+        assert_eq!(rust, python);
+        compared += 1;
+        empty += python.as_array().unwrap().is_empty() as usize;
+    }
+    assert!(
+        compared > empty && empty > 0,
+        "{compared} compared, {empty} of them without a day"
+    );
+}
+
 /// Every version strategy_versions names as unreadable is refused as such by strategy_show; every other one opens, but
 /// for two kinds whose file reads: one changed by hand, which both the App and Python refuse in the same words, without
 /// a hint, and one Python saved with an integer beyond 64 bits, which only the App refuses.
