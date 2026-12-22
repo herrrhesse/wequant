@@ -243,7 +243,8 @@ fn an_import_that_fails_half_way_leaves_the_library_as_it_was() {
     assert_eq!(again["strategies"].as_array().map(Vec::len), Some(2), "{again}");
 }
 
-/// Windows writes a:b into a stream of a, and NUL nowhere.
+/// Windows writes a:b into a stream of a, and NUL nowhere. Alone, a:b.json is b.json on the drive A, which no machine
+/// here has.
 #[cfg(windows)]
 #[test]
 fn a_name_windows_does_not_keep_is_refused() {
@@ -251,11 +252,15 @@ fn a_name_windows_does_not_keep_is_refused() {
     let context = context(&home, fresh(NOW_TEXT));
     call(&context, "strategy_save", &json!({"strategy": {}, "id": "s1"}));
     let before = files(&home);
-    for name in ["a:b.json", "NUL.json", "com1", "a?.json", "a."] {
-        let body = json!({"ids": ["s1"], "path": home.join(name)});
+    // as text: home.join("a:b.json") is "a:b.json"
+    let inside = |name: &str| (format!("{}\\{name}", home.display()), "bad_name");
+    let mut paths = ["a:b.json", "NUL.json", "com1", "a?.json", "a."].map(inside).to_vec();
+    paths.push(("a:b.json".to_string(), "no_directory"));
+    for (path, expected) in paths {
+        let body = json!({"ids": ["s1"], "path": path});
         let answer = call(&context, "strategy_export", &body);
         let (code, loc, _) = common::detail(&answer);
-        assert_eq!((code, loc), ("bad_name", &json!(["path"])), "{name}");
+        assert_eq!((code, loc), (expected, &json!(["path"])), "{path}");
     }
     assert_eq!(files(&home), before);
 }

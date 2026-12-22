@@ -1,7 +1,8 @@
 //! strategy export (wequant/service/strategy_files.py, wequant/storage/files.py; S4.10): saved strategies as one plain
 //! JSON file, which strategy import and a person read.
 
-use std::path::{Component, Path, PathBuf};
+use std::ffi::OsString;
+use std::path::{Component, MAIN_SEPARATOR_STR, Path, PathBuf};
 
 use wq_store::date;
 
@@ -159,14 +160,33 @@ fn at(k: usize) -> Vec<Loc> {
     vec!["ids".into(), k.into()]
 }
 
-/// A path as Python's Path keeps it: without "." parts and doubled separators.
+/// A path as Python's Path keeps it: without "." parts and doubled separators. Its text is put together here, as
+/// PathBuf takes a part "c:x" for one on drive C, which on Windows replaces all before it.
 fn as_given(path: &str) -> PathBuf {
-    let parts = Path::new(path).components().filter(|part| *part != Component::CurDir);
-    let kept: PathBuf = parts.collect();
-    match kept.as_os_str().is_empty() {
-        true => ".".into(),
-        false => kept,
+    let mut kept = OsString::new();
+    let mut after_name = false;
+    for part in Path::new(path).components().filter(|part| *part != Component::CurDir) {
+        let name = matches!(part, Component::Normal(_) | Component::ParentDir);
+        if kept.is_empty() && name && on_drive(part) {
+            kept.push("."); // ".\c:x" is no "c:x"
+            after_name = true;
+        }
+        if name && after_name {
+            kept.push(MAIN_SEPARATOR_STR);
+        }
+        kept.push(part);
+        after_name = name;
     }
+    match kept.is_empty() {
+        true => ".".into(),
+        false => kept.into(),
+    }
+}
+
+/// Whether part alone would be read as a path on a drive.
+fn on_drive(part: Component) -> bool {
+    let first = Path::new(part.as_os_str()).components().next();
+    matches!(first, Some(Component::Prefix(_)))
 }
 
 /// <name>.json for one strategy without history, else 策略-<today>.json.
@@ -177,6 +197,42 @@ fn file_name(entries: &[Entry], history: bool, context: &Context) -> String {
             let now = date::parse_timestamp(&(context.fresh.now)()).expect("the time now reads");
             let today = date::iso((now + SHANGHAI).div_euclid(86_400) as i32);
             format!("策略-{today}.json")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each path with str(PurePosixPath(path)), or on Windows str(PureWindowsPath(path)).
+    #[cfg(not(windows))]
+    const PATHS: &[(&str, &str)] = &[
+        ("/a//./b/../x.json", "/a/b/../x.json"),
+        ("./x.json", "x.json"),
+        ("c:x.json", "c:x.json"),
+        ("a/c:x.json/", "a/c:x.json"),
+        ("../x.json", "../x.json"),
+        ("/", "/"),
+        ("./", "."),
+    ];
+    #[cfg(windows)]
+    const PATHS: &[(&str, &str)] = &[
+        (r"C:\a\c:x.json", r"C:\a\c:x.json"),
+        (r"C:/a//./b\..\x.json", r"C:\a\b\..\x.json"),
+        (r".\c:x.json", r".\c:x.json"),
+        (r"a\c:x.json", r"a\c:x.json"),
+        (r"c:x.json", r"c:x.json"),
+        (r"C:.\x.json", r"C:x.json"),
+        (r"\x.json", r"\x.json"),
+        (r"\\server\share\x.json", r"\\server\share\x.json"),
+        (r".\", "."),
+    ];
+
+    #[test]
+    fn a_path_is_kept_as_pythons_path_keeps_it() {
+        for (given, kept) in PATHS {
+            assert_eq!(as_given(given).to_str(), Some(*kept), "{given}"); // Path's == would not tell a//b from a/b
         }
     }
 }
