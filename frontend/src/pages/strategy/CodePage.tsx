@@ -12,7 +12,6 @@ import { FileButton } from "../../components/FileButton";
 import { IssueList } from "../../components/code/IssueList";
 import { formatJson } from "../../components/code/json";
 import { Problem } from "../../components/Problem";
-import { WarningText } from "../../components/WarningText";
 import { StatusBar } from "../../components/StatusBar";
 import { useDebounced } from "../../hooks";
 import { useLabels } from "../../labels";
@@ -26,6 +25,7 @@ import { PickOne, readForCode } from "./StrategyFiles";
 import type { ImportPreview } from "../../api/types.gen";
 import { CodeHelp } from "./CodeHelp";
 import { History } from "./History";
+import { Notes, openedNow } from "./Notes";
 import { Preview, stepName } from "./Preview";
 import { st } from "./text";
 import { LAST, useSave } from "./useSave";
@@ -60,7 +60,7 @@ interface Origin {
   name: string;
 }
 
-/** opened: what reading the saved version said (strategy_show's warnings), shown while the text is that version's. */
+/** opened: what reading the saved version said (strategy_show's warnings), shown while it holds (openedNow). */
 export function CodeEditor({ origin, savedCode, initial, opened }: { origin: Origin | null; savedCode: string; initial: { code: string; name: string } | null; opened: Warning[] }) {
   const [text, setText] = useState(initial?.code ?? savedCode);
   const [typed, setName] = useState(initial?.name ?? origin?.name ?? st.newName);
@@ -205,15 +205,7 @@ export function CodeEditor({ origin, savedCode, initial, opened }: { origin: Ori
             )}
           </div>
         </div>
-        {opened.length > 0 && text === savedCode && (
-          <ul className="warn-list" aria-label="提示">
-            {opened.map((w, i) => (
-              <li key={i}>
-                <WarningText w={w} />
-              </li>
-            ))}
-          </ul>
-        )}
+        <Notes warnings={openedNow(opened, text === savedCode)} />
         {note && (
           <span role="status" className="small b">
             {note}

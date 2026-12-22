@@ -10,7 +10,7 @@ import { fromPool, PoolPicker } from "../strategy/PoolPicker";
 import type { Reject, ScreenResult, ScreenRow, StrategySpec } from "../../api/types.gen";
 import { Problem, ReadFailed } from "../../components/Problem";
 import { StatusBar } from "../../components/StatusBar";
-import { WarningText } from "../../components/WarningText";
+import { WarningNote } from "../../components/WarningText";
 import { pct } from "../../format";
 import { useLabels } from "../../labels";
 import { href, type Route } from "../../router";
@@ -227,8 +227,8 @@ export function PicksPage({ route }: { route: PicksRoute }) {
       {r && r.warnings.length > 0 && (
         <div className="notes-line">
           {r.warnings.map((w, i) => (
-            <span key={i} className="warnbox" title={L.warningName(w.code)}>
-              <WarningText w={w} />
+            <span key={i} className="warnbox">
+              <WarningNote w={w} />
             </span>
           ))}
         </div>

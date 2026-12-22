@@ -10,7 +10,7 @@ import { ApiError, notPorted } from "../../api/http";
 import type { StrategySpec, Warning } from "../../api/types.gen";
 import { Problem, ReadFailedLine } from "../../components/Problem";
 import { StatusBar } from "../../components/StatusBar";
-import { SCOPE_WARNINGS, WarningText } from "../../components/WarningText";
+import { SCOPE_WARNINGS } from "../../components/WarningText";
 import { useDebounced } from "../../hooks";
 import { useLabels } from "../../labels";
 import { follows, setFollow } from "../../local";
@@ -25,6 +25,7 @@ import { FactorsCard, FiltersCard, ScopeCard, TradeCard } from "./Editor";
 import { ErrPlaces, OtherErrors, type Err } from "./ErrText";
 import { History } from "./History";
 import { MyStrategies } from "./MyStrategies";
+import { Notes, openedNow } from "./Notes";
 import { draftGeneration, leftOver, NewStrategy, startCodeDraft } from "./NewStrategy";
 import { Preview } from "./Preview";
 import { CodeEditor } from "./CodePage";
@@ -199,11 +200,11 @@ function OpenFailed({ error, head }: { error: unknown; head?: string }) {
   );
 }
 
-/** The warnings to show: those of the draft (live), and while the draft is the saved version as read, what reading it
- * said that they do not (a rebuilt meta.json, versions whose files do not read, an older strategy format, formulas that
+/** The warnings to show: those of the draft (live), and what reading the saved version said that they do not and that
+ * holds now (openedNow: a rebuilt meta.json, versions whose files do not read, an older strategy format, formulas that
  * now compile to other trees), each code once. */
 function withOpened(live: Warning[], opened: Warning[], asRead: boolean): Warning[] {
-  return asRead ? [...live, ...opened.filter((w) => !live.some((c) => c.code === w.code))] : live;
+  return [...live, ...openedNow(opened, asRead).filter((w) => !live.some((c) => c.code === w.code))];
 }
 
 /** A stored unsaved draft of this origin, if the page was left with one. */
@@ -281,7 +282,7 @@ function Editor({ origin, savedSpec, opened }: { origin: Origin | null; savedSpe
   // No stock names in the data: 剔除退市整理期 cannot tell the period (the backend's delisting_unknown), said on its row.
   const delistingNone = screen.data?.warnings.find((w) => w.code === "delisting_unknown");
   // The check's warnings, and the preview's data-scope warning for its day when the check has not given that one; with
-  // what reading the saved version said while the draft is that version, unedited.
+  // what reading the saved version said, while it holds.
   const live = [...(check.data?.warnings ?? []), ...(screen.data?.warnings ?? []).filter((w) => SCOPE_WARNINGS.has(w.code) && !check.data?.warnings.some((c) => c.code === w.code))];
   const warnings = withOpened(live, opened, spec === savedSpec);
 
@@ -373,15 +374,7 @@ function Editor({ origin, savedSpec, opened }: { origin: Origin | null; savedSpe
           </div>
         </div>
         <OtherErrors errors={errors} />
-        {warnings.length > 0 && (
-          <ul className="warn-list" aria-label="提示">
-            {warnings.map((w, i) => (
-              <li key={i}>
-                <WarningText w={w} />
-              </li>
-            ))}
-          </ul>
-        )}
+        <Notes warnings={warnings} />
         {note && (
           <span role="status" className="ok small b">
             {note}

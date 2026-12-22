@@ -1,7 +1,7 @@
 // What the strategy pages say when the system does not let a strategy's files be read or written (no permission, open in
 // another program): what did not happen, the backend's reason, and the notes on such a strategy. The refusals are
 // wq-service's own answers (no_access), given from a route: Python has no such answer.
-import type { APIRequestContext, Page } from "@playwright/test";
+import type { APIRequestContext, Page, Route } from "@playwright/test";
 import { expect, test, withApi } from "./fixtures";
 
 test.skip(!withApi, "needs wequant serve (npm run e2e starts it)");
@@ -10,10 +10,91 @@ const STAMP = Date.now();
 const spec = { factors: [{ name: "20 日涨跌幅", expr: { text: "C / REF(C, 20) - 1", period: "day" } }], top_n: 5 };
 const code = `{\n  "factors": [{"name": "20 日涨幅", "expr": {"text": "C / REF(C, 20) - 1"}}],\n  "top_n": 6\n}`;
 
+const FILE = "/data/strategies/s-0/meta.json";
+const REASON = `没有权限打开 ${FILE}，请检查这个文件的权限`;
+const refuse = (route: Route) => {
+  const message = `cannot read ${FILE}: Permission denied (os error 13)`;
+  const detail = [{ code: "no_access", message, loc: ["id"], path: [], position: null, hint: REASON }];
+  return route.fulfill({ status: 422, json: { exit: 2, name: "USAGE", message: `id: ${message}`, detail, complete: true } });
+};
+
 async function saved(request: APIRequestContext, name: string, what: object): Promise<string> {
   return (await (await request.post("api/strategy_save", { data: { ...what, name: `${name}-${STAMP}` } })).json()).id;
 }
+/** The one problem on the page: its heading and its reason. */
+async function says(page: Page, heading: string) {
+  const problem = page.locator(".problem");
+  await expect(problem.locator("strong")).toHaveText(heading);
+  await expect(problem.getByRole("listitem")).toHaveText(REASON);
+}
+
+test.describe("a refusal says what did not happen, with the backend's reason", () => {
+  // The refusals, logged by Chrome. An error the page itself does not catch still fails the test.
+  test.use({ allowConsole: [/status of 422/] });
+
+  for (const [mode, what] of [["form", { strategy: spec }], ["code", { code }]] as const) {
+    test(`saving a ${mode} strategy: 没有保存 in place of an earlier 已保存, the change stays, and saving again works`, async ({ page, request }) => {
+      const id = await saved(request, `e2e-refused-${mode}`, what);
+      await page.goto(`#/strategy?id=${id}`);
+      const bar = page.getByRole("region", { name: "策略状态" });
+      const save = bar.getByRole("button", { name: "保存", exact: true });
+      const name = page.getByLabel("策略名称");
+      await name.fill(`e2e-一次-${STAMP}`);
+      await save.click();
+      await expect(bar.getByRole("status")).toHaveText("内容没有变化，没有新增修改历史。");
+      await page.route("**/api/strategy_save", refuse);
+      await name.fill(`e2e-两次-${STAMP}`);
+      await save.click();
+      await says(page, "没有保存");
+      await expect(bar.getByRole("status")).toHaveCount(0);
+      await expect(name).toHaveValue(`e2e-两次-${STAMP}`);
+      await expect(page).toHaveURL(new RegExp(`id=${id}$`));
+      await bar.getByRole("button", { name: "另存为" }).click();
+      await says(page, "没有保存");
+      await expect(page).toHaveURL(new RegExp(`id=${id}$`));
+      await page.unroute("**/api/strategy_save");
+      await save.click();
+      await expect(bar.getByRole("status")).toHaveText("内容没有变化，没有新增修改历史。");
+      await expect(page.locator(".problem")).toHaveCount(0);
+      expect((await (await request.post("api/strategy_show", { data: { id } })).json()).name).toBe(`e2e-两次-${STAMP}`);
+    });
+  }
+
+  test("我的策略: 没有导出, 没有导入 (reading the file, then importing it), 策略列表读不出来; 选股 says the last too", async ({ page, request }) => {
+    const name = `e2e-refused-export-${STAMP}`;
+    await saved(request, "e2e-refused-export", { strategy: spec });
+    await page.goto("#/strategy?view=list");
+    const list = page.getByRole("region", { name: "我的策略" });
+    await page.route("**/api/strategy_export", refuse);
+    await list.locator(".strategy-item", { hasText: name }).getByRole("button", { name: "导出" }).click();
+    await says(page, "没有导出");
+
+    const file = { name: "一个.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ name: `e2e-in-${STAMP}`, strategy: { ...spec, top_n: 7 } })) };
+    const dialog = page.getByRole("dialog", { name: "导入策略" });
+    await page.route("**/api/strategy_import_preview", refuse);
+    await list.locator("input[type=file]").setInputFiles(file);
+    await expect(dialog).toBeVisible();
+    await says(page, "没有导入");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await page.unroute("**/api/strategy_import_preview");
+    await page.route("**/api/strategy_import", refuse);
+    await list.locator("input[type=file]").setInputFiles(file);
+    await dialog.getByRole("button", { name: "导入选中的 1 个" }).click();
+    await says(page, "没有导入");
+    await page.keyboard.press("Escape");
+
+    await page.route("**/api/strategy_list", refuse);
+    await page.reload();
+    await says(page, "策略列表读不出来");
+    await page.goto("#/picks");
+    await says(page, "策略列表读不出来");
+  });
+});
+
 // Two notes on reading a saved version: one about that version, one about the strategy, whatever its draft is.
+const REBUILT = "策略索引已重建：meta.json 和 1 个版本文件不一致，已按版本文件读取";
+const UNREAD = "策略索引现在读不了：meta.json 现在读不了（没有权限）";
 const unread = { code: "meta_unreadable", text: "meta.json cannot be read now", params: { reason: "没有权限" } };
 const rebuilt = { code: "meta_rebuilt", text: "meta.json disagreed with the version files", params: { versions: 1 } };
 
@@ -71,6 +152,22 @@ for (const [mode, what] of [["form", { strategy: spec }], ["code", { code }]] as
       await expect(state(page)).toHaveText("草稿：有未保存的修改");
     };
 
+    test("the note on it, title and sentence, stays while it is edited, until it reads again; saving keeps its name, not the id shown for it", async ({ page, request }) => {
+      const id = await saved(request, `e2e-unread-${mode}`, what);
+      const strategy = await unreadable(page, id);
+      const said = page.getByRole("list", { name: "提示" }).getByRole("listitem");
+      await expect(said).toHaveText([REBUILT, UNREAD]);
+      await expect(said.locator("strong")).toHaveText(["策略索引已重建：", "策略索引现在读不了："]);
+      await edit(page);
+      await expect(said).toHaveText([UNREAD]);
+      strategy.readable();
+      await saveButton(page).click();
+      await expect(state(page)).toHaveText("已保存");
+      await expect(said).toHaveCount(0);
+      await expect(page.getByLabel("策略名称")).toHaveValue(`e2e-unread-${mode}-${STAMP}`);
+      expect(await now(request, id)).toEqual([`e2e-unread-${mode}-${STAMP}`, 2]);
+    });
+
     test("a name typed meanwhile is the one saved; what is typed while it reads again stays, name and settings, and is saved next", async ({ page, request }) => {
       const id = await saved(request, `e2e-typed-${mode}`, what);
       const strategy = await unreadable(page, id);
@@ -112,4 +209,15 @@ test("选股: a variant of a strategy whose name cannot be read is saved as 新�
   await page.getByLabel("20 日涨跌幅 权重").fill("4");
   await page.getByRole("button", { name: "另存为新策略" }).click();
   await expect(page.getByLabel("策略名称")).toHaveValue("新策略（变体）");
+});
+
+test("选股: a note shows its title before its sentence", async ({ page, request }) => {
+  const id = await saved(request, "e2e-unread-picks", { strategy: spec });
+  await appLabels(page);
+  await page.route("**/api/screen", async (route) => {
+    const picks = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...picks, warnings: [unread] } });
+  });
+  await page.goto(`#/picks?id=${id}`);
+  await expect(page.locator(".notes-line .warnbox")).toHaveText([UNREAD]);
 });
