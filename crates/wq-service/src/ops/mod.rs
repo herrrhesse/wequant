@@ -1,18 +1,22 @@
 //! The operations the Rust version computes so far: those whose result is fixed content, read from no data, which
-//! folder is the data root (folder_check, data_use_home, setup_status, setup_save), what data it holds (data_status),
-//! the saved strategies and a strategy's check against them, the stock pools and the data's scope (strategy_*), and the
-//! lists that stay empty while the App has nothing to put in them (jobs_list, data_resolve_list).
+//! folder is the data root (folder_check, data_use_home, setup_status, setup_save), what data it holds (data_status,
+//! data_calendar, data_index_bars), the saved strategies and a strategy's check against them, the stock pools and the
+//! data's scope (strategy_*), and the lists that stay empty while the App has nothing to put in them (jobs_list,
+//! runs_list, data_resolve_list).
 
+pub mod calendar;
 pub mod data;
 pub mod expr;
 pub mod folder_check;
 pub mod formula;
 pub mod formula_vocab;
 pub mod homes;
+pub mod index_bars;
 pub mod jobs;
 pub mod labels;
 pub mod pools;
 pub mod resolutions;
+pub mod runs;
 pub mod status;
 pub mod strategies;
 

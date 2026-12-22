@@ -6,9 +6,9 @@ use wq_rules::RULES_TOML;
 use wq_rules::limits::LIMITS_FORMAT;
 use wq_store::scope::{self, Layer};
 use wq_store::version::{Reason, VersionDoc};
-use wq_store::{Store, date, sha256_hex};
+use wq_store::{Store, sha256_hex};
 
-use super::data::{damaged, open};
+use super::data::{day_of, open, reading};
 use super::folder_check::shown;
 use super::homes::home;
 use super::labels::{SCOPES, reason_text};
@@ -66,7 +66,7 @@ pub fn data_status(request: StatusRequest, context: &Context) -> Answer<DataStat
             ("derived".to_string(), JsonValue::of(&doc.derived)),
         ]),
         home: shown(&home),
-        scope: scope_status(&store).map_err(|error| damaged(&home, &error))?,
+        scope: reading(&home, &store, scope_status)?,
     })
 }
 
@@ -124,12 +124,12 @@ fn scope_status(store: &Store) -> wq_store::Result<ScopeStatus> {
             .into_iter()
             .map(|(code, since)| ScopeCover {
                 code: code.into(),
-                since: of_days(since),
+                since: day_of(since),
             })
             .collect(),
         stock_count: store.securities()?.iter().flatten().count() as i64,
-        first_date: of_days(first),
-        backfill_floor: latest.filter(|floor| of_days(first) <= floor.date).cloned(),
+        first_date: day_of(first),
+        backfill_floor: latest.filter(|floor| day_of(first) <= floor.date).cloned(),
         member_floors: floors,
     })
 }
@@ -141,7 +141,7 @@ fn layer_out(layer: &Layer) -> ScopeLayer {
         indexes: indexes.filter_map(|index| OfferedIndex::parse(index)).collect(),
         stocks: layer.scope.stocks.iter().cloned().map(Code).collect(),
         label: scope_label(&layer.scope),
-        since: of_days(layer.since),
+        since: day_of(layer.since),
     }
 }
 
@@ -169,10 +169,6 @@ fn member_floors(layer: &Layer) -> Vec<BackfillFloor> {
 
 fn day(iso: Option<&str>) -> Option<Date> {
     iso.and_then(Date::parse)
-}
-
-fn of_days(days: i32) -> Date {
-    Date::parse(&date::iso(days)).expect("a trading day is a date")
 }
 
 #[cfg(test)]

@@ -174,8 +174,8 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          missing, its versions rebuilt from their files, with meta_rebuilt. A version file meta.json does not list that \
          does not read (not UTF-8 JSON of finite numbers, a lone surrogate, more than 1000 levels, a number beyond i64 \
          in its name) fails Python (INTERNAL); the App leaves that version out, of saved_as too, and reading its \
-         strategy says which (version_unreadable). Python's strategy validate of any strategy fails on such a file, \
-         as saved_as reads every saved strategy; the App's does not (wq_service::library)",
+         strategy says which (version_unreadable). Python's strategy validate of any strategy and its runs list fail \
+         on such a file, as they read every saved strategy; the App's do not (wq_service::library)",
     ),
     (
         "hash_mismatch",
@@ -207,9 +207,10 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     ),
     (
         "data_root_incomplete",
-        "data status where the manifest, the current version or the version asked for does not read fails Python \
-         (INTERNAL): the App refuses with what the folder check says of the folder, or names the version asked for. \
-         Another kept version that does not read is no error (FIELDS, unreadable_versions)",
+        "data status, data calendar and data index-bars where the manifest, the current version or the version asked \
+         for does not read, or its index bars, fail Python (INTERNAL): the App refuses with what the folder check says \
+         of the folder, or names the version asked for. Another kept version that does not read is no error \
+         (FIELDS, unreadable_versions)",
     ),
     (
         "no_job_queue",

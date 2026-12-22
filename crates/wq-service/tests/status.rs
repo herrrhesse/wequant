@@ -1,5 +1,5 @@
 //! data_status where the App's answer is its own: the fields it fills otherwise than Python, and data of which something
-//! does not read. A damaged version that is not asked for never blocks the rest: the answer names it. The data is a
+//! does not read, for data_index_bars too. A damaged version that is not asked for never blocks the rest: the answer names it. The data is a
 //! copy of the library fixture's (tests/library.rs compares the sound one to Python's answers).
 
 mod common;
@@ -173,4 +173,42 @@ fn the_python_version_s_data_is_refused_as_such() {
     );
     let folder = ask(&home, "folder_check", &json!({"path": home.to_str().unwrap()}));
     assert_eq!(Some(hint), folder["why"].as_str());
+}
+
+/// An index file that does not read stops only the version that has it, and only the operation that reads it. Version 1
+/// named beside a damaged current one is no way out, so the refusal is the current one's.
+#[test]
+fn index_bars_that_do_not_read_are_refused_for_the_version_that_has_them() {
+    let old = "数据版本 1 读不出来，打不开：请改用当前版本";
+    let current = "这里的数据版本记录读不出来，打不开：请选别的文件夹，或者选一个空文件夹重新建库";
+    let none: [&str; 0] = [];
+    for (name, cut, refused) in [
+        ("old", &[1][..], vec![(1, json!(["data_version"]), old)]),
+        ("current", &[2], vec![(2, json!(none), current)]),
+        (
+            "both",
+            &[1, 2],
+            vec![(1, json!(none), current), (2, json!(none), current)],
+        ),
+    ] {
+        let home = copy("quoted", &format!("index-bars-cut-{name}"));
+        for version in cut {
+            let text = fs::read(home.join(format!("versions/{version}.json"))).unwrap();
+            let doc: Value = serde_json::from_slice(&text).unwrap();
+            cut_short(&home.join(doc["files"]["meta/index_bars"]["path"].as_str().unwrap()));
+        }
+        for version in [1, 2] {
+            let body = json!({"codes": ["000300.SH"], "data_version": version});
+            let found = ask(&home, "data_index_bars", &body);
+            match refused.iter().find(|(at, _, _)| *at == version) {
+                Some((_, loc, hint)) => {
+                    let expected = (&json!("USAGE"), &json!("data_root_incomplete"), loc, *hint);
+                    assert_eq!(refusal(&found), expected, "{name} {version}: {found}");
+                }
+                None => assert_eq!(found["data_version"], version, "{name}: {found}"),
+            }
+            let days = ask(&home, "data_calendar", &json!({"data_version": version}));
+            assert_eq!(days["data_version"], version, "{name}: {days}");
+        }
+    }
 }

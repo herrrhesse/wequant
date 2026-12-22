@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use wq_store::Store;
+use wq_store::{Store, date};
 
 use super::folder_check::{shown, unreadable};
 use super::homes::refusal;
@@ -11,7 +11,7 @@ use crate::Exit;
 use crate::folders::{self, Holds, Incomplete};
 use crate::models::{ErrorBody, ErrorDetail};
 use crate::operations::Answer;
-use crate::types::Loc;
+use crate::types::{Date, Loc};
 
 /// The version a request names, else the current one, opened. Where neither the one named nor the current one reads,
 /// the refusal is the current one's: it is no way out.
@@ -56,6 +56,25 @@ pub(crate) fn damaged(home: &Path, error: &wq_store::Error) -> ErrorBody {
         }
         Err(error) => unreadable(home, &error),
     }
+}
+
+/// What read gives of store, the version opened; where it fails for the current version too, the refusal is the
+/// current one's, as open's.
+pub(crate) fn reading<T>(home: &Path, store: &Store, read: impl Fn(&Store) -> wq_store::Result<T>) -> Answer<T> {
+    read(store).map_err(|error| match Store::open(home).and_then(|current| read(&current)) {
+        Err(current) => damaged(home, &current),
+        Ok(_) => damaged_version(home, store.id(), &error),
+    })
+}
+
+/// day is in [start, end], either end open when None.
+pub(crate) fn within(day: Date, start: Option<Date>, end: Option<Date>) -> bool {
+    start.is_none_or(|start| start <= day) && end.is_none_or(|end| day <= end)
+}
+
+/// A trading day of the store.
+pub(crate) fn day_of(days: i32) -> Date {
+    Date::parse(&date::iso(days)).expect("a trading day is a date")
 }
 
 /// data_root_incomplete for an older version a request names.

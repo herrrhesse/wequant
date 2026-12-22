@@ -49,9 +49,13 @@ PORTED = (
     "strategy_versions",
     "strategy_show",
     "data_status",
+    "data_calendar",
+    "data_index_bars",
     "data_resolve_list",
     "jobs_list",
+    "runs_list",
 )
+NAMING_THE_ROOT = ("data_status", "data_calendar", "data_index_bars")  # without data; cases in library_fixtures
 UNTYPED = "the operations outside this track have no request types in Rust yet: any request gets not_ported unchecked"
 SURROGATE = "a lone surrogate has no Rust char: the App reads it as U+FFFD (pyjson), so a message quoting it differs"
 CONSTANT = "Python fails INTERNAL building FormulaVariable (value: float) for a constant line that is no finite number"
@@ -79,7 +83,7 @@ class Case:
 
 def cases() -> list[Case]:
     """Bodies refused for each reason pydantic and the HTTP layer have, a few accepted, and the static operations."""
-    found = [Case(op, b"{}") for op in PORTED if op != "data_status"]  # it names the data root: library_fixtures
+    found = [Case(op, b"{}") for op in PORTED if op not in NAMING_THE_ROOT]
     found += [Case("labels", body) for body in (b"", b"  \n", b"\x0c", b"nope", b"{", b'{"a" 1}', b"[1]", b"1", b'"x"')]
     found += [Case("labels", body) for body in (b"null", b'{"a": 1,}', b"NaN", b"\xff{}", b"{}\n x", b'{"x": 1}')]
     found += [Case("labels", b"\xef\xbb\xbf{}"), Case("labels", "{}".encode("utf-16")), Case("labels", b'"\xe4\x41"')]
