@@ -186,6 +186,54 @@
   "storage_cleanup",
   "storage_usage"
  ],
+ "failed-reads.spec.ts › stock pools that fail to read are not 还没有股票池, and a pool that does cannot be edited as an empty one": [
+  "data_resolve_list",
+  "data_status",
+  "expr_indicators",
+  "formula_vocab",
+  "jobs_list",
+  "labels",
+  "pools_list",
+  "pools_save",
+  "pools_show",
+  "screen",
+  "setup_status",
+  "strategy_list",
+  "strategy_save",
+  "strategy_schedule",
+  "strategy_show",
+  "strategy_validate"
+ ],
+ "failed-reads.spec.ts › with no strategy, 我的策略 does not read the backtests nor 选股 the calendar: neither would be shown": [
+  "data_resolve_list",
+  "data_status",
+  "jobs_list",
+  "labels",
+  "setup_status",
+  "strategy_list"
+ ],
+ "failed-reads.spec.ts › 我的策略: backtests that fail to read are said, and no strategy is then (or while they are read) said to have none": [
+  "data_resolve_list",
+  "data_status",
+  "jobs_list",
+  "labels",
+  "runs_list",
+  "setup_status",
+  "strategy_list",
+  "strategy_save"
+ ],
+ "failed-reads.spec.ts › 选股: a trading calendar that fails to read is said beside the decision day": [
+  "data_calendar",
+  "data_resolve_list",
+  "data_status",
+  "jobs_list",
+  "labels",
+  "screen",
+  "setup_status",
+  "strategy_list",
+  "strategy_save",
+  "strategy_show"
+ ],
  "flows.spec.ts › a backtest whose benchmark has no value on any day says there is no benchmark line, and names the index": [
   "@job_events",
   "data_calendar",

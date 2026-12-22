@@ -296,6 +296,8 @@ export const st = {
     back: "← 回到编辑",
     edit: "编辑",
     savedAt: (at: string) => `保存于 ${at}`,
+    runUnknown: "最近回测：—",
+    runsUnread: "回测记录没有读出来，不知道这些策略最近的回测。",
     unreadableLabel: "读不出来的策略",
     unreadable: (n: number) => `有 ${n} 个策略读不出来，文件还在，没有被删除`,
   },
