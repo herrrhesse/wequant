@@ -2,8 +2,9 @@
 // HTTP to `wequant serve`; this answers them the same way from `wq op`, one process per operation. It serves the
 // built pages, answers GET /api/token, refuses what wequant/api/guard.py refuses (wrong Host, wrong or missing token,
 // a write that is not JSON) and turns POST /api/<operation> into `wq op <operation> [--home <home>]`: the result with
-// 200, or the ErrorBody with the status wequant/api/app.py gives its exit (STATUS there). The job event stream,
-// downloads and uploads are not operations `wq op` runs: they answer not_ported as an operation not ported does.
+// 200, or the ErrorBody with the status wequant/api/app.py gives its exit (STATUS there). A download is a file an export
+// wrote into <home>/exports/, and needs the token as any other request. The job event stream and uploads are not
+// operations `wq op` runs: they answer not_ported as an operation not ported does.
 // An answer of not_ported carries the header x-wq-not-ported (the operation, or the method and path), so the e2e
 // fixtures see it without reading the body. For tests only: no TLS, nothing cached, one process per request.
 //
@@ -13,15 +14,16 @@
 // --settings after --), else WeQuant in the home folder; the first-run setup is tested that way.
 import { spawn } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { createReadStream, existsSync, realpathSync, statSync } from "node:fs";
 import { createServer } from "node:http";
-import { extname, resolve, sep } from "node:path";
+import { basename, dirname, extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** HTTP status of each ErrorBody name, as wequant/api/app.py's STATUS. */
 export const STATUS = { USAGE: 422, NOT_FOUND: 404, UNREACHABLE: 503, LOCKED: 409, INTERNAL: 500, INTERRUPTED: 499 };
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8", ".md": "text/markdown; charset=utf-8" };
 const OPERATION = /^\/api\/([a-z][a-z0-9_]*)$/;
+const DOWNLOAD = /^\/api\/exports\/(.*)$/;
 
 /** An ErrorBody of one detail, as the guard's refusals and wq's own. */
 export function errorBody(name, exit, code, message, hint = null) {
@@ -91,6 +93,26 @@ function serveFile(res, dist, path) {
   createReadStream(target).pipe(res);
 }
 
+/** The real path of the file named given (as a URL writes it) in <home>/exports/; null for no such file, and for any
+ * other place: a name with "..", an absolute path, a link that leads out. */
+function exported(home, given) {
+  try {
+    const name = decodeURIComponent(given);
+    const folder = realpathSync(resolve(home, "exports"));
+    const file = realpathSync(resolve(folder, name));
+    return basename(name) === name && dirname(file) === folder && statSync(file).isFile() ? file : null;
+  } catch {
+    return null; // nothing there, or no name
+  }
+}
+
+function serveExport(res, home, name) {
+  const file = exported(home, name);
+  if (!file) return send(res, 404, errorBody("NOT_FOUND", 3, "no_file", `no export ${name} under exports/ of the data root`));
+  res.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": `attachment; filename*=UTF-8''${name}` });
+  createReadStream(file).pipe(res);
+}
+
 export function bridge(cfg) {
   const token = process.env.WEQUANT_TOKEN || randomBytes(24).toString("base64url");
   const hosts = new Set(["127.0.0.1", "localhost", "[::1]"].map((h) => `${h}:${cfg.port}`));
@@ -107,6 +129,8 @@ export function bridge(cfg) {
     const upload = method === "PUT" && /^\/api\/imports\/[^/]+$/.test(url.pathname);
     if (!["GET", "HEAD", "OPTIONS"].includes(method) && kind !== "application/json" && !upload)
       return send(res, 415, errorBody("USAGE", 2, "wrong_content_type", `Content-Type '${kind}' is not application/json`));
+    const download = method === "GET" && cfg.home ? DOWNLOAD.exec(url.pathname) : null;
+    if (download) return serveExport(res, cfg.home, download[1]);
     const name = OPERATION.exec(url.pathname)?.[1];
     if (method !== "POST" || !name) {
       const what = `${method} ${url.pathname}`;

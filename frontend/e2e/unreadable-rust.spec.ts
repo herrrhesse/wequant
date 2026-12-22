@@ -2,8 +2,8 @@
 // versions and an older data version, damaged in the App data directory scripts/e2e.mjs exports, which every test gets
 // back as it was. The fields are the App's own, so against Python flows.spec.ts and data.spec.ts give them from a route,
 // with every case; here the real fields and hints are shown.
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, sep } from "node:path";
 import { expect, rust, test } from "./fixtures";
 
 test.skip(!rust, "damaged files as wq-service answers for them: against the Rust version only (WQ_BACKEND=rust)");
@@ -11,22 +11,31 @@ test.skip(!rust, "damaged files as wq-service answers for them: against the Rust
 // The backtests, the preview and the storage are not ported yet: Chrome logs their 422.
 test.use({ allowConsole: [/status of 422/] });
 
-const app = process.env.WQ_RUST_APP_HOME ?? "";
-const strategies = join(app, "strategies");
-const kept = () => join(process.env.WQ_E2E_SCRATCH ?? "", "app-home-kept");
-/** What the tests change: the versions and what names them, and the strategies, which the export has none of. */
+/** The App data directory in the sandbox scripts/e2e.mjs made for this run. An error for any other folder, or none, so
+ * that nothing outside the sandbox is ever deleted. */
+function sandboxed(): { app: string; kept: string } {
+  const { WQ_RUST_APP_HOME: home, WQ_E2E_SCRATCH: scratch } = process.env;
+  if (!home || !scratch) throw new Error("WQ_RUST_APP_HOME and WQ_E2E_SCRATCH name no sandbox: run it with npm run e2e");
+  const [app, sandbox] = [realpathSync(home), realpathSync(dirname(scratch))];
+  if (!app.startsWith(sandbox + sep)) throw new Error(`${app} is not in the run's sandbox ${sandbox}: nothing was deleted`);
+  return { app, kept: join(scratch, "app-home-kept") };
+}
+/** What the tests change: the versions and what names them, and the strategies, of which each test starts with none. */
 const CHANGED = ["manifest.json", "versions", "strategies"];
 
 test.beforeEach(() => {
-  rmSync(kept(), { recursive: true, force: true });
-  mkdirSync(kept(), { recursive: true });
-  for (const f of CHANGED) if (existsSync(join(app, f))) cpSync(join(app, f), join(kept(), f), { recursive: true });
+  const { app, kept } = sandboxed();
+  rmSync(kept, { recursive: true, force: true });
+  mkdirSync(kept, { recursive: true });
+  for (const f of CHANGED) if (existsSync(join(app, f))) cpSync(join(app, f), join(kept, f), { recursive: true });
+  rmSync(join(app, "strategies"), { recursive: true, force: true });
 });
 
 test.afterEach(() => {
+  const { app, kept } = sandboxed();
   for (const f of CHANGED) {
     rmSync(join(app, f), { recursive: true, force: true });
-    if (existsSync(join(kept(), f))) cpSync(join(kept(), f), join(app, f), { recursive: true });
+    if (existsSync(join(kept, f))) cpSync(join(kept, f), join(app, f), { recursive: true });
   }
 });
 
@@ -43,8 +52,9 @@ const cut = (text: string) => text.slice(0, text.length / 2);
 
 /** A saved strategy of these files. */
 function put(id: string, files: Record<string, string>) {
-  mkdirSync(join(strategies, id), { recursive: true });
-  for (const [name, text] of Object.entries(files)) writeFileSync(join(strategies, id, name), text);
+  const folder = join(sandboxed().app, "strategies", id);
+  mkdirSync(folder, { recursive: true });
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(folder, name), text);
 }
 
 test("我的策略: a strategy with no file that reads and one a newer WeQuant saved are named with wq-service's hints, beside one that reads", async ({ page }) => {
@@ -83,6 +93,7 @@ test("修改历史: the versions whose files do not read, listed by meta.json or
 
 test("版本历史: an older version whose record does not read is named with wq-service's hint, under the current one", async ({ page }) => {
   // A second version, current, made of the first one's record; then the first one's is cut short.
+  const { app } = sandboxed();
   const file = (n: number) => join(app, "versions", `${n}.json`);
   const manifest = join(app, "manifest.json");
   const first = readFileSync(file(1), "utf8");

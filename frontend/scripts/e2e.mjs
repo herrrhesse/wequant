@@ -124,7 +124,8 @@ function portedOps() {
     // said below
   }
   if (!Array.isArray(listed)) throw new Error(`${cfg.wq} ops did not list the operations (exit ${r.status}): ${(r.stderr || r.stdout).trim().slice(0, 300)}; rebuild it (cargo build -p wq-cli) or set WQ_WQ`);
-  return listed.filter((o) => o.ported).map((o) => o.name).sort();
+  const ported = listed.filter((o) => o.ported).map((o) => o.name);
+  return [...ported, "@download"].sort(); // the bridge serves what the exports write
 }
 
 const readLines = (file) => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
