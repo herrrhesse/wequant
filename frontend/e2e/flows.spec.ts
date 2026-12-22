@@ -1,7 +1,7 @@
 // F8 end-to-end flows on the demo home. They assert rules, never the synthetic numbers.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import type { APIRequestContext, Locator, Page } from "@playwright/test";
+import type { APIRequestContext, Locator, Page, Route } from "@playwright/test";
 import { expect, test, withApi } from "./fixtures";
 
 // Locally a run stops at its first failure; on CI every test runs, so one failure does not hide the ones after it
@@ -689,6 +689,56 @@ test("修改历史: versions whose files do not read (the App's strategy_version
   await expect(history.locator(".hist-bad")).toHaveCount(4);
   await expect(history.getByText("还没保存过。")).toHaveCount(0);
   await expect(history.getByText(/的快照和现在相比/)).toHaveCount(0);
+});
+
+test.describe("修改历史 that fails to read", () => {
+  // The failures are on purpose; Chrome logs each.
+  test.use({ allowConsole: [/status of 500/] });
+
+  test("says so: a version not read is not compared as having nothing in it, nor the list as empty; one that reads can still be restored", async ({ page, request }) => {
+    const first = await (await request.post("api/strategy_save", { data: { strategy: spec, name: `e2e-history-failed-${STAMP}` } })).json();
+    await request.post("api/strategy_save", { data: { strategy: { ...spec, top_n: 8 }, id: first.id } });
+    const history = page.getByRole("region", { name: "修改历史" });
+    const versions = history.locator(".hist-list button");
+    const diff = history.locator(".hist-diff");
+    const fail = (route: Route) => route.fulfill({ status: 500, json: { name: "INTERNAL", exit: 1, message: "failed on purpose in the test", detail: [], complete: true } });
+    await page.goto(`#/strategy?id=${first.id}`);
+    // The older version: held while read, then failing.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    await page.route("**/api/strategy_show", async (route) => {
+      if ((route.request().postDataJSON() as { n?: number }).n !== 1) return route.fallback();
+      await gate;
+      await fail(route);
+    });
+    await page.getByRole("button", { name: "修改历史" }).click();
+    await expect(history.getByText("和现在一样。")).toBeVisible();
+    await versions.nth(1).click();
+    await expect(history.getByText("正在读取…")).toBeVisible();
+    await expect(diff).toHaveCount(0);
+    release();
+    await expect(history.getByRole("alert")).toBeVisible();
+    await expect(history.getByText("正在读取…")).toHaveCount(0);
+    await expect(diff).toHaveCount(0);
+    await expect(history.getByRole("button", { name: "恢复这一版" })).toHaveCount(0);
+    await page.unroute("**/api/strategy_show");
+    // The version reads, the summaries do not: no comparison, but it can be restored.
+    await page.route("**/api/strategy_summary", fail);
+    await page.reload();
+    await page.getByRole("button", { name: "修改历史" }).click();
+    await versions.nth(1).click();
+    await expect(history.getByRole("alert")).toBeVisible();
+    await expect(diff).toHaveCount(0);
+    await expect(history.getByText("和现在一样。")).toHaveCount(0);
+    await history.getByRole("button", { name: "恢复这一版" }).click();
+    await expect(page.getByLabel("持有", { exact: true })).toHaveValue("5");
+    // The list itself.
+    await page.route("**/api/strategy_versions", fail);
+    await page.reload();
+    await page.getByRole("button", { name: "修改历史" }).click();
+    await expect(history.getByRole("alert")).toBeVisible();
+    await expect(history.getByText("还没保存过。")).toHaveCount(0);
+  });
 });
 
 test("修改历史 in code: 恢复这一版 puts the older text in the editor as one edit Ctrl+Z takes back, and saving it makes a new version", async ({ page, request }) => {

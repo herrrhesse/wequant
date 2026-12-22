@@ -4,7 +4,9 @@
 import { useState } from "react";
 import { useCall } from "../../api/client";
 import type { SavedStrategy, StrategySpec, StrategyVersions, SummaryPart } from "../../api/types.gen";
+import { ReadFailed } from "../../components/Problem";
 import { localTime } from "../../format";
+import { tx } from "../../text";
 import { st } from "./text";
 
 /** A saved version; a code strategy's has its text as written. */
@@ -33,7 +35,10 @@ export function History({ id, spec, code, onClose, onRestore }: { id: string; sp
   const key = (p: SummaryPart) => JSON.stringify(p.loc);
   const before = new Map((a.data?.parts ?? []).map((p) => [key(p), p.text]));
   const after = new Map((b.data?.parts ?? []).map((p) => [key(p), p.text]));
-  const changed = [...new Set([...before.keys(), ...after.keys()])].filter((k) => before.get(k) !== after.get(k)).map((k) => ({ k, was: before.get(k) ?? "", now: after.get(k) ?? "" }));
+  // Compared only once both summaries are read: with one missing every part would read as different.
+  const compared = !!a.data && !!b.data;
+  const unread = then.isError || a.isError || b.isError;
+  const changed = !compared ? [] : [...new Set([...before.keys(), ...after.keys()])].filter((k) => before.get(k) !== after.get(k)).map((k) => ({ k, was: before.get(k) ?? "", now: after.get(k) ?? "" }));
   const at = rows.find((r) => r.n === n)?.saved_at;
   const thenV = then.data;
   const textDiffers = code !== undefined && typeof thenV?.code === "string" && thenV.code !== code;
@@ -45,6 +50,7 @@ export function History({ id, spec, code, onClose, onRestore }: { id: string; sp
           {st.history.close}
         </button>
       </div>
+      <ReadFailed of={[versions]} />
       {listed.length === 0 && versions.isSuccess && <span className="note">{st.history.none}</span>}
       <div className="split">
         <div className="hist-list">
@@ -70,7 +76,9 @@ export function History({ id, spec, code, onClose, onRestore }: { id: string; sp
         {at && (
           <div className="main col">
             <span className="b">{st.history.compare(localTime(at))}</span>
-            {a.data && b.data && changed.length === 0 && <span className="note">{textDiffers ? st.history.sameButText : st.history.same}</span>}
+            {!compared && !unread && <span className="note">{tx.app.loading}</span>}
+            <ReadFailed of={[then, a, b]} />
+            {compared && changed.length === 0 && <span className="note">{textDiffers ? st.history.sameButText : st.history.same}</span>}
             {changed.map((c) => (
               <div key={c.k} className="hist-diff small">
                 <span className="muted">{st.history.then}</span>
@@ -79,7 +87,8 @@ export function History({ id, spec, code, onClose, onRestore }: { id: string; sp
                 <span className="now">{c.now || "—"}</span>
               </div>
             ))}
-            {thenV && (changed.length > 0 || textDiffers) && (
+            {/* A draft that cannot be compared (one with errors) can still go back to a version that reads. */}
+            {thenV && (unread || changed.length > 0 || textDiffers) && (
               <button type="button" className="btn sm" style={{ alignSelf: "flex-start" }} onClick={() => onRestore(thenV)}>
                 {st.history.restore}
               </button>

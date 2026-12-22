@@ -1351,6 +1351,23 @@
   "strategy_summary",
   "strategy_versions"
  ],
+ "flows.spec.ts › 修改历史 that fails to read › says so: a version not read is not compared as having nothing in it, nor the list as empty; one that reads can still be restored": [
+  "data_resolve_list",
+  "data_status",
+  "expr_indicators",
+  "formula_vocab",
+  "jobs_list",
+  "labels",
+  "screen",
+  "setup_status",
+  "strategy_list",
+  "strategy_save",
+  "strategy_schedule",
+  "strategy_show",
+  "strategy_summary",
+  "strategy_validate",
+  "strategy_versions"
+ ],
  "flows.spec.ts › 修改历史: an older version compares with now part by part; 恢复这一版 puts it back as an unsaved change, 撤销 takes that back, and saving it makes a new version": [
   "data_resolve_list",
   "data_status",
