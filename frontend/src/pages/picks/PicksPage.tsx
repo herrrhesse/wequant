@@ -25,6 +25,7 @@ import { PeriodTag } from "../../components/PeriodTag";
 import { MiniK } from "./MiniK";
 import { ChainView } from "../../components/ChainView";
 import { boxes, readCondition, UNIT_TEXT } from "../../strategy/model";
+import { activeOf, archivedOf, EVERY } from "../../strategy/archived";
 import { draftGap, readPageDraft } from "../../strategy/pageDraft";
 import { nameToCopy } from "../../strategy/savedName";
 import { toDisplay, type Unit } from "../../strategy/fields";
@@ -46,15 +47,17 @@ const ROLE_STEP = { target: "targets", backup: "backups", none: "scored" } as co
 export function PicksPage({ route }: { route: PicksRoute }) {
   const ui = useUi();
   const L = useLabels();
-  const list = useCall("strategy_list", {});
+  const list = useCall("strategy_list", EVERY);
+  const active = activeOf(list.data);
   const stored = readPageDraft();
   // What is computed is what the selector shows: the draft when asked for, or when nothing is saved yet.
-  const useDraft = !!stored && (route.draft || (!route.id && list.isSuccess && list.data.rows.length === 0));
+  const useDraft = !!stored && (route.draft || (!route.id && list.isSuccess && active.length === 0));
   const d = useDraft ? stored : null;
-  const id = useDraft ? null : (route.id ?? list.data?.rows[0]?.id ?? null);
-  const nothing = list.isSuccess && list.data.rows.length === 0 && !stored && !route.id;
+  const id = useDraft ? null : (route.id ?? active[0]?.id ?? null);
+  const nothing = list.isSuccess && active.length === 0 && !stored && !route.id;
   const unreadable = unreadableOf(list.data);
   const unreadableIn = unreadable.find((u) => u.id === id);
+  const archivedIn = archivedOf(list.data).find((s) => s.id === id);
   // Only with something to pick from: without it the page shows no decision day.
   const calendar = useCall("data_calendar", id || d ? {} : null);
   const saved = useCall("strategy_show", id ? { id, n: route.n } : null);
@@ -116,8 +119,8 @@ export function PicksPage({ route }: { route: PicksRoute }) {
               {stored && <option value="__draft">策略页的草稿：{stored.name}</option>}
               {/* A link to a strategy no longer saved (deleted, or from elsewhere) or whose files do not read: the selector
                   says so rather than show the draft. */}
-              {!useDraft && id && list.isSuccess && !list.data.rows.some((s) => s.id === id) && <option value={id}>{unreadableIn ? tx.unreadable.option(unreadableName(unreadableIn)) : "（没有这个策略）"}</option>}
-              {(list.data?.rows ?? []).map((s) => (
+              {!useDraft && id && list.isSuccess && !active.some((s) => s.id === id) && <option value={id}>{archivedIn ? tx.archivedOption(archivedIn.name) : unreadableIn ? tx.unreadable.option(unreadableName(unreadableIn)) : "（没有这个策略）"}</option>}
+              {active.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}
                 </option>
