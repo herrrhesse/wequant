@@ -2,6 +2,7 @@
 //! synthetic demo home) passes the validator, and the Rust reader reads from it exactly the values the Python panel
 //! reads from the home: floats bit for bit, integers equal. expected.json holds each matrix as the sha256 of its cells
 //! column by column (little-endian f64, or i64 for integers and flags): the repository keeps no table of values.
+//! scopes.json holds how Python reads a manifest's scope key, which the reader of a version's scope must match.
 //!
 //! The fixture is generated, not committed (D20): `uv run python -m tools.fixtures store` writes it (CI caches it under
 //! a key of its generators). Without it these tests fail; they never pass by skipping.
@@ -9,15 +10,18 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
-use wq_store::{Matrix, Store, fields, issue_lines, sha256_hex, validate, views};
+use serde_json::{Value, json};
+use wq_store::date::{iso, parse_iso};
+use wq_store::scope::{self, Layer};
+use wq_store::version::VersionDoc;
+use wq_store::{Matrix, Store, fields, issue_lines, read_version, sha256_hex, validate, views};
 
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/demo-small");
 
 /// The fixture's folder, or a failure that says how to generate it.
 fn fixture() -> &'static Path {
     let root = Path::new(FIXTURE);
-    for needed in ["data/manifest.json", "expected.json"] {
+    for needed in ["data/manifest.json", "expected.json", "scopes.json"] {
         assert!(
             root.join(needed).is_file(),
             "the test fixture {} is missing ({needed}): generate it with `uv run python -m tools.fixtures store`",
@@ -199,4 +203,60 @@ fn issues_written_back_are_the_python_bytes() {
     );
     let bytes = issue_lines(&issues).unwrap();
     assert_eq!(sha256_hex(&bytes), store.doc().files[fields::ISSUES].sha256);
+}
+
+/// layers and covers as scopes.json writes Python's: each layer's scope and since, then (code, since) pairs.
+fn read_as_json(found: &[Layer]) -> Value {
+    let layers: Vec<Value> = found
+        .iter()
+        .map(|l| json!({"all": l.scope.all, "indexes": l.scope.indexes, "stocks": l.scope.stocks, "since": iso(l.since)}))
+        .collect();
+    let covers: Vec<Value> = scope::covers(found)
+        .into_iter()
+        .map(|(code, since)| json!([code, iso(since)]))
+        .collect();
+    json!({"layers": layers, "covers": covers})
+}
+
+/// Every scope key reads as wequant.data.scope reads it: the same layers in the same order, covering the same codes
+/// from the same days, or refused with Python's ValueError; no key is every stock from the first trading day.
+#[test]
+fn a_scope_key_reads_as_python_reads_it() {
+    let text = fs::read_to_string(fixture().join("scopes.json")).unwrap();
+    let cases: Vec<Value> = serde_json::from_str(&text).unwrap();
+    let exported = serde_json::to_value(read_version(&fixture().join("data"), 1).unwrap()).unwrap();
+    for case in &cases {
+        // The exported version file with the case's manifest keys and first day, read as the App reads a version.
+        let mut doc = exported.clone();
+        doc.as_object_mut().unwrap().remove("scope");
+        doc.as_object_mut()
+            .unwrap()
+            .extend(case["manifest"].as_object().unwrap().clone());
+        doc["calendar"]["first"] = case["first"].clone();
+        let doc: VersionDoc = serde_json::from_value(doc).unwrap();
+        let found = match scope::held(&doc) {
+            Ok(found) => read_as_json(&found),
+            Err(error) => json!({ "error": error }),
+        };
+        let mut expected = case.clone();
+        for key in ["case", "manifest", "first"] {
+            expected.as_object_mut().unwrap().remove(key);
+        }
+        assert_eq!(found, expected, "{}", case["case"]);
+    }
+    assert!(
+        cases.len() >= 19,
+        "scopes.json holds {} cases, fewer than it should",
+        cases.len()
+    );
+}
+
+/// The demo home has no scope key, so its export has none, and the version holds every stock from its first day.
+#[test]
+fn the_export_of_a_home_without_a_scope_has_none() {
+    let doc = read_version(&fixture().join("data"), 1).unwrap();
+    assert_eq!(doc.scope, None);
+    let first = parse_iso(doc.calendar.first.as_deref().unwrap()).unwrap();
+    assert_eq!(scope::held(&doc).unwrap(), scope::layers(None, first).unwrap());
+    assert_eq!(scope::held(&doc).unwrap()[0].scope, scope::Scope::every_stock());
 }

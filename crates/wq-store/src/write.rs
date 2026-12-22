@@ -23,6 +23,7 @@ use crate::read::{
     MANIFEST, Matrix, SecuritiesDoc, Security, Store, VERSIONS, read_manifest, read_version, version_path,
 };
 use crate::roles::Issue;
+use crate::scope::{self, DataScope};
 use crate::version::{BlockEntry, CalendarInfo, FileEntry, GridEntry, Manifest, Reason, VERSION_FORMAT, VersionDoc};
 
 pub(crate) const TMP: &str = "tmp";
@@ -52,6 +53,9 @@ pub struct VersionMeta {
     pub reason: Reason,
     pub source: Value,
     pub derived: Value,
+    /// The stocks the version holds bars for; None: the base version's, carried as Python's commit carries a manifest's
+    /// keys (a first version without one holds every stock from its first day).
+    pub scope: Option<DataScope>,
     /// The version's timestamp; None: now.
     pub created_at: Option<String>,
 }
@@ -65,6 +69,7 @@ impl VersionMeta {
             },
             source: Value::Null,
             derived: Value::Null,
+            scope: None,
             created_at: None,
         }
     }
@@ -395,6 +400,10 @@ impl Writer {
         }
         let id = next_id(&self.root, self.manifest.as_ref())?;
         let current = self.manifest.as_ref().map(|m| m.current);
+        let scope = meta.scope.or_else(|| self.base.as_ref().and_then(|b| b.scope.clone()));
+        if let Some(problem) = scope.as_ref().and_then(|s| scope::problems(s).into_iter().next()) {
+            return Err(Error::Invalid(problem));
+        }
         let doc = VersionDoc {
             format: VERSION_FORMAT,
             id,
@@ -403,6 +412,7 @@ impl Writer {
             reason: meta.reason,
             source: meta.source,
             derived: meta.derived,
+            scope,
             calendar,
             codes,
             files: self.files,

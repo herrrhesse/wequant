@@ -1629,3 +1629,112 @@ fn every_app_kind_has_the_level_the_docs_give_it() {
         .map(|(kind, level)| (kind.to_string(), level.name().unwrap_or("none").to_string()));
     assert_eq!(levels.collect::<BTreeMap<_, _>>(), documented_levels());
 }
+
+/// A scope key of layers (all, indexes, stocks, since), widest first.
+fn scope_of(layers: &[(bool, &[&str], &[&str], &str)]) -> crate::scope::DataScope {
+    let strings = |list: &[&str]| list.iter().map(|s| s.to_string()).collect();
+    let layers = layers
+        .iter()
+        .map(|&(all, indexes, stocks, since)| crate::scope::ScopeLayer {
+            all,
+            indexes: strings(indexes),
+            stocks: strings(stocks),
+            since: since.into(),
+        });
+    crate::scope::DataScope {
+        layers: layers.collect(),
+    }
+}
+
+/// The sample committed again over root with scope (None: the commit names none).
+fn commit_scoped(root: &Path, scope: Option<crate::scope::DataScope>) -> crate::Result<u64> {
+    let mut writer = Writer::begin(root).unwrap();
+    Sample::new(29).put(&mut writer);
+    writer.commit(VersionMeta {
+        scope,
+        ..meta("daily_update")
+    })
+}
+
+/// A version names the scope its commit gives (a first build's); a commit that gives none keeps the base version's, as
+/// every update does; a first version without one has no scope key.
+#[test]
+fn a_commit_writes_the_scope_it_names_and_otherwise_keeps_the_base_s() {
+    let dir = fresh("scope-carried");
+    let scope = |id| read_version(dir.path(), id).unwrap().scope;
+    assert_eq!(scope(1), None);
+    let text = fs::read_to_string(dir.path().join("versions/1.json")).unwrap();
+    assert!(!text.contains("\"scope\""), "a version without a scope writes no key");
+    let layered = scope_of(&[
+        (true, &[], &[], "2024-06-03"),
+        (false, &["000300.SH"], &["600000.SH"], "2023-12-15"),
+    ]);
+    let named = commit_scoped(dir.path(), Some(layered.clone())).unwrap();
+    assert_eq!(scope(named), Some(layered.clone()));
+    let carried = commit_scoped(dir.path(), None).unwrap();
+    assert_eq!(scope(carried), Some(layered));
+    let index = scope_of(&[(false, &["000905.SH"], &[], "2023-12-15")]);
+    let replaced = commit_scoped(dir.path(), Some(index.clone())).unwrap();
+    assert_eq!(scope(replaced), Some(index));
+}
+
+/// A scope the App cannot read is refused at commit, which writes no version; in a version file the validator names
+/// what is wrong with it.
+#[test]
+fn a_scope_that_cannot_be_read_is_refused_at_commit_and_named_by_the_validator() {
+    let dir = fresh("scope-refused");
+    let both = scope_of(&[(true, &["000300.SH"], &[], "2023-12-15")]);
+    match commit_scoped(dir.path(), Some(both)) {
+        Err(Error::Invalid(message)) => assert!(message.contains("names no index and no stock"), "{message}"),
+        other => panic!("a scope of every stock and an index was committed: {other:?}"),
+    }
+    assert_eq!(read_manifest(dir.path()).unwrap().unwrap().current, 1);
+    let cases: [(Value, &str); 8] = [
+        (serde_json::json!({"layers": []}), "the scope has no layer"),
+        (
+            serde_json::json!({"layers": [{"indexes": ["000906.SH"], "since": "2023-12-15"}]}),
+            "not an offered index: 000906.SH",
+        ),
+        (
+            serde_json::json!({"layers": [{"stocks": ["600000"], "since": "2023-12-15"}]}),
+            "not a stock code: 600000",
+        ),
+        (
+            serde_json::json!({"layers": [{"all": true, "since": "2023-12-32"}]}),
+            "since \"2023-12-32\" is not a date",
+        ),
+        (
+            serde_json::json!({"layers": [
+                {"all": true, "since": "2023-12-15"},
+                {"indexes": ["000300.SH"], "since": "2024-06-03"}
+            ]}),
+            "scope layer 0 starts no later than layer 1",
+        ),
+        (
+            serde_json::json!({"layers": [
+                {"all": true, "since": "2024-06-03"},
+                {"indexes": ["000300.SH"], "since": "2024-06-03"}
+            ]}),
+            "scope layer 0 starts no later than layer 1",
+        ),
+        (
+            serde_json::json!({"layers": [
+                {"indexes": ["000300.SH"], "since": "2024-06-03"},
+                {"indexes": ["000905.SH"], "since": "2023-12-15"}
+            ]}),
+            "scope layer 1 holds stocks layer 0 does not",
+        ),
+        (
+            serde_json::json!({"layers": [
+                {"indexes": ["000300.SH"], "stocks": ["600000.SH"], "since": "2024-06-03"},
+                {"indexes": ["000300.SH"], "stocks": ["000001.SZ"], "since": "2023-12-15"}
+            ]}),
+            "scope layer 1 holds stocks layer 0 does not",
+        ),
+    ];
+    for (scope, words) in cases {
+        let dir = fresh("scope-validated");
+        edit_version(dir.path(), |doc| doc["scope"] = scope);
+        has_error(&validate(dir.path()), words);
+    }
+}
