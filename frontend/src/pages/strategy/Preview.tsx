@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { useCall } from "../../api/client";
 import type { ScreenResult, StrategySpec } from "../../api/types.gen";
 import { ChainView } from "../../components/ChainView";
-import { Problem } from "../../components/Problem";
+import { Problem, ReadFailed } from "../../components/Problem";
 import { Stock } from "../../components/Stock";
 import { useLabels } from "../../labels";
 import { href } from "../../router";
@@ -238,6 +238,7 @@ function Chain({ spec, code, date, onClose }: { spec: StrategySpec; code: string
         </button>
       </div>
       {ex.isPending && <span className="note">{tx.app.loading}</span>}
+      <ReadFailed of={[ex]} />
       {e && <ChainView e={e} spec={spec} />}
     </div>
   );

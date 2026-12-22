@@ -121,7 +121,7 @@ pub fn home(context: &Context) -> Answer<(PathBuf, HomeSource)> {
 }
 
 /// Why data_use_home refuses a folder, with folder_check's why as the hint.
-fn refusal(target: &Path, holds: &Holds, empty_ok: bool) -> ErrorBody {
+pub(crate) fn refusal(target: &Path, holds: &Holds, empty_ok: bool) -> ErrorBody {
     let at = shown(target);
     let (exit, code, message) = match holds {
         Holds::Missing => (Exit::NotFound, "no_directory", format!("{at} is not a folder")),

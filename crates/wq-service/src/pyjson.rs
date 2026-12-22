@@ -382,6 +382,24 @@ pub fn form(value: &PyValue) -> wq_core::expr::Value {
     rebuild(value, split, Value::List, Value::Dict)
 }
 
+/// The Python value of a form: form's inverse.
+pub fn value(form: &wq_core::expr::Value) -> PyValue {
+    use wq_core::expr::Value;
+    fn split(form: &Value) -> Part<&Value, PyValue> {
+        Part::Leaf(match form {
+            Value::Null => PyValue::Null,
+            Value::Bool(b) => PyValue::Bool(*b),
+            Value::Int(i) => PyValue::Int(*i),
+            Value::BigInt(digits) => PyValue::BigInt(digits.clone()),
+            Value::Float(x) => PyValue::Float(*x),
+            Value::Str(s) => PyValue::Str(s.clone()),
+            Value::List(items) => return Part::List(items.iter().collect()),
+            Value::Dict(pairs) => return Part::Dict(pairs.iter().map(|(k, v)| (k.clone(), v)).collect()),
+        })
+    }
+    rebuild(form, split, PyValue::List, PyValue::Dict)
+}
+
 /// A body as json.loads reads it, refused past MAX_DEPTH levels.
 pub fn loads(text: &str) -> Result<PyValue, DecodeError> {
     loads_within(text, MAX_DEPTH)

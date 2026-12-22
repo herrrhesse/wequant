@@ -20,7 +20,6 @@ from __future__ import annotations
 import datetime as dt
 import gc
 import json
-import shutil
 import tempfile
 from pathlib import Path
 
@@ -29,7 +28,7 @@ import polars as pl
 
 from tools import demo_home
 from tools.app_export.export import export
-from tools.app_export.fixture import KEPT, STAMP, STAMPED, digest
+from tools.app_export.fixture import STAMP, STAMPED, digest, keep
 from wequant.data.schema import DATA_ISSUES
 from wequant.data.store import Store
 from wequant.panel import NotInPanel, load_panel
@@ -128,13 +127,7 @@ def write(out: Path) -> None:
             "sums": _sums(),
         }
         gc.collect()  # Windows keeps a mapped file: drop the panels' arrays before the folder goes
-        (out / "data").mkdir(parents=True)
-        for name in KEPT:
-            source = app / name
-            if source.is_dir():
-                shutil.copytree(source, out / "data" / name)
-            elif source.exists():
-                shutil.copy2(source, out / "data" / name)
+        keep(app, out / "data")
         text = json.dumps(expected, indent=0, ensure_ascii=False) + "\n"
         (out / "expected.json").write_text(text, "utf-8", newline="\n")
 

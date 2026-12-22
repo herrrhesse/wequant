@@ -82,7 +82,7 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
           更改位置…
         </button>
       </div>
-      <ReadFailed of={[status]} />
+      <ReadFailed of={[status, usage]} />
       {chosen !== null && !active && (
         <Confirm
           chosen={chosen}

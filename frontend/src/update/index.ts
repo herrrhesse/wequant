@@ -2,7 +2,7 @@
 // commands and its wq:update event (src-tauri/src/updates.rs), the jobs from jobs_list and the system's message box
 // for the question. Not in a browser: `wequant serve` is updated with the Python package. @tauri-apps/* is loaded on
 // first use, so the web build's main bundle does not carry it.
-import { call, notPorted } from "../api/http";
+import { call } from "../api/http";
 import { confirmed } from "../components/confirmed";
 import { type Busy, type Checked, createUpdates, type Progress, type Updates } from "./flow";
 
@@ -28,15 +28,10 @@ async function install(version: string, progress: (p: Progress) => void): Promis
   }
 }
 
-/** The jobs queued or running. None while the app runs no jobs (wq-service's not_ported). */
+/** The jobs queued or running. An answer that fails, whatever it says, is no "none": it is thrown (Deps.busy). */
 async function busy(): Promise<Busy> {
-  try {
-    const active = (await call("jobs_list", {})).jobs.filter((j) => j.state === "queued" || j.state === "running");
-    return { count: active.length, kinds: [...new Set(active.map((j) => j.kind))] };
-  } catch (e) {
-    if (notPorted(e)) return { count: 0, kinds: [] };
-    throw e;
-  }
+  const active = (await call("jobs_list", {})).jobs.filter((j) => j.state === "queued" || j.state === "running");
+  return { count: active.length, kinds: [...new Set(active.map((j) => j.kind))] };
 }
 
 /** The page runs in a Tauri window. */

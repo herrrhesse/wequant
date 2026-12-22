@@ -26,6 +26,7 @@ export const st = {
   newOne: "新建",
   // A saved strategy that does not open: the heading over the backend's reason.
   openFailed: "打不开这个策略",
+  listUnread: "已保存的策略没有读出来，所以没有打开任何一个。",
   backtest: "回测",
   backtestTitle: "打开回测页，用当前策略设置日期和资金后开始回测",
   saved: "已保存，修改历史里多了一条。",
@@ -181,7 +182,6 @@ export const st = {
     picked: (code: string, role: string) => `${code}：${role}`,
     pickedLine: (score: string, rank: number) => `通过全部条件，综合分 ${score}，第 ${rank} 名`,
     lastRun: "最近一次回测",
-    noRun: "这个策略还没回测过",
     stale: "这次回测之后策略改过，结果按改动前的策略。",
     full: "完整结果 ›",
     shortRange: (y: string) => `回测区间只有 ${y} 年，不到 5 年，结论不稳。`,
@@ -285,6 +285,7 @@ export const st = {
     restore: "恢复这一版",
     close: "关闭",
     none: "还没保存过。",
+    nth: (n: number) => `第 ${n} 版`,
     now: "现在",
     then: "当时",
   },
@@ -295,6 +296,10 @@ export const st = {
     back: "← 回到编辑",
     edit: "编辑",
     savedAt: (at: string) => `保存于 ${at}`,
+    runUnknown: "最近回测：—",
+    runsUnread: "回测记录没有读出来，不知道这些策略最近的回测。",
+    unreadableLabel: "读不出来的策略",
+    unreadable: (n: number) => `有 ${n} 个策略读不出来，文件还在，没有被删除`,
   },
   // Strategy files (F12, S4.10): exporting several, importing with a preview, one of several into the code window.
   files: {
@@ -323,6 +328,7 @@ export const st = {
     errors: (n: number) => `${n} 个错误`,
     renamed: (name: string) => `已有同名，改为 ${name}`,
     nameTaken: "已有同名，导入时会加编号",
+    nameTakenUnreadable: "已有同名，那个策略现在读不出来",
     inLibrary: (names: string) => `库里已经有：${names}`,
     at: (line: number, col: number) => `第 ${line} 行第 ${col} 列`,
     openInCode: "在代码窗口打开",

@@ -23,6 +23,7 @@ from wequant.service.templates import TEMPLATES
 from wequant.strategy import SpecError, SpecErrors, Strategy, parse_form, weight_shares
 from wequant.strategy.form import identity
 from wequant.strategy.library import strategy_hash
+from wequant.strategy.summary import sentence, summary
 
 MAX_RATE_PLACES, MAX_BPS_PLACES, MAX_MIN_COMMISSION = 18, 14, 1e12  # the App's limits (wq-core account/execution.rs)
 VALUES = (0, 1, 5, 999, 1_000_000, 123_456_789, 10**15, 2**62, 2**63 - 1)  # trade values in 厘 for commission()
@@ -60,7 +61,15 @@ def _strategy_case(form: object) -> dict:
         "identity": canonical(identity(strategy.form)),
         "hash": strategy_hash(strategy),
         "shares": shares,
+        "summary": _summary(strategy),
     }
+
+
+def _summary(strategy: Strategy) -> dict:
+    """The Chinese sentence and each fragment: its fields, text and params, a float as its repr."""
+    parts = summary(strategy)
+    told = [[p.loc, p.text, [[name, repr(value)] for name, value in p.params.items()]] for p in parts]
+    return {"text": sentence(parts), "parts": told}
 
 
 def _execution_case(form: object) -> dict:

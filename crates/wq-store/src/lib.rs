@@ -21,6 +21,7 @@ pub mod header;
 pub mod issue_kinds;
 mod lock;
 mod mmap;
+pub mod name;
 pub mod npy;
 pub mod preclose;
 pub mod pytext;

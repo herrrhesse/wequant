@@ -21,8 +21,9 @@ pub const RELIABLE: &str = "reliable";
 /// meta/securities, which repeats the number). Any change to what a version holds takes the next number, and readers
 /// refuse a version of another number by name rather than by whatever field it lacks. 2: meta/securities gained
 /// list_days_bound. 3: the grid gained preclose_source. 4: meta/securities gained delisting. 5: the version file
-/// gained scope (no migration: format 4 was the desktop App's before its release).
-pub const VERSION_FORMAT: u32 = 5;
+/// gained scope. 6: the version file gained name. No migration: formats 4 and 5 were the desktop App's before its
+/// release.
+pub const VERSION_FORMAT: u32 = 6;
 
 /// manifest.json: the version readers open, the one before it, and the versions marked for a further role
 /// (candidate, reliable). Every version one of them names is kept; no other is.
@@ -185,6 +186,8 @@ pub struct CalendarInfo {
 pub struct VersionDoc {
     pub format: u32,
     pub id: u64,
+    /// The display name, YYYYMMDD.N ([`crate::name`]): written once, never changed, one among the kept versions.
+    pub name: String,
     /// The current version when this one was committed.
     pub parent: Option<u64>,
     pub created_at: String,

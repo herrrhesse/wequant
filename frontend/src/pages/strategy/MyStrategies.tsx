@@ -1,6 +1,7 @@
 // "我的策略": every saved strategy with its summary, latest backtest and the "在今日显示" switch. Strategies are
 // chosen with their check boxes and exported as one .json file (with their history versions if asked); a .json file
 // (one strategy or several; an old .wqstrategy too), chosen with 导入… or dropped on the page, opens the import dialog.
+// Strategies whose files do not read are named under the list with the backend's reason, so that none seems deleted.
 import { useEffect, useRef, useState } from "react";
 import { useCall } from "../../api/client";
 import { exportFile } from "../../api/files";
@@ -11,7 +12,9 @@ import { StatusBar } from "../../components/StatusBar";
 import { localTime, pct } from "../../format";
 import { follows, setFollow } from "../../local";
 import { href } from "../../router";
+import { NEWEST_RUNS, noRunOf } from "../../runs/latest";
 import { askImport, setImported, useDragging, useDropTargetOf, useImported } from "../../strategy/fileDrop";
+import { unreadableName, unreadableOf } from "../../strategy/unreadable";
 import { readForImport } from "./StrategyFiles";
 import { st } from "./text";
 
@@ -21,9 +24,11 @@ const STRATEGY_FILES = ".json,.wqstrategy,.txt,application/json,text/plain";
 
 export function MyStrategies() {
   const list = useCall("strategy_list", {});
-  const runs = useCall("runs_list", { limit: 100 });
-  const followed = follows.use();
   const rows = list.data?.rows ?? [];
+  const unreadable = unreadableOf(list.data);
+  // Only with strategies to show them on.
+  const runs = useCall("runs_list", rows.length > 0 ? NEWEST_RUNS : null);
+  const followed = follows.use();
   const [err, setErr] = useState<unknown>(null);
   const [note, setNote] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -117,8 +122,9 @@ export function MyStrategies() {
           </p>
         )}
         {err !== null && <Problem error={err} />}
-        <ReadFailed of={[list]} />
-        {list.isSuccess && rows.length === 0 && (
+        {runs.isError && <span className="small warn-text">{st.list.runsUnread}</span>}
+        <ReadFailed of={[list, runs]} />
+        {list.isSuccess && rows.length === 0 && unreadable.length === 0 && (
           <div className="empty">
             <span>还没有保存过策略。新建一个（可以从模板开始），或者导入别人给你的策略文件。</span>
             <a className="btn push" href={href.newStrategy()}>
@@ -131,7 +137,8 @@ export function MyStrategies() {
             <Item
               key={s.id}
               s={s}
-              run={runs.data?.rows.find((r) => r.saved_as.some((x) => x.id === s.id)) ?? null}
+              run={runs.data?.rows.find((r) => r.saved_as.some((x) => x.id === s.id))}
+              noRun={runs.data ? noRunOf(runs.data) : st.list.runUnknown}
               on={followed.includes(s.id)}
               picked={picked.has(s.id)}
               fresh={!!imported?.ids.includes(s.id)}
@@ -140,12 +147,26 @@ export function MyStrategies() {
             />
           ))}
         </div>
+        {unreadable.length > 0 && (
+          <section className="inner unreadable" aria-label={st.list.unreadableLabel}>
+            <h3 className="small b warn-text">{st.list.unreadable(unreadable.length)}</h3>
+            <ul>
+              {unreadable.map((u) => (
+                <li key={u.id}>
+                  <span className="b">{unreadableName(u)}</span>
+                  <span className="small sub">{u.hint}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
       </section>
     </main>
   );
 }
 
-function Item(props: { s: StrategyInfo; run: RunRow | null; on: boolean; picked: boolean; fresh: boolean; toggle: () => void; exportOne: () => void }) {
+/** run: the strategy's latest backtest among those read; noRun: what is said without one. */
+function Item(props: { s: StrategyInfo; run: RunRow | undefined; noRun: string; on: boolean; picked: boolean; fresh: boolean; toggle: () => void; exportOne: () => void }) {
   const { s, run, on } = props;
   return (
     <div className={`inner strategy-item ${props.picked ? "picked" : ""} ${props.fresh ? "fresh" : ""}`}>
@@ -162,7 +183,7 @@ function Item(props: { s: StrategyInfo; run: RunRow | null; on: boolean; picked:
         {props.fresh && <span className="tag acc">刚导入</span>}
         <span className="push tiny muted">{st.list.savedAt(localTime(s.current_saved_at))}</span>
       </div>
-      <span className="small muted">{run ? `最近回测：年化 ${pct(run.annual_return, 1, true)} · 最大回撤 ${pct(run.max_drawdown, 1)}` : st.preview.noRun}</span>
+      <span className="small muted">{run ? `最近回测：年化 ${pct(run.annual_return, 1, true)} · 最大回撤 ${pct(run.max_drawdown, 1)}` : props.noRun}</span>
       <div className="row">
         <label className="switch card-switch" title={st.followTitle}>
           <input type="checkbox" role="switch" checked={on} onChange={() => setFollow(s.id, !on)} />

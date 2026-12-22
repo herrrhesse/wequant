@@ -6,5 +6,6 @@ pub mod backtest;
 pub mod canonical;
 pub mod expr;
 pub mod formula;
+mod numpy;
 pub mod panel;
 pub mod strategy;

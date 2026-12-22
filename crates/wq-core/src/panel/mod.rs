@@ -113,6 +113,14 @@ impl<'s> Panel<'s> {
         self.rows.start
     }
 
+    /// What the panel's values depend on besides its days and codes (Python's Panel.key): the version's content and
+    /// the anomaly levels read as missing. The content is its version file's digest, not its id, which another data
+    /// directory (or this one rebuilt) can give other data; the file names every data file by its content's sha256,
+    /// so the limit prices and delisting periods are covered too (Python's key adds its rule book and overrides file).
+    pub fn key(&self) -> String {
+        format!("{}-x{}", self.store.digest(), self.excluded.join(","))
+    }
+
     /// The trading day after the panel's last: the store's next one, else the one load was given; None when neither
     /// knows it.
     pub fn after(&self) -> Option<i32> {
@@ -158,7 +166,7 @@ impl<'s> Panel<'s> {
             )));
         };
         memo(&self.grids.adjusted[at], || {
-            Ok(zip(self.raw(field)?, self.factor()?, |v, f| v * f))
+            Ok(self.raw(field)?.zip(self.factor()?, |v, f| v * f))
         })
     }
 
@@ -249,11 +257,7 @@ impl<'s> Panel<'s> {
         let traded = self.traded()?;
         let shape = |m: &Matrix<bool>| (m.rows(), m.cols());
         assert_eq!(shape(mask), shape(traded), "mask shape != panel shape");
-        Ok(zip(
-            traded,
-            mask,
-            |t, m| if t { f64::from(u8::from(m)) } else { f64::NAN },
-        ))
+        Ok(traded.zip(mask, |t, m| if t { f64::from(u8::from(m)) } else { f64::NAN }))
     }
 
     // ------------------------------------------------------------ limits
@@ -282,23 +286,23 @@ impl<'s> Panel<'s> {
     /// Closed at the up limit; never where no limit applies or it is unknown.
     pub fn limit_up(&self) -> Result<&Matrix<bool>> {
         memo(&self.grids.limit_masks[1], || {
-            Ok(zip(self.raw("close")?, self.limit_up_price()?, |c, p| c == p))
+            Ok(self.raw("close")?.zip(self.limit_up_price()?, |c, p| c == p))
         })
     }
 
     /// Closed at the down limit; never where no limit applies or it is unknown.
     pub fn limit_down(&self) -> Result<&Matrix<bool>> {
         memo(&self.grids.limit_masks[2], || {
-            Ok(zip(self.raw("close")?, self.limit_down_price()?, |c, p| c == p))
+            Ok(self.raw("close")?.zip(self.limit_down_price()?, |c, p| c == p))
         })
     }
 
     /// 一字板: high == low and closed at a limit.
     pub fn limit_locked(&self) -> Result<&Matrix<bool>> {
         memo(&self.grids.limit_masks[3], || {
-            let flat = zip(self.raw("high")?, self.raw("low")?, |h, l| h == l);
-            let at_limit = zip(self.limit_up()?, self.limit_down()?, |u, d| u || d);
-            Ok(zip(&flat, &at_limit, |f, a| f && a))
+            let flat = self.raw("high")?.zip(self.raw("low")?, |h, l| h == l);
+            let at_limit = self.limit_up()?.zip(self.limit_down()?, |u, d| u || d);
+            Ok(flat.zip(&at_limit, |f, a| f && a))
         })
     }
 
@@ -388,13 +392,6 @@ fn memo<T>(cell: &OnceLock<T>, build: impl FnOnce() -> Result<T>) -> Result<&T> 
     }
     let built = build()?;
     Ok(cell.get_or_init(|| built))
-}
-
-/// f of two matrices of the same shape, cell by cell.
-fn zip<A: Copy, B: Copy, C: Copy>(a: &Matrix<A>, b: &Matrix<B>, f: impl Fn(A, B) -> C) -> Matrix<C> {
-    assert_eq!((a.rows(), a.cols()), (b.rows(), b.cols()), "matrix shapes differ");
-    let data = a.data().iter().zip(b.data()).map(|(&x, &y)| f(x, y)).collect();
-    Matrix::new(a.rows(), a.cols(), data)
 }
 
 /// A tuple of names as Python shows it: ('open', 'high').

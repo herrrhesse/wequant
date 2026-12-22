@@ -9,7 +9,7 @@ import type { BuildEstimate, DataScope, PoolStock, UnparsedItem } from "../../ap
 import { FileButton } from "../../components/FileButton";
 import { useScopes } from "../../components/IndexSeg";
 import { about } from "../../components/JobBar";
-import { Problem } from "../../components/Problem";
+import { Problem, ReadFailedLine } from "../../components/Problem";
 import { readText, Unparsed } from "../../components/Unparsed";
 import { show } from "../../format";
 import type { Years } from "./SetupPage";
@@ -69,7 +69,8 @@ export function ScopeChoice({ years, pick, setPick }: { years: Years; pick: Pick
   const zz500 = useEstimate(years, { all: false, indexes: ["000905.SH"], stocks: [] });
   const byIndex: Record<string, BuildEstimate | undefined> = { "000300.SH": hs300.data, "000905.SH": zz500.data };
   const own = useEstimate(years, pick.list.length ? { all: false, indexes: [], stocks: pick.list.map((s) => s.code) } : null);
-  const problem = all.error ?? hs300.error ?? zz500.error;
+  // What is chosen, as the step below adds it up (both indexes together, say).
+  const total = useEstimate(years, scopeOf(pick));
   const toggle = (ix: ScopeIndex) => {
     const on = pick.choice === "indexes" ? pick.indexes : [];
     setPick({ ...pick, choice: "indexes", indexes: on.includes(ix) ? on.filter((i) => i !== ix) : [...on, ix] });
@@ -98,7 +99,7 @@ export function ScopeChoice({ years, pick, setPick }: { years: Years; pick: Pick
           {pick.list.length > 0 ? <Cost est={own.data} label={`${name("stocks")}的股票数和耗时`} /> : <span className="small scope-cost muted">还没有名单</span>}
         </button>
       </div>
-      {problem && <Problem error={problem} />}
+      <ReadFailedLine of={[all, hs300, zz500, own, total]} what="股票数和预计耗时" />
       {pick.choice === "indexes" && pick.indexes.length === 0 && <span className="small warn-text">至少选一项：沪深全部、一个指数或一份名单。</span>}
       {pick.choice === "stocks" && <OwnList pick={pick} setPick={setPick} />}
       <span className="small sub">先下载一部分股票会快很多，之后随时可以在数据页扩大范围。</span>

@@ -73,6 +73,9 @@ pub const EXCHANGES: &[&str] = &["SH", "SZ", "BJ"];
 /// The codes member@ takes: the offered indexes (CSI 300, CSI 500), then the legacy ones.
 pub const INDEXES: &[&str] = &["000300.SH", "000905.SH", "000906.SH", "000852.SH", "000985.SH"];
 
+/// The indexes whose members the store keeps under another code (wequant.data.indexes.STORED_AS).
+pub const STORED_AS: &[(&str, &str)] = &[("000300.SH", "399300.SZ")];
+
 /// The parameterised fields name@param: their kind and parameters.
 pub const FAMILIES: &[(&str, Kind, &[&str])] = &[
     ("board", Bool, BOARDS),

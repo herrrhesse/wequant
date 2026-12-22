@@ -14,6 +14,7 @@ import { cnDate, tx, weekday } from "../../text";
 import { pct, tone } from "../../format";
 import { st } from "../strategy/text";
 import { runName } from "../../runs/compare";
+import { strategyNames, unreadableName, unreadableOf } from "../../strategy/unreadable";
 import { tt } from "./text";
 
 export function TodayPage() {
@@ -118,6 +119,8 @@ function Followed() {
   const status = useCall("data_status", {});
   const byId = new Map((list.data?.rows ?? []).map((s) => [s.id, s]));
   const shown = ids.map((id) => byId.get(id)).filter((s): s is StrategyInfo => !!s);
+  // Followed, but its files do not read: said here, as it would else be missing without a word.
+  const unreadable = unreadableOf(list.data).filter((u) => ids.includes(u.id));
   const day = status.data?.last_trade_date;
   return (
     <section className="card" aria-label={tt.follow.title}>
@@ -128,7 +131,7 @@ function Followed() {
       </div>
       {list.isPending && <span className="note">{tx.app.loading}</span>}
       <ReadFailed of={[list]} />
-      {list.isSuccess && shown.length === 0 && (
+      {list.isSuccess && shown.length === 0 && unreadable.length === 0 && (
         <div className="empty">
           <span>{tt.follow.empty}</span>
           <a className="btn push" href={href.strategy()}>
@@ -143,6 +146,12 @@ function Followed() {
           ))}
         </div>
       )}
+      {unreadable.map((u) => (
+        <div key={u.id} className="inner follow-unreadable">
+          <span className="b">{tx.unreadable.option(unreadableName(u))}</span>
+          <span className="small sub">{u.hint}</span>
+        </div>
+      ))}
     </section>
   );
 }
@@ -196,7 +205,7 @@ function FollowCard({ s }: { s: StrategyInfo }) {
 function RecentRuns() {
   const runs = useCall("runs_list", { limit: 5 });
   const list = useCall("strategy_list", {});
-  const names = new Map((list.data?.rows ?? []).map((s) => [s.id, s.name]));
+  const names = strategyNames(list.data);
   return (
     <section className="card" aria-label={tt.runs.title}>
       <div className="card-head">

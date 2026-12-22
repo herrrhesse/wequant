@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+wq-kernels = { path = "../wq-kernels" }
 wq-store = { path = "../wq-store" }
 
 [dev-dependencies]

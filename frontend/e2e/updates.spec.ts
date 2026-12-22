@@ -167,6 +167,30 @@ test("新版本: while a job runs nothing is installed or asked; once it has end
   await expect(bar(page).getByRole("status")).toContainText("正在下载 WeQuant 0.2.0：50%");
 });
 
+test.describe("jobs that cannot be listed", () => {
+  // The failures are on purpose; Chrome logs each.
+  test.use({ allowConsole: [/status of (422|500)/] });
+
+  test("新版本: whether a job runs is then not known, whatever the failure: nothing is asked or installed, and it says so", async ({ page }) => {
+    const asked = questions(page);
+    asked.yes = true;
+    let code = "not_ported";
+    await page.route("**/api/jobs_list", (route) => {
+      const detail = [{ code, message: "failed on purpose in the test", loc: [], path: null, position: null, hint: null }];
+      return route.fulfill({ status: code === "internal" ? 500 : 422, json: { name: code === "internal" ? "INTERNAL" : "USAGE", exit: 2, message: "failed on purpose in the test", detail, complete: true } });
+    });
+    await fakeApp(page, FOUND);
+    for (code of ["not_ported", "internal"]) {
+      await page.goto("#/");
+      await page.reload();
+      await bar(page).getByRole("button", { name: "安装新版本…" }).click();
+      await expect(bar(page).getByRole("alert"), code).toContainText("没能确认有没有后台任务在运行，为了不打断任务没有安装。");
+      expect(asked.said, code).toEqual([]);
+      expect((await fake(page)).installs, code).toEqual([]);
+    }
+  });
+});
+
 test("新版本: 不等了 stops waiting for the job: nothing is asked when it ends", async ({ page }) => {
   const asked = questions(page);
   const end = await backtestRunning(page);

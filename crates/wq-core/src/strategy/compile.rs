@@ -1,5 +1,6 @@
 //! A strategy as the roots select evaluates (wequant/strategy/compile.py): the pool is the universe and the pool
-//! items, and every cross-sectional operator in a condition, factor or formula ranks within it.
+//! items, and every cross-sectional operator in a condition, factor or formula ranks within it. A simple comparison
+//! also names the side whose value a screen shows.
 
 use crate::expr::vocab::CROSS_SECTIONAL;
 use crate::expr::{Arg, Expr, ExprError, Input, Node, Value};
@@ -91,4 +92,106 @@ fn wrapped(expr: &Expr, pool: &Expr) -> Result<Option<Expr>, ExprError> {
         return Ok(None);
     }
     Expr::op(name, inputs).map(Some)
+}
+
+/// The expressions a strategy evaluates, by name; the conditions, factors and formula ranking within the pool.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Roots {
+    /// The scope as "universe", then each pool item.
+    pub family: Vec<(String, Expr)>,
+    pub pool: Expr,
+    /// Each enabled step's condition.
+    pub conditions: Vec<(String, Expr)>,
+    /// Each enabled factor.
+    pub factors: Vec<(String, Expr)>,
+    pub formula: Option<Expr>,
+}
+
+impl Roots {
+    pub fn of(strategy: &Strategy) -> Result<Roots, ExprError> {
+        let pool = pool_expr(strategy)?;
+        let within = |name: &str, expr: &Expr| Ok((name.to_string(), wrap(expr, &pool)?));
+        let mut family = vec![("universe".to_string(), scope(strategy)?)];
+        family.extend(
+            pool_items(strategy)?
+                .into_iter()
+                .map(|(name, item)| (name.to_string(), item)),
+        );
+        let steps = strategy.steps();
+        let conditions = steps.iter().filter_map(|step| Some(within(step.name, step.expr?)));
+        let factors = strategy.ranking().into_iter().map(|f| within(&f.name, &f.expr.expr));
+        let formula = strategy.formula.as_ref().map(|formula| wrap(&formula.expr, &pool));
+        Ok(Roots {
+            family,
+            conditions: conditions.collect::<Result<_, _>>()?,
+            factors: factors.collect::<Result<_, _>>()?,
+            formula: formula.transpose()?,
+            pool,
+        })
+    }
+
+    /// Every root by name, in Python's order (expressions): the family, "pool", conditions, factors, "formula".
+    pub fn all(&self) -> Vec<(&str, &Expr)> {
+        fn named(roots: &[(String, Expr)]) -> impl Iterator<Item = (&str, &Expr)> {
+            roots.iter().map(|(name, expr)| (name.as_str(), expr))
+        }
+        let mut all: Vec<_> = named(&self.family).collect();
+        all.push(("pool", &self.pool));
+        all.extend(named(&self.conditions).chain(named(&self.factors)));
+        all.extend(self.formula.iter().map(|formula| ("formula", formula)));
+        all
+    }
+}
+
+/// The node with this key is expr or one of its subexpressions.
+pub fn contains(expr: &Expr, key: &str) -> bool {
+    let Node::Op { args, .. } = expr.node() else {
+        return expr.key() == key;
+    };
+    expr.key() == key || args.iter().any(|arg| matches!(arg, Arg::Expr(a) if contains(a, key)))
+}
+
+/// A simple comparison: its expression side against a constant, or between two constants.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Comparison {
+    pub side: Expr,
+    /// gt, ge, lt, le, eq or between.
+    pub op: &'static str,
+    pub threshold: f64,
+    /// The upper constant of between.
+    pub threshold_hi: Option<f64>,
+}
+
+/// expr as a simple comparison, its constant on the right; None for any other shape.
+pub fn comparison(expr: &Expr) -> Option<Comparison> {
+    let Node::Op { name, args, .. } = expr.node() else {
+        return None;
+    };
+    let (side, op, threshold, threshold_hi) = match (*name, args.as_slice()) {
+        ("BETWEEN", [Arg::Expr(side), Arg::Float(a), Arg::Float(b)]) => {
+            let (low, high) = if b < a { (b, a) } else { (a, b) };
+            (side, "between", *low, Some(*high))
+        }
+        (_, [Arg::Expr(side), Arg::Float(constant)]) => (side, compared(name)?.0, *constant, None),
+        (_, [Arg::Float(constant), Arg::Expr(side)]) => (side, compared(name)?.1, *constant, None),
+        _ => return None,
+    };
+    Some(Comparison {
+        side: side.clone(),
+        op,
+        threshold,
+        threshold_hi,
+    })
+}
+
+/// A comparison operator's name with its constant on the right, and with it moved there from the left.
+fn compared(name: &str) -> Option<(&'static str, &'static str)> {
+    match name {
+        "GT" => Some(("gt", "lt")),
+        "GE" => Some(("ge", "le")),
+        "LT" => Some(("lt", "gt")),
+        "LE" => Some(("le", "ge")),
+        "EQ" => Some(("eq", "eq")),
+        _ => None,
+    }
 }

@@ -1,9 +1,12 @@
 //! The panel against Python's (tools/diff/panel_fixtures.py): the whole demo home exported to the App format, read
 //! panel by panel; every matrix compared cell for cell by its sha256, and every error by its words.
 
-use std::fs;
-use std::path::{Path, PathBuf};
+mod common;
 
+use std::fs;
+use std::path::Path;
+
+use common::Scratch;
 use serde_json::{Value, json};
 use wq_core::panel::{Load, Panel, PanelError, Period};
 use wq_store::date::{iso, parse_iso};
@@ -23,41 +26,6 @@ fn fixture() -> &'static Path {
         );
     }
     root
-}
-
-/// A copy of the fixture's data directory: opening a version writes its reader lock, which must not land in the
-/// source tree.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Scratch {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let to = std::env::temp_dir().join(format!("wq-panel-fixture-{}-{nanos}", std::process::id()));
-        copy_dir(&fixture().join("data"), &to);
-        Scratch(to)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn copy_dir(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_dir(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), &target).unwrap();
-        }
-    }
 }
 
 fn expected() -> Value {
@@ -131,7 +99,7 @@ fn mask_digest(m: &Matrix<bool>) -> String {
 
 #[test]
 fn every_panel_reads_what_the_python_panel_reads() {
-    let copy = Scratch::new();
+    let copy = Scratch::of(&fixture().join("data"), "panel");
     let store = Store::open(&copy.0).unwrap();
     let panels = expected()["panels"].as_array().unwrap().clone();
     let mut compared = 0;
@@ -254,7 +222,7 @@ fn compare_periods(panel: &Panel, period: Period, expected: &Value, name: &str) 
 /// App's axis orders them by first day, so the fixture's panel of every code tells the two apart.
 #[test]
 fn a_panel_of_every_code_is_in_python_s_column_order_not_the_axis_s() {
-    let copy = Scratch::new();
+    let copy = Scratch::of(&fixture().join("data"), "panel");
     let store = Store::open(&copy.0).unwrap();
     let panel = Panel::load(&store, Load::default()).unwrap();
     let python = strings(&expected()["panels"][0]["codes"]);
@@ -280,7 +248,7 @@ fn a_panel_of_every_code_is_in_python_s_column_order_not_the_axis_s() {
 
 #[test]
 fn a_load_or_a_field_python_refuses_is_refused_in_python_s_words() {
-    let copy = Scratch::new();
+    let copy = Scratch::of(&fixture().join("data"), "panel");
     let store = Store::open(&copy.0).unwrap();
     let expected = expected();
     for case in expected["load_errors"].as_array().unwrap() {
@@ -333,7 +301,7 @@ fn commit_changing(root: &Path, changed: &str, put: impl FnOnce(&Store, &mut Wri
 /// of the version's panels: not among every code, and unknown when asked for.
 #[test]
 fn a_code_on_the_axis_the_version_does_not_hold_is_not_in_its_panel() {
-    let copy = Scratch::new();
+    let copy = Scratch::of(&fixture().join("data"), "panel");
     let dropped = "600070.SH";
     commit_changing(&copy.0, fields::SECURITIES, |base, writer| {
         let mut securities = base.securities().unwrap().to_vec();
@@ -368,7 +336,7 @@ fn a_code_on_the_axis_the_version_does_not_hold_is_not_in_its_panel() {
 /// below the down limit, which the App's checks would void but a version can hold, is at neither.
 #[test]
 fn a_close_past_a_limit_is_at_neither_limit() {
-    let copy = Scratch::new();
+    let copy = Scratch::of(&fixture().join("data"), "panel");
     let code = "000071.SZ";
     let (above, below) = (100, 101); // two rows where a limit applies
     commit_changing(&copy.0, "close", |base, writer| {
@@ -443,7 +411,7 @@ fn rows(found: &Value) -> Vec<(String, String, String, String, String)> {
 /// Python's words; without an excluded level the grids read as ever.
 #[test]
 fn a_kind_without_a_class_is_refused_in_python_s_words() {
-    let copy = Scratch::new();
+    let copy = Scratch::of(&fixture().join("data"), "panel");
     let case = expected()["unclassified"].clone();
     with_issues(&copy.0, &rows(&case["rows"]));
     let store = Store::open(&copy.0).unwrap();
@@ -470,7 +438,7 @@ fn a_kind_without_a_class_is_refused_in_python_s_words() {
 /// without (a row of no stock's, a field no run reads) marks no cell, where a wequant kind without a class is refused.
 #[test]
 fn the_app_s_own_kinds_are_anomalies_by_their_class() {
-    let copy = Scratch::new();
+    let copy = Scratch::of(&fixture().join("data"), "panel");
     let added = [
         ("bars", "600060.SH", "2024-06-04", "price_order", "flagged"),
         ("bars", "600060.SH", "2024-06-05", "code_malformed", "row_dropped"),
@@ -520,7 +488,7 @@ fn the_app_s_own_kinds_are_anomalies_by_their_class() {
 /// the anomalies, never silently counted on no day.
 #[test]
 fn an_issue_dated_no_date_is_refused() {
-    let copy = Scratch::new();
+    let copy = Scratch::of(&fixture().join("data"), "panel");
     let bad = (
         "bars".into(),
         "600060.SH".into(),

@@ -276,6 +276,9 @@ export interface ServiceModels {
   TrialRequest?: TrialRequest;
   TrialRow?: TrialRow;
   UnparsedItem?: UnparsedItem;
+  UnreadableDataVersion?: UnreadableDataVersion;
+  UnreadableStrategy?: UnreadableStrategy;
+  UnreadableVersion?: UnreadableVersion;
   UpdateRequest?: UpdateRequest;
   UpdateResult?: UpdateResult;
   UsageRequest?: UsageRequest;
@@ -1762,6 +1765,11 @@ export interface DataStatus {
    * The same versions with their names and reasons, newest first.
    */
   version_list: VersionInfo[];
+  /**
+   * Older versions the store keeps whose record does not read, oldest first: versions and version_list leave them out,
+   * and the next data update fails on them; left out when there is none.
+   */
+  unreadable_versions?: UnreadableDataVersion[];
   created_at: string;
   last_trade_date: string | null;
   /**
@@ -1814,6 +1822,19 @@ export interface VersionInfo {
    * Kept by every cleanup.
    */
   pinned: boolean;
+}
+/**
+ * A kept version whose record does not read (the App's own model).
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "UnreadableDataVersion".
+ */
+export interface UnreadableDataVersion {
+  id: number;
+  /**
+   * What it means, in one Chinese sentence for the user.
+   */
+  hint: string;
 }
 /**
  * One table of the version.
@@ -5776,6 +5797,31 @@ export interface StrategyInfo {
  */
 export interface StrategyList {
   rows: StrategyInfo[];
+  /**
+   * Saved strategies the App cannot open, by id, archived ones too; left out when there is none.
+   */
+  unreadable?: UnreadableStrategy[];
+}
+/**
+ * A saved strategy the App cannot open (the App's own model).
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "UnreadableStrategy".
+ */
+export interface UnreadableStrategy {
+  id: string;
+  /**
+   * null: its meta.json gives no name.
+   */
+  name: string | null;
+  /**
+   * hash_mismatch: none of its version files reads; bad_file: a newer WeQuant saved it.
+   */
+  code: string;
+  /**
+   * Why, in one Chinese sentence for the user.
+   */
+  hint: string;
 }
 /**
  * List saved strategies.
@@ -5864,6 +5910,11 @@ export interface StrategyVersions {
   name: string;
   archived: boolean;
   rows: VersionInfo1[];
+  /**
+   * Versions whose file does not read, oldest first, whether rows lists them or not: strategy_show refuses them; left
+   * out when there is none.
+   */
+  unreadable?: UnreadableVersion[];
 }
 /**
  * One saved version.
@@ -5882,6 +5933,19 @@ export interface VersionInfo1 {
   note: string | null;
   current: boolean;
   mode: "form" | "code";
+}
+/**
+ * A saved version whose file does not read (the App's own model).
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "UnreadableVersion".
+ */
+export interface UnreadableVersion {
+  n: number;
+  /**
+   * Why, in one Chinese sentence for the user.
+   */
+  hint: string;
 }
 /**
  * Forward-adjusted prices to the store's last day (raw × factor ÷ that day's factor): only for comparing price

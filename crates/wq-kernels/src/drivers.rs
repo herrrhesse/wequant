@@ -136,6 +136,6 @@ fn scatter(result: &[f64], x: &[f64], y: Option<&[f64]>, out: &mut [f64]) {
 }
 
 /// Whether x is laid out column by column (numpy's f_contiguous).
-fn fortran(x: &ArrayView2<f64>) -> bool {
+pub(crate) fn fortran(x: &ArrayView2<f64>) -> bool {
     x.t().is_standard_layout()
 }

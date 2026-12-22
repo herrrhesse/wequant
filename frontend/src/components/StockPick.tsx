@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useCall } from "../api/client";
 import { useDebounced } from "../hooks";
+import { SearchFailed } from "./Problem";
 
 export function StockPick({ label, code, name, onPick }: { label: string; code: string | null; name?: string | null; onPick: (code: string, name: string | null) => void }) {
   const [q, setQ] = useState("");
@@ -34,6 +35,7 @@ export function StockPick({ label, code, name, onPick }: { label: string; code: 
           if (e.key === "Escape") setOpen(false);
         }}
       />
+      {open && query && found.isError && <SearchFailed />}
       {open && query && found.data && (
         <div className="search-pop" role="listbox" aria-label={label}>
           {rows.map((r) => (

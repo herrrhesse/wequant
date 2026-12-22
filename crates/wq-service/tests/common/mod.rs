@@ -34,6 +34,7 @@ pub fn app_data(dir: &Path, listed: &[&str], written: &[&str]) -> u64 {
     let version = VersionDoc {
         format: VERSION_FORMAT,
         id: 1,
+        name: "20261213.1".into(),
         parent: None,
         created_at: "2026-12-13T00:00:00+00:00".into(),
         reason: Reason {

@@ -4,6 +4,7 @@ import { useDebounced } from "../hooks";
 import type { Conv, Theme } from "../prefs";
 import { href, type Page } from "../router";
 import { tx } from "../text";
+import { SearchFailed } from "./Problem";
 
 const NAV: [Exclude<Page, "stock">, string, string][] = [
   ["today", tx.nav.today, href.today()],
@@ -120,6 +121,7 @@ function Search({ from }: { from: Page }) {
           if (e.key === "Escape") setOpen(false);
         }}
       />
+      {open && query && found.isError && <SearchFailed />}
       {open && query && found.data && (
         <div className="search-pop" role="listbox" aria-label={tx.search.label}>
           {rows.map((r) => (

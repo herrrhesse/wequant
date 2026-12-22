@@ -33,6 +33,10 @@ license = "MIT"
 repository = "https://github.com/herrrhesse/wequant"
 publish = false
 
+# Shared by the crates that work in parallel, so they share one thread pool.
+[workspace.dependencies]
+rayon = "1.12.0"
+
 [workspace.lints.rust]
 unsafe_code = "deny"
 

@@ -1,10 +1,12 @@
 // A small daily K-line of the last 60 trading days up to a date, drawn from data bars (prices as the backend gave).
 import { useCall } from "../../api/client";
+import { ReadFailedLine } from "../../components/Problem";
 
 export function MiniK({ code, end }: { code: string; end: string }) {
   const start = new Date(Date.parse(`${end}T00:00:00Z`) - 100 * 864e5).toISOString().slice(0, 10);
   const bars = useCall("data_bars", { codes: [code], start, end, fields: ["open", "high", "low", "close"] });
   const rows = (bars.data?.rows ?? []).filter((r) => r.status === "traded").slice(-60);
+  if (bars.isError) return <ReadFailedLine of={[bars]} what="K 线" />;
   if (rows.length < 2) return <div className="mini-k" />;
   const v = (r: (typeof rows)[number], k: string) => r.values[k] ?? Number.NaN;
   const lo = Math.min(...rows.map((r) => v(r, "low")));

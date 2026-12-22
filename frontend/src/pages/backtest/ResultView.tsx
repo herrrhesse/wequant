@@ -6,7 +6,7 @@ import { commandOf, useCall } from "../../api/client";
 import type { RunDetail } from "../../api/types.gen";
 import { cssVar, EChart } from "../../components/EChart";
 import { useScopes } from "../../components/IndexSeg";
-import { Problem } from "../../components/Problem";
+import { Problem, ReadFailedLine } from "../../components/Problem";
 import { SCOPE_WARNINGS, WarningText } from "../../components/WarningText";
 import { localTime } from "../../format";
 import { href } from "../../router";
@@ -62,6 +62,8 @@ export function ResultView({ id, day, nameOf }: { id: string; day: string | null
           )}
         </div>
         {changed && <span className="warnbox">这次回测之后策略改过，结果按回测时的策略。</span>}
+        {/* Whether it changed is then not known. */}
+        <ReadFailedLine of={[now]} what="现在保存的策略" />
         {benchFrom === null && run.daily.length > 0 && (
           <span className="warnbox" role="note" aria-label="基准线">
             {scopeName(run.benchmark!)}在回测期间没有数据，所以画不出基准线和超额。

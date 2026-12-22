@@ -8,7 +8,7 @@ import type { PoolOut, PoolStock, UnparsedItem } from "../api/types.gen";
 import { useDebounced } from "../hooks";
 import { confirmed } from "./confirmed";
 import { FileButton } from "./FileButton";
-import { Problem } from "./Problem";
+import { Problem, SearchFailed } from "./Problem";
 import { readText, Unparsed } from "./Unparsed";
 
 const INDEXES = ["000300.SH", "000905.SH"] as const;
@@ -71,6 +71,8 @@ export function PoolEditor({ id, onClose, onSaved }: { id: string | null; onClos
   };
   const allPicked = list.length > 0 && list.every((s) => picked.has(s.code));
   const loading = !!id && loaded.isPending;
+  // A pool that did not read is not an empty one: saved from here, it would replace the stocks it has.
+  const unread = !!id && !loaded.data && loaded.isError;
 
   return (
     <div className="modal-back" role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -83,6 +85,8 @@ export function PoolEditor({ id, onClose, onSaved }: { id: string | null; onClos
         </div>
         {loading ? (
           <span className="note">正在读取…</span>
+        ) : unread ? (
+          <Problem error={loaded.error} />
         ) : (
           <>
             <label className="row small">
@@ -92,6 +96,7 @@ export function PoolEditor({ id, onClose, onSaved }: { id: string | null; onClos
             <div className="pool-tools">
               <div className="search pool-search">
                 <input className="input" type="search" aria-label="添加股票" placeholder="添加：输入代码或名称" value={q} onChange={(e) => setQ(e.target.value)} />
+                {query && found.isError && <SearchFailed />}
                 {query && found.data && (
                   <div className="search-pop" role="listbox" aria-label="添加股票">
                     {found.data.rows.map((r) => (

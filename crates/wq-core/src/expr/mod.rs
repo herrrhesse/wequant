@@ -1,10 +1,19 @@
-//! Signal expressions (wequant/expr): checked trees of panel fields and operators, with one canonical JSON form.
+//! Signal expressions (wequant/expr): checked trees of panel fields and operators, with one canonical JSON form, and
+//! their values on a panel.
 
+mod apply;
+mod cache;
+mod evaluate;
+mod grid;
+mod leaves;
 mod lookback;
 mod tree;
 mod value;
 pub mod vocab;
 
+pub use cache::{Cache, MAX_BYTES, panel_key};
+pub use evaluate::{EvalError, evaluate, evaluate_all};
+pub use grid::Grid;
 pub use lookback::{fields, lookback, periods};
 pub use tree::{Arg, Expr, ExprError, Input, MAX_BARS, MAX_DEPTH, MAX_NODES, Node, from_form, is_code};
 pub use value::Value;

@@ -7,6 +7,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 import secrets
 import struct
 from collections.abc import Iterator
@@ -21,9 +22,9 @@ HEADER_FORMAT = 1  # the .bin header's format version
 MANIFEST_FORMAT = 2  # manifest.json's; 2: marks (candidate, reliable), ruled_out and last_id
 # A version's format, as wq-store's VERSION_FORMAT: versions/<id>.json and everything it lists (meta/securities repeats
 # it). Any change to what a version holds takes the next number. 2: meta/securities gained list_days_bound; 3: the grid
-# gained preclose_source; 4: meta/securities gained delisting; 5: the version file gained scope (no migration: format 4
-# was the desktop App's before its release).
-VERSION_FORMAT = 5
+# gained preclose_source; 4: meta/securities gained delisting; 5: the version file gained scope; 6: it gained name. No
+# migration: formats 4 and 5 were the desktop App's before its release.
+VERSION_FORMAT = 6
 HEADER = 64
 ENTRY = 32
 KIND_GRID, KIND_TABLE = 1, 2
@@ -334,6 +335,49 @@ def read_grid(root: Path, doc: dict, name: str, rows: slice | None = None) -> np
     return out
 
 
+# ------------------------------------------------------------ version names
+
+
+_NAME = re.compile(r"([0-9]{8})\.([1-9][0-9]*)")
+
+
+def name_parts(name: str) -> tuple[str, int] | None:
+    """A version name's day and number, as wq-store's name::parts; None when it is not YYYYMMDD.N."""
+    found = _NAME.fullmatch(name)
+    if found is None or int(found[2]) >= 2**32:
+        return None
+    try:
+        dt.date.fromisoformat(found[1])
+    except ValueError:
+        return None
+    return found[1], int(found[2])
+
+
+def names(root: Path) -> list[str]:
+    """The names of the versions on disk: the kept ones and those a reader still holds."""
+    found = []
+    for version in version_ids(root):
+        try:
+            found.append(read_version(root, version)["name"])
+        except (OSError, ValueError):  # a version no longer kept: the clean-up reads every kept one
+            pass
+    return found
+
+
+def new_name(day: str, taken: list[str], wanted: str | None = None) -> str:
+    """wanted, the name the version has where it comes from, unless a version here has it; else its day's (day's,
+    without one) next number: one past the highest that taken gives the day."""
+    if wanted is not None:
+        parts = name_parts(wanted)
+        if parts is None:
+            raise ValueError(f"{wanted!r} is no version name (YYYYMMDD.N)")
+        if wanted not in taken:
+            return wanted
+        day = parts[0]
+    numbers = [parts[1] for parts in map(name_parts, taken) if parts is not None and parts[0] == day]
+    return f"{day}.{max(numbers, default=0) + 1}"
+
+
 # ------------------------------------------------------------ writing
 
 
@@ -458,9 +502,11 @@ class Writer:
         derived=None,
         created_at: str | None = None,
         scope: dict | None = None,
+        name: str | None = None,
     ) -> int:
         """Write versions/<id>.json, then manifest.json; drop the version no role keeps any more. scope is the version's
-        scope key, as a WeQuant manifest's; None writes none (every stock from the first day)."""
+        scope key, as a WeQuant manifest's; None writes none (every stock from the first day). name is the name the version
+        has where it comes from, kept unless a version here has it (new_name); None: named as wq-store names its own."""
         missing = [r for r in [*TABLES, SECURITIES, ISSUES] if r not in self.files] + [
             f.name for f in FIELDS if f.name not in self.grid
         ]
@@ -469,11 +515,14 @@ class Writer:
         found = [*version_ids(self.root), *_kept(self.manifest), self.manifest["last_id"] if self.manifest else 0]
         version = max(found) + 1  # never a dropped version's id
         current = self.manifest["current"] if self.manifest else None
+        created_at = created_at or dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+        day = (iso(self.calendar[-1]) if len(self.calendar) else created_at[:10]).replace("-", "")
         doc = {
             "format": VERSION_FORMAT,
             "id": version,
+            "name": new_name(day, names(self.root), name),
             "parent": current,
-            "created_at": created_at or dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
+            "created_at": created_at,
             "reason": {"code": reason, "params": params or {}},
             "source": source,
             "derived": derived,

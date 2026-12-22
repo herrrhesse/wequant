@@ -14,6 +14,7 @@ import { WarningText } from "../../components/WarningText";
 import { pct } from "../../format";
 import { useLabels } from "../../labels";
 import { href, type Route } from "../../router";
+import { unreadableName, unreadableOf } from "../../strategy/unreadable";
 import { tx } from "../../text";
 import { useUi } from "../../ui";
 import { stepName } from "../strategy/Preview";
@@ -44,13 +45,16 @@ export function PicksPage({ route }: { route: PicksRoute }) {
   const ui = useUi();
   const L = useLabels();
   const list = useCall("strategy_list", {});
-  const calendar = useCall("data_calendar", {});
   const stored = readPageDraft();
   // What is computed is what the selector shows: the draft when asked for, or when nothing is saved yet.
   const useDraft = !!stored && (route.draft || (!route.id && list.isSuccess && list.data.rows.length === 0));
   const d = useDraft ? stored : null;
   const id = useDraft ? null : (route.id ?? list.data?.rows[0]?.id ?? null);
   const nothing = list.isSuccess && list.data.rows.length === 0 && !stored && !route.id;
+  const unreadable = unreadableOf(list.data);
+  const unreadableIn = unreadable.find((u) => u.id === id);
+  // Only with something to pick from: without it the page shows no decision day.
+  const calendar = useCall("data_calendar", id || d ? {} : null);
   const saved = useCall("strategy_show", id ? { id, n: route.n } : null);
   const base: StrategySpec | null = d?.spec ?? saved.data?.strategy ?? null;
   const baseName = d?.name ?? saved.data?.name ?? "";
@@ -90,9 +94,9 @@ export function PicksPage({ route }: { route: PicksRoute }) {
         <StatusBar />
         <section className="card" aria-label="选股设置">
           <div className="empty">
-            <span>还没有策略。先在策略页新建一个策略，这里就能看到它在某一天选出的股票。</span>
-            <a className="btn push" href={href.newStrategy()}>
-              去策略页新建
+            <span>{unreadable.length > 0 ? tx.unreadable.all : "还没有策略。先在策略页新建一个策略，这里就能看到它在某一天选出的股票。"}</span>
+            <a className="btn push" href={unreadable.length > 0 ? href.strategy(null, true) : href.newStrategy()}>
+              {unreadable.length > 0 ? tx.unreadable.why : "去策略页新建"}
             </a>
           </div>
         </section>
@@ -108,8 +112,9 @@ export function PicksPage({ route }: { route: PicksRoute }) {
             策略
             <select className="select" aria-label="策略" value={useDraft ? "__draft" : (id ?? "")} onChange={(e) => (e.target.value === "__draft" ? go({ draft: true }) : go({ id: e.target.value }))}>
               {stored && <option value="__draft">策略页的草稿：{stored.name}</option>}
-              {/* A link to a strategy no longer saved (deleted, or from elsewhere): the selector says so rather than show the draft. */}
-              {!useDraft && id && list.isSuccess && !list.data.rows.some((s) => s.id === id) && <option value={id}>（没有这个策略）</option>}
+              {/* A link to a strategy no longer saved (deleted, or from elsewhere) or whose files do not read: the selector
+                  says so rather than show the draft. */}
+              {!useDraft && id && list.isSuccess && !list.data.rows.some((s) => s.id === id) && <option value={id}>{unreadableIn ? tx.unreadable.option(unreadableName(unreadableIn)) : "（没有这个策略）"}</option>}
               {(list.data?.rows ?? []).map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}
@@ -129,6 +134,7 @@ export function PicksPage({ route }: { route: PicksRoute }) {
               onChange={(e) => setDate(e.target.value)}
             />
           </label>
+          {calendar.isError && <span className="small warn-text">交易日历没有读出来，不知道能选哪些日期；留空就按数据的最新一天选股。</span>}
           <button type="button" className="btn acc" disabled={!!gap || (!id && !useDraft)} onClick={() => go({ id, draft: useDraft, date: date || null })}>
             选股
           </button>

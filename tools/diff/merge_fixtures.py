@@ -278,7 +278,7 @@ class Market:
         voids = [r for r in self.rows["data_issues"] if r["kind"] == "limit_breach"]
         rows = self.rows | {"data_issues": [r for r in self.rows["data_issues"] if r not in voids]}
         frames = {"calendar": pl.DataFrame({"date": BASE}), **{n: _frame(n, r) for n, r in rows.items()}}
-        meta = {"source": "fixture"} | (as_meta(scope) if scope else {})
+        meta = {"source": "fixture", "last_trade_date": BASE[-1].isoformat()} | (as_meta(scope) if scope else {})
         store.commit(meta, replace={n: _typed(n, f) for n, f in frames.items()}, reason="demo")
         check_store(store, commit=True)
         if voids:

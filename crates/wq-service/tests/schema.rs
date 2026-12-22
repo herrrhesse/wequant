@@ -1,7 +1,7 @@
 //! The contract: without what only the App has (wq_service::app_only), the schema document is
 //! frontend/contract/service-models.schema.json (written by the Python version: uv run wequant schema --json) byte for
 //! byte once serialized; the snapshot has none of the App's items, and frontend/contract/app-models.schema.json is the
-//! schema of the App's own operations.
+//! schema of the App's own operations, and of the models it adds fields to.
 
 use std::path::Path;
 
@@ -71,7 +71,7 @@ fn cut(snapshot: &JsonValue, operations: &[&str]) -> JsonValue {
 }
 
 #[test]
-fn the_snapshot_has_none_of_the_app_s_operations_and_models() {
+fn the_snapshot_has_none_of_the_app_s_operations_models_and_fields() {
     let snapshot = snapshot();
     let listed = snapshot.get("operations").and_then(JsonValue::as_array).unwrap();
     let models = snapshot.get("$defs").and_then(JsonValue::as_object).unwrap();
@@ -79,8 +79,14 @@ fn the_snapshot_has_none_of_the_app_s_operations_and_models() {
     for (name, _) in app_only::OPERATIONS {
         assert!(!listed.iter().any(|o| *o.get("operation").unwrap() == *name), "{name}");
     }
+    let extended: Vec<&str> = app_only::FIELDS.iter().map(|(model, ..)| *model).collect();
     for name in app.defs.keys() {
-        assert!(!models.contains_key(name), "{name}");
+        assert_eq!(models.contains_key(name), extended.contains(&name.as_str()), "{name}");
+    }
+    let has = |schema: &JsonValue, field: &str| schema.get("properties").unwrap().get(field).is_some();
+    for (model, field, _) in app_only::FIELDS {
+        assert!(!has(&models[*model], field), "{model}.{field}");
+        assert!(has(&app.defs[*model], field), "{model}.{field}");
     }
 }
 

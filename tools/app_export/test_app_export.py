@@ -143,6 +143,50 @@ def test_a_marked_version_stays_and_its_mark_carries_over(demo, tmp_path):
     assert sorted(p.name for p in (out / "checks").iterdir()) == ["1.json", "2.json", "3.json"]
 
 
+def _renamed(home, to, name):
+    """A copy of a home whose version is called name (None: a legacy version, written before versions had names)."""
+    shutil.copytree(home, to)
+    store = Store(to)
+    manifest = store.manifest() | {"name": name}
+    if name is None:
+        del manifest["name"]
+    for path in (to / "manifest.json", store._manifest_path(manifest["version"])):
+        path.write_text(json.dumps(manifest), "utf-8")
+    return to
+
+
+def test_an_export_has_the_name_the_version_has_in_the_home(demo, tmp_path):
+    held = Store(demo / "home").manifest()
+    day = held["last_trade_date"].replace("-", "")
+    assert held["name"] == f"{day}.2", "the demo data, then its limit check: the App's own rule would give 1"
+    assert appfmt.read_version(demo / "app", 1)["name"] == held["name"]
+    for name, expected in ((f"{day}.7", f"{day}.7"), (None, f"{day}.{held['version']}")):
+        home = _renamed(demo / "home", tmp_path / f"home-{name}", name)
+        made = export(home, tmp_path / f"app-{name}", cache=tmp_path / f"cache-{name}", created_at=STAMP)
+        assert (made["name"], made["home_name"]) == (expected, expected)
+        assert appfmt.read_version(tmp_path / f"app-{name}", 1)["name"] == expected
+
+
+def test_an_export_whose_name_a_version_of_the_app_has_takes_the_next_number_of_that_day(demo, tmp_path):
+    out, home_name = tmp_path / "app", Store(demo / "home").manifest()["name"]
+    day = home_name.split(".")[0]
+    made = [export(demo / "home", out, cache=demo / "cache", codes=["000031.SZ"], created_at=STAMP) for _ in range(3)]
+    assert [m["name"] for m in made] == [f"{day}.2", f"{day}.3", f"{day}.4"]
+    assert {m["home_name"] for m in made} == {home_name}
+
+
+def test_a_version_name_is_a_date_and_a_number_and_a_new_one_is_past_the_highest_of_its_day():
+    taken = ["20261106.2", "20261106.10", "20261107.30"]
+    assert appfmt.new_name("20261106", taken) == "20261106.11"
+    assert appfmt.new_name("20261109", taken) == "20261109.1"
+    assert appfmt.new_name("20261109", taken, "20261106.3") == "20261106.3"
+    assert appfmt.new_name("20261109", taken, "20261106.2") == "20261106.11"
+    for wrong in ("20261106", "20261106.0", "20261106.02", "20261131.1", "2026-11-06.1", "20261106.99999999999"):
+        assert appfmt.name_parts(wrong) is None, wrong
+        with pytest.raises(ValueError, match="no version name"):
+            appfmt.new_name("20261109", taken, wrong)
+
+
 def test_as_of_exports_the_market_as_it_stood_that_day(demo, tmp_path):
     """The cut the retention measurement uses: days, codes, events, spans, ranges and issues known by that day."""
     from tools.app_export.retention import cuts

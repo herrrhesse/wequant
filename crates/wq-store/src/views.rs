@@ -28,22 +28,11 @@ pub fn shares(volume: &Matrix<i64>) -> Matrix<f64> {
 /// A limit in yuan: the price where limited, free (±inf) where a rule sets no limit, NaN elsewhere
 /// (Panel.limit_up_price with free = +inf, limit_down_price with free = -inf).
 pub fn limit_yuan(price: &Matrix<i32>, state: &Matrix<i8>, free: f64) -> Matrix<f64> {
-    assert_eq!(
-        (price.rows(), price.cols()),
-        (state.rows(), state.cols()),
-        "limit price and state shapes differ"
-    );
-    let data = price
-        .data()
-        .iter()
-        .zip(state.data())
-        .map(|(&p, &s)| match s {
-            LIMITED => f64::from(p) / PRICE_SCALE,
-            FREE => free,
-            _ => f64::NAN,
-        })
-        .collect();
-    Matrix::new(price.rows(), price.cols(), data)
+    price.zip(state, |p, s| match s {
+        LIMITED => f64::from(p) / PRICE_SCALE,
+        FREE => free,
+        _ => f64::NAN,
+    })
 }
 
 /// The back-adjustment factor in force on each day of rows for every code (Panel.factor): the last event on or before
@@ -71,8 +60,9 @@ pub fn factor_of(store: &Store, rows: Range<usize>, of: &[usize]) -> Result<Matr
             store.codes().len()
         )));
     }
-    let mut out = Matrix::filled(rows.len(), of.len(), 1.0);
-    for (at, &col) in of.iter().enumerate() {
+    Ok(Matrix::from_columns(rows.len(), of.len(), |at, column| {
+        column.fill(1.0);
+        let col = of[at];
         let lo = cols.partition_point(|&c| (c as usize) < col);
         let hi = cols.partition_point(|&c| (c as usize) <= col);
         // Each event holds from its first trading day to the next one's.
@@ -80,7 +70,6 @@ pub fn factor_of(store: &Store, rows: Range<usize>, of: &[usize]) -> Result<Matr
             .map(|k| (calendar.partition_point(|&d| d < ex_dates[k]), factors[k]))
             .take_while(|&(row, _)| row < calendar.len())
             .collect();
-        let column = out.column_mut(at);
         for (e, &(row, value)) in events.iter().enumerate() {
             let end = events.get(e + 1).map_or(calendar.len(), |next| next.0);
             let (a, b) = (row.max(rows.start), end.min(rows.end));
@@ -88,8 +77,7 @@ pub fn factor_of(store: &Store, rows: Range<usize>, of: &[usize]) -> Result<Matr
                 column[a - rows.start..b - rows.start].fill(value);
             }
         }
-    }
-    Ok(out)
+    }))
 }
 
 /// Membership of an index on each day of rows for every code (Panel.member): 1 from a member's start to its end
