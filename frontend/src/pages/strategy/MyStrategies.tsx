@@ -1,12 +1,13 @@
 // "我的策略": every saved strategy with its summary, latest backtest and the "在今日显示" switch. Strategies are
 // chosen with their check boxes and exported as one .json file (with their history versions if asked); a .json file
 // (one strategy or several; an old .wqstrategy too), chosen with 导入… or dropped on the page, opens the import dialog.
+// Strategies whose files do not read are named under the list with the backend's reason, so that none seems deleted.
 import { useEffect, useRef, useState } from "react";
 import { useCall } from "../../api/client";
 import { exportFile } from "../../api/files";
 import { FileButton } from "../../components/FileButton";
 import { Problem, ReadFailed } from "../../components/Problem";
-import type { RunRow, StrategyInfo } from "../../api/types.gen";
+import type { RunRow, StrategyInfo, StrategyList } from "../../api/types.gen";
 import { StatusBar } from "../../components/StatusBar";
 import { localTime, pct } from "../../format";
 import { follows, setFollow } from "../../local";
@@ -19,11 +20,24 @@ const fx = st.files;
 /** Files the import takes. */
 const STRATEGY_FILES = ".json,.wqstrategy,.txt,application/json,text/plain";
 
+/** strategy_list's answer with the App's own field: the saved strategies whose files do not read, left out of `rows`.
+ * It is absent when there are none, and always from Python. Written here until the backend's contract has it: then
+ * types.gen's StrategyList replaces this type. */
+type ListWithUnreadable = StrategyList & { unreadable?: Unreadable[] };
+interface Unreadable {
+  id: string;
+  name: string | null;
+  code: "hash_mismatch" | "bad_file";
+  /** Why, in the backend's words. */
+  hint: string;
+}
+
 export function MyStrategies() {
   const list = useCall("strategy_list", {});
   const runs = useCall("runs_list", { limit: 100 });
   const followed = follows.use();
   const rows = list.data?.rows ?? [];
+  const unreadable = (list.data as ListWithUnreadable | undefined)?.unreadable ?? [];
   const [err, setErr] = useState<unknown>(null);
   const [note, setNote] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -118,7 +132,7 @@ export function MyStrategies() {
         )}
         {err !== null && <Problem error={err} />}
         <ReadFailed of={[list]} />
-        {list.isSuccess && rows.length === 0 && (
+        {list.isSuccess && rows.length === 0 && unreadable.length === 0 && (
           <div className="empty">
             <span>还没有保存过策略。新建一个（可以从模板开始），或者导入别人给你的策略文件。</span>
             <a className="btn push" href={href.newStrategy()}>
@@ -140,6 +154,19 @@ export function MyStrategies() {
             />
           ))}
         </div>
+        {unreadable.length > 0 && (
+          <section className="inner unreadable" aria-label={st.list.unreadableLabel}>
+            <h3 className="small b warn-text">{st.list.unreadable(unreadable.length)}</h3>
+            <ul>
+              {unreadable.map((u) => (
+                <li key={u.id}>
+                  <span className="b">{u.name || u.id}</span>
+                  <span className="small sub">{u.hint}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
       </section>
     </main>
   );

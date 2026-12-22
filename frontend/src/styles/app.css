@@ -589,6 +589,9 @@ a.line:focus-visible { background: var(--soft2); outline: 2px solid var(--acc); 
 .my-strategies.dropping { box-shadow: inset 0 0 0 2px var(--acc); }
 .list-tools { gap: 10px; min-height: 30px; }
 .check-all { gap: 6px; font-size: 13px; cursor: pointer; user-select: none; }
+.unreadable h3 { margin: 0; }
+.unreadable ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.unreadable li { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .strategy-item.picked { box-shadow: inset 0 0 0 2px var(--ink); }
 .strategy-item.fresh { box-shadow: inset 0 0 0 2px var(--acc); background: var(--acc-t); }
 .okbox { padding: 8px 12px; border-radius: 10px; background: var(--green-t); color: var(--green); font-size: 13px; font-weight: 600; gap: 10px; }
