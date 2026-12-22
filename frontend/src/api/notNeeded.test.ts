@@ -2,7 +2,7 @@
 // only while that is not ported.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { doesNotNeed, notNeeded, unexplained, type Logged } from "../../e2e/notNeeded.ts";
+import { doesNotNeed, notNeeded, otherwise, unexplained, type Logged } from "../../e2e/notNeeded.ts";
 
 const refused = "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)";
 const broke = "Failed to load resource: the server responded with a status of 500 (Internal Server Error)";
@@ -12,6 +12,15 @@ test("a test names the operations it does not need; a ported one is none of them
   assert.deepEqual(notNeeded(annotations, new Set()), ["screen", "@job_events"]);
   assert.deepEqual(notNeeded(annotations, new Set(["screen"])), ["@job_events"]);
   assert.deepEqual(notNeeded([{ type: "skip", description: "screen" }, { type: "fixme" }], new Set()), []);
+});
+
+test("a test that asks what a folder holds has folder_check in place of fs_list, one that opens the folder browser has not", () => {
+  const rust = new Set(["folder_check", "data_status"]);
+  assert.deepEqual(otherwise(["data_status", "fs_list"], rust), ["fs_list"]);
+  assert.deepEqual(otherwise(["fs_list", "fs_places"], rust), []);
+  assert.deepEqual(otherwise(["data_status"], rust), []);
+  assert.deepEqual(otherwise(["fs_list"], new Set(["data_status"])), []);
+  assert.deepEqual(otherwise(["fs_list"], new Set(["folder_check", "fs_list"])), []);
 });
 
 test("each answer of not_ported to an operation named takes the 422 logged for it", () => {

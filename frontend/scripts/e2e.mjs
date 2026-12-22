@@ -210,7 +210,7 @@ function rustSummary(ported) {
     const spared = new Map();
     for (const e of without) for (const op of e.without) spared.set(op, (spared.get(op) ?? 0) + 1);
     const ops = [...spared].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([op, k]) => `${op} ${k}`);
-    lines.push("", `Run without operations they call and do not need (doesNotNeed): ${without.length} tests; ${ops.join(" · ")}`);
+    lines.push("", `Run without operations they call and do not need (doesNotNeed; fs_list where folder_check answers in its place): ${without.length} tests; ${ops.join(" · ")}`);
   }
   // The other skips, as against Python (those for missing operations are counted above).
   const other = skipsByReason().filter(([key]) => !key.includes(": not in the Rust version yet: "));

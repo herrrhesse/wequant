@@ -107,3 +107,40 @@ fn a_malformed_overrides_file_stops_the_rederive_with_its_explanation_and_writes
     );
     assert_eq!(after, before);
 }
+
+/// What `wq rederive` says when it stops, and that it changed no file of the data directory.
+fn stopped(root: &Path) -> String {
+    let count = |folder: &str| fs::read_dir(root.join(folder)).unwrap().count();
+    let before = ["versions", "meta", "issues"].map(count);
+    let done = wq(&["rederive", root.to_str().unwrap()]);
+    assert_eq!(done.status.code(), Some(1));
+    assert_eq!(["versions", "meta", "issues"].map(count), before);
+    text(&done.stderr)
+}
+
+#[test]
+fn versions_without_a_manifest_stop_the_rederive_which_says_to_restore_it() {
+    let root = copy("no-manifest");
+    fs::write(root.join("overrides/delisting.toml"), MERGER).unwrap();
+    fs::remove_file(root.join("manifest.json")).unwrap();
+    let said = stopped(&root);
+    assert!(said.contains("请先从备份恢复 manifest.json"), "{said}");
+    assert!(said.contains("换一个空文件夹重新建库；数据库没有改动"), "{said}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_folder_stops_the_rederive_and_the_files_behind_it_stay() {
+    let (root, outside) = (copy("linked"), copy("linked-outside"));
+    fs::write(root.join("overrides/delisting.toml"), MERGER).unwrap();
+    fs::remove_dir_all(root.join("tmp")).ok();
+    let mine = outside.join("1-2-3.tmp"); // named as WeQuant names its own
+    fs::write(&mine, "mine").unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("tmp")).unwrap();
+    let said = stopped(&root);
+    assert!(
+        said.contains(&format!("{} 是指向别处的链接", root.join("tmp").display())),
+        "{said}"
+    );
+    assert_eq!(fs::read_to_string(&mine).unwrap(), "mine");
+}

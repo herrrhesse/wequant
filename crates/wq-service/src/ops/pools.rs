@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use wq_core::expr::vocab::STORED_AS;
+use wq_core::expr::vocab::stored_as;
 use wq_core::strategy::Strategy;
 use wq_store::fields::MEMBERS;
 use wq_store::{Code, Store, code_str};
@@ -129,14 +129,10 @@ struct Span {
 }
 
 fn members(store: &Store, index: &str) -> wq_store::Result<Vec<Span>> {
-    let stored_as = STORED_AS
-        .iter()
-        .find(|(code, _)| *code == index)
-        .map_or(index, |found| found.1);
     let table = store.table(MEMBERS.role)?;
     let (indexes, codes) = (table.column::<Code>("index")?, table.column::<Code>("code")?);
     let (starts, ends) = (table.column::<i32>("start")?, table.column::<i32>("end")?);
-    let rows = (0..table.rows()).filter(|&k| code_str(&indexes[k]) == stored_as);
+    let rows = (0..table.rows()).filter(|&k| code_str(&indexes[k]) == stored_as(index));
     Ok(rows
         .map(|k| Span {
             code: code_str(&codes[k]).to_string(),

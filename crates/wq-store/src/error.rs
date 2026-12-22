@@ -21,6 +21,10 @@ pub enum Error {
     Locked { path: PathBuf },
     /// The directory has no committed version (or not the one asked for).
     NoVersion { root: PathBuf, message: String },
+    /// The directory holds versions, but not the manifest.json that says which to keep.
+    NoManifest { root: PathBuf },
+    /// manifest.json or a folder of the directory is a link: it can be read, not written or cleaned up.
+    Linked { path: PathBuf },
     /// The caller asked for something the format does not allow: an unknown field, a wrong type, a shrinking axis.
     Invalid(String),
 }
@@ -51,6 +55,20 @@ impl fmt::Display for Error {
             }
             Error::Locked { path } => write!(f, "{} is held by another writer", path.display()),
             Error::NoVersion { root, message } => write!(f, "{}: {message}", root.display()),
+            Error::NoManifest { root } => {
+                write!(
+                    f,
+                    "{}: it holds versions but no manifest.json to say which to keep",
+                    root.display()
+                )
+            }
+            Error::Linked { path } => {
+                write!(
+                    f,
+                    "{} is a link: the data can be read, not written or cleaned up",
+                    path.display()
+                )
+            }
             Error::Invalid(message) => f.write_str(message),
         }
     }

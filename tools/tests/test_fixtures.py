@@ -1,5 +1,5 @@
 """tools.fixtures: a set is replaced whole or not at all, the service set is the same bytes on every run, and CI's
-cache holds every registered set under a key of its generator."""
+cache holds every registered set under a key of everything a generator imports."""
 
 import re
 
@@ -60,11 +60,12 @@ def _covered(path: str, patterns: list[str]) -> bool:
     return any(path == p or (p.endswith("/**") and path.startswith(p[:-2])) for p in patterns)
 
 
-def test_ci_caches_every_set_under_a_key_of_its_generator():
+def test_ci_caches_every_set_under_a_key_of_all_its_generators_import():
+    """Whole folders, not files by name: a module a generator imports was once left out of the list."""
     paths, patterns = _cache()
     registered = sorted(f.directory for f in FIXTURES.values())
     assert sorted(paths) == registered, f"ci.yml caches {sorted(paths)}; tools.fixtures registers {registered}"
     for name, fixture in FIXTURES.items():
         assert (REPO / fixture.script()).is_file(), name
         assert _covered(fixture.script(), patterns), f"{fixture.script()} ({name}) is not in the cache key"
-    assert {"uv.lock", "tools/fixtures/**", "wequant/**"} <= set(patterns)
+    assert set(patterns) == {"uv.lock", "tools/**", "tests/**/*.py", "wequant/**"}

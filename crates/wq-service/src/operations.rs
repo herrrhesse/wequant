@@ -90,8 +90,8 @@ macro_rules! operations {
 operations! {
     data_status: StatusRequest => DataStatus = ops::status::data_status;
     data_calendar: CalendarRequest => Calendar = ops::calendar::data_calendar;
-    data_securities: SecuritiesRequest => Securities;
-    data_bars: BarsRequest => Bars;
+    data_securities: SecuritiesRequest => Securities = ops::securities::data_securities;
+    data_bars: BarsRequest => Bars = ops::bars::data_bars;
     data_issues: IssuesRequest => Issues;
     data_delistings: DelistingsRequest => Delistings;
     data_index_bars: IndexBarsRequest => IndexBars = ops::index_bars::data_index_bars;
@@ -101,7 +101,7 @@ operations! {
     data_resolve_list: ResolveListRequest => ResolvePage = ops::resolutions::data_resolve_list;
     expr_check: ExprRequest => ExprCheck = ops::expr::expr_check;
     expr_eval: EvalRequest => EvalResult;
-    expr_indicators: IndicatorsRequest => Indicators;
+    expr_indicators: IndicatorsRequest => Indicators = ops::indicators::expr_indicators;
     formula_check: FormulaRequest => FormulaCheck = ops::formula::formula_check;
     formula_trial: TrialRequest => Trial;
     formula_format: FormatRequest => Formatted = ops::formula::formula_format;

@@ -359,6 +359,11 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          pool_unreadable, without pool_drift",
     ),
     (
+        "bad_file",
+        "an overrides/delisting.toml that is not UTF-8 fails Python's data bars (INTERNAL), as opening a panel reads \
+         it: the App reads no such file for them, the kinds of the delistings being the version's own, and answers",
+    ),
+    (
         "unknown_pool",
         "a stock pool's id that is not p- and eight lowercase hexadecimal digits, as every id Python gives, is none: \
          Python puts it into the path, so that ../x names a file of another folder. A pool's id is its file's name: \
@@ -383,8 +388,9 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
         "data status, data calendar, data index-bars and strategy schedule where the manifest, the current version or \
          the version asked for does not read, or its index bars, or where it has no trading day (status and schedule), \
          fail Python (INTERNAL): the App refuses with what the folder check says of the folder, or names the version \
-         asked for. Another kept version that does not read is no error (FIELDS, unreadable_versions). So are pools \
-         parse, import, from-index and export, which need the data's stocks or their names",
+         asked for. Another kept version that does not read is no error (FIELDS, unreadable_versions). So are data \
+         securities, data bars (whose names are the current version's), expr indicators and pools parse, import, \
+         from-index and export, where a file they read does not read",
     ),
     (
         "no_job_queue",

@@ -4,7 +4,7 @@
 use wq_store::Matrix;
 
 use super::grid::{Grid, computed};
-use super::vocab::STORED_AS;
+use super::vocab::stored_as;
 use crate::panel::{PRICE_FIELDS, Panel, PanelError, PeriodView, RAW_FIELDS, Result};
 
 /// Where leaves are read: the panel, or its weekly or monthly bars (which have prices, volume and amount only).
@@ -36,6 +36,11 @@ impl<'a> Bars<'a, '_, '_> {
         let listed: Vec<bool> = panel.codes().iter().map(|code| codes.contains(code)).collect();
         on_bars(panel, |_, col| listed[col])
     }
+}
+
+/// The values of a field (or name@param) on a panel, as an expression reads them.
+pub fn field<'a>(panel: &'a Panel, name: &str) -> Result<Grid<'a>> {
+    Bars::Panel(panel).field(name)
 }
 
 /// The fields besides the bars: factor, limits, masks, list_days, delisting and the families.
@@ -83,11 +88,7 @@ fn family<'a>(panel: &'a Panel, name: &str) -> Result<Grid<'a>> {
             on_bars(panel, |_, col| equal[col])
         }
         "member" => {
-            let stored = STORED_AS
-                .iter()
-                .find(|(index, _)| *index == param)
-                .map_or(param, |&(_, code)| code);
-            let member = panel.member(stored)?;
+            let member = panel.member(stored_as(param))?;
             where_traded(panel, |row, col| match member.get(row, col) {
                 -1 => None,
                 state => Some(f64::from(u8::from(state == 1))),

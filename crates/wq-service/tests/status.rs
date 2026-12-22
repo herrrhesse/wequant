@@ -1,5 +1,5 @@
 //! data_status where the App's answer is its own: the fields it fills otherwise than Python, and data of which something
-//! does not read, for data_index_bars and strategy_schedule too. A damaged version that is not asked for never blocks
+//! does not read, for the other operations that read a version too. A damaged version that is not asked for never blocks
 //! the rest: the answer names it. The data is a copy of the library fixture's (tests/library.rs compares the sound one
 //! to Python's answers).
 
@@ -212,6 +212,106 @@ fn index_bars_that_do_not_read_are_refused_for_the_version_that_has_them() {
             let days = ask(&home, "data_calendar", &json!({"data_version": version}));
             assert_eq!(days["data_version"], version, "{name}: {days}");
         }
+    }
+}
+
+/// The path of a file of version id: a grid's block of 2024, or a meta table.
+fn part(home: &Path, id: u64, name: &str) -> PathBuf {
+    let text = fs::read(home.join(format!("versions/{id}.json"))).unwrap();
+    let doc: Value = serde_json::from_slice(&text).unwrap();
+    let path = match doc["files"].get(name) {
+        Some(file) => &file["path"],
+        None => {
+            let blocks = doc["grid"][name]["blocks"].as_array().unwrap();
+            let of_2024 = |block: &&Value| block["start"].as_str().unwrap().starts_with("2024");
+            &blocks.iter().find(of_2024).unwrap()["path"]
+        }
+    };
+    home.join(path.as_str().unwrap())
+}
+
+/// Each operation is refused where a file it reads does not read, for the version that has the file, and only there:
+/// never answered as a day without a value, a stock without a name or an indicator without days.
+#[test]
+fn stocks_bars_and_indicators_that_do_not_read_are_refused_for_the_version_that_has_them() {
+    let old = "数据版本 1 读不出来，打不开：请改用当前版本";
+    let current = "这里的数据版本记录读不出来，打不开：请选别的文件夹，或者选一个空文件夹重新建库";
+    let close = json!({"codes": ["600000.SH"], "fields": ["close"]});
+    let open = json!({"codes": ["600000.SH"], "fields": ["open"]});
+    let asks = [
+        ("search", "data_securities", json!({"query": "6"})),
+        ("close", "data_bars", close),
+        ("open", "data_bars", open),
+        ("indicators", "expr_indicators", json!({})),
+    ];
+    for (id, name, refused) in [
+        (1, "close", &["close", "indicators"][..]),
+        (2, "close", &["close", "indicators"]),
+        (2, "status", &["close", "open"]),
+        (2, "tradestatus", &["indicators"]),
+        (2, "meta/members", &["indicators"]),
+    ] {
+        let home = copy("kinds", &format!("reads-cut-{id}-{}", name.replace('/', "-")));
+        let (cut, other) = (part(&home, id, name), part(&home, 3 - id, name));
+        assert_ne!(cut, other, "{name}: both versions read this file");
+        cut_short(&cut);
+        for version in [1, 2] {
+            for (ask_name, operation, body) in &asks {
+                let mut body = body.clone();
+                body["data_version"] = json!(version);
+                let found = ask(&home, operation, &body);
+                if version == id && refused.contains(ask_name) {
+                    let (loc, hint) = match id {
+                        1 => (json!(["data_version"]), old),
+                        _ => (json!([]), current),
+                    };
+                    let expected = (&json!("USAGE"), &json!("data_root_incomplete"), &loc, hint);
+                    assert_eq!(refusal(&found), expected, "{name} {id}, {ask_name}: {found}");
+                } else {
+                    assert_eq!(
+                        found["data_version"],
+                        json!(version),
+                        "{name} {id}, {ask_name}: {found}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The bars of an older version carry today's names, which only the current version has.
+#[test]
+fn an_older_version_s_bars_need_the_names_of_the_current_one() {
+    let home = copy("kinds", "reads-names");
+    fs::remove_file(home.join("versions/2.json")).unwrap();
+    let body = json!({"codes": ["600000.SH"], "data_version": 1});
+    let found = ask(&home, "data_bars", &body);
+    let (name, code, loc, _) = refusal(&found);
+    assert_eq!(
+        (name, code, loc),
+        (&json!("USAGE"), &json!("data_root_incomplete"), &json!([]))
+    );
+}
+
+/// Python opens the overrides file with every panel and fails where it is not UTF-8.
+#[test]
+fn an_overrides_file_that_does_not_read_changes_no_bars() {
+    let home = copy("kinds", "reads-overrides");
+    let body = json!({"codes": ["600000.SH"]});
+    let before = ask(&home, "data_bars", &body);
+    assert!(!before["rows"].as_array().unwrap().is_empty(), "{before}");
+    common::write(&home.join("overrides/delisting.toml"), b"\xff");
+    assert_eq!(ask(&home, "data_bars", &body), before);
+}
+
+/// Without data the indicators have no days; data that does not read is another thing.
+#[test]
+fn indicators_of_data_that_does_not_read_are_refused_not_without_days() {
+    let home = copy("kinds", "reads-indicators");
+    cut_short(&home.join("manifest.json"));
+    for body in [json!({}), json!({"data_version": 1}), json!({"data_version": 9})] {
+        let found = ask(&home, "expr_indicators", &body);
+        assert_eq!(refusal(&found).1, &json!("data_root_incomplete"), "{body}: {found}");
     }
 }
 

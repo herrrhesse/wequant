@@ -11,6 +11,7 @@
 compile_error!("wq-store maps little-endian files as they are; big-endian targets are not supported");
 
 mod check;
+mod clean;
 pub mod date;
 pub mod delistings;
 mod dtype;
@@ -38,6 +39,7 @@ mod write;
 mod tests;
 
 pub use check::{CHECK_FORMAT, CheckRecord, read_check, record_check};
+pub use clean::{Collected, gc};
 pub use delistings::Delisting;
 pub use dtype::{Code, DType, Element, Fill, GridElement, code_bytes, code_str};
 pub use encode::{TableData, grid_bytes, sha256_hex};
@@ -46,4 +48,4 @@ pub use lock::WriteLock;
 pub use read::{Block, Field, Matrix, SecuritiesDoc, Security, Store, Table, read_manifest, read_version};
 pub use roles::{Advanced, Changed, RollbackTo, advance, clear_reliable, mark_bad, rollback, set_reliable};
 pub use validate::{Level, Options, Problem, Report, validate, validate_version, validate_with};
-pub use write::{Collected, VersionMeta, Writer, gc, issue_lines, year_ranges};
+pub use write::{VersionMeta, Writer, issue_lines, year_ranges};

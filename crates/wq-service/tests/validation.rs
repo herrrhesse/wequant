@@ -46,6 +46,7 @@ fn empty_home() -> Context {
 fn every_case_gets_the_python_answer() {
     let cases: Vec<Value> = serde_json::from_str(&fixture()).unwrap();
     let context = empty_home();
+    let home = context.home.as_ref().unwrap();
     let mut differ = Vec::new();
     for case in &cases {
         let name = case["operation"].as_str().unwrap();
@@ -57,11 +58,12 @@ fn every_case_gets_the_python_answer() {
             Some(first) => cases[first as usize]["python"].as_str().unwrap(),
             None => case["python"].as_str().unwrap(),
         };
+        let python = common::placed(python, home, '/');
         let (rust, _) = call_body(&context, name, &body);
         let rust = if name == "labels" { python_part(&rust) } else { rust };
         // parsed only for its code: serde_json's reader stops at 128 levels, short of a formula's tree
         let code = || serde_json::from_str::<Value>(&rust).unwrap()["detail"][0]["code"].clone();
-        let same = match python {
+        let same = match python.as_str() {
             "valid" => code() == "not_ported",
             "unknown" => code() == "unknown_operation",
             _ => rust == python,

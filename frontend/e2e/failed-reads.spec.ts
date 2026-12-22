@@ -102,7 +102,7 @@ test("with no strategy, 我的策略 does not read the backtests nor 选股 the 
   expect(asked).not.toContain("data_calendar");
 });
 
-test("stock pools that fail to read are not 还没有股票池, and a pool that does cannot be edited as an empty one", async ({ page }) => {
+test("stock pools that fail to read are not 还没有股票池, and a pool that does cannot be edited as an empty one", doesNotNeed("screen"), async ({ page }) => {
   const pool = await (await page.request.post("api/pools_save", { data: { name: `e2e-pool-unread-${STAMP}`, codes: ["600030.SH", "600036.SH"] } })).json();
   const own = await save(page, "e2e-pools-unread", { pool: { stocks: { codes: ["600030.SH", "600036.SH"], pool_id: pool.id, pool_name: pool.name } } });
   const picker: Locator = page.locator(".pool-picker");
@@ -284,7 +284,7 @@ test.describe("the first-run setup", () => {
     // The data status of a folder without data.
     test.use({ allowConsole: [/status of (404|500)/] });
 
-    test("without data every page still opens the setup, which says why it cannot go on and tries again on 重试", doesNotNeed("data_build_estimate", "fs_list"), async ({ page }) => {
+    test("without data every page still opens the setup, which says why it cannot go on and tries again on 重试", doesNotNeed("data_build_estimate"), async ({ page }) => {
       await page.request.post("api/setup_save", { data: { clear: true } });
       await page.route("**/api/setup_status", fail);
       const asked = new Set<string>();
@@ -312,7 +312,7 @@ test.describe("the first-run setup", () => {
     });
   });
 
-  test("labels that fail to read are said on the setup too, once", doesNotNeed("data_build_estimate", "fs_list"), async ({ page }) => {
+  test("labels that fail to read are said on the setup too, once", doesNotNeed("data_build_estimate"), async ({ page }) => {
     await page.request.post("api/setup_save", { data: { clear: true } });
     await page.route("**/api/labels", fail);
     await page.goto("#/setup");

@@ -12,6 +12,7 @@ use rayon::prelude::*;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::clean::uncommitted;
 use crate::date;
 use crate::delistings::Delisting;
 use crate::dtype::{Code, Element, GridElement, code_str};
@@ -143,10 +144,7 @@ impl Store {
         let root = root.as_ref();
         let mut attempts = 0;
         loop {
-            let manifest = read_manifest(root)?.ok_or_else(|| Error::NoVersion {
-                root: root.into(),
-                message: "nothing committed".into(),
-            })?;
+            let manifest = read_manifest(root)?.ok_or_else(|| uncommitted(root))?;
             match Store::open_in(root, manifest.current, manifest) {
                 // A commit replaced the manifest and its cleanup removed the version in between: read again.
                 Err(Error::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound && attempts < 5 => {
@@ -160,10 +158,7 @@ impl Store {
     /// A kept version of root: the current or the previous one, or a marked one (the reliable version).
     pub fn open_version(root: impl AsRef<Path>, id: u64) -> Result<Store> {
         let root = root.as_ref();
-        let manifest = read_manifest(root)?.ok_or_else(|| Error::NoVersion {
-            root: root.into(),
-            message: "nothing committed".into(),
-        })?;
+        let manifest = read_manifest(root)?.ok_or_else(|| uncommitted(root))?;
         if !manifest.kept().contains(&id) {
             return Err(Error::NoVersion {
                 root: root.into(),

@@ -566,23 +566,47 @@ def _kept(manifest: dict | None) -> list[int]:
 
 
 def version_ids(root: Path) -> list[int]:
-    folder = Path(root) / "versions"
-    found = (p.name.removesuffix(".json") for p in folder.glob("*.json")) if folder.is_dir() else ()
-    return sorted(int(v) for v in found if v.isdigit())
+    return _ids(Path(root) / "versions", ".json")
+
+
+def _ids(folder: Path, extension: str) -> list[int]:
+    """The ids of the files <id><extension> in folder, named as WeQuant names them (7.json, not 07.json)."""
+    found = (p.name.removesuffix(extension) for p in folder.glob(f"*{extension}")) if folder.is_dir() else ()
+    return sorted(int(v) for v in found if re.fullmatch(r"0|[1-9][0-9]*", v))
+
+
+DATA_FILE = re.compile(  # a data file as WeQuant names it, relative to the root (wq-store's clean::is_data_file)
+    r"(axis/[^/]+\.[0-9a-f]{64}\.bin|grid/[^/]+/[^/]+\.[0-9a-f]{64}\.bin"
+    r"|meta/[^/]+\.[0-9a-f]{64}\.(bin|json)|issues/[0-9a-f]{64}\.jsonl)"
+)
+TEMPORARY = re.compile(r"[0-9]+-(py-[0-9a-f]+|[0-9]+-[0-9]+)\.tmp")
+
+
+def in_place(root: Path) -> None:
+    """ValueError when manifest.json or a folder WeQuant writes to is a link, or when there are versions but no
+    manifest.json to say which to keep: nothing may be written or cleaned up then (wq-store's clean::in_place)."""
+    root = Path(root)
+    for name in ["manifest.json", "versions", "checks", "readers", "tmp", *DATA_DIRS]:
+        if (root / name).is_symlink() or os.path.isjunction(root / name):
+            raise ValueError(f"{root / name} is a link: the data can be read, not written or cleaned up")
+    if not (root / "manifest.json").exists() and version_ids(root):
+        raise ValueError(f"{root} holds versions but no manifest.json to say which to keep")
 
 
 def collect(root: Path, manifest: dict | None) -> dict:
     """Garbage collection under the write lock, as wq-store's: versions no role keeps go once no reader holds them
     (readers/<id>.lock), then data files no remaining version references, then tmp/, then check records (checks/<id>.json)
-    of versions gone."""
+    of versions gone. Only files named as WeQuant names them go, and none when in_place refuses or a version that stays
+    does not read."""
     root = Path(root)
+    in_place(root)
     kept = _kept(manifest)
     referenced = {p for v in kept for p in version_files(read_version(root, v))}
     removed = {"versions": [], "files": [], "held": []}
     with _dropping(root, [v for v in version_ids(root) if v not in kept]) as (dropping, held):
         for version in held:
             removed["held"].append(version)
-            referenced |= _files_of(root, version)
+            referenced |= set(version_files(read_version(root, version)))
         for version in dropping:  # the version files first; one that cannot be deleted keeps its files
             files = _files_of(root, version)
             try:
@@ -593,21 +617,22 @@ def collect(root: Path, manifest: dict | None) -> dict:
         for folder in DATA_DIRS:
             for path in sorted((root / folder).rglob("*")) if (root / folder).is_dir() else []:
                 rel = path.relative_to(root).as_posix()
-                if path.is_file() and rel not in referenced:
+                linked = path.parent.is_symlink() or os.path.isjunction(path.parent)
+                if path.is_file() and not linked and DATA_FILE.fullmatch(rel) and rel not in referenced:
                     try:
                         path.unlink()
                         removed["files"].append(rel)
                     except OSError:  # Windows: still mapped by a reader; the next clean-up tries again
                         pass
         for path in (root / "tmp").glob("*") if (root / "tmp").is_dir() else []:
-            path.unlink(missing_ok=True)
+            if TEMPORARY.fullmatch(path.name):
+                path.unlink(missing_ok=True)
     for version in removed["versions"]:
         (root / "readers" / f"{version}.lock").unlink(missing_ok=True)
-    for path in (root / "checks").glob("*") if (root / "checks").is_dir() else []:
-        name = path.name.removesuffix(".json")
-        if not (path.name.endswith(".json") and name.isdigit() and (int(name) in kept or int(name) in removed["held"])):
+    for version in _ids(root / "checks", ".json"):
+        if version not in kept and version not in removed["held"]:
             try:
-                path.unlink()
+                (root / "checks" / f"{version}.json").unlink()
             except OSError:
                 pass
     return removed

@@ -18,6 +18,7 @@ The homes (synthetic data only, tools/demo_home):
   those of its twin, where each such file is what the App reads it as: a damaged meta.json missing, an unreadable
   version file or pool file gone, a meta.json of a newer format's strategy gone; where the App says more (bad_file,
   version_unreadable, a list's unreadable), the answer is the twin's with it, built here with Python's models.
+- kinds: every kind of day, of missing value and of name (read_fixtures).
 - indexed: csi300's data with index members that end before its last day (pool_fixtures).
 - broken-data, no-securities: demo's library on the CSI 300 data, its current version unreadable; Python's answers
   are those of the same library without data (no_store).
@@ -42,7 +43,7 @@ import polars as pl
 from tools import demo_home
 from tools.app_export.export import export
 from tools.app_export.fixture import STAMP, STAMPED, keep
-from tools.diff import code_fixtures, library_writes, pool_fixtures
+from tools.diff import code_fixtures, library_writes, pool_fixtures, read_fixtures
 from tools.diff.service_types import Case, python_answer
 from wequant import service
 from wequant.canonical import digest, document
@@ -117,12 +118,14 @@ def write(out: Path) -> None:
         _demo_library(demo)
         _raw_calendar(demo)
         asked = _demo_requests() + _library_requests(demo) + _status_requests() + _schedule_requests()
+        asked += _asked(read_fixtures.of_any(LISTED))
         cases += _cases("demo", demo, asked)  # with a calendar beyond the data, which the App has not
         app = _app(demo, scratch / "demo-app")
         _install(app, demo, out / "homes" / "demo")
 
         csi300 = _home(scratch / "csi300", "csi300")
         asked = _scope_requests() + _library_requests(csi300) + _status_requests()  # strategies beyond its data
+        asked += _asked(read_fixtures.of_any(LISTED))
         cases += _cases("csi300", csi300, asked + _schedule_requests() + _schedule_refusals())
         cases += _beyond_the_days(csi300)
         cases += _cases("csi300", csi300, [_ask("pools_from_index", {"index": "000300.SH", "data_version": 99})])
@@ -135,8 +138,14 @@ def write(out: Path) -> None:
 
         indexed = pool_fixtures.indexed(csi300, scratch / "indexed")
         names = [pool_fixtures.SAME, pool_fixtures.CHANGED, pool_fixtures.REORDERED]
-        cases += _cases("indexed", indexed, _pool_requests(indexed, names))
+        cases += _cases("indexed", indexed, _pool_requests(indexed, names) + _asked([("expr_indicators", {})]))
         _install(_app(indexed, scratch / "indexed-app"), indexed, out / "homes" / "indexed")
+
+        kinds = read_fixtures.kinds(scratch / "kinds")
+        found = _cases("kinds", kinds, _asked(read_fixtures.of_kinds()))
+        read_fixtures.covers(kinds, next(row["answer"] for row in found if '"delisting"' in row["body"]))
+        cases += found
+        _install(_app(kinds, scratch / "kinds-app"), kinds, out / "homes" / "kinds")
 
         layered = _home(scratch / "layered", "layered")
         cases += _cases("layered", layered, _status_requests())
@@ -148,7 +157,8 @@ def write(out: Path) -> None:
             _install(_app(home, scratch / f"{name}-app"), home, out / "homes" / name)
 
         quoted = _quoted(scratch / "quoted")
-        cases += _cases("quoted", quoted, _calendar_requests() + _index_requests() + _short_schedules())
+        asked = _calendar_requests() + _index_requests() + _short_schedules()
+        cases += _cases("quoted", quoted, asked + _asked([("expr_indicators", {})]))
         _install(_app(quoted, scratch / "quoted-app"), quoted, out / "homes" / "quoted")
 
         wide = scratch / "wide"
@@ -172,6 +182,7 @@ def write(out: Path) -> None:
         asked = [Case(name, b"{}") for name in ("strategy_list", "jobs_list", "runs_list", "data_calendar")]
         asked += [_ask("data_index_bars", {"codes": ["000300.SH"]}), *_status_requests(), _schedule({})]
         asked += [_ask(f"pools_{name}", {"id": pool_fixtures.SAME}) for name in ("show", "export")]
+        asked += _asked(read_fixtures.of_any(LISTED))
         cases += _cases("bare", bare, asked + code_fixtures.without_data())
         for name, broken in (("broken-data", _break_version), ("no-securities", _drop_securities)):
             cases += _cases(name, bare, _data_requests(), differs="no_store")
@@ -356,7 +367,11 @@ def _ask(operation: str, body: dict) -> Case:
 
 def _pool_requests(home: Path, ids: list[str]) -> list[Case]:
     codes = Store(home).read_table("securities", columns=["code"])["code"].sort().to_list()
-    return [_ask(operation, body) for operation, body in pool_fixtures.reads(codes, ids)]
+    return _asked(pool_fixtures.reads(codes, ids))
+
+
+def _asked(requests: list[tuple[str, dict]]) -> list[Case]:
+    return [_ask(operation, body) for operation, body in requests]
 
 
 def _status_requests() -> list[Case]:

@@ -229,7 +229,8 @@ test.describe("个股", () => {
     const mas = await hold(page, "expr_eval");
     const issues = await hold(page, "data_issues");
     await page.goto("#/stock/600030.SH");
-    await expect(page.getByText("正在读取…")).toBeVisible();
+    // By role: while the page's code loads, React keeps the App's own 正在读取… beside it, hidden.
+    await expect(page.getByRole("main").getByText("正在读取…")).toBeVisible();
     await page.waitForTimeout(300);
     await expect(page.getByText("这段时间没有行情")).toHaveCount(0);
     await expect(page.locator(".stock-title")).toHaveCount(0);

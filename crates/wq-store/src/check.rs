@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::clean::{in_place, uncommitted};
 use crate::date;
 use crate::error::{At, Error, Result};
 use crate::lock::{WriteLock, read_lock};
@@ -90,6 +91,7 @@ pub fn record_check(root: impl AsRef<Path>, id: u64, options: Options) -> Result
         checker: concat!("wq-store ", env!("CARGO_PKG_VERSION")).into(),
     };
     let _lock = WriteLock::acquire(root, Duration::ZERO)?;
+    in_place(root)?;
     kept(root, id)?;
     let mut text = serde_json::to_vec_pretty(&record).map_err(|e| Error::Invalid(e.to_string()))?;
     text.push(b'\n');
@@ -98,10 +100,7 @@ pub fn record_check(root: impl AsRef<Path>, id: u64, options: Options) -> Result
 }
 
 fn kept(root: &Path, id: u64) -> Result<()> {
-    let manifest = read_manifest(root)?.ok_or_else(|| Error::NoVersion {
-        root: root.into(),
-        message: "nothing committed".into(),
-    })?;
+    let manifest = read_manifest(root)?.ok_or_else(|| uncommitted(root))?;
     if manifest.kept().contains(&id) {
         Ok(())
     } else {

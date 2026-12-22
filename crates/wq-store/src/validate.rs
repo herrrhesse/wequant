@@ -10,6 +10,7 @@ use std::path::Path;
 use sha2::{Digest, Sha256};
 
 use crate::check::{CHECKS, read_check};
+use crate::clean::{DATA_DIRS, TMP, files_under, id_of, is_data_file, is_temporary, relative, version_ids};
 use crate::date;
 use crate::delistings::{self, Delisting};
 use crate::dtype::{Code, DType, GridElement, code_bytes, code_str};
@@ -21,7 +22,10 @@ use crate::name;
 use crate::read::{Security, Store, read_manifest, read_version};
 use crate::scope;
 use crate::version::{CANDIDATE, Manifest, MarkedBy, RELIABLE};
-use crate::write::{DATA_DIRS, TMP, files_under, relative, version_ids, year_ranges};
+use crate::write::year_ranges;
+
+/// Said of a file in one of the data directory's own folders that no WeQuant writes.
+const FOREIGN: &str = "not a file WeQuant writes; it stays as it is";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
@@ -285,7 +289,9 @@ impl Checker<'_> {
         for dir in data_dirs {
             for path in files_under(&self.root.join(dir)).unwrap_or_default() {
                 let rel = relative(self.root, &path);
-                if !referenced.contains(&rel) {
+                if !is_data_file(&rel) {
+                    self.warn(rel, FOREIGN);
+                } else if !referenced.contains(&rel) {
                     self.warn(
                         rel,
                         "no version references it: left by an interrupted commit; the next writer removes it",
@@ -294,16 +300,18 @@ impl Checker<'_> {
             }
         }
         for path in files_under(&self.root.join(TMP)).unwrap_or_default() {
-            self.warn(relative(self.root, &path), "a temporary file of an interrupted write");
+            let rel = relative(self.root, &path);
+            let message = match rel.strip_prefix("tmp/").is_some_and(is_temporary) {
+                true => "a temporary file of an interrupted write",
+                false => FOREIGN,
+            };
+            self.warn(rel, message);
         }
         let on_disk: HashSet<u64> = version_ids(self.root).unwrap_or_default().into_iter().collect();
         for path in files_under(&self.root.join(CHECKS)).unwrap_or_default() {
             let rel = relative(self.root, &path);
-            let id = path
-                .file_name()
-                .and_then(|n| n.to_str()?.strip_suffix(".json")?.parse::<u64>().ok());
-            match id {
-                None => self.warn(rel, "not a check record: checks/ holds <version id>.json"),
+            match rel.strip_prefix("checks/").and_then(|name| id_of(name, ".json")) {
+                None => self.warn(rel, FOREIGN),
                 Some(id) if !on_disk.contains(&id) => self.warn(
                     rel,
                     "the check record of a version no longer there; the next writer removes it",

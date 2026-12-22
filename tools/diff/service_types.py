@@ -71,9 +71,12 @@ PORTED = (
     "pools_from_index",
     "pools_export",
     "pools_import",
+    "data_securities",
+    "data_bars",
+    "expr_indicators",
 )
 # without data; cases in library_fixtures
-NAMING_THE_ROOT = ("strategy_schedule", "data_status", "data_calendar", "data_index_bars")
+NAMING_THE_ROOT = ("strategy_schedule", "data_status", "data_calendar", "data_index_bars", "data_securities")
 UNTYPED = "the operations outside this track have no request types in Rust yet: any request gets not_ported unchecked"
 SURROGATE = "a lone surrogate has no Rust char: the App reads it as U+FFFD (pyjson), so a message quoting it differs"
 CONSTANT = "Python fails INTERNAL building FormulaVariable (value: float) for a constant line that is no finite number"
@@ -428,7 +431,7 @@ def fixture_rows(home: Path) -> list[dict]:
     case; the schema operation's full answer left out (tests/schema.rs holds the Rust schema to the snapshot)."""
     rows, seen = [], {}
     for case in cases():
-        python = python_answer(case, home)
+        python = python_answer(case, home).replace(json.dumps(str(home))[1:-1], "{home}")
         if case.operation == "schema" and not python.startswith('{"exit"'):
             continue
         row = {"operation": case.operation, **_body_of(case.body), "python": python}
@@ -442,7 +445,8 @@ def fixture_rows(home: Path) -> list[dict]:
 
 def write_fixture(directory: Path) -> list[Path]:
     """Write the fixture into directory (made if missing) and return its path. Python only; the data root is an empty
-    directory made for the run, so nothing of this machine's data, settings or clock reaches the answers."""
+    directory made for the run, written {home}, so nothing of this machine's data, settings or clock reaches the
+    answers."""
     with tempfile.TemporaryDirectory() as home:
         rows = fixture_rows(Path(home))
     directory.mkdir(parents=True, exist_ok=True)

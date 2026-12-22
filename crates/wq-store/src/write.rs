@@ -1,4 +1,4 @@
-//! Committing versions, rolling back, and removing what no kept version needs.
+//! Committing versions.
 //!
 //! A commit writes every new file under tmp/, fsyncs it and renames it to its content-addressed name, then writes
 //! versions/<id>.json the same way, and last replaces manifest.json: until that rename, readers see the old version,
@@ -13,21 +13,19 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
+use crate::clean::{TMP, collect, version_ids};
 use crate::date;
 use crate::dtype::{Code, GridElement, code_bytes};
 use crate::encode::{TableData, grid_bytes, sha256_hex};
 use crate::error::{At, Error, Result, format_error};
 use crate::fields::{self, FIELDS};
-use crate::lock::{WriteLock, reader_path, try_unread};
+use crate::lock::WriteLock;
 use crate::name;
-use crate::read::{
-    MANIFEST, Matrix, SecuritiesDoc, Security, Store, VERSIONS, read_manifest, read_version, version_path,
-};
+use crate::read::{MANIFEST, Matrix, SecuritiesDoc, Security, Store, read_manifest, read_version, version_path};
 use crate::roles::Issue;
 use crate::scope::{self, DataScope};
 use crate::version::{BlockEntry, CalendarInfo, FileEntry, GridEntry, Manifest, Reason, VERSION_FORMAT, VersionDoc};
 
-pub(crate) const TMP: &str = "tmp";
 /// The issues file of these rows: one JSON line each, as the Python writer puts them (compact, UTF-8 as is), in
 /// strictly ascending (table, code, date, kind) order.
 pub fn issue_lines(issues: &[Issue]) -> Result<Vec<u8>> {
@@ -44,9 +42,6 @@ pub fn issue_lines(issues: &[Issue]) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
-
-/// The folders data files live in; garbage collection looks only here.
-pub(crate) const DATA_DIRS: [&str; 4] = ["axis", "grid", "meta", "issues"];
 
 /// What a commit records about the version besides its files.
 #[derive(Clone, Debug, PartialEq)]
@@ -465,112 +460,6 @@ pub fn year_ranges(calendar: &[i32]) -> Vec<(i32, std::ops::Range<usize>)> {
     out
 }
 
-/// What garbage collection removed and what it had to leave.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Collected {
-    pub versions: Vec<u64>,
-    pub files: Vec<String>,
-    /// Versions no longer kept that a reader still holds; their files stay until it lets go.
-    pub held: Vec<u64>,
-    /// Files the system would not delete (Windows: still mapped).
-    pub busy: Vec<String>,
-}
-
-/// Remove, under the write lock, what no kept or still-read version needs.
-pub fn gc(root: impl AsRef<Path>) -> Result<Collected> {
-    let root = root.as_ref();
-    let _lock = WriteLock::acquire(root, Duration::ZERO)?;
-    let manifest = read_manifest(root)?;
-    collect(root, manifest.as_ref())
-}
-
-/// Garbage collection; the caller holds the write lock. Versions no role of the manifest keeps (current, previous,
-/// the marked ones) are dropped once no reader holds them, with their check records; data files no remaining version
-/// references, and leftover temporary files, go.
-pub(crate) fn collect(root: &Path, manifest: Option<&Manifest>) -> Result<Collected> {
-    let mut out = Collected::default();
-    let kept: BTreeSet<u64> = manifest.map(Manifest::kept).unwrap_or_default();
-    let mut referenced = BTreeSet::new();
-    let mut dropping = Vec::new();
-    // A kept version that cannot be read stops the cleanup: without its file list nothing is safe to delete.
-    for &id in &kept {
-        referenced.extend(read_version(root, id)?.all_files().into_iter().map(|f| f.0.to_string()));
-    }
-    let files_of = |id: u64| -> Vec<String> {
-        read_version(root, id)
-            .map(|doc| doc.all_files().into_iter().map(|f| f.0.to_string()).collect())
-            .unwrap_or_default()
-    };
-    for id in version_ids(root)?.into_iter().filter(|id| !kept.contains(id)) {
-        if let Some(lock) = try_unread(root, id)? {
-            dropping.push((id, lock));
-        } else {
-            out.held.push(id);
-            referenced.extend(files_of(id));
-        }
-    }
-    // The version files go first: a crash after this leaves only unreferenced data files, removed next time. One
-    // that cannot be deleted keeps its files.
-    for (id, _lock) in &dropping {
-        let files = files_of(*id);
-        if remove(root, &version_path(root, *id), &mut out)? {
-            out.versions.push(*id);
-        } else {
-            referenced.extend(files);
-        }
-    }
-    for dir in DATA_DIRS {
-        for path in files_under(&root.join(dir))? {
-            let rel = relative(root, &path);
-            if !referenced.contains(&rel) && remove(root, &path, &mut out)? {
-                out.files.push(rel);
-            }
-        }
-    }
-    for path in files_under(&root.join(TMP))? {
-        remove(root, &path, &mut out)?;
-    }
-    for (id, lock) in dropping {
-        drop(lock);
-        let _ = fs::remove_file(reader_path(root, id));
-    }
-    // A check record goes with its version: kept while its version is kept or still read.
-    for path in files_under(&root.join(crate::check::CHECKS))? {
-        let id = path
-            .file_name()
-            .and_then(|n| n.to_str()?.strip_suffix(".json")?.parse::<u64>().ok());
-        if id.is_none_or(|id| !kept.contains(&id) && !out.held.contains(&id)) {
-            remove(root, &path, &mut out)?;
-        }
-    }
-    Ok(out)
-}
-
-/// Delete one file; false (and noted as busy) when the system refuses, as Windows does for a mapped file.
-fn remove(root: &Path, path: &Path, out: &mut Collected) -> Result<bool> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(true),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        // Still open somewhere (Windows refuses to delete a mapped file), or otherwise refused: the next clean-up
-        // tries again; the commit that called this has already happened.
-        Err(_) => {
-            out.busy.push(relative(root, path));
-            Ok(false)
-        }
-    }
-}
-
-/// The ids of versions/<id>.json files.
-pub(crate) fn version_ids(root: &Path) -> Result<Vec<u64>> {
-    let dir = root.join(VERSIONS);
-    let mut ids: Vec<u64> = files_under(&dir)?
-        .iter()
-        .filter_map(|p| p.file_name()?.to_str()?.strip_suffix(".json")?.parse().ok())
-        .collect();
-    ids.sort_unstable();
-    Ok(ids)
-}
-
 /// The names of the versions on disk: the kept ones and those a reader still holds. One that does not read (only a
 /// version no longer kept can be: the clean-up reads every kept one) has none.
 fn names(root: &Path) -> Result<Vec<String>> {
@@ -586,36 +475,6 @@ fn next_id(root: &Path, manifest: Option<&Manifest>) -> Result<u64> {
         .into_iter()
         .chain(manifest.iter().flat_map(|m| m.kept().into_iter().chain([m.last_id])));
     Ok(found.max().map_or(1, |m| m + 1))
-}
-
-/// Every file below dir, recursively; none when it does not exist.
-pub(crate) fn files_under(dir: &Path) -> Result<Vec<PathBuf>> {
-    let mut out = Vec::new();
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
-        Err(e) => return Err(e).at(dir),
-    };
-    for entry in entries {
-        let entry = entry.at(dir)?;
-        let path = entry.path();
-        if entry.file_type().at(&path)?.is_dir() {
-            out.extend(files_under(&path)?);
-        } else {
-            out.push(path);
-        }
-    }
-    out.sort();
-    Ok(out)
-}
-
-/// path relative to root with / separators: the form version files use.
-pub(crate) fn relative(root: &Path, path: &Path) -> String {
-    let rel = path.strip_prefix(root).unwrap_or(path);
-    rel.components()
-        .map(|c| c.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/")
 }
 
 pub(crate) fn write_manifest(root: &Path, manifest: &Manifest) -> Result<()> {

@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use crate::date;
-use crate::dtype::{Code, code_str};
+use crate::dtype::{Code, GridElement, code_str};
 use crate::error::{Error, Result};
 use crate::fields::{self, FREE, LIMITED, NA_I32, NA_I64, PRICE_SCALE};
 use crate::read::{Matrix, Store};
@@ -154,6 +154,25 @@ pub fn index_span(store: &Store, index: &str) -> Result<Option<(i32, i32)>> {
         None => Some((starts[k], ends[k])),
         Some((first, last)) => Some((first.min(starts[k]), last.max(ends[k]))),
     }))
+}
+
+/// The first and the last day a grid field has a value of any code, None without one.
+pub fn field_span<T: GridElement>(store: &Store, name: &str) -> Result<Option<(i32, i32)>> {
+    let field = store.field::<T>(name)?;
+    let fill = field.spec().fill;
+    let has_value = |cell: &T| !cell.is_fill(fill);
+    let first = field.blocks().iter().find_map(|block| {
+        let columns = (0..block.cols).map(|col| block.column(col));
+        let row = columns.filter_map(|cells| cells.iter().position(has_value)).min()?;
+        Some(block.start + row)
+    });
+    let last = field.blocks().iter().rev().find_map(|block| {
+        let columns = (0..block.cols).map(|col| block.column(col));
+        let row = columns.filter_map(|cells| cells.iter().rposition(has_value)).max()?;
+        Some(block.start + row)
+    });
+    let day = |row: usize| store.calendar()[row];
+    Ok(first.zip(last).map(|(first, last)| (day(first), day(last))))
 }
 
 /// An index's close in points on each day of rows, NaN where it has no bar (Panel.index_close).

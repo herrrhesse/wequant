@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::Value;
 
+use crate::clean::gc;
 use crate::date::{days_from_civil, iso};
 use crate::encode::{TableData, sha256_hex};
 use crate::fields::{self, FIELDS, NA_I32, NA_I64};
@@ -14,12 +15,23 @@ use crate::read::{Matrix, Security, Store, read_manifest, read_version};
 use crate::roles::{RollbackTo, clear_reliable, rollback, set_reliable};
 use crate::validate::{Level, Options, Report, validate, validate_with};
 use crate::views;
-use crate::write::{Stop, VersionMeta, Writer, gc};
+use crate::write::{Stop, VersionMeta, Writer};
 use crate::{Code, Error, code_bytes};
+
+mod clean;
 
 thread_local! {
     /// Makes every sync_dir of the thread fail, as some network drives do.
     pub(crate) static NO_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// How many more files the thread's clean-ups delete before they stop, as if the power went.
+    static LIVES: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether a clean-up of this thread has died before its next file.
+pub(crate) fn died() -> bool {
+    let left = LIVES.get();
+    LIVES.set(left.map(|n| n.saturating_sub(1)));
+    left == Some(0)
 }
 
 /// A fresh empty folder under the system's temporary folder, removed when dropped.
@@ -1068,13 +1080,13 @@ fn a_version_of_another_format_is_refused_by_its_number() {
     assert_eq!(report.problems.len(), 1, "{report}");
     assert!(Store::open(dir.path()).is_err());
     // A writer does not build on it, and its cleanup deletes nothing it cannot account for.
-    let held = crate::write::files_under(&dir.path().join("grid")).unwrap().len();
+    let held = crate::clean::files_under(&dir.path().join("grid")).unwrap().len();
     let refused = match Writer::begin(dir.path()) {
         Ok(_) => panic!("a writer began on a version of an older format"),
         Err(e) => e.to_string(),
     };
     assert!(refused.contains("version file of format"), "{refused}");
-    assert_eq!(crate::write::files_under(&dir.path().join("grid")).unwrap().len(), held);
+    assert_eq!(crate::clean::files_under(&dir.path().join("grid")).unwrap().len(), held);
     // A newer one, and a manifest of another format.
     let dir = fresh("new-version");
     edit_version(dir.path(), |doc| doc["format"] = (VERSION_FORMAT + 1).into());
@@ -1218,7 +1230,7 @@ impl Sim {
 }
 
 fn on_disk(root: &Path) -> Vec<u64> {
-    crate::write::version_ids(root).unwrap()
+    crate::clean::version_ids(root).unwrap()
 }
 
 /// An error-level issue on a day of the sample's calendar.

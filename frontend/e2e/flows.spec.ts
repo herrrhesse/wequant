@@ -1235,7 +1235,7 @@ test.describe("first-run setup", () => {
       expect(missing).toEqual([]);
     });
 
-    test("a page clicked during the setup leads back to the same setup, its choices kept", doesNotNeed("data_build_estimate", "fs_list"), async ({ page }) => {
+    test("a page clicked during the setup leads back to the same setup, its choices kept", doesNotNeed("data_build_estimate"), async ({ page }) => {
       await page.request.post("api/setup_save", { data: { clear: true } });
       await page.goto("#/setup");
       const years = page.getByRole("group", { name: "建最近几年" }).getByRole("button", { name: "1 年" });

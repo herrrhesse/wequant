@@ -4,7 +4,7 @@
 // against Python the same answers stood in by the fixture (everythingNotPorted). Each "greyed" check holds while the
 // operations it names are not ported; once they are, the page has what it needs and the check no longer applies.
 import type { Page } from "@playwright/test";
-import { expect, PORTED, PORTED_KNOWN, test, withApi } from "./fixtures";
+import { expect, operationOf, PORTED, PORTED_KNOWN, test, withApi } from "./fixtures";
 
 test.use({ everythingNotPorted: true, allowConsole: [/status of 422/] });
 test.skip(!withApi, "needs the API");
@@ -36,12 +36,15 @@ const CASES: Case[] = [
 
 const applies = (unless: string[]) => unless.some((op) => !PORTED.has(op));
 
-/** The operations that failed while the page loaded. */
+/** The operations that failed while the page loaded. An fs_list of a folder is none once folder_check has answered for
+ * the same folder: the page asks that instead (api/folders.ts), and has what it wanted to know. */
 function failures(page: Page): Set<string> {
   const failed = new Set<string>();
   page.on("response", (r) => {
     const op = r.headers()["x-wq-not-ported"];
-    if (op) failed.add(op);
+    const listing = () => `fs_list ${(r.request().postDataJSON() as { path: string }).path}`;
+    if (op) failed.add(op === "fs_list" ? listing() : op);
+    else if (r.ok() && operationOf(r.url(), r.request().method()) === "folder_check") failed.delete(listing());
   });
   return failed;
 }
@@ -57,3 +60,14 @@ for (const c of CASES) {
     for (const u of c.untrue ?? []) if (applies(u.unless)) await expect(page.locator("main")).not.toContainText(u.text);
   });
 }
+
+test("#/setup: a folder that folder_check does not answer for either is a failure, and said", async ({ page }) => {
+  const why = "没有权限打开这个文件夹";
+  await page.route("**/api/folder_check", (route) =>
+    route.fulfill({ status: 422, json: { exit: 2, name: "USAGE", message: "x", detail: [{ code: "no_access", message: "x", loc: ["path"], path: [], position: null, hint: why }], complete: true } }),
+  );
+  const failed = failures(page);
+  await page.goto("#/setup");
+  await expect(page.getByRole("alert").filter({ hasText: why })).toBeVisible();
+  expect([...failed].filter((f) => f.startsWith("fs_list "))).toHaveLength(1);
+});
