@@ -8,7 +8,7 @@ use wq_store::scope::{self, Layer};
 use wq_store::version::{Reason, VersionDoc};
 use wq_store::{Store, sha256_hex};
 
-use super::data::{day_of, open, reading};
+use super::data::{day_of, open, reading, trading_range};
 use super::folder_check::shown;
 use super::homes::home;
 use super::labels::{SCOPES, reason_text};
@@ -112,10 +112,11 @@ fn limit_check_current(derived: &Value) -> bool {
 /// The stocks a version holds bars for, in layers, and what they cover (scopes.scope_status).
 fn scope_status(store: &Store) -> wq_store::Result<ScopeStatus> {
     let unusable = |message: String| wq_store::Error::Invalid(message);
+    let (first, _) = trading_range(store)?;
     let layers = scope::held(store.doc()).map_err(unusable)?;
-    let (Some(oldest), Some(&first)) = (layers.last(), store.calendar().first()) else {
-        return Err(unusable("the version has no trading day or no scope".into()));
-    };
+    let oldest = layers
+        .last()
+        .ok_or_else(|| unusable("the version has no scope".into()))?;
     let floors = member_floors(oldest);
     let latest = floors.iter().rev().max_by_key(|floor| floor.date);
     Ok(ScopeStatus {

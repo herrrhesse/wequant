@@ -44,7 +44,7 @@ impl Period {
 }
 
 /// Monday 0 to Sunday 6; day 0, 1970-01-01, was a Thursday.
-fn weekday(day: i32) -> i32 {
+pub fn weekday(day: i32) -> i32 {
     (day + 3).rem_euclid(7)
 }
 
