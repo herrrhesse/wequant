@@ -9,7 +9,7 @@ use wq_core::strategy::{FormError, Key, SpecError, SpecErrors, Strategy, weight_
 use crate::Context;
 use crate::app_only::SAVED_BEYOND_HINT;
 use crate::code;
-use crate::error::{not_written, usage};
+use crate::error::{closed, not_written, usage};
 use crate::json;
 use crate::library::{Content, Entry, Library, NotRead, NotSaved, read_warnings};
 use crate::models::{
@@ -34,7 +34,7 @@ pub fn strategy_validate(request: StrategyRequest, context: &Context) -> Answer<
     warnings.extend(scope_warnings(&strategy, &home));
     Ok(StrategyCheck {
         form: spec_of(&strategy)?,
-        saved_as: library.listed().saved_as(&found),
+        saved_as: library.saved_as(&found),
         strategy_hash: found,
         weight_shares: weight_shares(&strategy).into_iter().collect(),
         warnings,
@@ -146,7 +146,7 @@ pub(crate) fn not_saved(error: NotSaved) -> ErrorBody {
 pub fn strategy_list(request: StrategyListRequest, context: &Context) -> Answer<StrategyList> {
     let (home, _) = home(context)?;
     let library = library(&home);
-    let listed = library.listed();
+    let listed = library.listed().map_err(not_listed)?;
     let rows = listed
         .entries
         .iter()
@@ -302,6 +302,15 @@ pub(crate) fn located(error: NotRead, loc: &[&str]) -> ErrorBody {
         NotRead::Newer(message) => usage(vec![ErrorDetail::new("bad_file", message, under("id"))], true),
         NotRead::Spec(error) => usage(spec_details(&error.into(), loc), true),
         NotRead::Form(error) => refused(error, loc),
+        NotRead::Closed(path, error) => closed(&path, error, under("id")),
+    }
+}
+
+/// The refusal to list the library, which no field of a request names.
+pub(crate) fn not_listed(error: NotRead) -> ErrorBody {
+    match error {
+        NotRead::Closed(path, error) => closed(&path, error, Vec::new()),
+        other => located(other, &[]),
     }
 }
 

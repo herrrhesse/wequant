@@ -29,11 +29,18 @@ pub const ERROR_CODES: &[(&str, &str)] = &[
 ];
 
 /// Warnings only the App gives.
-pub const WARNINGS: &[(&str, &str)] = &[(
-    "version_unreadable",
-    "a saved strategy's version file that does not read fails Python (INTERNAL); the App leaves that version out and \
-     says which (wq_service::library)",
-)];
+pub const WARNINGS: &[(&str, &str)] = &[
+    (
+        "version_unreadable",
+        "a saved strategy's version file that does not read fails Python (INTERNAL); the App leaves that version out \
+         and says which (wq_service::library)",
+    ),
+    (
+        "meta_unreadable",
+        "a saved strategy's meta.json the system does not let be read (no permission, open in another program) fails \
+         Python (INTERNAL); the App reads the versions from their files and says why, never that it is damaged",
+    ),
+];
 
 /// Version reasons only the App writes.
 pub const VERSION_REASONS: &[(&str, &str)] = &[
@@ -204,7 +211,17 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     (
         "no_access",
         "strategy save, archive, import and export into a folder the user may not write to fail Python (INTERNAL): the \
-         App names the file with no_access, at path for an export",
+         App names the file with no_access, at path for an export. So does all that reads a strategy whose folder the \
+         user may not list: the App refuses it at its id, never as a strategy that is not there, and strategy_list \
+         names it (unreadable). While the folder of them all is not listed, strategy_list and strategy import are \
+         refused, and validate, code-check and import-preview answer without saved_as. A meta.json the user may not \
+         read may be whole: strategy save, archive and export are refused and write nothing, while the operations that \
+         show the strategy read its version files (meta_unreadable)",
+    ),
+    (
+        "file_in_use",
+        "a meta.json another program has open and shares with none (Windows) fails Python (INTERNAL): the App tries \
+         again for 3 seconds, then answers as for one the user may not read, with file_in_use",
     ),
     (
         "no_space",
@@ -288,14 +305,15 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          in meta.json, does not read, whatever version its content equals, so that the strategy opens again; strategy \
          archive refuses a strategy as strategy show does. Strategy export refuses at ids[k] a strategy whose current \
          version does not read or was changed by hand, and with history one with any such version, the unlisted ones \
-         too (x@1 cannot be read: its history cannot be exported)",
+         too (x@1 cannot be read: its history cannot be exported). A folder or a meta.json the system cannot read for \
+         another reason than a permission is refused as no_access says, with hash_mismatch and the system's reason",
     ),
     (
         "bad_file",
         "a saved strategy whose meta.json has a newer format (an integer above 1) fails Python (INTERNAL), and so do \
          the check of every other strategy (saved_as) and strategy_list: the App leaves it out of saved_as, names it in \
          strategy_list (unreadable), and refuses to read, save, archive or export it with bad_file at its id, asking to \
-         update WeQuant; nothing is written",
+         update WeQuant; nothing is written, also where no version file is left",
     ),
     (
         "unknown_pool",

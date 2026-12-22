@@ -44,7 +44,7 @@ pub fn strategy_code_check(request: CodeCheckRequest, context: &Context) -> Answ
         summary: strategy.as_ref().map(|strategy| sentence(&summary(strategy))),
         saved_as: hash
             .as_ref()
-            .map_or_else(Vec::new, |hash| library(&home).listed().saved_as(hash)),
+            .map_or_else(Vec::new, |hash| library(&home).saved_as(hash)),
         strategy_hash: hash,
         issues,
         layers,

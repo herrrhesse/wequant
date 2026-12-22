@@ -1,7 +1,10 @@
 //! Failures as the Python version reports them (base.error_body, details.usage): an ErrorBody of exit code, name,
 //! message and located details, each detail with the hint of the rule it breaks.
 
-use crate::files::{NotWritten, Why};
+use std::io;
+use std::path::Path;
+
+use crate::files::{NotWritten, Why, failure};
 use crate::hints;
 use crate::models::{ErrorBody, ErrorDetail};
 use crate::types::{Exit, Loc};
@@ -51,6 +54,35 @@ impl ErrorBody {
     }
 }
 
+/// A folder or a file the system does not let the App read, at loc: in it may be all it held.
+pub fn closed(path: &Path, error: io::Error, loc: Vec<Loc>) -> ErrorBody {
+    let (reason, what) = (error.to_string(), if path.is_dir() { "文件夹" } else { "文件" });
+    let path = path.display();
+    let (exit, code, hint) = match failure(error) {
+        Why::NoAccess => {
+            let hint = format!("没有权限打开 {path}，请检查这个{what}的权限");
+            (Exit::Usage, "no_access", hint)
+        }
+        Why::InUse => {
+            let hint = format!("{path} 正被别的程序打开，关掉那个程序后再试");
+            (Exit::Locked, "file_in_use", hint)
+        }
+        _ => {
+            let hint = format!("读不出 {path}（{reason}），请检查它所在的磁盘");
+            (Exit::Usage, "hash_mismatch", hint)
+        }
+    };
+    let message = format!("cannot read {path}: {reason}");
+    let detail = ErrorDetail {
+        hint: Some(hint),
+        ..ErrorDetail::new(code, message.clone(), loc)
+    };
+    match exit {
+        Exit::Usage => usage(vec![detail], true),
+        exit => ErrorBody::new(exit, message, vec![detail], true),
+    }
+}
+
 /// A file that was not written, at loc. One in use is the Python version's own refusal (base.failure): LOCKED, at no
 /// loc and in the code's general sentence; the others fail it (app_only::DIFFERENT_ANSWERS).
 pub fn not_written(error: &NotWritten, loc: Vec<Loc>) -> ErrorBody {
@@ -61,6 +93,10 @@ pub fn not_written(error: &NotWritten, loc: Vec<Loc>) -> ErrorBody {
         Why::Other(_) => return ErrorBody::new(Exit::Internal, error.to_string(), Vec::new(), true),
         Why::IsFolder => {
             let hint = format!("{path} 是一个文件夹，请在后面加上文件名");
+            (Exit::Usage, "exists", hint)
+        }
+        Why::Taken => {
+            let hint = format!("{path} 已经有了，没有覆盖它；请再试一次");
             (Exit::Usage, "exists", hint)
         }
         Why::NoFolder => {

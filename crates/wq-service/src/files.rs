@@ -30,6 +30,8 @@ pub struct NotWritten {
 pub enum Why {
     /// path is a folder.
     IsFolder,
+    /// A file that is written once is there already.
+    Taken,
     /// Its folder is missing and cannot be made.
     NoFolder,
     /// The system takes no file of this name.
@@ -46,6 +48,7 @@ impl fmt::Display for NotWritten {
         let path = self.path.display();
         match &self.why {
             Why::IsFolder => write!(f, "{path} is a folder"),
+            Why::Taken => write!(f, "{path} is there already; it was not replaced"),
             Why::NoFolder => write!(f, "the folder of {path} does not exist and cannot be made"),
             Why::BadName => write!(f, "{path} is no file name this system takes"),
             Why::NoAccess => write!(f, "no permission to write {path}"),
@@ -59,7 +62,7 @@ impl fmt::Display for NotWritten {
     }
 }
 
-fn not_written(path: &Path, why: Why) -> NotWritten {
+pub fn not_written(path: &Path, why: Why) -> NotWritten {
     NotWritten {
         path: path.to_path_buf(),
         why,
@@ -90,10 +93,38 @@ pub fn safe_name(stem: &str) -> String {
 
 /// Write bytes at path, its folder made when missing.
 pub fn write(path: &Path, bytes: &[u8]) -> Result<(), NotWritten> {
-    let failed = |why| not_written(path, why);
-    if path.is_dir() {
-        return Err(failed(Why::IsFolder));
+    match path.is_dir() {
+        true => Err(not_written(path, Why::IsFolder)),
+        false => prepare(path, bytes)?.put(),
     }
+}
+
+/// The file at path, tried again while another program has it open.
+pub fn read(path: &Path) -> io::Result<Vec<u8>> {
+    for pause in PAUSES {
+        match fs::read(path) {
+            Err(error) if is_in_use(&error) => sleep(Duration::from_millis(pause)),
+            done => return done,
+        }
+    }
+    fs::read(path)
+}
+
+/// Windows: another program has the file open and shares it with none (ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION).
+fn is_in_use(error: &io::Error) -> bool {
+    cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33))
+}
+
+/// A file's new content, whole and fsynced in a temporary file beside it: most of what can fail has not. Dropped before
+/// it is put, it leaves nothing.
+pub struct Prepared {
+    path: PathBuf,
+    temporary: PathBuf,
+}
+
+/// Prepare bytes for path, its folder made when missing.
+pub fn prepare(path: &Path, bytes: &[u8]) -> Result<Prepared, NotWritten> {
+    let failed = |why| not_written(path, why);
     let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
         return Err(failed(Why::BadName));
     };
@@ -102,16 +133,45 @@ pub fn write(path: &Path, bytes: &[u8]) -> Result<(), NotWritten> {
         return Err(failed(Why::BadName));
     }
     make_folder(folder).map_err(|error| failed(folder_failure(error)))?;
-    let temporary = folder.join(format!(".wequant-{}.tmp", unique())); // short: name may be as long as they get
-    let written = write_new(&temporary, bytes)
-        .map_err(failure)
-        .and_then(|()| replace(&temporary, path));
-    if written.is_err() {
-        let _ = fs::remove_file(&temporary);
+    let prepared = Prepared {
+        path: path.to_path_buf(),
+        temporary: folder.join(format!(".wequant-{}.tmp", unique())), // short: name may be as long as they get
+    };
+    write_new(&prepared.temporary, bytes).map_err(|error| failed(failure(error)))?;
+    Ok(prepared)
+}
+
+impl Prepared {
+    /// The file at its path, over the one that is there. It is written once it has its name: that the folder is not
+    /// fsynced (some network drives cannot) takes nothing back.
+    pub fn put(self) -> Result<(), NotWritten> {
+        #[cfg(test)]
+        if tests::REFUSED.get().is_some_and(|name| self.path.ends_with(name)) {
+            return Err(not_written(&self.path, Why::NoAccess));
+        }
+        replace(&self.temporary, &self.path).map_err(|why| not_written(&self.path, why))?;
+        let _ = self.path.parent().map(sync_folder);
+        Ok(())
     }
-    written
-        .and_then(|()| sync_folder(folder).map_err(failure))
-        .map_err(failed)
+
+    /// The file at its path where none is: one that is there stays as it is.
+    pub fn put_new(self) -> Result<(), NotWritten> {
+        match is_free(&self.path) {
+            true => self.put(),
+            false => Err(not_written(&self.path, Why::Taken)),
+        }
+    }
+}
+
+impl Drop for Prepared {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.temporary); // once put, there is none
+    }
+}
+
+/// Whether nothing is at path; false where the system does not say.
+pub fn is_free(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_err_and(|error| error.kind() == ErrorKind::NotFound)
 }
 
 /// Make folder and those above it that are missing.
@@ -138,7 +198,9 @@ fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
 fn replace(source: &Path, target: &Path) -> Result<(), Why> {
     for pause in PAUSES {
         match fs::rename(source, target) {
-            Err(error) if error.kind() == ErrorKind::PermissionDenied => sleep(Duration::from_millis(pause)),
+            Err(error) if error.kind() == ErrorKind::PermissionDenied || is_in_use(&error) => {
+                sleep(Duration::from_millis(pause));
+            }
             done => return done.map_err(failure),
         }
     }
@@ -150,6 +212,10 @@ fn replace(source: &Path, target: &Path) -> Result<(), Why> {
 
 /// fsync a folder, so that a rename in it outlives a power cut; Windows opens no folder this way and needs none.
 fn sync_folder(folder: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    if tests::NO_SYNC.get() {
+        return Err(io::Error::other("a folder that cannot be synced"));
+    }
     if cfg!(windows) {
         return Ok(());
     }
@@ -171,6 +237,7 @@ pub fn folder_failure(error: io::Error) -> Why {
 
 pub fn failure(error: io::Error) -> Why {
     match error.kind() {
+        _ if is_in_use(&error) => Why::InUse,
         ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => Why::NoAccess,
         ErrorKind::StorageFull | ErrorKind::QuotaExceeded => Why::NoSpace,
         ErrorKind::InvalidFilename | ErrorKind::InvalidInput => Why::BadName,
@@ -181,8 +248,57 @@ pub fn failure(error: io::Error) -> Why {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::cell::Cell;
+
     use super::*;
+
+    thread_local! {
+        /// Makes every sync_folder of the thread fail, as some network drives do.
+        pub(crate) static NO_SYNC: Cell<bool> = const { Cell::new(false) };
+        /// Makes every new content for a file of this name fail to be put.
+        pub(crate) static REFUSED: Cell<Option<&'static str>> = const { Cell::new(None) };
+    }
+
+    /// An empty folder of the test's own.
+    pub(crate) fn folder(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("wq-service-{name}-{}", unique()));
+        fs::create_dir(&folder).unwrap();
+        folder
+    }
+
+    /// The names in folder, in order.
+    fn names(folder: &Path) -> Vec<String> {
+        let items = fs::read_dir(folder).unwrap();
+        let mut names: Vec<String> = items.map(|i| i.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_file_written_once_is_never_replaced() {
+        let folder = folder("write-once");
+        let path = folder.join("1.json");
+        prepare(&path, b"first").unwrap().put_new().unwrap();
+        let again = prepare(&path, b"second").unwrap().put_new().unwrap_err();
+        assert!(matches!(again.why, Why::Taken), "{again}");
+        assert_eq!(fs::read(&path).unwrap(), b"first");
+        assert_eq!(names(&folder), ["1.json"], "no temporary file is left");
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn what_is_prepared_and_not_put_leaves_nothing() {
+        let folder = folder("prepared");
+        let path = folder.join("1.json");
+        write(&path, b"old").unwrap();
+        drop(prepare(&path, b"new").unwrap());
+        assert_eq!(
+            (fs::read(&path).unwrap().as_slice(), names(&folder).len()),
+            (&b"old"[..], 1)
+        );
+        fs::remove_dir_all(&folder).unwrap();
+    }
 
     /// "a.json" has the empty path as its folder, which the system opens no file by.
     #[test]

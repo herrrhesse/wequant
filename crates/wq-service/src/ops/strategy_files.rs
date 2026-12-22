@@ -17,7 +17,7 @@ use crate::models::{
 use crate::operations::Answer;
 use crate::ops::homes::home;
 use crate::ops::pools::Data;
-use crate::ops::strategies::{library, not_saved};
+use crate::ops::strategies::{library, not_listed, not_saved};
 use crate::strategy_file::{Held, read_file};
 use crate::{Context, Fresh};
 
@@ -38,7 +38,7 @@ struct Found {
 pub fn strategy_import_preview(request: StrategyFileText, context: &Context) -> Answer<ImportPreview> {
     let (home, _) = home(context)?;
     let found = read(&request.text, &request.file_name, &home)?;
-    let saved = library(&home).listed();
+    let saved = library(&home).listed().unwrap_or_default(); // it only adds names and saved_as
     let mut taken = saved.names();
     let mut items = Vec::new();
     for held in found.held {
@@ -82,7 +82,7 @@ pub fn strategy_import(request: StrategyImportRequest, context: &Context) -> Ans
     });
     let chosen = chosen(&found.held, &picks)?;
     let library = library(&home);
-    let mut taken = library.listed().names();
+    let mut taken = library.listed().map_err(not_listed)?.names();
     let (mut made, mut saved) = (Vec::new(), Vec::new());
     for (pick, held) in picks.iter().zip(chosen) {
         let name = free(pick.name.as_ref().unwrap_or(&held.wanted), &mut taken);

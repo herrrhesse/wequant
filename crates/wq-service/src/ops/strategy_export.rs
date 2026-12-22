@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use wq_store::date;
 
 use crate::Context;
-use crate::error::{not_written, usage};
+use crate::error::{closed, not_written, usage};
 use crate::files;
 use crate::library::{Entry, Library, NotRead, Version};
 use crate::models::{ErrorBody, ErrorDetail, ExportStrategyRequest, Exported, StrategyMode};
@@ -31,7 +31,7 @@ pub fn strategy_export(request: ExportStrategyRequest, context: &Context) -> Ans
             ids.push(id);
         }
     }
-    let entry = |(k, id): (usize, &&str)| library.entry(id).map_err(|why| not_found(why, k));
+    let entry = |(k, id): (usize, &&str)| library.whole(id).map_err(|why| not_found(why, k)); // its name, its notes
     let entries = ids.iter().enumerate().map(entry).collect::<Answer<Vec<Entry>>>()?;
     let text = text(&library, &entries, request.history)?;
     let path = match request.path.as_deref() {
@@ -136,6 +136,9 @@ fn not_found(why: NotRead, k: usize) -> ErrorBody {
 
 /// strategy_show's refusal, at ids[k].
 fn unreadable(why: NotRead, k: usize) -> ErrorBody {
+    if let NotRead::Closed(path, error) = why {
+        return closed(&path, error, at(k));
+    }
     let ErrorBody {
         mut detail, complete, ..
     } = located(why, &[]);

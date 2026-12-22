@@ -6,11 +6,16 @@
 //! meta.json that does not read as WeQuant writes it is read as missing, its versions rebuilt from their files; a
 //! version file that does not read is no version, and reading its strategy says so (version_unreadable); a strategy
 //! with a meta.json of a newer format, or without one version that reads, is refused, and strategy_list names it.
+//!
+//! What the system does not let the App read (no permission, open in another program) may be whole: a folder it does
+//! not list is refused, never taken for an empty one, and a meta.json is kept from every write, its versions meanwhile
+//! read from their files (meta_unreadable).
 
 mod write;
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -21,6 +26,7 @@ use wq_core::strategy::{FormError, STRATEGY_VERSION, SpecError, Strategy, identi
 use wq_store::date;
 use wq_store::pytext::repr_str;
 
+use crate::files;
 use crate::models::{SavedRef, StrategyMode, Warning};
 use crate::pyjson::{self, PyValue};
 use crate::types::Param;
@@ -43,7 +49,8 @@ pub struct Version {
 }
 
 /// A saved strategy's index: rebuilt counts the versions meta.json and the readable files disagree on, lost names the
-/// version files meta.json does not list that do not read, in order.
+/// version files meta.json does not list that do not read, in order; unread is why the system does not let meta.json be
+/// read, whose versions and name then come from the files.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     pub id: String,
@@ -54,6 +61,7 @@ pub struct Entry {
     pub versions: Vec<Version>,
     pub rebuilt: usize,
     pub lost: Vec<String>,
+    pub unread: Option<String>,
 }
 
 impl Entry {
@@ -84,9 +92,23 @@ pub enum NotRead {
     Spec(SpecError),
     /// The version's form, as Strategy.from_form refuses it.
     Form(FormError),
+    /// A folder or a meta.json the system does not let the App read: what it holds is not known.
+    Closed(PathBuf, io::Error),
 }
 
 impl NotRead {
+    fn unknown(id: &str) -> NotRead {
+        NotRead::NotSaved("unknown_strategy", format!("no saved strategy {}", repr_str(id)))
+    }
+
+    /// bad_file for a meta.json of a newer format.
+    fn newer(id: &str, format: &str) -> NotRead {
+        NotRead::Newer(format!(
+            "{id} was saved by a newer WeQuant: its meta.json has format {format}, this version reads format {FORMAT}; \
+             update WeQuant to read it"
+        ))
+    }
+
     /// hash_mismatch for version n, whose file does not read.
     fn version(id: &str, n: i64) -> NotRead {
         NotRead::Spec(SpecError::new(
@@ -105,6 +127,7 @@ impl NotRead {
 
 /// The saved strategies by id: those with a version that reads, and the others with why and their name if meta.json
 /// gives one.
+#[derive(Default)]
 pub struct Listed {
     pub entries: Vec<Entry>,
     pub unreadable: Vec<(String, Option<String>, NotRead)>,
@@ -144,15 +167,10 @@ impl Library {
         Library { root }
     }
 
-    /// Every saved strategy, archived ones included.
-    pub fn listed(&self) -> Listed {
-        let mut ids: Vec<String> = fs::read_dir(&self.root)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|item| item.file_name().into_string().ok())
-            .filter(|name| is_id(name))
-            .collect();
+    /// Every saved strategy, archived ones included; refused when the folder of them all is not listed.
+    pub fn listed(&self) -> Result<Listed, NotRead> {
+        let mut ids = names_in(&self.root)?;
+        ids.retain(|name| is_id(name));
         ids.sort();
         let (mut entries, mut unreadable) = (Vec::new(), Vec::new());
         for id in ids {
@@ -162,19 +180,24 @@ impl Library {
             match read.and_then(|entry| self.all_lost(&entry).map_or(Ok(entry), Err)) {
                 Ok(entry) => entries.push(entry),
                 Err(why) => {
-                    let name = name_of(&self.root.join(&id).join("meta.json"));
+                    let name = name_of(&self.meta(&id));
                     unreadable.push((id, name, why));
                 }
             }
         }
-        Listed { entries, unreadable }
+        Ok(Listed { entries, unreadable })
+    }
+
+    /// Every saved version with this content (Listed::saved_as); none where the library is not listed, as it only adds
+    /// to an answer.
+    pub fn saved_as(&self, strategy_hash: &str) -> Vec<SavedRef> {
+        self.listed().unwrap_or_default().saved_as(strategy_hash)
     }
 
     /// The saved strategy id: bad_ref unless it is an id, unknown_strategy without one, bad_file for a newer format.
     pub fn entry(&self, id: &str) -> Result<Entry, NotRead> {
         check_id(id)?;
-        self.read(id)?
-            .ok_or_else(|| NotRead::NotSaved("unknown_strategy", format!("no saved strategy {}", repr_str(id))))
+        self.read(id)?.ok_or_else(|| NotRead::unknown(id))
     }
 
     /// Version n of id (None: the current one) with its strategy, its formulas compiled anew from their text;
@@ -251,46 +274,28 @@ impl Library {
         self.root.join(id).join(format!("{n}.code.json"))
     }
 
+    fn meta(&self, id: &str) -> PathBuf {
+        self.root.join(id).join("meta.json")
+    }
+
     /// id's index, rebuilt from the version files where meta.json disagrees with them or does not read; None without a
     /// version file.
     fn read(&self, id: &str) -> Result<Option<Entry>, NotRead> {
-        let Some(folder) = self.folder(id)? else {
-            return Ok(None);
-        };
-        if folder.versions.is_empty() {
-            return Err(NotRead::every_version(id, &folder.lost));
-        }
-        let index = folder.index.unwrap_or_else(|| Index {
-            name: id.to_string(),
-            created_at: folder.versions[0].saved_at.clone(),
-            archived: false,
-            versions: Vec::new(),
-        });
-        Ok(Some(Entry {
-            id: id.to_string(),
-            name: index.name,
-            created_at: index.created_at,
-            archived: index.archived,
-            versions: folder.versions,
-            rebuilt: folder.rebuilt,
-            lost: folder.lost,
-        }))
+        self.folder(id)?.map(|folder| folder.entry(id)).transpose()
     }
 
     /// What id's folder holds; None without a version file.
     fn folder(&self, id: &str) -> Result<Option<Folder>, NotRead> {
-        let directory = self.root.join(id);
-        let (files, mut lost) = version_files(&directory);
+        let (files, mut lost) = version_files(&self.root.join(id))?;
         if files.is_empty() && lost.is_empty() {
             return Ok(None);
         }
-        let index = match read_meta(&directory.join("meta.json")) {
-            Meta::Newer(format) => {
-                return Err(NotRead::Newer(format!(
-                    "{id} was saved by a newer WeQuant: its meta.json has format {format}, this version reads format \
-                     {FORMAT}; update WeQuant to read it"
-                )));
-            }
+        let (found, unread) = match read_meta(&self.meta(id)) {
+            Ok(found) => (found, None),
+            Err(error) => (Meta::None, Some(error)),
+        };
+        let index = match found {
+            Meta::Newer(format) => return Err(NotRead::newer(id, &format)),
             Meta::Read(index) => Some(index),
             Meta::None => None,
         };
@@ -306,25 +311,53 @@ impl Library {
                 None => lost.push(n.to_string()),
             }
         }
-        let read: Vec<i64> = versions.iter().map(|v| v.n).collect();
-        let rebuilt = read.iter().filter(|n| !indexed.contains_key(n)).count()
-            + indexed.keys().filter(|n| !files.contains_key(n)).count();
+        let unlisted = versions.iter().filter(|v| !indexed.contains_key(&v.n)).count();
+        let gone = indexed.keys().filter(|n| !files.contains_key(n)).count();
+        let rebuilt = if unread.is_none() { unlisted + gone } else { 0 }; // unread tells more
         Ok(Some(Folder {
             index,
             versions,
             rebuilt,
             lost: in_order(lost),
+            unread,
         }))
     }
 }
 
-/// A strategy's folder read: its meta.json, and Entry's versions (perhaps none), rebuilt and lost.
+/// A strategy's folder read: its meta.json, and Entry's versions (perhaps none), rebuilt, lost and unread.
 #[derive(Default)]
 struct Folder {
     index: Option<Index>,
     versions: Vec<Version>,
     rebuilt: usize,
     lost: Vec<String>,
+    /// Why the system does not let meta.json be read.
+    unread: Option<io::Error>,
+}
+
+impl Folder {
+    /// id's index; refused when no version file reads.
+    fn entry(self, id: &str) -> Result<Entry, NotRead> {
+        if self.versions.is_empty() {
+            return Err(NotRead::every_version(id, &self.lost));
+        }
+        let index = self.index.unwrap_or_else(|| Index {
+            name: id.to_string(),
+            created_at: self.versions[0].saved_at.clone(),
+            archived: false,
+            versions: Vec::new(),
+        });
+        Ok(Entry {
+            id: id.to_string(),
+            name: index.name,
+            created_at: index.created_at,
+            archived: index.archived,
+            versions: self.versions,
+            rebuilt: self.rebuilt,
+            lost: self.lost,
+            unread: self.unread.map(|error| error.to_string()),
+        })
+    }
 }
 
 /// The text of a code file, Some(None) without one; None if it does not read or is not UTF-8.
@@ -341,8 +374,8 @@ fn in_order(mut versions: Vec<String>) -> Vec<String> {
     versions
 }
 
-/// What reading a saved version cannot vouch for, as warnings: strategy_version_changed, meta_rebuilt,
-/// version_unreadable (the App's), formula_recompiled.
+/// What reading a saved version cannot vouch for, as warnings: strategy_version_changed, meta_rebuilt, meta_unreadable
+/// and version_unreadable (the App's), formula_recompiled.
 pub fn read_warnings(entry: &Entry, version: &Version, strategy: &Strategy) -> Vec<Warning> {
     let mut found = Vec::new();
     if let Some(saved) = version.strategy_version.filter(|&v| v != STRATEGY_VERSION) {
@@ -359,6 +392,14 @@ pub fn read_warnings(entry: &Entry, version: &Version, strategy: &Strategy) -> V
             "meta_rebuilt",
             text,
             [("versions", Param::Int(versions as i64))],
+        ));
+    }
+    if let Some(reason) = &entry.unread {
+        let text = format!("meta.json cannot be read now ({reason}); the version files were read instead");
+        found.push(warning(
+            "meta_unreadable",
+            text,
+            [("reason", Param::Str(reason.clone()))],
         ));
     }
     if !entry.lost.is_empty() {
@@ -406,24 +447,36 @@ fn is_id(id: &str) -> bool {
     (1..=40).contains(&bytes.len()) && ok(&bytes[0]) && bytes[1..].iter().all(|b| ok(b) || *b == b'-')
 }
 
+/// The names of what is in a folder; none when there is no folder there.
+fn names_in(folder: &Path) -> Result<Vec<String>, NotRead> {
+    let listed = fs::read_dir(folder).and_then(|items| items.map(|item| Ok(item?.file_name())).collect());
+    match listed {
+        Ok::<Vec<_>, _>(names) => Ok(names.into_iter().filter_map(|name| name.into_string().ok()).collect()),
+        Err(error) if is_absent(&error) => Ok(Vec::new()),
+        Err(error) => Err(NotRead::Closed(folder.to_path_buf(), error)),
+    }
+}
+
+/// Whether error says that nothing is there, or nothing in it as it is no folder.
+fn is_absent(error: &io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
+}
+
 /// The version files of a folder by n, and the names of those whose n is beyond i64 (lost).
-fn version_files(directory: &Path) -> (BTreeMap<i64, PathBuf>, Vec<String>) {
+fn version_files(directory: &Path) -> Result<(BTreeMap<i64, PathBuf>, Vec<String>), NotRead> {
     let (mut files, mut lost) = (BTreeMap::new(), Vec::new());
-    for item in fs::read_dir(directory).into_iter().flatten().flatten() {
-        let Ok(name) = item.file_name().into_string() else {
-            continue;
-        };
+    for name in names_in(directory)? {
         let Some(digits) = name.strip_suffix(".json").and_then(number) else {
             continue;
         };
         match digits.parse::<i64>() {
             Ok(n) => {
-                files.insert(n, item.path());
+                files.insert(n, directory.join(&name));
             }
             Err(_) => lost.push(digits.to_string()),
         }
     }
-    (files, lost)
+    Ok((files, lost))
 }
 
 /// A version's number as a file name writes it: digits, the first not 0.
@@ -454,8 +507,11 @@ fn read_form(path: &Path) -> Option<Value> {
 }
 
 fn read_json(path: &Path) -> Option<PyValue> {
-    let text = String::from_utf8(fs::read(path).ok()?).ok()?;
-    pyjson::loads_file(&text)
+    json_of(fs::read(path).ok()?)
+}
+
+fn json_of(bytes: Vec<u8>) -> Option<PyValue> {
+    pyjson::loads_file(&String::from_utf8(bytes).ok()?)
 }
 
 fn finite(value: &Value) -> bool {
@@ -496,8 +552,14 @@ fn name_of(path: &Path) -> Option<String> {
     })
 }
 
-fn read_meta(path: &Path) -> Meta {
-    read_json(path).map_or(Meta::None, |found| meta_of(&found))
+/// The meta.json at path; an error when it is there and the system does not let it be read. A folder of that name is
+/// damaged.
+fn read_meta(path: &Path) -> io::Result<Meta> {
+    match files::read(path) {
+        Ok(bytes) => Ok(json_of(bytes).map_or(Meta::None, |found| meta_of(&found))),
+        Err(error) if is_absent(&error) || path.is_dir() => Ok(Meta::None),
+        Err(error) => Err(error),
+    }
 }
 
 /// A meta.json's value as the App reads it.

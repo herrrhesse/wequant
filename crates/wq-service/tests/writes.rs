@@ -12,6 +12,7 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
+use common::{call, files};
 use serde_json::{Value, json};
 use wq_service::{Context, Fresh, app_only, call_body};
 
@@ -70,25 +71,6 @@ fn bytes(file: &Value) -> Vec<u8> {
 fn listed(files: &Value) -> BTreeMap<String, Vec<u8>> {
     let files = files.as_object().unwrap().iter();
     files.map(|(path, file)| (path.clone(), bytes(file))).collect()
-}
-
-/// Every file under home, as listed gives them.
-fn files(home: &Path) -> BTreeMap<String, Vec<u8>> {
-    let mut found = BTreeMap::new();
-    let mut todo = vec![home.to_path_buf()];
-    while let Some(dir) = todo.pop() {
-        for item in fs::read_dir(&dir).unwrap() {
-            let path = item.unwrap().path();
-            if path.is_dir() {
-                todo.push(path);
-                continue;
-            }
-            let parts = path.strip_prefix(home).unwrap().components();
-            let name: Vec<&str> = parts.map(|part| part.as_os_str().to_str().unwrap()).collect();
-            found.insert(name.join("/"), fs::read(&path).unwrap());
-        }
-    }
-    found
 }
 
 /// A fresh home holding files.
@@ -162,23 +144,6 @@ fn every_step_that_differs_from_python_is_listed() {
 
 const NOW_TEXT: &str = "2026-01-01T00:00:00+00:00";
 
-fn call(context: &Context, operation: &str, body: &Value) -> Value {
-    let (answer, _) = call_body(context, operation, body.to_string().as_bytes());
-    serde_json::from_str(&answer).unwrap()
-}
-
-/// The code, place and hint of a refusal's one detail.
-fn detail(answer: &Value) -> (&str, &Value, &str) {
-    let [detail] = &answer["detail"].as_array().unwrap()[..] else {
-        panic!("one detail: {answer}");
-    };
-    (
-        detail["code"].as_str().unwrap(),
-        &detail["loc"],
-        detail["hint"].as_str().unwrap(),
-    )
-}
-
 /// Python cannot export these (INTERNAL), so what the App writes is held to what it reads back: every version, with the
 /// hash it was saved with.
 #[test]
@@ -220,6 +185,27 @@ fn code_after_a_byte_order_mark_comes_back_from_an_export_with_its_history() {
     }
 }
 
+/// A folder is in the way of its lock file: the folder made for it goes again.
+#[test]
+fn a_new_strategy_that_cannot_be_saved_leaves_nothing() {
+    let before = BTreeMap::from([("strategies/mine/1.json".to_string(), b"{}\n".to_vec())]);
+    let home = home("new-fails", &before);
+    thread_local!(static LOCK: RefCell<PathBuf> = const { RefCell::new(PathBuf::new()) });
+    LOCK.set(home.join("strategies/s-00000001/.lock"));
+    let blocking = Fresh {
+        now: || {
+            LOCK.with_borrow(|lock| fs::create_dir(lock).unwrap()); // its folder is made by now
+            NOW_TEXT.to_string()
+        },
+        ..fresh(NOW_TEXT)
+    };
+    let body = json!({"strategy": {}, "name": "新"});
+    let answer = call(&context(&home, blocking), "strategy_save", &body);
+    assert_eq!(answer["exit"].as_i64().map(|exit| exit > 0), Some(true), "{answer}");
+    assert_eq!(files(&home), before);
+    assert_eq!(fs::read_dir(home.join("strategies")).unwrap().count(), 1);
+}
+
 /// The second strategy's second version cannot be saved: every folder the import made goes, and nothing else changes.
 #[test]
 fn an_import_that_fails_half_way_leaves_the_library_as_it_was() {
@@ -257,42 +243,6 @@ fn an_import_that_fails_half_way_leaves_the_library_as_it_was() {
     assert_eq!(again["strategies"].as_array().map(Vec::len), Some(2), "{again}");
 }
 
-/// A folder the user may not write to: refused by name, nothing changed and no temporary file left.
-#[cfg(unix)]
-#[test]
-fn a_folder_without_permission_is_refused() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let home = home("no-access", &BTreeMap::new());
-    let context = context(&home, fresh(NOW_TEXT));
-    let allow = |path: &Path, mode: u32| fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
-    call(&context, "strategy_save", &json!({"strategy": {}, "id": "s1"}));
-    let (strategy, target) = (home.join("strategies/s1"), home.join("locked"));
-    fs::create_dir(&target).unwrap();
-    fs::write(target.join("x.json"), "old").unwrap();
-    let before = files(&home);
-    allow(&strategy, 0o500);
-    allow(&target, 0o500);
-
-    let path = target.join("x.json");
-    let export = json!({"ids": ["s1"], "path": path});
-    let exported = call(&context, "strategy_export", &export);
-    let hint = format!("没有权限写入 {}，请检查这个文件夹的权限", path.display());
-    assert_eq!(detail(&exported), ("no_access", &json!(["path"]), hint.as_str()));
-
-    let body = json!({"strategy": {"max_weight": 0.5}, "id": "s1"});
-    let saved = call(&context, "strategy_save", &body);
-    let hint = format!(
-        "没有权限写入 {}，请检查这个文件夹的权限",
-        strategy.join("2.json").display()
-    );
-    assert_eq!(detail(&saved), ("no_access", &json!([]), hint.as_str()));
-
-    allow(&strategy, 0o700);
-    allow(&target, 0o700);
-    assert_eq!(files(&home), before);
-}
-
 /// Windows writes a:b into a stream of a, and NUL nowhere.
 #[cfg(windows)]
 #[test]
@@ -304,7 +254,7 @@ fn a_name_windows_does_not_keep_is_refused() {
     for name in ["a:b.json", "NUL.json", "com1", "a?.json", "a."] {
         let body = json!({"ids": ["s1"], "path": home.join(name)});
         let answer = call(&context, "strategy_export", &body);
-        let (code, loc, _) = detail(&answer);
+        let (code, loc, _) = common::detail(&answer);
         assert_eq!((code, loc), ("bad_name", &json!(["path"])), "{name}");
     }
     assert_eq!(files(&home), before);
