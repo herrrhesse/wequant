@@ -428,6 +428,31 @@ fn views_compute_what_the_panel_computes() {
     );
 }
 
+/// A code the version no longer holds stays on the axis with securities null; it is no index member, though the
+/// members table still holds its span (Panel.member counts the version's codes only).
+#[test]
+fn a_code_the_version_does_not_hold_is_no_member() {
+    let dir = TempDir::new("member-held");
+    Sample::new(3).commit(dir.path(), "first_build");
+    let base = Store::open(dir.path()).unwrap();
+    let keys: Vec<String> = base.doc().files.keys().chain(base.doc().grid.keys()).cloned().collect();
+    let mut securities = base.securities().unwrap().to_vec();
+    drop(base);
+    securities[1] = None;
+    let mut writer = Writer::begin(dir.path()).unwrap();
+    for key in keys.iter().filter(|key| *key != fields::SECURITIES) {
+        writer.keep(key).unwrap();
+    }
+    writer.put_securities(&securities).unwrap();
+    writer.commit(VersionMeta::new("test")).unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let member = views::member(&store, "000300.SH", 0..store.calendar().len()).unwrap();
+    assert!(
+        member.column(1).iter().all(|&m| m == 0),
+        "held, the code is a member throughout"
+    );
+}
+
 #[test]
 fn a_second_version_reuses_unchanged_blocks_and_the_axis_grows() {
     let dir = TempDir::new("reuse");
