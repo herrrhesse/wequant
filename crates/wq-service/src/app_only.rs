@@ -52,6 +52,8 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
         "too_deep",
         "formula text nesting a few hundred levels of parentheses, calls and signs (330 to 495, by their shape) fails \
          Python's recursion (INTERNAL): the App reads 500 levels and refuses deeper ones (wq_core::formula::MAX_NESTING). \
+         A strategy form whose formula nests that deep (a chain of 3,000 additions, say) fails Strategy.from_form the \
+         same way; the App refuses it with too_deep at the formula. \
          A formula whose tree is 256 levels deep (about 100 on Windows) fails Python building formula check's answer, \
          as pydantic validates its tree, a JsonValue, no deeper (INTERNAL): the App answers the check. A form nesting \
          deeper than 9,996 levels (about 3,000 on Windows) fails expr check's json.loads (INTERNAL): the App reads on \
@@ -76,6 +78,43 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          field's number as serde_json holds it, such an int as a float, so the form's error is needs_integer (must be an \
          integer constant, not 1e+30) where Python's is out_of_range (must be at most 4611686018427387904, not \
          1000000000000000000000000000000); both answer the request with exit 0",
+    ),
+    (
+        "unknown_key",
+        "a formula object in a strategy form ({text, period, tree}) with more than one key it does not have: Python names \
+         one of them, picked by a set's order, which varies with PYTHONHASHSEED; the App always names the first in the \
+         form. With one unknown key both name it",
+    ),
+    (
+        "out_of_range",
+        "an execution whose commission rate has more than 18 decimal places, whose slippage has more than 14 (in \
+         basis points) or whose minimum commission is more than 1e12 yuan: Python computes costs with unbounded \
+         fractions and takes it (a rate of 1e-300 is 1/10^300); the App computes with 64-bit amounts in 厘 and 128-bit \
+         products and refuses it at execution.<field> (wq_core::account::execution). The backtest form sends 12 \
+         significant digits, so every rate of 1e-7 or more and every slippage of 0.001 basis points or more is taken",
+    ),
+];
+
+/// Hints of the errors only the App gives, in hints::HINTS' form: their patterns fit no message Python gives, so they
+/// come first without changing a hint of Python's.
+pub const HINTS: &[(&str, Option<&str>, &str, &str)] = &[
+    (
+        "out_of_range",
+        Some("commission_rate"),
+        "decimal places",
+        "佣金率最多 18 位小数，例如万分之三填 0.0003",
+    ),
+    (
+        "out_of_range",
+        Some("slippage_bps"),
+        "decimal places",
+        "滑点最多 14 位小数（按基点计，1 基点是万分之一）",
+    ),
+    (
+        "out_of_range",
+        Some("min_commission"),
+        "more than 1e12 yuan",
+        "最低佣金最多 1 万亿元",
     ),
 ];
 

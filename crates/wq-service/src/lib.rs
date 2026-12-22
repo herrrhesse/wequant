@@ -54,28 +54,21 @@ pub struct Context {
 ///
 /// The request is checked as the Python version checks a body's JSON object, but a serde_json Value cannot carry all
 /// such a body can: NaN and the infinities (pydantic refuses them with finite_number), integers beyond 64 bits, and
-/// the keys' order (which orders the unknown_key details) unless serde_json's preserve_order is on. [`call_body`]
-/// reads the body's bytes as Python does and answers with Python's bytes.
+/// the keys' order (which orders the unknown_key details). [`call_body`] reads the body's bytes as Python does and
+/// answers with Python's bytes; [`call_text`] gives the text to hand out for a request value.
 pub fn call(name: &str, request: serde_json::Value) -> Result<serde_json::Value, serde_json::Value> {
     call_in(&Context::default(), name, request)
 }
 
-/// [`call`] with a context (a data root).
+/// [`call`] with a context (a data root): [`call_text`]'s answer read back into a value, for a caller that looks into
+/// it. The bytes the App hands out are call_text's, not this value written again (serde_json sorts its keys).
 pub fn call_in(
     context: &Context,
     name: &str,
     request: serde_json::Value,
 ) -> Result<serde_json::Value, serde_json::Value> {
-    // Refused before respond, which drops the request unread when the name is unknown.
-    let request = match pyjson::nests_too_deep(&request) {
-        true => {
-            pyjson::drop_flat(request);
-            None
-        }
-        false => Some(request),
-    };
     // The result is read back as pyjson reads a body: serde_json's reader stops at 128 levels, short of a tree's 256.
-    let answer = respond(context, name, || request.map(PyValue::from).ok_or_else(too_deep)).and_then(|json| {
+    let answer = answer(context, name, request).and_then(|json| {
         pyjson::loads(&json)
             .map_err(|e| ErrorBody::new(Exit::Internal, format!("the result does not read: {e}"), vec![], true))
     });
@@ -83,6 +76,28 @@ pub fn call_in(
         Ok(result) => Ok(result.to_serde()),
         Err(failure) => Err(serde_json::to_value(&failure).expect("an ErrorBody serializes")),
     }
+}
+
+/// An operation's answer to a request already read into a value (the desktop shell's), as [`call_body`] answers a
+/// body: the text to hand out unchanged, the result's JSON or the ErrorBody's, and its exit.
+pub fn call_text(context: &Context, name: &str, request: serde_json::Value) -> (String, Exit) {
+    match answer(context, name, request) {
+        Ok(json) => (json, Exit::Ok),
+        Err(failure) => (failure.to_json(), failure.exit),
+    }
+}
+
+/// The result's JSON for a request value, or the ErrorBody: a request nesting too deep is refused before respond,
+/// which drops the request unread when the name is unknown.
+fn answer(context: &Context, name: &str, request: serde_json::Value) -> Result<String, ErrorBody> {
+    let request = match pyjson::nests_too_deep(&request) {
+        true => {
+            pyjson::drop_flat(request);
+            None
+        }
+        false => Some(request),
+    };
+    respond(context, name, || request.map(PyValue::from).ok_or_else(too_deep))
 }
 
 /// An operation's answer to a request body, as `POST /api/<name>` answers it: the result's JSON and Exit::Ok, or the
@@ -95,16 +110,6 @@ pub fn call_body(context: &Context, name: &str, body: &[u8]) -> (String, Exit) {
     match respond(context, name, || request_body(body)) {
         Ok(json) => (json, Exit::Ok),
         Err(failure) => (failure.to_json(), failure.exit),
-    }
-}
-
-/// A request's JSON object from a body's bytes (or text), as the Python version reads a body: {} when blank,
-/// not_json (with json.loads' message) or wrong_type (not an object) as an ErrorBody otherwise. For `wq op`, before
-/// [`call`]; NaN and the infinities become null, integers beyond 64 bits floats (see [`call`]).
-pub fn parse_request(body: impl AsRef<[u8]>) -> Result<serde_json::Value, serde_json::Value> {
-    match request_body(body.as_ref()) {
-        Ok(request) => Ok(request.to_serde()),
-        Err(failure) => Err(serde_json::to_value(&failure).expect("an ErrorBody serializes")),
     }
 }
 

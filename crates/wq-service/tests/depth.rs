@@ -1,5 +1,6 @@
 //! A request nesting deeper than pyjson::MAX_DEPTH levels is refused with not_json instead of overflowing the stack;
-//! one that nests MAX_DEPTH levels is read. Each case runs on a 1 MB thread, half the 2 MB the App's operations run on
+//! one that nests MAX_DEPTH levels is read, as a body (call_body, wq op's) and as a value (call_in, the desktop
+//! shell's). Each case runs on a 1 MB thread, half the 2 MB the App's operations run on
 //! (tokio's blocking pool): a Windows debug build takes more stack per frame than a Linux one, so a path near the limit
 //! fails here first. The answers to bodies up to that depth are compared with Python's in tests/validation.rs.
 //!
@@ -8,7 +9,7 @@
 
 use serde_json::Value;
 use wq_service::pyjson::{MAX_DEPTH, drop_flat};
-use wq_service::{Context, Exit, call_body, call_in, parse_request};
+use wq_service::{Context, Exit, call_body, call_in};
 
 const STACK: usize = 1 << 20;
 const MILLION: usize = 1_000_000;
@@ -48,12 +49,6 @@ fn a_body_a_million_levels_deep_is_refused_as_not_json() {
 }
 
 #[test]
-fn wq_op_s_reading_of_such_a_body_refuses_it_too() {
-    let refused = on_small_stack(|| parse_request(body(MILLION)).unwrap_err());
-    assert_eq!(code(&refused), TOO_DEEP);
-}
-
-#[test]
 fn a_value_a_million_levels_deep_is_refused_whatever_the_operation() {
     for name in ["labels", "no_such_operation"] {
         let built = value(MILLION);
@@ -77,15 +72,6 @@ fn a_body_max_depth_levels_deep_is_read_and_one_more_is_not() {
         .map(|(answer, _)| serde_json::from_str::<Value>(answer).unwrap()["detail"][0]["code"].to_string())
         .collect();
     assert_eq!(codes, ["\"unknown_key\"", "\"not_json\""]);
-}
-
-#[test]
-fn wq_op_s_reading_of_a_max_depth_body_is_read() {
-    let refused = on_small_stack(|| {
-        let request = parse_request(body(MAX_DEPTH)).unwrap();
-        call_in(&Context::default(), "labels", request).unwrap_err()
-    });
-    assert_eq!(code(&refused).0, "unknown_key");
 }
 
 #[test]
