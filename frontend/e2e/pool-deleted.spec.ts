@@ -38,6 +38,8 @@ test("自定义名单: deleting the strategy's stock pool says it is deleted at 
   // Another pool can still be chosen, and is no longer called deleted.
   const other = await post("pools_save", { name: `${name}-2`, codes: codes.slice(0, 2) });
   await page.reload();
+  // The selector names the deleted one, not the first of the others.
+  await expect(picker.locator("option:checked")).toHaveText(`${name}（已经删除）`);
   await picker.getByLabel("股票池").selectOption(other.id);
   await expect(picker).toContainText(`来自股票池“${name}-2”（2 只）`);
   await expect(deleted).toHaveCount(0);
