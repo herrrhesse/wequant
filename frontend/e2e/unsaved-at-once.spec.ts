@@ -116,6 +116,56 @@ test("回测 pressed right after a change runs the settings as changed, not the 
   expect(asked.strategy?.top_n).toBe(7);
 });
 
+test("选股页 › pressed right after a change picks by the settings as changed", async ({ page, request }) => {
+  const name = `e2e-改完就选股-${Date.now()}`;
+  const { id } = await (await request.post("api/strategy_save", { data: { strategy: spec, name } })).json();
+  await page.goto(`#/strategy?id=${id}`);
+  const link = page.getByRole("region", { name: "入选名单" }).getByRole("link", { name: /^选股页/ });
+  await expect(link).toHaveAttribute("href", new RegExp(`id=${id}`));
+  await page.waitForLoadState("networkidle");
+  await page.route("**/api/strategy_validate", () => undefined); // never answered
+  await page.getByLabel("持有", { exact: true }).fill("7");
+  await page.keyboard.press("Tab");
+  const sent = page.waitForRequest("**/api/screen");
+  await link.click();
+  const asked = (await sent).postDataJSON() as { saved?: object; strategy?: { top_n: number } };
+  expect(asked.saved ?? null).toBeNull();
+  expect(asked.strategy?.top_n).toBe(7);
+  await expect(page.getByRole("region", { name: "选股设置" }).getByLabel("策略", { exact: true }).locator("option:checked")).toHaveText(`策略页的草稿：${name}`);
+});
+
+for (const [when, answered] of [["before its check answers", false], ["once its check has answered", true]] as const)
+  test(`a change is still there, unsaved, when the page is left ${when} and opened again; so it is after a reload`, doesNotNeed("expr_indicators", "screen", "data_index_bars", "jobs_list", "runs_list"), async ({ page, request }) => {
+    const { id } = await (await request.post("api/strategy_save", { data: { strategy: spec, name: `e2e-离开再回来-${Date.now()}` } })).json();
+    await page.goto(`#/strategy?id=${id}`);
+    const state = page.getByRole("region", { name: "策略状态" }).locator(".state");
+    const holds = page.getByLabel("持有", { exact: true });
+    await expect(state).toHaveText("已保存");
+    await page.waitForLoadState("networkidle");
+    let held = !answered;
+    await page.route("**/api/strategy_validate", (route) => (held ? undefined : route.fallback()));
+    await holds.fill("7");
+    await page.keyboard.press("Tab");
+    await expect(state).toHaveText("草稿：有未保存的修改");
+    if (answered) await page.waitForLoadState("networkidle");
+    const kept = async () => {
+      await expect(holds).toHaveValue("7");
+      await expect(state).toHaveText("草稿：有未保存的修改");
+    };
+    const menu = page.getByRole("navigation", { name: "主导航" });
+    await menu.getByRole("link", { name: "数据" }).click();
+    await expect(holds).toHaveCount(0);
+    await menu.getByRole("link", { name: "策略" }).click();
+    await kept();
+    // The checks answer again: the change stays, and the strategy as saved is as it was.
+    held = false;
+    await page.reload();
+    await kept();
+    await page.waitForLoadState("networkidle");
+    await kept();
+    expect((await (await request.post("api/strategy_show", { data: { id } })).json()).strategy.top_n).toBe(5);
+  });
+
 test.describe("选股", () => {
   test.use({ allowConsole: [/status of 404/] }); // a day that is no trading day
 
