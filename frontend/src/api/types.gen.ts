@@ -5788,6 +5788,11 @@ export interface StrategyInfo {
   current_hash: string;
   current_saved_at: string;
   mode: "form" | "code";
+  /**
+   * The warning that its meta.json cannot be read now (meta_unreadable): name is then its id, and archived is
+   * not known; left out when it reads.
+   */
+  meta_unreadable?: Warning | null;
 }
 /**
  * Saved strategies by id.
@@ -5815,7 +5820,8 @@ export interface UnreadableStrategy {
    */
   name: string | null;
   /**
-   * hash_mismatch: none of its version files reads; bad_file: a newer WeQuant saved it.
+   * hash_mismatch: none of its version files reads; bad_file: a newer WeQuant saved it; no_access and file_in_use: the
+   * system does not let its folder be read now.
    */
   code: string;
   /**
@@ -5915,6 +5921,11 @@ export interface StrategyVersions {
    * out when there is none.
    */
   unreadable?: UnreadableVersion[];
+  /**
+   * The warning that its meta.json cannot be read now (meta_unreadable): name is then its id, archived and the
+   * notes are not known; left out when it reads.
+   */
+  meta_unreadable?: Warning | null;
 }
 /**
  * One saved version.
