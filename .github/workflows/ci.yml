@@ -108,7 +108,7 @@ jobs:
             crates/wq-service/tests/fixtures
             crates/wq-service/tests/library-fixtures
             crates/wq-store/tests/fixtures/demo-small
-          key: fixtures-${{ runner.os }}-${{ hashFiles('uv.lock', 'tools/fixtures/**', 'tools/diff/core_fixtures.py', 'tools/diff/strategy_fixtures.py', 'tools/diff/derive_fixtures.py', 'tools/diff/merge_fixtures.py', 'tools/diff/panel_fixtures.py', 'tools/diff/evaluate_fixtures.py', 'tools/diff/section_fixtures.py', 'tools/diff/frames_fixtures.py', 'tools/app_merge/**', 'tools/diff/kernel_fixtures.py', 'tools/diff/rules_fixtures.py', 'tools/diff/service_types.py', 'tools/diff/library_fixtures.py', 'tools/app_export/**', 'tools/demo_home.py', 'wequant/**') }}
+          key: fixtures-${{ runner.os }}-${{ hashFiles('uv.lock', 'tools/fixtures/**', 'tools/diff/core_fixtures.py', 'tools/diff/strategy_fixtures.py', 'tools/diff/derive_fixtures.py', 'tools/diff/merge_fixtures.py', 'tools/diff/panel_fixtures.py', 'tools/diff/evaluate_fixtures.py', 'tools/diff/section_fixtures.py', 'tools/diff/frames_fixtures.py', 'tools/app_merge/**', 'tools/diff/kernel_fixtures.py', 'tools/diff/rules_fixtures.py', 'tools/diff/service_types.py', 'tools/diff/library_fixtures.py', 'tools/diff/code_fixtures.py', 'tools/diff/code_texts.py', 'tools/app_export/**', 'tools/demo_home.py', 'wequant/**') }}
       - if: steps.fixtures.outputs.cache-hit != 'true'
         uses: astral-sh/setup-uv@v6
         with:
@@ -117,6 +117,7 @@ jobs:
         if: steps.fixtures.outputs.cache-hit != 'true'
         run: uv run --frozen python -m tools.fixtures
       - run: cargo test -- --show-output  # prints how many LN cells differ from the fixtures here, for the record
+      - run: cargo test --release -p wq-service --test depth  # the stack the build that ships takes
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny

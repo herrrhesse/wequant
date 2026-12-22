@@ -25,31 +25,44 @@ use crate::types::{Date, Loc};
 /// The request of the model named, or its errors and whether they are all of them (details.validated: complete when
 /// no error has a location, i.e. when only a model validator failed).
 pub fn validated(model: &str, request: &PyValue) -> Result<JsonValue, (Vec<ErrorDetail>, bool)> {
-    let defs = crate::schema::defs();
+    check(model, request).map_err(|errors| {
+        let complete = errors.iter().all(|e| e.loc.is_empty() || e.kind == EXPRESSION);
+        let details = errors.into_iter().filter(|e| e.kind != EXPRESSION);
+        (
+            details.map(|e| ErrorDetail::new(e.code, e.message, e.loc)).collect(),
+            complete,
+        )
+    })
+}
+
+/// The value of the model named, or pydantic's errors.
+pub fn check<'a>(model: &str, input: &'a PyValue) -> Result<JsonValue, Vec<LineError<'a>>> {
     let mut validator = Validator {
-        defs,
+        defs: crate::schema::defs(),
         errors: Vec::new(),
         guard: Guard::default(),
     };
-    let mut loc = Vec::new();
-    let found = validator.model(model, request, &mut loc);
-    if validator.errors.is_empty() {
-        return Ok(found.expect("a model without errors has a value"));
+    let found = validator.model(model, input, &mut Vec::new());
+    if !validator.errors.is_empty() {
+        return Err(validator.errors);
     }
-    let complete = validator.errors.iter().all(|e| e.loc.is_empty());
-    let details = validator
-        .errors
-        .into_iter()
-        .map(|e| ErrorDetail::new(e.code, e.message, e.loc))
-        .collect();
-    Err((details, complete))
+    Ok(found.expect("a model without errors has a value"))
 }
 
-/// One error: the ErrorDetail code its pydantic type maps to (details.PYDANTIC, OWN), the message, the location.
-struct LineError {
-    code: &'static str,
-    message: String,
-    loc: Vec<Loc>,
+/// The kind of an error that is none of pydantic's: an expression holds an int beyond any float, which a JsonValue does
+/// not. No detail is made of it; the core refuses the strategy, read from the request itself, in its own words
+/// (lib.rs's refused).
+pub const EXPRESSION: &str = "expression";
+
+/// One pydantic error: its type, the ErrorDetail code that maps to (details.PYDANTIC, OWN), the message, the location
+/// and the value refused (for a missing key, the object without it).
+#[derive(Debug)]
+pub struct LineError<'a> {
+    pub kind: &'static str,
+    pub code: &'static str,
+    pub message: String,
+    pub loc: Vec<Loc>,
+    pub input: &'a PyValue,
 }
 
 /// pydantic error types and the ErrorDetail codes they become (details.PYDANTIC); every other type is wrong_type.
@@ -64,6 +77,7 @@ fn code_of(kind: &str) -> &'static str {
         "requires" => "requires",
         "duplicate_value" => "duplicate_value",
         "not_a_form" => "not_a_form",
+        "bad_constant" => "bad_constant", // the App's own (app_only::DIFFERENT_ANSWERS)
         "out_of_range" => "out_of_range",
         _ => "wrong_type",
     }
@@ -151,25 +165,27 @@ impl Guard {
 }
 
 struct Validator<'a> {
-    defs: &'a Object,
-    errors: Vec<LineError>,
+    defs: &'static Object,
+    errors: Vec<LineError<'a>>,
     guard: Guard,
 }
 
-impl Validator<'_> {
-    fn error(&mut self, kind: &'static str, message: String, loc: &[Loc]) {
+impl<'a> Validator<'a> {
+    fn error(&mut self, kind: &'static str, message: String, loc: &[Loc], input: &'a PyValue) {
         self.errors.push(LineError {
+            kind,
             code: code_of(kind),
             message,
             loc: loc.to_vec(),
+            input,
         });
     }
 
     /// pydantic's JsonValue: any JSON, each value through the recursion guard (Guard), the loc naming each list
     /// ("list", index) and dict ("dict", key) on the way.
-    fn free(&mut self, input: &PyValue, loc: &mut Vec<Loc>) -> Option<JsonValue> {
+    fn free(&mut self, input: &'a PyValue, loc: &mut Vec<Loc>) -> Option<JsonValue> {
         if let Err((kind, message)) = self.guard.enter(input) {
-            self.error(kind, message.to_string(), loc);
+            self.error(kind, message.to_string(), loc, input);
             return None;
         }
         let found = self.free_within(input, loc);
@@ -177,8 +193,8 @@ impl Validator<'_> {
         found
     }
 
-    fn free_within(&mut self, input: &PyValue, loc: &mut Vec<Loc>) -> Option<JsonValue> {
-        let mut step = |tag: &str, at: Loc, item: &PyValue, this: &mut Self| {
+    fn free_within(&mut self, input: &'a PyValue, loc: &mut Vec<Loc>) -> Option<JsonValue> {
+        let mut step = |tag: &str, at: Loc, item: &'a PyValue, this: &mut Self| {
             loc.extend([Loc::from(tag), at]);
             let found = this.free(item, loc);
             loc.truncate(loc.len() - 2);
@@ -200,17 +216,23 @@ impl Validator<'_> {
                     .collect();
                 found.into_iter().collect::<Option<_>>().map(JsonValue::Object)
             }
+            // a formula's tree may hold one: it is not read
+            PyValue::BigInt(digits) if beyond_floats(input) && !loc.contains(&"tree".into()) => {
+                let message = format!("a constant must be a finite number, not {digits}");
+                self.error("bad_constant", message, loc, input);
+                None
+            }
             other => Some(to_json(other)),
         }
     }
 
     /// A model (its def's name): a dict with its fields, no others, then its validator.
-    fn model(&mut self, name: &str, input: &PyValue, loc: &mut Vec<Loc>) -> Option<JsonValue> {
+    fn model(&mut self, name: &str, input: &'a PyValue, loc: &mut Vec<Loc>) -> Option<JsonValue> {
         let def = &self.defs[name];
         let title = def.get("title").and_then(JsonValue::as_str).unwrap_or(name);
         let PyValue::Dict(pairs) = input else {
             let message = format!("Input should be a valid dictionary or instance of {title}");
-            self.error("model_type", message, loc);
+            self.error("model_type", message, loc, input);
             return None;
         };
         let strict = def.get("x-strict").is_some();
@@ -231,7 +253,9 @@ impl Validator<'_> {
                         out.insert(field.clone(), v);
                     }
                 }
-                None if required.contains(&field.as_str()) => self.error("missing", "Field required".into(), loc),
+                None if required.contains(&field.as_str()) => {
+                    self.error("missing", "Field required".into(), loc, input)
+                }
                 None => {}
             }
             loc.pop();
@@ -239,7 +263,7 @@ impl Validator<'_> {
         for (key, _) in pairs {
             if !properties.contains_key(key) {
                 loc.push(Loc::from(key.as_str()));
-                self.error("extra_forbidden", "Extra inputs are not permitted".into(), loc);
+                self.error("extra_forbidden", "Extra inputs are not permitted".into(), loc, input);
                 loc.pop();
             }
         }
@@ -249,14 +273,14 @@ impl Validator<'_> {
         if let Some(after) = def.get("x-after").and_then(JsonValue::as_str)
             && let Err((kind, message)) = model_validator(after, &out)
         {
-            self.error(kind, message, loc);
+            self.error(kind, message, loc, input);
             return None;
         }
         Some(JsonValue::Object(out))
     }
 
     /// A value of schema at loc; None when it fails (its errors recorded).
-    fn value(&mut self, schema: &JsonValue, input: &PyValue, strict: bool, loc: &mut Vec<Loc>) -> Option<JsonValue> {
+    fn value(&mut self, schema: &JsonValue, input: &'a PyValue, strict: bool, loc: &mut Vec<Loc>) -> Option<JsonValue> {
         let check = schema.get("x-check").and_then(JsonValue::as_str);
         if let Some(reference) = schema.get("$ref").and_then(JsonValue::as_str) {
             let name = reference.trim_start_matches("#/$defs/");
@@ -295,7 +319,7 @@ impl Validator<'_> {
         &mut self,
         schema: &JsonValue,
         check: Option<&str>,
-        input: &PyValue,
+        input: &'a PyValue,
         strict: bool,
         loc: &mut Vec<Loc>,
     ) -> Option<JsonValue> {
@@ -307,7 +331,7 @@ impl Validator<'_> {
                 return match from_isoformat(s) {
                     Some(date) => Some(JsonValue::String(date.to_string())),
                     None => {
-                        self.error("wrong_type", format!("{s} is not a date YYYY-MM-DD"), loc);
+                        self.error("wrong_type", format!("{s} is not a date YYYY-MM-DD"), loc, input);
                         None
                     }
                 };
@@ -322,13 +346,13 @@ impl Validator<'_> {
         match checked {
             Ok(()) => Some(found),
             Err((kind, message)) => {
-                self.error(kind, message, loc);
+                self.error(kind, message, loc, input);
                 None
             }
         }
     }
 
-    fn typed(&mut self, schema: &JsonValue, input: &PyValue, strict: bool, loc: &mut Vec<Loc>) -> Option<JsonValue> {
+    fn typed(&mut self, schema: &JsonValue, input: &'a PyValue, strict: bool, loc: &mut Vec<Loc>) -> Option<JsonValue> {
         if schema.get("$ref").is_some() || schema.get("anyOf").is_some() {
             return self.value(schema, input, strict, loc);
         }
@@ -357,16 +381,16 @@ impl Validator<'_> {
         match found {
             Ok(value) => Some(value),
             Err((kind, message)) => {
-                self.error(kind, message, loc);
+                self.error(kind, message, loc, input);
                 None
             }
         }
     }
 
     /// A list: its items at their indexes; too long as soon as it is, too short once every item passed.
-    fn list(&mut self, schema: &JsonValue, input: &PyValue, strict: bool, loc: &mut Vec<Loc>) -> Option<JsonValue> {
+    fn list(&mut self, schema: &JsonValue, input: &'a PyValue, strict: bool, loc: &mut Vec<Loc>) -> Option<JsonValue> {
         let PyValue::List(items) = input else {
-            self.error("list_type", "Input should be a valid list".into(), loc);
+            self.error("list_type", "Input should be a valid list".into(), loc, input);
             return None;
         };
         let max = schema.get("maxItems").and_then(as_usize);
@@ -383,7 +407,7 @@ impl Validator<'_> {
                     plural(max),
                     items.len()
                 );
-                self.error("too_long", message, loc);
+                self.error("too_long", message, loc, input);
                 return None;
             }
             loc.push(Loc::from(i));
@@ -403,16 +427,16 @@ impl Validator<'_> {
                 plural(min),
                 out.len()
             );
-            self.error("too_short", message, loc);
+            self.error("too_short", message, loc, input);
             return None;
         }
         Some(JsonValue::Array(out))
     }
 
     /// A dict of str to a schema's values, each at its key.
-    fn dict(&mut self, schema: &JsonValue, input: &PyValue, strict: bool, loc: &mut Vec<Loc>) -> Option<JsonValue> {
+    fn dict(&mut self, schema: &JsonValue, input: &'a PyValue, strict: bool, loc: &mut Vec<Loc>) -> Option<JsonValue> {
         let PyValue::Dict(pairs) = input else {
-            self.error("dict_type", "Input should be a valid dictionary".into(), loc);
+            self.error("dict_type", "Input should be a valid dictionary".into(), loc, input);
             return None;
         };
         let values = schema
@@ -432,31 +456,45 @@ impl Validator<'_> {
     }
 
     /// specs._expr_form: a dict is a FormulaSpec, a str or a list is itself; anything else is one not_a_form.
-    fn expr_form(&mut self, input: &PyValue, nullable: bool, loc: &mut Vec<Loc>) -> Option<JsonValue> {
+    fn expr_form(&mut self, input: &'a PyValue, nullable: bool, loc: &mut Vec<Loc>) -> Option<JsonValue> {
         match input {
             PyValue::Null if nullable => Some(JsonValue::Null),
             PyValue::Dict(_) => self.model("FormulaSpec", input, loc),
             PyValue::Str(s) => Some(JsonValue::String(s.clone())),
-            PyValue::List(items) => Some(JsonValue::Array(items.iter().map(to_json).collect())),
+            PyValue::List(_) if beyond_floats(input) => {
+                self.error(EXPRESSION, String::new(), loc, input);
+                None
+            }
+            PyValue::List(_) => Some(to_json(input)),
             _ => {
                 let message = "an expression is a field name, [operator, arguments...] or a formula {text, period}";
-                self.error("not_a_form", message.into(), loc);
+                self.error("not_a_form", message.into(), loc, input);
                 None
             }
         }
     }
 
     /// specs._filter: a dict with conditions is a GroupSpec, another dict a ConditionSpec.
-    fn filter(&mut self, input: &PyValue, loc: &mut Vec<Loc>) -> Option<JsonValue> {
+    fn filter(&mut self, input: &'a PyValue, loc: &mut Vec<Loc>) -> Option<JsonValue> {
         match input {
             PyValue::Dict(_) if input.get("conditions").is_some() => self.model("GroupSpec", input, loc),
             PyValue::Dict(_) => self.model("ConditionSpec", input, loc),
             _ => {
                 let message = "a filter is an object: a condition, or a group with conditions";
-                self.error("wrong_type", message.into(), loc);
+                self.error("wrong_type", message.into(), loc, input);
                 None
             }
         }
+    }
+}
+
+/// Whether value holds an int beyond any float.
+fn beyond_floats(value: &PyValue) -> bool {
+    match value {
+        PyValue::BigInt(digits) => digits.parse().is_ok_and(f64::is_infinite),
+        PyValue::List(items) => items.iter().any(beyond_floats),
+        PyValue::Dict(pairs) => pairs.iter().any(|(_, value)| beyond_floats(value)),
+        _ => false,
     }
 }
 

@@ -1,12 +1,27 @@
 //! Python's text of values, where messages quote them as the Python version does: repr of a str and a float
 //! (wq-store's), of a list of str, and str.title().
 
+use std::sync::OnceLock;
+
+use regex::Regex;
 pub use wq_store::pytext::{repr_float, repr_str};
+use wq_store::pyunicode::is_printable;
 
 /// str(list) of str items: ['a', 'b'].
 pub fn repr_strs<'a>(items: impl IntoIterator<Item = &'a str>) -> String {
     let items: Vec<String> = items.into_iter().map(repr_str).collect();
     format!("[{}]", items.join(", "))
+}
+
+/// re's \w for a str pattern: a letter or a number of any script (str.isalnum()) or an underscore.
+pub fn is_word(c: char) -> bool {
+    static WORD: OnceLock<Regex> = OnceLock::new();
+    if c.is_ascii() {
+        return c == '_' || c.is_ascii_alphanumeric();
+    }
+    // is_printable: assigned in Python's Unicode, which is older than regex's
+    let word = WORD.get_or_init(|| Regex::new(r"[\p{L}\p{N}]").expect("the pattern compiles"));
+    is_printable(c) && word.is_match(c.encode_utf8(&mut [0; 4]))
 }
 
 /// str.title(): each run of letters starts upper-case and goes on lower-case.

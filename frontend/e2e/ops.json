@@ -1882,7 +1882,8 @@
   "setup_status",
   "strategy_code_check",
   "strategy_import_preview",
-  "strategy_list"
+  "strategy_list",
+  "strategy_save"
  ],
  "flows.spec.ts › 我的策略: strategies whose files do not read are named under the list with the backend's reason and no buttons; with none, nothing is said": [
   "data_resolve_list",

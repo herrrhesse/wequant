@@ -115,12 +115,12 @@ operations! {
     strategy_show: ShowRequest => SavedStrategy = ops::strategies::strategy_show;
     strategy_archive: ArchiveRequest => StrategyInfo;
     strategy_export: ExportStrategyRequest => Exported;
-    strategy_import_preview: StrategyFileText => ImportPreview;
+    strategy_import_preview: StrategyFileText => ImportPreview = ops::strategy_files::strategy_import_preview;
     strategy_import: StrategyImportRequest => StrategiesImported;
     strategy_schedule: ScheduleRequest => Schedule = ops::schedule::strategy_schedule;
-    strategy_templates: TemplatesRequest => Templates;
-    strategy_code_check: CodeCheckRequest => CodeCheck;
-    strategy_code_reference: CodeReferenceRequest => CodeReference;
+    strategy_templates: TemplatesRequest => Templates = ops::templates::strategy_templates;
+    strategy_code_check: CodeCheckRequest => CodeCheck = ops::code::strategy_code_check;
+    strategy_code_reference: CodeReferenceRequest => CodeReference = ops::code_reference::strategy_code_reference;
     pools_list: PoolsListRequest => PoolList;
     pools_show: PoolRequest => PoolOut;
     pools_save: PoolSaveRequest => PoolOut;
