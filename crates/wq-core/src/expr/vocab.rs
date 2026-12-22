@@ -74,7 +74,13 @@ pub const EXCHANGES: &[&str] = &["SH", "SZ", "BJ"];
 pub const INDEXES: &[&str] = &["000300.SH", "000905.SH", "000906.SH", "000852.SH", "000985.SH"];
 
 /// The indexes whose members the store keeps under another code (wequant.data.indexes.STORED_AS).
-pub const STORED_AS: &[(&str, &str)] = &[("000300.SH", "399300.SZ")];
+const STORED_AS: &[(&str, &str)] = &[("000300.SH", "399300.SZ")];
+
+/// The code the store keeps an index's members under (wequant.data.indexes.stored_as).
+pub fn stored_as(index: &str) -> &str {
+    let stored = STORED_AS.iter().find(|(code, _)| *code == index);
+    stored.map_or(index, |&(_, code)| code)
+}
 
 /// The parameterised fields name@param: their kind and parameters.
 pub const FAMILIES: &[(&str, Kind, &[&str])] = &[

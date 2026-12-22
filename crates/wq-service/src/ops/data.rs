@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use indexmap::IndexMap;
 use wq_store::{Store, date};
 
 use super::folder_check::{shown, unreadable};
@@ -35,6 +36,33 @@ pub fn open(home: &Path, version: Option<i64>) -> Answer<Store> {
     Store::open_version(home, id).map_err(|error| match Store::open(home) {
         Err(current) => damaged(home, &current),
         Ok(_) => damaged_version(home, id, &error),
+    })
+}
+
+/// The version a request names, else the current one, opened; None without data and for a version that is not kept.
+pub(crate) fn kept(home: &Path, version: Option<i64>) -> Answer<Option<Store>> {
+    match wq_store::read_manifest(home) {
+        Ok(None) => Ok(None),
+        Ok(Some(manifest)) if version.is_some_and(|id| !manifest.kept().contains(&id.unsigned_abs())) => Ok(None),
+        _ => open(home, version).map(Some),
+    }
+}
+
+/// Each code's stock name as the current version has it, None where it has none (base.names_of): today's name, not
+/// the one of store's version.
+pub(crate) fn names_of(home: &Path, store: &Store, codes: &[String]) -> Answer<IndexMap<String, Option<String>>> {
+    let current;
+    let store = if store.id() == store.manifest().current {
+        store
+    } else {
+        current = open(home, None)?;
+        &current
+    };
+    reading(home, store, |store| {
+        let securities = store.securities()?;
+        let security = |code: &String| store.column_of(code).and_then(|col| securities[col].as_ref());
+        let named = |code: &String| (code.clone(), security(code).and_then(|security| security.name.clone()));
+        Ok(codes.iter().map(named).collect())
     })
 }
 
@@ -84,6 +112,11 @@ pub(crate) fn day_of(days: i32) -> Date {
     Date::parse(&date::iso(days)).expect("a trading day is a date")
 }
 
+/// A request's day as the store counts days: since 1970-01-01.
+pub(crate) fn epoch_days(day: Date) -> i32 {
+    date::parse_iso(&day.to_string()).expect("a date is written as one")
+}
+
 /// data_root_incomplete for an older version a request names.
 fn damaged_version(home: &Path, id: u64, error: &wq_store::Error) -> ErrorBody {
     let hint = format!("数据版本 {id} 读不出来，打不开：请改用当前版本");
@@ -100,7 +133,7 @@ fn incomplete(message: String, hint: Option<String>, loc: Vec<Loc>) -> ErrorBody
     ErrorBody::new(Exit::Usage, message, vec![detail], true)
 }
 
-fn not_found(code: &str, message: String, loc: Vec<Loc>) -> ErrorBody {
+pub(crate) fn not_found(code: &str, message: String, loc: Vec<Loc>) -> ErrorBody {
     let detail = ErrorDetail::new(code, message.clone(), loc);
     ErrorBody::new(Exit::NotFound, message, vec![detail], true)
 }
