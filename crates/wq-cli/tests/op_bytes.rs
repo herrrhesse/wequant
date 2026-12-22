@@ -56,6 +56,7 @@ fn wq_op_prints_call_body_s_bytes_for_every_fixture_case() {
         home: Some(home.clone()),
         ..Context::default()
     };
+    let written = Value::from(home.to_str().unwrap()).to_string(); // as an answer writes it
     let mut differ = Vec::new();
     for case in &cases {
         let name = case["operation"].as_str().unwrap();
@@ -69,14 +70,15 @@ fn wq_op_prints_call_body_s_bytes_for_every_fixture_case() {
             Some(first) => cases[usize::try_from(first).unwrap()]["python"].as_str().unwrap(),
             None => case["python"].as_str().unwrap(),
         };
+        let python = &python.replace("{home}", written.trim_matches('"'));
         let printed = String::from_utf8_lossy(&stdout);
-        let held_to_python = case.get("expected").is_none() && !matches!(python, "valid" | "unknown");
+        let held_to_python = case.get("expected").is_none() && !matches!(python.as_str(), "valid" | "unknown");
         let shown = if name == "labels" && held_to_python {
             app_only::python_labels(JsonValue::parse(&printed).unwrap()).to_json()
         } else {
             printed.to_string()
         };
-        if stdout != text.as_bytes() || code != i32::from(exit.code()) || (held_to_python && shown != python) {
+        if stdout != text.as_bytes() || code != i32::from(exit.code()) || (held_to_python && shown != *python) {
             let body = String::from_utf8_lossy(&body);
             differ.push(format!(
                 "{name} {body:.200}\n  wq op ({code}):     {printed:.300}\n  call_body ({}): {text:.300}",

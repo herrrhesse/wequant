@@ -14,6 +14,7 @@ pub mod vocab;
 pub use cache::{Cache, MAX_BYTES, panel_key};
 pub use evaluate::{EvalError, evaluate, evaluate_all};
 pub use grid::Grid;
+pub use leaves::field;
 pub use lookback::{fields, lookback, periods};
 pub use tree::{Arg, Expr, ExprError, Input, MAX_BARS, MAX_DEPTH, MAX_NODES, Node, from_form, is_code};
 pub use value::Value;
