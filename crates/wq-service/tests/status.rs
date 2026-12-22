@@ -1,6 +1,7 @@
 //! data_status where the App's answer is its own: the fields it fills otherwise than Python, and data of which something
-//! does not read, for data_index_bars too. A damaged version that is not asked for never blocks the rest: the answer names it. The data is a
-//! copy of the library fixture's (tests/library.rs compares the sound one to Python's answers).
+//! does not read, for data_index_bars and strategy_schedule too. A damaged version that is not asked for never blocks
+//! the rest: the answer names it. The data is a copy of the library fixture's (tests/library.rs compares the sound one
+//! to Python's answers).
 
 mod common;
 
@@ -9,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use wq_service::{Context, call_body};
+use wq_store::{TableData, fields, sha256_hex};
 
 fn ask(home: &Path, operation: &str, body: &Value) -> Value {
     let context = Context {
@@ -210,5 +212,41 @@ fn index_bars_that_do_not_read_are_refused_for_the_version_that_has_them() {
             let days = ask(&home, "data_calendar", &json!({"data_version": version}));
             assert_eq!(days["data_version"], version, "{name}: {days}");
         }
+    }
+}
+
+/// Version id of home without a trading day: its calendar file is there and sound, but empty.
+fn without_days(home: &Path, id: u64) {
+    let bytes = TableData::new(0).column::<i32>("date", &[]).unwrap().bytes();
+    let (sha256, role) = (sha256_hex(&bytes), fields::CALENDAR.role);
+    let path = fields::file_path(role, &sha256);
+    fs::write(home.join(&path), &bytes).unwrap();
+    let version = home.join(format!("versions/{id}.json"));
+    let mut doc: Value = serde_json::from_slice(&fs::read(&version).unwrap()).unwrap();
+    doc["calendar"] = json!({"days": 0, "first": null, "last": null});
+    doc["files"][role] = json!({"path": path, "sha256": sha256, "bytes": bytes.len(), "rows": 0});
+    fs::write(&version, doc.to_string()).unwrap();
+}
+
+/// The store opens such a version (data_calendar answers with no day); what needs a trading day refuses it, each
+/// operation in the same words.
+#[test]
+fn a_version_without_a_trading_day_is_refused_alike_by_data_status_and_strategy_schedule() {
+    let old = "数据版本 1 读不出来，打不开：请改用当前版本";
+    let current = "这里的数据版本记录读不出来，打不开：请选别的文件夹，或者选一个空文件夹重新建库";
+    for (id, asked, loc, hint) in [
+        (1, json!({"data_version": 1}), json!(["data_version"]), old),
+        (2, json!({"data_version": 2}), json!([]), current),
+        (2, json!({}), json!([]), current),
+    ] {
+        let home = copy("quoted", "status-without-days");
+        without_days(&home, id);
+        assert_eq!(ask(&home, "data_calendar", &asked)["dates"], json!([]), "{id} {asked}");
+        let found = status(&home, asked.clone());
+        let expected = (&json!("USAGE"), &json!("data_root_incomplete"), &loc, hint);
+        assert_eq!(refusal(&found), expected, "{id} {asked}: {found}");
+        let mut schedule = asked.clone();
+        schedule["strategy"] = json!({});
+        assert_eq!(ask(&home, "strategy_schedule", &schedule), found, "{id} {asked}");
     }
 }

@@ -6,7 +6,7 @@ mod common;
 use common::section::{Python, bits, choice, fixture, listed, strategy, text};
 use serde_json::{Value as Json, json};
 use wq_core::strategy::{
-    Choice, Int, Section, Strategy, cross_section, decision_rows, detail, funnel, picks, rejects, stock_rows, upcoming,
+    Choice, Int, Section, Strategy, cross_section, decision_rows, detail, funnel, picks, rejects, upcoming,
 };
 
 /// What a table's rows and columns stand for.
@@ -86,24 +86,6 @@ impl Axes {
         columns
     }
 
-    fn stocks(&self, section: &Section, choice: &Choice, i: usize) -> Vec<Json> {
-        let found = stock_rows(section, choice, i);
-        let mut columns = vec![column("code", &self.codes, |code| json!(code))];
-        columns.extend(verdict_columns(&found.verdicts));
-        columns.push(column("scored", &found.scored, |v| json!(v)));
-        let floats = |name: &str, values: &[Option<f64>]| column(name, values, |v| v.map(number));
-        columns.extend(found.values.iter().map(|(name, values)| floats(name, values)));
-        columns.extend([
-            floats("score", &found.score),
-            column("rank", &found.rank, |v| json!(v)),
-            column("role", &found.role, |v| json!(v)),
-            floats("weight", &found.weight),
-            floats("raw_weight", &found.raw_weight),
-            column("capped", &found.capped, |v| json!(v)),
-        ]);
-        columns
-    }
-
     fn rejects(&self, strategy: &Strategy, section: &Section, i: usize) -> Vec<Json> {
         let rows = rejects(strategy, section, i);
         vec![
@@ -133,13 +115,11 @@ fn every_table_is_python_s() {
                 .iter()
                 .map(|found| choice(found, axes.codes.len()))
                 .collect();
-            let days = 0..choices.len();
             let found = json!({
                 "picks": axes.picks(&section, &choices),
                 "funnel": axes.funnel(&strategy, &section, &choices),
                 "detail": axes.detail(&strategy, &section, &choices),
-                "stocks": days.clone().map(|i| axes.stocks(&section, &choices[i], i)).collect::<Vec<_>>(),
-                "rejects": days.map(|i| axes.rejects(&strategy, &section, i)).collect::<Vec<_>>(),
+                "rejects": (0..choices.len()).map(|i| axes.rejects(&strategy, &section, i)).collect::<Vec<_>>(),
             });
             for (table, rows) in found.as_object().unwrap() {
                 if *rows != python[table] {

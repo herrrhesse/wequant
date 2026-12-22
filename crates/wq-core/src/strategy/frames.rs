@@ -1,6 +1,6 @@
-//! Decisions as tables (wequant/strategy/frames.py): the picks, every considered or held stock's verdicts and action,
-//! and one day's rows. A stock is its column on the panel, a day its row; rows and fields come in the order of Python's
-//! frames. The tables read the choice as it is, so one the sell rules made needs nothing more of them.
+//! Decisions as tables (wequant/strategy/frames.py): the picks, every considered or held stock's verdicts and action.
+//! A stock is its column on the panel, a day its row; rows and fields come in the order of Python's frames. The tables
+//! read the choice as it is, so one the sell rules made needs nothing more of them.
 
 use wq_kernels::ndarray::Array2;
 
@@ -41,7 +41,7 @@ pub fn picks(section: &Section, choices: &[Choice]) -> Vec<Pick> {
         picks.extend(chosen.into_iter().map(|col| Pick {
             row: section.rows[i],
             col,
-            role: role(choice, col).expect("a target or a backup"),
+            role: if choice.target[col] { "target" } else { "backup" },
             rank: section.rank[(i, col)],
             score: section.score[(i, col)],
             weight: weight[col],
@@ -91,10 +91,17 @@ pub fn detail<'a>(strategy: &'a Strategy, section: &'a Section, choices: &[Choic
         let slots = choices[cell.0].slots[cell.1];
         (action(cell) == "sell").then(|| sell_reason(strategy, section, &verdicts, *cell, slots))
     };
+    let verdict = |(name, grid): &'a (String, Array2<i8>)| {
+        let known = cells.iter().map(|&cell| known(grid[cell]));
+        (name.as_str(), known.collect())
+    };
     Detail {
-        verdicts: columns(&section.steps, &cells, known),
+        verdicts: section.steps.iter().map(verdict).collect(),
         scored: cells.iter().map(|&cell| section.scored[cell]).collect(),
-        rank: cells.iter().map(|&cell| ranked(section.rank[cell])).collect(),
+        rank: cells
+            .iter()
+            .map(|&cell| Some(section.rank[cell]).filter(|&rank| rank > 0))
+            .collect(),
         held: cells.iter().map(|&(i, col)| choices[i].held[col]).collect(),
         action: cells.iter().map(action).collect(),
         sell: cells.iter().map(sell).collect(),
@@ -152,94 +159,17 @@ fn sell_reason<'a>(
     }
 }
 
-/// Every stock of one decision row, by column.
-#[derive(Clone, Debug)]
-pub struct StockRows<'a> {
-    /// As in Detail.
-    pub verdicts: Vec<(&'a str, Vec<Option<bool>>)>,
-    pub scored: Vec<bool>,
-    /// Each enabled factor's value, then the "formula"'s; None for NaN.
-    pub values: Vec<(&'a str, Vec<Option<f64>>)>,
-    pub score: Vec<Option<f64>>,
-    pub rank: Vec<Option<u32>>,
-    /// target or backup.
-    pub role: Vec<Option<&'static str>>,
-    pub weight: Vec<Option<f64>>,
-    pub raw_weight: Vec<Option<f64>>,
-    pub capped: Vec<bool>,
-}
-
-/// The StockRows of decision row i.
-pub fn stock_rows<'a>(section: &'a Section, choice: &Choice, i: usize) -> StockRows<'a> {
-    let cells: Vec<(usize, usize)> = (0..choice.target.len()).map(|col| (i, col)).collect();
-    let mut values = columns(&section.factors, &cells, number);
-    values.extend(
-        section
-            .formula
-            .iter()
-            .map(|formula| ("formula", column(formula, &cells, number))),
-    );
-    StockRows {
-        verdicts: columns(&section.steps, &cells, known),
-        scored: section.scored.row(i).to_vec(),
-        values,
-        score: column(&section.score, &cells, number),
-        rank: column(&section.rank, &cells, ranked),
-        role: (0..cells.len()).map(|col| role(choice, col)).collect(),
-        weight: on_targets(choice, &choice.weight),
-        raw_weight: on_targets(choice, &choice.raw_weight),
-        capped: choice.capped.clone(),
-    }
-}
-
-fn role(choice: &Choice, col: usize) -> Option<&'static str> {
-    match (choice.target[col], choice.backup[col]) {
-        (true, _) => Some("target"),
-        (false, true) => Some("backup"),
-        (false, false) => None,
-    }
-}
-
 /// values, one per target in column order, by column: None off the targets and for NaN.
 fn on_targets(choice: &Choice, values: &[f64]) -> Vec<Option<f64>> {
     let mut values = values.iter();
     let targets = choice.target.iter();
     targets
-        .map(|&target| {
-            if target {
-                values.next().copied().and_then(number)
-            } else {
-                None
-            }
-        })
+        .map(|&target| if target { values.next() } else { None })
+        .map(|value| value.copied().filter(|v| !v.is_nan()))
         .collect()
-}
-
-/// Each named grid's values at cells.
-fn columns<'a, T: Copy, V>(
-    grids: &'a [(String, Array2<T>)],
-    cells: &[(usize, usize)],
-    value: impl Fn(T) -> V + Copy,
-) -> Vec<(&'a str, Vec<V>)> {
-    let named = grids.iter();
-    named
-        .map(|(name, grid)| (name.as_str(), column(grid, cells, value)))
-        .collect()
-}
-
-fn column<T: Copy, V>(grid: &Array2<T>, cells: &[(usize, usize)], value: impl Fn(T) -> V) -> Vec<V> {
-    cells.iter().map(|&cell| value(grid[cell])).collect()
 }
 
 /// A verdict as passed or not; None without a value.
 fn known(verdict: i8) -> Option<bool> {
     (verdict >= 0).then_some(verdict == 1)
-}
-
-fn number(value: f64) -> Option<f64> {
-    (!value.is_nan()).then_some(value)
-}
-
-fn ranked(rank: u32) -> Option<u32> {
-    (rank > 0).then_some(rank)
 }

@@ -1,6 +1,6 @@
 """The fixture of wq-core's decision tables (frames.json) and decision rows (decisions.json).
 
-frames.json: Python's picks, funnel, detail, stocks and rejects frames for sections and choices made here: a named case
+frames.json: Python's picks, funnel, detail and rejects frames for sections and choices made here: a named case
 for each rule that is easily lost in another language, then cases drawn from a fixed seed, choices under the sell rules
 among them (forced and blocked stocks), which the App does not make yet but its tables must hold. A column is its name
 and values: a float its bits or "nan", a null None, a day its text.
@@ -31,7 +31,6 @@ from wequant.strategy import (
     picks_frame,
     rejects_frame,
     stack,
-    stocks_frame,
 )
 from wequant.strategy.compile import pool_items
 from wequant.strategy.schedule import upcoming
@@ -55,14 +54,13 @@ def write(out: Path) -> None:
 
 
 def _frames(strategy: Strategy, section, choices: list, panel) -> dict:
-    """Python's frames for a section and its rows' choices; the stocks and rejects of each row."""
-    choice, rows = stack(choices), range(len(section.rows))
+    """Python's frames for a section and its rows' choices; the rejects of each row."""
+    choice = stack(choices)
     return {
         "picks": _columns(picks_frame(section, choice, panel)),
         "funnel": _columns(funnel_frame(strategy, section, choice, panel)),
         "detail": _columns(detail_frame(strategy, section, choice, panel)),
-        "stocks": [_columns(stocks_frame(strategy, section, choice, panel, i)) for i in rows],
-        "rejects": [_columns(rejects_frame(strategy, section, panel, i)) for i in rows],
+        "rejects": [_columns(rejects_frame(strategy, section, panel, i)) for i in range(len(section.rows))],
     }
 
 
