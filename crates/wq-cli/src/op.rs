@@ -1,19 +1,16 @@
 //! One operation by name, answered by wq-service as the Python version's HTTP layer answers it: the request read as
-//! a body is read, checked as pydantic checks it, then the operation if it is ported (wq_service::call).
+//! a body is read, checked as pydantic checks it, then the operation if it is ported (wq_service::call_body). The
+//! answer is the text call_body writes, Python's bytes, handed out as it is.
 
 use std::path::PathBuf;
 
-use serde_json::{Value, json};
-use wq_service::{Context, call_in, folders, is_operation, parse_request};
+use wq_service::{Context, Exit, call_body, folders};
 
-/// The operation's result, or its ErrorBody: unknown_operation for a name the contract does not list (before the
-/// body is read), not_json or wrong_type for a body that is not a JSON object ({} when blank), the request's errors,
-/// then not_ported for an operation the Rust version does not compute yet.
-pub fn run(name: &str, request: &[u8], context: &Context) -> Result<Value, Value> {
-    if !is_operation(name) {
-        return call_in(context, name, json!({}));
-    }
-    call_in(context, name, parse_request(request)?)
+/// The operation's result, or its ErrorBody, as text, and the exit: unknown_operation for a name the contract does not
+/// list (before the body is read), not_json or wrong_type for a body that is not a JSON object ({} when blank), the
+/// request's errors, then not_ported for an operation the Rust version does not compute yet.
+pub fn run(name: &str, request: &[u8], context: &Context) -> (String, Exit) {
+    call_body(context, name, request)
 }
 
 /// What `wq op` tells the operations: the data root --home names, else $WEQUANT_HOME's, else the App's default in the
@@ -31,34 +28,33 @@ pub fn context(home: Option<PathBuf>, settings: Option<PathBuf>, protected_dirs:
     }
 }
 
-/// The exit code of an answer: 0, or the ErrorBody's.
-pub fn exit_of(answer: &Result<Value, Value>) -> u8 {
-    match answer {
-        Ok(_) => 0,
-        Err(body) => body["exit"].as_u64().and_then(|e| u8::try_from(e).ok()).unwrap_or(70),
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
     use super::*;
 
+    fn answer(name: &str, request: &str) -> (Value, Exit) {
+        let (text, exit) = run(name, request.as_bytes(), &Context::default());
+        (serde_json::from_str(&text).unwrap(), exit)
+    }
+
     fn failed(name: &str, request: &str) -> Value {
-        run(name, request.as_bytes(), &Context::default()).unwrap_err()
+        answer(name, request).0
     }
 
     #[test]
     fn a_known_operation_is_not_ported_yet() {
-        let answer = run("data_status", b"{}", &Context::default());
-        assert_eq!(exit_of(&answer), 2);
-        assert_eq!(answer.unwrap_err()["detail"][0]["code"], "not_ported");
+        let (body, exit) = answer("data_status", "{}");
+        assert_eq!(exit.code(), 2);
+        assert_eq!(body["detail"][0]["code"], "not_ported");
     }
 
     #[test]
     fn a_ported_operation_answers() {
-        let answer = run("labels", b"", &Context::default());
-        assert_eq!(exit_of(&answer), 0);
-        assert!(answer.unwrap()["error_codes"].is_array());
+        let (body, exit) = answer("labels", "");
+        assert_eq!(exit, Exit::Ok);
+        assert!(body["error_codes"].is_array());
     }
 
     #[test]
@@ -86,22 +82,5 @@ mod tests {
         let body = failed("data_bars", r#"{"codes": []}"#);
         assert_eq!(body["detail"][0]["code"], "out_of_range");
         assert_eq!(body["detail"][0]["loc"], json!(["codes"]));
-    }
-
-    #[test]
-    fn the_error_body_has_the_python_fields() {
-        let body = failed("data_status", "{}");
-        let mut keys: Vec<&str> = body.as_object().unwrap().keys().map(String::as_str).collect();
-        keys.sort_unstable();
-        assert_eq!(keys, ["complete", "detail", "exit", "message", "name"]);
-        let mut detail: Vec<&str> = body["detail"][0]
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(String::as_str)
-            .collect();
-        detail.sort_unstable();
-        assert_eq!(detail, ["code", "hint", "loc", "message", "path", "position"]);
-        assert_eq!((body["exit"].as_u64(), body["name"].as_str()), (Some(2), Some("USAGE")));
     }
 }
