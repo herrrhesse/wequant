@@ -2364,6 +2364,49 @@ const listRegion = (page: Page) => page.getByRole("region", { name: "我的策�
 const importDialog = (page: Page) => page.getByRole("dialog", { name: "导入策略" });
 const indeterminate = (box: Locator) => box.evaluate((x: HTMLInputElement) => x.indeterminate);
 
+/** strategy_list with the App's own field: saved strategies whose files do not read (absent when there are none). */
+const UNREADABLE = [
+  { id: "s-lost", name: "读不出来的动量", code: "hash_mismatch", hint: "〔后端〕版本 1、2 的文件都读不出来。" },
+  { id: "s-newer", name: null, code: "bad_file", hint: "〔后端〕这个策略是用更新版本的 WeQuant 保存的。" },
+];
+
+test("我的策略: strategies whose files do not read are named under the list with the backend's reason and no buttons; with none, nothing is said", async ({ page, request }) => {
+  const saved = await (await request.post("api/strategy_save", { data: { strategy: spec, name: `e2e-unreadable-${STAMP}` } })).json();
+  const list = listRegion(page);
+  const block = page.getByRole("region", { name: "读不出来的策略" });
+  const row = list.locator(".strategy-item", { hasText: saved.name });
+  // The answer as it is, without the field.
+  await page.goto("#/strategy?view=list");
+  await expect(row).toBeVisible();
+  await expect(block).toHaveCount(0);
+  await expect(page.getByText("读不出来")).toHaveCount(0);
+  // With the field, beside the strategies that read.
+  await page.route("**/api/strategy_list", async (route) => {
+    const body = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...body, unreadable: UNREADABLE } });
+  });
+  await page.reload();
+  await expect(block.getByRole("heading")).toHaveText("有 2 个策略读不出来，文件还在，没有被删除");
+  const items = block.getByRole("listitem");
+  await expect(items).toHaveCount(2);
+  await expect(items.nth(0)).toHaveText(`读不出来的动量${UNREADABLE[0]!.hint}`);
+  await expect(items.nth(1)).toHaveText(`s-newer${UNREADABLE[1]!.hint}`);
+  await expect(block.locator("a, button, input, select")).toHaveCount(0);
+  // Under the list, and no part of it: neither counted nor chosen with 全选.
+  await expect(row).toBeVisible();
+  expect((await block.boundingBox())!.y).toBeGreaterThan((await list.locator(".list-grid").boundingBox())!.y);
+  const n = await list.locator(".strategy-item").count();
+  await expect(list.getByText(`${n} 个策略`, { exact: true })).toBeVisible();
+  await list.getByRole("checkbox", { name: "全选" }).check();
+  await expect(list.getByRole("button", { name: `导出选中的 ${n} 个` })).toBeVisible();
+  // Alone, they are not "nothing saved yet".
+  await page.unroute("**/api/strategy_list");
+  await page.route("**/api/strategy_list", (r) => r.fulfill({ json: { rows: [], unreadable: UNREADABLE } }));
+  await page.reload();
+  await expect(items).toHaveCount(2);
+  await expect(page.getByText("还没有保存过策略")).toHaveCount(0);
+});
+
 test("我的策略: 全选 is checked, half or not as strategies are chosen; one chosen exports the strategy itself named after it (a code strategy as typed); several with their history export one array; a row's 导出 exports that one alone", async ({ page, request }) => {
   const code = `{\n  "factors": [{"name": "20 日涨幅", "expr": {"text": "C / REF(C, 20) - 1"}}],\n  "top_n": 6\n}`;
   const a = await (await request.post("api/strategy_save", { data: { code, name: `e2e-f12-code-${STAMP}` } })).json();

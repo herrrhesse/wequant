@@ -22,7 +22,7 @@ import polars as pl
 
 from tools.app_export import appfmt, preclose
 from wequant.data.delistings import OVERRIDES, classify, delisted, parse_overrides
-from wequant.data.store import Store, tables_digest
+from wequant.data.store import Store, tables_digest, version_name
 from wequant.panel.cache import FORMAT as PANEL_FORMAT
 from wequant.panel.cache import PanelCache
 from wequant.panel.grid import cells, find_sorted, scatter
@@ -50,7 +50,8 @@ def export(
     preclose_sources: pl.DataFrame | None = None,
 ) -> dict:
     """Commit the home's version (current by default) as a new version of out, with the home's scope key when it has
-    one; codes, start and end cut a subset (for test fixtures; the scope stays the home's). code_version_as replaces
+    one and the version's name in the home (another of its day when a version of out has that name, appfmt.new_name);
+    codes, start and end cut a subset (for test fixtures; the scope stays the home's). code_version_as replaces
     every code_version the version file would record (the exporter's and the home's own), so that a fixture's bytes do
     not depend on the commit that wrote it.
 
@@ -137,9 +138,12 @@ def export(
         params = {"store_version": manifest["version"]} | ({"subset": subset} if subset else {})
         digest = None if overrides is None else hashlib.sha256(overrides).hexdigest()
         source, scope = _source(manifest, code_version_as), manifest.get("scope") or None
-        made = writer.commit(REASON, params, source, _derived(digest), created_at, scope)
+        home_name = version_name(manifest)
+        made = writer.commit(REASON, params, source, _derived(digest), created_at, scope, home_name)
     differ = _differences(src, sources)
-    return {"version": made, "days": hi - lo, "codes": len(axis), "seconds": timings, "preclose_differences": differ}
+    named = {"name": appfmt.read_version(out, made)["name"], "home_name": home_name}
+    counts = {"days": hi - lo, "codes": len(axis)}
+    return {"version": made, **named, **counts, "seconds": timings, "preclose_differences": differ}
 
 
 def _differences(src: PanelCache, sources: pl.DataFrame, cells: int = 100) -> dict:

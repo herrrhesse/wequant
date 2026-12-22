@@ -1549,6 +1549,16 @@
   "strategy_import_preview",
   "strategy_list"
  ],
+ "flows.spec.ts › 我的策略: strategies whose files do not read are named under the list with the backend's reason and no buttons; with none, nothing is said": [
+  "data_resolve_list",
+  "data_status",
+  "jobs_list",
+  "labels",
+  "runs_list",
+  "setup_status",
+  "strategy_list",
+  "strategy_save"
+ ],
  "flows.spec.ts › 我的策略: 全选 is checked, half or not as strategies are chosen; one chosen exports the strategy itself named after it (a code strategy as typed); several with their history export one array; a row's 导出 exports that one alone": [
   "data_resolve_list",
   "data_status",

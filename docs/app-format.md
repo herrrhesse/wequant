@@ -1,4 +1,4 @@
-# App 本地数据格式（版本格式 5，manifest 格式 2）
+# App 本地数据格式（版本格式 6，manifest 格式 2）
 
 App 的数据目录按计算时的形状存放：每个字段一个“交易日 × 股票”矩阵，按年分块，用 mmap 只读打开。读写和校验的实现在 `crates/wq-store`，Python 专家管线的导出器在 `tools/app_export`，两边写出的字节相同。内置 BaoStock 更新、自备数据导入和专家管线导出，三者都写这一种格式，都必须通过同一个校验器（`wq validate <目录>`）。
 
@@ -9,7 +9,7 @@ App 的数据目录按计算时的形状存放：每个字段一个“交易日 
 ```
 <数据目录>/
   manifest.json                     四个角色：当前版、上一版、候选版、可靠版；提交和改角色的最后一步原子替换
-  versions/<id>.json                每个版本：文件清单、sha256、形状、来源、原因
+  versions/<id>.json                每个版本：名字、文件清单、sha256、形状、来源、原因
   axis/calendar.<sha256>.bin        交易日（表文件，一列 date）
   axis/codes.<sha256>.bin           代码轴：代码 → 列号，只追加（表文件，一列 code）
   grid/<字段>/<年>.<sha256>.bin     一个字段一年：当年交易日数 × 列数（网格文件）
@@ -181,7 +181,7 @@ strategies/ 和 pools/ 是用户文件，不属于任何版本，清理和校验
 ### meta/securities
 
 ```json
-{"format":5,"securities":[{"code":"000001.SZ","exchange":"SZ","board":"main","first_date":"2000-01-04","last_date":"2026-11-06","list_date":"1991-04-03","delist_date":null,"name":"平安银行","source":"investment_data@2026-11-08","delisting_days":0,"list_days_bound":true,"delisting":null}, null, ...]}
+{"format":6,"securities":[{"code":"000001.SZ","exchange":"SZ","board":"main","first_date":"2000-01-04","last_date":"2026-11-06","list_date":"1991-04-03","delist_date":null,"name":"平安银行","source":"investment_data@2026-11-08","delisting_days":0,"list_days_bound":true,"delisting":null}, null, ...]}
 ```
 
 数组与代码轴一一对应，null 表示本版本不持有该代码。字段与 Python 的 securities 表相同，外加提交时算好的 `delisting_days`、`list_days_bound` 和 `delisting`。
@@ -251,7 +251,7 @@ data_issues 的 JSON 行：`{"table","code","date","kind","action","detail","sou
 
 ```json
 {
- "format": 5, "id": 7, "parent": 6, "created_at": "2026-12-12T20:00:00+00:00",
+ "format": 6, "id": 7, "name": "20261106.3", "parent": 6, "created_at": "2026-12-12T20:00:00+00:00",
  "reason": {"code": "pipeline_export", "params": {"store_version": 4}},
  "source": {"kind": "wequant", "manifest": {...}, "tables_digest": "...", "code_version": "..."},
  "derived": {"rules": "...", "limits_format": 1, "panel_format": 2, "delisting_toml": "...", "overrides": null},
@@ -264,6 +264,17 @@ data_issues 的 JSON 行：`{"table","code","date","kind","action","detail","sou
 ```
 
 版本号是正整数，每次提交取已用过的最大号（`last_id`、磁盘上和 manifest 里的版本号，取最大）加 1。`parent` 是提交时的当前版本。`source` 和 `derived` 由写入方填写，读者不解释。
+
+### 版本名（`name`）
+
+`name` 是给用户看的版本名，`YYYYMMDD.N`：数据的最后一个交易日，和它是那一天的第几版。它在提交时写下，以后不再改，回答里的 `data_version_name` 就是它。规则和 Python 版的存储一样（`wequant.data.store` 的 `_name_day`、`_next_name`、`version_name`）：
+
+- 日期：日历的最后一个交易日；没有交易日就用 `created_at` 的那一天。
+- N：磁盘上的版本（保留的，加上还有读者的）里，同一天最大的号加 1，没有就是 1。每日更新、补格、重新计算都这样取名（`wq_store::Writer::commit`）。
+- 导出照抄这个版本在 Python 版里的名字（`version_name(manifest)`；没有 `name` 的旧版本是“日期.版本号”）。磁盘上已经有版本叫这个名字时，取那一天的下一个号，和 Python 导入别处的版本（`Store.add`）一样；原来的名字在 `source.manifest` 里。只导出一部分（`--codes`、`--start`、`--end`）时也照抄。
+- 校验（写入方提交时和校验器）：前 8 位是合法日期，N 是 1 到 4294967295 的整数，没有前导零。校验器还查保留的版本之间没有同名的。日期不必等于日历的最后一天：只导出一部分时可以不同。
+
+Python 版更新一次提交两个版本（合并，再查一遍涨跌停价），App 只提交一个，所以两边各自更新出来的版本，日期相同，N 可以不同。
 
 ### 数据范围（`scope`）
 
@@ -282,9 +293,9 @@ data_issues 的 JSON 行：`{"table","code","date","kind","action","detail","sou
 | 文件头格式 | 每个 .bin 文件头第 8 字节 | 1 | 文件头和网格、表文件的排法 |
 | manifest 格式 | `manifest.json` 的 `format` | 2 | manifest 的字段 |
 | 校验记录格式 | `checks/<id>.json` 的 `format` | 1 | 校验记录的字段 |
-| 版本格式 | `versions/<id>.json` 的 `format`，`meta/securities` 重复同一个号 | 5 | 版本文件和它列出的一切：数据范围、表的列、17 个网格字段、securities 的字段、取值的含义 |
+| 版本格式 | `versions/<id>.json` 的 `format`，`meta/securities` 重复同一个号 | 6 | 版本文件和它列出的一切：版本名、数据范围、表的列、17 个网格字段、securities 的字段、取值的含义 |
 
-- 版本里存的东西有任何变化，版本格式就取下一个号，写入方和读者（`wq-store` 的 `VERSION_FORMAT`、`tools/app_export/appfmt.py` 的 `VERSION_FORMAT`）一起改。历史：1 是最初的格式；2 在 `meta/securities` 里加了 `list_days_bound`；3 加了网格字段 `preclose_source`，`limit_breach` 的 detail 里 `preclose_derived` 换成 `preclose_source`；4 在 `meta/securities` 里加了 `delisting`（退市类型），版本的 `derived` 里加了 `overrides`；5 在版本文件里加了 `scope`（数据范围）。格式 4 不迁移，桌面版发布前的格式：格式 4 的目录重新导出或重新建库。manifest 格式同样：1 是最初的；2 加了 `marks`、`ruled_out` 和 `last_id`。
+- 版本里存的东西有任何变化，版本格式就取下一个号，写入方和读者（`wq-store` 的 `VERSION_FORMAT`、`tools/app_export/appfmt.py` 的 `VERSION_FORMAT`）一起改。历史：1 是最初的格式；2 在 `meta/securities` 里加了 `list_days_bound`；3 加了网格字段 `preclose_source`，`limit_breach` 的 detail 里 `preclose_derived` 换成 `preclose_source`；4 在 `meta/securities` 里加了 `delisting`（退市类型），版本的 `derived` 里加了 `overrides`；5 在版本文件里加了 `scope`（数据范围）；6 在版本文件里加了 `name`（版本名）。格式 4 和 5 不迁移，它们是桌面版发布前的格式：这样的目录重新导出或重新建库。manifest 格式同样：1 是最初的；2 加了 `marks`、`ruled_out` 和 `last_id`。
 - 读者先读格式号，再读别的字段。号不对，就报“某某 of format N, this reader reads format M”，并说明是旧格式（要重新导出或更新）还是更新的程序写的；不会报笼统的“缺某个字段”。
 - 写入方不在别的格式的版本上提交：打开当前版本失败，就什么都不写、什么都不删，并用中文说明（`wq_data::merge::Stop::OtherFormat`）：旧格式的目录请重新导出，或者选一个空文件夹重新建库；更新的程序写的目录，请先更新 WeQuant。选数据文件夹时（`folder_check`、`data_use_home`）同样用中文说明。
 
@@ -393,7 +404,7 @@ wq-data 的测试保证合并能记的每一种都有级别；wq-store 的测试
 
 - 文件：存在，大小与版本记录一致，sha256 一致（可关），文件名就是内容的 sha256；
 - 文件头：魔数、格式版本、种类、数据类型、保留字节为 0、行列数和起始日与版本记录一致、长度与形状一致；表文件的列名、类型和偏移是规范排法；
-- 版本：manifest、版本文件和 securities 的格式号对（不对就只报这一条，不再逐个报它的文件）；必需的文件和 17 个字段都在，字段类型对，每个字段的块正好是日历的各年，块宽不超过代码轴；`scope` 合乎“数据范围”一节的要求；
+- 版本：manifest、版本文件和 securities 的格式号对（不对就只报这一条，不再逐个报它的文件）；必需的文件和 17 个字段都在，字段类型对，每个字段的块正好是日历的各年，块宽不超过代码轴；`name` 和 `scope` 合乎“版本名”“数据范围”两节的要求，保留的版本之间不重名；
 - manifest：`previous` 不等于 `current`；标记和 `ruled_out` 的 `at` 是时间；候选是 auto 定的、不是可靠版、不在 `ruled_out` 里；`last_id` 不小于保留的版本号；
 - 轴：日历严格递增并与版本记录的首尾日一致；代码不重复、格式合法；各版本之间代码轴只追加；
 - 取值：每个格子都在字段的取值范围内；本版本不持有的代码没有值；

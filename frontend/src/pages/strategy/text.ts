@@ -296,6 +296,8 @@ export const st = {
     back: "← 回到编辑",
     edit: "编辑",
     savedAt: (at: string) => `保存于 ${at}`,
+    unreadableLabel: "读不出来的策略",
+    unreadable: (n: number) => `有 ${n} 个策略读不出来，文件还在，没有被删除`,
   },
   // Strategy files (F12, S4.10): exporting several, importing with a preview, one of several into the code window.
   files: {
