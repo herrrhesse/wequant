@@ -2,7 +2,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { APIRequestContext, Locator, Page, Route } from "@playwright/test";
-import type { CodeCheck, CodeIssue } from "../src/api/types.gen";
+import type { CodeCheck, CodeIssue, ErrorDetail } from "../src/api/types.gen";
 import { expect, test, withApi } from "./fixtures";
 
 // Locally a run stops at its first failure; on CI every test runs, so one failure does not hide the ones after it
@@ -842,7 +842,7 @@ test.describe("a saved strategy that does not open", () => {
     const changed = { code: "hash_mismatch", message: `${saved.id}@1 was changed after it was saved: its hash is no longer 0123456789abcdef`, loc: [], path: [], position: null, hint: null };
     const newer = `${saved.id} was saved by a newer WeQuant: its meta.json has format 2, this version reads format 1; update WeQuant to read it`;
     const newerDetail = { code: "bad_file", message: newer, loc: ["id"], path: [], position: null, hint: "这个策略是用更新版本的 WeQuant 保存的，请先把 WeQuant 更新到最新版再打开" };
-    let detail = changed;
+    let detail: ErrorDetail = changed;
     await page.route("**/api/strategy_show", (route) => route.fulfill({ status: 422, json: { exit: 2, name: "USAGE", message: detail.message, detail: [detail], complete: true } }));
     await page.goto(`#/strategy?id=${saved.id}`);
     const problem = page.locator(".problem");
@@ -1173,7 +1173,7 @@ async function replayBuilds(page: Page) {
     const body = r.request().postDataJSON() as { kind: string; request: Record<string, unknown> };
     if (!["data_build", "data_backfill", "data_extend"].includes(body.kind)) return r.fallback();
     starts.push(body);
-    const extra = body.kind === "data_extend" ? { name: "沪深全部", first_year: 2024, last_year: 2026 } : {};
+    const extra: FakeJob["params"] = body.kind === "data_extend" ? { name: "沪深全部", first_year: 2024, last_year: 2026 } : {};
     const j: FakeJob = { id: next++, kind: body.kind, state: "running", fraction: 0.3, stage: "build_stocks", params: { code: "600000.SH", done: 120, total: 5566, ...extra }, request: body.request };
     jobs.set(j.id, j);
     return r.fulfill({ json: info(j) });
@@ -1761,8 +1761,9 @@ test("a backtest whose benchmark starts later than the run says from which day i
     const body = await res.json();
     const daily = body.daily as { date: string; nav: number; benchmark_nav: number | null; excess: number | null }[];
     const k = Math.floor(daily.length / 3);
-    const scale = daily[k].nav / (daily[k].benchmark_nav as number);
-    first = daily[k].date;
+    const start = daily[k]!;
+    const scale = start.nav / (start.benchmark_nav as number);
+    first = start.date;
     body.benchmark = "000300.SH";
     body.daily = daily.map((d, i) => ({ ...d, benchmark_nav: i < k ? null : (d.benchmark_nav as number) * scale, excess: i < k ? null : i === k ? 0 : d.excess }));
     return r.fulfill({ response: res, json: body });
