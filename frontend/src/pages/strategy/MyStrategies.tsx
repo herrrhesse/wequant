@@ -7,12 +7,13 @@ import { useCall } from "../../api/client";
 import { exportFile } from "../../api/files";
 import { FileButton } from "../../components/FileButton";
 import { Problem, ReadFailed } from "../../components/Problem";
-import type { RunRow, StrategyInfo, StrategyList } from "../../api/types.gen";
+import type { RunRow, StrategyInfo } from "../../api/types.gen";
 import { StatusBar } from "../../components/StatusBar";
 import { localTime, pct } from "../../format";
 import { follows, setFollow } from "../../local";
 import { href } from "../../router";
 import { askImport, setImported, useDragging, useDropTargetOf, useImported } from "../../strategy/fileDrop";
+import { unreadableName, unreadableOf } from "../../strategy/unreadable";
 import { readForImport } from "./StrategyFiles";
 import { st } from "./text";
 
@@ -20,24 +21,12 @@ const fx = st.files;
 /** Files the import takes. */
 const STRATEGY_FILES = ".json,.wqstrategy,.txt,application/json,text/plain";
 
-/** strategy_list's answer with the App's own field: the saved strategies whose files do not read, left out of `rows`.
- * It is absent when there are none, and always from Python. Written here until the backend's contract has it: then
- * types.gen's StrategyList replaces this type. */
-type ListWithUnreadable = StrategyList & { unreadable?: Unreadable[] };
-interface Unreadable {
-  id: string;
-  name: string | null;
-  code: "hash_mismatch" | "bad_file";
-  /** Why, in the backend's words. */
-  hint: string;
-}
-
 export function MyStrategies() {
   const list = useCall("strategy_list", {});
   const runs = useCall("runs_list", { limit: 100 });
   const followed = follows.use();
   const rows = list.data?.rows ?? [];
-  const unreadable = (list.data as ListWithUnreadable | undefined)?.unreadable ?? [];
+  const unreadable = unreadableOf(list.data);
   const [err, setErr] = useState<unknown>(null);
   const [note, setNote] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -160,7 +149,7 @@ export function MyStrategies() {
             <ul>
               {unreadable.map((u) => (
                 <li key={u.id}>
-                  <span className="b">{u.name || u.id}</span>
+                  <span className="b">{unreadableName(u)}</span>
                   <span className="small sub">{u.hint}</span>
                 </li>
               ))}

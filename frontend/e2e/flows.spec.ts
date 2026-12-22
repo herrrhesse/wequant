@@ -2407,6 +2407,92 @@ test("我的策略: strategies whose files do not read are named under the list 
   await expect(page.getByText("还没有保存过策略")).toHaveCount(0);
 });
 
+/** A strategy of the test's own: no other has its content, as a run is named after every strategy with the content. */
+const ownStrategy = async (request: APIRequestContext, name: string, top_n: number) =>
+  (await (await request.post("api/strategy_save", { data: { strategy: { ...spec, top_n, backups: 1 }, name: `${name}-${STAMP}` } })).json()) as { id: string; name: string };
+
+test.describe("a saved strategy whose files do not read, on the other pages", () => {
+  // The strategy itself is refused (422, logged by Chrome).
+  test.use({ allowConsole: [/status of 422/] });
+  const hint = "〔后端〕这个策略的版本文件都读不出来。";
+
+  /** A saved strategy left out of strategy_list as the App leaves it (with `only`, every other one too), and refused. */
+  async function unreadable(page: Page, { id, name }: { id: string; name: string }, only = false) {
+    await page.route("**/api/strategy_list", async (route) => {
+      const body = await (await route.fetch()).json();
+      const rows = only ? [] : (body.rows as { id: string }[]).filter((s) => s.id !== id);
+      await route.fulfill({ json: { ...body, rows, unreadable: [{ id, name, code: "hash_mismatch", hint }] } });
+    });
+    for (const op of ["strategy_show", "screen"])
+      await page.route(`**/api/${op}`, async (route) => {
+        const asked = route.request().postDataJSON() as { id?: string; saved?: { id?: string } };
+        if ((asked.id ?? asked.saved?.id) !== id) return route.fallback();
+        const detail = [{ code: "hash_mismatch", message: "none of its version files can be read: 1", loc: [], path: [], position: null, hint }];
+        await route.fulfill({ status: 422, json: { name: "USAGE", exit: 2, message: "refused", detail, complete: true } });
+      });
+  }
+
+  test("今日 says why a followed one is missing, its backtests keep its name, 回测 and 选股 show it as chosen, and 策略 opened on it says why", async ({ page, request }) => {
+    const own = await ownStrategy(request, "e2e-lost", 3);
+    const { id, name } = own;
+    const run = await apiRun(request, { saved: { id } });
+    await unreadable(page, own);
+    await page.addInitScript((id) => {
+      localStorage.setItem("wequant.follow", JSON.stringify([id]));
+      localStorage.setItem("wequant.strategy.last", id);
+    }, id);
+    const shown = () => page.getByLabel("策略", { exact: true }).evaluate((x: HTMLSelectElement) => x.selectedOptions[0]?.textContent);
+    await page.goto("#/");
+    const follow = page.getByRole("region", { name: "我关注的策略" });
+    await expect(follow.getByText(`${name}（读不出来）`, { exact: true })).toBeVisible();
+    await expect(follow.getByText(hint, { exact: true })).toBeVisible();
+    await expect(follow.getByText("还没有关注的策略")).toHaveCount(0);
+    const runs = page.getByRole("region", { name: "最近的回测" });
+    await expect(runs.locator(`a[href*="${run}"]`)).toContainText(name);
+    await expect(runs.locator(`a[href*="${run}"]`)).not.toContainText("未保存的策略");
+    // The strategy the new backtest would run is the one the selector shows.
+    await page.goto(`#/backtest?run=${run}`);
+    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+    await expect.poll(shown).toBe(`${name}（读不出来）`);
+    await page.goto(`#/picks?id=${id}`);
+    await expect.poll(shown).toBe(`${name}（读不出来）`);
+    await page.goto("#/strategy");
+    await expect(page.getByText("打不开这个策略")).toBeVisible();
+    await expect(page.getByText(hint)).toBeVisible();
+  });
+
+  test("with no other strategy: 选股 and 回测 say that none reads and lead to 我的策略, which 策略 opens on", async ({ page }) => {
+    await unreadable(page, { id: preset, name: `e2e-preset-${STAMP}` }, true);
+    await page.route("**/api/runs_list", (r) => r.fulfill({ json: { total: 0, offset: 0, limit: 100, rows: [] } }));
+    const all = "已保存的策略都读不出来，文件还在，没有被删除。";
+    for (const [hash, block] of [["#/picks", "选股设置"], ["#/backtest", "回测结果"]] as const) {
+      await page.goto(hash);
+      const card = page.getByRole("region", { name: block });
+      await expect(card.getByText(all)).toBeVisible();
+      await expect(card.getByText("还没有策略")).toHaveCount(0);
+      await expect(card.getByRole("link", { name: "去策略页新建" })).toHaveCount(0);
+      await card.getByRole("link", { name: "去我的策略看原因" }).click();
+      await expect(page).toHaveURL(/#\/strategy\?view=list$/);
+    }
+    await page.goto("#/strategy");
+    await expect(page.getByRole("region", { name: "读不出来的策略" }).getByText(hint)).toBeVisible();
+    await expect(page.getByRole("region", { name: "新建策略" })).toHaveCount(0);
+  });
+});
+
+test("回测: a run's strategy that is not in 我的策略 any more is chosen as such, not shown as another strategy", async ({ page, request }) => {
+  const { id } = await ownStrategy(request, "e2e-gone", 4);
+  const run = await apiRun(request, { saved: { id } });
+  await page.route("**/api/strategy_list", async (route) => {
+    const body = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...body, rows: (body.rows as { id: string }[]).filter((s) => s.id !== id) } });
+  });
+  await page.goto(`#/backtest?run=${run}`);
+  const choice = page.getByLabel("策略", { exact: true });
+  await expect.poll(() => choice.evaluate((x: HTMLSelectElement) => x.selectedOptions[0]?.textContent)).toBe("（不在我的策略里）");
+  await expect(choice).toHaveValue(id);
+});
+
 test("我的策略: 全选 is checked, half or not as strategies are chosen; one chosen exports the strategy itself named after it (a code strategy as typed); several with their history export one array; a row's 导出 exports that one alone", async ({ page, request }) => {
   const code = `{\n  "factors": [{"name": "20 日涨幅", "expr": {"text": "C / REF(C, 20) - 1"}}],\n  "top_n": 6\n}`;
   const a = await (await request.post("api/strategy_save", { data: { code, name: `e2e-f12-code-${STAMP}` } })).json();

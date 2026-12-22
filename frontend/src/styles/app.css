@@ -139,6 +139,7 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.5; }
 .follow-card { color: var(--ink); }
 .follow-name { color: var(--ink); }
+.follow-unreadable { gap: 4px; }
 .follow-name:hover { color: var(--acc); }
 /* Each picked stock is a link: it shows under the pointer and under the keyboard. */
 .follow-card a.line { border-radius: 8px; }

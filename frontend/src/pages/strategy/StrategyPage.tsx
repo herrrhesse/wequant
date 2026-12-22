@@ -18,6 +18,7 @@ import { href, type Route } from "../../router";
 import { strategyLoc } from "../../strategy/locate";
 import { PAGE_DRAFT as DRAFT, writePageDraft } from "../../strategy/pageDraft";
 import { blank } from "../../strategy/model";
+import { unreadableOf } from "../../strategy/unreadable";
 import { useUi } from "../../ui";
 import { FactorsCard, FiltersCard, ScopeCard, TradeCard, type Err } from "./Editor";
 import { History } from "./History";
@@ -139,13 +140,16 @@ function Pages({ route }: { route: Extract<Route, { page: "strategy" }> }) {
   if (route.list) return <MyStrategies />;
   if (route.pick) return <NewStrategy />;
   if (route.fresh) return <Loader key="new" id={null} />;
-  // The strategy opened last, unless the list (e.g. after switching the data folder) no longer has it.
+  // The strategy opened last, unless the list (e.g. after switching the data folder) no longer has it. One whose files
+  // do not read opens too: the page then says why (OpenFailed), rather than show another strategy without a word.
   const stored = readLast();
-  const last = stored && (!list.data || list.data.rows.some((r) => r.id === stored)) ? stored : null;
+  const unreadable = unreadableOf(list.data);
+  const last = stored && (!list.data || [...list.data.rows, ...unreadable].some((r) => r.id === stored)) ? stored : null;
   const id = route.id || last || list.data?.rows[0]?.id || null;
   if (!route.id && !last && list.isPending) return <main className="page"><StatusBar /></main>;
   // Nothing saved and nothing begun: start by choosing a blank strategy or a template.
-  if (!route.id && !last && list.data?.rows.length === 0 && !leftOver()) return <NewStrategy />;
+  // With only strategies that do not read, 我的策略 says so instead.
+  if (!route.id && !last && list.data?.rows.length === 0 && !leftOver()) return unreadable.length > 0 ? <MyStrategies /> : <NewStrategy />;
   return <Loader key={id ?? "new"} id={id} />;
 }
 
