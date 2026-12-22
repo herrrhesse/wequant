@@ -113,6 +113,14 @@ impl<'s> Panel<'s> {
         self.rows.start
     }
 
+    /// What the panel's values depend on besides its days and codes (Python's Panel.key): the version's content and
+    /// the anomaly levels read as missing. The content is its version file's digest, not its id, which another data
+    /// directory (or this one rebuilt) can give other data; the file names every data file by its content's sha256,
+    /// so the limit prices and delisting periods are covered too (Python's key adds its rule book and overrides file).
+    pub fn key(&self) -> String {
+        format!("{}-x{}", self.store.digest(), self.excluded.join(","))
+    }
+
     /// The trading day after the panel's last: the store's next one, else the one load was given; None when neither
     /// knows it.
     pub fn after(&self) -> Option<i32> {

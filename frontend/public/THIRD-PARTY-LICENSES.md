@@ -36,6 +36,8 @@ edit by hand.
 | cpufeatures | 0.3.2 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/cpufeatures/0.3.2, https://github.com/RustCrypto/utils |
 | crc32fast | 1.5.6 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/crc32fast/1.5.6, https://github.com/srijs/rust-crc32fast |
 | crossbeam-channel | 0.5.17 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/crossbeam-channel/0.5.17, https://github.com/crossbeam-rs/crossbeam |
+| crossbeam-deque | 0.8.8 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/crossbeam-deque/0.8.8, https://github.com/crossbeam-rs/crossbeam |
+| crossbeam-epoch | 0.9.21 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/crossbeam-epoch/0.9.21, https://github.com/crossbeam-rs/crossbeam |
 | crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/crossbeam-utils/0.8.23, https://github.com/crossbeam-rs/crossbeam |
 | crypto-common | 0.2.2 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/crypto-common/0.2.2, https://github.com/RustCrypto/traits |
 | ctor | 1.0.14 | Apache-2.0 OR MIT | Linux, Windows | https://crates.io/crates/ctor/1.0.14, https://github.com/mmastrac/linktime |
@@ -48,6 +50,7 @@ edit by hand.
 | dpi | 0.1.2 | Apache-2.0 AND MIT | Linux, Windows | https://crates.io/crates/dpi/0.1.2, https://github.com/rust-windowing/winit |
 | dunce | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 | Linux, Windows | https://crates.io/crates/dunce/1.0.5, https://gitlab.com/kornelski/dunce |
 | dyn-clone | 1.0.20 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/dyn-clone/1.0.20, https://github.com/dtolnay/dyn-clone |
+| either | 1.19.0 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/either/1.19.0, https://github.com/rayon-rs/either |
 | equivalent | 1.0.3 | Apache-2.0 OR MIT | Linux, Windows | https://crates.io/crates/equivalent/1.0.3, https://github.com/indexmap-rs/equivalent |
 | erased-serde | 0.4.11 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/erased-serde/0.4.11, https://github.com/dtolnay/erased-serde |
 | event-listener | 5.4.2 | Apache-2.0 OR MIT | Linux | https://crates.io/crates/event-listener/5.4.2, https://github.com/smol-rs/event-listener |
@@ -119,6 +122,7 @@ edit by hand.
 | litemap | 0.8.3 | Unicode-3.0 | Linux, Windows | https://crates.io/crates/litemap/0.8.3, https://github.com/unicode-org/icu4x |
 | lock_api | 0.4.14 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/lock_api/0.4.14, https://github.com/Amanieu/parking_lot |
 | log | 0.4.35 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/log/0.4.35, https://github.com/rust-lang/log |
+| matrixmultiply | 0.3.11 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/matrixmultiply/0.3.11, https://github.com/bluss/matrixmultiply/ |
 | memchr | 2.8.4 | Unlicense OR MIT | Linux, Windows | https://crates.io/crates/memchr/2.8.4, https://github.com/BurntSushi/memchr |
 | memmap2 | 0.9.12 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/memmap2/0.9.12, https://github.com/RazrFalcon/memmap2-rs |
 | memoffset | 0.9.1 | MIT | Linux | https://crates.io/crates/memoffset/0.9.1, https://github.com/Gilnaa/memoffset |
@@ -127,7 +131,11 @@ edit by hand.
 | miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | Linux | https://crates.io/crates/miniz_oxide/0.9.1, https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide |
 | mio | 1.2.6 | MIT | Linux, Windows | https://crates.io/crates/mio/1.2.6, https://github.com/tokio-rs/mio |
 | muda | 0.22.2 | Apache-2.0 OR MIT | Linux, Windows | https://crates.io/crates/muda/0.22.2, https://github.com/tauri-apps/muda |
+| ndarray | 0.17.2 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/ndarray/0.17.2, https://github.com/rust-ndarray/ndarray |
+| num-complex | 0.4.6 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/num-complex/0.4.6, https://github.com/rust-num/num-complex |
 | num-conv | 0.2.2 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/num-conv/0.2.2, https://github.com/jhpratt/num-conv |
+| num-integer | 0.1.47 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/num-integer/0.1.47, https://github.com/rust-num/num-integer |
+| num-traits | 0.2.19 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/num-traits/0.2.19, https://github.com/rust-num/num-traits |
 | once_cell | 1.21.4 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/once_cell/1.21.4, https://github.com/matklad/once_cell |
 | openssl-probe | 0.2.2 | MIT OR Apache-2.0 | Linux | https://crates.io/crates/openssl-probe/0.2.2, https://github.com/rustls/openssl-probe |
 | option-ext | 0.2.0 | MPL-2.0 | Linux, Windows | https://crates.io/crates/option-ext/0.2.0, https://github.com/soc/option-ext.git |
@@ -145,6 +153,9 @@ edit by hand.
 | powerfmt | 0.2.1 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/powerfmt/0.2.1, https://github.com/jhpratt/powerfmt |
 | quick-xml | 0.42.0 | MIT | Linux, Windows | https://crates.io/crates/quick-xml/0.42.0, https://github.com/tafia/quick-xml |
 | raw-window-handle | 0.6.2 | MIT OR Apache-2.0 OR Zlib | Linux, Windows | https://crates.io/crates/raw-window-handle/0.6.2, https://github.com/rust-windowing/raw-window-handle |
+| rawpointer | 0.2.1 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/rawpointer/0.2.1, https://github.com/bluss/rawpointer/ |
+| rayon | 1.12.0 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/rayon/1.12.0, https://github.com/rayon-rs/rayon |
+| rayon-core | 1.13.0 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/rayon-core/1.13.0, https://github.com/rayon-rs/rayon |
 | ref-cast | 1.0.27 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/ref-cast/1.0.27, https://github.com/dtolnay/ref-cast |
 | regex | 1.13.2 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/regex/1.13.2, https://github.com/rust-lang/regex |
 | regex-automata | 0.4.19 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/regex-automata/0.4.19, https://github.com/rust-lang/regex |
@@ -1949,7 +1960,7 @@ THE SOFTWARE.
 
 ### MIT License
 
-Used by: bitflags 2.13.2, glob 0.3.4, log 0.4.35, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12.
+Used by: bitflags 2.13.2, glob 0.3.4, log 0.4.35, num-complex 0.4.6, num-integer 0.1.47, num-traits 0.2.19, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12.
 
 ````text
 Copyright (c) 2014 The Rust Project Developers
@@ -2265,7 +2276,7 @@ SOFTWARE.
 
 ### MIT License
 
-Used by: crossbeam-channel 0.5.17, crossbeam-utils 0.8.23.
+Used by: crossbeam-channel 0.5.17, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23.
 
 ````text
 The MIT License (MIT)
@@ -2450,6 +2461,38 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+````
+
+### MIT License
+
+Used by: either 1.19.0, rawpointer 0.2.1, serde_with 3.25.0.
+
+````text
+Copyright (c) 2015
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 ````
 
 ### MIT License
@@ -3364,6 +3407,40 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
+Used by: matrixmultiply 0.3.11.
+
+````text
+Copyright (c) 2016 - 2023 Ulrik Sverdrup "bluss"
+Copyirhgt (c) 2018 R. Janis Goldschmidt
+Copyright (c) 2021 DutchGhost [constparse.rs]
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+````
+
+### MIT License
+
 Used by: memmap2 0.9.12.
 
 ````text
@@ -3566,6 +3643,40 @@ SOFTWARE.
 
 ### MIT License
 
+Used by: ndarray 0.17.2.
+
+````text
+Copyright (c) 2015 - 2021 Ulrik Sverdrup "bluss",
+			  Jim Turner,
+			  and ndarray developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+````
+
+### MIT License
+
 Used by: num-conv 0.2.2.
 
 ````text
@@ -3725,6 +3836,38 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+````
+
+### MIT License
+
+Used by: rayon 1.12.0, rayon-core 1.13.0.
+
+````text
+Copyright (c) 2010 The Rust Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 ````
 
 ### MIT License
@@ -4102,38 +4245,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-````
-
-### MIT License
-
-Used by: serde_with 3.25.0.
-
-````text
-Copyright (c) 2015
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
 ````
 
 ### MIT License
