@@ -430,6 +430,20 @@ fn views_compute_what_the_panel_computes() {
 
 /// A code the version no longer holds stays on the axis with securities null; it is no index member, though the
 /// members table still holds its span (Panel.member counts the version's codes only).
+/// from_columns hands each column its own cells, zeroed; without rows or columns there is nothing to fill.
+#[test]
+fn a_matrix_is_filled_column_by_column() {
+    let filled = Matrix::from_columns(3, 2, |col, cells| {
+        assert_eq!(cells, [0, 0, 0]);
+        cells[col] = 7;
+    });
+    assert_eq!(filled, Matrix::new(3, 2, vec![7, 0, 0, 0, 7, 0]));
+    for (rows, cols) in [(0, 2), (3, 0)] {
+        let empty = Matrix::from_columns(rows, cols, |_, _: &mut [i32]| panic!("nothing to fill"));
+        assert_eq!((empty.rows(), empty.cols()), (rows, cols));
+    }
+}
+
 #[test]
 fn a_code_the_version_does_not_hold_is_no_member() {
     let dir = TempDir::new("member-held");

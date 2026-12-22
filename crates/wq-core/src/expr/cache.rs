@@ -84,6 +84,8 @@ impl Cache {
         inner.grids.insert(key.to_string(), (tick, grid));
         inner.order.insert(tick, key.to_string());
         while inner.grids.len() > 1 && inner.nbytes > self.max_bytes {
+            // Each grid has one place in the order; a stale place would name a key already gone, forever.
+            debug_assert_eq!(inner.order.len(), inner.grids.len(), "the order and the grids disagree");
             let oldest = inner.order.values().next().expect("a grid is held").clone();
             inner.drop_key(&oldest);
         }

@@ -103,23 +103,21 @@ fn mask<'a>(panel: &'a Panel, mask: &Matrix<bool>) -> Result<Grid<'a>> {
 }
 
 /// The condition true(row, col) on the panel's bars: 1.0/0.0 on traded cells, NaN elsewhere.
-fn on_bars<'a>(panel: &'a Panel, truth: impl Fn(usize, usize) -> bool) -> Result<Grid<'a>> {
+fn on_bars<'a>(panel: &'a Panel, truth: impl Fn(usize, usize) -> bool + Sync) -> Result<Grid<'a>> {
     where_traded(panel, |row, col| Some(f64::from(u8::from(truth(row, col)))))
 }
 
-/// value(row, col) on traded cells where it is Some, NaN elsewhere.
-fn where_traded<'a>(panel: &'a Panel, value: impl Fn(usize, usize) -> Option<f64>) -> Result<Grid<'a>> {
+/// value(row, col) on traded cells where it is Some, NaN elsewhere; the columns in parallel.
+fn where_traded<'a>(panel: &'a Panel, value: impl Fn(usize, usize) -> Option<f64> + Sync) -> Result<Grid<'a>> {
     let traded = panel.traded()?;
-    let (rows, cols) = (traded.rows(), traded.cols());
-    let mut cells = Vec::with_capacity(rows * cols);
-    for col in 0..cols {
-        for (row, &bar) in traded.column(col).iter().enumerate() {
-            cells.push(if bar {
+    let grid = Matrix::from_columns(traded.rows(), traded.cols(), |col, cells| {
+        for (row, (&bar, cell)) in traded.column(col).iter().zip(cells).enumerate() {
+            *cell = if bar {
                 value(row, col).unwrap_or(f64::NAN)
             } else {
                 f64::NAN
-            });
+            };
         }
-    }
-    Ok(computed(Matrix::new(rows, cols, cells)))
+    });
+    Ok(computed(grid))
 }

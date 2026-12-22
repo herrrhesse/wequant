@@ -5263,6 +5263,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "memmap2",
+ "rayon",
  "serde",
  "serde_json",
  "sha2",

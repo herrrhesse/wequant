@@ -65,6 +65,33 @@ fn a_grid_gives_the_same_bits_in_any_layout() {
     }
 }
 
+/// Every case on row-major and on column-major grids: Python's bits either way, and the result in its inputs' order,
+/// as numpy keeps an F-ordered input's; so a chain of operators on the panel's column-major grids never turns them.
+#[test]
+fn a_result_keeps_its_inputs_order_with_python_s_bits() {
+    let grids = inputs();
+    let fortran: Vec<_> = grids.iter().map(|(n, g)| (n.clone(), column_major(g))).collect();
+    for case in cases() {
+        let expected = read_npy(&fixtures().join(format!("{}.npy", case.name)));
+        let ulps = if case.libm { LIBM_ULPS } else { 0 };
+        for (grids, by_column) in [(&grids, false), (&fortran, true)] {
+            let actual = call(&case.op, &values(&case.args, grids), &case.params);
+            let order = if by_column { "column-major" } else { "row-major" };
+            assert!(
+                differences(actual.view(), expected.view(), ulps).is_empty(),
+                "{} on {order} grids",
+                case.name
+            );
+            let kept = if by_column {
+                actual.t().is_standard_layout()
+            } else {
+                actual.is_standard_layout()
+            };
+            assert!(kept, "{}: the result of {order} grids is not {order}", case.name);
+        }
+    }
+}
+
 #[test]
 fn the_thread_count_does_not_change_a_bit() {
     let grids = inputs();
