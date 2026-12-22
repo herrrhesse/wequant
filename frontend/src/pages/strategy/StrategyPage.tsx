@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { commandOf, useCall, useCallMutation } from "../../api/client";
 import { ApiError, notPorted } from "../../api/http";
 import type { StrategySpec, Warning } from "../../api/types.gen";
-import { Problem } from "../../components/Problem";
+import { Problem, ReadFailedLine } from "../../components/Problem";
 import { StatusBar } from "../../components/StatusBar";
 import { SCOPE_WARNINGS, WarningText } from "../../components/WarningText";
 import { useDebounced } from "../../hooks";
@@ -147,6 +147,8 @@ function Pages({ route }: { route: Extract<Route, { page: "strategy" }> }) {
   const last = stored && (!list.data || [...list.data.rows, ...unreadable].some((r) => r.id === stored)) ? stored : null;
   const id = route.id || last || list.data?.rows[0]?.id || null;
   if (!route.id && !last && list.isPending) return <main className="page"><StatusBar /></main>;
+  // Which strategies there are is not known: said, not taken for "none" by opening a blank new one.
+  if (!route.id && !last && list.isError) return <main className="page"><StatusBar /><OpenFailed error={list.error} head={st.listUnread} /></main>;
   // Nothing saved and nothing begun: start by choosing a blank strategy or a template.
   // With only strategies that do not read, 我的策略 says so instead.
   if (!route.id && !last && list.data?.rows.length === 0 && !leftOver()) return unreadable.length > 0 ? <MyStrategies /> : <NewStrategy />;
@@ -174,11 +176,12 @@ function Loader({ id }: { id: string | null }) {
 const NONE: Warning[] = [];
 
 /** A saved strategy that does not open (changed by hand, saved by a newer WeQuant, gone): why, and the ways on, as the
- * strategy remembered last opens here each time until another one is opened. */
-function OpenFailed({ error }: { error: unknown }) {
+ * strategy remembered last opens here each time until another one is opened. head: what failed, if it is not that. */
+function OpenFailed({ error, head }: { error: unknown; head?: string }) {
   return (
     <section className="card">
-      <Problem error={error} head={st.openFailed} />
+      {head && <span className="b">{head}</span>}
+      <Problem error={error} head={head ? undefined : st.openFailed} />
       <div className="row">
         <a className="btn soft" href={href.strategy(null, true)}>
           {st.mine}
@@ -247,9 +250,10 @@ function Editor({ origin, savedSpec, opened }: { origin: Origin | null; savedSpe
   const noFactors = !(settled.factors ?? []).some((f) => f.enabled !== false);
   const asked = useMemo(() => (noFactors ? { ...settled, top_n: null, backups: 0, hold_rank: null } : settled), [settled, noFactors]);
   const check = useCall("strategy_validate", { strategy: asked }, { placeholderData: keepPreviousData });
-  // The check's 422 locates problems in the strategy; one the backend cannot run (not_ported) is no such problem.
-  const apiErr = check.error instanceof ApiError && !notPorted(check.error) ? check.error : null;
-  const errors: Err[] = (apiErr?.status === 422 ? (apiErr.body.detail ?? []) : []).map((d) => ({
+  // The check's 422 locates problems in the strategy; one the backend cannot run (not_ported), or that it failed at,
+  // is no such problem: it is said in the preview's place.
+  const apiErr = check.error instanceof ApiError && check.error.status === 422 && !notPorted(check.error) ? check.error : null;
+  const errors: Err[] = (apiErr?.body.detail ?? []).map((d) => ({
     loc: strategyLoc(d.loc ?? []),
     text: L.detail(d),
     // A place in a formula's text: the formula editor underlines it and says it, the row need not repeat it.
@@ -260,7 +264,7 @@ function Editor({ origin, savedSpec, opened }: { origin: Origin | null; savedSpe
   const blocked = errors.length > 0 || (check.isError && !apiErr);
   // The draft, kept for a reload and for 选股 and 回测, with the errors of the check of exactly this draft (else not
   // known yet): those pages do not send a draft the backend would refuse.
-  const checked = spec === settled && !check.isFetching && !check.isPlaceholderData && (check.isSuccess || apiErr?.status === 422);
+  const checked = spec === settled && !check.isFetching && !check.isPlaceholderData && (check.isSuccess || !!apiErr);
   useEffect(() => {
     writePageDraft({ id: origin?.id ?? null, spec, name, errors: checked ? errors.length : undefined });
   }, [spec, name, origin, checked, errors.length]);
@@ -279,7 +283,7 @@ function Editor({ origin, savedSpec, opened }: { origin: Origin | null; savedSpe
   // or a variable name keeps the hash, yet the user wants to find the text as written next time.
   const textsChanged = !!savedSpec && formulaTexts(spec) !== formulaTexts(savedSpec);
   // saved_as lists every saved version with this content, older ones of this strategy too (修改历史 → 恢复这一版).
-  const dirty = check.data ? !origin || !check.data.saved_as.some((s) => s.id === origin.id && s.n === origin.n) || name !== origin.name || textsChanged : spec !== savedSpec;
+  const dirty = check.data ? !origin || !check.data.saved_as.some((s) => s.id === origin.id && s.n === origin.n) || name !== origin.name || textsChanged : name !== origin?.name || JSON.stringify(spec) !== JSON.stringify(savedSpec);
   const state = errors.length ? "errors" : !origin ? "never" : dirty ? "dirty" : "saved";
   // A file dropped on the page would start a new strategy in place of these changes: it asks first.
   useUnsavedMark(!!origin && dirty);
@@ -424,7 +428,7 @@ function Editor({ origin, savedSpec, opened }: { origin: Origin | null; savedSpe
           <ScopeCard {...props} />
           <FiltersCard {...props} />
           <FactorsCard {...props} shares={check.data?.weight_shares ?? null} />
-          <TradeCard {...props} schedule={schedule.data ?? null} />
+          <TradeCard {...props} schedule={schedule.data ?? null} unread={<ReadFailedLine of={[schedule]} what="接下来的调仓日" />} />
           <SellCard {...props} />
         </div>
         {narrow ? (

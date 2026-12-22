@@ -54,7 +54,7 @@ export const tx = {
     } as Record<string, string>,
     whyOther: "更新出错了。",
   },
-  search: { label: "搜索股票", placeholder: "代码或名称，如 600036 或 招商", none: "没有匹配的股票" },
+  search: { label: "搜索股票", placeholder: "代码或名称，如 600036 或 招商", none: "没有匹配的股票", failed: "搜索失败" },
   prefs: {
     conv: "涨跌颜色",
     cn: "红涨绿跌",

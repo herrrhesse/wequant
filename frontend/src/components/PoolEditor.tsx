@@ -8,7 +8,7 @@ import type { PoolOut, PoolStock, UnparsedItem } from "../api/types.gen";
 import { useDebounced } from "../hooks";
 import { confirmed } from "./confirmed";
 import { FileButton } from "./FileButton";
-import { Problem } from "./Problem";
+import { Problem, SearchFailed } from "./Problem";
 import { readText, Unparsed } from "./Unparsed";
 
 const INDEXES = ["000300.SH", "000905.SH"] as const;
@@ -96,6 +96,7 @@ export function PoolEditor({ id, onClose, onSaved }: { id: string | null; onClos
             <div className="pool-tools">
               <div className="search pool-search">
                 <input className="input" type="search" aria-label="添加股票" placeholder="添加：输入代码或名称" value={q} onChange={(e) => setQ(e.target.value)} />
+                {query && found.isError && <SearchFailed />}
                 {query && found.data && (
                   <div className="search-pop" role="listbox" aria-label="添加股票">
                     {found.data.rows.map((r) => (

@@ -130,10 +130,12 @@ export function DataPage({ route }: { route: DataRoute }) {
       <ScopeCard first={calendar.data?.first ?? null} open={route.extend} />
       <Location
         calendar={
-          calendar.data && (
+          calendar.data ? (
             <span className="small muted">
               交易日历 {calendar.data.first} 至 {calendar.data.last}，共 {show(calendar.data.dates.length)} 个交易日
             </span>
+          ) : (
+            <ReadFailed of={[calendar]} />
           )
         }
       />

@@ -5,7 +5,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { useMemo, useState } from "react";
 import { commandOf, useCall, useCallMutation, type Request } from "../../api/client";
 import type { OrderRow, RunDetail } from "../../api/types.gen";
-import { Problem } from "../../components/Problem";
+import { Problem, ReadFailed } from "../../components/Problem";
 import { Card } from "../../components/Card";
 import { Command } from "../../components/Command";
 import { cssVar, EChart, type ChartOption } from "../../components/EChart";
@@ -415,6 +415,9 @@ export function Anomalies({ run }: { run: RunDetail }) {
           </p>
           <AnomalyTable rows={rows} />
           {page.data && <span className="note">{r.ordersShown(page.data.rows.length, page.data.total)}</span>}
+          {page.isPending && <span className="note">{t.app.loading}</span>}
+          {page.isError && <span className="small warn-text">{r.anomaliesPart(rows.length)}</span>}
+          <ReadFailed of={[page]} />
         </>
       ) : (
         <span className="note">{r.anomaliesNone}</span>

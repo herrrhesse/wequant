@@ -11,7 +11,7 @@ import { about, fillYears } from "./JobBar";
 import type { JobInfo, UpdateResult } from "../api/types.gen";
 import { localTime } from "../format";
 import { Help } from "./Help";
-import { Problem } from "./Problem";
+import { Problem, ReadFailed } from "./Problem";
 import { useLabels, type LabelBook } from "../labels";
 import { href } from "../router";
 import { tx, weekday } from "../text";
@@ -91,6 +91,8 @@ export function StatusBar({ right }: { right?: ReactNode }) {
           {tx.status.pending(pending.data.total)}
         </a>
       )}
+      {/* How many problems wait and which jobs run: one failure is enough, the data status' own comes first. */}
+      {!status.isError && <ReadFailed of={[pending, jobs]} />}
       <div className="status-right">
         {active && job && (
           <>

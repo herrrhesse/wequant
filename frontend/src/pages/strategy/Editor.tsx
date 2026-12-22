@@ -630,7 +630,8 @@ export function FactorsCard({ spec, edit, errors, shares }: EditorProps & { shar
 
 /* ---------- 4 · trading ---------- */
 
-export function TradeCard({ spec, edit, errors, schedule }: EditorProps & { schedule: Schedule | null }) {
+/** unread: said in the schedule's place when it did not read. */
+export function TradeCard({ spec, edit, errors, schedule, unread }: EditorProps & { schedule: Schedule | null; unread: React.ReactNode }) {
   const L = useLabels();
   const weightExample = useExample("formula");
   const [adv, setAdv] = useState(false);
@@ -699,6 +700,7 @@ export function TradeCard({ spec, edit, errors, schedule }: EditorProps & { sche
           ，{period === "day" ? (every === 1 ? st.trade.daily : st.trade.everyN(every)) : st.trade.lastDay}，{st.trade.fill}
         </>,
       )}
+      {unread}
       {schedule && schedule.days.length > 0 && (
         <span className="small sub">
           {st.trade.nextDays}
