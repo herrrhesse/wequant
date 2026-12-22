@@ -1,6 +1,6 @@
 // A change of the settings is unsaved from the moment it is made, whatever check of the settings before it is still to
 // answer: 保存 can be pressed at once, and 回测 and 选股 take the draft. The checks' answers are held back here. The last
-// test: 选股 says nothing of a new day by the picks of the day before it.
+// test: 选股 says nothing of a new day by the picks of the day before it, still shown.
 import { expect, rust, test, withApi } from "./fixtures";
 import { doesNotNeed } from "./notNeeded";
 
@@ -78,6 +78,17 @@ test("settings just changed are unsaved at once and stay so while the check of t
   await expect(state).toHaveText("已保存");
 });
 
+test("settings written another way but with the same content are saved, once their check says so", doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
+  const name = `e2e-写法不同-${Date.now()}`;
+  const { id } = await (await request.post("api/strategy_save", { data: { strategy: spec, name } })).json();
+  // As an earlier version of the page may have left the draft: a default written out.
+  await page.addInitScript((d) => localStorage.setItem("wequant.strategy.draft", JSON.stringify(d)), { id, name, spec: { ...spec, factors: [{ ...spec.factors[0], enabled: true, weight: 1 }] } });
+  await page.goto(`#/strategy?id=${id}`);
+  const bar = page.getByRole("region", { name: "策略状态" });
+  await expect(bar.locator(".state")).toHaveText("已保存");
+  await expect(bar.getByRole("button", { name: "保存", exact: true })).toBeDisabled();
+});
+
 test("回测 pressed right after a change runs the settings as changed, not the strategy as saved", doesNotNeed("expr_indicators", "screen", "jobs_start", "@job_events"), async ({ page, request }) => {
   const name = `e2e-改完就回测-${Date.now()}`;
   const { id } = await (await request.post("api/strategy_save", { data: { strategy: spec, name } })).json();
@@ -105,25 +116,37 @@ test("回测 pressed right after a change runs the settings as changed, not the 
   expect(asked.strategy?.top_n).toBe(7);
 });
 
-test("选股: while another day is picked from, it is not said to be no trading day by the picks still shown", async ({ page, request }) => {
-  const { id } = await (await request.post("api/strategy_save", { data: { strategy: spec, name: `e2e-换一天-${Date.now()}` } })).json();
-  const { dates } = (await (await request.post("api/data_calendar", { data: {} })).json()) as { dates: string[] };
-  const [before, day] = dates.slice(-2) as [string, string];
-  const said = page.getByText(/不是交易日，按之前最近的交易日/);
-  await page.goto(`#/picks?id=${id}&date=${before}`);
-  await expect(page.locator(".picks-main tbody tr").first()).toBeVisible();
-  let release!: () => void;
-  const gate = new Promise<void>((r) => (release = r));
-  await page.route("**/api/screen", async (route) => {
-    await gate;
-    await route.fallback();
+test.describe("选股", () => {
+  test.use({ allowConsole: [/status of 404/] }); // a day that is no trading day
+
+  test("another day picked from is not said to be no trading day while its picks are computed; one that is none is, in the backend's words", async ({ page, request }) => {
+    const { id } = await (await request.post("api/strategy_save", { data: { strategy: spec, name: `e2e-换一天-${Date.now()}` } })).json();
+    const { dates } = (await (await request.post("api/data_calendar", { data: {} })).json()) as { dates: string[] };
+    const [before, day] = dates.slice(-2) as [string, string];
+    const said = page.getByRole("main").getByText(/不是交易日/);
+    const layout = page.locator(".picks-layout");
+    await page.goto(`#/picks?id=${id}&date=${before}`);
+    await expect(page.locator(".picks-main tbody tr").first()).toBeVisible();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    await page.route("**/api/screen", async (route) => {
+      await gate;
+      await route.fallback();
+    });
+    const pick = async (d: string) => {
+      await page.getByLabel("决策日").fill(d);
+      await page.getByRole("button", { name: "选股", exact: true }).click();
+      await expect(page).toHaveURL(new RegExp(`date=${d}`));
+    };
+    await pick(day);
+    await expect(layout).toHaveClass(/pending/);
+    await expect(said).toHaveCount(0);
+    release();
+    await expect(layout).not.toHaveClass(/pending/);
+    await expect(said).toHaveCount(0);
+    const off = Array.from({ length: 7 }, (_, i) => new Date(Date.parse(day) - (i + 1) * 86_400_000).toISOString().slice(0, 10)).find((d) => !dates.includes(d))!;
+    await pick(off);
+    await expect(said).toHaveText("这一天不是交易日：请选一个交易日");
+    await expect(layout).toHaveCount(0);
   });
-  await page.getByLabel("决策日").fill(day);
-  await page.getByRole("button", { name: "选股", exact: true }).click();
-  await expect(page).toHaveURL(new RegExp(`date=${day}`));
-  await expect(page.locator(".picks-layout")).toHaveClass(/pending/);
-  await expect(said).toHaveCount(0);
-  release();
-  await expect(page.locator(".picks-layout")).not.toHaveClass(/pending/);
-  await expect(said).toHaveCount(0);
 });
