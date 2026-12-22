@@ -18,6 +18,7 @@ import { useElapsed } from "../../hooks";
 import { t } from "../../i18n";
 import { useLabels, type LabelBook } from "../../labels";
 import { href, type Route } from "../../router";
+import { activeOf, archivedOf, EVERY } from "../../strategy/archived";
 import { draftGap, readPageDraft } from "../../strategy/pageDraft";
 import { strategyNames, unreadableName, unreadableOf } from "../../strategy/unreadable";
 import { tx } from "../../text";
@@ -31,7 +32,7 @@ const DRAFT_KEY = "__draft";
 
 export function BacktestPage({ route }: { route: BacktestRoute }) {
   const runs = useCall("runs_list", NEWEST_RUNS);
-  const list = useCall("strategy_list", {});
+  const list = useCall("strategy_list", EVERY);
   const names = useMemo(() => strategyNames(list.data), [list.data]);
   const nameOf: NameOf = (r) => runName(r.saved_as, names);
   const [started, setStarted] = useState<number | null>(null);
@@ -49,11 +50,11 @@ export function BacktestPage({ route }: { route: BacktestRoute }) {
   const older = useCall("runs_show", route.run && !listed && !runs.isPending ? { id: route.run } : null);
   const shownRun = listed ?? older.data;
   const chosen =
-    (route.use === "draft" ? (draft ? DRAFT_KEY : null) : route.use) ?? (shownRun ? keyOf(shownRun) : null) ?? list.data?.rows[0]?.id ?? (draft ? DRAFT_KEY : null);
+    (route.use === "draft" ? (draft ? DRAFT_KEY : null) : route.use) ?? (shownRun ? keyOf(shownRun) : null) ?? activeOf(list.data)[0]?.id ?? (draft ? DRAFT_KEY : null);
   // The result shown: the run asked for, else the chosen strategy's latest run.
   const latest = chosen ? rows.find((r) => (chosen === DRAFT_KEY ? !!draftHash && r.strategy_hash === draftHash : r.saved_as.some((x) => x.id === chosen))) : undefined;
   const id = route.run ?? latest?.id ?? null;
-  const noneReads = list.data?.rows.length === 0 && unreadableOf(list.data).length > 0;
+  const noneReads = !!list.data && activeOf(list.data).length === 0 && unreadableOf(list.data).length > 0;
   const choose = (key: string) => (location.hash = href.backtest({ use: key === DRAFT_KEY ? "draft" : key }));
   return (
     <main className="page">
@@ -86,10 +87,12 @@ export function BacktestPage({ route }: { route: BacktestRoute }) {
 function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null; chosen: string; onChoose: (key: string) => void; onStarted: (id: number) => void }) {
   const ui = useUi();
   const defaults = modelDefaults("BacktestRequest");
-  const list = useCall("strategy_list", {});
+  const list = useCall("strategy_list", EVERY);
   const calendar = useCall("data_calendar", {});
   const draft = readPageDraft();
   const gap = chosen === "__draft" ? draftGap(draft) : null;
+  const active = activeOf(list.data);
+  const archivedIn = archivedOf(list.data).find((s) => s.id === chosen);
   const unreadableIn = unreadableOf(list.data).find((u) => u.id === chosen);
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
@@ -134,12 +137,12 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
             )}
             {/* The strategy of the run shown (or of a link) that the list does not have, or not yet: named, or the
                 selector would show another one than 开始回测 sends. */}
-            {chosen && chosen !== DRAFT_KEY && !list.data?.rows.some((s) => s.id === chosen) && (
+            {chosen && chosen !== DRAFT_KEY && !active.some((s) => s.id === chosen) && (
               <option value={chosen}>
-                {unreadableIn ? tx.unreadable.option(unreadableName(unreadableIn)) : list.data ? "（不在我的策略里）" : list.isError ? "（名字没有读出来）" : tx.app.loading}
+                {archivedIn ? tx.archivedOption(archivedIn.name) : unreadableIn ? tx.unreadable.option(unreadableName(unreadableIn)) : list.data ? "（不在我的策略里）" : list.isError ? "（名字没有读出来）" : tx.app.loading}
               </option>
             )}
-            {(list.data?.rows ?? []).map((s) => (
+            {active.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
               </option>

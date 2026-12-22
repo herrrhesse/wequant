@@ -18,6 +18,7 @@ The homes (synthetic data only, tools/demo_home):
   those of its twin, where each such file is what the App reads it as: a damaged meta.json missing, an unreadable
   version file or pool file gone, a meta.json of a newer format's strategy gone; where the App says more (bad_file,
   version_unreadable, a list's unreadable), the answer is the twin's with it, built here with Python's models.
+- indexed: csi300's data with index members that end before its last day (pool_fixtures).
 - broken-data, no-securities: demo's library on the CSI 300 data, its current version unreadable; Python's answers
   are those of the same library without data (no_store).
 
@@ -41,7 +42,7 @@ import polars as pl
 from tools import demo_home
 from tools.app_export.export import export
 from tools.app_export.fixture import STAMP, STAMPED, keep
-from tools.diff import code_fixtures, library_writes
+from tools.diff import code_fixtures, library_writes, pool_fixtures
 from tools.diff.service_types import Case, python_answer
 from wequant import service
 from wequant.canonical import digest, document
@@ -49,7 +50,6 @@ from wequant.data.raw import BaoStockRaw
 from wequant.data.schema import TABLES
 from wequant.data.scope import Layer, Scope, as_meta
 from wequant.data.store import Store, version_reason
-from wequant.pools.book import PoolBook
 from wequant.service.base import ErrorDetail, error_body
 from wequant.service.details import usage
 from wequant.strategy.form import identity
@@ -109,7 +109,7 @@ BACKFILLED = {
 
 
 def write(out: Path) -> None:
-    """Write the fixture into out: homes/<name>/ (App data roots), cases.json, writes.json and words.json."""
+    """Write the fixture into out: homes/<name>/ (App data roots), cases.json, writes.json, pastes.json and words.json."""
     with tempfile.TemporaryDirectory(prefix="wq-library-fixture-", ignore_cleanup_errors=True) as scratch:
         scratch = Path(scratch)
         cases = []
@@ -125,10 +125,18 @@ def write(out: Path) -> None:
         asked = _scope_requests() + _library_requests(csi300) + _status_requests()  # strategies beyond its data
         cases += _cases("csi300", csi300, asked + _schedule_requests() + _schedule_refusals())
         cases += _beyond_the_days(csi300)
+        cases += _cases("csi300", csi300, [_ask("pools_from_index", {"index": "000300.SH", "data_version": 99})])
+        pasted, answer = pool_fixtures.unlisted()
+        cases.append(_row(_ask("pools_parse", pasted), answer, "no_store", "csi300"))
         cases += _cases("csi300", csi300, code_fixtures.with_data())
         cases += [_row(*found, "csi300") for found in code_fixtures.differing(csi300)]
         csi300_app = _app(csi300, scratch / "csi300-app")
         _install(csi300_app, csi300, out / "homes" / "csi300")
+
+        indexed = pool_fixtures.indexed(csi300, scratch / "indexed")
+        names = [pool_fixtures.SAME, pool_fixtures.CHANGED, pool_fixtures.REORDERED]
+        cases += _cases("indexed", indexed, _pool_requests(indexed, names))
+        _install(_app(indexed, scratch / "indexed-app"), indexed, out / "homes" / "indexed")
 
         layered = _home(scratch / "layered", "layered")
         cases += _cases("layered", layered, _status_requests())
@@ -163,6 +171,7 @@ def write(out: Path) -> None:
             shutil.copytree(demo / part, out / "homes" / "bare" / part)
         asked = [Case(name, b"{}") for name in ("strategy_list", "jobs_list", "runs_list", "data_calendar")]
         asked += [_ask("data_index_bars", {"codes": ["000300.SH"]}), *_status_requests(), _schedule({})]
+        asked += [_ask(f"pools_{name}", {"id": pool_fixtures.SAME}) for name in ("show", "export")]
         cases += _cases("bare", bare, asked + code_fixtures.without_data())
         for name, broken in (("broken-data", _break_version), ("no-securities", _drop_securities)):
             cases += _cases(name, bare, _data_requests(), differs="no_store")
@@ -172,6 +181,7 @@ def write(out: Path) -> None:
         gc.collect()
     writes = json.dumps(library_writes.rows(), indent=1, ensure_ascii=False)
     (out / "writes.json").write_text(writes + "\n", "utf-8", newline="\n")
+    (out / "pastes.json").write_text(pool_fixtures.written() + "\n", "utf-8", newline="\n")
     words = json.dumps(code_fixtures.word_characters())
     (out / "words.json").write_text(words + "\n", "utf-8", newline="\n")
     text = json.dumps(cases, indent=1, ensure_ascii=False) + "\n"
@@ -280,12 +290,6 @@ def _save(home: Path, id: str, form: dict | str, name: str | None = None, note: 
     service.strategy_save(service.SaveRequest(**content, id=id, name=name, note=note), _context(home))
 
 
-def _pool(home: Path, id: str, name: str, codes: list[str]) -> None:
-    book = PoolBook(home, lambda: STAMP)
-    book._new_id = lambda: id  # a fixed id, so that the strategies can name it
-    book.save(name, codes)
-
-
 def _stocks(codes: list[str], pool_id: str | None = None) -> dict:
     return {"pool": {"stocks": {"codes": codes} | ({"pool_id": pool_id, "pool_name": "旧名"} if pool_id else {})}}
 
@@ -315,16 +319,17 @@ def _demo_library(home: Path) -> None:
         shutil.copy2(strategies / "file-gone" / "1.json", strategies / "file-gone" / name)
     _save(home, "recompiled", RISING)
     _recompiled(strategies / "recompiled")
-    _pool(home, "p-same", "同一份", LISTED)
-    _pool(home, "p-changed", "改过的", [LISTED[2], "600030.SH", LISTED[0]])
-    _save(home, "from-pool", _stocks(LISTED, "p-changed"))
-    _pool(home, "p-reordered", "换过顺序的", LISTED[::-1])  # the copy's codes in another order: no drift
-    _pool(home, "p-repeated", "重复的", LISTED)
-    repeated = home / "pools" / "p-repeated.json"  # a code twice, as no pool book writes it: compared as a set
+    pool_fixtures.pool(home, pool_fixtures.SAME, "同一份", LISTED)
+    pool_fixtures.pool(home, pool_fixtures.CHANGED, "改过的", [LISTED[2], "600030.SH", LISTED[0]])
+    _save(home, "from-pool", _stocks(LISTED, pool_fixtures.CHANGED))
+    pool_fixtures.pool(
+        home, pool_fixtures.REORDERED, "换过顺序的", LISTED[::-1]
+    )  # the copy's codes in another order: no drift
+    pool_fixtures.pool(home, pool_fixtures.REPEATED, "重复的", LISTED)
+    repeated = (
+        home / "pools" / f"{pool_fixtures.REPEATED}.json"
+    )  # a code twice, as no pool book writes it: compared as a set
     repeated.write_bytes(repeated.read_bytes().replace(b'"000011.SZ"', b'"000011.SZ","600010.SH"'))
-    _pool(home, "p-moved", "搬过的", LISTED[:2])
-    moved = home / "pools" / "p-moved.json"  # its file says another id: the library answers with that one
-    moved.write_bytes(moved.read_bytes().replace(b'"p-moved"', b'"p-elsewhere"'))
     _save(home, "from-code", CODE)
     _save(home, "from-code", CODE.replace("\n", " "))  # version 2: the same content written otherwise
     _stamp(home)
@@ -347,6 +352,11 @@ def _recompiled(folder: Path) -> None:
 
 def _ask(operation: str, body: dict) -> Case:
     return Case(operation, json.dumps(body, ensure_ascii=False).encode())
+
+
+def _pool_requests(home: Path, ids: list[str]) -> list[Case]:
+    codes = Store(home).read_table("securities", columns=["code"])["code"].sort().to_list()
+    return [_ask(operation, body) for operation, body in pool_fixtures.reads(codes, ids)]
 
 
 def _status_requests() -> list[Case]:
@@ -437,13 +447,12 @@ def _demo_requests() -> list[Case]:
         RISING,
         SHORT | {"top_n": 99},  # saved nowhere
         {"pool": {"index": "000906.SH"}},  # legacy_index
-        _stocks(LISTED, "p-same"),
-        _stocks(LISTED, "p-changed"),
-        _stocks(LISTED, "p-gone"),
-        _stocks(LISTED, "p-moved"),
-        _stocks(LISTED, "p-reordered"),
-        _stocks(LISTED, "p-repeated"),
-        _stocks([*LISTED, LISTED[0]], "p-same"),  # a code twice in the copy: refused before any drift
+        _stocks(LISTED, pool_fixtures.SAME),
+        _stocks(LISTED, pool_fixtures.CHANGED),
+        _stocks(LISTED, pool_fixtures.GONE),
+        _stocks(LISTED, pool_fixtures.REORDERED),
+        _stocks(LISTED, pool_fixtures.REPEATED),
+        _stocks([*LISTED, LISTED[0]], pool_fixtures.SAME),  # a code twice in the copy: refused before any drift
         _stocks([*LISTED, *UNLISTED]),  # stocks_not_in_data, 25 named 20 and …
         _stocks([*UNLISTED[:3], LISTED[0]]),  # three named
     ]
@@ -486,7 +495,7 @@ def _scope_requests() -> list[Case]:
 
 
 def _data_requests() -> list[Case]:
-    inline = [{}, {"pool": {"index": "000906.SH"}}, _stocks([*LISTED, *UNLISTED], "p-changed")]
+    inline = [{}, {"pool": {"index": "000906.SH"}}, _stocks([*LISTED, *UNLISTED], pool_fixtures.CHANGED)]
     return [_ask("strategy_validate", {"strategy": s}) for s in inline] + [
         _ask("strategy_validate", {"saved": {"id": "from-pool"}})
     ]
@@ -531,7 +540,8 @@ def _twin_library(twin: Path) -> None:
     _save(twin, "only-code", CODE.replace("0.2", "0.3"))
     _save(twin, "code-not-utf8", CODE)
     _save(twin, "code-not-utf8", CODE + "\n")
-    _pool(twin, "p-same", "同一份", LISTED)
+    pool_fixtures.pool(twin, pool_fixtures.SAME, "同一份", LISTED)
+    pool_fixtures.pool(twin, pool_fixtures.MOVED, "搬过的", LISTED[:2])  # there, its file says another id
     _stamp(twin)
 
 
@@ -579,11 +589,7 @@ def _damage(home: Path) -> None:
     (strategies / "all-lost-no-meta" / "1.json").write_bytes(b"\xff\n")
     (strategies / "meta-only").mkdir()
     (strategies / "meta-only" / "meta.json").write_bytes(document({"format": 2, "id": "meta-only"}))
-    no_name = {"format": 1, "id": "p-no-name", "codes": LISTED, "created_at": STAMP, "modified_at": STAMP}
-    (home / "pools" / "p-no-name.json").write_bytes(document(no_name))
-    (home / "pools" / "p-not-json.json").write_bytes(b"\x00\x01")
-    pool = {"format": 1, "id": "p-codes-text", "name": "名单", "codes": "600010.SH", "created_at": STAMP}
-    (home / "pools" / "p-codes-text.json").write_bytes(document(pool | {"modified_at": STAMP}))
+    pool_fixtures.damage(home / "pools", LISTED)
     _stamp(home)
 
 
@@ -611,11 +617,25 @@ UNREADABLE = {
 def _damaged_cases(twin: Path, python: Path) -> list[dict]:
     """What the App must answer in the damaged home: its twin's answers, or those with what only the App says. python
     is a Python data root with the damaged library: a case whose answer is Python's own there is not marked."""
-    found = _validated(twin) + _listed(twin) + _shown(twin)
+    found = _validated(twin) + _listed(twin) + _shown(twin) + _damaged_pools(twin)
     found += _cases("damaged", twin, [_ask("runs_list", {"offset": 3, "limit": 2})], differs="meta_rebuilt")
     for row in found:
         if row["answer"] == _python(Case(row["operation"], row["body"].encode()), python):
             del row["differs"]
+    return found
+
+
+def _damaged_pools(twin: Path) -> list[dict]:
+    """The pools that read as the twin's, whatever id their files say; the others refused, and named by the list."""
+    listed = _ask("pools_list", {})
+    named = _with(_python(listed, twin), lambda value: value.update(unreadable=pool_fixtures.unreadable()))
+    found = [_row(listed, named, "bad_file")]
+    for operation in ("pools_show", "pools_export"):
+        asked = [_ask(operation, {"id": id}) for id in (pool_fixtures.SAME, pool_fixtures.MOVED, pool_fixtures.FOLDER)]
+        found += _cases("damaged", twin, asked, differs="unknown_pool")
+        found += [_row(_ask(operation, {"id": id}), pool_fixtures.unknown(id), "unknown_pool") for id in ("p-1",)]
+        for id in pool_fixtures.BROKEN:
+            found.append(_row(_ask(operation, {"id": id}), pool_fixtures.refusal(id), "bad_file"))
     return found
 
 
@@ -705,17 +725,21 @@ def _validated(twin: Path) -> list[dict]:
             {"saved": {"id": "meta-only"}},
             {"strategy": TWIN_SAME},
             {"strategy": SHORT | {"top_n": 14}},  # version 2 of version-not-json, which meta.json vouches for
-            {"strategy": _stocks(LISTED, "p-same")},
+            {"strategy": _stocks(LISTED, pool_fixtures.SAME)},
         ],
         "unknown_pool": [
-            {"strategy": _stocks(LISTED, "p-no-name")},
-            {"strategy": _stocks(LISTED, "p-not-json")},
-            {"strategy": _stocks(LISTED, "p-codes-text")},
+            {"strategy": _stocks(LISTED, pool_fixtures.MOVED)},
+            {"strategy": _stocks(LISTED, pool_fixtures.FOLDER)},
+            {"strategy": _stocks(LISTED, "p-1")},
         ],
     }
     found = []
     for code, bodies in groups.items():
         found += _cases("damaged", twin, [_ask("strategy_validate", body) for body in bodies], differs=code)
+    for id in pool_fixtures.BROKEN:
+        case = _ask("strategy_validate", {"strategy": _stocks(LISTED, id)})
+        answer = _with(_python(case, twin), lambda value, id=id: pool_fixtures.drift_unknown(value, id))
+        found.append(_row(case, answer, "bad_file"))
     for id in ("version-lost", "versions-lost"):
         case = _ask("strategy_validate", {"saved": {"id": id}})
         answer = _with(_python(case, twin), lambda value, id=id: value["warnings"].insert(0, _left_out(id)))

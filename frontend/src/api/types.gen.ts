@@ -277,6 +277,7 @@ export interface ServiceModels {
   TrialRow?: TrialRow;
   UnparsedItem?: UnparsedItem;
   UnreadableDataVersion?: UnreadableDataVersion;
+  UnreadablePool?: UnreadablePool;
   UnreadableStrategy?: UnreadableStrategy;
   UnreadableVersion?: UnreadableVersion;
   UpdateRequest?: UpdateRequest;
@@ -4499,6 +4500,10 @@ export interface PoolOut {
  */
 export interface PoolList {
   rows: PoolRow[];
+  /**
+   * Files of the pools folder the App cannot open as a pool, by name; left out when there is none.
+   */
+  unreadable?: UnreadablePool[];
 }
 /**
  * One stock pool in the list.
@@ -4515,6 +4520,27 @@ export interface PoolRow {
   count: number;
   created_at: string;
   modified_at: string;
+}
+/**
+ * A stock pool's file the App cannot open (the App's own model).
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "UnreadablePool".
+ */
+export interface UnreadablePool {
+  /**
+   * Its name in the pools folder, such as p-0123abcd.json.
+   */
+  file: string;
+  /**
+   * bad_file: it is damaged, or a newer WeQuant saved it; bad_name: WeQuant gives no pool such a file name; no_access
+   * and file_in_use: the system does not let it be read now.
+   */
+  code: string;
+  /**
+   * Why, in one Chinese sentence for the user.
+   */
+  hint: string;
 }
 /**
  * One stock pool.

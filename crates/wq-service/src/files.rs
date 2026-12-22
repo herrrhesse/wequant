@@ -134,6 +134,29 @@ pub fn read(path: &Path) -> io::Result<Vec<u8>> {
     fs::read(path)
 }
 
+/// Delete the file at path, tried again while another program has it open; one that is gone already is deleted.
+pub fn remove(path: &Path) -> Result<(), NotWritten> {
+    for pause in PAUSES {
+        match fs::remove_file(path) {
+            Err(error) if is_in_use(&error) => sleep(Duration::from_millis(pause)),
+            done => return removed(path, done),
+        }
+    }
+    removed(path, fs::remove_file(path))
+}
+
+fn removed(path: &Path, done: io::Result<()>) -> Result<(), NotWritten> {
+    match done {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(not_written(path, failure(error))),
+        _ => Ok(()),
+    }
+}
+
+/// Whether error says that nothing is there, or nothing in it as it is no folder.
+pub fn is_absent(error: &io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
+}
+
 /// Why the system does not let something be read, in the App's words where it has them.
 pub fn reason(error: &io::Error) -> String {
     match error.kind() {

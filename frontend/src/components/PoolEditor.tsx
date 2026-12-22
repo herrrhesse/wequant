@@ -239,6 +239,7 @@ export function PoolEditor({ id, onClose, onSaved }: { id: string | null; onClos
                   className="btn ghost"
                   onClick={async () => {
                     if (!(await confirmed(`删除股票池“${title}”？已经用了它的策略不受影响，它们保存的是一份名单。`))) return;
+                    setErr(null);
                     saveIt.reset();
                     await remove.mutateAsync({ id }).then(onClose, () => undefined);
                   }}
@@ -254,6 +255,7 @@ export function PoolEditor({ id, onClose, onSaved }: { id: string | null; onClos
                 className="btn acc"
                 disabled={!title.trim() || list.length === 0 || saveIt.isPending}
                 onClick={() => {
+                  setErr(null);
                   remove.reset();
                   void saveIt.mutateAsync({ id, name: title.trim(), codes: list.map((s) => s.code) }).then(onSaved, () => undefined);
                 }}
