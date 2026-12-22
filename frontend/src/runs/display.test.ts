@@ -5,7 +5,7 @@ import type { MetricOut, Reject } from "../api/types.gen";
 import { around, metricShown, rejectsAt } from "./display.ts";
 
 const reject = (code: string, step: string): Reject => ({
-  code, step, kind: "condition", passed: false, value: null, op: null, threshold: null, threshold_hi: null, members: null, missing: null,
+  code, name: null, step, kind: "condition", passed: false, value: null, op: null, threshold: null, threshold_hi: null, members: null, missing: null,
 });
 
 test("a funnel level's reject list is exactly the backend's rejects whose step is that level, in their order", () => {
