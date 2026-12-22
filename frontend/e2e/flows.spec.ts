@@ -631,6 +631,66 @@ test("修改历史: an older version compares with now part by part; 恢复这�
   expect(shown.n).toBe(3);
 });
 
+test("修改历史: versions whose files do not read (the App's strategy_versions) are listed with the backend's reason and cannot be picked, those not in rows by their number; with none, nothing is said", async ({ page, request }) => {
+  const name = `e2e-history-unreadable-${STAMP}`;
+  const first = await (await request.post("api/strategy_save", { data: { strategy: spec, name } })).json();
+  for (const top_n of [6, 7, 8]) await request.post("api/strategy_save", { data: { strategy: { ...spec, top_n }, id: first.id, name } });
+  const history = page.getByRole("region", { name: "修改历史" });
+  const items = history.locator(".hist-list > *");
+  const open = async () => {
+    await page.goto(`#/strategy?id=${first.id}`);
+    await page.reload();
+    await page.getByRole("button", { name: "修改历史" }).click();
+    await expect(items).toHaveCount(4);
+  };
+  // The answer as it is, without the field: every version can be picked.
+  await open();
+  await expect(history.locator(".hist-list button")).toHaveCount(4);
+  await expect(history.locator(".hist-bad")).toHaveCount(0);
+  // The 4th (the one saved now) does not read and is in rows; the 2nd neither, and is only in the field.
+  const hints = { 4: "〔后端〕这一版的文件读不出来。", 2: "〔后端〕这一版的文件不见了。" };
+  await page.route("**/api/strategy_versions", async (route) => {
+    const body = await (await route.fetch()).json();
+    const rows = (body.rows as { n: number }[]).filter((r) => r.n !== 2);
+    await route.fulfill({ json: { ...body, rows, unreadable: [{ n: 2, hint: hints[2] }, { n: 4, hint: hints[4] }] } });
+  });
+  const asked: unknown[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/strategy_show")) asked.push((r.postDataJSON() as { n?: number }).n ?? null);
+  });
+  await open();
+  await expect(items.nth(0)).toContainText("当前保存的");
+  await expect(items.nth(0)).toContainText(hints[4]);
+  await expect(items.nth(2)).toHaveText(`第 2 版${hints[2]}`);
+  for (const i of [0, 2]) {
+    await expect(items.nth(i)).toHaveClass("hist-bad");
+    await expect(items.nth(i).locator("button, a, input")).toHaveCount(0);
+  }
+  await expect(history.locator(".hist-list button")).toHaveCount(2);
+  // The newest that reads is compared at first; the others that read are picked and restored as before.
+  await expect(items.nth(1)).toHaveAttribute("aria-pressed", "true");
+  const diff = history.locator(".hist-diff");
+  await expect(diff).toHaveCount(1);
+  await expect(diff.locator(".was")).toContainText("7");
+  await items.nth(3).click();
+  await expect(diff).toHaveCount(1);
+  await expect(diff.locator(".was")).toContainText("5");
+  await history.getByRole("button", { name: "恢复这一版" }).click();
+  await expect(page.getByLabel("持有", { exact: true })).toHaveValue("5");
+  // The versions that do not read are never asked for (null: the strategy as the page opens it).
+  expect([...new Set(asked)]).toEqual([null, 3, 1]);
+  // With no version that reads there is nothing to compare, and it is not "还没保存过".
+  await page.unroute("**/api/strategy_versions");
+  await page.route("**/api/strategy_versions", async (route) => {
+    const body = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...body, rows: [], unreadable: [1, 2, 3, 4].map((n) => ({ n, hint: hints[4] })) } });
+  });
+  await open();
+  await expect(history.locator(".hist-bad")).toHaveCount(4);
+  await expect(history.getByText("还没保存过。")).toHaveCount(0);
+  await expect(history.getByText(/的快照和现在相比/)).toHaveCount(0);
+});
+
 test("修改历史 in code: 恢复这一版 puts the older text in the editor as one edit Ctrl+Z takes back, and saving it makes a new version", async ({ page, request }) => {
   const older = `{\n  "factors": [{"name": "20 日涨幅", "expr": {"text": "C / REF(C, 20) - 1"}}],\n  "top_n": 6\n}`;
   const newer = older.replace(`"top_n": 6`, `"top_n": 7`);

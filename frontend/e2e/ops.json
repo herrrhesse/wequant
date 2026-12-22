@@ -1340,6 +1340,23 @@
   "strategy_validate",
   "strategy_versions"
  ],
+ "flows.spec.ts › 修改历史: versions whose files do not read (the App's strategy_versions) are listed with the backend's reason and cannot be picked, those not in rows by their number; with none, nothing is said": [
+  "data_resolve_list",
+  "data_status",
+  "expr_indicators",
+  "formula_vocab",
+  "jobs_list",
+  "labels",
+  "screen",
+  "setup_status",
+  "strategy_list",
+  "strategy_save",
+  "strategy_schedule",
+  "strategy_show",
+  "strategy_summary",
+  "strategy_validate",
+  "strategy_versions"
+ ],
  "flows.spec.ts › 公式: a comment with an emoji before a misspelt name: the place and the underline still land on the name (columns in UTF-16)": [
   "data_resolve_list",
   "data_status",

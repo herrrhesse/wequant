@@ -285,6 +285,7 @@ export const st = {
     restore: "恢复这一版",
     close: "关闭",
     none: "还没保存过。",
+    nth: (n: number) => `第 ${n} 版`,
     now: "现在",
     then: "当时",
   },

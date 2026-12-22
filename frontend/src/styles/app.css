@@ -241,6 +241,8 @@ a.line:focus-visible { background: var(--soft2); outline: 2px solid var(--acc); 
 .hist-list { flex: 0 1 240px; display: flex; flex-direction: column; gap: 4px; }
 .hist-list button { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 36px; padding: 0 10px; border-radius: 10px; border: 2px solid transparent; background: var(--soft2); cursor: pointer; font-size: 13px; }
 .hist-list button[aria-pressed="true"] { border-color: var(--inv); }
+.hist-bad { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 8px; padding: 8px 12px; border-radius: 10px; background: var(--soft2); font-size: 13px; overflow-wrap: anywhere; }
+.hist-bad .warn-text { flex: 1 1 100%; }
 .hist-diff { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 2px 8px; padding: 8px 10px; border-radius: 10px; background: var(--soft2); }
 .hist-diff .was { text-decoration: line-through; color: var(--muted); }
 .list-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
