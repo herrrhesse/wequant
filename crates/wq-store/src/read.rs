@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::date;
 use crate::delistings::Delisting;
 use crate::dtype::{Code, Element, GridElement, code_str};
+use crate::encode::sha256_hex;
 use crate::error::{At, Error, Result, format_error};
 use crate::fields::{self, FieldSpec, TableSpec};
 use crate::header::{ColumnInfo, HEADER_BYTES, Header, Kind, table_directory};
@@ -68,13 +69,18 @@ pub(crate) fn version_path(root: &Path, id: u64) -> PathBuf {
 
 /// versions/<id>.json of root.
 pub fn read_version(root: &Path, id: u64) -> Result<VersionDoc> {
+    read_version_digest(root, id).map(|(doc, _)| doc)
+}
+
+/// versions/<id>.json of root, and the sha256 of the file.
+fn read_version_digest(root: &Path, id: u64) -> Result<(VersionDoc, String)> {
     let path = version_path(root, id);
     let text = std::fs::read(&path).at(&path)?;
     let doc: VersionDoc = parse_format(&path, &text, "version file", VERSION_FORMAT)?;
     if doc.id != id {
         return Err(format_error(&path, format!("holds version {}, not {id}", doc.id)));
     }
-    Ok(doc)
+    Ok((doc, sha256_hex(&text)))
 }
 
 /// A security of the version (meta/securities), at its column of the code axis.
@@ -111,6 +117,7 @@ pub struct Store {
     root: PathBuf,
     manifest: Manifest,
     doc: VersionDoc,
+    digest: String,
     calendar: Vec<i32>,
     codes: Vec<String>,
     columns: HashMap<String, usize>,
@@ -166,11 +173,12 @@ impl Store {
 
     fn open_in(root: &Path, id: u64, manifest: Manifest) -> Result<Store> {
         let reader = read_lock(root, id)?;
-        let doc = read_version(root, id)?;
+        let (doc, digest) = read_version_digest(root, id)?;
         let mut store = Store {
             root: root.into(),
             manifest,
             doc,
+            digest,
             calendar: Vec::new(),
             codes: Vec::new(),
             columns: HashMap::new(),
@@ -211,6 +219,12 @@ impl Store {
 
     pub fn doc(&self) -> &VersionDoc {
         &self.doc
+    }
+
+    /// The sha256 of the version file. The file names every data file by its content's sha256, so the digest tells
+    /// apart versions of the same id in two data directories.
+    pub fn digest(&self) -> &str {
+        &self.digest
     }
 
     /// Trading days as days since 1970-01-01, ascending.

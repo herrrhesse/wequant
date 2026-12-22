@@ -22,6 +22,9 @@ pub use rolling::{
 pub use scan::{barscount, barslast, cross, ema, ref_, sma, valuewhen};
 pub use section::{cs_demean, cs_pct, cs_rank, cs_zscore};
 
+/// The array crate the grids come from, for callers that view their own matrices as grids.
+pub use ndarray;
+
 /// A grid: rows are trading days, columns are stocks.
 pub type Grid = ndarray::Array2<f64>;
 
