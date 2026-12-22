@@ -279,3 +279,17 @@ fn a_name_windows_does_not_keep_is_refused() {
     }
     assert_eq!(files(&home), before);
 }
+
+/// 2 MB of text are read (and here refused for the next limit), one byte more is not.
+#[test]
+fn a_file_of_the_largest_size_is_read() {
+    let context = context(&home("largest", &BTreeMap::new()), fresh(NOW_TEXT));
+    for (size, code) in [
+        (2 * 1024 * 1024, "file_has_errors"),
+        (2 * 1024 * 1024 + 1, "file_too_large"),
+    ] {
+        let body = json!({"text": " ".repeat(size), "file_name": "a.json"});
+        let answer = call(&context, "strategy_import", &body);
+        assert_eq!(common::detail(&answer).0, code, "{size}");
+    }
+}

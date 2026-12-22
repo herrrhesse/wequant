@@ -59,7 +59,7 @@ pub fn not_ported(name: &str) -> ErrorBody {
     body
 }
 
-pub const NOT_PORTED_HINT: &str = "这个操作还没有移植到 Rust 版，请先用 Python 版（wequant）";
+pub const NOT_PORTED_HINT: &str = "桌面版还没有这个功能，请先用 Python 版（wequant）";
 
 macro_rules! operations {
     ($($name:ident: $request:ty => $result:ty $(= $operation:path)?;)*) => {

@@ -201,7 +201,9 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
         "bad_name",
         "strategy export to a file name the system does not take (too long, empty, with characters it forbids) fails \
          Python (INTERNAL), or on Windows writes elsewhere (a:b into a stream of a, NUL nowhere): the App refuses it \
-         with bad_name at path",
+         with bad_name at path. So it does, on Windows, with a data folder of such a name in its path before anything \
+         is made (data use-home and folder_check at path, setup save at its field, every other operation as USAGE), \
+         where Python fails (INTERNAL) or uses another place; setup status then says that the setup is needed",
     ),
     (
         "no_directory",

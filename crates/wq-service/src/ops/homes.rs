@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use wq_store::WriteLock;
 
-use super::folder_check::{refused, shown, target, unreadable};
-use crate::folders::{self, Holds, Incomplete};
+use super::folder_check::{bad_name, refused, shown, target, unreadable};
+use crate::folders::{self, Holds, Incomplete, NoFolder};
 use crate::json::{JsonValue, Object};
 use crate::models::{
     ErrorBody, ErrorDetail, HomeSource, HomeSwitched, SetupSaveRequest, SetupState, SetupStatus, SetupStatusRequest,
@@ -17,10 +17,11 @@ use crate::models::{
 use crate::operations::Answer;
 use crate::{Context, Exit, settings};
 
-/// The data root in use and whether it needs the first-run setup; never fails on an empty or missing folder.
+/// The data root in use and whether it needs the first-run setup; never fails on an empty or missing folder, nor on one
+/// the settings name in a way Windows takes for no folder: the setup opens, and folder_check says why.
 pub fn setup_status(_: SetupStatusRequest, context: &Context) -> Answer<SetupStatus> {
-    let (home, home_source) = home(context)?;
-    let has_data = folders::holds(&home).is_ok_and(|holds| holds == Holds::AppData);
+    let (home, home_source) = in_use(context)?;
+    let has_data = folders::normalized(&home).is_ok_and(|home| matches!(folders::holds(&home), Ok(Holds::AppData)));
     Ok(SetupStatus {
         home: shown(&home),
         home_source,
@@ -34,6 +35,13 @@ pub fn setup_status(_: SetupStatusRequest, context: &Context) -> Answer<SetupSta
 /// forgets it.
 pub fn setup_save(request: SetupSaveRequest, context: &Context) -> Answer<SetupStatus> {
     let file = settings_file(context)?;
+    for (field, path) in [("home", &request.home), ("import_path", &request.import_path)] {
+        if let Some(Some(path)) = path
+            && let Err(why @ NoFolder::Name(..)) = folders::normalized(Path::new(path))
+        {
+            return Err(bad_name(&why, field));
+        }
+    }
     let given = given(&request);
     settings::change(file, |mut saved| {
         let setup = if request.clear {
@@ -63,7 +71,7 @@ pub fn data_use_home(request: UseHomeRequest, context: &Context) -> Answer<HomeS
         return Err(refusal(&target, &holds, request.empty_ok));
     }
     let file = settings_file(context)?;
-    let (current, _) = home(context)?;
+    let (current, _) = in_use(context)?;
     let _held = held(&current)?;
     if holds == Holds::Missing {
         std::fs::create_dir_all(&target).map_err(|error| {
@@ -86,30 +94,31 @@ pub fn data_use_home(request: UseHomeRequest, context: &Context) -> Answer<HomeS
 }
 
 /// The data root in use and where it comes from (homes._source): the caller's (an argument, or the environment's),
-/// the one the settings name, else the default.
+/// the one the settings name, else the default. Refused when it has a name Windows takes for no folder.
 pub fn home(context: &Context) -> Answer<(PathBuf, HomeSource)> {
     let written = |path: &Path| {
-        folders::normalized(path)
-            .map_err(|e| ErrorBody::new(Exit::Usage, format!("{}: {e}", path.display()), vec![], true))
+        folders::normalized(path).map_err(|why| {
+            let detail = why.hint().map(|hint| ErrorDetail {
+                hint: Some(hint),
+                ..ErrorDetail::new("bad_name", why.to_string(), vec![])
+            });
+            let message = format!("{}: {why}", path.display());
+            ErrorBody::new(Exit::Usage, message, detail.into_iter().collect(), true)
+        })
     };
-    let configured = context
-        .settings
-        .as_deref()
-        .and_then(settings::configured_home)
-        .and_then(|home| folders::normalized(Path::new(&home)).ok());
-    match (&context.home, configured, &context.default_home) {
-        (Some(home), configured, _) => {
+    match (&context.home, saved_home(context), &context.default_home) {
+        (Some(home), saved, _) => {
             let home = written(home)?;
             let source = if context.home_from_environment {
                 HomeSource::Environment
-            } else if configured.as_ref() == Some(&home) {
+            } else if saved.and_then(|saved| folders::normalized(&saved).ok()).as_ref() == Some(&home) {
                 HomeSource::Config
             } else {
                 HomeSource::Argument
             };
             Ok((home, source))
         }
-        (None, Some(configured), _) => Ok((configured, HomeSource::Config)),
+        (None, Some(saved), _) => Ok((written(&saved)?, HomeSource::Config)),
         (None, None, Some(default)) => Ok((written(default)?, HomeSource::Default)),
         (None, None, None) => Err(ErrorBody::new(
             Exit::Internal,
@@ -118,6 +127,20 @@ pub fn home(context: &Context) -> Answer<(PathBuf, HomeSource)> {
             true,
         )),
     }
+}
+
+/// home, but the folder the settings name as they write it where it is refused: another can be chosen.
+fn in_use(context: &Context) -> Answer<(PathBuf, HomeSource)> {
+    match (home(context), &context.home, saved_home(context)) {
+        (Err(_), None, Some(saved)) => Ok((saved, HomeSource::Config)),
+        (found, ..) => found,
+    }
+}
+
+/// The data root the settings name, as they write it.
+fn saved_home(context: &Context) -> Option<PathBuf> {
+    let saved = context.settings.as_deref().and_then(settings::configured_home);
+    saved.map(PathBuf::from)
 }
 
 /// Why data_use_home refuses a folder, with folder_check's why as the hint.

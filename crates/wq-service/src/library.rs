@@ -706,6 +706,23 @@ mod tests {
         }
     }
 
+    /// JSON has no such numbers, but Python's json reads them, and no strategy is hashed with them.
+    #[test]
+    fn a_form_with_a_number_that_is_not_finite_does_not_read() {
+        for (form, reads) in [
+            (r#"{"a": [1.5, {"b": 2.5}]}"#, true),
+            (r#"{"a": [1.5, NaN]}"#, false),
+            (r#"{"a": [Infinity, 1.5]}"#, false),
+            (r#"{"a": [1.5, {"b": -Infinity, "c": 1.5}]}"#, false),
+        ] {
+            assert_eq!(
+                finite(&pyjson::form(&pyjson::loads_file(form).unwrap())),
+                reads,
+                "{form}"
+            );
+        }
+    }
+
     #[test]
     fn a_strategy_id_is_lower_case_letters_digits_and_dashes_not_first() {
         for id in ["a", "0", "s-1f2e", &"x".repeat(40)] {

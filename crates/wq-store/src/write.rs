@@ -635,7 +635,8 @@ fn store_file(root: &Path, rel: &str, bytes: &[u8]) -> Result<()> {
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Write bytes to a new file in tmp/, fsync it, rename it to path (replacing what is there) and fsync path's folder.
+/// Write bytes to a new file in tmp/, fsync it and rename it to path (replacing what is there). It is written once it has
+/// its name: that path's folder is not fsynced (some network drives cannot) takes nothing back.
 pub(crate) fn write_atomic(root: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
     let tmp_dir = root.join(TMP);
     fs::create_dir_all(&tmp_dir).at(&tmp_dir)?;
@@ -651,20 +652,24 @@ pub(crate) fn write_atomic(root: &Path, path: &Path, bytes: &[u8]) -> Result<()>
         file.write_all(bytes).at(&tmp)?;
         file.sync_all().at(&tmp)?;
         drop(file);
-        fs::rename(&tmp, path).at(path)?;
-        sync_dir(parent)
+        fs::rename(&tmp, path).at(path)
     })();
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
+    match result {
+        Ok(()) => drop(sync_dir(parent)),
+        Err(_) => drop(fs::remove_file(&tmp)),
     }
     result
 }
 
 /// fsync a folder so a rename in it survives a crash; Windows cannot open folders this way and needs none.
-fn sync_dir(dir: &Path) -> Result<()> {
+fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    if crate::tests::NO_SYNC.get() {
+        return Err(std::io::Error::other("a folder that cannot be synced"));
+    }
     #[cfg(unix)]
     {
-        File::open(dir).and_then(|d| d.sync_all()).at(dir)?;
+        File::open(dir)?.sync_all()?;
     }
     #[cfg(not(unix))]
     let _ = dir;

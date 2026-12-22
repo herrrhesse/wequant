@@ -20,7 +20,7 @@ export const PORTED = new Set((process.env.WQ_PORTED ?? "").split(",").filter(Bo
 export const PORTED_KNOWN = process.env.WQ_PORTED !== undefined;
 const MANIFEST = new URL("./ops.json", import.meta.url);
 const manifest: Record<string, string[]> = RUST && existsSync(MANIFEST) ? JSON.parse(readFileSync(MANIFEST, "utf8")) : {};
-const NOT_PORTED_HINT = "这个操作还没有移植到 Rust 版，请先用 Python 版（wequant）";
+const NOT_PORTED_HINT = "桌面版还没有这个功能，请先用 Python 版（wequant）";
 /** The page with no backend behind it (backend-down tests): what it asks for reaches no backend, so is no operation. */
 const NO_API = process.env.WQ_NOAPI_URL ? new URL(process.env.WQ_NOAPI_URL).host : "";
 

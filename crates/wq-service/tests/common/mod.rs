@@ -90,6 +90,7 @@ pub fn detail(answer: &Value) -> (&str, &Value, &str) {
     let [detail] = &answer["detail"].as_array().unwrap()[..] else {
         panic!("one detail: {answer}");
     };
+    assert_eq!(answer["complete"], Value::Bool(true), "{answer}");
     (
         detail["code"].as_str().unwrap(),
         &detail["loc"],

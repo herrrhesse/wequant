@@ -29,9 +29,14 @@ fn call_fails_with_the_error_body() {
         call("data_bars", json!({"codes": ["600000.SH"]})).unwrap_err()["detail"][0]["code"],
         "not_ported"
     );
+    let missing = call("data_build", json!({"anything": 1})).unwrap_err();
     assert_eq!(
-        call("data_build", json!({"anything": 1})).unwrap_err()["detail"][0]["code"],
-        "not_ported"
+        (&missing["detail"][0]["code"], &missing["complete"]),
+        (&json!("not_ported"), &json!(true))
+    );
+    assert_eq!(
+        missing["detail"][0]["hint"],
+        "桌面版还没有这个功能，请先用 Python 版（wequant）"
     );
     assert_eq!(
         call("nothing", json!({})).unwrap_err()["detail"][0]["code"],

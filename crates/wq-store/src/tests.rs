@@ -17,6 +17,11 @@ use crate::views;
 use crate::write::{Stop, VersionMeta, Writer, gc};
 use crate::{Code, Error, code_bytes};
 
+thread_local! {
+    /// Makes every sync_dir of the thread fail, as some network drives do.
+    pub(crate) static NO_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// A fresh empty folder under the system's temporary folder, removed when dropped.
 pub(crate) struct TempDir(PathBuf);
 
@@ -1546,6 +1551,30 @@ fn expert_pipeline_versions_are_never_chosen_automatically() {
     // The user can mark one reliable.
     let marked = set_reliable(sim.root(), 12, sim.at(11, 22)).unwrap();
     assert_eq!(marked.manifest.reliable(), Some(12));
+}
+
+/// A rename has given each file its name before its folder is synced: the version is in use, so nothing says it is not.
+#[test]
+fn a_folder_that_cannot_be_synced_fails_no_commit_and_no_change_of_role() {
+    use crate::roles::mark_bad;
+    let mut sim = Sim::new("no-sync");
+    NO_SYNC.set(true);
+    sim.days(4); // v1 candidate, v4 current
+    let bad = mark_bad(sim.root(), 1, sim.at(3, 22));
+    let back = rollback(sim.root(), RollbackTo::Previous, sim.at(3, 23));
+    NO_SYNC.set(false);
+    assert_eq!(bad.unwrap().advanced.chosen, Some(4));
+    assert_eq!(
+        back.unwrap().manifest,
+        sim.manifest(),
+        "what is answered is what is on the disk"
+    );
+    assert_eq!((sim.manifest().current, on_disk(sim.root())), (3, vec![3, 4]));
+    assert_eq!(
+        fs::read_dir(sim.root().join("tmp")).unwrap().count(),
+        0,
+        "no temporary file is left"
+    );
 }
 
 #[test]
