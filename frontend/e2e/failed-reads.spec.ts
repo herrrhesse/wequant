@@ -2,7 +2,7 @@
 // reads.spec.ts checks of every read (最近回测, the decision day, the stock pools, the stock searches, the setup). With no
 // strategy, the pages do not read what they would not show.
 import type { Locator, Page, Route } from "@playwright/test";
-import { expect, test, withApi } from "./fixtures";
+import { expect, rust, test, withApi } from "./fixtures";
 import { doesNotNeed } from "./notNeeded";
 
 test.skip(!withApi, "needs the API");
@@ -365,5 +365,31 @@ test.describe("the first-run setup", () => {
     await expect(page.getByRole("heading", { name: "准备好了" })).toBeVisible();
     await expect(page.getByRole("alert")).toBeVisible();
     await page.request.post("api/setup_save", { data: { clear: true } });
+  });
+});
+
+test.describe("首次启动", () => {
+  test.skip(rust, "the backend has no fs_list: folder_check answers in its place (not-ported.spec.ts)");
+  test.use({ allowConsole: [/status of (404|500)/] });
+
+  test("a folder fs_list does not find is one to make, and one it fails to read is said: folder_check is not asked where there is fs_list", async ({ page }) => {
+    const path = `/tmp/e2e-还没有的文件夹-${STAMP}`;
+    const asked: string[] = [];
+    page.on("request", (r) => asked.push(new URL(r.url()).pathname.split("/").at(-1)!));
+    await page.route("**/api/setup_status", async (route) => {
+      const res = await route.fetch();
+      const real = (await res.json()) as { setup: object };
+      await route.fulfill({ response: res, json: { ...real, home: path, setup: { ...real.setup, home: null, step: "source" } } });
+    });
+    await page.goto("#/setup");
+    await expect(page.getByLabel("数据文件夹")).toHaveText(path);
+    await expect(page.getByLabel("文件夹情况")).toContainText("这个文件夹还不存在");
+    await page.route("**/api/fs_list", fail);
+    await page.reload();
+    await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+    await expect(page.getByText("这个文件夹还不存在")).toHaveCount(0);
+    await page.waitForLoadState("networkidle");
+    expect(asked).toContain("fs_list");
+    expect(asked).not.toContain("folder_check");
   });
 });
