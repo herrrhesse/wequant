@@ -80,6 +80,18 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
          (INTERNAL): the App names both, as strategy_show refuses them. A version changed by hand is none of them, as \
          its file reads: both refuse it in the same words",
     ),
+    (
+        "StrategyInfo",
+        "meta_unreadable",
+        "a meta.json the system does not let be read fails Python's whole list (INTERNAL): the App lists the strategy \
+         by its id, archived or not, and says why its name is missing",
+    ),
+    (
+        "StrategyVersions",
+        "meta_unreadable",
+        "a meta.json the system does not let be read fails Python (INTERNAL): the App lists the versions from their \
+         files and says why their notes and the strategy's name are missing",
+    ),
 ];
 
 /// Fields the App answers with another value than Python does for the same data, by operation and field with why.

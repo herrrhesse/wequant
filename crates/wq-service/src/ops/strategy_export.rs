@@ -137,8 +137,8 @@ fn not_found(why: NotRead, k: usize) -> ErrorBody {
 
 /// strategy_show's refusal, at ids[k].
 fn unreadable(why: NotRead, k: usize) -> ErrorBody {
-    if let NotRead::Closed(path, error) = why {
-        return closed(&path, error, at(k));
+    if let NotRead::Closed(what) = why {
+        return closed(what, at(k));
     }
     let ErrorBody {
         mut detail, complete, ..

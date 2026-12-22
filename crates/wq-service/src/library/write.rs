@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use wq_core::strategy::{STRATEGY_VERSION, SpecError, Strategy};
 
 use super::{Entry, FORMAT, Folder, Library, Meta, NotRead, Version, check_id, read_code, read_meta, version_files};
+use crate::error::Closed;
 use crate::files::{self, NotWritten, Prepared};
 use crate::lock::{Lock, NotLocked};
 use crate::pyjson::{self, PyValue};
@@ -128,7 +129,7 @@ impl Library {
         match read_meta(&self.meta(id)) {
             Ok(Meta::Newer(format)) => Err(NotRead::newer(id, &format)),
             Ok(_) => Ok(Folder::default()),
-            Err(error) => Err(NotRead::Closed(self.meta(id), error)),
+            Err(error) => Err(NotRead::Closed(Closed::file(&self.meta(id), error))),
         }
     }
 
@@ -138,7 +139,7 @@ impl Library {
         match self.folder(id)? {
             Some(Folder {
                 unread: Some(error), ..
-            }) => Err(NotRead::Closed(self.meta(id), error)),
+            }) => Err(NotRead::Closed(Closed::file(&self.meta(id), error))),
             folder => Ok(folder),
         }
     }

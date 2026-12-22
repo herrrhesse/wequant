@@ -26,6 +26,7 @@ use wq_core::strategy::{FormError, STRATEGY_VERSION, SpecError, Strategy, identi
 use wq_store::date;
 use wq_store::pytext::repr_str;
 
+use crate::error::Closed;
 use crate::files;
 use crate::models::{SavedRef, StrategyMode, Warning};
 use crate::pyjson::{self, PyValue};
@@ -93,7 +94,7 @@ pub enum NotRead {
     /// The version's form, as Strategy.from_form refuses it.
     Form(FormError),
     /// A folder or a meta.json the system does not let the App read: what it holds is not known.
-    Closed(PathBuf, io::Error),
+    Closed(Closed),
 }
 
 impl NotRead {
@@ -355,7 +356,7 @@ impl Folder {
             versions: self.versions,
             rebuilt: self.rebuilt,
             lost: self.lost,
-            unread: self.unread.map(|error| error.to_string()),
+            unread: self.unread.map(|error| files::reason(&error)),
         })
     }
 }
@@ -394,14 +395,7 @@ pub fn read_warnings(entry: &Entry, version: &Version, strategy: &Strategy) -> V
             [("versions", Param::Int(versions as i64))],
         ));
     }
-    if let Some(reason) = &entry.unread {
-        let text = format!("meta.json cannot be read now ({reason}); the version files were read instead");
-        found.push(warning(
-            "meta_unreadable",
-            text,
-            [("reason", Param::Str(reason.clone()))],
-        ));
-    }
+    found.extend(meta_unreadable(entry));
     if !entry.lost.is_empty() {
         let (count, versions) = (entry.lost.len(), entry.lost.join("、"));
         let text = format!("{count} version files cannot be read and were left out: {versions}");
@@ -417,6 +411,13 @@ pub fn read_warnings(entry: &Entry, version: &Version, strategy: &Strategy) -> V
         found.push(warning("formula_recompiled", text, params));
     }
     found
+}
+
+/// Why entry's name, notes and archived state are not known, where the system does not let its meta.json be read.
+pub fn meta_unreadable(entry: &Entry) -> Option<Warning> {
+    let reason = entry.unread.clone()?;
+    let text = format!("meta.json cannot be read now ({reason}); the version files were read instead");
+    Some(warning("meta_unreadable", text, [("reason", Param::Str(reason))]))
 }
 
 pub(crate) fn warning<const N: usize>(code: &str, text: String, params: [(&str, Param); N]) -> Warning {
@@ -453,7 +454,7 @@ fn names_in(folder: &Path) -> Result<Vec<String>, NotRead> {
     match listed {
         Ok::<Vec<_>, _>(names) => Ok(names.into_iter().filter_map(|name| name.into_string().ok()).collect()),
         Err(error) if is_absent(&error) => Ok(Vec::new()),
-        Err(error) => Err(NotRead::Closed(folder.to_path_buf(), error)),
+        Err(error) => Err(NotRead::Closed(Closed::folder(folder, error))),
     }
 }
 

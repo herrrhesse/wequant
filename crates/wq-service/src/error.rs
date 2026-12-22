@@ -2,9 +2,9 @@
 //! message and located details, each detail with the hint of the rule it breaks.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use crate::files::{NotWritten, Why, failure};
+use crate::files::{NotWritten, Why, failure, reason};
 use crate::hints;
 use crate::models::{ErrorBody, ErrorDetail};
 use crate::types::{Exit, Loc};
@@ -54,10 +54,37 @@ impl ErrorBody {
     }
 }
 
-/// A folder or a file the system does not let the App read, at loc: in it may be all it held.
-pub fn closed(path: &Path, error: io::Error, loc: Vec<Loc>) -> ErrorBody {
-    let (reason, what) = (error.to_string(), if path.is_dir() { "文件夹" } else { "文件" });
-    let path = path.display();
+/// A folder or a file the system does not let the App read: in it may be all it held. Which of the two it is only its
+/// reader knows: inside a folder that is closed too, the system does not say.
+#[derive(Debug)]
+pub struct Closed {
+    path: PathBuf,
+    what: &'static str,
+    error: io::Error,
+}
+
+impl Closed {
+    pub fn folder(path: &Path, error: io::Error) -> Closed {
+        Closed {
+            path: path.to_path_buf(),
+            what: "文件夹",
+            error,
+        }
+    }
+
+    pub fn file(path: &Path, error: io::Error) -> Closed {
+        Closed {
+            path: path.to_path_buf(),
+            what: "文件",
+            error,
+        }
+    }
+}
+
+/// What the system does not let the App read, at loc.
+pub fn closed(Closed { path, what, error }: Closed, loc: Vec<Loc>) -> ErrorBody {
+    let (path, message) = (path.display(), format!("cannot read {}: {error}", path.display()));
+    let reason = reason(&error);
     let (exit, code, hint) = match failure(error) {
         Why::NoAccess => {
             let hint = format!("没有权限打开 {path}，请检查这个{what}的权限");
@@ -72,7 +99,6 @@ pub fn closed(path: &Path, error: io::Error, loc: Vec<Loc>) -> ErrorBody {
             (Exit::Usage, "hash_mismatch", hint)
         }
     };
-    let message = format!("cannot read {path}: {reason}");
     let detail = ErrorDetail {
         hint: Some(hint),
         ..ErrorDetail::new(code, message.clone(), loc)

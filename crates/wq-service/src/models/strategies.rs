@@ -152,7 +152,8 @@ pub struct UnreadableStrategy {
     pub id: String,
     /// null: its meta.json gives no name.
     pub name: Option<String>,
-    /// hash_mismatch: none of its version files reads; bad_file: a newer WeQuant saved it.
+    /// hash_mismatch: none of its version files reads; bad_file: a newer WeQuant saved it; no_access and file_in_use: the
+    /// system does not let its folder be read now.
     pub code: String,
     /// Why, in one Chinese sentence for the user.
     pub hint: String,
@@ -173,6 +174,11 @@ pub struct StrategyInfo {
     pub current_hash: String,
     pub current_saved_at: String,
     pub mode: StrategyMode,
+    /// The warning that its meta.json cannot be read now (meta_unreadable): name is then its id, and archived is
+    /// not known; left out when it reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub meta_unreadable: Option<Warning>,
 }
 
 /// The versions of one strategy.
@@ -198,6 +204,11 @@ pub struct StrategyVersions {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-optional" = true))]
     pub unreadable: Vec<UnreadableVersion>,
+    /// The warning that its meta.json cannot be read now (meta_unreadable): name is then its id, archived and the
+    /// notes are not known; left out when it reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub meta_unreadable: Option<Warning>,
 }
 
 /// A saved version whose file does not read (the App's own model).
