@@ -13,6 +13,7 @@ target/
 crates/wq-core/tests/fixtures/
 crates/wq-core/tests/evaluate-fixtures/
 crates/wq-core/tests/panel-fixtures/
+crates/wq-core/tests/section-fixtures/
 crates/wq-data/tests/fixtures/
 crates/wq-data/tests/merge-fixtures/
 crates/wq-kernels/tests/fixtures/

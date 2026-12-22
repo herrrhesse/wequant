@@ -2,7 +2,8 @@
 
 #![allow(dead_code)] // each test file uses part of it
 
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value as Json;
 use wq_core::expr::Value;
@@ -10,7 +11,7 @@ use wq_core::expr::Value;
 /// A fixture file's JSON.
 pub fn fixture(name: &str) -> Json {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|error| {
+    let text = fs::read_to_string(&path).unwrap_or_else(|error| {
         panic!(
             "cannot read {}: {error}\nthe fixtures are generated, not committed (D20); write them with\n    \
              uv run python -m tools.fixtures core",
@@ -128,4 +129,39 @@ pub fn report(what: &str, total: usize, differences: &[String]) {
         differences.len(),
         differences.iter().take(20).cloned().collect::<Vec<_>>().join("\n")
     );
+}
+
+/// A copy of a fixture's data directory: opening a version writes its reader lock, which must not land in the source
+/// tree.
+pub struct Scratch(pub PathBuf);
+
+impl Scratch {
+    pub fn of(data: &Path, name: &str) -> Scratch {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let to = std::env::temp_dir().join(format!("wq-core-{name}-{}-{nanos}", std::process::id()));
+        copy_dir(data, &to);
+        Scratch(to)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+pub fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), &target).unwrap();
+        }
+    }
 }

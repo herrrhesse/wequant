@@ -32,6 +32,27 @@ impl Int {
         }
     }
 
+    /// As a number of stocks, for an int that is at least 0: usize::MAX when it is beyond.
+    pub fn count(&self) -> usize {
+        match self {
+            Int::Small(n) => usize::try_from(*n).unwrap_or(usize::MAX),
+            Int::Big(_) => usize::MAX,
+        }
+    }
+
+    /// 1 / n for an int that is at least 1, rounded once as Python divides ints, also where n has no exact f64.
+    pub fn reciprocal(&self) -> f64 {
+        match self {
+            Int::Small(n) if *n > 1 << 53 => {
+                let one = 1u128 << (116 - n.leading_zeros()); // the quotient keeps 53 bits
+                let n = u128::from(n.unsigned_abs());
+                ((one + n / 2) / n) as f64 / one as f64
+            }
+            Int::Small(n) => 1.0 / *n as f64,
+            Int::Big(digits) => 1.0 / digits.parse::<f64>().expect("an int's digits"),
+        }
+    }
+
     /// Negative, and the digits of the absolute value.
     fn parts(&self) -> (bool, String) {
         match self {

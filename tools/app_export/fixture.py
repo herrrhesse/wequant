@@ -45,6 +45,17 @@ STAMPED = "fixture"  # every code_version the version file records
 KEPT = ("manifest.json", "versions", "axis", "grid", "meta", "issues")  # not .lock, tmp or readers
 
 
+def keep(app: Path, into: Path) -> None:
+    """Copy what a fixture keeps of the data exported to app into a new directory."""
+    into.mkdir(parents=True)
+    for name in KEPT:
+        source = app / name
+        if source.is_dir():
+            shutil.copytree(source, into / name)
+        elif source.exists():
+            shutil.copy2(source, into / name)
+
+
 def digest(values: np.ndarray, dtype: str) -> str:
     """sha256 of the cells, column by column, as little-endian float64 ("<f8") or int64 ("<i8")."""
     return hashlib.sha256(np.asarray(values).astype(dtype).ravel(order="F").tobytes()).hexdigest()
@@ -97,13 +108,7 @@ def build(out: Path = OUT) -> None:
         gc.collect()
         if out.exists():
             shutil.rmtree(out)
-        (out / "data").mkdir(parents=True)
-        for name in KEPT:
-            source = app / name
-            if source.is_dir():
-                shutil.copytree(source, out / "data" / name)
-            else:
-                shutil.copy2(source, out / "data" / name)
+        keep(app, out / "data")
         text = json.dumps(expected, indent=0, ensure_ascii=False) + "\n"
         (out / "expected.json").write_text(text, "utf-8", newline="\n")
         text = json.dumps(_scopes(), indent=0, ensure_ascii=False) + "\n"

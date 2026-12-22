@@ -15,7 +15,6 @@ from __future__ import annotations
 import datetime as dt
 import gc
 import json
-import shutil
 import tempfile
 from pathlib import Path
 
@@ -24,7 +23,7 @@ import polars as pl
 
 from tools import demo_home
 from tools.app_export.export import export
-from tools.app_export.fixture import KEPT, STAMP, STAMPED, digest
+from tools.app_export.fixture import STAMP, STAMPED, digest, keep
 from tools.diff.core_fixtures import encode
 from tools.diff.panel_fixtures import CODES, PANELS, _second_version
 from wequant.data.store import Store
@@ -202,13 +201,7 @@ def write(out: Path) -> None:
         panels = [_panel(store, cache, name, load, out / "ln") for name, load in LOADS.items()]
         expected = {"panels": panels, "cache": _cache(store, cache)}
         gc.collect()  # Windows keeps a mapped file: drop the panels' arrays before the folder goes
-        (out / "data").mkdir()
-        for name in KEPT:
-            source = app / name
-            if source.is_dir():
-                shutil.copytree(source, out / "data" / name)
-            elif source.exists():
-                shutil.copy2(source, out / "data" / name)
+        keep(app, out / "data")
         text = json.dumps(expected, indent=0, ensure_ascii=False) + "\n"
         (out / "expected.json").write_text(text, "utf-8", newline="\n")
 

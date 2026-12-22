@@ -37,7 +37,7 @@ import polars as pl
 
 from tools import demo_home
 from tools.app_export.export import export
-from tools.app_export.fixture import KEPT, STAMP, STAMPED
+from tools.app_export.fixture import STAMP, STAMPED, keep
 from tools.diff.service_types import Case, python_answer
 from wequant import service
 from wequant.canonical import digest, document
@@ -210,13 +210,7 @@ def _stamp(home: Path) -> None:
 
 def _install(app: Path, library: Path, into: Path) -> None:
     """An App data root at into: app's data, and library's strategies/ and pools/ as they are."""
-    into.mkdir(parents=True)
-    for name in KEPT:
-        source = app / name
-        if source.is_dir():
-            shutil.copytree(source, into / name)
-        elif source.exists():
-            shutil.copy2(source, into / name)
+    keep(app, into)
     for part in ("strategies", "pools"):
         if (library / part).is_dir():
             shutil.copytree(library / part, into / part)

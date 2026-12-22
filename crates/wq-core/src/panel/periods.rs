@@ -13,6 +13,7 @@ use wq_store::Matrix;
 use wq_store::date::civil_from_days;
 
 use super::{PRICE_FIELDS, Panel, RAW_FIELDS, Result, memo};
+use crate::numpy::pairwise;
 
 /// A natural week (Monday to Sunday) or month.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -287,28 +288,9 @@ fn sum(values: &[f64], bars: &[bool]) -> f64 {
         .collect();
     match terms.split_first() {
         Some((&first, [])) => first,
-        Some((&first, rest)) => first + pairwise_sum(rest),
+        Some((&first, rest)) => first + pairwise(rest),
         None => unreachable!("a period has a day"),
     }
-}
-
-/// numpy's pairwise sum of up to 128 float64 values (a period has at most 31 days; numpy halves longer runs): from -0.0
-/// one by one below 8 values, else eight running sums over blocks of 8, combined in pairs, then the rest one by one.
-fn pairwise_sum(values: &[f64]) -> f64 {
-    let n = values.len();
-    assert!(n <= 128, "a period of {n} days");
-    if n < 8 {
-        return values.iter().fold(-0.0, |total, &v| total + v);
-    }
-    let whole = n - n % 8;
-    let mut r: [f64; 8] = values[..8].try_into().expect("eight values");
-    for block in values[8..whole].as_chunks::<8>().0 {
-        for (total, &v) in r.iter_mut().zip(block) {
-            *total += v;
-        }
-    }
-    let head = ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]));
-    values[whole..].iter().fold(head, |total, &v| total + v)
 }
 
 /// Each bar's preclose: the close of the column's previous bar, else first (its first day's daily preclose).
