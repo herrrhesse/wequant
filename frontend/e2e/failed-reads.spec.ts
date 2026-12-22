@@ -284,7 +284,7 @@ test.describe("the first-run setup", () => {
     // The data status of a folder without data.
     test.use({ allowConsole: [/status of (404|500)/] });
 
-    test("without data every page still opens the setup, which says why it cannot go on and tries again on 重试", doesNotNeed("data_build_estimate", "fs_list"), async ({ page }) => {
+    test("without data every page still opens the setup, which says why it cannot go on and tries again on 重试", doesNotNeed("data_build_estimate"), async ({ page }) => {
       await page.request.post("api/setup_save", { data: { clear: true } });
       await page.route("**/api/setup_status", fail);
       const asked = new Set<string>();
@@ -312,7 +312,7 @@ test.describe("the first-run setup", () => {
     });
   });
 
-  test("labels that fail to read are said on the setup too, once", doesNotNeed("data_build_estimate", "fs_list"), async ({ page }) => {
+  test("labels that fail to read are said on the setup too, once", doesNotNeed("data_build_estimate"), async ({ page }) => {
     await page.request.post("api/setup_save", { data: { clear: true } });
     await page.route("**/api/labels", fail);
     await page.goto("#/setup");

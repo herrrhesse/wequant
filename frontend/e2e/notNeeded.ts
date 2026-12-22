@@ -20,6 +20,13 @@ export function notNeeded(annotations: readonly { type: string; description?: st
   return annotations.filter((a) => a.type === TYPE).flatMap((a) => (a.description ?? "").split(" ")).filter((op) => op && !ported.has(op));
 }
 
+/** Of the operations a test calls (e2e/ops.json), those the page has another way for in the Rust version, which will not
+ * have them: what a folder holds, asked of fs_list, it then asks of folder_check (api/folders.ts). A test that opens the
+ * folder browser (fs_places) needs fs_list itself: the desktop app has the system's dialog there. */
+export function otherwise(called: readonly string[], ported: ReadonlySet<string>): string[] {
+  return called.includes("fs_list") && !called.includes("fs_places") && !ported.has("fs_list") && ported.has("folder_check") ? ["fs_list"] : [];
+}
+
 /** A console error, and the operation of the request it is about, if any. */
 export interface Logged {
   text: string;
