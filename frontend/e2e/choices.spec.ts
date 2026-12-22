@@ -135,19 +135,72 @@ test("strategy editor 权重: from 公式 to another the strategy still checks a
   expect(await now()).toMatchObject({ weighting: "formula", formula: { text: "2/C" } });
 });
 
-test.describe("a draft of an earlier version", () => {
-  // The backend refuses the draft as it is.
+/** The page's unsaved draft, as left in the browser. */
+const draft = (page: Page, d: Record<string, unknown>) => page.addInitScript((v) => sessionStorage.getItem("left") ?? (sessionStorage.setItem("left", "1"), localStorage.setItem("wequant.strategy.draft", v)), JSON.stringify(d));
+
+test("a draft an earlier version left with a formula beside 等权 saves as it is on opening, of a saved strategy or a new one, and 回测 takes it", async ({ page, request }) => {
+  const kept = { pool: { index: "000300.SH" }, factors: [factor], top_n: 19, weighting: "equal" };
+  const left = { ...kept, top_n: 20, formula: { text: "1/C", period: "day" } };
+  // The backend has never saved such a strategy: only a draft can be one.
+  expect((await request.post("api/strategy_save", { data: { strategy: left, name: `不收-${STAMP}` } })).status()).toBe(422);
+  const id = await saved(request, "旧草稿", kept);
+  await draft(page, { id, name: `旧草稿-${STAMP}`, spec: left, errors: 1 });
+  // 回测 first: the draft still has the count of errors of the check of then.
+  await page.goto("#/backtest?use=draft");
+  const form = page.getByRole("region", { name: "新建回测" });
+  await expect(form.getByRole("button", { name: "开始回测" })).toBeEnabled();
+  await expect(form.getByRole("note", { name: "为什么不能回测" })).toHaveCount(0);
+  await page.goto(`#/strategy?id=${id}`);
+  const state = page.locator(".strat-bar .state");
+  const save = page.locator(".strat-bar").getByRole("button", { name: "保存", exact: true });
+  await expect(state).toHaveText("草稿：有未保存的修改");
+  await save.click();
+  await expect(state).toHaveText("已保存");
+  expect((await (await request.post("api/strategy_show", { data: { id } })).json()).strategy).toMatchObject({ top_n: 20, weighting: "equal", formula: null });
+  // A new strategy's.
+  await page.evaluate((v) => localStorage.setItem("wequant.strategy.draft", v), JSON.stringify({ id: null, name: `新的旧草稿-${STAMP}`, spec: { ...left, top_n: 21 }, errors: 1 }));
+  await page.goto("#/strategy?new=1");
+  await save.click();
+  await expect(state).toHaveText("已保存");
+});
+
+test.describe("errors", () => {
+  // The backend refuses the drafts below on purpose.
   test.use({ allowConsole: [/status of 422/] });
-  test("strategy editor 权重: a draft left with a formula beside 等权 says so there, and 等权 again mends it", async ({ page }) => {
-    const spec = { pool: { index: "000300.SH" }, factors: [factor], top_n: 19, weighting: "equal", formula: { text: "1/C", period: "day" } };
-    await page.addInitScript((s) => localStorage.setItem("wequant.strategy.draft", JSON.stringify({ id: null, name: "旧草稿", spec: s })), spec);
+  test("strategy editor: an error no control shows is said at the top in the backend's words, one folded away until it is unfolded; one beside its control is said only there", async ({ page, request }) => {
+    const spec = { pool: { index: "000300.SH", stocks: { codes: ["600000.SH"] } }, factors: [factor], top_n: 10, hold_rank: 5, band: -1 };
+    /** What the backend says of the draft: each error's place and words. */
+    const said = async (s: object) => ((await (await request.post("api/strategy_validate", { data: { strategy: s } })).json()).detail as { loc: string[]; hint: string }[]).map((d) => [d.loc.slice(1).join("."), d.hint]);
+    const [[bandAt, bandText]] = (await said(spec)) as [[string, string]];
+    expect(bandAt).toBe("band");
+    await draft(page, { id: null, name: "有错的草稿", spec });
     await page.goto("#/strategy?new=1");
-    const card = page.getByRole("region", { name: "交易与仓位" });
-    const save = page.locator(".strat-bar").getByRole("button", { name: "保存", exact: true });
-    await expect(card.getByText(/权重公式只在选了/)).toBeVisible();
-    await expect(save).toBeDisabled();
-    await card.getByRole("group", { name: "权重", exact: true }).getByRole("button", { name: "等权" }).click();
-    await expect(card.getByText(/权重公式只在选了/)).toHaveCount(0);
-    await expect(save).toBeEnabled();
+    const state = page.locator(".strat-bar .state");
+    const top = page.getByRole("list", { name: "要改的地方" }).getByRole("listitem");
+    const trade = page.getByRole("region", { name: "交易与仓位" });
+    // Its field is folded away under 高级; unfolded, the error is there and not at the top, and folded, back again.
+    await expect(state).toHaveText("有 1 处要改");
+    await expect(top).toHaveText([bandText]);
+    const more = trade.getByRole("button", { name: /^高级/ });
+    await more.click();
+    await expect(trade.locator("#loc-band .err-text")).toHaveText(bandText);
+    await expect(top).toHaveCount(0);
+    await more.click();
+    await expect(top).toHaveText([bandText]);
+    // That one mended, the backend finds the next: one with no control of its own, and one beside its control.
+    await more.click();
+    await trade.locator("#loc-band input").fill("20");
+    await expect(state).toHaveText("有 2 处要改");
+    const next = Object.fromEntries(await said({ ...spec, band: 0.2 }));
+    expect(Object.keys(next).sort()).toEqual(["hold_rank", "pool.stocks"]);
+    await expect(trade.locator("#loc-hold_rank .err-text")).toHaveText(next["hold_rank"]!);
+    await expect(top).toHaveText([next["pool.stocks"]!]);
+    // Errors of a newer backend, without Chinese words: what it says, with the field's name where it has one.
+    await page.route("**/api/strategy_validate", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), detail: ["pool", "new_field"].map((at) => ({ code: "new_rule", message: `a new rule of ${at}`, loc: ["strategy", at], path: [], position: null, hint: null })) } });
+    });
+    await trade.locator("#loc-band input").fill("30");
+    await expect(top).toHaveText(["股票池：a new rule of pool", "a new rule of new_field"]);
   });
 });

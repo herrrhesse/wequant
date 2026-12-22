@@ -30,14 +30,8 @@ import { metricUnit } from "../../strategy/fields";
 import { cnDate, tx } from "../../text";
 import { st } from "./text";
 import { formulaExpr } from "../../strategy/formula";
+import { ErrText, type Err } from "./ErrText";
 import { ExprFormula, useExample } from "./ExprFormula";
-
-export interface Err {
-  loc: Loc;
-  text: string;
-  /** At a place in a formula's text (ErrorDetail.position): shown by the formula editor itself. */
-  inFormula?: boolean;
-}
 
 export interface EditorProps {
   spec: StrategySpec;
@@ -57,12 +51,6 @@ export interface EditorProps {
 /** Whether a name is the automatic one (or it with a number added to keep it unique). */
 const isAuto = (name: string, auto: string) => name === auto || new RegExp(`^${auto.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\d+$`).test(name);
 const errsAt = (errors: Err[], at: Loc) => errors.filter((e) => concerns(e.loc, at));
-
-function ErrText({ errors }: { errors: Err[] }) {
-  // A problem at a place in a formula's text is said by the formula editor, underlined there.
-  const shown = errors.filter((e) => !e.inFormula);
-  return shown.length ? <span className="err-text">{shown.map((e) => e.text).join(" ")}</span> : null;
-}
 
 /* ---------- 1 · scope ---------- */
 
@@ -745,8 +733,6 @@ export function TradeCard({ spec, edit, errors, schedule, unread }: EditorProps 
         </div>,
         spec.weighting === "formula" ? st.trade.formulaNote : undefined,
       )}
-      {/* A draft left with a weight formula its weighting does not take: said here, as the formula itself is not shown. */}
-      {spec.weighting !== "formula" && <ErrText errors={errsAt(errors, ["formula"])} />}
       {spec.weighting === "formula" && spec.formula && (
         <div id="loc-formula" className="col tight">
           <ExprFormula expr={spec.formula} role="formula" label={st.trade.formulaLabel} onCommit={(e) => edit((d) => void (d.formula = e))} />
