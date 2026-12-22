@@ -1,6 +1,7 @@
 //! What a folder holds, as the App sees it when the user picks a data root (folder_check, data_use_home): nothing,
 //! the App's data, the Python version's, data it cannot open, or other files. Reading a folder never writes to it.
 
+use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -8,7 +9,9 @@ use std::path::{Component, Path, PathBuf};
 use serde_json::Value;
 use wq_store::version::{MANIFEST_FORMAT, VERSION_FORMAT};
 
+use crate::files::{BadName, bad_on_windows};
 use crate::models::FolderKind;
+use crate::paths::{joined, lexical};
 
 /// What the App says of the Python version's data (python_data_root).
 /// The default data root, in the user's home folder: not in Documents, which OneDrive often syncs.
@@ -76,33 +79,71 @@ impl Holds {
     }
 }
 
+/// Why a path names no folder.
+#[derive(Debug)]
+pub enum NoFolder {
+    /// Windows takes no folder of this name, a part of the path.
+    Name(String, BadName),
+    System(io::Error),
+}
+
+impl NoFolder {
+    /// Why and what to do, in Chinese; None for the system's own error.
+    pub fn hint(&self) -> Option<String> {
+        match self {
+            NoFolder::Name(name, BadName::Character) => Some(format!(
+                "“{name}” 不能用作文件夹名：含有系统不许用的字符。请换一个文件夹"
+            )),
+            NoFolder::Name(name, BadName::Device) => {
+                Some(format!("“{name}” 是系统保留的名字，不能用作文件夹名。请换一个文件夹"))
+            }
+            NoFolder::System(_) => None,
+        }
+    }
+}
+
+impl fmt::Display for NoFolder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            NoFolder::Name(name, BadName::Character) => {
+                write!(f, "{name:?} cannot name a folder: it has a character Windows forbids")
+            }
+            NoFolder::Name(name, BadName::Device) => write!(f, "{name:?} cannot name a folder: Windows keeps it"),
+            NoFolder::System(error) => write!(f, "{error}"),
+        }
+    }
+}
+
 /// path as every data root is written (Python's paths.absolute): ~ expanded, absolute, "." and ".." resolved by name,
 /// no separator at the end. Symbolic links stay as they are, and Windows paths get no \\?\ (canonicalize adds it).
-pub fn normalized(path: &Path) -> io::Result<PathBuf> {
-    Ok(lexical(&std::path::absolute(expanded(path))?))
+pub fn normalized(path: &Path) -> Result<PathBuf, NoFolder> {
+    if cfg!(windows) {
+        check_names(path)?; // before absolute, which may make D:\NUL the device \\.\NUL
+    }
+    let whole = std::path::absolute(expanded(path)).map_err(NoFolder::System)?;
+    Ok(lexical(&whole))
+}
+
+/// Refuses a part Windows takes as no name, which it would read as another place (c:x is a stream x of the file c) or
+/// find missing until it is made. A dot or a blank at a name's end is no reason, unlike in an export's file name: the
+/// folder is the one without it, as Python's abspath writes it.
+fn check_names(path: &Path) -> Result<(), NoFolder> {
+    for part in path.components() {
+        let Component::Normal(name) = part else { continue };
+        let name = name.to_string_lossy();
+        if let Some(why) = bad_on_windows(name.trim_end_matches(['.', ' '])) {
+            return Err(NoFolder::Name(name.into_owned(), why));
+        }
+    }
+    Ok(())
 }
 
 /// path with a leading ~ (alone, or followed by a separator) as the user's home folder.
 fn expanded(path: &Path) -> PathBuf {
     match (path.strip_prefix("~"), std::env::home_dir()) {
-        (Ok(rest), Some(home)) => home.join(rest),
+        (Ok(rest), Some(home)) => joined(home.components().chain(rest.components())),
         _ => path.to_path_buf(),
     }
-}
-
-/// An absolute path with "." and ".." resolved by name (".." at the root stays at the root).
-fn lexical(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other),
-        }
-    }
-    out
 }
 
 /// The protected folder that folder is or is inside of: compared part by part (io.x2 is not inside io.x), without
@@ -260,10 +301,50 @@ mod tests {
         assert!(!within(Path::new("/home/a/.config/io.x2"), outer, true));
     }
 
+    /// c:x is no path on drive C there, which would lead out of the folder it is in.
+    #[cfg(windows)]
     #[test]
-    fn dots_are_resolved_by_name() {
-        assert_eq!(lexical(Path::new("/a/./b/../c/")), PathBuf::from("/a/c"));
-        assert_eq!(lexical(Path::new("/../a")), PathBuf::from("/a"));
-        assert_eq!(lexical(Path::new("/")), PathBuf::from("/"));
+    fn a_part_like_a_drive_is_inside_the_folder_before_it() {
+        assert!(within(Path::new(r"D:\own\c:x"), Path::new(r"D:\own"), true));
+        assert!(within(Path::new(r"D:\own\c:x\..\data"), Path::new(r"D:\own"), true));
+    }
+
+    #[test]
+    fn a_name_windows_does_not_take_is_found_among_a_path_s_parts() {
+        for (path, name, why) in [
+            ("data/c:x", "c:x", BadName::Character),
+            (
+                "own::$INDEX_ALLOCATION/data",
+                "own::$INDEX_ALLOCATION",
+                BadName::Character,
+            ),
+            ("~/a?", "a?", BadName::Character),
+            ("NUL", "NUL", BadName::Device),
+            ("com1.old/data", "com1.old", BadName::Device),
+            ("data/nul .", "nul .", BadName::Device),
+        ] {
+            let Err(NoFolder::Name(found, reason)) = check_names(Path::new(path)) else {
+                panic!("{path} is taken");
+            };
+            assert_eq!((found.as_str(), reason), (name, why), "{path}");
+        }
+        for path in ["data.", "data ", "./../data", "nullable", "com10", "数据 (2)"] {
+            check_names(Path::new(path)).unwrap();
+        }
+    }
+
+    /// Only names are looked at, not what comes before them; an end of dots or blanks goes, as in Python's abspath.
+    #[cfg(windows)]
+    #[test]
+    fn a_path_windows_takes_is_kept() {
+        for (given, found) in [
+            (r"\\?\D:\data", r"\\?\D:\data"),
+            (r"\\server\share\data", r"\\server\share\data"),
+            (r"D:\data.", r"D:\data"),
+            (r"D:\data ", r"D:\data"),
+            (r"D:/data\.\", r"D:\data"),
+        ] {
+            assert_eq!(normalized(Path::new(given)).unwrap().to_str(), Some(found), "{given}");
+        }
     }
 }

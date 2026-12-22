@@ -101,3 +101,26 @@ fn a_protected_folder_given_relative_or_absolute_is_refused_as_a_data_root() {
         );
     }
 }
+
+/// The part is named, and nothing is made.
+#[cfg(windows)]
+#[test]
+fn a_data_root_windows_takes_for_no_folder_is_refused() {
+    let base = folder("bad-home");
+    let path = format!(r"{}\data\c:x", base.display());
+    let (exit, answer) = wq(
+        &base,
+        "strategy_save",
+        &["--home".as_ref(), path.as_ref()],
+        &json!({"strategy": {}}),
+    );
+    assert_eq!((exit, &answer["name"]), (2, &json!("USAGE")), "{answer}");
+    assert!(
+        answer["message"]
+            .as_str()
+            .unwrap()
+            .contains(r#""c:x" cannot name a folder"#),
+        "{answer}"
+    );
+    assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
+}

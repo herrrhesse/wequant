@@ -1,8 +1,7 @@
 //! strategy export (wequant/service/strategy_files.py, wequant/storage/files.py; S4.10): saved strategies as one plain
 //! JSON file, which strategy import and a person read.
 
-use std::ffi::OsString;
-use std::path::{Component, MAIN_SEPARATOR_STR, Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use wq_store::date;
 
@@ -14,6 +13,7 @@ use crate::models::{ErrorBody, ErrorDetail, ExportStrategyRequest, Exported, Str
 use crate::operations::Answer;
 use crate::ops::homes::home;
 use crate::ops::strategies::{library, located};
+use crate::paths::joined;
 use crate::pyjson::{self, PyValue};
 use crate::types::{Exit, Loc};
 
@@ -160,33 +160,14 @@ fn at(k: usize) -> Vec<Loc> {
     vec!["ids".into(), k.into()]
 }
 
-/// A path as Python's Path keeps it: without "." parts and doubled separators. Its text is put together here, as
-/// PathBuf takes a part "c:x" for one on drive C, which on Windows replaces all before it.
+/// A path as Python's Path keeps it: without "." parts and doubled separators.
 fn as_given(path: &str) -> PathBuf {
-    let mut kept = OsString::new();
-    let mut after_name = false;
-    for part in Path::new(path).components().filter(|part| *part != Component::CurDir) {
-        let name = matches!(part, Component::Normal(_) | Component::ParentDir);
-        if kept.is_empty() && name && on_drive(part) {
-            kept.push("."); // ".\c:x" is no "c:x"
-            after_name = true;
-        }
-        if name && after_name {
-            kept.push(MAIN_SEPARATOR_STR);
-        }
-        kept.push(part);
-        after_name = name;
-    }
-    match kept.is_empty() {
+    let parts = Path::new(path).components().filter(|part| *part != Component::CurDir);
+    let kept = joined(parts);
+    match kept.as_os_str().is_empty() {
         true => ".".into(),
-        false => kept.into(),
+        false => kept,
     }
-}
-
-/// Whether part alone would be read as a path on a drive.
-fn on_drive(part: Component) -> bool {
-    let first = Path::new(part.as_os_str()).components().next();
-    matches!(first, Some(Component::Prefix(_)))
 }
 
 /// <name>.json for one strategy without history, else 策略-<today>.json.

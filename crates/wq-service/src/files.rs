@@ -74,18 +74,42 @@ pub fn rename(source: &Path, target: &Path) -> Result<(), NotWritten> {
     replace(source, target).map_err(|why| not_written(source, why))
 }
 
+/// Why Windows takes no file or folder of a name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BadName {
+    /// It has a character of UNSAFE or a control character.
+    Character,
+    Device,
+}
+
+/// Why Windows does not take name; not that a dot or a blank ends it, which it cuts off.
+pub fn bad_on_windows(name: &str) -> Option<BadName> {
+    if name.chars().any(is_unsafe) {
+        return Some(BadName::Character);
+    }
+    is_device(name).then_some(BadName::Device)
+}
+
+fn is_unsafe(c: char) -> bool {
+    c < ' ' || UNSAFE.contains(c)
+}
+
+/// Whether name is a device's, with an extension or without.
+fn is_device(name: &str) -> bool {
+    let device = name.split('.').next().unwrap_or_default().to_uppercase();
+    let port = device.strip_prefix("COM").or_else(|| device.strip_prefix("LPT"));
+    port.is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9'])) || DEVICES.contains(&device.as_str())
+}
+
 /// stem as a file name every system takes: unsafe characters as _, no dot or blank at the end, no device's name.
 pub fn safe_name(stem: &str) -> String {
-    let safe = |c: char| if c < ' ' || UNSAFE.contains(c) { '_' } else { c };
+    let safe = |c: char| if is_unsafe(c) { '_' } else { c };
     let found: String = stem.chars().map(safe).collect();
     let found = match found.trim_end_matches(['.', ' ']) {
         "" => "策略",
         kept => kept,
     };
-    let device = found.split('.').next().unwrap_or_default().to_uppercase();
-    let port = device.strip_prefix("COM").or_else(|| device.strip_prefix("LPT"));
-    let numbered = port.is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']));
-    match numbered || DEVICES.contains(&device.as_str()) {
+    match is_device(found) {
         true => format!("_{found}"),
         false => found.to_string(),
     }
