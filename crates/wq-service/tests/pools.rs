@@ -427,7 +427,13 @@ mod windows {
             ("pools_save", json!({"id": ID, "name": "a"})),
         ] {
             let refused = call(&context, operation, &body);
-            assert_eq!(detail(&refused).0, "file_in_use", "{operation}: {refused}");
+            let detail = &refused["detail"][0];
+            assert_eq!(refused["name"], json!("LOCKED"), "{operation}: {refused}");
+            assert_eq!(
+                (&detail["code"], &detail["hint"]),
+                (&json!("file_in_use"), &json!(null)), // Python's own answer: the page has a sentence for the code
+                "{operation}: {refused}"
+            );
         }
         drop(open);
         assert!(files(&home) == before);
