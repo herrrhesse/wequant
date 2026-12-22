@@ -232,13 +232,86 @@ impl JsonSchema for Exit {
 }
 
 // One value of a params map (outputs.Params): int, float or str; null is the map's Option. (No doc comment: schemars would make it the schema's description.)
-#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
-#[serde(untagged)]
-#[schemars(inline)]
+#[derive(Clone, Debug, PartialEq, JsonSchema)]
+#[schemars(inline, untagged)]
 pub enum Param {
     Int(i64),
+    // An int beyond i64, as its digits.
+    #[schemars(skip)]
+    Big(String),
     Float(f64),
     Str(String),
+}
+
+/// The names and numbers of a sentence, in the order Python gives them.
+pub type Params = indexmap::IndexMap<String, Option<Param>>;
+
+impl Serialize for Param {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Param::Int(n) => serializer.serialize_i64(*n),
+            // beyond 128 bits, which serde_json cannot write: its float (app_only::DIFFERENT_ANSWERS, band_large)
+            Param::Big(digits) => match digits.parse::<i128>() {
+                Ok(n) => serializer.serialize_i128(n),
+                Err(_) => serializer.serialize_f64(digits.parse().expect("an int's digits")),
+            },
+            Param::Float(x) => serializer.serialize_f64(*x),
+            Param::Str(text) => serializer.serialize_str(text),
+        }
+    }
+}
+
+impl Param {
+    /// The number as a float; None for a text.
+    pub fn as_f64(&self) -> Option<f64> {
+        match self {
+            Param::Int(n) => Some(*n as f64),
+            Param::Big(digits) => digits.parse().ok(),
+            Param::Float(x) => Some(*x),
+            Param::Str(_) => None,
+        }
+    }
+}
+
+/// Python's str() of it.
+impl fmt::Display for Param {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Param::Int(n) => write!(f, "{n}"),
+            Param::Big(text) | Param::Str(text) => f.write_str(text),
+            Param::Float(x) => f.write_str(&crate::pyfmt::repr_float(*x)),
+        }
+    }
+}
+
+impl From<wq_core::strategy::summary::Number> for Param {
+    fn from(number: wq_core::strategy::summary::Number) -> Param {
+        use wq_core::strategy::{Int, summary::Number};
+        match number {
+            Number::Int(Int::Small(n)) => Param::Int(n),
+            Number::Int(Int::Big(digits)) => Param::Big(digits),
+            Number::Float(x) => Param::Float(x),
+            Number::Text(text) => Param::Str(text),
+        }
+    }
+}
+
+impl From<&str> for Param {
+    fn from(text: &str) -> Param {
+        Param::Str(text.to_string())
+    }
+}
+
+impl From<String> for Param {
+    fn from(text: String) -> Param {
+        Param::Str(text)
+    }
+}
+
+impl From<usize> for Param {
+    fn from(n: usize) -> Param {
+        Param::Int(i64::try_from(n).unwrap_or(i64::MAX))
+    }
 }
 
 // A resolution's value in store units (resolutions.Resolution.values): int or float; null is the map's Option. (No doc comment: schemars would make it the schema's description.)
@@ -272,6 +345,15 @@ pub enum Loc {
 impl From<&str> for Loc {
     fn from(key: &str) -> Self {
         Loc::Key(key.to_string())
+    }
+}
+
+impl From<&wq_core::strategy::Key> for Loc {
+    fn from(key: &wq_core::strategy::Key) -> Self {
+        match key {
+            wq_core::strategy::Key::Name(name) => Loc::from(name.as_str()),
+            wq_core::strategy::Key::Index(i) => Loc::from(*i),
+        }
     }
 }
 
@@ -345,12 +427,12 @@ pub enum Filter {
 
 impl<'de> Deserialize<'de> for Filter {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // read on from the value: serde_json's text reader stops at 128 levels
         let value = JsonValue::deserialize(deserializer)?;
-        let text = value.to_json();
         let found = if value.get("conditions").is_some() {
-            serde_json::from_str(&text).map(Filter::Group)
+            GroupSpec::deserialize(value).map(Filter::Group)
         } else {
-            serde_json::from_str(&text).map(Filter::Condition)
+            ConditionSpec::deserialize(value).map(Filter::Condition)
         };
         found.map_err(de::Error::custom)
     }

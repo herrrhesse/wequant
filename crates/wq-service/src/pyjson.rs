@@ -4,6 +4,8 @@
 
 use std::fmt;
 
+use wq_store::pytext::{quoted, repr_float};
+
 /// A JSON value as Python holds it after json.loads.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PyValue {
@@ -113,7 +115,7 @@ enum Part<S, T> {
 }
 
 /// root converted into another JSON type node by node, keeping the lists and objects being rebuilt on a stack of its
-/// own: the conversions meet requests MAX_DEPTH levels deep, more than a debug build's recursion fits in 2 MB.
+/// own: expr check's form is read at any depth (loads_form).
 fn rebuild<S, T>(
     root: S,
     split: impl Fn(S) -> Part<S, T>,
@@ -168,9 +170,10 @@ fn rebuild<S, T>(
 }
 
 /// The most levels of lists and objects a body may nest. json.loads reads 9,996 (Python 3.12's C recursion limit);
-/// beyond 1,000 the App refuses instead, so that reading, checking and dropping a request stay within a 2 MB stack
-/// (wq_service::app_only::DIFFERENT_ANSWERS).
-pub const MAX_DEPTH: usize = 1000;
+/// beyond 500 the App refuses instead (wq_service::app_only::DIFFERENT_ANSWERS): twice the 256 levels an expression
+/// may have, and a debug build reads, checks and answers such a strategy in half the 2 MB stack the App's operations
+/// run on (tests/depth.rs).
+pub const MAX_DEPTH: usize = 500;
 
 /// json.JSONDecodeError: the message and where, as str() gives it; or a body nesting deeper than MAX_DEPTH.
 #[derive(Clone, Debug, PartialEq)]
@@ -363,7 +366,20 @@ fn utf8(mut bytes: &[u8]) -> Result<String, String> {
     }
 }
 
-/// json.loads of a str (a body json.loads(bytes) decoded, see [`decode`]).
+/// json.dumps(value, ensure_ascii=False) of null, a bool, a number or a string: an infinity as Infinity.
+pub fn dumps_scalar(value: &PyValue) -> String {
+    match value {
+        PyValue::Null => "null".into(),
+        PyValue::Bool(b) => b.to_string(),
+        PyValue::Int(n) => n.to_string(),
+        PyValue::BigInt(digits) => digits.clone(),
+        PyValue::Float(x) if x.is_infinite() => if *x > 0.0 { "Infinity" } else { "-Infinity" }.into(),
+        PyValue::Float(x) => repr_float(*x),
+        PyValue::Str(s) => quoted(s),
+        PyValue::List(_) | PyValue::Dict(_) => unreachable!("a list or an object is no scalar"),
+    }
+}
+
 /// The Python value json.loads gives, as a form for wq_core::expr; converted without recursion (loads_form).
 pub fn form(value: &PyValue) -> wq_core::expr::Value {
     use wq_core::expr::Value;

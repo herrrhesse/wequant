@@ -9,9 +9,9 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use wq_service::json::JsonValue;
-use wq_service::{Context, app_only, call_body};
+use wq_service::{Context, Exit, app_only, call_body};
 
 /// The fixture's text; a missing fixture fails the test (it is never skipped) and names the command that writes it.
 fn fixture() -> String {
@@ -80,6 +80,35 @@ fn every_case_gets_the_python_answer() {
     );
 }
 
+/// An int no float holds, in a field of free JSON, which would come out as null: refused instead, but in a formula's
+/// tree, which is never read. In a strategy's expression Python's answer is the fixture's (library-fixtures).
+#[test]
+fn an_int_beyond_any_float_is_never_read_as_nothing() {
+    let digits = "1".to_string() + &"0".repeat(400);
+    let format = |form: &str| {
+        let body = format!("{{\"forms\": [{form}]}}");
+        let (answer, _) = call_body(&empty_home(), "formula_format", body.as_bytes());
+        serde_json::from_str::<Value>(&answer).unwrap()["detail"][0].clone()
+    };
+    for (form, at) in [
+        (format!("[\"GT\", \"close\", {digits}]"), json!(["forms", 1, "list", 2])),
+        (format!("-{digits}"), json!(["forms", 1])),
+        (format!("{{\"a\": {digits}}}"), json!(["forms", 1, "dict", "a"])),
+    ] {
+        let refused = format(&format!("\"C\", {form}"));
+        assert_eq!(
+            (&refused["code"], &refused["loc"]),
+            (&json!("bad_constant"), &at),
+            "{form}"
+        );
+    }
+    let body = format!(
+        "{{\"strategy\": {{\"factors\": [{{\"name\": \"a\", \"expr\": {{\"text\": \"C\", \"tree\": {digits}}}}}]}}}}"
+    );
+    let (_, exit) = call_body(&empty_home(), "strategy_validate", body.as_bytes());
+    assert_eq!(exit, Exit::Ok);
+}
+
 /// The labels answer without what only the App has, in the bytes the service writes.
 fn python_part(answer: &str) -> String {
     app_only::python_labels(JsonValue::parse(answer).unwrap()).to_json()
@@ -88,11 +117,17 @@ fn python_part(answer: &str) -> String {
 /// The codes of a labels answer's issue_kinds, error_codes, version_reasons and warnings.
 fn codes(answer: &str) -> Vec<String> {
     let labels: Value = serde_json::from_str(answer).unwrap();
-    ["issue_kinds", "error_codes", "version_reasons", "warnings"]
-        .iter()
-        .flat_map(|key| labels[key].as_array().unwrap().clone())
-        .map(|entry| entry["code"].as_str().unwrap().to_string())
-        .collect()
+    [
+        "issue_kinds",
+        "error_codes",
+        "version_reasons",
+        "warnings",
+        "code_issues",
+    ]
+    .iter()
+    .flat_map(|key| labels[key].as_array().unwrap().clone())
+    .map(|entry| entry["code"].as_str().unwrap().to_string())
+    .collect()
 }
 
 fn app_only_codes() -> impl Iterator<Item = &'static str> {

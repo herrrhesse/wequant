@@ -8,6 +8,7 @@ pub mod errors;
 pub mod form;
 mod frames;
 mod funnel;
+pub mod sanity;
 mod schedule;
 mod section;
 mod select;

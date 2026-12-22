@@ -7,7 +7,7 @@
 //! version file that does not read is no version, and reading its strategy says so (version_unreadable); a strategy
 //! with a meta.json of a newer format, or without one version that reads, is refused, and strategy_list names it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -104,6 +104,30 @@ impl NotRead {
 pub struct Listed {
     pub entries: Vec<Entry>,
     pub unreadable: Vec<(String, Option<String>, NotRead)>,
+}
+
+impl Listed {
+    /// Every saved version with this content, archived strategies included; none of a strategy that cannot be opened.
+    pub fn saved_as(&self, strategy_hash: &str) -> Vec<SavedRef> {
+        let saved = self.entries.iter().flat_map(|e| e.versions.iter().map(move |v| (e, v)));
+        saved
+            .filter(|(_, v)| v.strategy_hash == strategy_hash)
+            .map(|(e, v)| SavedRef {
+                id: e.id.clone(),
+                n: v.n,
+            })
+            .collect()
+    }
+
+    /// Every strategy's name, those that cannot be opened included: by its id where its meta.json gives none, as a
+    /// rebuilt one is named.
+    pub fn names(&self) -> HashSet<String> {
+        let unreadable = self
+            .unreadable
+            .iter()
+            .map(|(id, name, _)| name.as_ref().unwrap_or(id).clone());
+        self.entries.iter().map(|e| e.name.clone()).chain(unreadable).collect()
+    }
 }
 
 /// The saved strategies under root (<home>/strategies).
@@ -227,19 +251,6 @@ impl Library {
 
     fn code_file(&self, id: &str, n: i64) -> PathBuf {
         self.root.join(id).join(format!("{n}.code.json"))
-    }
-
-    /// Every saved version with this content, archived strategies included; none of a strategy that cannot be opened.
-    pub fn saved_as(&self, strategy_hash: &str) -> Vec<SavedRef> {
-        let entries = self.listed().entries;
-        let saved = entries.iter().flat_map(|e| e.versions.iter().map(move |v| (e, v)));
-        saved
-            .filter(|(_, v)| v.strategy_hash == strategy_hash)
-            .map(|(e, v)| SavedRef {
-                id: e.id.clone(),
-                n: v.n,
-            })
-            .collect()
     }
 
     /// id's index, rebuilt from the version files where meta.json disagrees with them or does not read; None without a
