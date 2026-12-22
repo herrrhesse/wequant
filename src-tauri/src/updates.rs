@@ -178,8 +178,7 @@ pub async fn update_install<R: Runtime>(
     app.restart()
 }
 
-/// How many jobs jobs_list's answer has queued or running: none while wq-service runs no jobs (not_ported), and
-/// `jobs_unknown` when it could not say.
+/// How many jobs jobs_list's answer has queued or running, and `jobs_unknown` when it could not say.
 pub fn busy(answer: &Result<Value, Value>) -> Result<usize, Failure> {
     match answer {
         Ok(list) => Ok(list["jobs"].as_array().map_or(0, |jobs| {
@@ -187,18 +186,8 @@ pub fn busy(answer: &Result<Value, Value>) -> Result<usize, Failure> {
                 .filter(|job| matches!(job["state"].as_str(), Some("queued" | "running")))
                 .count()
         })),
-        Err(body) if codes(body).any(|code| code == "not_ported") => Ok(0),
         Err(body) => Err(Failure::new("jobs_unknown", body.to_string())),
     }
-}
-
-/// The detail codes of an ErrorBody.
-fn codes(body: &Value) -> impl Iterator<Item = &str> {
-    body["detail"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|d| d["code"].as_str())
 }
 
 #[cfg(test)]
@@ -218,7 +207,7 @@ mod tests {
     #[test]
     fn no_jobs_while_the_app_runs_none() {
         let answer = wq_service::call("jobs_list", json!({}));
-        assert_eq!(answer.as_ref().unwrap_err()["detail"][0]["code"], "not_ported");
+        assert_eq!(answer.as_ref().unwrap()["jobs"], json!([]));
         assert_eq!(busy(&answer), Ok(0));
     }
 

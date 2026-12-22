@@ -368,6 +368,92 @@ fn a_rederive_takes_the_next_number_of_the_day_the_data_already_had() {
     assert_eq!(rederive(), "20261109.2");
 }
 
+/// data_status's limit_check_current of root's current version.
+fn limit_check_current(root: &Path) -> bool {
+    let context = wq_service::Context {
+        home: Some(root.to_path_buf()),
+        ..Default::default()
+    };
+    let (answer, _) = wq_service::call_body(&context, "data_status", b"{}");
+    let answer: Value = serde_json::from_str(&answer).unwrap();
+    answer["limit_check_current"]
+        .as_bool()
+        .unwrap_or_else(|| panic!("no data status: {answer}"))
+}
+
+/// The version an update, a refill and a rederive write says its limit check is current, and no longer once the rules or
+/// the limit format are others than those it records.
+#[test]
+fn each_way_to_write_a_version_records_the_rules_and_limit_format_it_was_checked_with() {
+    let step = |scenario: &str, root: &Path| run(root, &steps(&fixtures().join(scenario))[0]).unwrap();
+    type Write<'a> = Box<dyn Fn(&Path) -> u64 + 'a>;
+    let ways: [(&str, Write); 3] = [
+        ("chain", Box::new(|root| step("chain", root))),
+        ("refill", Box::new(|root| step("refill", root))),
+        ("overrides", Box::new(|root| rederived(root).0)),
+    ];
+    for (scenario, write) in ways {
+        let scratch = Scratch::copy(&fixtures().join(scenario).join("base"), "limit-check");
+        let root = &scratch.0;
+        let version = write(root);
+        assert!(limit_check_current(root), "{scenario}");
+        let path = root.join(format!("versions/{version}.json"));
+        let written = json(&path);
+        for (key, other) in [
+            ("rules", Value::from("0".repeat(64))),
+            ("limits_format", Value::from(0)),
+        ] {
+            let mut changed = written.clone();
+            changed["derived"][key] = other;
+            fs::write(&path, changed.to_string()).unwrap();
+            assert!(!limit_check_current(root), "{scenario}: {key}");
+        }
+    }
+}
+
+/// Every file under dir with its bytes, but the locks of writers and readers.
+fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(dir) = todo.pop() {
+        for entry in fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            match path.is_dir() {
+                true if path.ends_with("readers") => {}
+                true => todo.push(path),
+                false if path.ends_with(".lock") => {}
+                false => drop(found.insert(path.clone(), fs::read(&path).unwrap())),
+            }
+        }
+    }
+    found
+}
+
+/// What data_status tells the user of a kept version whose record does not read: the current data is not affected, but
+/// the next update fails. It fails before it writes or deletes anything.
+#[test]
+fn an_update_over_a_kept_version_that_does_not_read_fails_and_changes_nothing() {
+    let scenario = fixtures().join("chain");
+    let scratch = Scratch::copy(&scenario.join("base"), "damaged-version");
+    let root = &scratch.0;
+    let steps = steps(&scenario);
+    let current = run(root, &steps[0]).unwrap();
+    let previous = root.join("versions/1.json");
+    let record = fs::read(&previous).unwrap();
+    fs::write(&previous, &record[..record.len() / 2]).unwrap();
+    let before = files(root);
+
+    match run(root, &steps[1]) {
+        Err(MergeError::Store(error)) => assert!(error.to_string().contains("1.json"), "{error}"),
+        other => panic!("the update gave {:?}", other.map_err(|error| error.to_string())),
+    }
+
+    assert!(files(root) == before, "the update changed a file");
+    assert_eq!(Store::open(root).unwrap().id(), current);
+    fs::write(&previous, &record).unwrap();
+    run(root, &steps[1]).unwrap(); // nothing else stopped it
+}
+
 /// Where a file differs: the first differing line of an issues or securities file, else the sizes.
 fn file_difference(root: &Path, expected: &Path, version: u64, role: &str) -> String {
     let bytes = |dir: &Path| {

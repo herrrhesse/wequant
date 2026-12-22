@@ -1,0 +1,48 @@
+// Run with `npm test`. gen-types.mjs takes the models of both contracts: the app's definition of a service model may only
+// add optional fields.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { mergedModels } from "../../scripts/app-models.mjs";
+
+const model = (properties: Record<string, unknown>, required: string[]) => ({ type: "object", title: "M", properties, required });
+const service = { M: model({ a: { type: "string" }, b: { type: "integer" } }, ["a", "b"]) };
+const differently = /^Error: M: the App contract and the service snapshot define it differently$/;
+const refused = (app: unknown) => assert.throws(() => mergedModels(service, { M: app }), differently);
+
+test("a service model with an optional field more is the app's", () => {
+  const app = { M: model({ a: { type: "string" }, extra: { type: "array" }, b: { type: "integer" } }, ["a", "b"]) };
+  assert.deepEqual(mergedModels(service, app), app);
+});
+
+test("a model only the app has is added, the service's own stay", () => {
+  const own = { Own: model({}, []) };
+  assert.deepEqual(mergedModels(service, own), { ...service, ...own });
+});
+
+test("a required field more is refused", () => {
+  refused(model({ a: { type: "string" }, b: { type: "integer" }, extra: { type: "array" } }, ["a", "b", "extra"]));
+});
+
+test("a field of another type is refused", () => {
+  refused(model({ a: { type: "string" }, b: { type: "string" } }, ["a", "b"]));
+});
+
+test("a field less is refused, required or not", () => {
+  refused(model({ a: { type: "string" } }, ["a"]));
+  refused(model({ a: { type: "string" } }, ["a", "b"]));
+});
+
+test("a field that is required in one only is refused", () => {
+  refused(model({ a: { type: "string" }, b: { type: "integer" } }, ["a"]));
+});
+
+test("another description is refused", () => {
+  refused({ ...service.M, description: "another" });
+});
+
+test("the two contracts in the repository fit", () => {
+  const models = (file: string) => JSON.parse(readFileSync(new URL(`../../contract/${file}`, import.meta.url), "utf8")).$defs;
+  const merged = mergedModels(models("service-models.schema.json"), models("app-models.schema.json"));
+  assert.ok(merged.DataStatus.properties.unreadable_versions);
+});

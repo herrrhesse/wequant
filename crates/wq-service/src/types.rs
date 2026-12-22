@@ -241,6 +241,15 @@ pub enum Param {
     Str(String),
 }
 
+// A resolution's value in store units (resolutions.Resolution.values): int or float; null is the map's Option. (No doc comment: schemars would make it the schema's description.)
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+#[schemars(inline)]
+pub enum IntOrFloat {
+    Int(i64),
+    Float(f64),
+}
+
 // A metric's value (outputs.MetricOut.value): float, int or date. (No doc comment: schemars would make it the schema's description.)
 #[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 #[serde(untagged)]

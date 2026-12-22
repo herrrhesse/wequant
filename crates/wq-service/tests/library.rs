@@ -1,9 +1,10 @@
-//! strategy_validate on data roots Python built (fixtures/library-fixtures): saved strategies and stock pools, copied
-//! byte for byte beside the App export of their data. Each case gets the answer the fixture gives, byte for byte:
-//! Python's own, or, for a case marked differs, Python's answer where the damaged file is what the App reads it as
-//! (its code is one app_only::DIFFERENT_ANSWERS lists). Reading writes nothing but the reader lock any read of the data
-//! takes (wq-store's readers/<version>.lock): every other file of every home is the same after, and the strategies'
-//! .lock files are never made.
+//! What the App reads from data roots Python built (tests/library-fixtures): data_status, and the saved strategies and
+//! stock pools, copied byte for byte beside the App export of their data. Each case gets the answer the fixture gives,
+//! byte for byte but the fields app_only::DIFFERENT_FIELDS lists for its operation: Python's own, or, for a case marked
+//! differs, Python's answer where the damaged file is what the App reads it as (its code is one
+//! app_only::DIFFERENT_ANSWERS lists). Reading writes nothing but the reader lock any read of the data takes
+//! (wq-store's readers/<version>.lock): every other file of every home is the same after, and the strategies' .lock
+//! files are never made.
 //! The fixture is generated, not committed (D20): `uv run python -m tools.fixtures library`.
 
 use std::collections::BTreeMap;
@@ -11,6 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
+use wq_service::json::JsonValue;
 use wq_service::{Context, app_only, call_body};
 
 fn fixtures() -> PathBuf {
@@ -28,6 +30,37 @@ fn cases() -> Vec<Value> {
         )
     });
     serde_json::from_str(&text).unwrap()
+}
+
+/// The answer a case expects, its {home} the path the test reads that home at.
+fn answer(case: &Value) -> String {
+    let home = std::path::absolute(fixtures().join("homes").join(case["home"].as_str().unwrap())).unwrap();
+    let path = serde_json::to_string(home.to_str().unwrap()).unwrap();
+    case["answer"]
+        .as_str()
+        .unwrap()
+        .replace("{home}", path.trim_matches('"'))
+}
+
+/// The fields of an operation's answer whose value is the App's own.
+fn different_fields(operation: &str) -> Vec<&'static str> {
+    let listed = app_only::DIFFERENT_FIELDS.iter();
+    listed
+        .filter(|(o, ..)| *o == operation)
+        .map(|(_, field, _)| *field)
+        .collect()
+}
+
+/// An answer without those fields, everything else as it was written.
+fn shared(answer: &str, fields: &[&str]) -> String {
+    if fields.is_empty() {
+        return answer.to_string();
+    }
+    let mut value = JsonValue::parse(answer).unwrap();
+    for field in fields {
+        value.as_object_mut().unwrap().shift_remove(*field);
+    }
+    value.to_json()
 }
 
 fn context(home: &str) -> Context {
@@ -65,7 +98,8 @@ fn every_case_gets_its_answer_and_no_file_changes() {
         let (home, operation) = (case["home"].as_str().unwrap(), case["operation"].as_str().unwrap());
         let body = case["body"].as_str().unwrap();
         let (rust, _) = call_body(&context(home), operation, body.as_bytes());
-        let answer = case["answer"].as_str().unwrap();
+        let fields = different_fields(operation);
+        let (rust, answer) = (shared(&rust, &fields), shared(&answer(case), &fields));
         if rust != answer {
             differ.push(format!(
                 "{home}: {operation} {body}\n  answer: {answer}\n  rust:   {rust}"
@@ -104,4 +138,66 @@ fn the_fixture_reads_every_kind_of_damaged_file() {
     for code in ["meta_rebuilt", "hash_mismatch", "unknown_pool", "bad_file", "no_store"] {
         assert!(differs(code) > 0, "{code}");
     }
+}
+
+/// The App's and Python's values of a field, for every case both answer.
+fn values(operation: &str, field: &str) -> Vec<(Value, Value)> {
+    let cases = cases().into_iter().filter(|case| case["operation"] == operation);
+    cases
+        .filter_map(|case| {
+            let body = case["body"].as_str().unwrap();
+            let (rust, _) = call_body(&context(case["home"].as_str().unwrap()), operation, body.as_bytes());
+            let of = |text: &str| serde_json::from_str::<Value>(text).unwrap().get(field).cloned();
+            Some((of(&rust)?, of(&answer(&case))?))
+        })
+        .collect()
+}
+
+#[test]
+fn every_field_listed_as_different_differs_somewhere() {
+    for (operation, field, _) in app_only::DIFFERENT_FIELDS {
+        let differs = values(operation, field).iter().any(|(rust, python)| rust != python);
+        assert!(differs, "{operation}.{field}");
+    }
+}
+
+/// Every version strategy_versions names as unreadable is refused as such by strategy_show; every other one opens, or
+/// was changed by hand, which both the App and Python refuse in the same words, without a hint.
+#[test]
+fn strategy_show_refuses_the_versions_strategy_versions_calls_unreadable_and_no_other() {
+    let (mut unreadable, mut by_hand, mut opened) = (0, 0, 0);
+    for home in ["demo", "damaged"] {
+        let ask = |operation: &str, body: Value| -> Value {
+            let (text, _) = call_body(&context(home), operation, body.to_string().as_bytes());
+            serde_json::from_str(&text).unwrap()
+        };
+        let every = ask("strategy_list", serde_json::json!({"archived": true}));
+        for id in every["rows"].as_array().unwrap().iter().map(|row| &row["id"]) {
+            let versions = ask("strategy_versions", serde_json::json!({"id": id}));
+            let numbers = |key: &str| -> Vec<i64> {
+                let listed = versions[key].as_array().cloned().unwrap_or_default();
+                listed.iter().map(|v| v["n"].as_i64().unwrap()).collect()
+            };
+            let named = numbers("unreadable");
+            for n in numbers("rows").into_iter().chain(named.iter().copied()) {
+                let shown = ask("strategy_show", serde_json::json!({"id": id, "n": n}));
+                let detail = &shown["detail"][0];
+                let message = detail["message"].as_str().unwrap_or_default();
+                if named.contains(&n) {
+                    assert!(shown["exit"].is_i64(), "{id} {n}: {shown}");
+                    unreadable += 1;
+                } else if message.contains("was changed after it was saved") {
+                    assert!(detail["hint"].is_null(), "{id} {n}: {shown}");
+                    by_hand += 1;
+                } else {
+                    assert_eq!(shown["n"], n, "{id}: {shown}");
+                    opened += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        unreadable > 0 && by_hand > 0 && opened > 0,
+        "{unreadable} {by_hand} {opened}"
+    );
 }

@@ -46,6 +46,11 @@ pub struct DataStatus {
     pub versions: Vec<i64>,
     /// The same versions with their names and reasons, newest first.
     pub version_list: Vec<StatusVersionInfo>,
+    /// Older versions the store keeps whose record does not read, oldest first: versions and version_list leave them out,
+    /// and the next data update fails on them; left out when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("x-optional" = true))]
+    pub unreadable_versions: Vec<UnreadableDataVersion>,
     pub created_at: String,
     pub last_trade_date: Option<Date>,
     /// The version records a limit check of its own inputs with the current rule book.
@@ -57,6 +62,16 @@ pub struct DataStatus {
     pub home: String,
     /// The stocks the version holds bars for, in layers by first day, and the strategy scopes they cover (S2.11).
     pub scope: ScopeStatus,
+}
+
+/// A kept version whose record does not read (the App's own model).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct UnreadableDataVersion {
+    pub id: i64,
+    /// What it means, in one Chinese sentence for the user.
+    pub hint: String,
 }
 
 /// One version the store keeps.

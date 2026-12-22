@@ -263,7 +263,7 @@ data_issues 的 JSON 行：`{"table","code","date","kind","action","detail","sou
 }
 ```
 
-版本号是正整数，每次提交取已用过的最大号（`last_id`、磁盘上和 manifest 里的版本号，取最大）加 1。`parent` 是提交时的当前版本。`source` 和 `derived` 由写入方填写，读者不解释。
+版本号是正整数，每次提交取已用过的最大号（`last_id`、磁盘上和 manifest 里的版本号，取最大）加 1。`parent` 是提交时的当前版本。`source` 和 `derived` 由写入方填写，`wq-store` 不解释它们；`data_status` 原样给出，并拿 `derived` 的规则书摘要（`rules`）和涨跌停格式号（`limits_format`）和现在的比，说明这个版本的涨跌停检查是否还有效。
 
 ### 版本名（`name`）
 

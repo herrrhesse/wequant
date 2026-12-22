@@ -10,6 +10,7 @@ DATA |= {".h5", ".toml"}
 CONFIG = {"pyproject.toml", "package-lock.json"}  # files that configure or pin dependencies, not tables
 ALLOWED = {
     "frontend/contract/service-models.schema.json",  # the service models' JSON Schema, not data
+    "frontend/contract/app-models.schema.json",  # the App's own models' JSON Schema, not data
     "tests/data/resolutions_sample.toml",  # synthetic
     "wequant/rules/rules.toml",  # dated trading rules, written from the exchanges' published rules
     "tests/data/rule_examples.toml",  # synthetic, worked out by hand from rules.toml
