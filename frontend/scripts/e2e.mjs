@@ -55,16 +55,23 @@ const env = { ...fileEnv, ...process.env };
 env.WEQUANT_TOKEN ||= randomBytes(24).toString("base64url"); // every serve and Playwright inherit it
 const uvDefault = "/home/sure/micromamba/envs/quant/bin/uv";
 
-/** A port nothing listens on now. */
-function freePort() {
-  return new Promise((ok, fail) => {
-    const srv = createServer();
-    srv.once("error", fail);
-    srv.listen(0, "127.0.0.1", () => {
-      const { port } = srv.address();
-      srv.close(() => ok(String(port)));
+const given = new Set();
+/** A port nothing listens on now, never one given before in this run: the server it was given to may not listen yet
+ * (Python takes a second), and the system may offer it again. */
+async function freePort() {
+  for (;;) {
+    const port = await new Promise((ok, fail) => {
+      const srv = createServer();
+      srv.once("error", fail);
+      srv.listen(0, "127.0.0.1", () => {
+        const { port } = srv.address();
+        srv.close(() => ok(String(port)));
+      });
     });
-  });
+    if (given.has(port)) continue;
+    given.add(port);
+    return port;
+  }
 }
 const cfg = {
   uv: env.WQ_UV ?? (existsSync(uvDefault) ? uvDefault : "uv"),
