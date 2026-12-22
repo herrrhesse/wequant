@@ -138,7 +138,8 @@ pub const DIFFERENT_FIELDS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Answers the App gives where the Python version answers otherwise, each by its error code with why.
+/// Answers the App gives where the Python version answers otherwise, each by its error code with why; by the exit
+/// INTERNAL where Python fails and the App has a result.
 pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     (
         "not_json",
@@ -193,6 +194,13 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          fractions and takes it (a rate of 1e-300 is 1/10^300); the App computes with 64-bit amounts in 厘 and 128-bit \
          products and refuses it at execution.<field> (wq_core::account::execution). The backtest form sends 12 \
          significant digits, so every rate of 1e-7 or more and every slippage of 0.001 basis points or more is taken",
+    ),
+    (
+        "out_of_range",
+        "a backtest whose initial cash is more than 1e12 yuan: Python counts money with unbounded integers and takes it; \
+         the App counts it in 64-bit 厘 and refuses it at cash, after every check of Python's. The room above the limit \
+         is for the run: one whose money still grows beyond 9.2e15 yuan fails and says so \
+         (wq_core::account::AccountError::Overflow), where Python goes on",
     ),
     (
         "out_of_range",
@@ -354,6 +362,13 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
         "jobs list on Python's command line, which has no job queue, is refused; the App answers as wequant serve does \
          before the first job: none",
     ),
+    (
+        "INTERNAL",
+        "a backtest with a rebalance band whose sell rules (rules, min_hold_days or keep_when) keep a stock that has \
+         had no price since yesterday, outside its band: Python's trade_target raises, which fails the backtest; the \
+         App leaves that holding as it is this time, and gives neither its slot nor its money to another stock \
+         (wq_core::account::trade_target). A new buy or a stand-in without a price is refused by both",
+    ),
 ];
 
 /// Hints of the errors only the App gives, in hints::HINTS' form: their patterns fit no message Python gives, so they
@@ -406,6 +421,12 @@ pub const HINTS: &[(&str, Option<&str>, &str, &str)] = &[
         Some("min_commission"),
         "more than 1e12 yuan",
         "最低佣金最多 1 万亿元",
+    ),
+    (
+        "out_of_range",
+        Some("cash"),
+        "more than 1e12 yuan",
+        "初始资金最多 1 万亿元",
     ),
 ];
 

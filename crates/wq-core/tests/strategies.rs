@@ -17,7 +17,7 @@ use wq_store::pytext::{repr_float, repr_str};
 
 #[test]
 fn every_strategy_reads_as_python_reads_it() {
-    compare("strategies.json", &[], |form| {
+    compare("strategies.json", |form| {
         Strategy::from_form(form).map(|strategy| {
             let shares: Vec<Json> = weight_shares(&strategy)
                 .into_iter()
@@ -37,11 +37,12 @@ fn every_strategy_reads_as_python_reads_it() {
 
 #[test]
 fn every_execution_reads_and_costs_as_python_says() {
-    compare("executions.json", &[], |form| {
+    compare("executions.json", |form| {
         Execution::from_form(form).map(|execution| {
+            let costs = execution.costs();
             let costs: Vec<Json> = values()
                 .map(|value| {
-                    let row = [value, execution.commission(value), execution.slippage(value)];
+                    let row = [value, costs.commission(value), costs.slippage(value)];
                     json!(row.map(|n| n.to_string()))
                 })
                 .collect();
@@ -52,7 +53,7 @@ fn every_execution_reads_and_costs_as_python_says() {
 
 #[test]
 fn every_backtest_reads_as_python_reads_it() {
-    compare("backtests.json", &["execution"], |form| {
+    compare("backtests.json", |form| {
         Backtest::from_form(form).map(|backtest| (backtest.form(), json!({"key": backtest.key()})))
     });
 }
@@ -81,8 +82,8 @@ fn values() -> impl Iterator<Item = i64> {
 }
 
 /// Reads each case's form with read, which gives the canonical form and the other answers by name, and compares them
-/// with Python's; an execution's fields are under prefix.
-fn compare(name: &str, prefix: &[&str], read: impl Fn(&Value) -> Result<(Value, Json), FormError>) {
+/// with Python's.
+fn compare(name: &str, read: impl Fn(&Value) -> Result<(Value, Json), FormError>) {
     let cases = fixture(name);
     let cases = cases.as_array().unwrap();
     let mut differences = Vec::new();
@@ -91,12 +92,9 @@ fn compare(name: &str, prefix: &[&str], read: impl Fn(&Value) -> Result<(Value, 
         let found = read(&form);
         let difference = if case.get("recursion").is_some() {
             too_deep(&found) // Python overflows its stack (INTERNAL); the App refuses (app_only::DIFFERENT_ANSWERS)
-        } else if let Some(field) = case.get("app_limit") {
-            let place: Vec<Key> = prefix
-                .iter()
-                .chain([&field.as_str().unwrap()])
-                .map(|&k| k.into())
-                .collect();
+        } else if let Some(place) = case.get("app_limit") {
+            let place = place.as_array().unwrap().iter();
+            let place: Vec<Key> = place.map(|key| key.as_str().unwrap().into()).collect();
             beyond_limit(case, &place, &found)
         } else {
             match (&found, case.get("error")) {
