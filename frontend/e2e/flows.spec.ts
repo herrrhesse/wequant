@@ -2461,6 +2461,22 @@ test("我的策略: strategies whose files do not read are named under the list 
 const ownStrategy = async (request: APIRequestContext, name: string, top_n: number) =>
   (await (await request.post("api/strategy_save", { data: { strategy: { ...spec, top_n, backups: 1 }, name: `${name}-${STAMP}` } })).json()) as { id: string; name: string };
 
+/** 开始回测 pressed on 回测: the strategy its request names, which must be the one the selector has chosen and shows.
+ * Nothing is run; the page is loaded afresh after. */
+async function startedStrategy(page: Page): Promise<string | undefined> {
+  const choice = page.getByLabel("策略", { exact: true });
+  const [value, option] = await choice.evaluate((x: HTMLSelectElement) => [x.value, x.selectedOptions[0]?.value]);
+  expect(option).toBe(value);
+  await page.route("**/api/jobs_start", () => undefined); // never answered; the reload below drops it
+  const sent = page.waitForRequest("**/api/jobs_start");
+  await page.getByRole("button", { name: "开始回测" }).click();
+  const id = ((await sent).postDataJSON() as { request: { saved?: { id: string } } }).request.saved?.id;
+  await page.unroute("**/api/jobs_start");
+  await page.reload();
+  expect(id).toBe(value);
+  return id;
+}
+
 test.describe("a saved strategy whose files do not read, on the other pages", () => {
   // The strategy itself is refused (422, logged by Chrome).
   test.use({ allowConsole: [/status of 422/] });
@@ -2504,6 +2520,7 @@ test.describe("a saved strategy whose files do not read, on the other pages", ()
     await page.goto(`#/backtest?run=${run}`);
     await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
     await expect.poll(shown).toBe(`${name}（读不出来）`);
+    expect(await startedStrategy(page)).toBe(id);
     await page.goto(`#/picks?id=${id}`);
     await expect.poll(shown).toBe(`${name}（读不出来）`);
     await page.goto("#/strategy");
@@ -2540,7 +2557,35 @@ test("回测: a run's strategy that is not in 我的策略 any more is chosen as
   await page.goto(`#/backtest?run=${run}`);
   const choice = page.getByLabel("策略", { exact: true });
   await expect.poll(() => choice.evaluate((x: HTMLSelectElement) => x.selectedOptions[0]?.textContent)).toBe("（不在我的策略里）");
-  await expect(choice).toHaveValue(id);
+  expect(await startedStrategy(page)).toBe(id);
+  // Another one chosen: shown and sent alike.
+  await expect(choice.locator("option").nth(1)).toBeAttached();
+  const other = (await choice.locator("option").evaluateAll((all) => all.map((x) => (x as HTMLOptionElement).value))).find((v) => v !== id && v !== "__draft")!;
+  await choice.selectOption(other);
+  await expect(choice).toHaveValue(other);
+  expect(await startedStrategy(page)).toBe(other);
+});
+
+test("导入: a name that a strategy whose files do not read has is said to be taken; one without a name is not compared", async ({ page }) => {
+  const [lost, free] = [`e2e-import-lost-${STAMP}`, `e2e-import-free-${STAMP}`];
+  await page.route("**/api/strategy_list", async (route) => {
+    const body = await (await route.fetch()).json();
+    const row = { code: "hash_mismatch", hint: "〔后端〕读不出来。" };
+    await route.fulfill({ json: { ...body, unreadable: [{ ...row, id: "s-lost", name: lost }, { ...row, id: "s-nameless", name: null }] } });
+  });
+  await page.goto("#/strategy?view=list");
+  const file = JSON.stringify([{ name: lost, strategy: { ...spec, top_n: 12 } }, { name: free, strategy: { ...spec, top_n: 13 } }]);
+  await listRegion(page).locator("input[type=file]").setInputFiles({ name: "两个.json", mimeType: "application/json", buffer: Buffer.from(file) });
+  const rows = importDialog(page).getByRole("table", { name: "文件里的策略" }).locator("tbody tr");
+  const said = "已有同名，那个策略现在读不出来";
+  await expect(rows.nth(0)).toContainText(said);
+  await expect(rows.nth(1)).not.toContainText(said);
+  await rows.nth(0).getByLabel("第 1 个策略的名字").fill(`${lost}-改`);
+  await expect(rows.nth(0)).not.toContainText(said);
+  await rows.nth(1).getByLabel("第 2 个策略的名字").fill(lost);
+  await expect(rows.nth(1)).toContainText(said);
+  await rows.nth(1).getByLabel("第 2 个策略的名字").fill("");
+  await expect(rows.nth(1)).not.toContainText(said);
 });
 
 test("我的策略: 全选 is checked, half or not as strategies are chosen; one chosen exports the strategy itself named after it (a code strategy as typed); several with their history export one array; a row's 导出 exports that one alone", async ({ page, request }) => {

@@ -212,6 +212,23 @@
   "setup_status",
   "strategy_list"
  ],
+ "failed-reads.spec.ts › 回测: while the strategies are read, and when that fails, the selector does not show the draft for the strategy 开始回测 sends": [
+  "data_calendar",
+  "data_resolve_list",
+  "data_status",
+  "jobs_list",
+  "jobs_result",
+  "jobs_show",
+  "jobs_start",
+  "labels",
+  "runs_list",
+  "runs_show",
+  "setup_status",
+  "strategy_list",
+  "strategy_save",
+  "strategy_show",
+  "strategy_validate"
+ ],
  "failed-reads.spec.ts › 我的策略: backtests that fail to read are said, and no strategy is then (or while they are read) said to have none": [
   "data_resolve_list",
   "data_status",
@@ -1630,6 +1647,16 @@
   "strategy_import_preview",
   "strategy_list",
   "strategy_show"
+ ],
+ "flows.spec.ts › 导入: a name that a strategy whose files do not read has is said to be taken; one without a name is not compared": [
+  "data_resolve_list",
+  "data_status",
+  "jobs_list",
+  "labels",
+  "runs_list",
+  "setup_status",
+  "strategy_import_preview",
+  "strategy_list"
  ],
  "flows.spec.ts › 导入: an export of several with history imports back the same strategies (same hashes and versions); ones already in the library start unchosen, names taken get (2) as the dialog says, a name edited is kept; the list says what came and marks it": [
   "@download",

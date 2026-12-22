@@ -14,6 +14,7 @@ import { lb } from "../../labels";
 import { href } from "../../router";
 import { baseName, codeText, readStrategyFile, wrapped, type FileText } from "../../strategy/codeFile";
 import { libraryHas } from "../../strategy/savedAs";
+import { unreadableOf } from "../../strategy/unreadable";
 import { askImport, askNewCode, setImported, type ImportAsk } from "../../strategy/fileDrop";
 import { st } from "./text";
 
@@ -180,6 +181,7 @@ function Items({ ask, preview, onClose }: { ask: ImportAsk; preview: ImportPrevi
   const items = preview.items;
   const list = useCall("strategy_list", { archived: true });
   const library = list.data?.rows ?? [];
+  const unreadable = unreadableOf(list.data);
   const usable = items.filter((it) => it.ok);
   // Chosen at first: every strategy that can be imported and is not in the library already.
   const [picked, setPicked] = useState(() => new Set(usable.filter((it) => it.saved_as.length === 0).map((it) => it.n)));
@@ -245,6 +247,8 @@ function Items({ ask, preview, onClose }: { ask: ImportAsk; preview: ImportPrevi
               const name = names.get(it.n) ?? "";
               const edited = name.trim() !== it.name;
               const taken = edited && library.some((s) => s.name === name.trim());
+              // Its files are still there: said, though not that a number is added, which is the backend's to decide.
+              const takenUnreadable = unreadable.some((u) => u.name && u.name === name.trim());
               const have = libraryHas(it.saved_as, library);
               const bad = firstError(it);
               const open = it.ok ? null : openable(it.source);
@@ -257,6 +261,7 @@ function Items({ ask, preview, onClose }: { ask: ImportAsk; preview: ImportPrevi
                     <input className="input import-name" aria-label={fx.nameOf(it.n)} value={name} maxLength={80} onChange={(e) => setNames(new Map(names).set(it.n, e.target.value))} />
                     {!edited && it.name !== it.wanted_name && <div className="tiny warn-text">{fx.renamed(it.name)}</div>}
                     {taken && <div className="tiny warn-text">{fx.nameTaken}</div>}
+                    {takenUnreadable && <div className="tiny warn-text">{fx.nameTakenUnreadable}</div>}
                     {have.length > 0 && <div className="tiny muted">{fx.inLibrary(have.join("、"))}</div>}
                   </td>
                   <td>

@@ -126,10 +126,12 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
                 {DRAFT_NAME}：{draft.name}
               </option>
             )}
-            {/* The strategy of the run shown (or of a link) that the list does not have: named, or the selector would show
-                another one than 开始回测 sends. */}
-            {chosen && chosen !== DRAFT_KEY && list.isSuccess && !list.data.rows.some((s) => s.id === chosen) && (
-              <option value={chosen}>{unreadableIn ? tx.unreadable.option(unreadableName(unreadableIn)) : "（不在我的策略里）"}</option>
+            {/* The strategy of the run shown (or of a link) that the list does not have, or not yet: named, or the
+                selector would show another one than 开始回测 sends. */}
+            {chosen && chosen !== DRAFT_KEY && !list.data?.rows.some((s) => s.id === chosen) && (
+              <option value={chosen}>
+                {unreadableIn ? tx.unreadable.option(unreadableName(unreadableIn)) : list.data ? "（不在我的策略里）" : list.isError ? "（名字没有读出来）" : tx.app.loading}
+              </option>
             )}
             {(list.data?.rows ?? []).map((s) => (
               <option key={s.id} value={s.id}>

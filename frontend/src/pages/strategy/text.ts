@@ -328,6 +328,7 @@ export const st = {
     errors: (n: number) => `${n} 个错误`,
     renamed: (name: string) => `已有同名，改为 ${name}`,
     nameTaken: "已有同名，导入时会加编号",
+    nameTakenUnreadable: "已有同名，那个策略现在读不出来",
     inLibrary: (names: string) => `库里已经有：${names}`,
     at: (line: number, col: number) => `第 ${line} 行第 ${col} 列`,
     openInCode: "在代码窗口打开",

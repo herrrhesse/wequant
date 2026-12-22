@@ -59,6 +59,32 @@ test("选股: a trading calendar that fails to read is said beside the decision 
   await expect(card.getByRole("alert")).toHaveCount(0);
 });
 
+test("回测: while the strategies are read, and when that fails, the selector does not show the draft for the strategy 开始回测 sends", async ({ page }) => {
+  const own = await save(page, "e2e-list-unread");
+  const job = (await (await page.request.post("api/jobs_start", { data: { kind: "backtest", request: { saved: { id: own.id }, save: true } } })).json()) as { id: number };
+  await expect.poll(async () => ((await (await page.request.post("api/jobs_show", { data: { id: job.id } })).json()) as { state: string }).state, { timeout: 90_000 }).toBe("succeeded");
+  const run = ((await (await page.request.post("api/jobs_result", { data: { id: job.id } })).json()) as { run_id: string }).run_id;
+  await page.addInitScript((s) => localStorage.setItem("wequant.strategy.draft", JSON.stringify({ id: null, name: "草稿", spec: s })), spec);
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  await page.route("**/api/strategy_list", async (route) => {
+    await gate;
+    await fail(route);
+  });
+  await page.goto(`#/backtest?run=${run}`);
+  const choice = page.getByLabel("策略", { exact: true });
+  const shown = () => choice.evaluate((x: HTMLSelectElement) => [x.value, x.selectedOptions[0]?.textContent]);
+  await expect(choice.locator("option", { hasText: "草稿" })).toBeAttached();
+  await expect.poll(shown).toEqual([own.id, "正在读取…"]);
+  release();
+  await expect.poll(shown).toEqual([own.id, "（名字没有读出来）"]);
+  await expect(page.getByRole("region", { name: "新建回测" }).getByRole("alert")).toBeVisible();
+  const sent = page.waitForRequest("**/api/jobs_start");
+  await page.route("**/api/jobs_start", () => undefined);
+  await page.getByRole("button", { name: "开始回测" }).click();
+  expect((await sent).postDataJSON()).toMatchObject({ request: { saved: { id: own.id } } });
+});
+
 test("with no strategy, 我的策略 does not read the backtests nor 选股 the calendar: neither would be shown", async ({ page }) => {
   await page.route("**/api/strategy_list", (r) => r.fulfill({ json: { rows: [] } }));
   const asked: string[] = [];
