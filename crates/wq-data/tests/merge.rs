@@ -326,6 +326,48 @@ fn the_export_and_the_reference_keep_the_scope_of_the_home() {
     );
 }
 
+fn name_of(root: &Path, version: u64) -> String {
+    read_version(root, version).unwrap().name
+}
+
+/// Every step of a scenario that makes a version, run on a copy of its base: the names of the base (Python's, as exported) and of each
+/// version made. The App commits a day once where Python commits it twice (the merge, then its limit check), so its
+/// numbers are its own, not those of the reference's versions.
+fn names(scenario: &str) -> Vec<String> {
+    let scenario = fixtures().join(scenario);
+    let scratch = Scratch::copy(&scenario.join("base"), "names");
+    let root = &scratch.0;
+    let mut found = vec![name_of(root, 1)];
+    for step in steps(&scenario).iter().filter(|step| step.stop.is_none()) {
+        let version = run(root, step).unwrap();
+        found.push(name_of(root, version));
+    }
+    assert!(wq_store::validate(root).ok());
+    found
+}
+
+#[test]
+fn an_update_names_its_version_by_the_last_day_it_adds() {
+    assert_eq!(names("chain"), ["20261106.2", "20261110.1", "20261111.1"]);
+}
+
+#[test]
+fn a_refill_takes_the_next_number_of_the_day_the_data_already_had() {
+    assert_eq!(names("refill"), ["20261106.2", "20261106.3", "20261106.4"]);
+}
+
+#[test]
+fn a_rederive_takes_the_next_number_of_the_day_the_data_already_had() {
+    let scenario = fixtures().join("overrides");
+    let scratch = Scratch::copy(&scenario.join("base"), "names-rederive");
+    let root = &scratch.0;
+    let rederive = || name_of(root, rederived(root).0);
+    assert_eq!(name_of(root, 1), "20261106.2");
+    assert_eq!(rederive(), "20261106.3");
+    run(root, &steps(&scenario)[0]).unwrap();
+    assert_eq!(rederive(), "20261109.2");
+}
+
 /// Where a file differs: the first differing line of an issues or securities file, else the sizes.
 fn file_difference(root: &Path, expected: &Path, version: u64, role: &str) -> String {
     let bytes = |dir: &Path| {

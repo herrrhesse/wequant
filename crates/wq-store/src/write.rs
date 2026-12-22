@@ -19,6 +19,7 @@ use crate::encode::{TableData, grid_bytes, sha256_hex};
 use crate::error::{At, Error, Result, format_error};
 use crate::fields::{self, FIELDS};
 use crate::lock::{WriteLock, reader_path, try_unread};
+use crate::name;
 use crate::read::{
     MANIFEST, Matrix, SecuritiesDoc, Security, Store, VERSIONS, read_manifest, read_version, version_path,
 };
@@ -404,11 +405,17 @@ impl Writer {
         if let Some(problem) = scope.as_ref().and_then(|s| scope::problems(s).into_iter().next()) {
             return Err(Error::Invalid(problem));
         }
+        let created_at = meta.created_at.unwrap_or_else(date::utc_now);
+        let name = name::next(&name::day(calendar.last.as_deref(), &created_at), &names(&self.root)?);
+        if name::parts(&name).is_none() {
+            return Err(Error::Invalid(format!("{name:?} is no version name (YYYYMMDD.N)")));
+        }
         let doc = VersionDoc {
             format: VERSION_FORMAT,
             id,
+            name,
             parent: current,
-            created_at: meta.created_at.unwrap_or_else(date::utc_now),
+            created_at,
             reason: meta.reason,
             source: meta.source,
             derived: meta.derived,
@@ -562,6 +569,15 @@ pub(crate) fn version_ids(root: &Path) -> Result<Vec<u64>> {
         .collect();
     ids.sort_unstable();
     Ok(ids)
+}
+
+/// The names of the versions on disk: the kept ones and those a reader still holds. One that does not read (only a
+/// version no longer kept can be: the clean-up reads every kept one) has none.
+fn names(root: &Path) -> Result<Vec<String>> {
+    let docs = version_ids(root)?
+        .into_iter()
+        .filter_map(|id| read_version(root, id).ok());
+    Ok(docs.map(|doc| doc.name).collect())
 }
 
 /// One past every id a version file or the manifest has used, dropped versions' included (last_id).
