@@ -3,28 +3,42 @@
 //! `wq op` answers in the terminal: unknown_operation for a name the contract does not list, wrong_type for a request
 //! that is not a JSON object, the request's errors, then not_ported for an operation the Rust version does not
 //! compute yet.
+//!
+//! The page gets the answer's text as wq-service writes it (call_text), the bytes the Python version sends: its keys
+//! in the models' order, which the page shows some maps in (a delisting's counts, a run's metrics). Read into a
+//! serde_json Value on the way, they would come out sorted.
 
 use std::path::PathBuf;
 
 use serde_json::{Map, Value};
-use tauri::{AppHandle, Manager};
+use tauri::ipc::Response;
+use tauri::{AppHandle, Manager, Runtime};
 use wq_service::{Context, ErrorBody, Exit, folders};
 
-/// `invoke("op", {name, request})`: the operation's result, or its ErrorBody as the error. It runs off the IPC thread,
-/// since a ported operation may compute for a while.
+/// `invoke("op", {name, request})`: the result's JSON text as raw bytes (an ArrayBuffer in the page), or the
+/// ErrorBody's JSON text as the error (a string in the page). It runs off the IPC thread, since a ported operation
+/// may compute for a while.
+///
+/// Raw bytes rather than a String: a String would be written into JSON a second time (each quote escaped) and read
+/// twice, by Tauri's script and then by the page, which for a long answer (a run's daily rows) costs the most. Tauri
+/// writes an error as JSON, so the ErrorBody comes as a string; it is short.
 #[tauri::command]
-pub async fn op(app: AppHandle, name: String, request: Value) -> Result<Value, Value> {
+pub async fn op<R: Runtime>(app: AppHandle<R>, name: String, request: Value) -> Result<Response, String> {
     let context = context(&app);
-    tauri::async_runtime::spawn_blocking(move || answer(&context, &name, request))
+    let (text, exit) = tauri::async_runtime::spawn_blocking(move || answer(&context, &name, request))
         .await
-        .unwrap_or_else(|error| Err(stopped(&error.to_string())))
+        .unwrap_or_else(|error| stopped(&error.to_string()));
+    match exit {
+        Exit::Ok => Ok(Response::new(text.into_bytes())),
+        _ => Err(text),
+    }
 }
 
 /// What the operations know of the app: the default data root (WeQuant in the user's home folder, which no sync
 /// service takes over as it may take Documents), its settings file, and its own folders, which an uninstall, an update
 /// or a cleanup may delete, so never a data root (inside_app_folder): data, local data, config, cache, logs, and the
 /// program's own folder. It names no data root, so the settings' choice or the default decides.
-pub fn context(app: &AppHandle) -> Context {
+pub fn context<R: Runtime>(app: &AppHandle<R>) -> Context {
     let paths = app.path();
     let own = [
         paths.app_data_dir(),
@@ -44,42 +58,57 @@ pub fn context(app: &AppHandle) -> Context {
     }
 }
 
-/// One operation's answer. A null request is `{}`, as a blank HTTP body is; wq-service would refuse it as wrong_type.
-pub fn answer(context: &Context, name: &str, request: Value) -> Result<Value, Value> {
+/// One operation's answer: its JSON text, the result's or the ErrorBody's, and its exit. A null request is `{}`, as a
+/// blank HTTP body is; wq-service would refuse it as wrong_type.
+pub fn answer(context: &Context, name: &str, request: Value) -> (String, Exit) {
     let request = if request.is_null() {
         Value::Object(Map::new())
     } else {
         request
     };
-    wq_service::call_in(context, name, request)
+    wq_service::call_text(context, name, request)
 }
 
 /// The INTERNAL ErrorBody of an operation that stopped without an answer (it panicked), as the Python version reports
 /// an operation's unexpected failure.
-fn stopped(why: &str) -> Value {
+fn stopped(why: &str) -> (String, Exit) {
     let body = ErrorBody::new(
         Exit::Internal,
         format!("the operation stopped: {why}"),
         Vec::new(),
         true,
     );
-    serde_json::to_value(body).expect("an ErrorBody serializes")
+    (body.to_json(), Exit::Internal)
 }
 
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+    use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponseBody};
+    use tauri::test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets};
+    use tauri::webview::InvokeRequest;
+    use tauri::{App, WebviewWindow, WebviewWindowBuilder};
+    use wq_service::json::JsonValue;
 
     use super::*;
 
+    /// The answer read back, and its exit.
+    fn read(name: &str, request: Value) -> (Value, Exit) {
+        let (text, exit) = answer(&Context::default(), name, request);
+        (serde_json::from_str(&text).expect("the answer is JSON"), exit)
+    }
+
     #[test]
     fn a_ported_operation_answers() {
-        assert!(answer(&Context::default(), "labels", json!({})).unwrap()["error_codes"].is_array());
+        let (labels, exit) = read("labels", json!({}));
+        assert_eq!(exit, Exit::Ok);
+        assert!(labels["error_codes"].is_array());
     }
 
     #[test]
     fn an_operation_not_in_the_rust_version_is_not_ported() {
-        let error = answer(&Context::default(), "data_status", json!({})).unwrap_err();
+        let (error, exit) = read("data_status", json!({}));
+        assert_eq!(exit, Exit::Usage);
         assert_eq!(
             (error["exit"].as_u64(), error["name"].as_str()),
             (Some(2), Some("USAGE"))
@@ -89,19 +118,22 @@ mod tests {
 
     #[test]
     fn an_unknown_operation_says_so() {
-        let error = answer(&Context::default(), "no_such_op", json!({})).unwrap_err();
+        let (error, _) = read("no_such_op", json!({}));
         assert_eq!(error["detail"][0]["code"], "unknown_operation");
     }
 
     #[test]
     fn a_request_must_be_an_object() {
-        let error = answer(&Context::default(), "labels", json!([1])).unwrap_err();
+        let (error, _) = read("labels", json!([1]));
         assert_eq!(error["detail"][0]["code"], "wrong_type");
     }
 
     #[test]
     fn a_null_request_is_an_empty_one() {
-        assert!(answer(&Context::default(), "labels", Value::Null).unwrap()["error_codes"].is_array());
+        assert_eq!(
+            answer(&Context::default(), "labels", Value::Null),
+            answer(&Context::default(), "labels", json!({}))
+        );
     }
 
     /// Tauri reads a command's arguments with serde_json, which refuses 128 levels or more unless a crate turns on
@@ -116,11 +148,114 @@ mod tests {
 
     #[test]
     fn an_operation_that_stopped_is_internal() {
-        let error = stopped("panicked");
+        let (text, exit) = stopped("panicked");
+        assert_eq!(exit, Exit::Internal);
+        let error: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(
             (error["exit"].as_u64(), error["name"].as_str()),
             (Some(70), Some("INTERNAL"))
         );
         assert_eq!(error["message"], "the operation stopped: panicked");
+    }
+
+    /// Answers with maps: labels', and formula_check's for a formula that reads and for one that does not.
+    fn answers() -> [(&'static str, Value); 3] {
+        let formula = |text: &str| json!({"text": text, "period": "day", "role": "condition"});
+        [
+            ("labels", json!({})),
+            ("formula_check", formula("MA(CLOSE, 5) > MA(CLOSE, 20)")),
+            ("formula_check", formula("MA(CLOSE, 5) >")),
+        ]
+    }
+
+    /// The app with the op command on Tauri's mock runtime, and a window of it.
+    fn app() -> (App<MockRuntime>, WebviewWindow<MockRuntime>) {
+        let app = mock_builder()
+            .invoke_handler(tauri::generate_handler![op])
+            .build(mock_context(noop_assets()))
+            .expect("the app builds");
+        let window = WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("the window opens");
+        (app, window)
+    }
+
+    /// What the page gets from invoke("op", {name, request}) through Tauri's IPC: the result's bytes as text (they
+    /// must come raw, not as JSON for Tauri's script to read), or the error's value.
+    fn invoke(window: &WebviewWindow<MockRuntime>, name: &str, request: Value) -> Result<String, Value> {
+        let url = if cfg!(windows) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        };
+        let request = InvokeRequest {
+            cmd: "op".into(),
+            callback: CallbackFn(0),
+            error: CallbackFn(1),
+            url: url.parse().unwrap(),
+            body: InvokeBody::Json(json!({"name": name, "request": request})),
+            headers: Default::default(),
+            invoke_key: INVOKE_KEY.to_string(),
+        };
+        get_ipc_response(window, request).map(|body| match body {
+            InvokeResponseBody::Raw(bytes) => String::from_utf8(bytes).expect("the answer is UTF-8"),
+            InvokeResponseBody::Json(json) => panic!("the answer came as JSON for Tauri to read: {json:.200}"),
+        })
+    }
+
+    /// The page gets call_text's text as it is, the bytes the Python version sends: the result's, and the
+    /// ErrorBody's as the error. Read into a serde_json Value on the way, the keys would come sorted and the bytes
+    /// would differ (the test below holds that they would).
+    #[test]
+    fn the_page_gets_call_text_s_bytes() {
+        let (app, window) = app();
+        let context = context(app.handle());
+        for (name, request) in answers() {
+            let (text, exit) = wq_service::call_text(&context, name, request.clone());
+            assert_eq!(exit, Exit::Ok, "{name}: {text:.200}");
+            assert_eq!(invoke(&window, name, request), Ok(text), "{name}");
+        }
+        let failures = [
+            ("data_status", json!({})),
+            ("no_such_op", json!({})),
+            ("labels", json!([1])),
+            (
+                "formula_check",
+                json!({"text": 5, "period": "day", "role": "condition", "extra": 1}),
+            ),
+        ];
+        for (name, request) in failures {
+            let (text, exit) = wq_service::call_text(&context, name, request.clone());
+            assert_ne!(exit, Exit::Ok, "{name}");
+            assert_eq!(invoke(&window, name, request), Err(Value::String(text)), "{name}");
+        }
+    }
+
+    /// Objects whose keys are not in sorted order, as serde_json's Value would write them.
+    fn unsorted(value: &JsonValue) -> usize {
+        match value {
+            JsonValue::Object(object) => {
+                let keys: Vec<&String> = object.keys().collect();
+                usize::from(!keys.is_sorted()) + object.values().map(unsorted).sum::<usize>()
+            }
+            JsonValue::Array(items) => items.iter().map(unsorted).sum(),
+            _ => 0,
+        }
+    }
+
+    /// Each answer the test above uses has objects in the models' order, not sorted, so that test fails for a shell
+    /// that reads the answer into a serde_json Value.
+    #[test]
+    fn those_answers_have_keys_out_of_sorted_order() {
+        for (name, request) in answers() {
+            let (text, _) = answer(&Context::default(), name, request);
+            let parsed = JsonValue::parse(&text).expect("the answer is JSON");
+            assert!(
+                unsorted(&parsed) > 0,
+                "{name}: every object's keys are sorted: {text:.300}"
+            );
+            let through_value = serde_json::to_string(&serde_json::from_str::<Value>(&text).unwrap()).unwrap();
+            assert_ne!(through_value, text, "{name}");
+        }
     }
 }

@@ -2,7 +2,8 @@
 // the IPC transport on (the dev window's localStorage switch) and gives the page window.__TAURI_INTERNALS__: the
 // operations of the folder step (setup_status, setup_save, folder_check, data_use_home) are answered as the test says
 // (window.__wqFake), the system's folder dialog returns the folder the test chose, and every other operation goes on to
-// `wequant serve` over HTTP, the build's estimate with the App-only bytes added. No job starts (jobs_start is
+// `wequant serve` over HTTP, the build's estimate with the App-only bytes added. op answers as the app's does
+// (src-tauri/src/ops.rs): a result as the raw bytes of its JSON text, an ErrorBody as its JSON text. No job starts (jobs_start is
 // refused), so nothing reaches BaoStock. The real operations are wq-service's; the screens job of the desktop workflow
 // shows the step with them.
 //
@@ -50,6 +51,7 @@ async function fakeApp(page: Page, setup: Setup) {
       let status = { home, home_source: "default", has_data: false, needs_setup: true, setup: {} as Record<string, unknown> };
       const refusal = (code: string, hint: string) => ({ exit: 2, name: "USAGE", message: code, detail: [{ code, message: code, hint }], complete: true });
       let token: Promise<string> | null = null;
+      /** `wequant serve`'s answer as its text; an error's text is thrown. */
       const http = async (name: string, request: unknown) => {
         seen.http.push(name);
         token ??= fetch("/api/token").then((r) => r.json()).then((t: { token: string }) => t.token);
@@ -58,10 +60,11 @@ async function fakeApp(page: Page, setup: Setup) {
           headers: { "content-type": "application/json", "X-WeQuant-Token": await token },
           body: JSON.stringify(request),
         });
-        const body: unknown = await r.json();
-        if (!r.ok) throw body;
-        return body;
+        const text = await r.text();
+        if (!r.ok) throw text;
+        return text;
       };
+      const raw = (text: string) => new TextEncoder().encode(text).buffer;
       const ops: Record<string, (request: Record<string, unknown>) => unknown> = {
         setup_status: () => status,
         setup_save: (request) => {
@@ -80,7 +83,7 @@ async function fakeApp(page: Page, setup: Setup) {
           seen.uses.push(request);
           return { home: request.path, previous: status.home };
         },
-        data_build_estimate: async (request) => ({ ...((await http("data_build_estimate", request)) as object), bytes: (w.__wqFake as { setup: Setup }).setup.need }),
+        data_build_estimate: async (request) => ({ ...JSON.parse(await http("data_build_estimate", request)), bytes: (w.__wqFake as { setup: Setup }).setup.need }),
         jobs_start: () => {
           throw refusal("refused", "the fake app starts no jobs");
         },
@@ -94,7 +97,12 @@ async function fakeApp(page: Page, setup: Setup) {
           if (command === "op") {
             const name = args.name as string;
             const request = (args.request ?? {}) as Record<string, unknown>;
-            return ops[name] ? ops[name](request) : http(name, request);
+            if (!ops[name]) return raw(await http(name, request));
+            try {
+              return raw(JSON.stringify(await ops[name](request)));
+            } catch (e) {
+              throw typeof e === "string" ? e : JSON.stringify(e);
+            }
           }
           if (command === "plugin:dialog|open") {
             seen.dialogs += 1;

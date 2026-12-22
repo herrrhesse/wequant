@@ -81,8 +81,9 @@ BUNDLED_PAGES = [
 # Where the pages come from: the app's own origin (Linux; Windows, where WebView2 serves it as http(s)), else Vite.
 OWN_ORIGINS = ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"]
 DEV_ORIGIN = f"http://127.0.0.1:{WEB_PORT}"
-# The IPC check's lines: `op` answers labels (ported in wq-service), so the command, the capability and the IPC
-# channel work, and the page heard the app's job event and stopped listening.
+# The IPC check's lines: `op` answers labels (ported in wq-service) with raw bytes that are call_text's text, so the
+# command, the capability and the IPC channel work and the page gets the bytes the app sends, and the page heard the
+# app's job event and stopped listening.
 IPC_EXPECTED = ["ipc answered", "event heard"]
 # The update check's line: update_check answered through the real IPC, with a version (newer or not) or with one of the
 # app's own reasons (no_release while GitHub has no release, network without a network). `update refused ...` means
