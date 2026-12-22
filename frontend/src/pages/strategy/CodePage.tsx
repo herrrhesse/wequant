@@ -22,6 +22,7 @@ import { shownName } from "../../strategy/savedName";
 import { clearOpenedNote, peekOpenedNote, useDragging, useDropTargetOf, type ImportAsk } from "../../strategy/fileDrop";
 import { PickOne, readForCode } from "./StrategyFiles";
 import type { ImportPreview } from "../../api/types.gen";
+import { Archived } from "./Archived";
 import { CodeHelp } from "./CodeHelp";
 import { History } from "./History";
 import { Notes, openedNow } from "./Notes";
@@ -204,6 +205,7 @@ export function CodeEditor({ origin, savedCode, initial, opened }: { origin: Ori
           </div>
         </div>
         <Notes warnings={openedNow(opened, text === savedCode)} />
+        {origin && <Archived id={origin.id} />}
         {note && (
           <span role="status" className="small b">
             {note}

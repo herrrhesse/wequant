@@ -16,11 +16,13 @@ import { useLabels } from "../../labels";
 import { follows, setFollow } from "../../local";
 import { href, type Route } from "../../router";
 import { strategyLoc } from "../../strategy/locate";
+import { activeOf, EVERY } from "../../strategy/archived";
 import { PAGE_DRAFT as DRAFT, mendedDraft } from "../../strategy/pageDraft";
 import { blank } from "../../strategy/model";
 import { shownName } from "../../strategy/savedName";
 import { unreadableOf } from "../../strategy/unreadable";
 import { useUi } from "../../ui";
+import { Archived } from "./Archived";
 import { FactorsCard, FiltersCard, ScopeCard, TradeCard } from "./Editor";
 import { ErrPlaces, OtherErrors, type Err } from "./ErrText";
 import { History } from "./History";
@@ -138,7 +140,8 @@ function FileDropLayer() {
 }
 
 function Pages({ route }: { route: Extract<Route, { page: "strategy" }> }) {
-  const list = useCall("strategy_list", {});
+  const list = useCall("strategy_list", EVERY);
+  const active = activeOf(list.data);
   if (route.list) return <MyStrategies />;
   if (route.pick) return <NewStrategy />;
   if (route.fresh) return <Loader key="new" id={null} />;
@@ -147,13 +150,13 @@ function Pages({ route }: { route: Extract<Route, { page: "strategy" }> }) {
   const stored = readLast();
   const unreadable = unreadableOf(list.data);
   const last = stored && (!list.data || [...list.data.rows, ...unreadable].some((r) => r.id === stored)) ? stored : null;
-  const id = route.id || last || list.data?.rows[0]?.id || null;
+  const id = route.id || last || active[0]?.id || null;
   if (!route.id && !last && list.isPending) return <main className="page"><StatusBar /></main>;
   // Which strategies there are is not known: said, not taken for "none" by opening a blank new one.
   if (!route.id && !last && list.isError) return <main className="page"><StatusBar /><OpenFailed error={list.error} head={st.listUnread} /></main>;
   // Nothing saved and nothing begun: start by choosing a blank strategy or a template.
   // With only strategies that do not read, 我的策略 says so instead.
-  if (!route.id && !last && list.data?.rows.length === 0 && !leftOver()) return unreadable.length > 0 ? <MyStrategies /> : <NewStrategy />;
+  if (!route.id && !last && list.data && active.length === 0 && !leftOver()) return unreadable.length > 0 ? <MyStrategies /> : <NewStrategy />;
   return <Loader key={id ?? "new"} id={id} />;
 }
 
@@ -378,6 +381,7 @@ function Editor({ origin, savedSpec, opened }: { origin: Origin | null; savedSpe
         </div>
         <OtherErrors errors={errors} />
         <Notes warnings={warnings} />
+        {origin && <Archived id={origin.id} />}
         {note && (
           <span role="status" className="ok small b">
             {note}

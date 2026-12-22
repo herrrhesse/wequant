@@ -11,6 +11,15 @@ import { st } from "./text";
 /** The strategy opened last (its id): 策略 opens it again. */
 export const LAST = "wequant.strategy.last";
 
+/** An archived strategy is not the one 策略 opens again. */
+export function forgetLast(id: string) {
+  try {
+    if (localStorage.getItem(LAST) === id) localStorage.removeItem(LAST);
+  } catch {
+    // storage unavailable
+  }
+}
+
 /** save: the request's state, whose error the page shows. doSave(content, asNew): a new version of origin, or a strategy
  * of its own (另存为, or nothing saved yet), which then opens. note takes what a save that worked says. keep(draft): the
  * editor's draft, stored as it changes. */

@@ -80,6 +80,7 @@ export const tx = {
   boards: { main: "主板", chinext: "创业板", star: "科创板" } as Record<string, string>,
   weekdays: ["周日", "周一", "周二", "周三", "周四", "周五", "周六"],
   // Saved strategies whose files do not read (strategy/unreadable.ts), where a page would else say there are none.
+  archivedOption: (name: string) => `${name}（已归档）`,
   unreadable: {
     option: (name: string) => `${name}（读不出来）`,
     all: "已保存的策略都读不出来，文件还在，没有被删除。",
