@@ -27,6 +27,8 @@ pub const MAX_RATE_PLACES: i32 = 18;
 pub const MAX_BPS_PLACES: i32 = 14;
 /// The App's limit on the minimum commission, in yuan: 1 万亿元, far inside i64 厘.
 pub const MAX_MIN_COMMISSION: f64 = 1e12;
+/// The App's limit on a run's initial cash, in yuan: 1 万亿元, which leaves its equity room to grow 9,000 times in i64 厘.
+pub const MAX_CASH: f64 = 1e12;
 
 /// Fill price, trading costs and delisted holdings of a run.
 #[derive(Clone, Debug, PartialEq)]
@@ -71,16 +73,14 @@ impl Execution {
         ])
     }
 
-    /// Commission in 厘 on a trade value in 厘: the rate half up to the fen, at least the minimum.
-    pub fn commission(&self, value: i64) -> i64 {
-        let (num, places) = exact(self.commission_rate);
-        to_fen(value, num, places).max(minimum(self.min_commission))
-    }
-
-    /// Slippage in 厘 on a trade value in 厘, half up to the fen.
-    pub fn slippage(&self, value: i64) -> i64 {
-        let (num, places) = exact(self.slippage_bps);
-        to_fen(value, num, places + 4)
+    /// The costs of its trades.
+    pub fn costs(&self) -> Costs {
+        let (slippage, places) = exact(self.slippage_bps);
+        Costs {
+            rate: exact(self.commission_rate),
+            minimum: whole_li(self.min_commission),
+            slippage: (slippage, places + 4),
+        }
     }
 
     /// The checks of __post_init__, in its order, then the App's limits.
@@ -154,6 +154,53 @@ impl Execution {
     }
 }
 
+/// An execution's rates as exact fractions, num / 10^places, read once for all of a run's trades.
+#[derive(Clone, Copy, Debug)]
+pub struct Costs {
+    rate: (i128, i32),
+    /// 厘.
+    minimum: i64,
+    slippage: (i128, i32),
+}
+
+impl Costs {
+    /// Commission in 厘 on a trade value in 厘: the rate half up to the fen, at least the minimum.
+    pub fn commission(&self, value: i64) -> i64 {
+        to_fen(value, self.rate).max(self.minimum)
+    }
+
+    /// Slippage in 厘 on a trade value in 厘, half up to the fen.
+    pub fn slippage(&self, value: i64) -> i64 {
+        to_fen(value, self.slippage)
+    }
+}
+
+/// Why a run cannot start with yuan, in Python's words: not a positive whole number of fen.
+pub fn check_cash(yuan: f64) -> Result<(), String> {
+    if !yuan.is_finite() {
+        return Err(format!("{} is not finite", repr_float(yuan)));
+    }
+    if yuan <= 0.0 || places(yuan) > 2 {
+        return Err(format!("{} is not a positive whole number of fen", repr_float(yuan)));
+    }
+    Ok(())
+}
+
+/// The App's limit on initial cash, which Python does not have.
+pub fn limit_cash(yuan: f64) -> Result<(), String> {
+    if yuan > MAX_CASH {
+        return Err(format!("{} is more than 1e12 yuan", repr_float(yuan)));
+    }
+    Ok(())
+}
+
+/// Initial cash in 厘.
+pub fn initial_cash(yuan: f64) -> Result<i64, String> {
+    check_cash(yuan)?;
+    limit_cash(yuan)?;
+    Ok(whole_li(yuan))
+}
+
 /// The decimal a float is written as (exact): repr's digits as an integer, and the decimal places after the point
 /// (negative for trailing zeros before it); 0.0003 is (3, 4), 1e+16 is (1, -16), 5.0 is (5, 0).
 pub fn decimal(x: f64) -> (u64, i32) {
@@ -185,15 +232,15 @@ fn exact(x: f64) -> (i128, i32) {
     (num, places.max(0))
 }
 
-/// The minimum commission in 厘.
-fn minimum(yuan: f64) -> i64 {
+/// An amount in 厘, a whole number of fen and at most 1e12 yuan.
+fn whole_li(yuan: f64) -> i64 {
     let (digits, places) = decimal(yuan);
     let li = i128::from(digits) * 10i128.pow(u32::try_from(3 - places).expect("a whole number of fen"));
-    i64::try_from(li).expect("at most MAX_MIN_COMMISSION yuan")
+    i64::try_from(li).expect("at most 1e12 yuan")
 }
 
 /// value × num / 10^places in 厘, half up to the fen.
-fn to_fen(value: i64, num: i128, places: i32) -> i64 {
+fn to_fen(value: i64, (num, places): (i128, i32)) -> i64 {
     let den = 10i128.pow(u32::try_from(places).expect("places are not negative")) * i128::from(FEN);
     let fen = (2 * i128::from(value) * num + den) / (2 * den);
     i64::try_from(fen * i128::from(FEN)).expect("a cost below the trade value")

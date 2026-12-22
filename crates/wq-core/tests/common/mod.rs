@@ -2,6 +2,7 @@
 
 #![allow(dead_code)] // each test file uses part of it
 
+pub mod market;
 pub mod section;
 
 use std::fs;
