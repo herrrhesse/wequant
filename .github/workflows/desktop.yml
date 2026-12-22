@@ -274,6 +274,7 @@ jobs:
         working-directory: frontend
         env:
           WQ_BACKEND: rust
+          WQ_BUILD_WQ: "0" # built by the step above
           WQ_DEMO_HOME: ${{ runner.temp }}/demo-home
         run: npm run e2e
       - name: Keep the e2e results and the bridge logs of a failed run

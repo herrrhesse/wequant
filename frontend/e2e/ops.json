@@ -605,6 +605,9 @@
   "data_issues",
   "data_resolve_list",
   "data_status",
+  "expr_indicators",
+  "formula_check",
+  "formula_format",
   "formula_vocab",
   "fs_list",
   "jobs_cancel",
@@ -612,10 +615,15 @@
   "jobs_show",
   "jobs_start",
   "labels",
+  "screen",
   "settings_show",
   "setup_status",
   "storage_cleanup",
-  "storage_usage"
+  "storage_usage",
+  "strategy_list",
+  "strategy_schedule",
+  "strategy_show",
+  "strategy_validate"
  ],
  "flows.spec.ts › data scope: where an index's member list ends, the history backfill says why instead of offering more": [
   "data_calendar",
@@ -654,6 +662,7 @@
   "data_issues",
   "data_resolve_list",
   "data_status",
+  "expr_indicators",
   "formula_vocab",
   "fs_list",
   "jobs_list",
@@ -667,7 +676,8 @@
   "strategy_code_reference",
   "strategy_list",
   "strategy_show",
-  "strategy_templates"
+  "strategy_templates",
+  "strategy_validate"
  ],
  "flows.spec.ts › first-run setup › a build waiting to reach BaoStock again (replayed) says so in Chinese, keeps its bar and still pauses": [
   "@job_events",
