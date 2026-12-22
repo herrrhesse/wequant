@@ -6,6 +6,7 @@ import { call } from "../../api/http";
 import type { PoolDrift, PoolOut, PoolSpec } from "../../api/types.gen";
 import { Help } from "../../components/Help";
 import { PoolEditor } from "../../components/PoolEditor";
+import { Problem, ReadFailed } from "../../components/Problem";
 import { st } from "./text";
 
 /** The pool setting that takes a pool's current list (and leaves any index). */
@@ -17,13 +18,21 @@ export function PoolPicker({ pool, drift, apply, editable = true }: { pool: Pool
   const pools = useCall("pools_list", {});
   const [editing, setEditing] = useState<string | null | undefined>(undefined);
   const stocks = pool?.stocks;
-  const pick = async (id: string) => apply(await call("pools_show", { id }));
+  const [err, setErr] = useState<unknown>(null);
+  const pick = async (id: string) => {
+    setErr(null);
+    try {
+      apply(await call("pools_show", { id }));
+    } catch (e) {
+      setErr(e);
+    }
+  };
   return (
     <div className="pool-picker col tight">
       <div className="row small">
         <select className="select" aria-label="股票池" value={stocks?.pool_id ?? ""} onChange={(e) => e.target.value && void pick(e.target.value)}>
           <option value="" disabled>
-            {pools.data?.rows.length ? "选一个股票池" : "还没有股票池"}
+            {pools.data ? (pools.data.rows.length ? "选一个股票池" : "还没有股票池") : pools.isError ? "股票池没有读出来" : "正在读取…"}
           </option>
           {(pools.data?.rows ?? []).map((p) => (
             <option key={p.id} value={p.id}>
@@ -43,6 +52,8 @@ export function PoolPicker({ pool, drift, apply, editable = true }: { pool: Pool
         )}
         <Help text={st.scope.poolHelp} />
       </div>
+      <ReadFailed of={[pools]} />
+      {err !== null && <Problem error={err} />}
       {stocks && <span className="small sub">{st.scope.fromPool(stocks.pool_name ?? "", stocks.codes.length)}</span>}
       {drift && stocks?.pool_id && (
         <span className="row small warn-text">
