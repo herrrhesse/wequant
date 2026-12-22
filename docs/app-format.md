@@ -153,6 +153,9 @@ App 的数据目录按计算时的形状存放：每个字段一个“交易日 
 - **异常日**（`Panel::anomalies`，Python 的 `Panel.anomalies`）：data_issues 里 bars、adj_factor、daily_status 三张表、日期在 panel 首末交易日之间（两端都含）的行，去掉 action 为 `NOT_ANOMALOUS_ACTIONS` 之一的。每行按 `issue_kinds` 的表得到类别和级别，落在它的日期所在的行（不是交易日就算下一个交易日）和它的代码所在的列；不在本 panel 的代码不算。结果按行、列、种类排序。
   - 种类没有类别时：不认识的种类和 wequant 自己的无类别种类照 Python 的原话报错（“data_issues has anomaly rows of kinds ISSUE_KINDS does not classify: [...]”），读异常日和读受排除影响的矩阵时才报，不在 panel 里的代码也算；只有 App 会记的无类别种类（`code_malformed`、`turn_malformed`、`members_unusable`、`basic_malformed`）不碰任何股票会读的格子，不算异常日，也不报错。Python 读不到 App 的数据目录，这些种类只在 App 的数据里出现，所以这不是和 Python 不同的回答。
 - **排除异常日**（`Load::exclude`，Python 的 `exclude`）：给出的级别按 error、suspicious、notice 的顺序记下，不是这三者之一照 Python 的原话报错（先查日期和代码）。级别在内、类别是 price、volume、bar、limits、status 之一的格子读成没有数据：status 为 MISSING，七个行情字段和涨跌停价为 NaN；复权因子、ST 和上市天数不变，复权价、掩码随之变化。
+- **周线和月线**（`Panel::periods`，Python 的 `Panel.periods`）：自然周（周一到周日）和自然月。一个周期在下一个交易日落进别的周期的那一行结束；最后一行的下一个交易日用 after，没有 after 时估成下一个工作日（numpy 的 `busday_offset`），所以最后一个周期可能还没结束，没结束的周期不算。每只股票在一个周期里有 bar 的日子（status 为 TRADED）合成一根 bar：开盘取第一天，最高取最大，最低取最小，收盘取最后一天，成交量和成交额求和（有一天没有值就是 NaN）；一天都没有就是 NaN。昨收是上一根 bar 的收盘，没有上一根时取这个周期第一天的日线昨收。复权价由复权后的日线合成。`sources` 是每个交易日读哪根 bar：这一天或之前结束的周期里这只股票最近的一根，没有为 -1；`to_days` 把每根 bar 的值放回读它的交易日，这一天自己没有 bar 时为 NaN。
+  - 求和照 numpy 的 `add.reduceat` 的次序：第一天的值加上其余几天的 pairwise 和（少于 8 个从 -0.0 逐个加，否则 8 路累加、两两合并、再加零头），所以和 Python 逐位相同。
+  - Python 从整个日历的缓存里取大多数周期，panel 从周期中间开始时再用自己的日子重算第一个；它取到的每个周期和 panel 自己的日子完全相同，所以 App 全部用 panel 自己的日子合成，结果逐位相同（测试在九个 panel 上比较，包括从周中、月中开始的）。
 
 ## 其他文件
 

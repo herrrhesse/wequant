@@ -8,7 +8,9 @@ Run: uv run python -m tools.fixtures panel
 Synthetic data only (tools/demo_home, seed 7): an ST stock, a suspension, a delisting, a new listing, limit streaks, a
 bonus issue, a dividend, a dropped bar and an index. The App's code axis is ordered by first day and the new listing
 comes last, so a panel of every code shows Python's column order only if the App sorts the codes it holds. A second
-version adds data issues of every anomaly class (ISSUES), which the panels excluding anomaly levels read as missing.
+version adds data issues of every anomaly class (ISSUES), which the panels excluding anomaly levels read as missing, and
+changes bars (_second_version) so that weekly and monthly bars tell apart what the demo's bars cannot.
+Every panel's weeks and months are compared too: their bars, which days read which bar, and bars placed back on days.
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from wequant.data.schema import DATA_ISSUES
 from wequant.data.store import Store
 from wequant.panel import NotInPanel, load_panel
 from wequant.panel.build import PRICE_FIELDS, RAW_FIELDS
+from wequant.panel.periods import ADJUSTED_FIELDS, BAR_FIELDS, PERIODS
 
 CODES = [  # out of order: the panel keeps the order it is given
     "688013.SH",
@@ -55,6 +58,13 @@ PANELS = {  # name: load_panel's start, end, codes, exclude and after
     "every code until a day: the store knows the next": {"end": "2024-06-28"},
     "the last days, the next day given": {"start": "2025-12-01", "codes": CODES[:3], "after": "2026-01-05"},
     "no code": {"codes": []},
+    "some codes, Wednesday to Wednesday": {"start": "2024-03-06", "end": "2024-06-26", "codes": CODES},  # none ended
+    "some codes to a Friday, notices excluded": {  # inside a month, the week ended
+        "start": "2024-02-14",
+        "end": "2024-06-21",
+        "codes": CODES[:5],
+        "exclude": ["notice"],
+    },
 }
 LOAD_ERRORS = [
     {"start": "2024-06-29", "end": "2024-06-30"},  # a weekend
@@ -77,6 +87,7 @@ ISSUES = [  # what the second version adds to data_issues: (table, code, date, k
     ("bars", "600010.SH", "2024-06-03", "price_mismatch", "resolved_corrected"),  # in no panel of some codes
     ("bars", "688013.SH", "2025-06-14", "preclose_odd", "resolved_corrected"),  # a Saturday after some codes' last day
     ("bars", "000041.SZ", "2024-06-03", "price_noted", "duplicate_dropped"),  # an action that marks no anomaly
+    ("bars", "000041.SZ", "2024-06-28", "volume_noted", "resolved_baostock"),  # a panel's last day
     ("securities", "000031.SZ", "2024-06-03", "a_newer_kind", "flagged"),  # a table no anomaly is in
 ]
 UNCLASSIFIED = [  # a third version's rows, each of a kind ISSUE_KINDS does not class or of no anomaly
@@ -103,7 +114,7 @@ def write(out: Path) -> None:
         home, cache, app = scratch / "home", scratch / "cache", scratch / "app"
         demo_home.build(home)
         store = Store(home, clock=lambda: demo_home.STAMP)
-        _add_issues(store, ISSUES)
+        _second_version(store)
         export(home, app, cache=cache, created_at=STAMP, code_version_as=STAMPED)
         expected = {
             "panels": [_panel(store, cache, name, load) for name, load in PANELS.items()],
@@ -160,19 +171,52 @@ def _panel(store: Store, cache: Path, name: str, load: dict) -> dict:
         "index_span": {index: _span(panel.index_span(index)) for index in MEMBERS},
         "index_close": {index: digest(panel.index_close(index), "<f8") for index in INDEXES},
         "rows": [_row(panel, day) for day in ROWS],
+        "periods": {period: _periods(panel, period) for period in PERIODS},
     }
 
 
-def _add_issues(store: Store, rows: list[tuple]) -> None:
-    """Commit a version whose data_issues has rows besides the current version's."""
+def _periods(panel, period: str) -> dict:
+    view = panel.periods(period)
+    floats = {field: view.raw(field) for field in BAR_FIELDS}
+    floats |= {f"adj_{field}": view.adjusted(field) for field in ADJUSTED_FIELDS}
+    floats |= {
+        "to_days:close": view.to_days(view.raw("close")),
+        "to_days:adj_preclose": view.to_days(floats["adj_preclose"]),
+    }
+    return {
+        "dates": [str(day) for day in view.dates],
+        "first_rows": view.first_rows.tolist(),
+        "end_rows": view.end_rows.tolist(),
+        "f64": {key: digest(values, "<f8") for key, values in floats.items()},
+        "i64": {"traded": digest(view.traded, "<i8"), "sources": digest(view.sources(), "<i8")},
+    }
+
+
+def _second_version(store: Store) -> None:
+    """Commit the demo with ISSUES and bars a period view tells apart: the codes' amounts with a fraction no sum of
+    them holds exactly, so a sum in another order differs; a preclose after 000061.SZ's suspension, which spans a
+    week, unlike the close before it (an ex-dividend day), so a week's preclose is the previous bar's close only if
+    taken from it; and a traded day without an amount (a voided one), so its month's amount is unknown."""
+    bars = store.read_table("bars").filter(pl.col("code").is_in(CODES))
+    bars = bars.with_columns(amount=pl.col("amount") + 0.1)
+    voided = (pl.col("code") == "600060.SH") & (pl.col("date") == dt.date(2024, 5, 15))
+    ex_dividend = (pl.col("code") == "000061.SZ") & (pl.col("date") == dt.date(2024, 3, 13))
+    bars = bars.with_columns(
+        amount=pl.when(voided).then(None).otherwise(pl.col("amount")),
+        preclose=pl.when(ex_dividend).then(pl.col("preclose") - 900).otherwise(pl.col("preclose")),
+    )
+    assert bars.filter(voided | ex_dividend).height == 2, "the demo's bars moved"
+    store.commit({}, upsert={"data_issues": _issues(ISSUES), "bars": bars}, reason="demo")
+
+
+def _issues(rows: list[tuple]) -> pl.DataFrame:
     found = [(t, c, dt.date.fromisoformat(d), k, a, None, "panel fixture") for t, c, d, k, a in rows]
-    frame = pl.DataFrame(found, schema={col.name: col.dtype for col in DATA_ISSUES.columns}, orient="row")
-    store.commit({}, upsert={"data_issues": frame}, reason="demo")
+    return pl.DataFrame(found, schema={col.name: col.dtype for col in DATA_ISSUES.columns}, orient="row")
 
 
 def _unclassified(store: Store, cache: Path) -> dict:
     """Python's error for anomaly rows of kinds it does not class: reading them, and reading a grid that excludes."""
-    _add_issues(store, UNCLASSIFIED)
+    store.commit({}, upsert={"data_issues": _issues(UNCLASSIFIED)}, reason="demo")
     panel = load_panel(store=store, cache_dir=cache, **UNCLASSIFIED_LOAD)
     found = []
     for read in (lambda: panel.anomalies, lambda: panel.raw("close")):

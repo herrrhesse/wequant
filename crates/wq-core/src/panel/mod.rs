@@ -4,6 +4,7 @@
 
 mod anomalies;
 mod error;
+mod periods;
 mod select;
 
 use std::ops::Range;
@@ -16,6 +17,7 @@ use wq_store::{Matrix, Security, Store, views};
 
 pub use anomalies::{AnomalyCell, EXCLUDABLE};
 pub use error::{PanelError, Result};
+pub use periods::{Period, PeriodView, period_ends};
 
 /// The raw bar fields, in Python's RAW_FIELDS order.
 pub const RAW_FIELDS: [&str; 7] = ["open", "high", "low", "close", "preclose", "volume", "amount"];
@@ -63,6 +65,7 @@ struct Grids {
     limit_prices: [OnceLock<Matrix<f64>>; 2],
     limit_masks: [OnceLock<Matrix<bool>>; 4],
     anomalies: OnceLock<Vec<AnomalyCell>>,
+    periods: [OnceLock<periods::Frame>; 2],
 }
 
 impl<'s> Panel<'s> {
@@ -313,6 +316,15 @@ impl<'s> Panel<'s> {
             anomalies::cells(self.store, self.dates(), &self.codes, &self.excluded)
         })?;
         Ok(cells)
+    }
+
+    // ------------------------------------------------------------ periods
+
+    /// The panel's ended weeks or months as bars.
+    pub fn periods(&self, period: Period) -> PeriodView<'_, 's> {
+        let at = period as usize;
+        let frame = self.grids.periods[at].get_or_init(|| periods::Frame::new(self.dates(), period, self.after()));
+        PeriodView::new(self, period, frame)
     }
 
     // ------------------------------------------------------------ indexes

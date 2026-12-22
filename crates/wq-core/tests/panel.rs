@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use wq_core::panel::{Load, Panel, PanelError};
+use wq_core::panel::{Load, Panel, PanelError, Period};
 use wq_store::date::{iso, parse_iso};
 use wq_store::roles::Issue;
 use wq_store::{Matrix, Store, VersionMeta, Writer, fields, sha256_hex};
@@ -200,6 +200,9 @@ fn every_panel_reads_what_the_python_panel_reads() {
                 "{name}: close of {index}"
             );
         }
+        for period in [Period::Week, Period::Month] {
+            compared += compare_periods(&panel, period, &case["periods"][period.name()], name);
+        }
         for row in case["rows"].as_array().unwrap() {
             let found = match panel.row(day(&row["day"]).unwrap()) {
                 Ok(at) => json!({"day": row["day"], "row": at}),
@@ -211,8 +214,40 @@ fn every_panel_reads_what_the_python_panel_reads() {
             assert_eq!(found, *row, "{name}");
         }
     }
-    assert_eq!(panels.len(), 7, "every panel of the fixture");
-    assert_eq!(compared, 7 * (17 + 15), "every matrix of every panel was compared");
+    assert_eq!(panels.len(), 9, "every panel of the fixture");
+    assert_eq!(
+        compared,
+        9 * (17 + 15 + 2 * 16),
+        "every matrix of every panel was compared"
+    );
+}
+
+/// A panel's weeks or months against Python's: their rows and days, every bar field, which bar each day reads, and
+/// bars placed back on the days; the number of matrices compared.
+fn compare_periods(panel: &Panel, period: Period, expected: &Value, name: &str) -> usize {
+    let view = panel.periods(period);
+    let label = format!("{name}: {}", period.name());
+    let dates: Vec<String> = view.dates().iter().map(|&d| iso(d)).collect();
+    assert_eq!(dates, strings(&expected["dates"]), "{label}");
+    assert_eq!(json!(view.first_rows()), expected["first_rows"], "{label}");
+    assert_eq!(json!(view.end_rows()), expected["end_rows"], "{label}");
+    let mut compared = 0;
+    for (key, digest) in expected["f64"].as_object().unwrap() {
+        let found = match key.as_str() {
+            "to_days:close" => view.to_days(view.raw("close").unwrap()).unwrap(),
+            "to_days:adj_preclose" => view.to_days(view.adjusted("preclose").unwrap()).unwrap(),
+            field => match field.strip_prefix("adj_") {
+                Some(price) => view.adjusted(price).unwrap().clone(),
+                None => view.raw(field).unwrap().clone(),
+            },
+        };
+        assert_eq!(f64_digest(found.data()), *digest, "{label}: {key}");
+        compared += 1;
+    }
+    let i64s = &expected["i64"];
+    assert_eq!(mask_digest(&view.traded().unwrap()), i64s["traded"], "{label}: traded");
+    assert_eq!(i64_digest(view.sources().unwrap()), i64s["sources"], "{label}: sources");
+    compared + 2
 }
 
 /// Without codes a panel holds every code the version holds, sorted by code, as Python's panel orders them; the
