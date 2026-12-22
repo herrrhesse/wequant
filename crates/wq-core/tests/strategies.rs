@@ -1,5 +1,5 @@
 //! Strategies, executions and backtests read from their forms as wequant reads them: each one's canonical form, key,
-//! identity and hash, weight shares and costs, and each refusal's errors (code, loc, message, path, position, text,
+//! identity and hash, weight shares, Chinese sentence and costs, and each refusal's errors (code, loc, message, path, position, text,
 //! complete), as Python gives them. Where the App refuses an execution only for its own limits (app_limit), the App's
 //! errors are Python's with that one error added.
 
@@ -11,8 +11,9 @@ use wq_core::account::Execution;
 use wq_core::backtest::Backtest;
 use wq_core::canonical::canonical;
 use wq_core::expr::Value;
+use wq_core::strategy::summary::{Number, sentence, summary};
 use wq_core::strategy::{FormError, Key, SpecError, Strategy, identity, weight_shares};
-use wq_store::pytext::repr_float;
+use wq_store::pytext::{repr_float, repr_str};
 
 #[test]
 fn every_strategy_reads_as_python_reads_it() {
@@ -27,6 +28,7 @@ fn every_strategy_reads_as_python_reads_it() {
                 "identity": canonical(&identity(&strategy.form())),
                 "hash": strategy.hash(),
                 "shares": shares,
+                "summary": told(&strategy),
             });
             (strategy.form(), found)
         })
@@ -53,6 +55,24 @@ fn every_backtest_reads_as_python_reads_it() {
     compare("backtests.json", &["execution"], |form| {
         Backtest::from_form(form).map(|backtest| (backtest.form(), json!({"key": backtest.key()})))
     });
+}
+
+/// The strategy's sentence and its fragments, as strategy_fixtures._summary writes Python's.
+fn told(strategy: &Strategy) -> Json {
+    let parts = summary(strategy);
+    let written = |number: &Number| match number {
+        Number::Int(n) => n.to_string(),
+        Number::Float(x) => repr_float(*x),
+        Number::Text(text) => repr_str(text),
+    };
+    let told: Vec<Json> = parts
+        .iter()
+        .map(|p| {
+            let params: Vec<Json> = p.params.iter().map(|(name, n)| json!([name, written(n)])).collect();
+            json!([p.loc, p.text, params])
+        })
+        .collect();
+    json!({"text": sentence(&parts), "parts": told})
 }
 
 /// The trade values in 厘 the fixtures cost (strategy_fixtures.VALUES).
