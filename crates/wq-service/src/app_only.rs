@@ -183,8 +183,9 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          levels), or whose code file is not UTF-8, fails Python reading it (INTERNAL); the App refuses it with \
          hash_mismatch (x@2: its file cannot be read), and a hint naming the version. A saved strategy none of whose \
          versions reads is refused with the versions that do not (x: none of its version files can be read: 1、2), \
-         whether meta.json lists them or not; one without a meta.json that reads is left out of saved_as and named by \
-         strategy_list (unreadable). A version changed by hand, whose file reads, is refused in Python's words",
+         whether meta.json lists them or not; it is left out of saved_as and of strategy_list's rows, where Python \
+         keeps it while its meta.json reads, and named by strategy_list (unreadable). A version changed by hand, whose \
+         file reads, is refused in Python's words",
     ),
     (
         "bad_file",

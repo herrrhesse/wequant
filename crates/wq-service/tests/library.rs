@@ -205,3 +205,33 @@ fn strategy_show_refuses_the_versions_strategy_versions_calls_unreadable_and_no_
         "{unreadable} {by_hand} {beyond} {opened}"
     );
 }
+
+/// The strategies strategy_list names as unreadable are those strategy_show refuses in every version, in the list's
+/// words; every strategy in its rows opens in one version at least.
+#[test]
+fn strategy_list_names_as_unreadable_the_strategies_no_version_of_which_opens() {
+    let ask = |operation: &str, body: Value| -> Value {
+        let (text, _) = call_body(&context("damaged"), operation, body.to_string().as_bytes());
+        serde_json::from_str(&text).unwrap()
+    };
+    let every = ask("strategy_list", serde_json::json!({"archived": true}));
+    let shown = |id: &Value, n: &Value| ask("strategy_show", serde_json::json!({"id": id, "n": n}));
+    for row in every["unreadable"].as_array().unwrap() {
+        let versions = ask("strategy_versions", serde_json::json!({"id": row["id"]}));
+        let numbers = versions["rows"].as_array().cloned().unwrap_or_default();
+        for n in numbers.iter().map(|v| &v["n"]).chain([&Value::Null]) {
+            let detail = &shown(&row["id"], n)["detail"][0];
+            assert_eq!(
+                (&detail["code"], &detail["hint"]),
+                (&row["code"], &row["hint"]),
+                "{} {n}",
+                row["id"]
+            );
+        }
+    }
+    for row in every["rows"].as_array().unwrap() {
+        let versions = ask("strategy_versions", serde_json::json!({"id": row["id"]}));
+        let mut numbers = versions["rows"].as_array().unwrap().iter().map(|v| &v["n"]);
+        assert!(numbers.any(|n| shown(&row["id"], n)["n"] == *n), "{}", row["id"]);
+    }
+}
