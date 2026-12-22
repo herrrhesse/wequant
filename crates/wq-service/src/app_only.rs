@@ -114,7 +114,9 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
         "hash_mismatch",
         "a saved version whose file does not read (not UTF-8 JSON of finite numbers, a lone surrogate, more than 1000 \
          levels) fails Python reading it (INTERNAL); the App refuses it as a file changed after it was saved, in \
-         Python's words",
+         Python's words. A saved strategy whose meta.json is missing or does not read and none of whose version files \
+         reads fails Python too (INTERNAL); the App refuses reading it with hash_mismatch at saved, naming the versions \
+         that do not read (x: none of its version files can be read: 1、2), and leaves it out of saved_as",
     ),
     (
         "bad_file",

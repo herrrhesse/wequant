@@ -153,6 +153,10 @@ def _demo_library(home: Path) -> None:
     _pool(home, "p-same", "同一份", LISTED)
     _pool(home, "p-changed", "改过的", [LISTED[2], "600030.SH", LISTED[0]])
     _save(home, "from-pool", _stocks(LISTED, "p-changed"))
+    _pool(home, "p-reordered", "换过顺序的", LISTED[::-1])  # the copy's codes in another order: no drift
+    _pool(home, "p-repeated", "重复的", LISTED)
+    repeated = home / "pools" / "p-repeated.json"  # a code twice, as no pool book writes it: compared as a set
+    repeated.write_bytes(repeated.read_bytes().replace(b'"000011.SZ"', b'"000011.SZ","600010.SH"'))
     _pool(home, "p-moved", "搬过的", LISTED[:2])
     moved = home / "pools" / "p-moved.json"  # its file says another id: the library answers with that one
     moved.write_bytes(moved.read_bytes().replace(b'"p-moved"', b'"p-elsewhere"'))
@@ -188,6 +192,9 @@ def _demo_requests() -> list[Case]:
         _stocks(LISTED, "p-changed"),
         _stocks(LISTED, "p-gone"),
         _stocks(LISTED, "p-moved"),
+        _stocks(LISTED, "p-reordered"),
+        _stocks(LISTED, "p-repeated"),
+        _stocks([*LISTED, LISTED[0]], "p-same"),  # a code twice in the copy: refused before any drift
         _stocks([*LISTED, *UNLISTED]),  # stocks_not_in_data, 25 named 20 and …
         _stocks([*UNLISTED[:3], LISTED[0]]),  # three named
     ]
@@ -288,6 +295,14 @@ def _damage(home: Path) -> None:
     (lost / "3.json").write_bytes(b'{"top_n": 3, "note": "\\ud800"}\n')
     (lost / "10.json").write_bytes(b"")
     (lost / "99999999999999999999.json").write_bytes((lost / "1.json").read_bytes())
+    all_lost = strategies / "all-lost"  # meta.json damaged and every version file too
+    all_lost.mkdir()
+    (all_lost / "meta.json").write_bytes(b'{"format": 1, "versions": [')
+    (all_lost / "1.json").write_bytes(b"not json\n")
+    (all_lost / "2.json").write_bytes(b'{"top_n": NaN}\n')
+    (all_lost / "10.json").write_bytes(b"")
+    (strategies / "all-lost-no-meta").mkdir()  # no meta.json, its one version file unreadable
+    (strategies / "all-lost-no-meta" / "1.json").write_bytes(b"\xff\n")
     (strategies / "meta-only").mkdir()
     (strategies / "meta-only" / "meta.json").write_bytes(document({"format": 2, "id": "meta-only"}))
     no_name = {"format": 1, "id": "p-no-name", "codes": LISTED, "created_at": STAMP, "modified_at": STAMP}
@@ -334,6 +349,11 @@ def _damaged_cases(twin: Path) -> list[dict]:
             "differs": "bad_file",
         }
     )
+    for id, numbers in (("all-lost", ["1", "2", "10"]), ("all-lost-no-meta", ["1"])):
+        message = f"{id}: none of its version files can be read: {'、'.join(numbers)}"
+        unreadable = ErrorDetail(code="hash_mismatch", message=message, loc=["saved"])
+        row = {"home": "damaged", "operation": "strategy_validate", "body": json.dumps({"saved": {"id": id}})}
+        found.append(row | {"answer": error_body(usage([unreadable])).model_dump_json(), "differs": "hash_mismatch"})
     for id, numbers in (("version-lost", ["2"]), ("versions-lost", ["2", "3", "10", "99999999999999999999"])):
         row = _cases("damaged", twin, [_validate({"saved": {"id": id}})], differs="meta_rebuilt")[0]
         answer = json.loads(row["answer"])

@@ -40,6 +40,7 @@ strategies/ 和 pools/ 是用户文件，不属于任何版本，清理和校验
   - 读不出来的 meta.json（不是 JSON、缺键、值的类型不对，比如 n 写成 1.0）当作没有，各版本从版本文件重建，并给 meta_rebuilt 提示。
   - meta.json 的 format 是大于 1 的整数，说明是更新版本的 WeQuant 保存的：这个策略不出现在 saved_as 里，直接读它时报 bad_file，请用户更新 WeQuant。
   - 读不出来的版本文件（不是 UTF-8 的 JSON、有 NaN 或孤立代理字符、超过 1000 层、文件名里的数字超出 i64）：请求的正是这一版时报 hash_mismatch；meta.json 没列出的，这一版当作没有，saved_as 里也没有，读这个策略时给 version_unreadable 提示，列出读不出来的版本号。
+  - meta.json 没有或读不出来、版本文件又一个都读不出来的策略：saved_as 里没有它，直接读它时报 hash_mismatch，列出读不出来的版本号。文件夹和文件都还在，所以不报“没有这个策略”。
   - 读不出来的股票池文件（不是 JSON、缺键、codes 不是字符串列表）当作用不了的股票池：pool_drift 没有名称，复制的代码全算移出。
 
 ## .bin 文件头

@@ -77,6 +77,8 @@ enum Held {
     Saved(Entry),
     /// Its meta.json's format, newer than FORMAT.
     Newer(String),
+    /// No meta.json to go by and not one version file that reads: those that do not, in order.
+    Unreadable(Vec<String>),
 }
 
 /// The saved strategies under root (<home>/strategies).
@@ -102,7 +104,7 @@ impl Library {
         ids.iter()
             .filter_map(|id| match self.read(id) {
                 Held::Saved(entry) => Some(entry),
-                Held::Nothing | Held::Newer(_) => None,
+                Held::Nothing | Held::Newer(_) | Held::Unreadable(_) => None,
             })
             .collect()
     }
@@ -122,6 +124,10 @@ impl Library {
                 "unknown_strategy",
                 format!("no saved strategy {}", repr_str(id)),
             )),
+            Held::Unreadable(lost) => {
+                let message = format!("{id}: none of its version files can be read: {}", lost.join("、"));
+                Err(NotRead::Spec(SpecError::new("hash_mismatch", Vec::new(), message)))
+            }
             Held::Newer(format) => Err(NotRead::Newer(format!(
                 "{id} was saved by a newer WeQuant: its meta.json has format {format}, this version reads format \
                  {FORMAT}; update WeQuant to read it"
@@ -178,10 +184,10 @@ impl Library {
                 None => lost.push(n.to_string()),
             }
         }
-        if versions.is_empty() {
-            return Held::Nothing;
-        }
         lost.sort_by(|a, b| (a.len(), a).cmp(&(b.len(), b)));
+        if versions.is_empty() {
+            return Held::Unreadable(lost);
+        }
         let read: Vec<i64> = versions.iter().map(|v| v.n).collect();
         let rebuilt = read.iter().filter(|n| !indexed.contains_key(n)).count()
             + indexed.keys().filter(|n| !files.contains_key(n)).count();
