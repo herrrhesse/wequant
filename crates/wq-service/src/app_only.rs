@@ -77,6 +77,37 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          integer constant, not 1e+30) where Python's is out_of_range (must be at most 4611686018427387904, not \
          1000000000000000000000000000000); both answer the request with exit 0",
     ),
+    (
+        "out_of_range",
+        "an execution whose commission rate has more than 18 decimal places, whose slippage has more than 14 (in \
+         basis points) or whose minimum commission is more than 1e12 yuan: Python computes costs with unbounded \
+         fractions and takes it (a rate of 1e-300 is 1/10^300); the App computes with 64-bit amounts in 厘 and 128-bit \
+         products and refuses it at execution.<field> (wq_core::account::execution). The backtest form sends 12 \
+         significant digits, so every rate of 1e-7 or more and every slippage of 0.001 basis points or more is taken",
+    ),
+];
+
+/// Hints of the errors only the App gives, in hints::HINTS' form: their patterns fit no message Python gives, so they
+/// come first without changing a hint of Python's.
+pub const HINTS: &[(&str, Option<&str>, &str, &str)] = &[
+    (
+        "out_of_range",
+        Some("commission_rate"),
+        "decimal places",
+        "佣金率最多 18 位小数，例如万分之三填 0.0003",
+    ),
+    (
+        "out_of_range",
+        Some("slippage_bps"),
+        "decimal places",
+        "滑点最多 14 位小数（按基点计，1 基点是万分之一）",
+    ),
+    (
+        "out_of_range",
+        Some("min_commission"),
+        "more than 1e12 yuan",
+        "最低佣金最多 1 万亿元",
+    ),
 ];
 
 /// Issue kinds only the App records: its merge flags or skips rows where the Python merge stops for a decision, and only
