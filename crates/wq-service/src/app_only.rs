@@ -52,6 +52,8 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
         "too_deep",
         "formula text nesting a few hundred levels of parentheses, calls and signs (330 to 495, by their shape) fails \
          Python's recursion (INTERNAL): the App reads 500 levels and refuses deeper ones (wq_core::formula::MAX_NESTING). \
+         A strategy form whose formula nests that deep (a chain of 3,000 additions, say) fails Strategy.from_form the \
+         same way; the App refuses it with too_deep at the formula. \
          A formula whose tree is 256 levels deep (about 100 on Windows) fails Python building formula check's answer, \
          as pydantic validates its tree, a JsonValue, no deeper (INTERNAL): the App answers the check. A form nesting \
          deeper than 9,996 levels (about 3,000 on Windows) fails expr check's json.loads (INTERNAL): the App reads on \
@@ -76,6 +78,12 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          field's number as serde_json holds it, such an int as a float, so the form's error is needs_integer (must be an \
          integer constant, not 1e+30) where Python's is out_of_range (must be at most 4611686018427387904, not \
          1000000000000000000000000000000); both answer the request with exit 0",
+    ),
+    (
+        "unknown_key",
+        "a formula object in a strategy form ({text, period, tree}) with more than one key it does not have: Python names \
+         one of them, picked by a set's order, which varies with PYTHONHASHSEED; the App always names the first in the \
+         form. With one unknown key both name it",
     ),
     (
         "out_of_range",

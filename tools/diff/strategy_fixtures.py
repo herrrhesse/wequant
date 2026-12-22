@@ -34,6 +34,7 @@ def documents(rng: random.Random) -> dict[str, list]:
         "strategies.json": [_strategy_case(form) for form in _strategies(rng)],
         "executions.json": [_execution_case(form) for form in _executions(rng)],
         "backtests.json": [_backtest_case(form) for form in _backtests(rng)],
+        "sums.json": [{"values": [repr(x) for x in values], "sum": repr(sum(values))} for values in _sums(rng)],
     }
 
 
@@ -338,6 +339,36 @@ def _picked() -> list[object]:
 
 def _strategies(rng: random.Random) -> list[object]:
     return [form for _, form in examples()] + _picked() + [_random_strategy(rng) for _ in range(3000)]
+
+
+# ------------------------------------------------------------ sum()
+
+INF, NAN = float("inf"), float("nan")
+
+
+def _sums(rng: random.Random) -> list[list[float]]:
+    """Lists of floats for CPython 3.12's sum(): 0 + the first, then Neumaier's compensation of the rest, added at the
+    end only when it is finite and not zero. sum([]) is the int 0."""
+    picked = [
+        [], [-0.0], [-0.0, -0.0], [-0.0, 1.0], [1.0, -0.0], [0.0, -0.0], [-0.0, -0.0, -0.0], [-1.0, 1.0],
+        [INF], [-INF], [INF, -INF], [NAN], [1.0, NAN], [NAN, INF], [INF, 1.0], [1.0, INF], [-INF, 1e308, 1e308],
+        [1e308, 1e308], [1e308, 1e308, -1e308], [-1e308, -1e308, 1e308], [1e308, -1e308, 1e308],
+        [1e16, 1.0, -1e16], [1.0, 1e100, 1.0, -1e100], [1e100, 1.0, -1e100, 1e-100], [0.1] * 10, [0.1, 0.2, 0.3],
+        [1e16, 1.0, 1.0], [-1e16, -1.0, 1e16], [5e-324, 5e-324], [5e-324, -5e-324], [2.0**53, 1.0, 1.0],
+        [1.7976931348623157e308, 9.979201547673598e291], [1e308, 1e292, -1e308], [3.0, 1e16, -1e16, 1e-16],
+    ]  # fmt: skip
+    drawn = []
+    for _ in range(300):
+        n = rng.choice([2, 3, 5, 10, 100, 1000])
+        values = [rng.choice([-1, 1]) * 10.0 ** rng.uniform(-20, 20) * rng.random() for _ in range(n)]
+        if rng.random() < 0.3:  # large terms that cancel, leaving the small ones
+            big = [rng.choice([-1, 1]) * 10.0 ** rng.uniform(10, 300) for _ in range(rng.randrange(1, 4))]
+            values += big + [-x for x in big]
+            rng.shuffle(values)
+        if rng.random() < 0.1:
+            values[rng.randrange(n)] = rng.choice([-0.0, INF, -INF, NAN])
+        drawn.append(values)
+    return picked + drawn
 
 
 # ------------------------------------------------------------ executions and backtests
