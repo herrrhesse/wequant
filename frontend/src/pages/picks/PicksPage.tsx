@@ -44,13 +44,14 @@ export function PicksPage({ route }: { route: PicksRoute }) {
   const ui = useUi();
   const L = useLabels();
   const list = useCall("strategy_list", {});
-  const calendar = useCall("data_calendar", {});
   const stored = readPageDraft();
   // What is computed is what the selector shows: the draft when asked for, or when nothing is saved yet.
   const useDraft = !!stored && (route.draft || (!route.id && list.isSuccess && list.data.rows.length === 0));
   const d = useDraft ? stored : null;
   const id = useDraft ? null : (route.id ?? list.data?.rows[0]?.id ?? null);
   const nothing = list.isSuccess && list.data.rows.length === 0 && !stored && !route.id;
+  // Only with something to pick from: without it the page shows no decision day.
+  const calendar = useCall("data_calendar", id || d ? {} : null);
   const saved = useCall("strategy_show", id ? { id, n: route.n } : null);
   const base: StrategySpec | null = d?.spec ?? saved.data?.strategy ?? null;
   const baseName = d?.name ?? saved.data?.name ?? "";
@@ -129,6 +130,7 @@ export function PicksPage({ route }: { route: PicksRoute }) {
               onChange={(e) => setDate(e.target.value)}
             />
           </label>
+          {calendar.isError && <span className="small warn-text">交易日历没有读出来，不知道能选哪些日期；留空就按数据的最新一天选股。</span>}
           <button type="button" className="btn acc" disabled={!!gap || (!id && !useDraft)} onClick={() => go({ id, draft: useDraft, date: date || null })}>
             选股
           </button>
