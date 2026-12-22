@@ -748,8 +748,9 @@ fn the_validator_finds_bad_headers() {
 
 #[test]
 fn the_validator_finds_values_out_of_range_and_fields_that_disagree() {
-    let cases: [(&str, &str, Damage); 5] = [
+    let cases: [(&str, &str, Damage); 6] = [
         ("status", "outside the field's range", |b| b[64] = 7),
+        ("st", "outside the field's range", |b| b[64] = 2),
         ("open", "outside the field's range", |b| {
             b[64..68].copy_from_slice(&(-5i32).to_le_bytes())
         }),
@@ -1550,8 +1551,8 @@ fn a_versions_issues_read_back() {
     let issues = store.issues().unwrap();
     assert_eq!(issues.len(), 1);
     assert_eq!(
-        crate::roles::issue_level(&issues[0].kind),
-        Some(crate::roles::IssueLevel::Suspicious)
+        crate::issue_kinds::issue_level(&issues[0].kind),
+        Some(crate::issue_kinds::IssueLevel::Suspicious)
     );
     assert!(!issues[0].counts_as_error());
     let unknown = crate::roles::Issue {
@@ -1602,10 +1603,11 @@ fn the_preclose_summary_counts_each_source_with_beijing_apart() {
 }
 
 /// The level table of docs/app-format.md ("data_issues 的级别"): every kind in backticks of a row, with its level.
-fn documented_levels() -> BTreeMap<String, String> {
+/// The App kinds' level and class as docs/app-format.md's table gives them (none: "无").
+fn documented_levels() -> BTreeMap<String, (String, String)> {
     let docs = include_str!("../../../docs/app-format.md");
     let table = docs
-        .split("| 种类 | 级别 | 理由 |")
+        .split("| 种类 | 级别 | 类别 | 理由 |")
         .nth(1)
         .expect("the docs have the level table");
     let rows = table.lines().skip(2).take_while(|line| line.starts_with('|'));
@@ -1614,7 +1616,9 @@ fn documented_levels() -> BTreeMap<String, String> {
         let cells: Vec<&str> = row.split('|').map(str::trim).collect();
         for kind in cells[1].split('`').skip(1).step_by(2) {
             assert!(
-                levels.insert(kind.to_string(), cells[2].to_string()).is_none(),
+                levels
+                    .insert(kind.to_string(), (cells[2].to_string(), cells[3].to_string()))
+                    .is_none(),
                 "{kind} twice"
             );
         }
@@ -1623,10 +1627,14 @@ fn documented_levels() -> BTreeMap<String, String> {
 }
 
 #[test]
-fn every_app_kind_has_the_level_the_docs_give_it() {
-    let levels = crate::roles::APP_ISSUE_KINDS
-        .iter()
-        .map(|(kind, level)| (kind.to_string(), level.name().unwrap_or("none").to_string()));
+fn every_app_kind_has_the_level_and_class_the_docs_give_it() {
+    let levels = crate::issue_kinds::APP_ISSUE_KINDS.iter().map(|k| {
+        let level = k.level.name().unwrap_or("none").to_string();
+        (
+            k.kind.to_string(),
+            (level, k.anomaly.map_or("无", |a| a.name()).to_string()),
+        )
+    });
     assert_eq!(levels.collect::<BTreeMap<_, _>>(), documented_levels());
 }
 

@@ -18,6 +18,7 @@ mod encode;
 mod error;
 pub mod fields;
 pub mod header;
+pub mod issue_kinds;
 mod lock;
 mod mmap;
 pub mod npy;

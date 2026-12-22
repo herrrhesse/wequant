@@ -16,7 +16,7 @@ use wq_data::merge::{self, CHECKS, CONFLICTS, KINDS, MergeError, Params, RawInpu
 use wq_source::Table;
 use wq_store::date::parse_iso;
 use wq_store::delistings;
-use wq_store::roles::issue_level;
+use wq_store::issue_kinds::issue_level;
 use wq_store::version::VERSION_FORMAT;
 use wq_store::{GridElement, Store, read_version};
 

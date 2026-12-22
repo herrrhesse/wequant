@@ -302,24 +302,26 @@ data_issues 的 JSON 行：`{"table","code","date","kind","action","detail","sou
 
 **data_issues 的级别。** App 里级别只起这一个作用：error 级的问题决定候选能不能当、会不会作废。其余三级（suspicious、notice、none）只用来显示。
 
-- wequant 有的种类，级别照 `wequant.data.schema.ISSUE_KINDS`，一个不改。`wq-store` 里有同一张表（`roles::ISSUE_KINDS`），tools 的测试核对两边逐项相同。`close_preclose_off`、`event_missing` 这类单只股票、单个格子的问题是 suspicious，只标记，不作废候选。
-- 只有 App 的合并会记的种类，另列在 `roles::APP_ISSUE_KINDS`，和 wequant 的种类不重名。每种按意思最接近的 wequant 种类定级：
+- wequant 有的种类，级别和异常类别照 `wequant.data.schema.ISSUE_KINDS`，一个不改。`wq-store` 里有同一张表（`issue_kinds::ISSUE_KINDS`：记在哪张表、是不是状态、异常类别、级别），tools 的测试核对两边逐项相同。`close_preclose_off`、`event_missing` 这类单只股票、单个格子的问题是 suspicious，只标记，不作废候选。
+- 只有 App 的合并会记的种类，另列在 `issue_kinds::APP_ISSUE_KINDS`，和 wequant 的种类不重名。每种按意思最接近的 wequant 种类定级别和异常类别（类别决定 panel 排除异常日时这一格算不算，见“Panel 的行和列”）：
 
-| 种类 | 级别 | 理由 |
-| --- | --- | --- |
-| `price_order` | error | 开高低收互相矛盾、原样保留，至少一个价格是错的，同 `own_price_order` |
-| `price_differs`、`volume_differs`、`amount_differs`、`source_differs` | suspicious | 补数据时 BaoStock 的值和已存的不一致，保留已存的值，不知道哪边对，同 `volume_mismatch`、`preclose_mismatch` |
-| `row_malformed`、`price_missing` | suspicious | 行被丢掉，那天读成缺数据，同 `off_scale` |
-| `outside_span` | suspicious | 股票存续区间外有成交的行被丢掉，可能是区间本身不对 |
-| `duplicate_row` | suspicious | 同一天重复的行，内容不同时整天丢掉，同 `own_row_dropped` |
-| `status_malformed` | suspicious | 状态行读不出被丢掉，那天的停牌和 ST 读成未知 |
-| `index_row_malformed` | suspicious | 指数日线的行被丢掉，那天读成缺数据，同 `off_scale` |
-| `members_unusable` | suspicious | 成分名单没用上，成分区间可能过时 |
-| `basic_malformed`、`factor_unusable` | notice | 保留已存的值，什么都没算错；如果因此漏了除权，`event_missing` 会另外记下 |
-| `code_malformed` | none | 不是沪深股票的行（代码读不出，或是 B 股、基金），不碰任何股票的格子，同 `invalid_member_code` |
-| `turn_malformed` | none | 换手率还不是回测会读的字段 |
+| 种类 | 级别 | 类别 | 理由 |
+| --- | --- | --- | --- |
+| `price_order` | error | price | 开高低收互相矛盾、原样保留，至少一个价格是错的，同 `own_price_order` |
+| `price_differs`、`source_differs` | suspicious | price | 补数据时 BaoStock 的价格和已存的不一致，保留已存的值，不知道哪边对，同 `preclose_mismatch` |
+| `volume_differs`、`amount_differs` | suspicious | volume | 补数据时 BaoStock 的成交量、成交额和已存的不一致，保留已存的值，不知道哪边对，同 `volume_mismatch` |
+| `row_malformed`、`price_missing` | suspicious | gap | 行被丢掉，那天读成缺数据，同 `off_scale` |
+| `outside_span` | suspicious | gap | 股票存续区间外有成交的行被丢掉，可能是区间本身不对 |
+| `duplicate_row` | suspicious | gap | 同一天重复的行，内容不同时整天丢掉，同 `own_row_dropped` |
+| `status_malformed` | suspicious | status | 状态行读不出被丢掉，那天的停牌和 ST 读成未知 |
+| `index_row_malformed` | suspicious | gap | 指数日线的行被丢掉，那天读成缺数据，同 `off_scale` |
+| `members_unusable` | suspicious | 无 | 成分名单没用上，成分区间可能过时 |
+| `basic_malformed` | notice | 无 | 保留已存的值，什么都没算错 |
+| `factor_unusable` | notice | adjustment | 保留已存的值，什么都没算错；如果因此漏了除权，`event_missing` 会另外记下 |
+| `code_malformed` | none | 无 | 不是沪深股票的行（代码读不出，或是 B 股、基金），不碰任何股票的格子，同 `invalid_member_code` |
+| `turn_malformed` | none | 无 | 换手率还不是回测会读的字段 |
 
-wq-data 的测试保证合并能记的每一种都有级别；wq-store 的测试把这张表和 `roles::APP_ISSUE_KINDS` 逐项核对，改级别要两边一起改。不认识的 kind 级别未知，按 error 级算（比如更新的 WeQuant 写的种类）。
+wq-data 的测试保证合并能记的每一种都有级别；wq-store 的测试把这张表和 `issue_kinds::APP_ISSUE_KINDS` 逐项核对，改级别或类别要两边一起改。不认识的 kind 级别未知，按 error 级算（比如更新的 WeQuant 写的种类）。
 
 **作废。** 候选出了下面任一情况，就记进 `ruled_out`，去掉候选标记，它不再有角色就被删除，然后马上按上面的规则重新选：
 
