@@ -25,6 +25,10 @@ tauri-plugin-dialog = "2.9.0"
 tauri-plugin-updater = "2.14.1"
 wq-service = { path = "../crates/wq-service" }
 
+[dev-dependencies]
+# Tauri's mock runtime (tauri::test): src/ops.rs's tests call the op command through its IPC.
+tauri = { version = "2.13.0", features = ["test"] }
+
 [features]
 # CI only: the app updates itself from the endpoint in WQ_UPDATE_TEST and says how it went (src/update_test.rs).
 update-test = []

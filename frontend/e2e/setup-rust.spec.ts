@@ -1,10 +1,12 @@
 // The desktop app's first-run folder step against wq-service's own setup_status, setup_save, folder_check and
-// data_use_home (WQ_BACKEND=rust only; e2e/setup-app.spec.ts shows the step's every case with a scripted backend).
-// A fake app in the browser turns the IPC transport on and sends every operation to the first-run bridge (no data
-// root named, so wq finds it as the App does: WeQuant in the sandbox's home folder, then the one the settings file
-// names); only the system's folder dialog is faked, returning the folder the test chose. The folders are real ones in
-// the sandbox scripts/e2e.mjs makes: the Python demo home, its export to the App format, one of the fake App's own
-// folders (--protected), and the default folder, not made yet. Each test starts with no settings and no default folder.
+// data_use_home (WQ_BACKEND=rust only; e2e/setup-app.spec.ts shows the step's every case with a scripted backend). A
+// fake app in the browser turns the IPC transport on and sends every operation to the first-run bridge (no data root
+// named, so wq finds it as the App does: WeQuant in the sandbox's home folder, then the one the settings file names),
+// its answer handed on as the app's op hands it (src-tauri/src/ops.rs): a result as the raw bytes of its JSON text, an
+// ErrorBody as its JSON text; only the system's folder dialog is faked, returning the folder the test chose. The
+// folders are real ones in the sandbox scripts/e2e.mjs makes: the Python demo home, its export to the App format, one
+// of the fake App's own folders (--protected), and the default folder, not made yet. Each test starts with no settings
+// and no default folder.
 import type { Page } from "@playwright/test";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -40,9 +42,9 @@ async function app(page: Page) {
         headers: { "content-type": "application/json", "X-WeQuant-Token": await token },
         body: JSON.stringify(request),
       });
-      const body: unknown = await r.json();
-      if (!r.ok) throw body;
-      return body;
+      const text = await r.text();
+      if (!r.ok) throw text;
+      return new TextEncoder().encode(text).buffer;
     };
     w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => undefined };
     let next = 1;
@@ -107,7 +109,7 @@ test("App 首次启动 on wq-service: a folder inside one of the App's own (--pr
       await app.invoke("op", { name: "folder_check", request: { path } });
       return null;
     } catch (e) {
-      return (e as { detail?: { code: string; hint?: string | null }[] }).detail?.[0] ?? null;
+      return (JSON.parse(e as string) as { detail?: { code: string; hint?: string | null }[] }).detail?.[0] ?? null;
     }
   }, inside);
   expect(why?.code).toBe("inside_app_folder");
