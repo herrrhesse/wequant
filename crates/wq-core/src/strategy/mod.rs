@@ -2,19 +2,23 @@
 //! canonical form and a hash.
 
 mod checks;
+mod choose;
 pub mod compile;
 pub mod errors;
 pub mod form;
 mod section;
+mod select;
 #[allow(clippy::module_inception)] // the module of strategy.py, as its siblings follow their Python modules
 mod strategy;
 pub mod summary;
 
 pub use checks::{POOL_BOARDS, RESERVED};
+pub use choose::{Choice, choose};
 pub use errors::{FormError, Key, Position, SpecError, SpecErrors};
 pub use form::{Date, FORMULA, Int, Source, Sourced, identity};
-pub use section::{py_sum, weight_shares};
+pub use section::{Evaluated, Named, Percentiles, Section, cross_section, percentiles, py_sum, weight_shares};
+pub use select::{SelectError, select};
 pub use strategy::{
-    Condition, Factor, Filter, Group, MODES, PERIODS, PREFERS, Pool, SELL_MODES, SH_SZ, STRATEGY_VERSION, Sell, Stocks,
-    Strategy, WEIGHTINGS,
+    Condition, Factor, Filter, Group, MODES, PERIODS, PREFERS, Pool, SELL_MODES, SH_SZ, STRATEGY_VERSION, Sell, Step,
+    Stocks, Strategy, WEIGHTINGS,
 };
