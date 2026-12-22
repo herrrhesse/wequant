@@ -124,6 +124,8 @@ def _syntax() -> list[str]:
         "_1",
         "0b1",
     )
+    numbers += ("35%", "57%", "70%", "6.2%", "17.5%")  # not what 0.01 times them gives
+    numbers += (hex(10**4300 - 1),)  # the longest whose decimal digits Python writes
     numbers += ("0o7", "0x", "0xg", "1e5.5", "5%%", "0.1f", "10px", "1 000", "- 5", "+-5", "+.5e1", "0.1.", "1..2", "+")
     found += [f'{{"max_weight": {number}}}' for number in numbers]
     found += [f"[{number}]" for number in numbers[:12]]
@@ -210,7 +212,23 @@ def _structure() -> list[str]:
         "true",
         "5.5",
     )
-    values += ("False", "1e3", [], [1], {}, {"a": 1}, "x" * 30, 10**18, "2024-01-02", "week", 0.5, 1.0, "１.５")
+    values += (
+        "False",
+        "1e3",
+        [],
+        [1],
+        {},
+        {"a": 1},
+        "x" * 20,
+        "x" * 21,
+        "x" * 30,
+        10**18,
+        "2024-01-02",
+        "week",
+        0.5,
+        1.0,
+        "１.５",
+    )
     for key in ("top_n", "max_weight", "period", "anchor", "filters", "factors", "universe", "formula", "pool", "sell"):
         found += [changed(**{key: value}) for value in values if _answered(key, value)]
     for key in ("exclude_st", "min_list_days", "index", "boards", "stocks"):
@@ -504,7 +522,9 @@ def _sanity() -> list[str]:
         changed(filters=[{"name": "g", "conditions": [off], "enabled": False}]),
     ]
     found += [
-        changed(max_weight=w, top_n=n) for w in (0.1, 0.2, 0.05, 0.19999999999, 0.333333) for n in (1, 3, 5, 1000)
+        changed(max_weight=w, top_n=n)
+        for w in (0.1, 0.2, 0.05, 0.19999999999, 0.333333, 0.999999999)
+        for n in (1, 3, 5, 1000)
     ]
     found += [
         changed(band=b)
@@ -736,7 +756,9 @@ def files() -> list[tuple[str, str]]:
         " .json",
         "é.json",
     )
-    names += ("a", "动量.wqstrategy", "a/./", "a/..", "//x.y")
+    names += ("a", "动量.wqstrategy", "a/./", "a/..")
+    names += ("//x.y", "///x.y", "C:x.y", "C:/x.y", "C:\\a\\x.y", "C:", "a:b:c.y")  # Windows: drives and shares
+    names += ("\\\\srv\\x.y", "\\\\srv\\share\\x.y", "//srv/share", "\\\\?\\C:\\x.y", "\\\\?\\UNC\\srv\\share\\x.y")
     found = [(one, name) for name in names]
     wrapped = {"name": "新策略", "strategy": BASE}
     old = {"note": "第一版", "strategy": BASE | {"top_n": 3}}
@@ -807,6 +829,7 @@ def files() -> list[tuple[str, str]]:
     ]
     found += [("😀" + one, "a.json"), ('[{"name": "😀", "strategy": {"topn": 5}}, {"topn": 5}]', "a.json")]
     found += [(text([1] * 500), "a.json"), (text([1] * 501), "a.json"), (" " * (2 * 1024 * 1024 + 1), "a.json")]
+    found += [(" " * 2_150_000, "a.json")]  # 2.1 MB in 1024s, 2.0 in anything larger
     found += [("[]" + " " * 199_998, "a.json"), ("[]" + " " * 199_999, "a.json")]
     return found
 

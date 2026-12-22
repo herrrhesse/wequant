@@ -191,7 +191,7 @@ def _numbers() -> list[Differing]:
     """Hexadecimal numbers Python fails to write as decimal ones: more digits than an int's text has, or a float."""
     advice = "请写成普通的十进制数，例如 0.5"
     found = []
-    for number in ("0x" + "f" * 5000, "0x" + "f" * 400 + "%"):
+    for number in ("0x" + "f" * 5000, hex(10**4300), "0x" + "f" * 400 + "%"):
         code = f'{{"top_n": {number}}}'
         params = {"number": number, "advice": advice}
         text = issue("error", "syntax", "json_bad_number", params).text

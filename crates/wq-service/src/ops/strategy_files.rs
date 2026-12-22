@@ -78,11 +78,32 @@ fn item(held: Held, name: String, saved: &Listed) -> ImportItem {
 
 /// Path(file_name).stem, which names a strategy the file leaves unnamed; 策略 when it has none.
 fn stem(file_name: &str) -> &str {
-    let mut parts = file_name.split(std::path::is_separator);
+    let path = if cfg!(windows) {
+        after_drive(file_name)
+    } else {
+        file_name
+    };
+    let mut parts = path.split(std::path::is_separator);
     let name = parts.rfind(|part| !["", "."].contains(part)).unwrap_or("策略");
     match name.rfind('.') {
         Some(dot) if 0 < dot && dot < name.len() - 1 => &name[..dot],
         _ => name,
+    }
+}
+
+/// What follows the drive (C:) or the share (//server/share) of a Windows path, as ntpath.splitroot reads them; nothing
+/// follows a share without its second name.
+fn after_drive(path: &str) -> &str {
+    let separator = |c: char| ['/', '\\'].contains(&c);
+    if path.starts_with(separator) && path[1..].starts_with(separator) {
+        let start = path.get(..8).map(|start| start.replace('/', "\\").to_uppercase());
+        let names = if start.as_deref() == Some(r"\\?\UNC\") { 8 } else { 2 };
+        return path[names..].splitn(3, separator).nth(2).unwrap_or_default();
+    }
+    let mut chars = path.chars();
+    match (chars.next(), chars.next()) {
+        (Some(_), Some(':')) => chars.as_str(),
+        _ => path,
     }
 }
 
@@ -91,4 +112,31 @@ fn free(wanted: &str, taken: &HashSet<String>) -> String {
     let numbered = (2..).map(|n| format!("{wanted} ({n})"));
     let mut names = std::iter::once(wanted.to_string()).chain(numbered);
     names.find(|name| !taken.contains(name)).expect("one of them is free")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::after_drive;
+
+    /// PureWindowsPath's drive cut off; the fixture's file names compare the whole of it in Windows' CI.
+    #[test]
+    fn a_windows_path_goes_on_after_its_drive_or_share() {
+        let cases = [
+            ("x.y", "x.y"),
+            ("é:x.y", "x.y"),
+            (r"C:\a\x.y", r"\a\x.y"),
+            ("a:b:c.y", "b:c.y"),
+            (r"\x.y", r"\x.y"),
+            ("//x.y", ""),
+            ("///x.y", ""),
+            (r"\\srv\x.y", ""),
+            (r"\\srv\share\a/x.y", "a/x.y"),
+            (r"\\?\C:\x.y", "x.y"),
+            (r"\\?\UNC\srv\x.y", ""),
+            ("//?/unc/srv/share/x.y", "x.y"),
+        ];
+        for (path, rest) in cases {
+            assert_eq!(after_drive(path), rest, "{path}");
+        }
+    }
 }
