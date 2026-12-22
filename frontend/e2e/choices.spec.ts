@@ -139,8 +139,26 @@ test("strategy editor 权重: from 公式 to another the strategy still checks a
 const draft = (page: Page, d: Record<string, unknown>) => page.addInitScript((v) => sessionStorage.getItem("left") ?? (sessionStorage.setItem("left", "1"), localStorage.setItem("wequant.strategy.draft", v)), JSON.stringify(d));
 
 test("a draft an earlier version left with a formula beside 等权 saves as it is on opening, of a saved strategy or a new one, and 回测 takes it", async ({ page, request }) => {
-  const kept = { pool: { index: "000300.SH" }, factors: [factor], top_n: 19, weighting: "equal" };
+  const kept = {
+    pool: { index: "000300.SH", exclude_st: true, min_list_days: 60 },
+    filters: [
+      { name: "价格", expr: ["GT", "close", 1], enabled: false },
+      { name: "组", mode: "any", conditions: [{ name: "甲", expr: { text: "C > 2 { 注释 }", period: "week" } }, { name: "乙", expr: ["LT", "close", 500] }] },
+    ],
+    factors: [factor, { name: "公式因子", expr: { text: "C/REF(C,5)-1", period: "day" }, prefer: "low", weight: 0.5 }],
+    top_n: 19,
+    backups: 3,
+    hold_rank: 30,
+    period: "month",
+    max_weight: 0.2,
+    band: 0.1,
+    weighting: "equal",
+    sell: { mode: "rebalance", stop_loss: 0.1, max_hold_days: 40 },
+  };
   const left = { ...kept, top_n: 20, formula: { text: "1/C", period: "day" } };
+  // Only the unused formula goes; everything else stays as it was left.
+  const mended = { ...left, formula: null };
+  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem("wequant.strategy.draft")!) as { id: string | null; name: string; spec: unknown });
   // The backend has never saved such a strategy: only a draft can be one.
   expect((await request.post("api/strategy_save", { data: { strategy: left, name: `不收-${STAMP}` } })).status()).toBe(422);
   const id = await saved(request, "旧草稿", kept);
@@ -150,10 +168,18 @@ test("a draft an earlier version left with a formula beside 等权 saves as it i
   const form = page.getByRole("region", { name: "新建回测" });
   await expect(form.getByRole("button", { name: "开始回测" })).toBeEnabled();
   await expect(form.getByRole("note", { name: "为什么不能回测" })).toHaveCount(0);
+  await form.getByLabel("开始日").fill(RANGE.start);
+  await form.getByLabel("结束日").fill(RANGE.end);
+  const started = page.waitForRequest("**/api/jobs_start");
+  await form.getByRole("button", { name: "开始回测" }).click();
+  expect((await started).postDataJSON().request.strategy).toEqual(mended);
+  await expect(page).toHaveURL(/run=[0-9a-f]+/, { timeout: 90_000 });
   await page.goto(`#/strategy?id=${id}`);
   const state = page.locator(".strat-bar .state");
   const save = page.locator(".strat-bar").getByRole("button", { name: "保存", exact: true });
   await expect(state).toHaveText("草稿：有未保存的修改");
+  expect(await stored()).toMatchObject({ id, name: `旧草稿-${STAMP}` });
+  expect((await stored()).spec).toEqual(mended);
   await save.click();
   await expect(state).toHaveText("已保存");
   expect((await (await request.post("api/strategy_show", { data: { id } })).json()).strategy).toMatchObject({ top_n: 20, weighting: "equal", formula: null });
@@ -162,6 +188,14 @@ test("a draft an earlier version left with a formula beside 等权 saves as it i
   await page.goto("#/strategy?new=1");
   await save.click();
   await expect(state).toHaveText("已保存");
+  // A formula in use is no leftover: that draft stays whole.
+  const used = { ...left, top_n: 22, weighting: "formula" };
+  await page.evaluate((v) => localStorage.setItem("wequant.strategy.draft", v), JSON.stringify({ id: null, name: "用着公式", spec: used }));
+  await page.goto("#/strategy?new=1");
+  await expect(page.locator("#s-name")).toHaveValue("用着公式");
+  await expect(page.locator("#loc-formula textarea")).toHaveValue("1/C");
+  await expect(save).toBeEnabled();
+  expect((await stored()).spec).toEqual(used);
 });
 
 test.describe("errors", () => {
