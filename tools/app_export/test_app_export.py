@@ -200,6 +200,15 @@ def test_wq_store_knows_every_issue_kind_as_wequant_does():
     assert list(_rust_kinds("ISSUE_KINDS").items()) == wanted
 
 
+def test_wq_store_s_levels_and_actions_without_an_anomaly_are_wequant_s():
+    from wequant.data.schema import LEVELS, NOT_ANOMALOUS_ACTIONS
+
+    rust = (fixture.REPO / "crates" / "wq-store" / "src" / "issue_kinds.rs").read_text("utf-8")
+    for name, python in (("LEVELS", LEVELS), ("NOT_ANOMALOUS_ACTIONS", NOT_ANOMALOUS_ACTIONS)):
+        block = re.search(rf"pub const {name}: [^=]+= &?\[(.*?)\];", rust, re.DOTALL).group(1)
+        assert tuple(re.findall(r'"(\w+)"', block)) == python, name
+
+
 def test_the_app_s_own_issue_kinds_are_none_of_wequant_s():
     """The kinds only the App records are added beside wequant's, never one of them at another level."""
     from wequant.data.schema import ISSUE_KINDS

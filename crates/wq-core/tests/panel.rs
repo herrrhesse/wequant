@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 use wq_core::panel::{Load, Panel, PanelError};
 use wq_store::date::{iso, parse_iso};
+use wq_store::roles::Issue;
 use wq_store::{Matrix, Store, VersionMeta, Writer, fields, sha256_hex};
 
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/panel-fixtures");
@@ -79,15 +80,36 @@ fn strings(found: &Value) -> Vec<String> {
 /// Loads a panel as load_panel(**load) does.
 fn load<'s>(store: &'s Store, load: &Value) -> Result<Panel<'s>, PanelError> {
     let codes = load.get("codes").map(strings);
+    let exclude = load.get("exclude").map(strings).unwrap_or_default();
+    let exclude: Vec<&str> = exclude.iter().map(String::as_str).collect();
     Panel::load(
         store,
         Load {
             start: day(&load["start"]),
             end: day(&load["end"]),
             codes: codes.as_deref(),
+            exclude: &exclude,
             after: day(&load["after"]),
         },
     )
+}
+
+/// A panel's anomalies as the fixture holds Python's: [row, col, date, code, kind, class, level, excluded].
+fn anomalies(panel: &Panel) -> Result<Value, PanelError> {
+    let cells = panel.anomalies()?.iter().map(|cell| {
+        let level = cell.level.name().unwrap();
+        json!([
+            cell.row,
+            cell.col,
+            iso(cell.date),
+            cell.code,
+            cell.kind,
+            cell.class.name(),
+            level,
+            cell.excluded
+        ])
+    });
+    Ok(Value::Array(cells.collect()))
 }
 
 fn f64_digest(values: &[f64]) -> String {
@@ -121,6 +143,8 @@ fn every_panel_reads_what_the_python_panel_reads() {
         assert_eq!(dates, strings(&case["dates"]), "{name}");
         assert_eq!(json!(panel.calendar_offset()), case["calendar_offset"], "{name}");
         assert_eq!(panel.after(), day(&case["after"]), "{name}");
+        assert_eq!(json!(panel.excluded()), case["excluded"], "{name}");
+        assert_eq!(anomalies(&panel).unwrap(), case["anomalies"], "{name}: anomalies");
         for (key, digest) in case["f64"].as_object().unwrap() {
             let found = match key.as_str() {
                 "factor" => panel.factor().unwrap().clone(),
@@ -187,8 +211,8 @@ fn every_panel_reads_what_the_python_panel_reads() {
             assert_eq!(found, *row, "{name}");
         }
     }
-    assert_eq!(panels.len(), 5, "every panel of the fixture");
-    assert_eq!(compared, 5 * (17 + 15), "every matrix of every panel was compared");
+    assert_eq!(panels.len(), 7, "every panel of the fixture");
+    assert_eq!(compared, 7 * (17 + 15), "every matrix of every panel was compared");
 }
 
 /// Without codes a panel holds every code the version holds, sorted by code, as Python's panel orders them; the
@@ -255,7 +279,7 @@ fn a_load_or_a_field_python_refuses_is_refused_in_python_s_words() {
         };
         assert_eq!(message, case["invalid"].as_str().unwrap());
     }
-    assert_eq!(expected["load_errors"].as_array().unwrap().len(), 7);
+    assert_eq!(expected["load_errors"].as_array().unwrap().len(), 9);
 }
 
 /// Commits a version of root that keeps every file and grid of the current one but changed, which put writes anew.
@@ -351,4 +375,132 @@ fn a_close_past_a_limit_is_at_neither_limit() {
     assert!(close.get(below, 0) < panel.limit_down_price().unwrap().get(below, 0));
     assert!(!panel.limit_up().unwrap().get(above, 0));
     assert!(!panel.limit_down().unwrap().get(below, 0));
+}
+
+/// The version's data_issues rows with more rows (table, code, date, kind, action) added.
+fn with_issues(root: &Path, rows: &[(String, String, String, String, String)]) {
+    commit_changing(root, fields::ISSUES, |base, writer| {
+        let mut issues = base.issues().unwrap();
+        issues.extend(rows.iter().map(|(table, code, date, kind, action)| Issue {
+            table: table.clone(),
+            code: code.clone(),
+            date: date.clone(),
+            kind: kind.clone(),
+            action: action.clone(),
+            detail: None,
+            source: "panel test".into(),
+        }));
+        issues.sort_by(|a, b| a.key().cmp(&b.key()));
+        writer.put_issues(&issues).unwrap();
+    });
+}
+
+fn rows(found: &Value) -> Vec<(String, String, String, String, String)> {
+    let row = |r: &Value| {
+        let s = strings(r);
+        (s[0].clone(), s[1].clone(), s[2].clone(), s[3].clone(), s[4].clone())
+    };
+    found.as_array().unwrap().iter().map(row).collect()
+}
+
+/// An anomaly table's row, on one of the panel's days and of an action that marks an anomaly, whose kind has no class
+/// (unknown, or wequant's without one) fails reading the anomalies, and every grid an excluded level changes, in
+/// Python's words; without an excluded level the grids read as ever.
+#[test]
+fn a_kind_without_a_class_is_refused_in_python_s_words() {
+    let copy = Scratch::new();
+    let case = expected()["unclassified"].clone();
+    with_issues(&copy.0, &rows(&case["rows"]));
+    let store = Store::open(&copy.0).unwrap();
+    let invalid = case["invalid"].as_str().unwrap();
+    let panel = load(&store, &case["load"]).unwrap();
+    let refused = |found: Result<(), PanelError>| match found {
+        Err(PanelError::Invalid(message)) => assert_eq!(message, invalid),
+        other => panic!("{other:?}"),
+    };
+    refused(panel.anomalies().map(|_| ()));
+    for field in ["close", "volume"] {
+        refused(panel.raw(field).map(|_| ()));
+    }
+    refused(panel.status().map(|_| ()));
+    refused(panel.limit_up_price().map(|_| ()));
+    let mut plain = case["load"].clone();
+    plain["exclude"] = json!([]);
+    let plain = load(&store, &plain).unwrap();
+    assert!(plain.raw("close").is_ok() && plain.status().is_ok() && plain.limit_down_price().is_ok());
+    refused(plain.anomalies().map(|_| ()));
+}
+
+/// The kinds only the App records are classed by wq-store's table: one with a class is an anomaly of it, and one
+/// without (a row of no stock's, a field no run reads) marks no cell, where a wequant kind without a class is refused.
+#[test]
+fn the_app_s_own_kinds_are_anomalies_by_their_class() {
+    let copy = Scratch::new();
+    let added = [
+        ("bars", "600060.SH", "2024-06-04", "price_order", "flagged"),
+        ("bars", "600060.SH", "2024-06-05", "code_malformed", "row_dropped"),
+        ("bars", "600060.SH", "2024-06-06", "turn_malformed", "value_dropped"),
+        (
+            "index_members",
+            "000300.SH",
+            "2024-06-04",
+            "members_unusable",
+            "flagged",
+        ),
+    ];
+    let added: Vec<_> = added
+        .iter()
+        .map(|&(t, c, d, k, a)| (t.into(), c.into(), d.into(), k.into(), a.into()))
+        .collect();
+    with_issues(&copy.0, &added);
+    let store = Store::open(&copy.0).unwrap();
+    let codes = vec!["600060.SH".to_string()];
+    let panel = Panel::load(
+        &store,
+        Load {
+            codes: Some(&codes),
+            exclude: &["error"],
+            ..Load::default()
+        },
+    )
+    .unwrap();
+    let day = parse_iso("2024-06-04").unwrap();
+    let row = panel.row(day).unwrap();
+    let found: Vec<_> = panel
+        .anomalies()
+        .unwrap()
+        .iter()
+        .filter(|cell| cell.date >= day)
+        .collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(
+        (found[0].kind.as_str(), found[0].row, found[0].excluded),
+        ("price_order", row, true)
+    );
+    assert!(panel.raw("close").unwrap().get(row, 0).is_nan());
+    assert_eq!(panel.status().unwrap().get(row, 0), fields::MISSING);
+}
+
+/// A data_issues row whose date is no date (which the validator refuses and the writer does not check) fails reading
+/// the anomalies, never silently counted on no day.
+#[test]
+fn an_issue_dated_no_date_is_refused() {
+    let copy = Scratch::new();
+    let bad = (
+        "bars".into(),
+        "600060.SH".into(),
+        "2024-13-01".into(),
+        "price_noted".into(),
+        "flagged".into(),
+    );
+    with_issues(&copy.0, &[bad]);
+    let store = Store::open(&copy.0).unwrap();
+    let panel = Panel::load(&store, Load::default()).unwrap();
+    let Err(PanelError::Invalid(message)) = panel.anomalies() else {
+        panic!("read");
+    };
+    assert_eq!(
+        message,
+        "data_issues row of 600060.SH has the date '2024-13-01', which is no date"
+    );
 }

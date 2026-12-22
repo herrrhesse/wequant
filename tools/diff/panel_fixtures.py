@@ -7,20 +7,25 @@ Run: uv run python -m tools.fixtures panel
 
 Synthetic data only (tools/demo_home, seed 7): an ST stock, a suspension, a delisting, a new listing, limit streaks, a
 bonus issue, a dividend, a dropped bar and an index. The App's code axis is ordered by first day and the new listing
-comes last, so a panel of every code shows Python's column order only if the App sorts the codes it holds.
+comes last, so a panel of every code shows Python's column order only if the App sorts the codes it holds. A second
+version adds data issues of every anomaly class (ISSUES), which the panels excluding anomaly levels read as missing.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import gc
 import json
 import shutil
 import tempfile
 from pathlib import Path
 
+import polars as pl
+
 from tools import demo_home
 from tools.app_export.export import export
 from tools.app_export.fixture import KEPT, STAMP, STAMPED, digest
+from wequant.data.schema import DATA_ISSUES
 from wequant.data.store import Store
 from wequant.panel import NotInPanel, load_panel
 from wequant.panel.build import PRICE_FIELDS, RAW_FIELDS
@@ -37,8 +42,10 @@ CODES = [  # out of order: the panel keeps the order it is given
     "000061.SZ",  # a suspension
     "000031.SZ",  # ST throughout
 ]
-PANELS = {  # name: load_panel's start, end, codes and after
+PANELS = {  # name: load_panel's start, end, codes, exclude and after
     "every code, every day": {},
+    "every code, every level excluded": {"exclude": ["notice", "error", "suspicious"]},
+    "some codes, notices excluded": {"start": "2024-03-02", "end": "2025-06-15", "codes": CODES, "exclude": ["notice"]},
     "some codes, from a Saturday to a Sunday": {  # the store knows the next day: the one given is not read
         "start": "2024-03-02",
         "end": "2025-06-15",
@@ -57,7 +64,32 @@ LOAD_ERRORS = [
     {"codes": ["600010.SH", "000011.SZ", "600010.SH"]},
     {"codes": ["600010.SH", "999999.SH", "600000", "600010.SH"]},  # duplicates are found first
     {"codes": ["600010.SH", "999999.SH", "600000"]},
+    {"exclude": ["error", "bogus", "Notice"]},
+    {"start": "2024-06-29", "end": "2024-06-30", "exclude": ["bogus"]},  # the days are found first
 ]
+ISSUES = [  # what the second version adds to data_issues: (table, code, date, kind, action)
+    ("bars", "600030.SH", "2024-03-02", "price_noted", "resolved_baostock"),  # a Saturday, before some codes' first day
+    ("bars", "600060.SH", "2024-03-09", "price_noted", "resolved_baostock"),  # a Saturday: on Monday's row...
+    ("bars", "600060.SH", "2024-03-11", "amount_mismatch", "value_replaced"),  # ...beside a kind sorted before it
+    ("daily_status", "000061.SZ", "2024-06-03", "tradestatus_conflict", "bar_kept"),
+    ("bars", "600030.SH", "2024-06-03", "limit_breach", "limits_voided"),
+    ("adj_factor", "000071.SZ", "2024-06-03", "event_added", "event_added"),  # a class a missing day does not remove
+    ("bars", "600010.SH", "2024-06-03", "price_mismatch", "resolved_corrected"),  # in no panel of some codes
+    ("bars", "688013.SH", "2025-06-14", "preclose_odd", "resolved_corrected"),  # a Saturday after some codes' last day
+    ("bars", "000041.SZ", "2024-06-03", "price_noted", "duplicate_dropped"),  # an action that marks no anomaly
+    ("securities", "000031.SZ", "2024-06-03", "a_newer_kind", "flagged"),  # a table no anomaly is in
+]
+UNCLASSIFIED = [  # a third version's rows, each of a kind ISSUE_KINDS does not class or of no anomaly
+    ("bars", "600060.SH", "2024-06-04", "a_new_kind", "flagged"),
+    ("daily_status", "000061.SZ", "2024-06-04", "a_new_kind", "flagged"),  # named once
+    ("bars", "600030.SH", "2024-06-04", "duplicate_code", "flagged"),  # a kind of no class, its action an anomaly's
+    ("bars", "600010.SH", "2024-06-04", "b_new_kind", "flagged"),  # a code the panel does not hold: named
+    ("securities", "000031.SZ", "2024-06-04", "z_new_kind", "flagged"),  # a table no anomaly is in: not named
+    ("bars", "000041.SZ", "2024-06-04", "y_new_kind", "security_removed"),  # an action of no anomaly: not named
+    ("bars", "000041.SZ", "2024-03-02", "x_new_kind", "flagged"),  # before the panel's first day: not named
+    ("bars", "000041.SZ", "2025-06-14", "w_new_kind", "flagged"),  # after its last day: not named
+]
+UNCLASSIFIED_LOAD = {"start": "2024-03-02", "end": "2025-06-15", "codes": CODES, "exclude": ["error"]}
 ROWS = ["2024-03-04", "2025-06-13", "2024-03-02", "2024-03-01", "2025-06-16"]  # in, in, weekend, before, after
 FIELD_ERRORS = [("raw", "turn"), ("raw", "adj_close"), ("adjusted", "volume"), ("adjusted", "amount")]
 MEMBERS = ["399300.SZ", "000905.SH"]  # the demo's CSI 300 as index_members stores it, and an index without members
@@ -70,12 +102,14 @@ def write(out: Path) -> None:
         scratch = Path(scratch)
         home, cache, app = scratch / "home", scratch / "cache", scratch / "app"
         demo_home.build(home)
+        store = Store(home, clock=lambda: demo_home.STAMP)
+        _add_issues(store, ISSUES)
         export(home, app, cache=cache, created_at=STAMP, code_version_as=STAMPED)
-        store = Store(home)
         expected = {
             "panels": [_panel(store, cache, name, load) for name, load in PANELS.items()],
             "load_errors": [{"load": load, **_load_error(store, cache, load)} for load in LOAD_ERRORS],
             "fields": _field_errors(store, cache),
+            "unclassified": _unclassified(store, cache),  # last: a third version, which the App's data does not hold
         }
         gc.collect()  # Windows keeps a mapped file: drop the panels' arrays before the folder goes
         (out / "data").mkdir(parents=True)
@@ -108,6 +142,8 @@ def _panel(store: Store, cache: Path, name: str, load: dict) -> dict:
     return {
         "name": name,
         "load": load,
+        "excluded": list(panel.excluded),
+        "anomalies": [[*row[:2], str(row[2]), *row[3:]] for row in panel.anomalies.iter_rows()],
         "codes": panel.codes.tolist(),
         "dates": [str(day) for day in panel.dates],
         "calendar_offset": panel.calendar_offset,
@@ -125,6 +161,29 @@ def _panel(store: Store, cache: Path, name: str, load: dict) -> dict:
         "index_close": {index: digest(panel.index_close(index), "<f8") for index in INDEXES},
         "rows": [_row(panel, day) for day in ROWS],
     }
+
+
+def _add_issues(store: Store, rows: list[tuple]) -> None:
+    """Commit a version whose data_issues has rows besides the current version's."""
+    found = [(t, c, dt.date.fromisoformat(d), k, a, None, "panel fixture") for t, c, d, k, a in rows]
+    frame = pl.DataFrame(found, schema={col.name: col.dtype for col in DATA_ISSUES.columns}, orient="row")
+    store.commit({}, upsert={"data_issues": frame}, reason="demo")
+
+
+def _unclassified(store: Store, cache: Path) -> dict:
+    """Python's error for anomaly rows of kinds it does not class: reading them, and reading a grid that excludes."""
+    _add_issues(store, UNCLASSIFIED)
+    panel = load_panel(store=store, cache_dir=cache, **UNCLASSIFIED_LOAD)
+    found = []
+    for read in (lambda: panel.anomalies, lambda: panel.raw("close")):
+        try:
+            read()
+        except ValueError as error:
+            found.append(str(error))
+    assert len(found) == 2 and found[0] == found[1], found
+    plain = load_panel(store=store, cache_dir=cache, **(UNCLASSIFIED_LOAD | {"exclude": []}))
+    plain.raw("close")  # without an excluded level the grids never read the anomalies
+    return {"rows": UNCLASSIFIED, "load": UNCLASSIFIED_LOAD, "invalid": found[0]}
 
 
 def _load_error(store: Store, cache: Path, load: dict) -> dict:

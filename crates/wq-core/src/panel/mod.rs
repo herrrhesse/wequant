@@ -2,6 +2,7 @@
 //! codes asked for or every code the version holds, sorted by code. Each matrix loads on first use; every value is
 //! Python's panel's, bit for bit.
 
+mod anomalies;
 mod error;
 mod select;
 
@@ -13,6 +14,7 @@ use wq_store::fields::{MISSING, NOT_LISTED, SUSPENDED, TRADED};
 use wq_store::pytext::repr_str;
 use wq_store::{Matrix, Security, Store, views};
 
+pub use anomalies::{AnomalyCell, EXCLUDABLE};
 pub use error::{PanelError, Result};
 
 /// The raw bar fields, in Python's RAW_FIELDS order.
@@ -23,12 +25,14 @@ pub const PRICE_FIELDS: [&str; 5] = ["open", "high", "low", "close", "preclose"]
 const NO_ROW: i8 = -1;
 
 /// What to load: the trading days in [start, end] (either end open when None), the codes given (in their order) or
-/// every code the version holds, and the trading day after the store's last when a published calendar knows it.
+/// every code the version holds, the anomaly levels whose days read as missing data, and the trading day after the
+/// store's last when a published calendar knows it.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Load<'a> {
     pub start: Option<i32>,
     pub end: Option<i32>,
     pub codes: Option<&'a [String]>,
+    pub exclude: &'a [&'a str],
     pub after: Option<i32>,
 }
 
@@ -39,6 +43,7 @@ pub struct Panel<'s> {
     cols: Vec<usize>,
     codes: Vec<String>,
     held: Vec<&'s Security>,
+    excluded: Vec<&'static str>,
     following: Option<i32>,
     grids: Grids,
 }
@@ -57,6 +62,7 @@ struct Grids {
     delisting: OnceLock<Matrix<i16>>,
     limit_prices: [OnceLock<Matrix<f64>>; 2],
     limit_masks: [OnceLock<Matrix<bool>>; 4],
+    anomalies: OnceLock<Vec<AnomalyCell>>,
 }
 
 impl<'s> Panel<'s> {
@@ -64,6 +70,7 @@ impl<'s> Panel<'s> {
     pub fn load(store: &'s Store, load: Load<'_>) -> Result<Panel<'s>> {
         let rows = select::rows(store.calendar(), load.start, load.end)?;
         let cols = select::columns(store, load.codes)?;
+        let excluded = anomalies::exclusion(load.exclude)?;
         let securities = store.securities()?;
         let held: Vec<&Security> = cols
             .iter()
@@ -77,6 +84,7 @@ impl<'s> Panel<'s> {
             cols,
             codes,
             held,
+            excluded,
             following: load.after,
             grids,
         })
@@ -128,11 +136,12 @@ impl<'s> Panel<'s> {
             )));
         };
         memo(&self.grids.raw[at], || {
-            Ok(match field {
+            let grid = match field {
                 "volume" => views::shares(&self.matrix(field)?),
                 "amount" => self.matrix(field)?,
                 _ => views::yuan(&self.matrix(field)?),
-            })
+            };
+            self.excluding(grid, f64::NAN)
         })
     }
 
@@ -171,7 +180,9 @@ impl<'s> Panel<'s> {
 
     /// NOT_LISTED, TRADED, SUSPENDED or MISSING; descriptive where daily_status has no row.
     pub fn status(&self) -> Result<&Matrix<i8>> {
-        memo(&self.grids.status, || self.matrix::<i8>("status"))
+        memo(&self.grids.status, || {
+            self.excluding(self.matrix::<i8>("status")?, MISSING)
+        })
     }
 
     /// status != NOT_LISTED.
@@ -247,14 +258,14 @@ impl<'s> Panel<'s> {
     /// Yuan: finite where a limit applies, +inf where none does, NaN where unknown or without a bar.
     pub fn limit_up_price(&self) -> Result<&Matrix<f64>> {
         memo(&self.grids.limit_prices[0], || {
-            self.limit_price("limit_up", f64::INFINITY)
+            self.excluding(self.limit_price("limit_up", f64::INFINITY)?, f64::NAN)
         })
     }
 
     /// Yuan: finite where a limit applies, -inf where none does, NaN where unknown or without a bar.
     pub fn limit_down_price(&self) -> Result<&Matrix<f64>> {
         memo(&self.grids.limit_prices[1], || {
-            self.limit_price("limit_down", f64::NEG_INFINITY)
+            self.excluding(self.limit_price("limit_down", f64::NEG_INFINITY)?, f64::NAN)
         })
     }
 
@@ -288,6 +299,22 @@ impl<'s> Panel<'s> {
         })
     }
 
+    // ------------------------------------------------------------ anomalies
+
+    /// The anomaly levels whose days read as missing data, in LEVELS' order.
+    pub fn excluded(&self) -> &[&'static str] {
+        &self.excluded
+    }
+
+    /// Every anomalous cell of the panel, sorted by row, column and kind; excluded where its level is excluded and
+    /// its class one a missing day removes.
+    pub fn anomalies(&self) -> Result<&[AnomalyCell]> {
+        let cells = memo(&self.grids.anomalies, || {
+            anomalies::cells(self.store, self.dates(), &self.codes, &self.excluded)
+        })?;
+        Ok(cells)
+    }
+
     // ------------------------------------------------------------ indexes
 
     /// Membership of an index_members index: 1 a member, 0 not, -1 outside the index's stored span.
@@ -312,6 +339,16 @@ impl<'s> Panel<'s> {
             .store
             .field::<T>(name)?
             .matrix_cols(self.rows.clone(), &self.cols)?)
+    }
+
+    /// grid with the excluded cells set to fill: what a day without data reads as.
+    fn excluding<T: Copy>(&self, mut grid: Matrix<T>, fill: T) -> Result<Matrix<T>> {
+        if !self.excluded.is_empty() {
+            for cell in self.anomalies()?.iter().filter(|cell| cell.excluded) {
+                grid.set(cell.row, cell.col, fill);
+            }
+        }
+        Ok(grid)
     }
 
     fn status_mask(&self, at: usize, keep: fn(i8) -> bool) -> Result<&Matrix<bool>> {

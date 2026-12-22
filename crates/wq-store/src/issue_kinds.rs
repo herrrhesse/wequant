@@ -26,6 +26,17 @@ impl IssueLevel {
     }
 }
 
+/// The anomaly levels, most severe first (wequant.data.schema LEVELS).
+pub const LEVELS: [&str; 3] = ["error", "suspicious", "notice"];
+
+/// The actions of rows that mark no anomaly, whatever their kind (wequant.data.schema NOT_ANOMALOUS_ACTIONS).
+pub const NOT_ANOMALOUS_ACTIONS: &[&str] = &[
+    "security_removed",
+    "span_dropped",
+    "duplicate_dropped",
+    "status_dropped",
+];
+
 /// What an anomaly taints in its cell (wequant.data.schema CLASSES).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Anomaly {
