@@ -20,6 +20,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::check::read_check;
+use crate::clean::{collect, in_place, uncommitted};
 use crate::date;
 use crate::error::{At, Error, Result, format_error};
 use crate::fields;
@@ -27,7 +28,7 @@ use crate::issue_kinds::{IssueLevel, issue_level};
 use crate::lock::WriteLock;
 use crate::read::{Store, read_manifest, read_version};
 use crate::version::{CANDIDATE, Manifest, Mark, MarkedBy, RELIABLE, RuledOut, Why};
-use crate::write::{collect, write_manifest};
+use crate::write::write_manifest;
 
 /// How old (from its commit) the candidate must be, in days, to become the reliable version.
 pub const MIN_AGE_DAYS: i64 = 7;
@@ -359,10 +360,8 @@ fn rule_out(m: &mut Manifest, version: u64, why: Why, detail: String, at: &str) 
 /// more (versions a reader holds wait for it).
 fn change(root: &Path, now: i64, edit: impl FnOnce(&mut Manifest, &str) -> Result<()>) -> Result<Changed> {
     let _lock = WriteLock::acquire(root, Duration::ZERO)?;
-    let mut manifest = read_manifest(root)?.ok_or_else(|| Error::NoVersion {
-        root: root.into(),
-        message: "nothing committed".into(),
-    })?;
+    in_place(root)?;
+    let mut manifest = read_manifest(root)?.ok_or_else(|| uncommitted(root))?;
     edit(&mut manifest, &date::timestamp(now))?;
     let advanced = step(root, &mut manifest, now)?;
     write_manifest(root, &manifest)?;
