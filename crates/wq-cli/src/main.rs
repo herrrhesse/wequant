@@ -6,7 +6,7 @@
 
 mod op;
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -25,7 +25,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Run one operation: its request as a JSON object on stdin, its result (or ErrorBody) as JSON on stdout.
+    /// Run one operation: its request as a JSON object on stdin, its result (or ErrorBody) as JSON on stdout: the
+    /// bytes `POST /api/<name>` sends, with no newline added.
     Op {
         /// The operation's name, as in the schema snapshot (e.g. data_status).
         name: String,
@@ -127,8 +128,12 @@ fn op_main(name: &str, context: wq_service::Context) -> ExitCode {
         eprintln!("wq: cannot read stdin: {error}");
         return ExitCode::from(wq_service::Exit::Usage.code());
     }
-    let answer = op::run(name, &request, &context);
-    let exit = op::exit_of(&answer);
-    println!("{}", answer.unwrap_or_else(|failure| failure));
-    ExitCode::from(exit)
+    // The answer's text as wq-service wrote it, nothing added: the bytes the Python version's HTTP layer sends.
+    let (text, exit) = op::run(name, &request, &context);
+    let mut stdout = std::io::stdout().lock();
+    if let Err(error) = stdout.write_all(text.as_bytes()).and_then(|()| stdout.flush()) {
+        eprintln!("wq: cannot write the answer: {error}");
+        return ExitCode::from(wq_service::Exit::Internal.code());
+    }
+    ExitCode::from(exit.code())
 }

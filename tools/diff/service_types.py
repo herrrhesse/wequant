@@ -2,10 +2,10 @@
 both, as POST /api/<operation> reads them, and the answers compared.
 
 Each case is an operation and a body's bytes. Python: app._body, details.validated, then the operation for the ones
-Rust computes (PORTED), or error_body of the failure; Rust: the call example
-of wq-service (wq_service::call_body), or with --wq `wq op` (wq_service::call on a serde_json Value). Answers are compared as tools.diff.compare compares them (keys in any order,
-floats by their bits); a request Python accepts for an operation Rust does not compute yet must get not_ported. The
-bytes are compared too, and reported.
+Rust computes (PORTED), or error_body of the failure; Rust: the call example of wq-service (wq_service::call_body), or
+with --wq `wq op`, which prints call_body's text as it is. Answers are compared as tools.diff.compare compares them
+(keys in any order, floats by their bits); a request Python accepts for an operation Rust does not compute yet must
+get not_ported. The bytes are compared too, and reported.
 
 Run: uv run python -m tools.diff.service_types [--call PATH | --wq PATH]
 Exit 0: no difference but the expected ones; 1: a difference.
@@ -51,7 +51,6 @@ DEEP_FORM = (
     "Python's json.loads reads 9,996 levels, about 3,000 on Windows (its C recursion limit), then fails INTERNAL"
 )
 BIG_INT = "the App reads a JsonValue field's int beyond u64 as a float: needs_integer, where Python gives out_of_range"
-LOSSY = "wq op reads the body into a serde_json Value: no NaN or infinity, no int beyond 64 bits, keys sorted"
 TOO_DEEP = "the App refuses a body nesting deeper than 1000 levels (wq_service::app_only::DIFFERENT_ANSWERS)"
 
 
@@ -60,7 +59,6 @@ class Case:
     operation: str
     body: bytes
     expected: str = ""  # why the answers may differ; empty: they must not
-    lossy: bool = False  # the body holds what a serde_json Value cannot: wq op (and the desktop shell) answer otherwise
 
 
 def cases() -> list[Case]:
@@ -69,7 +67,7 @@ def cases() -> list[Case]:
     found += [Case("labels", body) for body in (b"", b"  \n", b"\x0c", b"nope", b"{", b'{"a" 1}', b"[1]", b"1", b'"x"')]
     found += [Case("labels", body) for body in (b"null", b'{"a": 1,}', b"NaN", b"\xff{}", b"{}\n x", b'{"x": 1}')]
     found += [Case("labels", b"\xef\xbb\xbf{}"), Case("labels", "{}".encode("utf-16")), Case("labels", b'"\xe4\x41"')]
-    found += [Case("labels", b'{"a": "\\ud800"}'), Case("labels", b'{"z": 1, "a": 2, "z": 3}', lossy=True)]
+    found += [Case("labels", b'{"a": "\\ud800"}'), Case("labels", b'{"z": 1, "a": 2, "z": 3}')]
     bars = [
         {},
         {"codes": "x"},
@@ -92,9 +90,9 @@ def cases() -> list[Case]:
         bars.append({"codes": ["600000.SH"], "start": start})
     found += [Case("data_bars", json.dumps(b).encode()) for b in bars]
     found += [
-        Case("data_bars", b'{"codes": ["600000.SH"], "data_version": NaN}', lossy=True),
-        Case("data_bars", b'{"codes": ["600000.SH"], "data_version": Infinity}', lossy=True),
-        Case("data_bars", b'{"codes": ["600000.SH"], "data_version": 1000000000000000000000000000000}', lossy=True),
+        Case("data_bars", b'{"codes": ["600000.SH"], "data_version": NaN}'),
+        Case("data_bars", b'{"codes": ["600000.SH"], "data_version": Infinity}'),
+        Case("data_bars", b'{"codes": ["600000.SH"], "data_version": 1000000000000000000000000000000}'),
     ]
     strategy = [
         {"factors": [{"name": "f", "expr": {"text": 5}}]},
@@ -126,7 +124,7 @@ def cases() -> list[Case]:
     ]
     found += [Case("strategy_validate", json.dumps({"strategy": s}).encode()) for s in strategy]
     found += [
-        Case("strategy_validate", b'{"strategy": {"max_weight": NaN}}', lossy=True),
+        Case("strategy_validate", b'{"strategy": {"max_weight": NaN}}'),
         Case("strategy_validate", json.dumps({"strategy": {"filters": [{"conditions": 5}]}}).encode()),
         Case(
             "strategy_validate", json.dumps({"strategy": {"filters": [{"name": "", "expr": "close"}]}}).encode(), CORE
@@ -419,7 +417,7 @@ def main(argv: list[str] | None = None) -> int:
             python, rust = python_answer(case, Path(home)), rust_answer(case, Path(home), command)
             found, identical = compared(case, python, rust)
             total, same_bytes = total + 1, same_bytes + identical
-            why = case.expected or (LOSSY if case.lossy and args.wq else "")
+            why = case.expected
             verdict = "same" if not found else ("expected difference" if why else "DIFFERENT")
             failed += bool(found) and not why
             body = case.body.decode("utf-8", errors="backslashreplace")

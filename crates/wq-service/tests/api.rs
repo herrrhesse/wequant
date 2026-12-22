@@ -1,10 +1,11 @@
-//! The entry points the desktop shell and wq op use: call on a serde_json Value, parse_request, and the job listener.
+//! The entry points the desktop shell and wq op use: call and call_text on a serde_json Value, call_body on a
+//! body's bytes, and the job listener.
 
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 use wq_service::models::JobInfo;
-use wq_service::{Context, call, call_body, events, parse_request};
+use wq_service::{Context, call, call_body, call_text, events};
 
 #[test]
 fn call_answers_a_ported_operation() {
@@ -61,16 +62,20 @@ fn call_and_call_body_agree() {
 }
 
 #[test]
-fn parse_request_reads_a_body_as_python_does() {
-    assert_eq!(parse_request(" \n").unwrap(), json!({}));
-    assert_eq!(parse_request(r#"{"a": [1, 2.5]}"#).unwrap(), json!({"a": [1, 2.5]}));
-    let failure = parse_request("nope").unwrap_err();
-    assert_eq!(
-        failure["message"],
-        "the body is not JSON: Expecting value: line 1 column 1 (char 0)"
-    );
-    assert_eq!(failure["detail"][0]["code"], "not_json");
-    assert_eq!(parse_request("[1]").unwrap_err()["detail"][0]["code"], "wrong_type");
+fn call_text_hands_out_the_bytes_call_body_writes() {
+    for (name, body) in [
+        (
+            "formula_check",
+            r#"{"text":"MA(CLOSE, 5) > MA(CLOSE, 20)","period":"day","role":"condition"}"#,
+        ),
+        ("labels", r#"{"x": 1}"#),
+        ("strategy_validate", r#"{"strategy": {"top_n": "5"}}"#),
+        ("nothing", "{}"),
+    ] {
+        let by_body = call_body(&Context::default(), name, body.as_bytes());
+        let by_value = call_text(&Context::default(), name, serde_json::from_str(body).unwrap());
+        assert_eq!(by_body, by_value, "{name} {body}");
+    }
 }
 
 #[test]

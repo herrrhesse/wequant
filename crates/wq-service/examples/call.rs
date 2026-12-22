@@ -1,4 +1,4 @@
-//! wq_service::call from the command line, for tools/diff/service_types.py until wq op calls it (crates/wq-cli):
+//! wq_service::call_body from the command line, for tools/diff/service_types.py; `wq op` (crates/wq-cli) prints the same:
 //! `call <operation> [--home DIR]` reads the request body on stdin and prints the answer's JSON on stdout, exiting
 //! with its exit code.
 
