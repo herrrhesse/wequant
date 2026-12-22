@@ -3,10 +3,10 @@
 
 mod common;
 
-use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
+use common::section::{Python, all_bits, bits, ints, listed, strategy, text};
 use common::{Scratch, decode};
 use serde_json::Value as Json;
 use wq_core::expr::{Cache, from_form, panel_key};
@@ -18,81 +18,11 @@ use wq_store::Store;
 
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/section-fixtures");
 
-/// A file of the fixture, or a failure that says how to generate it.
 fn fixture(name: &str) -> Json {
-    let path = Path::new(FIXTURE).join(name);
-    let text = fs::read_to_string(&path).unwrap_or_else(|error| {
-        panic!(
-            "cannot read {}: {error}\ngenerate the fixture with `uv run python -m tools.fixtures section`",
-            path.display()
-        )
-    });
-    serde_json::from_str(&text).unwrap()
+    common::section::fixture("section", name)
 }
-
-fn strategy(case: &Json) -> Strategy {
-    Strategy::from_form(&decode(&case["strategy"])).unwrap()
-}
-
-/// Python's bits of a float, None for NaN.
-fn bits(v: f64) -> Option<u64> {
-    (!v.is_nan()).then(|| v.to_bits())
-}
-
-fn listed(found: &Json) -> &[Json] {
-    found.as_array().unwrap()
-}
-
-fn all_bits(found: &Json) -> Vec<Option<u64>> {
-    listed(found).iter().map(Json::as_u64).collect()
-}
-
-fn ints(found: &Json) -> Vec<i64> {
-    listed(found).iter().map(|v| v.as_i64().unwrap()).collect()
-}
-
-/// What a case says of its section, as cells row by row.
-struct Python<'a>(&'a Json);
 
 impl Python<'_> {
-    fn shape(&self) -> (usize, usize) {
-        let rows = listed(&self.0["rows"]).len();
-        (rows, self.0["columns"].as_u64().unwrap() as usize)
-    }
-
-    fn grid<T>(&self, cells: &Json, cell: impl Fn(&Json) -> T) -> Array2<T> {
-        Array2::from_shape_vec(self.shape(), listed(cells).iter().map(cell).collect()).unwrap()
-    }
-
-    fn floats(&self, cells: &Json) -> Array2<f64> {
-        self.grid(cells, |v| v.as_u64().map_or(f64::NAN, f64::from_bits))
-    }
-
-    fn mask(&self, name: &str) -> Array2<bool> {
-        self.grid(&self.0[name], |v| v == 1)
-    }
-
-    fn named<T>(&self, name: &str, grid: impl Fn(&Json) -> Array2<T>) -> Vec<(String, Array2<T>)> {
-        let pairs = listed(&self.0[name]).iter();
-        pairs.map(|pair| (text(&pair[0]), grid(&pair[1]))).collect()
-    }
-
-    /// The grids the section was made from: the verdicts are its steps without the groups', which it makes.
-    fn evaluated(&self) -> Evaluated {
-        let groups: Vec<String> = listed(&self.0["groups"]).iter().map(text).collect();
-        let mut verdicts = self.named("steps", |cells| self.grid(cells, |v| v.as_i64().unwrap() as i8));
-        verdicts.retain(|(name, _)| !groups.contains(name));
-        Evaluated {
-            rows: ints(&self.0["rows"]).iter().map(|&row| row as usize).collect(),
-            verdicts,
-            factors: self.named("factors", |cells| self.floats(cells)),
-            formula: self.0["formula"].is_array().then(|| self.floats(&self.0["formula"])),
-            values: self.named("values", |cells| self.floats(cells)),
-            listed: self.mask("listed"),
-            traded: self.mask("traded"),
-        }
-    }
-
     /// Every field of found that is not the case's.
     fn differing(&self, strategy: &Strategy, found: &Section) -> Vec<String> {
         let mut differ = Vec::new();
@@ -188,10 +118,6 @@ impl Python<'_> {
         }
         differ
     }
-}
-
-fn text(found: &Json) -> String {
-    found.as_str().unwrap().to_string()
 }
 
 #[test]

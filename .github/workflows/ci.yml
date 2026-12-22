@@ -94,6 +94,7 @@ jobs:
           path: |
             crates/wq-core/tests/evaluate-fixtures
             crates/wq-core/tests/fixtures
+            crates/wq-core/tests/frames-fixtures
             crates/wq-core/tests/panel-fixtures
             crates/wq-core/tests/section-fixtures
             crates/wq-data/tests/fixtures
@@ -103,7 +104,7 @@ jobs:
             crates/wq-service/tests/fixtures
             crates/wq-service/tests/library-fixtures
             crates/wq-store/tests/fixtures/demo-small
-          key: fixtures-${{ runner.os }}-${{ hashFiles('uv.lock', 'tools/fixtures/**', 'tools/diff/core_fixtures.py', 'tools/diff/strategy_fixtures.py', 'tools/diff/derive_fixtures.py', 'tools/diff/merge_fixtures.py', 'tools/diff/panel_fixtures.py', 'tools/diff/evaluate_fixtures.py', 'tools/diff/section_fixtures.py', 'tools/app_merge/**', 'tools/diff/kernel_fixtures.py', 'tools/diff/rules_fixtures.py', 'tools/diff/service_types.py', 'tools/diff/library_fixtures.py', 'tools/app_export/**', 'tools/demo_home.py', 'wequant/**') }}
+          key: fixtures-${{ runner.os }}-${{ hashFiles('uv.lock', 'tools/fixtures/**', 'tools/diff/core_fixtures.py', 'tools/diff/strategy_fixtures.py', 'tools/diff/derive_fixtures.py', 'tools/diff/merge_fixtures.py', 'tools/diff/panel_fixtures.py', 'tools/diff/evaluate_fixtures.py', 'tools/diff/section_fixtures.py', 'tools/diff/frames_fixtures.py', 'tools/app_merge/**', 'tools/diff/kernel_fixtures.py', 'tools/diff/rules_fixtures.py', 'tools/diff/service_types.py', 'tools/diff/library_fixtures.py', 'tools/app_export/**', 'tools/demo_home.py', 'wequant/**') }}
       - if: steps.fixtures.outputs.cache-hit != 'true'
         uses: astral-sh/setup-uv@v6
         with:

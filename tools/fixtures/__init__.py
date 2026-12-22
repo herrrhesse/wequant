@@ -39,6 +39,7 @@ FIXTURES = {
     "core": Fixture("crates/wq-core/tests/fixtures", "tools.diff.core_fixtures:write"),
     "derive": Fixture("crates/wq-data/tests/fixtures", "tools.diff.derive_fixtures:write"),
     "evaluate": Fixture("crates/wq-core/tests/evaluate-fixtures", "tools.diff.evaluate_fixtures:write"),
+    "frames": Fixture("crates/wq-core/tests/frames-fixtures", "tools.diff.frames_fixtures:write"),
     "kernels": Fixture("crates/wq-kernels/tests/fixtures", "tools.diff.kernel_fixtures:write"),
     "library": Fixture("crates/wq-service/tests/library-fixtures", "tools.diff.library_fixtures:write"),
     "merge": Fixture("crates/wq-data/tests/merge-fixtures", "tools.diff.merge_fixtures:write"),

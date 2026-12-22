@@ -23,6 +23,10 @@ export function useCall<O extends Operation>(
   });
 }
 
+/** A read that failed and has no earlier answer, also while it is asked again: each part of a page that mounts asks a
+ * failed read once more, so what is shown for it by isError alone would come and go with every such part. */
+export const unread = (q: { data: unknown; errorUpdateCount: number }) => q.data === undefined && q.errorUpdateCount > 0;
+
 /** A mutation (save, archive, backtest, rerun): not cached; `invalidate` lists operations whose results it changes. */
 export function useCallMutation<O extends Operation>(op: O, invalidate: Operation[] = []) {
   const client = useQueryClient();

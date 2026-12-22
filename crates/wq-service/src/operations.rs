@@ -117,7 +117,7 @@ operations! {
     strategy_export: ExportStrategyRequest => Exported;
     strategy_import_preview: StrategyFileText => ImportPreview;
     strategy_import: StrategyImportRequest => StrategiesImported;
-    strategy_schedule: ScheduleRequest => Schedule;
+    strategy_schedule: ScheduleRequest => Schedule = ops::schedule::strategy_schedule;
     strategy_templates: TemplatesRequest => Templates;
     strategy_code_check: CodeCheckRequest => CodeCheck;
     strategy_code_reference: CodeReferenceRequest => CodeReference;

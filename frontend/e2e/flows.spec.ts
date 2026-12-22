@@ -2,6 +2,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { APIRequestContext, Locator, Page, Route } from "@playwright/test";
+import type { CodeCheck, CodeIssue } from "../src/api/types.gen";
 import { expect, test, withApi } from "./fixtures";
 
 // Locally a run stops at its first failure; on CI every test runs, so one failure does not hide the ones after it
@@ -2143,6 +2144,43 @@ test("代码模式: 检查 runs the whole check with a trial on the latest day, 
   // While there is an error the preview stays on the last code without one, greyed, and says so.
   await expect(page.locator(".strat-aside").getByRole("status").filter({ hasText: "预览停在上一次正确的版本" })).toBeVisible();
   await expect(page.locator(".strat-aside .funnel.frozen")).toBeVisible();
+});
+
+test("代码模式: a check without a trial says why once: the trial's own warning when it failed, else that the code has errors or there is no data", async ({ page }) => {
+  await page.goto(`#/strategy?id=${codeId}`);
+  await expect(codeState(page)).toHaveText(/^没有错误/);
+  // The whole check's answer as the backend gives it when the trial fails (the desktop app cannot do one yet), and
+  // without that warning.
+  const reason = "试跑要按最新一天的数据选一次股，桌面版还不能做这一步";
+  let failed = true;
+  let whole = 0;
+  await page.route("**/api/strategy_code_check", async (route) => {
+    if (!(route.request().postDataJSON() as { trial?: boolean }).trial) return route.fallback();
+    whole++;
+    const res = await route.fetch();
+    const body = (await res.json()) as CodeCheck;
+    const issues = body.issues.filter((i) => i.layer !== "trial");
+    const warning: CodeIssue = { level: "warning", layer: "trial", code: "trial_failed", params: { reason }, text: `试跑没能完成：${reason}`, loc: [], path: [], position: null, formula_position: null, fix: null, replacement: null };
+    const answer: CodeCheck = {
+      ...body,
+      trial: null,
+      layers: body.layers.map((x) => (x.layer === "trial" ? { ...x, state: failed ? "warnings" : "skipped" } : x)),
+      issues: failed ? [...issues, warning] : issues,
+    };
+    await route.fulfill({ response: res, json: answer });
+  });
+  const check = page.getByRole("button", { name: "检查", exact: true });
+  const full = page.getByRole("region", { name: "完整检查" });
+  const guess = full.getByText("这次没有试跑：代码还有错误，或者数据目录里还没有数据。");
+  await check.click();
+  await expect(full).toBeVisible();
+  await expect(page.getByRole("list", { name: "提醒" })).toContainText(reason);
+  await expect(guess).toHaveCount(0);
+  await expect(full.getByText(/最后入选/)).toHaveCount(0);
+  failed = false;
+  await check.click();
+  await expect(guess).toBeVisible();
+  expect(whole).toBe(2);
 });
 
 test("代码模式: a code strategy picks and backtests like any other; its run is the run of a form strategy with the same settings", async ({ page, request }) => {

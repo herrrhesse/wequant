@@ -265,14 +265,19 @@ def _choices(strategy: Strategy, section, held) -> list[dict]:
         for columns in map(list, held):
             mask = np.zeros(section.scored.shape[1], dtype=bool)
             mask[columns] = True
-            got = choose(strategy, section, i, mask)
-            masks = {
-                name: np.flatnonzero(getattr(got, name)).tolist()
-                for name in ("held", "target", "capped", "backup", "slots")
-            }
-            weights = {"raw_weight": _bits(got.raw_weight), "weight": _bits(got.weight), "cash": _bits(got.cash)[0]}
-            found.append({"row": i, **masks, **weights})
-    return found  # fmt: skip
+            found.append({"row": i, **_choice(choose(strategy, section, i, mask))})
+    return found
+
+
+def _choice(choice) -> dict:
+    """A choice's masks as columns, and a weight for each target."""
+    masks = ("held", "target", "capped", "backup", "slots")
+    found = {name: np.flatnonzero(getattr(choice, name)).tolist() for name in masks}
+    return found | {
+        "raw_weight": _bits(choice.raw_weight),
+        "weight": _bits(choice.weight),
+        "cash": _bits(choice.cash)[0],
+    }
 
 
 def _add_beijing(store: Store) -> None:

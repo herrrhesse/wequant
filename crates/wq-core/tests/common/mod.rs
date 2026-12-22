@@ -2,6 +2,8 @@
 
 #![allow(dead_code)] // each test file uses part of it
 
+pub mod section;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 

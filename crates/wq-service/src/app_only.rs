@@ -104,6 +104,19 @@ pub const DIFFERENT_FIELDS: &[(&str, &str, &str)] = &[
         "meta",
         "what an App version records of its making: source and derived, not Python's manifest keys",
     ),
+    (
+        "strategy_schedule",
+        "days",
+        "the App keeps no trading calendar beyond the data's own yet, so the days after it are weekdays, estimated: \
+         they can differ only around a holiday, and in their source. An anchor beyond the days estimated (400 after \
+         the data's last) fails Python (INTERNAL): the App answers with no day, as both do where a long interval has \
+         none",
+    ),
+    (
+        "strategy_schedule",
+        "calendar_until",
+        "null: the App keeps no trading calendar beyond the data's own yet",
+    ),
 ];
 
 /// Answers the App gives where the Python version answers otherwise, each by its error code with why.
@@ -207,10 +220,10 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     ),
     (
         "data_root_incomplete",
-        "data status, data calendar and data index-bars where the manifest, the current version or the version asked \
-         for does not read, or its index bars, fail Python (INTERNAL): the App refuses with what the folder check says \
-         of the folder, or names the version asked for. Another kept version that does not read is no error \
-         (FIELDS, unreadable_versions)",
+        "data status, data calendar, data index-bars and strategy schedule where the manifest, the current version or \
+         the version asked for does not read, or its index bars, or where it has no trading day (status and schedule), \
+         fail Python (INTERNAL): the App refuses with what the folder check says of the folder, or names the version \
+         asked for. Another kept version that does not read is no error (FIELDS, unreadable_versions)",
     ),
     (
         "no_job_queue",

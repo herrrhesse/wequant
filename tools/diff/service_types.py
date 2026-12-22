@@ -48,6 +48,7 @@ PORTED = (
     "strategy_list",
     "strategy_versions",
     "strategy_show",
+    "strategy_schedule",
     "data_status",
     "data_calendar",
     "data_index_bars",
@@ -55,7 +56,8 @@ PORTED = (
     "jobs_list",
     "runs_list",
 )
-NAMING_THE_ROOT = ("data_status", "data_calendar", "data_index_bars")  # without data; cases in library_fixtures
+# without data; cases in library_fixtures
+NAMING_THE_ROOT = ("strategy_schedule", "data_status", "data_calendar", "data_index_bars")
 UNTYPED = "the operations outside this track have no request types in Rust yet: any request gets not_ported unchecked"
 SURROGATE = "a lone surrogate has no Rust char: the App reads it as U+FFFD (pyjson), so a message quoting it differs"
 CONSTANT = "Python fails INTERNAL building FormulaVariable (value: float) for a constant line that is no finite number"

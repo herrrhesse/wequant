@@ -17,7 +17,7 @@ use wq_store::{Matrix, Security, Store, views};
 
 pub use anomalies::{AnomalyCell, EXCLUDABLE};
 pub use error::{PanelError, Result};
-pub use periods::{Period, PeriodView, period_ends};
+pub use periods::{Period, PeriodView, period_ends, weekday};
 
 /// The raw bar fields, in Python's RAW_FIELDS order.
 pub const RAW_FIELDS: [&str; 7] = ["open", "high", "low", "close", "preclose", "volume", "amount"];

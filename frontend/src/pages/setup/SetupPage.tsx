@@ -6,12 +6,13 @@
 // nothing written. The backend remembers the step, so a closed browser comes back where it was.
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { useCall, useCallMutation } from "../../api/client";
+import { unread, useCall, useCallMutation } from "../../api/client";
 import { cancelJob, finished, useJob } from "../../api/jobs";
 import type { BuildResult, JobInfo, OwnImported, SetupSaveRequest, SetupStatus } from "../../api/types.gen";
-import { Problem } from "../../components/Problem";
+import { LabelsFailed, Problem } from "../../components/Problem";
 import { useLabels } from "../../labels";
 import { href } from "../../router";
+import { tx } from "../../text";
 import { DEFAULT_PICK, type Pick, pickOf, scopeOf } from "./Scope";
 import { BuildStep, HistoryStep, ImportCheckStep, ImportFolderStep, ImportStep, ReadyStep, SourceStep } from "./steps";
 import type { DataScope } from "../../api/types.gen";
@@ -45,7 +46,24 @@ export function SetupPage() {
   const status = useCall("setup_status", {});
   return (
     <main className="page">
-      {status.isError && <Problem error={status.error} />}
+      <LabelsFailed />
+      {status.isPending && !unread(status) && <p className="note">{tx.app.loading}</p>}
+      {unread(status) && (
+        <section className="card setup" aria-label="首次启动">
+          <div className="col tight">
+            <span className="small muted">首次启动</span>
+            <h1 className="setup-title">首次设置没有打开</h1>
+            <span className="small sub">它的进度没有读出来，所以不知道该从哪一步继续。数据文件夹里还没有数据时，要先完成首次设置，其他页面才能用。</span>
+          </div>
+          {status.error && <Problem error={status.error} />}
+          <div className="row">
+            <button type="button" className="btn" disabled={status.isFetching} onClick={() => void status.refetch()}>
+              重试
+            </button>
+          </div>
+        </section>
+      )}
+      {status.isError && status.data && <Problem error={status.error} />}
       {status.data && <Wizard status={status.data} />}
     </main>
   );
