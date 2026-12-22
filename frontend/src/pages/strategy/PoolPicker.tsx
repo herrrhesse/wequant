@@ -39,7 +39,7 @@ export function PoolPicker({ pool, drift, apply, editable = true }: { pool: Pool
   return (
     <div className="pool-picker col tight">
       <div className="row small">
-        <select className="select" aria-label="股票池" value={stocks?.pool_id ?? ""} onChange={(e) => e.target.value && void pick(e.target.value)}>
+        <select className="select" aria-label="股票池" value={(pools.data && stocks?.pool_id) || ""} onChange={(e) => e.target.value && void pick(e.target.value)}>
           <option value="" disabled>
             {pools.data ? (rows.length ? "选一个股票池" : none) : pools.isError ? "股票池没有读出来" : "正在读取…"}
           </option>
