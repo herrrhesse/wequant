@@ -7,7 +7,7 @@ import { keepPreviousData } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { commandOf, useCall, useCallMutation } from "../../api/client";
 import { ApiError, notPorted } from "../../api/http";
-import type { StrategySpec } from "../../api/types.gen";
+import type { StrategySpec, Warning } from "../../api/types.gen";
 import { Problem } from "../../components/Problem";
 import { StatusBar } from "../../components/StatusBar";
 import { SCOPE_WARNINGS, WarningText } from "../../components/WarningText";
@@ -152,17 +152,46 @@ function Pages({ route }: { route: Extract<Route, { page: "strategy" }> }) {
 function Loader({ id }: { id: string | null }) {
   const saved = useCall("strategy_show", id ? { id } : null);
   if (id && saved.isPending) return <main className="page"><StatusBar /></main>;
-  if (id && saved.isError) return <main className="page"><StatusBar /><Problem error={saved.error} /></main>;
+  if (id && saved.isError) return <main className="page"><StatusBar /><OpenFailed error={saved.error} /></main>;
   const origin = saved.data ? { id: saved.data.id, name: saved.data.name, n: saved.data.n } : null;
+  // What reading the saved version said (strategy_show's warnings), for the editor to show while it shows that version.
+  const opened = saved.data?.warnings ?? NONE;
   // A code strategy opens in the code editor only (saved as code, or a new code draft); a form one in the form.
   const v = saved.data;
   const draft = storedDraft(origin);
   const code = v ? (v.mode === "code" ? (v.code ?? "") : null) : draft?.code !== undefined ? "" : null;
   if (code !== null) {
     const own = draft?.code !== undefined ? { code: draft.code, name: draft.name } : null;
-    return <CodeEditor key={v ? `${v.id}/${v.n}` : `new/${draftGeneration()}`} origin={origin} savedCode={code} initial={own} />;
+    return <CodeEditor key={v ? `${v.id}/${v.n}` : `new/${draftGeneration()}`} origin={origin} savedCode={code} initial={own} opened={opened} />;
   }
-  return <Editor key={saved.data ? `${saved.data.id}/${saved.data.n}` : "new"} origin={origin} savedSpec={saved.data?.strategy ?? blank()} />;
+  return <Editor key={saved.data ? `${saved.data.id}/${saved.data.n}` : "new"} origin={origin} savedSpec={saved.data?.strategy ?? blank()} opened={opened} />;
+}
+
+const NONE: Warning[] = [];
+
+/** A saved strategy that does not open (changed by hand, saved by a newer WeQuant, gone): why, and the ways on, as the
+ * strategy remembered last opens here each time until another one is opened. */
+function OpenFailed({ error }: { error: unknown }) {
+  return (
+    <section className="card">
+      <Problem error={error} head={st.openFailed} />
+      <div className="row">
+        <a className="btn soft" href={href.strategy(null, true)}>
+          {st.mine}
+        </a>
+        <a className="btn soft" href={href.newStrategy()}>
+          {st.newOne}
+        </a>
+      </div>
+    </section>
+  );
+}
+
+/** The warnings to show: those of the draft (live), and while the draft is the saved version as read, what reading it
+ * said that they do not (a rebuilt meta.json, versions whose files do not read, an older strategy format, formulas that
+ * now compile to other trees), each code once. */
+function withOpened(live: Warning[], opened: Warning[], asRead: boolean): Warning[] {
+  return asRead ? [...live, ...opened.filter((w) => !live.some((c) => c.code === w.code))] : live;
 }
 
 /** A stored unsaved draft of this origin, if the page was left with one. */
@@ -175,7 +204,7 @@ function storedDraft(origin: Origin | null): { spec: StrategySpec; name: string;
   }
 }
 
-function Editor({ origin, savedSpec }: { origin: Origin | null; savedSpec: StrategySpec }) {
+function Editor({ origin, savedSpec, opened }: { origin: Origin | null; savedSpec: StrategySpec; opened: Warning[] }) {
   const ui = useUi();
   const L = useLabels();
   const [initial] = useState(() => storedDraft(origin));
@@ -237,8 +266,10 @@ function Editor({ origin, savedSpec }: { origin: Origin | null; savedSpec: Strat
   const stNone = !!st0 && Number(st0.params.known_share) === 0;
   // No stock names in the data: 剔除退市整理期 cannot tell the period (the backend's delisting_unknown), said on its row.
   const delistingNone = screen.data?.warnings.find((w) => w.code === "delisting_unknown");
-  // The check's warnings, and the preview's data-scope warning for its day when the check has not given that one.
-  const warnings = [...(check.data?.warnings ?? []), ...(screen.data?.warnings ?? []).filter((w) => SCOPE_WARNINGS.has(w.code) && !check.data?.warnings.some((c) => c.code === w.code))];
+  // The check's warnings, and the preview's data-scope warning for its day when the check has not given that one; with
+  // what reading the saved version said while the draft is that version, unedited.
+  const live = [...(check.data?.warnings ?? []), ...(screen.data?.warnings ?? []).filter((w) => SCOPE_WARNINGS.has(w.code) && !check.data?.warnings.some((c) => c.code === w.code))];
+  const warnings = withOpened(live, opened, spec === savedSpec);
 
   // Saved when the backend has this content (by hash) under this strategy and its formulas read as saved: a comment
   // or a variable name keeps the hash, yet the user wants to find the text as written next time.

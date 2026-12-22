@@ -24,6 +24,8 @@ export const st = {
   historyBtn: "修改历史",
   mine: "我的策略",
   newOne: "新建",
+  // A saved strategy that does not open: the heading over the backend's reason.
+  openFailed: "打不开这个策略",
   backtest: "回测",
   backtestTitle: "打开回测页，用当前策略设置日期和资金后开始回测",
   saved: "已保存，修改历史里多了一条。",

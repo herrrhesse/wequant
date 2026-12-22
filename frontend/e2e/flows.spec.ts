@@ -664,6 +664,91 @@ test("修改历史 in code: 恢复这一版 puts the older text in the editor as
   expect(shown.n).toBe(3);
 });
 
+// What reading a saved version says beside the check of its content (strategy_show's warnings): a rebuilt meta.json,
+// versions whose files do not read (version_unreadable, the App's own), an older format, recompiled formulas.
+const READ_NOTES = [
+  { code: "meta_rebuilt", text: "meta.json disagreed with the version files on 1 versions; the files were read instead", params: { versions: 1 } },
+  { code: "version_unreadable", text: "2 version files cannot be read and were left out: 2、3", params: { count: 2, versions: "2、3" } },
+];
+const READ_SENTENCES = ["〔标签〕meta.json 和 1 个版本文件不一致，已按版本文件读取", "版本 2、3 的文件读不出来，已略过这些版本，其余版本照常读取"];
+
+/** The labels as the App gives them (Python's, with the App's version_unreadable as wq's labels has it), meta_rebuilt's
+ * template marked so that its sentence can only come from the labels; strategy_show with READ_NOTES added. */
+async function withReadNotes(page: Page) {
+  await page.route("**/api/labels", async (route) => {
+    const labels = await (await route.fetch()).json();
+    const own = { code: "version_unreadable", label: "版本文件读不出来", template: "版本 {versions} 的文件读不出来，已略过这些版本，其余版本照常读取", params: ["versions"], optional: {}, repeat: null };
+    const rows = (labels.warnings as { code: string; template: string }[]).filter((w) => w.code !== own.code);
+    labels.warnings = [...rows.map((w) => (w.code === "meta_rebuilt" ? { ...w, template: `〔标签〕${w.template}` } : w)), own];
+    await route.fulfill({ json: labels });
+  });
+  await page.route("**/api/strategy_show", async (route) => {
+    const shown = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...shown, warnings: [...shown.warnings, ...READ_NOTES] } });
+  });
+}
+
+test("a saved strategy's own notes (strategy_show's warnings) show in the labels' words while the draft is that version: an edit takes them away, 撤销 brings them back", async ({ page, request }) => {
+  const saved = await (await request.post("api/strategy_save", { data: { strategy: spec, name: `e2e-read-notes-${STAMP}` } })).json();
+  await withReadNotes(page);
+  await page.goto(`#/strategy?id=${saved.id}`);
+  const notes = page.getByRole("list", { name: "提示" });
+  const hold = page.getByLabel("持有", { exact: true });
+  await expect(hold).toHaveValue("5");
+  for (const s of READ_SENTENCES) await expect(notes.getByText(s, { exact: true })).toBeVisible();
+  // They are about the version as read: an edited draft is no longer that.
+  await hold.fill("6");
+  await blur(page);
+  await expect(page.locator(".strat-bar .state")).toHaveText("草稿：有未保存的修改");
+  for (const s of READ_SENTENCES) await expect(page.getByText(s, { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "↶ 撤销" }).click();
+  await expect(hold).toHaveValue("5");
+  for (const s of READ_SENTENCES) await expect(notes.getByText(s, { exact: true })).toBeVisible();
+});
+
+test("a saved code strategy's own notes show in the labels' words while the text is that version's; a change to the text takes them away", async ({ page, request }) => {
+  const code = `{\n  "factors": [{"name": "20 日涨幅", "expr": {"text": "C / REF(C, 20) - 1"}}],\n  "top_n": 6\n}`;
+  const saved = await (await request.post("api/strategy_save", { data: { code, name: `e2e-read-notes-code-${STAMP}` } })).json();
+  await withReadNotes(page);
+  await page.goto(`#/strategy?id=${saved.id}`);
+  const box = page.getByRole("textbox", { name: "策略代码" });
+  await expect(box).toHaveValue(code);
+  const notes = page.getByRole("list", { name: "提示" });
+  for (const s of READ_SENTENCES) await expect(notes.getByText(s, { exact: true })).toBeVisible();
+  await box.focus();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(" ");
+  for (const s of READ_SENTENCES) await expect(page.getByText(s, { exact: true })).toHaveCount(0);
+});
+
+test.describe("a saved strategy that does not open", () => {
+  // strategy_show refuses it (422, logged by Chrome); the page says why.
+  test.use({ allowConsole: [/status of 422/] });
+
+  test("says why with the backend's reason, the App's hint first, and offers 我的策略 and 新建", async ({ page, request }) => {
+    const saved = await (await request.post("api/strategy_save", { data: { strategy: spec, name: `e2e-not-open-${STAMP}` } })).json();
+    // Python's answer for a version file changed by hand; the App's for a strategy a newer WeQuant saved.
+    const changed = { code: "hash_mismatch", message: `${saved.id}@1 was changed after it was saved: its hash is no longer 0123456789abcdef`, loc: [], path: [], position: null, hint: null };
+    const newer = `${saved.id} was saved by a newer WeQuant: its meta.json has format 2, this version reads format 1; update WeQuant to read it`;
+    const newerDetail = { code: "bad_file", message: newer, loc: ["id"], path: [], position: null, hint: "这个策略是用更新版本的 WeQuant 保存的，请先把 WeQuant 更新到最新版再打开" };
+    let detail = changed;
+    await page.route("**/api/strategy_show", (route) => route.fulfill({ status: 422, json: { exit: 2, name: "USAGE", message: detail.message, detail: [detail], complete: true } }));
+    await page.goto(`#/strategy?id=${saved.id}`);
+    const problem = page.locator(".problem");
+    await expect(problem.locator("strong")).toHaveText("打不开这个策略");
+    await expect(problem.getByRole("listitem")).toHaveText("文件被改动：保存后的策略版本文件被手工改过");
+    detail = newerDetail;
+    await page.reload();
+    await expect(problem.locator("strong")).toHaveText("打不开这个策略");
+    await expect(problem.getByRole("listitem")).toHaveText(newerDetail.hint);
+    await page.getByRole("link", { name: "我的策略", exact: true }).click();
+    await expect(page).toHaveURL(/#\/strategy\?view=list$/);
+    await page.goBack();
+    await page.getByRole("link", { name: "新建", exact: true }).click();
+    await expect(page).toHaveURL(/#\/strategy\?new=pick$/);
+  });
+});
+
 test("strategy editor: 添加条件组 adds an any-of group the preview counts and 删除这一组 takes away; a factor's 越小越好 and the weighting buttons change the strategy; 另存为 saves all that as a copy and leaves the original", async ({ page, request }) => {
   const name = `e2e-editor-${STAMP}`;
   const original = await (await request.post("api/strategy_save", { data: { strategy: spec, name } })).json();
