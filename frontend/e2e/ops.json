@@ -246,6 +246,30 @@
   "setup_status",
   "strategy_templates"
  ],
+ "failed-reads.spec.ts › the first-run setup › its progress fails to read › without data every page still opens the setup, which says why it cannot go on and tries again on 重试": [
+  "data_build_estimate",
+  "data_status",
+  "fs_list",
+  "labels",
+  "setup_save",
+  "setup_status"
+ ],
+ "failed-reads.spec.ts › the first-run setup › labels that fail to read are said on the setup too, once": [
+  "data_build_estimate",
+  "fs_list",
+  "labels",
+  "setup_save",
+  "setup_status"
+ ],
+ "failed-reads.spec.ts › the status bar says one failure at a time, the data status' first, and the labels and the setup's progress in one small line each": [
+  "data_resolve_list",
+  "data_status",
+  "jobs_list",
+  "labels",
+  "runs_list",
+  "setup_status",
+  "strategy_list"
+ ],
  "failed-reads.spec.ts › with no strategy, 我的策略 does not read the backtests nor 选股 the calendar: neither would be shown": [
   "data_resolve_list",
   "data_status",
@@ -1361,6 +1385,17 @@
   "strategy_schedule",
   "strategy_show",
   "strategy_validate"
+ ],
+ "flows.spec.ts › 代码模式: a check without a trial says why once: the trial's own warning when it failed, else that the code has errors or there is no data": [
+  "data_resolve_list",
+  "data_status",
+  "jobs_list",
+  "labels",
+  "screen",
+  "setup_status",
+  "strategy_code_check",
+  "strategy_list",
+  "strategy_show"
  ],
  "flows.spec.ts › 代码模式: a code strategy picks and backtests like any other; its run is the run of a form strategy with the same settings": [
   "@job_events",

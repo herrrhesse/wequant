@@ -69,6 +69,10 @@ export const tx = {
   },
   status: {
     label: "数据状态",
+    labels: "名称和提示的中文说明",
+    labelsSo: "页面上有些地方会空着，刷新页面再试。",
+    setup: "首次设置的进度",
+    setupSo: "已有的数据照常可用。",
     latest: "本地最新交易日",
     version: (name: string) => `版本 ${name}`,
     pending: (n: number) => `待处理的数据问题 ${n} ›`,

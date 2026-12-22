@@ -393,7 +393,8 @@ function FullResult({ result, running, old, error }: { result: CodeCheckResult |
           {trialWarnings > 0 && <span className="small warn-text">{st.code.fullTrialWarnings(trialWarnings)}</span>}
         </div>
       ) : (
-        <span className="small muted">{st.code.fullNoTrial}</span>
+        // A trial that failed says why in its warning: neither of these two reasons.
+        !result.issues.some((i) => i.code === "trial_failed") && <span className="small muted">{st.code.fullNoTrial}</span>
       )}
       {result.ok && result.issues.length === 0 && <span className="small ok">{st.code.fullClean}</span>}
     </section>

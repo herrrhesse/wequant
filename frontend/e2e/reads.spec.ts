@@ -13,9 +13,10 @@ const STAMP = Date.now();
 const spec = { factors: [{ name: "20 日涨跌幅", expr: ["SUB", ["DIV", "adj_close", ["REF", "adj_close", 20]], 1], prefer: "high", weight: 1 }], top_n: 6, backups: 5 };
 const fail = (route: Route) => route.fulfill({ status: 500, json: { name: "INTERNAL", exit: 1, message: "failed on purpose in the test", detail: [], complete: true } });
 
-/** Reads of the frame every page has: the status bar's are checked on one page; the others are the app's. */
+/** Reads of the frame every page has: the status bar's own are checked on one page. The app's, the labels and the
+ * setup's progress, are checked on every page: the status bar says them. */
 const BAR = ["data_status", "data_resolve_list", "jobs_list"];
-const APP = ["labels", "setup_status"];
+const APP = { labels: '[aria-label="数据状态"]', setup_status: '[aria-label="数据状态"]' };
 
 interface Ids {
   /** A saved strategy, and one with other content. */
@@ -126,11 +127,11 @@ for (const p of PAGES) {
     if (p.act) await p.act(page);
     await page.waitForLoadState("networkidle");
     await expect(page.getByRole("alert")).toHaveCount(0);
-    const known = [...Object.keys(p.says), ...Object.keys(p.silent ?? {}), ...BAR, ...APP];
+    const known = [...Object.keys(p.says), ...Object.keys(p.silent ?? {}), ...BAR, ...Object.keys(APP)];
     expect([...asked].filter((op) => !known.includes(op)), "reads not named above").toEqual([]);
     expect(Object.keys(p.says).filter((op) => !asked.has(op)), "named above, not read").toEqual([]);
     const usual = new Set(await none(page));
-    for (const [op, where] of Object.entries(p.says)) {
+    for (const [op, where] of Object.entries({ ...p.says, ...APP })) {
       await page.route(`**/api/${op}`, fail);
       await page.reload();
       // What is opened may be what failed: then there is nothing to open.
@@ -138,6 +139,8 @@ for (const p of PAGES) {
       await expect(page.locator(where).getByRole("alert").first(), op).toBeVisible();
       await page.waitForLoadState("networkidle");
       expect((await none(page)).filter((x) => !usual.has(x) && !/没有(读|算)出来/.test(x)), op).toEqual([]);
+      // Nor empty brackets where a name would be.
+      await expect(page.locator("main"), op).not.toContainText("（）");
       await page.unroute(`**/api/${op}`);
     }
   });

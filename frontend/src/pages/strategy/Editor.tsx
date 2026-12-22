@@ -705,7 +705,7 @@ export function TradeCard({ spec, edit, errors, schedule, unread }: EditorProps 
         <span className="small sub">
           {st.trade.nextDays}
           {schedule.days.map((d) => cnDate(d.date)).join("、")}
-          {schedule.days.some((d) => d.source === "estimated") && <span className="muted">（{L.help("day_sources", "estimated")}）</span>}
+          {schedule.days.some((d) => d.source === "estimated") && L.help("day_sources", "estimated") && <span className="muted">（{L.help("day_sources", "estimated")}）</span>}
         </span>
       )}
       {period === "day" && every <= 2 && <span className="warnbox">{st.trade.freqWarn}</span>}
