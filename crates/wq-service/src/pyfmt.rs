@@ -7,10 +7,31 @@ use regex::Regex;
 pub use wq_store::pytext::{repr_float, repr_str};
 use wq_store::pyunicode::is_printable;
 
+use crate::json::JsonValue;
+
 /// str(list) of str items: ['a', 'b'].
 pub fn repr_strs<'a>(items: impl IntoIterator<Item = &'a str>) -> String {
     let items: Vec<String> = items.into_iter().map(repr_str).collect();
     format!("[{}]", items.join(", "))
+}
+
+/// Python's repr of a JSON value as json.loads gives it.
+pub fn repr(value: &JsonValue) -> String {
+    match value {
+        JsonValue::Null => "None".into(),
+        JsonValue::Bool(true) => "True".into(),
+        JsonValue::Bool(false) => "False".into(),
+        JsonValue::Number(n) => match n.as_f64() {
+            Some(f) if n.is_f64() => repr_float(f),
+            _ => n.to_string(),
+        },
+        JsonValue::String(s) => repr_str(s),
+        JsonValue::Array(items) => format!("[{}]", items.iter().map(repr).collect::<Vec<_>>().join(", ")),
+        JsonValue::Object(o) => {
+            let pairs: Vec<String> = o.iter().map(|(k, v)| format!("{}: {}", repr_str(k), repr(v))).collect();
+            format!("{{{}}}", pairs.join(", "))
+        }
+    }
 }
 
 /// re's \w for a str pattern: a letter or a number of any script (str.isalnum()) or an underscore.

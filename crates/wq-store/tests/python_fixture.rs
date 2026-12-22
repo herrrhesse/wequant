@@ -9,6 +9,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Value, json};
 use wq_store::date::{iso, parse_iso};
@@ -41,7 +42,9 @@ impl Scratch {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let to = std::env::temp_dir().join(format!("wq-store-fixture-{}-{nanos}", std::process::id()));
+        static MADE: AtomicU64 = AtomicU64::new(0);
+        let n = MADE.fetch_add(1, Ordering::Relaxed); // two threads may read the same nanosecond
+        let to = std::env::temp_dir().join(format!("wq-store-fixture-{}-{nanos}-{n}", std::process::id()));
         copy_dir(&fixture().join("data"), &to);
         Scratch(to)
     }

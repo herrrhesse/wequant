@@ -136,11 +136,7 @@ fn choice(loc: &[Loc], given: &PyValue, words: Option<String>, mut params: Param
     let better = match given {
         PyValue::Str(given) => {
             let choices = choices(loc);
-            let named = choices
-                .iter()
-                .rev()
-                .find(|(_, name)| name == given)
-                .map(|(code, _)| *code);
+            let named = choices.iter().find(|(_, name)| name == given).map(|(code, _)| *code);
             named.or_else(|| close_match(given, choices.iter().map(|(code, _)| *code), CLOSE))
         }
         _ => None,

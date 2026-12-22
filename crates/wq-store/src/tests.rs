@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::Value;
 
@@ -25,7 +26,9 @@ impl TempDir {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = std::env::temp_dir().join(format!("wq-store-{name}-{}-{nanos}", std::process::id()));
+        static MADE: AtomicU64 = AtomicU64::new(0);
+        let n = MADE.fetch_add(1, Ordering::Relaxed); // two threads may read the same nanosecond
+        let path = std::env::temp_dir().join(format!("wq-store-{name}-{}-{nanos}-{n}", std::process::id()));
         fs::create_dir_all(&path).unwrap();
         TempDir(path)
     }

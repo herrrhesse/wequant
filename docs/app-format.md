@@ -33,15 +33,17 @@ App 的数据目录按计算时的形状存放：每个字段一个“交易日 
 
 数据文件名里的 sha256 是整个文件内容（含文件头）的 sha256，64 位小写十六进制。同样的内容永远是同一个文件名，所以各版本共用没变的文件。
 
-strategies/ 和 pools/ 是用户文件，不属于任何版本，清理和校验都不碰。它们的布局和每个文件的字节都和 Python 版的策略库、股票池（wequant/strategy/library.py、wequant/pools/book.py）一样，两个版本可以互相读。App 现在只读它们（strategy_validate），读的时候不拿锁：保存和归档每次都整个替换文件。
+strategies/ 和 pools/ 是用户文件，不属于任何版本，清理和校验都不碰。它们的布局和每个文件的字节都和 Python 版的策略库、股票池（wequant/strategy/library.py、wequant/pools/book.py）一样，两个版本可以互相读。读的时候不拿锁：保存和归档拿着 .lock，每个文件都先在旁边写好临时文件，再依次改名（代码、版本、meta.json），每次都整个替换。版本文件只写一次，从不覆盖。
 
 - 版本文件为准，meta.json 只是索引：meta.json 没有列出的版本文件按文件重建，它列出、文件却已不在的版本略过，两种都算进 meta_rebuilt 提示的个数。
 - WeQuant 从来不会写出的文件按损坏处理，哪怕 Python 碰巧读得通，但不丢数据：
   - 读不出来的 meta.json（不是 JSON、缺键、值的类型不对，比如 n 写成 1.0）当作没有，各版本从版本文件重建，并给 meta_rebuilt 提示。
   - meta.json 的 format 是大于 1 的整数，说明是更新版本的 WeQuant 保存的：这个策略不出现在 saved_as 里，直接读它时报 bad_file，请用户更新 WeQuant。
-  - 读不出来的版本文件（不是 UTF-8 的 JSON、有 NaN 或孤立代理字符、超过 1000 层、文件名里的数字超出 i64）：请求的正是这一版时报 hash_mismatch；meta.json 没列出的，这一版当作没有，saved_as 里也没有，读这个策略时给 version_unreadable 提示，列出读不出来的版本号。
+  - 读不出来的版本文件（不是 UTF-8 的 JSON、有 NaN 或孤立代理字符、超过 500 层、文件名里的数字超出 i64）：请求的正是这一版时报 hash_mismatch；meta.json 没列出的，这一版当作没有，saved_as 里也没有，读这个策略时给 version_unreadable 提示，列出读不出来的版本号。
   - 版本文件一个都读不出来的策略（按代码写的版本，原文读不出来也算），不管 meta.json 读不读得出来：strategy_list 把它放进 unreadable，不放进 rows，saved_as 里没有它，直接读它时报 hash_mismatch，列出读不出来的版本号。只要有一版读得出来，它就留在 rows 里。文件夹和文件都还在，所以不报“没有这个策略”。
+  - 保存和归档时，读不出来的 meta.json 先改名成 meta.damaged-1.json（已有就用 2、3……），再写重建的；读不出来的版本文件内容不动，编号也不再用。
   - 读不出来的股票池文件（不是 JSON、缺键、codes 不是字符串列表）当作用不了的股票池：pool_drift 没有名称，复制的代码全算移出。
+- 系统不让读的（没有权限、正被别的程序打开、磁盘读错误）不算损坏，它可能是完整的：文件夹列不出来时，这个策略的读和写都拒绝，不当成没有；meta.json 读不了时，保存、归档和导出都拒绝，什么都不写，显示时按版本文件读取并给 meta_unreadable 提示。
 
 ## .bin 文件头
 

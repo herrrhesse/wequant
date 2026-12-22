@@ -18,7 +18,7 @@ use speedate::{Date as SpeedDate, DateTime, DateTimeConfig, MicrosecondsPrecisio
 
 use crate::json::{JsonValue, Object};
 use crate::models::ErrorDetail;
-use crate::pyfmt::{repr_float, repr_str};
+use crate::pyfmt::{repr, repr_float, repr_str};
 use crate::pyjson::PyValue;
 use crate::types::{Date, Loc};
 
@@ -565,25 +565,6 @@ fn distinct(items: &[JsonValue]) -> Check<()> {
     }
     let shown: Vec<String> = items.iter().map(repr).collect();
     fail("duplicate_value", format!("values repeat: [{}]", shown.join(", ")))
-}
-
-/// Python's repr of a JSON value as json.loads gives it.
-fn repr(value: &JsonValue) -> String {
-    match value {
-        JsonValue::Null => "None".into(),
-        JsonValue::Bool(true) => "True".into(),
-        JsonValue::Bool(false) => "False".into(),
-        JsonValue::Number(n) => match n.as_f64() {
-            Some(f) if n.is_f64() => repr_float(f),
-            _ => n.to_string(),
-        },
-        JsonValue::String(s) => repr_str(s),
-        JsonValue::Array(items) => format!("[{}]", items.iter().map(repr).collect::<Vec<_>>().join(", ")),
-        JsonValue::Object(o) => {
-            let pairs: Vec<String> = o.iter().map(|(k, v)| format!("{}: {}", repr_str(k), repr(v))).collect();
-            format!("{{{}}}", pairs.join(", "))
-        }
-    }
 }
 
 /// A literal: equal to one of the values (literal_error lists them as Python reprs: 'a', 'b' or 'c').

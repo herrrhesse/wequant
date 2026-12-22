@@ -12,11 +12,13 @@ mod code;
 mod disk;
 pub mod error;
 pub mod events;
+mod files;
 pub mod folders;
 pub mod hints;
 pub mod json;
 mod jsontext;
 pub mod library;
+pub mod lock;
 pub mod models;
 pub mod operations;
 pub mod ops;
@@ -29,6 +31,7 @@ mod strategy_file;
 pub mod types;
 pub mod validate;
 
+use std::hash::{BuildHasher, RandomState};
 use std::path::PathBuf;
 
 pub use error::usage;
@@ -52,6 +55,26 @@ pub struct Context {
     /// Folders a data root may not be or be in: the App's own, which an uninstall, an update or a cleanup may delete
     /// (inside_app_folder).
     pub protected_dirs: Vec<PathBuf>,
+    /// What a write stamps and names.
+    pub fresh: Fresh,
+}
+
+/// The time and the new ids a write takes from outside; a test gives its own.
+#[derive(Clone, Copy, Debug)]
+pub struct Fresh {
+    /// Now in UTC to the second, ISO 8601.
+    pub now: fn() -> String,
+    /// Eight hexadecimal digits, another each time: a new strategy's id.
+    pub token: fn() -> String,
+}
+
+impl Default for Fresh {
+    fn default() -> Self {
+        Fresh {
+            now: wq_store::date::utc_now,
+            token: || format!("{:08x}", RandomState::new().hash_one(std::process::id()) as u32),
+        }
+    }
 }
 
 /// An operation's answer to a request, for the desktop shell (P6; it calls this in spawn_blocking): the result's

@@ -153,6 +153,14 @@ pub const WARNINGS: &[Warning] = &[
         None,
     ),
     (
+        "meta_unreadable",
+        "策略索引现在读不了",
+        "meta.json 现在读不了（{reason}），名称、备注和保存时间先按版本文件显示；它本身可能没有问题，请检查它的权限，\
+         或者关掉正在使用它的程序",
+        &[],
+        None,
+    ),
+    (
         "version_unreadable",
         "版本文件读不出来",
         "版本 {versions} 的文件读不出来，已略过这些版本，其余版本照常读取",

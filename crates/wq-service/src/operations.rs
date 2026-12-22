@@ -109,14 +109,14 @@ operations! {
     strategy_validate: StrategyRequest => StrategyCheck = ops::strategies::strategy_validate;
     strategy_summary: StrategyRequest => StrategySummary = ops::strategies::strategy_summary;
     strategy_schema: StrategySchemaRequest => StrategySchema = ops::strategy_schema;
-    strategy_save: SaveRequest => SavedVersion;
+    strategy_save: SaveRequest => SavedVersion = ops::strategies::strategy_save;
     strategy_list: StrategyListRequest => StrategyList = ops::strategies::strategy_list;
     strategy_versions: VersionsRequest => StrategyVersions = ops::strategies::strategy_versions;
     strategy_show: ShowRequest => SavedStrategy = ops::strategies::strategy_show;
-    strategy_archive: ArchiveRequest => StrategyInfo;
-    strategy_export: ExportStrategyRequest => Exported;
+    strategy_archive: ArchiveRequest => StrategyInfo = ops::strategies::strategy_archive;
+    strategy_export: ExportStrategyRequest => Exported = ops::strategy_export::strategy_export;
     strategy_import_preview: StrategyFileText => ImportPreview = ops::strategy_files::strategy_import_preview;
-    strategy_import: StrategyImportRequest => StrategiesImported;
+    strategy_import: StrategyImportRequest => StrategiesImported = ops::strategy_files::strategy_import;
     strategy_schedule: ScheduleRequest => Schedule = ops::schedule::strategy_schedule;
     strategy_templates: TemplatesRequest => Templates = ops::templates::strategy_templates;
     strategy_code_check: CodeCheckRequest => CodeCheck = ops::code::strategy_code_check;

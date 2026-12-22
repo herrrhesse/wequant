@@ -6,6 +6,7 @@ pub mod section;
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::Value as Json;
 use wq_core::expr::Value;
@@ -143,7 +144,9 @@ impl Scratch {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let to = std::env::temp_dir().join(format!("wq-core-{name}-{}-{nanos}", std::process::id()));
+        static MADE: AtomicU64 = AtomicU64::new(0);
+        let n = MADE.fetch_add(1, Ordering::Relaxed); // two threads may read the same nanosecond
+        let to = std::env::temp_dir().join(format!("wq-core-{name}-{}-{nanos}-{n}", std::process::id()));
         copy_dir(data, &to);
         Scratch(to)
     }

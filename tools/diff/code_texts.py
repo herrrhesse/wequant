@@ -124,6 +124,7 @@ def _syntax() -> list[str]:
         "_1",
         "0b1",
     )
+    numbers += ("1e999x", "1e999_", "1e999.5", "-1e9999px")  # beyond any float, and running on
     numbers += ("35%", "57%", "70%", "6.2%", "17.5%")  # not what 0.01 times them gives
     numbers += (hex(10**4300 - 1),)  # the longest whose decimal digits Python writes
     numbers += ("0o7", "0x", "0xg", "1e5.5", "5%%", "0.1f", "10px", "1 000", "- 5", "+-5", "+.5e1", "0.1.", "1..2", "+")
@@ -131,6 +132,8 @@ def _syntax() -> list[str]:
     found += [f"[{number}]" for number in numbers[:12]]
     strings = (
         '"a\nb"',
+        '"a\r\nb"',
+        '"a\rb"',
         '"a\tb"',
         '"a\\qb"',
         '"a\\u12"',
@@ -155,6 +158,7 @@ def _syntax() -> list[str]:
     )
     found += [f'{{"universe": {string}, "top_n": 5}}' for string in strings]
     found += [f"{{{string}: 1}}" for string in strings[:12]]
+    found += ['"a\\', '{"universe": "a\\']  # the text ends in the middle of an escape
     found += ['{"top_n": 5, "top_n": 6}', '{"a": {"b": 1, "b": 2}}', '{"a": 1, "\\u0061": 2, "a": 3}', '{"": 1, "": 2}']
     found += [whole.replace(",\n", "\n", 1), whole.replace('"', "'"), whole.replace("\n", "\r\n") + ",", whole[:-1]]
     found += [whole.replace("\n", "\r").replace(": 10", ": 010"), whole.replace("null", "None").replace("true", "True")]
@@ -547,7 +551,7 @@ def _sanity() -> list[str]:
         changed(sell={"keep_over_stops": True}),
         changed(sell={"keep_over_stops": True, "keep_when": keep | {"enabled": False}}),
     ]
-    found += [factor(["REF", "close", n]) for n in (700, 725, 726, 727, 728, 729, 1000, 10**17)]
+    found += [factor(["REF", "close", n]) for n in (700, 781, 782, 783, 784, 1000, 10**17)]
     found += [
         _filter(["GT", "close", ["REF", "close", 900]]),
         factor({"text": "MA(C, 150)", "period": "week"}),
