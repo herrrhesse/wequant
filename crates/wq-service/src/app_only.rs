@@ -209,7 +209,8 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
         "data_root_incomplete",
         "data status, data calendar and data index-bars where the manifest, the current version or the version asked \
          for does not read, or its index bars, fail Python (INTERNAL): the App refuses with what the folder check says \
-         of the folder, or names the version asked for. Another kept version that does not read is no error (FIELDS, unreadable_versions)",
+         of the folder, or names the version asked for. Another kept version that does not read is no error \
+         (FIELDS, unreadable_versions)",
     ),
     (
         "no_job_queue",
