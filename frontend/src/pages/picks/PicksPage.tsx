@@ -79,7 +79,8 @@ export function PicksPage({ route }: { route: PicksRoute }) {
   const screen = useCall("screen", request, { placeholderData: keepPreviousData });
   const save = useCallMutation("strategy_save", ["strategy_list"]);
   const r = screen.data;
-  const nonTrading = !!route.date && !!r && r.date !== route.date;
+  // Not told by the picks of the day before, still shown while this day's are computed.
+  const nonTrading = !!route.date && !!r && !screen.isPlaceholderData && r.date !== route.date;
 
   const go = (opts: { id?: string | null; draft?: boolean; date?: string | null }) => {
     setVariant(null);

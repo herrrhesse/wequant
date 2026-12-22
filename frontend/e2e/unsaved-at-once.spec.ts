@@ -1,0 +1,129 @@
+// A change of the settings is unsaved from the moment it is made, whatever check of the settings before it is still to
+// answer: 保存 can be pressed at once, and 回测 and 选股 take the draft. The checks' answers are held back here. The last
+// test: 选股 says nothing of a new day by the picks of the day before it.
+import { expect, rust, test, withApi } from "./fixtures";
+import { doesNotNeed } from "./notNeeded";
+
+test.skip(!withApi, "needs wequant serve (npm run e2e starts it)");
+
+const spec = { factors: [{ name: "20 日涨跌幅", expr: { text: "C / REF(C, 20) - 1", period: "day" } }], top_n: 5 };
+
+test("settings just changed are unsaved at once and stay so while the check of the old ones, then theirs, answers; taken back, they are saved at once", doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
+  const { id } = await (await request.post("api/strategy_save", { data: { strategy: spec, name: `e2e-马上未保存-${Date.now()}` } })).json();
+  const asked: { hold: number; answer: () => void }[] = [];
+  let answered = 0;
+  await page.route("**/api/strategy_validate", async (route) => {
+    const { strategy } = route.request().postDataJSON() as { strategy: { top_n: number } };
+    await new Promise<void>((answer) => asked.push({ hold: strategy.top_n, answer }));
+    await route.fulfill({ response: await route.fetch() });
+    answered += 1;
+  });
+  const bar = page.getByRole("region", { name: "策略状态" });
+  const state = bar.locator(".state");
+  const save = bar.getByRole("button", { name: "保存", exact: true });
+  const run = bar.getByRole("link", { name: "回测" });
+  const hold = async (n: string) => {
+    await page.getByLabel("持有", { exact: true }).fill(n);
+    await page.keyboard.press("Tab");
+  };
+  // Nothing on the way changes it for a moment either: each state the bar shows is written down.
+  const seen = () => page.evaluate(() => (window as unknown as { seen: string[] }).seen.splice(0));
+  const unsaved = async () => {
+    await expect(state).toHaveText("草稿：有未保存的修改");
+    await expect(save).toBeEnabled();
+    await expect(run).toHaveAttribute("href", /use=draft/);
+  };
+  await page.goto(`#/strategy?id=${id}`);
+  await expect(state).toHaveText("已保存");
+  await expect.poll(() => asked.map((a) => a.hold)).toEqual([5]);
+  await state.evaluate((x) => {
+    const w = window as unknown as { seen: string[] };
+    w.seen = [];
+    new MutationObserver(() => w.seen.push(x.textContent ?? "")).observe(x, { childList: true, characterData: true, subtree: true });
+  });
+
+  // The first check, of the settings as saved, answers after the change.
+  await hold("7");
+  await unsaved();
+  asked[0]!.answer();
+  await expect.poll(() => answered).toBe(1);
+  await expect.poll(() => asked.map((a) => a.hold)).toEqual([5, 7]);
+  await unsaved();
+  asked[1]!.answer();
+  await expect.poll(() => answered).toBe(2);
+  await page.waitForTimeout(200);
+  await unsaved();
+  expect(await seen()).toEqual(["草稿：有未保存的修改"]);
+
+  // Taken back: as saved, at once.
+  await bar.getByRole("button", { name: "撤销" }).click();
+  await expect(state).toHaveText("已保存");
+  await expect(save).toBeDisabled();
+  await expect(run).toHaveAttribute("href", new RegExp(`use=${id}`));
+  await page.waitForTimeout(500);
+  for (const a of asked.slice(2)) a.answer();
+
+  // Changed from settings already checked, and saved before their own check answers.
+  const picks = page.getByRole("region", { name: /^入选/ }).getByRole("link", { name: /^选股页/ });
+  if (!rust) await expect(picks).toHaveAttribute("href", new RegExp(`id=${id}`));
+  const before = asked.length;
+  await hold("8");
+  await unsaved();
+  if (!rust) await expect(picks).toHaveAttribute("href", /draft=1/);
+  await save.click();
+  await expect.poll(async () => (await (await request.post("api/strategy_show", { data: { id } })).json()).strategy.top_n).toBe(8);
+  await expect.poll(() => asked.length).toBeGreaterThan(before);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  for (const a of asked.slice(before)) a.answer();
+  await expect(state).toHaveText("已保存");
+});
+
+test("回测 pressed right after a change runs the settings as changed, not the strategy as saved", doesNotNeed("expr_indicators", "screen", "jobs_start", "@job_events"), async ({ page, request }) => {
+  const name = `e2e-改完就回测-${Date.now()}`;
+  const { id } = await (await request.post("api/strategy_save", { data: { strategy: spec, name } })).json();
+  let held = false;
+  await page.route("**/api/strategy_validate", async (route) => {
+    if (held) return; // never answered
+    await route.fallback();
+  });
+  await page.goto(`#/strategy?id=${id}`);
+  const bar = page.getByRole("region", { name: "策略状态" });
+  await expect(bar.locator(".state")).toHaveText("已保存");
+  await expect(page.getByLabel("持有", { exact: true })).toHaveValue("5");
+  await page.waitForLoadState("networkidle");
+  held = true;
+  await page.getByLabel("持有", { exact: true }).fill("7");
+  await page.keyboard.press("Tab");
+  await bar.getByRole("link", { name: "回测" }).click();
+  const form = page.getByRole("region", { name: "新建回测" });
+  await expect(form.getByLabel("策略", { exact: true }).locator("option:checked")).toHaveText(`策略页的草稿：${name}`);
+  await page.route("**/api/jobs_start", () => undefined);
+  const sent = page.waitForRequest("**/api/jobs_start");
+  await form.getByRole("button", { name: "开始回测" }).click();
+  const { request: asked } = (await sent).postDataJSON() as { request: { saved?: object; strategy?: { top_n: number } } };
+  expect(asked.saved ?? null).toBeNull();
+  expect(asked.strategy?.top_n).toBe(7);
+});
+
+test("选股: while another day is picked from, it is not said to be no trading day by the picks still shown", async ({ page, request }) => {
+  const { id } = await (await request.post("api/strategy_save", { data: { strategy: spec, name: `e2e-换一天-${Date.now()}` } })).json();
+  const { dates } = (await (await request.post("api/data_calendar", { data: {} })).json()) as { dates: string[] };
+  const [before, day] = dates.slice(-2) as [string, string];
+  const said = page.getByText(/不是交易日，按之前最近的交易日/);
+  await page.goto(`#/picks?id=${id}&date=${before}`);
+  await expect(page.locator(".picks-main tbody tr").first()).toBeVisible();
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  await page.route("**/api/screen", async (route) => {
+    await gate;
+    await route.fallback();
+  });
+  await page.getByLabel("决策日").fill(day);
+  await page.getByRole("button", { name: "选股", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`date=${day}`));
+  await expect(page.locator(".picks-layout")).toHaveClass(/pending/);
+  await expect(said).toHaveCount(0);
+  release();
+  await expect(page.locator(".picks-layout")).not.toHaveClass(/pending/);
+  await expect(said).toHaveCount(0);
+});
