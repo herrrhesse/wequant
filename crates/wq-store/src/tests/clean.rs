@@ -269,13 +269,13 @@ fn link(target: &Path, at: &Path) {
     std::os::unix::fs::symlink(target, at).unwrap();
 }
 
-/// A junction, which needs no rights a user lacks.
+/// A junction, which needs no rights a user lacks. mklink takes a / within a path for an option.
 #[cfg(windows)]
 fn link(target: &Path, at: &Path) {
+    let native = |path: &Path| path.to_str().expect("a Unicode path").replace('/', "\\");
     let made = std::process::Command::new("cmd")
         .args(["/C", "mklink", "/J"])
-        .arg(at)
-        .arg(target)
+        .args([native(at), native(target)])
         .output();
     assert!(made.unwrap().status.success(), "{}", at.display());
 }
