@@ -2,6 +2,7 @@
 // In the desktop app (IPC) the backend is inside the app: nothing tells the user to run a command in a terminal, and
 // an operation it cannot do yet (not_ported) says so in one plain sentence.
 import { useState } from "react";
+import { unread, useCall } from "../api/client";
 import { ApiError, notPorted, Unreachable } from "../api/http";
 import { Cancelled, Failed, IPC } from "../api/transport";
 import { t } from "../i18n";
@@ -71,17 +72,25 @@ export function SearchFailed() {
   );
 }
 
-/** As ReadFailed, for something minor: one small line in its place, with the backend's reason if it gives one. */
-export function ReadFailedLine({ of, what }: { of: readonly { isError: boolean; error: unknown }[]; what: string }) {
+/** As ReadFailed, for something minor: one small line in its place, with the backend's reason if it gives one; so: what
+ * follows from it for the user, a sentence. */
+export function ReadFailedLine({ of, what, so }: { of: readonly { isError: boolean; error: unknown }[]; what: string; so?: string }) {
   const L = useLabels();
   const failed = of.find((q) => q.isError);
   if (!failed) return null;
   const why = failed.error instanceof ApiError ? (failed.error.body.detail ?? []).map((d) => L.detail(d)).filter(Boolean) : [];
   return (
     <span className="small warn-text" role="alert">
-      {why.length > 0 ? p.unreadWhy(what, why.join("；")) : p.unread(what)}
+      {why.length > 0 ? `${p.unreadWhy(what, why.join("；"))}${so ? "。" : ""}` : p.unread(what)}
+      {so}
     </span>
   );
+}
+
+/** The labels did not read: names and warnings are then blank wherever a page shows them. Said once a page. */
+export function LabelsFailed() {
+  const q = useCall("labels", {});
+  return unread(q) ? <ReadFailedLine of={[{ isError: true, error: q.error }]} what={tx.status.labels} so={tx.status.labelsSo} /> : null;
 }
 
 /** An operation the desktop app cannot do yet: the plain sentence; the raw ErrorBody only in developer mode. */

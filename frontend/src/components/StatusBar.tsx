@@ -5,13 +5,13 @@
 import { jobView } from "../api/jobstate";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
-import { useCall, useCallMutation } from "../api/client";
+import { unread, useCall, useCallMutation } from "../api/client";
 import { cancelJob, finished, useJob } from "../api/jobs";
 import { about, fillYears } from "./JobBar";
 import type { JobInfo, UpdateResult } from "../api/types.gen";
 import { localTime } from "../format";
 import { Help } from "./Help";
-import { Problem, ReadFailed } from "./Problem";
+import { LabelsFailed, Problem, ReadFailed, ReadFailedLine } from "./Problem";
 import { useLabels, type LabelBook } from "../labels";
 import { href } from "../router";
 import { tx, weekday } from "../text";
@@ -28,6 +28,8 @@ export function StatusBar({ right }: { right?: ReactNode }) {
   const status = useCall("data_status", {});
   const pending = useCall("data_resolve_list", { status: "proposed", limit: 1 });
   const jobs = useCall("jobs_list", {}, { staleTime: 0 });
+  const labels = useCall("labels", {});
+  const setup = useCall("setup_status", {});
   const running = jobs.data?.jobs.find((j) => j.kind === "data_update" && !finished(j)) ?? null;
   const [jobId, setJobId] = useState<number | null>(null);
   // Data filling in behind, one at a time on BaoStock: the earlier history (after a first build, or started on the data
@@ -91,8 +93,15 @@ export function StatusBar({ right }: { right?: ReactNode }) {
           {tx.status.pending(pending.data.total)}
         </a>
       )}
-      {/* How many problems wait and which jobs run: one failure is enough, the data status' own comes first. */}
-      {!status.isError && <ReadFailed of={[pending, jobs]} />}
+      {/* One failure at a time, the first of: the data status (above), how many problems wait, which jobs run, the
+          labels, the setup's progress (the page is then the right one: without data, App opens the setup). */}
+      {status.isError ? null : pending.isError || jobs.isError ? (
+        <ReadFailed of={[pending, jobs]} />
+      ) : unread(labels) ? (
+        <LabelsFailed />
+      ) : unread(setup) ? (
+        <ReadFailedLine of={[{ isError: true, error: setup.error }]} what={tx.status.setup} so={tx.status.setupSo} />
+      ) : null}
       <div className="status-right">
         {active && job && (
           <>

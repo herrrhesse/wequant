@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { useCall } from "./api/client";
-import { backendState } from "./api/http";
+import { unread, useCall } from "./api/client";
+import { ApiError, backendState } from "./api/http";
 import { AboutDialog } from "./components/AboutDialog";
 import { Header } from "./components/Header";
 import { BackendDown } from "./components/Problem";
@@ -33,7 +33,12 @@ export function App() {
   // A data folder without data: every page leads to the first-run setup, which stays open until it is finished. No
   // page shows before the answer, so none asks an empty folder for its data (a 404 there).
   const setup = useCall("setup_status", {});
-  const needsSetup = setup.data?.needs_setup === true;
+  // When that does not read, the data status tells whether the folder has data: without, the setup opens all the same
+  // and says what failed; with data the pages are right, and the status bar says it.
+  const unknown = unread(setup);
+  const data = useCall("data_status", unknown ? {} : null);
+  const noData = unknown && data.error instanceof ApiError && !!data.error.body.detail?.some((d) => d.code === "no_store");
+  const needsSetup = setup.data?.needs_setup === true || noData;
   const loading = <main className="page"><p className="note">{tx.app.loading}</p></main>;
   // The page boundary below is keyed by the page shown: a page whose code is still loading never keeps the last page
   // mounted (hidden), to come back with its state when the user returns before it loaded. Each page opens as new; the
@@ -58,7 +63,7 @@ export function App() {
           <Suspense key={shown} fallback={loading}>
             {route.page === "setup" || needsSetup ? (
               <SetupPage />
-            ) : setup.isPending ? (
+            ) : (unknown ? data.isPending && !unread(data) : setup.isPending) ? (
               loading
             ) : route.page === "today" ? (
               <TodayPage />

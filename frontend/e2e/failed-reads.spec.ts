@@ -248,9 +248,76 @@ test("a stock search that fails says 搜索失败, never that no stock matches: 
   await failed(page.getByRole("dialog").getByRole("searchbox", { name: "试算的股票" }));
 });
 
+test("the status bar says one failure at a time, the data status' first, and the labels and the setup's progress in one small line each", async ({ page }) => {
+  const reads = ["data_status", "data_resolve_list", "labels", "setup_status"];
+  for (const op of reads) await page.route(`**/api/${op}`, fail);
+  const bar = page.getByRole("region", { name: "数据状态" });
+  const labels = "名称和提示的中文说明没有读出来。页面上有些地方会空着，刷新页面再试。";
+  const setup = "首次设置的进度没有读出来。已有的数据照常可用。";
+  // What is left to say once the ones before it read.
+  const says = async (big: boolean, text: string | null) => {
+    await page.goto("about:blank");
+    await page.goto("#/strategy?view=list");
+    await expect(bar.getByRole("alert")).toHaveCount(1);
+    await expect(bar.locator(".problem")).toHaveCount(big ? 1 : 0);
+    if (text) await expect(bar.getByRole("alert")).toHaveText(text);
+    // The folder has data: the page asked for, not the setup.
+    await expect(page.getByRole("region", { name: "我的策略" })).toBeVisible();
+  };
+  await says(true, null);
+  await expect(bar).not.toContainText("本地最新交易日");
+  await page.unroute("**/api/data_status");
+  await says(true, null);
+  await expect(bar).toContainText("本地最新交易日");
+  await page.unroute("**/api/data_resolve_list");
+  await says(false, labels);
+  await page.unroute("**/api/labels");
+  await says(false, setup);
+});
+
 test.describe("the first-run setup", () => {
   test.skip(!process.env.WQ_EMPTY_URL, "needs npm run e2e's empty serve (release shape)");
   test.use({ baseURL: process.env.WQ_EMPTY_URL });
+
+  test.describe("its progress fails to read", () => {
+    // The data status of a folder without data.
+    test.use({ allowConsole: [/status of (404|500)/] });
+
+    test("without data every page still opens the setup, which says why it cannot go on and tries again on 重试", async ({ page }) => {
+      await page.request.post("api/setup_save", { data: { clear: true } });
+      await page.route("**/api/setup_status", fail);
+      const asked = new Set<string>();
+      page.on("request", (r) => asked.add(new URL(r.url()).pathname));
+      const setup = page.getByRole("region", { name: "首次启动" });
+      const failed = setup.getByRole("heading", { name: "首次设置没有打开" });
+      for (const at of ["#/", "#/data", "#/strategy", "#/picks", "#/backtest", "#/stock/600000.SH", "#/setup"]) {
+        await page.goto("about:blank");
+        await page.goto(at);
+        await expect(failed, at).toBeVisible();
+        await expect(page).toHaveURL(/#\/setup$/);
+        await expect(setup.getByRole("alert")).toHaveCount(1);
+      }
+      // No page asked the empty folder for its data.
+      expect([...asked].filter((x) => x.startsWith("/api/")).sort()).toEqual(["/api/data_status", "/api/labels", "/api/setup_status"].concat(asked.has("/api/token") ? ["/api/token"] : []).sort());
+      const again = page.waitForRequest("**/api/setup_status");
+      await setup.getByRole("button", { name: "重试" }).click();
+      await again;
+      await expect(failed).toBeVisible();
+      await page.unroute("**/api/setup_status");
+      await setup.getByRole("button", { name: "重试" }).click();
+      await expect(setup.getByRole("heading", { name: "先把本地数据准备好" })).toBeVisible();
+      await expect(failed).toHaveCount(0);
+      await expect(page.getByRole("alert")).toHaveCount(0);
+    });
+  });
+
+  test("labels that fail to read are said on the setup too, once", async ({ page }) => {
+    await page.request.post("api/setup_save", { data: { clear: true } });
+    await page.route("**/api/labels", fail);
+    await page.goto("#/setup");
+    await expect(page.getByRole("heading", { name: "先把本地数据准备好" })).toBeVisible();
+    await expect(page.getByText("名称和提示的中文说明没有读出来。")).toHaveCount(1);
+  });
 
   test("an estimate that fails is one small line, once, and holds nothing back; templates that fail to read are said", async ({ page }) => {
     await page.request.post("api/setup_save", { data: { clear: true } });
