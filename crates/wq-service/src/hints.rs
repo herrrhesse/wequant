@@ -641,7 +641,7 @@ struct Rule {
     text: String,
 }
 
-/// HINTS with the period_field rules in their place: for WEEK then MONTH, each of PERIOD_FIELDS.
+/// app_only::HINTS, then HINTS with the period_field rules in their place: for WEEK then MONTH, each of PERIOD_FIELDS.
 fn rules() -> &'static [Rule] {
     static RULES: OnceLock<Vec<Rule>> = OnceLock::new();
     RULES.get_or_init(|| {
@@ -652,7 +652,7 @@ fn rules() -> &'static [Rule] {
             text,
         };
         let mut found: Vec<Rule> = Vec::new();
-        for &(code, field, pattern, text) in HINTS {
+        for &(code, field, pattern, text) in crate::app_only::HINTS.iter().chain(HINTS) {
             if code == "period_nested" {
                 for (op, unit) in [("WEEK", "周线"), ("MONTH", "月线")] {
                     for &(fields, what) in PERIOD_FIELDS {

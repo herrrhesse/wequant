@@ -51,6 +51,9 @@ def write(out: Path) -> list[Path]:
         "difflib.json": _difflib(rng),
     }
     documents["format.json"] = _format_cases(documents["forms.json"], documents["formulas.json"])
+    from tools.diff.strategy_fixtures import documents as strategy_documents  # it reads this module's helpers
+
+    documents |= strategy_documents(random.Random(SEED))
     written = []
     for name, document in documents.items():
         path = out / name
