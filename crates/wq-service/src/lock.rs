@@ -28,7 +28,7 @@ impl Lock {
     /// Take the lock at path, made when missing, without waiting; it then names this process, and now as its start.
     pub fn take(path: &Path, now: &str) -> Result<Lock, NotLocked> {
         let mut options = OpenOptions::new();
-        let options = options.read(true).write(true).create(true).truncate(false);
+        let options = options.write(true).create(true).truncate(false);
         let file = options.open(path).map_err(NotLocked::Io)?;
         if !system::try_lock(&file).map_err(NotLocked::Io)? {
             return Err(NotLocked::Held(held(path)));

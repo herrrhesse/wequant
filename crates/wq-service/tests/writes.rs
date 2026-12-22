@@ -243,6 +243,21 @@ fn an_import_that_fails_half_way_leaves_the_library_as_it_was() {
     assert_eq!(again["strategies"].as_array().map(Vec::len), Some(2), "{again}");
 }
 
+/// Linux takes the names Windows does not.
+#[cfg(unix)]
+#[test]
+fn a_name_only_windows_refuses_is_written() {
+    let home = home("odd-names", &BTreeMap::new());
+    let context = context(&home, fresh(NOW_TEXT));
+    call(&context, "strategy_save", &json!({"strategy": {}, "id": "s1"}));
+    for name in ["a:b.json", "NUL.json", "a."] {
+        let body = json!({"ids": ["s1"], "path": home.join(name)});
+        let answer = call(&context, "strategy_export", &body);
+        assert_eq!(answer["path"], json!(home.join(name)), "{answer}");
+        assert_eq!(fs::read_to_string(home.join(name)).unwrap(), "{}\n");
+    }
+}
+
 /// Windows writes a:b into a stream of a, and NUL nowhere. Alone, a:b.json is b.json on the drive A, which no machine
 /// here has.
 #[cfg(windows)]

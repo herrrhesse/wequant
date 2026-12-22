@@ -323,6 +323,8 @@ def _imported() -> list[Sequence]:
         Sequence("a file of round 2", [_import(json.dumps(legacy)), _import(json.dumps(legacy), "x.wqstrategy")]),
         Sequence("a history that repeats a version adds none", [_import(twice)]),
         Sequence("what an export wrote", [_export("s1", "c1", history=True), _import(read(exported))], history),
+        Sequence("errors in two strategies", [_import(json.dumps([{"top_n": 0}, {"max_weight": 2}]))]),
+        Sequence("two slips in a file, the first told", [_import("{'top_n': 5, 'filters': True}")]),
         Sequence("picks refused, nothing saved", [_import(wrong, picks=not_picked), _import(wrong)], here),
         Sequence("a file refused", [_import(text) for text in ("", "{", "[]", '"a"', "[1]", "\ufeff" + one)]),
     ]
