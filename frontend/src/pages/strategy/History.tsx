@@ -3,7 +3,7 @@
 // not read is listed with the backend's reason (by its number if its time is not known) and cannot be picked.
 import { useState } from "react";
 import { useCall } from "../../api/client";
-import type { SavedStrategy, StrategySpec, StrategyVersions, SummaryPart } from "../../api/types.gen";
+import type { SavedStrategy, StrategySpec, SummaryPart } from "../../api/types.gen";
 import { ReadFailed } from "../../components/Problem";
 import { localTime } from "../../format";
 import { tx } from "../../text";
@@ -12,17 +12,13 @@ import { st } from "./text";
 /** A saved version; a code strategy's has its text as written. */
 type Version = SavedStrategy;
 
-/** strategy_versions' answer with the App's own field: the versions whose files do not read, which `rows` may hold too.
- * It is absent when there are none, and always from Python. Written here until the backend's contract has it: then
- * types.gen's StrategyVersions replaces this type. */
-type VersionsWithUnreadable = StrategyVersions & { unreadable?: { n: number; /** Why, in the backend's words. */ hint: string }[] };
-
 /** spec: the draft's strategy; code: a code strategy's text (its versions restore their text, which can differ in
  * layout alone). */
 export function History({ id, spec, code, onClose, onRestore }: { id: string; spec: StrategySpec; code?: string; onClose: () => void; onRestore: (v: Version) => void }) {
   const versions = useCall("strategy_versions", { id });
   const rows = [...(versions.data?.rows ?? [])].reverse();
-  const unreadable = (versions.data as VersionsWithUnreadable | undefined)?.unreadable ?? [];
+  // The App names the versions whose files do not read, which rows may hold too.
+  const unreadable = versions.data?.unreadable ?? [];
   const hints = new Map(unreadable.map((u) => [u.n, u.hint]));
   const readable = rows.filter((r) => !hints.has(r.n));
   // Newest first, the versions only `unreadable` names among the rows.

@@ -2042,6 +2042,16 @@
   "strategy_save",
   "strategy_show"
  ],
+ "updates.spec.ts › jobs that cannot be listed › 新版本: whether a job runs is then not known, whatever the failure: nothing is asked or installed, and it says so": [
+  "data_index_bars",
+  "data_resolve_list",
+  "data_status",
+  "jobs_list",
+  "labels",
+  "runs_list",
+  "setup_status",
+  "strategy_list"
+ ],
  "updates.spec.ts › 新版本: a check of its own that fails says nothing; 检查更新 in 关于 answers each time: why it failed, up to date, a newer version": [
   "data_index_bars",
   "data_resolve_list",

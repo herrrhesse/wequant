@@ -4,16 +4,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useCall, useCallMutation } from "../../api/client";
 import { EXPORTED, exportFile, importFile, size } from "../../api/files";
-import type { DataStatus } from "../../api/types.gen";
 import { ImportButton } from "../../components/FileButton";
 import { Problem, ReadFailed } from "../../components/Problem";
 import { localTime } from "../../format";
 import { useLabels } from "../../labels";
-
-/** data_status's answer with the App's own field: the kept versions that do not read, left out of `versions` and
- * `version_list`. It is absent when there are none, and always from Python. Written here until the backend's contract
- * has it: then types.gen's DataStatus replaces this type. */
-type StatusWithUnreadable = DataStatus & { unreadable_versions?: { id: number; /** Why, in the backend's words. */ hint: string }[] };
 
 export function Versions() {
   const L = useLabels();
@@ -25,7 +19,7 @@ export function Versions() {
   const [note, setNote] = useState("");
   const [err, setErr] = useState<unknown>(null);
   const s = status.data;
-  const unreadable = (s as StatusWithUnreadable | undefined)?.unreadable_versions ?? [];
+  const unreadable = s?.unreadable_versions ?? [];
   const pinned = new Set(settings.data?.pinned_versions ?? []);
   // What an action says when done can depend on its result (the imported version's name).
   const run = async <T,>(fn: () => Promise<T>, done: string | ((result: T) => string)) => {

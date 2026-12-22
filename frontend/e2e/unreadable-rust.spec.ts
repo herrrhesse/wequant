@@ -1,0 +1,98 @@
+// Files that do not read, as wq-service itself answers for them (WQ_BACKEND=rust only): saved strategies, a strategy's
+// versions and an older data version, damaged in the App data directory scripts/e2e.mjs exports, which every test gets
+// back as it was. The fields are the App's own, so against Python flows.spec.ts and data.spec.ts give them from a route,
+// with every case; here the real fields and hints are shown.
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, rust, test } from "./fixtures";
+
+test.skip(!rust, "damaged files as wq-service answers for them: against the Rust version only (WQ_BACKEND=rust)");
+
+// The backtests, the preview and the storage are not ported yet: Chrome logs their 422.
+test.use({ allowConsole: [/status of 422/] });
+
+const app = process.env.WQ_RUST_APP_HOME ?? "";
+const strategies = join(app, "strategies");
+const kept = () => join(process.env.WQ_E2E_SCRATCH ?? "", "app-home-kept");
+/** What the tests change: the versions and what names them, and the strategies, which the export has none of. */
+const CHANGED = ["manifest.json", "versions", "strategies"];
+
+test.beforeEach(() => {
+  rmSync(kept(), { recursive: true, force: true });
+  mkdirSync(kept(), { recursive: true });
+  for (const f of CHANGED) if (existsSync(join(app, f))) cpSync(join(app, f), join(kept(), f), { recursive: true });
+});
+
+test.afterEach(() => {
+  for (const f of CHANGED) {
+    rmSync(join(app, f), { recursive: true, force: true });
+    if (existsSync(join(kept(), f))) cpSync(join(kept(), f), join(app, f), { recursive: true });
+  }
+});
+
+interface Meta {
+  versions: { n: number; saved_at: string }[];
+}
+/** The demo home's strategy as Python saved it: its index and its version's file. */
+const demo = () => {
+  const folder = join(process.env.WQ_DEMO_HOME ?? "", "strategies", "demo-momentum");
+  return { meta: JSON.parse(readFileSync(join(folder, "meta.json"), "utf8")) as Meta, version: readFileSync(join(folder, "1.json"), "utf8") };
+};
+/** A file whose end was never written. */
+const cut = (text: string) => text.slice(0, text.length / 2);
+
+/** A saved strategy of these files. */
+function put(id: string, files: Record<string, string>) {
+  mkdirSync(join(strategies, id), { recursive: true });
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(strategies, id, name), text);
+}
+
+test("我的策略: a strategy with no file that reads and one a newer WeQuant saved are named with wq-service's hints, beside one that reads", async ({ page }) => {
+  const { meta, version } = demo();
+  put("s-good", { "meta.json": JSON.stringify({ ...meta, id: "s-good", name: "读得出来的" }), "1.json": version });
+  put("s-cut", { "meta.json": cut(JSON.stringify(meta)), "1.json": cut(version) });
+  put("s-newer", { "meta.json": JSON.stringify({ ...meta, id: "s-newer", name: "更新版本存的", format: 2 }), "1.json": version });
+  await page.goto("#/strategy?view=list");
+  const block = page.getByRole("region", { name: "读不出来的策略" });
+  await expect(block.getByRole("heading")).toHaveText("有 2 个策略读不出来，文件还在，没有被删除");
+  await expect(block.getByRole("listitem")).toHaveText([
+    "s-cut这个策略的版本文件都读不出来，打不开", // no name: its meta.json does not read either
+    "更新版本存的这个策略是用更新版本的 WeQuant 保存的，请先把 WeQuant 更新到最新版再打开",
+  ]);
+  await expect(page.locator(".strategy-item")).toHaveCount(1);
+  await expect(page.locator(".strategy-item")).toContainText("读得出来的");
+});
+
+test("修改历史: the versions whose files do not read, listed by meta.json or not, have wq-service's hints; the one that reads is compared", async ({ page }) => {
+  const { meta, version } = demo();
+  const versions = [meta.versions[0]!, { ...meta.versions[0]!, n: 2 }, { ...meta.versions[0]!, n: 3 }];
+  // The 3rd (the one saved now) reads; the 2nd does not; the 4th neither, and meta.json does not list it.
+  put("s-part", { "meta.json": JSON.stringify({ ...meta, id: "s-part", name: "坏了两版", versions }), "1.json": version, "2.json": cut(version), "3.json": version, "4.json": "{" });
+  await page.goto("#/strategy?id=s-part");
+  await page.getByRole("button", { name: "修改历史" }).click();
+  const history = page.getByRole("region", { name: "修改历史" });
+  const items = history.locator(".hist-list > *");
+  await expect(items).toHaveCount(4);
+  await expect(items.nth(0)).toHaveText("第 4 版第 4 版的文件读不出来，打不开");
+  await expect(items.nth(2)).toContainText("第 2 版的文件读不出来，打不开");
+  await expect(history.locator(".hist-bad")).toHaveCount(2);
+  await expect(history.locator(".hist-list button")).toHaveCount(2);
+  await expect(items.nth(1)).toHaveAttribute("aria-pressed", "true");
+  await expect(history.getByRole("alert")).toHaveCount(0);
+});
+
+test("版本历史: an older version whose record does not read is named with wq-service's hint, under the current one", async ({ page }) => {
+  // A second version, current, made of the first one's record; then the first one's is cut short.
+  const file = (n: number) => join(app, "versions", `${n}.json`);
+  const manifest = join(app, "manifest.json");
+  const first = readFileSync(file(1), "utf8");
+  writeFileSync(file(2), JSON.stringify({ ...(JSON.parse(first) as object), id: 2 }));
+  writeFileSync(manifest, JSON.stringify({ ...(JSON.parse(readFileSync(manifest, "utf8")) as object), current: 2, previous: 1, last_id: 2 }));
+  writeFileSync(file(1), cut(first));
+  await page.goto("#/data");
+  const block = page.getByRole("region", { name: "读不出来的旧版本", exact: true });
+  await expect(block).toContainText("有 1 个旧版本读不出来");
+  await expect(block.getByText("版本 1", { exact: true })).toBeVisible();
+  await expect(block.getByText("数据版本 1 的记录读不出来：当前数据不受影响，但下次更新数据会失败", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "版本历史", exact: true }).getByRole("button", { name: "导出" })).toHaveCount(1);
+});

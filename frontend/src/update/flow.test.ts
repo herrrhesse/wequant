@@ -169,6 +169,11 @@ test("while a job runs nothing is installed; once the jobs have ended it asks ag
   assert.deepEqual(world.questions, [], "not asked while the job runs");
   await pass(POLL * 3);
   assert.deepEqual(updates.get().install, { kind: "waiting", busy: BACKTEST });
+  // Not listed is not ended: it waits on.
+  world.jobs = new Error("backend down");
+  await pass(POLL * 3);
+  assert.deepEqual(updates.get().install, { kind: "waiting", busy: BACKTEST });
+  assert.deepEqual(world.questions, []);
   world.jobs = NONE;
   await pass(POLL);
   assert.deepEqual(world.questions, [tx.update.question("0.2.0", "linux", true)]);
