@@ -176,22 +176,19 @@ impl<'p, 's> PeriodView<'p, 's> {
     /// the day.
     pub fn sources(&self) -> Result<&Matrix<i32>> {
         memo(&self.frame.sources, || {
-            let traded = self.traded()?;
-            let days = self.frame.ends.len();
-            let mut found = Vec::with_capacity(days * traded.cols());
-            for col in 0..traded.cols() {
+            let (traded, ends) = (self.traded()?, &self.frame.ends);
+            Ok(Matrix::from_columns(ends.len(), traded.cols(), |col, cells| {
                 let (mut ended, mut latest) = (0, -1);
-                for &end in &self.frame.ends {
+                for (&end, cell) in ends.iter().zip(cells) {
                     if end {
                         if traded.get(ended, col) {
                             latest = ended as i32;
                         }
                         ended += 1;
                     }
-                    found.push(latest);
+                    *cell = latest;
                 }
-            }
-            Ok(Matrix::new(days, traded.cols(), found))
+            }))
         })
     }
 
@@ -200,20 +197,16 @@ impl<'p, 's> PeriodView<'p, 's> {
         let (sources, traded) = (self.sources()?, self.panel.traded()?);
         let shape = (values.rows(), values.cols());
         assert_eq!(shape, (self.frame.dates.len(), sources.cols()), "values of every bar");
-        let day = |(&source, &bar): (&i32, &bool), col: usize| {
-            if source >= 0 && bar {
-                values.get(source as usize, col)
-            } else {
-                f64::NAN
+        Ok(Matrix::from_columns(sources.rows(), sources.cols(), |col, cells| {
+            let days = sources.column(col).iter().zip(traded.column(col));
+            for (cell, (&source, &bar)) in cells.iter_mut().zip(days) {
+                *cell = if source >= 0 && bar {
+                    values.get(source as usize, col)
+                } else {
+                    f64::NAN
+                };
             }
-        };
-        let data = (0..sources.cols())
-            .flat_map(|col| {
-                let cells = sources.column(col).iter().zip(traded.column(col));
-                cells.map(move |cell| day(cell, col))
-            })
-            .collect();
-        Ok(Matrix::new(sources.rows(), sources.cols(), data))
+        }))
     }
 
     /// own gathered over the ended periods; preclose from the previous bar's close.
@@ -259,15 +252,13 @@ impl How {
 /// daily's first days rows gathered over the periods starting at first_rows, on the cells where bars holds; NaN for a
 /// column without a bar in the period, and for a sum when one of its bars has no value.
 fn aggregate(daily: &Matrix<f64>, bars: &Matrix<bool>, first_rows: &[usize], days: usize, how: How) -> Matrix<f64> {
-    let mut out = Vec::with_capacity(first_rows.len() * daily.cols());
-    for col in 0..daily.cols() {
+    Matrix::from_columns(first_rows.len(), daily.cols(), |col, cells| {
         let (values, traded) = (&daily.column(col)[..days], &bars.column(col)[..days]);
-        for (period, &start) in first_rows.iter().enumerate() {
+        for (period, (&start, cell)) in first_rows.iter().zip(cells).enumerate() {
             let end = first_rows.get(period + 1).copied().unwrap_or(days);
-            out.push(gather(&values[start..end], &traded[start..end], how));
+            *cell = gather(&values[start..end], &traded[start..end], how);
         }
-    }
-    Matrix::new(first_rows.len(), daily.cols(), out)
+    })
 }
 
 /// One column's days of one period gathered.
@@ -322,17 +313,15 @@ fn pairwise_sum(values: &[f64]) -> f64 {
 
 /// Each bar's preclose: the close of the column's previous bar, else first (its first day's daily preclose).
 fn previous(close: &Matrix<f64>, first: &Matrix<f64>) -> Matrix<f64> {
-    let mut out = Vec::with_capacity(close.rows() * close.cols());
-    for col in 0..close.cols() {
+    Matrix::from_columns(close.rows(), close.cols(), |col, cells| {
         let mut prior = None;
-        for (&c, &f) in close.column(col).iter().zip(first.column(col)) {
-            out.push(if c.is_nan() { f } else { prior.unwrap_or(f) });
+        for (cell, (&c, &f)) in cells.iter_mut().zip(close.column(col).iter().zip(first.column(col))) {
+            *cell = if c.is_nan() { f } else { prior.unwrap_or(f) };
             if !c.is_nan() {
                 prior = Some(c);
             }
         }
-    }
-    Matrix::new(close.rows(), close.cols(), out)
+    })
 }
 
 #[cfg(test)]

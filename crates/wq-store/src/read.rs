@@ -6,7 +6,9 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use bytemuck::Zeroable;
 use memmap2::Mmap;
+use rayon::prelude::*;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -505,7 +507,7 @@ impl<T: GridElement> Field<T> {
             )));
         }
         // The blocks tile the calendar (checked when the field was opened), so a column is the concatenation of its
-        // pieces in the blocks the rows overlap. One pass, column by column: no prefill of the output.
+        // pieces in the blocks the rows overlap.
         let n = rows.len();
         let pieces: Vec<(&Block<T>, Range<usize>)> = self
             .blocks
@@ -517,18 +519,18 @@ impl<T: GridElement> Field<T> {
             })
             .collect();
         let fill = self.fill();
-        let mut data = Vec::with_capacity(n * cols.len());
-        for &c in cols {
+        Ok(Matrix::from_columns(n, cols.len(), |at, column| {
+            let (c, mut row) = (cols[at], 0);
             for (block, within) in &pieces {
+                let piece = &mut column[row..row + within.len()];
                 if c < block.cols {
-                    data.extend_from_slice(&block.data()[c * block.rows..][within.clone()]);
+                    piece.copy_from_slice(&block.data()[c * block.rows..][within.clone()]);
                 } else {
-                    data.resize(data.len() + within.len(), fill);
+                    piece.fill(fill);
                 }
+                row += within.len();
             }
-        }
-        let out = Matrix::new(n, cols.len(), data);
-        Ok(out)
+        }))
     }
 }
 
@@ -591,14 +593,42 @@ impl<T: Copy> Matrix<T> {
     pub fn column_mut(&mut self, col: usize) -> &mut [T] {
         &mut self.data[col * self.rows..(col + 1) * self.rows]
     }
+}
 
-    /// Each cell through f.
-    pub fn map<U: Copy>(&self, f: impl Fn(T) -> U) -> Matrix<U> {
+impl<T: Copy + Send + Sync> Matrix<T> {
+    /// A rows × cols matrix whose columns fill(col, cells) writes, in parallel; the cells start zeroed, which costs no
+    /// pass of its own (the system hands out zeroed pages).
+    pub fn from_columns(rows: usize, cols: usize, fill: impl Fn(usize, &mut [T]) + Sync) -> Matrix<T>
+    where
+        T: Zeroable,
+    {
+        let mut data = vec![T::zeroed(); rows * cols];
+        if rows > 0 {
+            data.par_chunks_mut(rows)
+                .enumerate()
+                .for_each(|(col, cells)| fill(col, cells));
+        }
+        Matrix::new(rows, cols, data)
+    }
+
+    /// Each cell through f, in parallel.
+    pub fn map<U: Copy + Send>(&self, f: impl Fn(T) -> U + Sync) -> Matrix<U> {
         Matrix {
             rows: self.rows,
             cols: self.cols,
-            data: self.data.iter().map(|&v| f(v)).collect(),
+            data: self.data.par_iter().map(|&v| f(v)).collect(),
         }
+    }
+
+    /// f of this matrix's cells and other's of the same shape, cell by cell, in parallel.
+    pub fn zip<B: Copy + Send + Sync, U: Copy + Send>(
+        &self,
+        other: &Matrix<B>,
+        f: impl Fn(T, B) -> U + Sync,
+    ) -> Matrix<U> {
+        assert_eq!((self.rows, self.cols), (other.rows, other.cols), "matrix shapes differ");
+        let data = self.data.par_iter().zip(&other.data).map(|(&a, &b)| f(a, b)).collect();
+        Matrix::new(self.rows, self.cols, data)
     }
 }
 
