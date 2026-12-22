@@ -4,8 +4,10 @@ writer)."""
 
 import datetime as dt
 import json
+import os
 import re
 import shutil
+from pathlib import Path
 
 import numpy as np
 import polars as pl
@@ -213,6 +215,79 @@ def test_as_of_exports_the_market_as_it_stood_that_day(demo, tmp_path):
         "previous": "2026-11-05",
         "current": "2026-11-06",
     }
+
+
+HASH = "0123456789abcdef" * 4  # of no file here
+OURS = [f"grid/open/2024.{HASH}.bin", f"meta/factors.{HASH}.bin", f"issues/{HASH}.jsonl", "checks/7.json"]
+OURS += ["tmp/1-2-3.tmp", "tmp/1-py-00ff.tmp"]
+FOREIGN = ["axis/note.txt", "grid/open/2024.bin", f"grid/old/open/2024.{HASH}.bin", "meta/说明.txt", "tmp/mine.tmp"]
+FOREIGN += ["checks/07.json", "checks/1.txt", "versions/01.json", "versions/copy of 1.json", "strategies/s1/1.json"]
+
+
+@pytest.fixture
+def app(demo, tmp_path):
+    """A copy of the exported data directory, of one version."""
+    return Path(shutil.copytree(demo / "app", tmp_path / "app"))
+
+
+def _files(root):
+    """Every file below root with its bytes, the locks apart."""
+    found = {p.relative_to(root).as_posix(): p for p in root.rglob("*") if p.is_file()}
+    return {rel: p.read_bytes() for rel, p in found.items() if rel != ".lock" and not rel.startswith("readers/")}
+
+
+def _put(root, *names):
+    for name in names:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("mine", "utf-8")
+
+
+def _refuses(app, message=None):
+    """The clean-up and a writer refuse (with message) and change no file."""
+    before = _files(app)
+    for write in (lambda: appfmt.collect(app, appfmt.read_manifest(app)), lambda: appfmt.Writer(app)):
+        with pytest.raises(ValueError, match=message):
+            write()
+    assert _files(app) == before
+
+
+def test_a_clean_up_removes_only_files_named_as_wequant_names_them(app):
+    before = _files(app)
+    _put(app, *OURS, *FOREIGN)
+    appfmt.Writer(app).close()
+    assert _files(app) == before | dict.fromkeys(FOREIGN, b"mine")
+
+
+@pytest.mark.parametrize("name", ["axis", "grid", "meta", "issues", "versions", "checks", "readers", "tmp"])
+def test_a_linked_folder_is_never_written_to_or_cleaned_up(app, tmp_path, name):
+    outside = tmp_path / "outside"
+    (app / name).mkdir(exist_ok=True)
+    (app / name).rename(outside)
+    _put(outside, "1-2-3.tmp", "7.json", f"{HASH}.jsonl", f"codes.{HASH}.bin")
+    before = _files(outside)
+    try:
+        (app / name).symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("no right to make a link here")
+    _refuses(app, "is a link")
+    assert _files(outside) == before
+
+
+def test_versions_without_a_manifest_are_never_cleaned_up(app):
+    (app / "manifest.json").unlink()
+    _refuses(app, "no manifest.json")
+
+
+def test_a_version_being_read_that_does_not_read_stops_the_clean_up(app):
+    _put(app, *OURS, "versions/9.json", "readers/9.lock")
+    fd = os.open(app / "readers" / "9.lock", os.O_RDWR)
+    try:
+        assert appfmt._try_lock(fd)
+        _refuses(app)
+    finally:
+        os.close(fd)
+    appfmt.Writer(app).close()
+    assert appfmt.version_ids(app) == [1], "once nobody reads it, it goes"
 
 
 def test_one_writer_at_a_time(tmp_path):
