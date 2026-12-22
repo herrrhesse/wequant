@@ -14,9 +14,11 @@ pub mod events;
 pub mod folders;
 pub mod hints;
 pub mod json;
+pub mod library;
 pub mod models;
 pub mod operations;
 pub mod ops;
+pub mod pools;
 pub mod pyfmt;
 pub mod pyjson;
 pub mod schema;
@@ -135,11 +137,30 @@ fn respond(
         return Err(operations::not_ported(name)); // untyped: its request unchecked
     };
     let request = validate::validated(&(operation.request)(), &request)
-        .map_err(|(details, complete)| usage(details, complete))?;
+        .map_err(|(details, complete)| refused(&request, details, complete))?;
     if !operation.ported {
         return Err(operations::not_ported(name));
     }
     (operation.run)(request, context)
+}
+
+/// USAGE with a refused request's details, an inline strategy's core errors at fields without one added so that one
+/// pass reports every field (details.validated).
+fn refused(request: &PyValue, mut details: Vec<ErrorDetail>, mut complete: bool) -> ErrorBody {
+    let strategy = match request {
+        PyValue::Dict(pairs) => pairs.iter().find(|(key, _)| key == "strategy").map(|(_, value)| value),
+        _ => None,
+    };
+    if let Some(strategy @ PyValue::Dict(_)) = strategy
+        && let Err(wq_core::strategy::FormError::Spec(errors)) =
+            wq_core::strategy::Strategy::from_form(&pyjson::form(strategy))
+    {
+        let seen: Vec<Vec<types::Loc>> = details.iter().map(|detail| detail.loc.clone()).collect();
+        let more = ops::strategies::spec_details(&errors, &["strategy"]);
+        details.extend(more.into_iter().filter(|detail| !seen.contains(&detail.loc)));
+        complete &= errors.complete;
+    }
+    usage(details, complete)
 }
 
 /// Whether the contract lists an operation called name (typed or not).

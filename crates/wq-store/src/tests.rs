@@ -544,6 +544,46 @@ fn a_reader_keeps_its_version_until_it_lets_go() {
     clean(&validate(dir.path()));
 }
 
+/// The user's own files beside the data (docs/app-format.md 目录布局): saved strategies and stock pools, named as
+/// Python's library and pool book name them, one of them like a data file, and lock files.
+const USER_FILES: [(&str, &[u8]); 7] = [
+    ("strategies/momentum/meta.json", b"{\"format\": 1}\n"),
+    ("strategies/momentum/1.json", b"{\"top_n\": 5}\n"),
+    ("strategies/momentum/.lock", b""),
+    ("strategies/momentum/grid/close.2024.json", b"not data"),
+    ("strategies/broken/meta.json", b"\xff not json"),
+    ("pools/p-0001.json", b"{\"codes\": [\"600000.SH\"]}\n"),
+    ("pools/.tmp-p-0002.json", b"half written"),
+];
+
+#[test]
+fn cleanup_and_validate_leave_the_user_s_strategies_and_pools_alone() {
+    let dir = TempDir::new("user-files");
+    let mut sample = Sample::new(21);
+    sample.commit(dir.path(), "first_build");
+    for (path, bytes) in USER_FILES {
+        let path = dir.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+    for id in 2..=3 {
+        sample.i32("open").set(0, 0, 9_000 + id);
+        sample.commit(dir.path(), "daily_update"); // each commit cleans up too
+    }
+    let collected = gc(dir.path()).unwrap();
+    assert!(
+        collected
+            .files
+            .iter()
+            .all(|f| !f.starts_with("strategies") && !f.starts_with("pools"))
+    );
+    let report = validate(dir.path());
+    clean(&report);
+    for (path, bytes) in USER_FILES {
+        assert_eq!(fs::read(dir.path().join(path)).unwrap(), bytes, "{path}");
+    }
+}
+
 #[test]
 fn rollback_swaps_the_current_and_previous_versions() {
     let dir = TempDir::new("rollback");

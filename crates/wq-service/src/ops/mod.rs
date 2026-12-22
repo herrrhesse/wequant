@@ -1,5 +1,6 @@
-//! The operations the Rust version computes so far: those whose result is fixed content, read from no data, and which
-//! folder is the data root (folder_check, data_use_home, setup_status, setup_save).
+//! The operations the Rust version computes so far: those whose result is fixed content, read from no data, which
+//! folder is the data root (folder_check, data_use_home, setup_status, setup_save), and a strategy's check against
+//! the saved strategies, the stock pools and the data's scope (strategy_validate).
 
 pub mod expr;
 pub mod folder_check;
@@ -7,6 +8,8 @@ pub mod formula;
 pub mod formula_vocab;
 pub mod homes;
 pub mod labels;
+pub mod pools;
+pub mod strategies;
 
 use crate::Context;
 use crate::models::{ExecutionSpec, SchemaRequest, ServiceSchema, StrategySchema, StrategySchemaRequest, StrategySpec};
