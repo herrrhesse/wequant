@@ -195,8 +195,13 @@ pub struct VersionDoc {
     /// What the derived fields were computed with: rule-book digest, limit format...
     #[serde(default)]
     pub derived: Value,
-    /// The stocks the version holds bars for ([`crate::scope`]); None: every stock from its first trading day.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The stocks the version holds bars for ([`crate::scope`]); None (no key, or a falsy one): every stock from its
+    /// first trading day.
+    #[serde(
+        default,
+        deserialize_with = "crate::scope::read_key",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub scope: Option<DataScope>,
     pub calendar: CalendarInfo,
     pub codes: u64,

@@ -1,7 +1,10 @@
 //! A version's data scope (docs/app-format.md): the stocks it holds bars for, in layers, widest first, each from its
-//! own first day. Read as wequant.data.scope reads a manifest's scope key; without one, every stock from the first day.
+//! own first day. Read as wequant.data.scope reads a manifest's scope key; without one (or with a falsy one), every
+//! stock from the first day.
 
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 
 use crate::date;
 use crate::version::VersionDoc;
@@ -15,6 +18,24 @@ pub const LEGACY: [&str; 3] = ["000906.SH", "000852.SH", "000985.SH"];
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DataScope {
     pub layers: Vec<ScopeLayer>,
+}
+
+/// The scope key of a version file as Python's layers reads a manifest's: a falsy one (null, false, 0, "", [] or {})
+/// is none, every stock.
+pub fn read_key<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<DataScope>, D::Error> {
+    let found = Value::deserialize(deserializer)?;
+    let falsy = match &found {
+        Value::Null => true,
+        Value::Bool(b) => !b,
+        Value::Number(n) => n.as_f64() == Some(0.0),
+        Value::String(s) => s.is_empty(),
+        Value::Array(a) => a.is_empty(),
+        Value::Object(o) => o.is_empty(),
+    };
+    if falsy {
+        return Ok(None);
+    }
+    DataScope::deserialize(found).map(Some).map_err(D::Error::custom)
 }
 
 /// One layer as written: a missing all, indexes or stocks reads as Python's .get default.
@@ -83,7 +104,8 @@ impl Scope {
         }
     }
 
-    /// The scope holds every stock the strategy scope code (all, an index) can pick.
+    /// The scope holds every stock the strategy scope code (all, an index) can pick: a legacy index only when it holds
+    /// every stock, since a scope names offered indexes only.
     pub fn covers(&self, code: &str) -> bool {
         self.all || self.indexes.iter().any(|i| i == code)
     }
@@ -139,10 +161,9 @@ pub fn covers(found: &[Layer]) -> Vec<(&'static str, i32)> {
     let codes = ["all"].into_iter().chain(OFFERED).chain(LEGACY);
     codes
         .filter_map(|code| {
-            let legacy = LEGACY.contains(&code);
             found
                 .iter()
-                .filter(|layer| layer.scope.covers(code) || (legacy && layer.scope.all))
+                .filter(|layer| layer.scope.covers(code))
                 .map(|layer| layer.since)
                 .min()
                 .map(|since| (code, since))

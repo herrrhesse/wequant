@@ -111,12 +111,12 @@ def build(out: Path = OUT) -> None:
 
 
 def _scopes() -> list[dict]:
-    """Each case's scope key (null: none), the first trading day, and what layers and covers make of them."""
+    """Each case's manifest (its scope key, if any), the first trading day, and what layers and covers make of them."""
     first, days = "2023-12-11", [dt.date(2023, 12, 11), dt.date(2024, 3, 1), dt.date(2025, 7, 1)]
     written = lambda **layer: {"layers": [{**layer, "since": first}]}  # noqa: E731
-    keys = {
-        "no scope key": None,
+    scopes = {
         "every stock": as_meta([Layer(ALL, days[0])])["scope"],
+        "every stock from a later day": as_meta([Layer(ALL, days[2])])["scope"],
         "one index": as_meta([Layer(Scope(indexes=("000300.SH",)), days[0])])["scope"],
         "layers with since": as_meta(
             [
@@ -125,21 +125,27 @@ def _scopes() -> list[dict]:
                 Layer(Scope(indexes=("000905.SH",)), days[0]),
             ]
         )["scope"],
+        "every stock later than the indexes": as_meta([Layer(ALL, days[1]), Layer(Scope(indexes=OFFERED), days[0])])[
+            "scope"
+        ],
         "written out of order": written(
             indexes=["000905.SH", "000300.SH", "000905.SH"], stocks=["600030.SH", "000001.SZ", "600030.SH"]
         ),
         "keys left out": written(indexes=["000905.SH"]),
+        "no layer": {"layers": []},
         "every stock and an index": written(all=True, indexes=["000300.SH"], stocks=[]),
         "no stock at all": written(all=False, indexes=[], stocks=[]),
         "an index not offered": written(indexes=["000300.SH", "000906.SH", "000852.SH"]),
         "codes that are not codes": written(stocks=["600000", "1", "2", "3", "4", "5"]),
+        **{f"a falsy key {json.dumps(key)}": key for key in (None, {}, [], False, 0, "")},
     }
-    return [{"case": name, "scope": key, "first": first, **_read(key, first)} for name, key in keys.items()]
+    manifests = {"no scope key": {}, **{name: {"scope": key} for name, key in scopes.items()}}
+    return [{"case": name, "manifest": m, "first": first, **_read(m, first)} for name, m in manifests.items()]
 
 
-def _read(key: dict | None, first: str) -> dict:
+def _read(manifest: dict, first: str) -> dict:
     try:
-        found = layers({} if key is None else {"scope": key}, dt.date.fromisoformat(first))
+        found = layers(manifest, dt.date.fromisoformat(first))
     except ValueError as error:
         return {"error": str(error)}
     return {

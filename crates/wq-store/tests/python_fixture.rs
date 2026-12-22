@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use wq_store::date::{iso, parse_iso};
-use wq_store::scope::{self, DataScope, Layer};
+use wq_store::scope::{self, Layer};
+use wq_store::version::VersionDoc;
 use wq_store::{Matrix, Store, fields, issue_lines, read_version, sha256_hex, validate, views};
 
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/demo-small");
@@ -223,21 +224,28 @@ fn read_as_json(found: &[Layer]) -> Value {
 fn a_scope_key_reads_as_python_reads_it() {
     let text = fs::read_to_string(fixture().join("scopes.json")).unwrap();
     let cases: Vec<Value> = serde_json::from_str(&text).unwrap();
+    let exported = serde_json::to_value(read_version(&fixture().join("data"), 1).unwrap()).unwrap();
     for case in &cases {
-        let key: Option<DataScope> = serde_json::from_value(case["scope"].clone()).unwrap();
-        let first = parse_iso(case["first"].as_str().unwrap()).unwrap();
-        let found = match scope::layers(key.as_ref(), first) {
+        // The exported version file with the case's manifest keys and first day, read as the App reads a version.
+        let mut doc = exported.clone();
+        doc.as_object_mut().unwrap().remove("scope");
+        doc.as_object_mut()
+            .unwrap()
+            .extend(case["manifest"].as_object().unwrap().clone());
+        doc["calendar"]["first"] = case["first"].clone();
+        let doc: VersionDoc = serde_json::from_value(doc).unwrap();
+        let found = match scope::held(&doc) {
             Ok(found) => read_as_json(&found),
             Err(error) => json!({ "error": error }),
         };
         let mut expected = case.clone();
-        for key in ["case", "scope", "first"] {
+        for key in ["case", "manifest", "first"] {
             expected.as_object_mut().unwrap().remove(key);
         }
         assert_eq!(found, expected, "{}", case["case"]);
     }
     assert!(
-        cases.len() >= 10,
+        cases.len() >= 19,
         "scopes.json holds {} cases, fewer than it should",
         cases.len()
     );

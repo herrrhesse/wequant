@@ -240,10 +240,10 @@ data_issues 的 JSON 行：`{"table","code","date","kind","action","detail","sou
 `scope` 说明这个版本存了哪些股票的行情，结构和含义与 Python 版 manifest 的 `scope` 键完全一样（`wequant.data.scope`），读法也逐字照它（`wq_store::scope`）：
 
 - `layers`：一层或多层，最宽的在前。每层是一个范围和它的起始日 `since`：从 `since` 起，这一层的股票都有行情。范围是 `all: true`（沪深全部股票，这时 `indexes`、`stocks` 都为空），或者 `indexes`（`000300.SH`、`000905.SH` 中的几个：这些指数任何时候的成分股）加上 `stocks`（一份股票名单）。读的时候 `indexes` 按上面的顺序排、去重，`stocks` 排序、去重；缺的 `all`、`indexes`、`stocks` 按 false 和空读。
-- 没有 `scope` 键：从第一个交易日起持有沪深全部股票，和 Python 的 manifest 没有这个键时一样。
-- 某个策略范围（沪深全部、一个指数、或旧指数 `000906.SH`、`000852.SH`、`000985.SH`）从哪天起被数据覆盖：取能覆盖它的各层里最早的 `since`；旧指数只有 `all` 的层能覆盖。
-- 写入方：导出照抄 Python manifest 的 `scope`，Python 没有这个键（或为空）就不写；每日更新、补格、重新计算原样带上基础版本的 `scope`，和 Python 的提交带上 manifest 的其他键一样；首次建库写用户选的范围。写入方不提交读不了的 `scope`。
-- 校验：`scope` 至少一层；每层的范围能读（Python 会报 ValueError 的，例如全部股票又列了指数、指数不在上面两个里、代码不合法），`since` 是日期；各层的 `since` 从前往后严格变早，后一层的股票都在前一层里。后两条是 App 自己的要求，Python 的写法总是满足。
+- 没有 `scope` 键，或者它的值在 Python 里读作假（`null`、`{}`、`[]`、`false`、`0`、`""`）：从第一个交易日起持有沪深全部股票，和 Python 的 `layers` 一样。`{"layers": []}` 不算假，读出来没有一层，写入方不提交它。
+- 某个策略范围（沪深全部、一个指数、或旧指数 `000906.SH`、`000852.SH`、`000985.SH`）从哪天起被数据覆盖：取能覆盖它的各层里最早的 `since`；旧指数只有 `all` 的层能覆盖（范围只能列上面两个指数）。
+- 写入方：导出照抄 Python manifest 的 `scope`，Python 没有这个键（或它读作假）就不写；每日更新、补格、重新计算原样带上基础版本的 `scope`，和 Python 的提交带上 manifest 的其他键一样；首次建库写用户选的范围。写入方不提交读不了的 `scope`。
+- 校验（写入方提交时和校验器，只对读作真的 `scope`）：至少一层；每层的范围能读（Python 会报 ValueError 的，例如全部股票又列了指数、指数不在上面两个里、代码不合法），`since` 是日期；各层的 `since` 从前往后严格变早，后一层的股票都在前一层里。后两条是 App 自己的要求，Python 的写法总是满足。
 
 ### 格式号
 
