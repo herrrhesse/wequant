@@ -8,12 +8,14 @@
 //! (tests/schema.rs), but for what only the App has (app_only.rs). A request is checked as pydantic checks it, with the same error details (validate.rs).
 
 pub mod app_only;
+mod code;
 mod disk;
 pub mod error;
 pub mod events;
 pub mod folders;
 pub mod hints;
 pub mod json;
+mod jsontext;
 pub mod library;
 pub mod models;
 pub mod operations;
@@ -23,6 +25,7 @@ pub mod pyfmt;
 pub mod pyjson;
 pub mod schema;
 pub mod settings;
+mod strategy_file;
 pub mod types;
 pub mod validate;
 
@@ -172,7 +175,7 @@ pub fn is_operation(name: &str) -> bool {
 pub const UNKNOWN_HINT: &str = "没有这个操作，操作名单见 wequant schema";
 
 /// The hint of a body nesting deeper than pyjson::MAX_DEPTH, which only the App refuses (app_only::DIFFERENT_ANSWERS).
-pub const TOO_DEEP_HINT: &str = "请求嵌套的层数太多（超过 1000 层），请检查请求内容";
+pub const TOO_DEEP_HINT: &str = "请求嵌套的层数太多（超过 500 层），请检查请求内容";
 
 fn not_json(error: impl std::fmt::Display) -> ErrorBody {
     let message = format!("the body is not JSON: {error}");

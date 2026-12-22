@@ -1,17 +1,24 @@
 //! A request nesting deeper than pyjson::MAX_DEPTH levels is refused with not_json instead of overflowing the stack;
 //! one that nests MAX_DEPTH levels is read, as a body (call_body, wq op's) and as a value (call_in, the desktop
-//! shell's). Each case runs on a 1 MB thread, half the 2 MB the App's operations run on
-//! (tokio's blocking pool): a Windows debug build takes more stack per frame than a Linux one, so a path near the limit
-//! fails here first. The answers to bodies up to that depth are compared with Python's in tests/validation.rs.
+//! shell's). Each case runs on a 1 MB thread, half the 2 MB the App's operations run on (tokio's blocking pool): a
+//! Windows debug build takes more stack per frame than a Linux one, so a path near the limit fails here first. The
+//! deepest strategies, which take most, run on the whole 2 MB in a debug build and on 1 MB in a release one, which
+//! ships (CI runs this file both ways). The answers to bodies up to that depth are compared with Python's in
+//! tests/validation.rs.
 //!
 //! expr check's form is JSON text inside the body, read at any depth (pyjson::loads_form): its answers to forms
 //! shallower than Python's 9,996 levels are compared there too.
 
+use std::path::Path;
+
 use serde_json::Value;
-use wq_service::pyjson::{MAX_DEPTH, drop_flat};
+use wq_core::expr::MAX_DEPTH as MAX_TREE;
+use wq_core::formula::MAX_NESTING;
+use wq_service::pyjson::{self, MAX_DEPTH, drop_flat};
 use wq_service::{Context, Exit, call_body, call_in};
 
 const STACK: usize = 1 << 20;
+const STRATEGY_STACK: usize = if cfg!(debug_assertions) { 2 * STACK } else { STACK };
 const MILLION: usize = 1_000_000;
 
 /// {"a": [[...]]}: an object around lists, depth levels in all.
@@ -29,7 +36,11 @@ fn value(depth: usize) -> Value {
 }
 
 fn on_small_stack<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> T {
-    let thread = std::thread::Builder::new().stack_size(STACK).spawn(run).unwrap();
+    on_stack(STACK, run)
+}
+
+fn on_stack<T: Send + 'static>(bytes: usize, run: impl FnOnce() -> T + Send + 'static) -> T {
+    let thread = std::thread::Builder::new().stack_size(bytes).spawn(run).unwrap();
     thread.join().expect("the thread overflowed its stack or panicked")
 }
 
@@ -38,14 +49,14 @@ fn code(error: &Value) -> (&str, &str) {
     (detail["code"].as_str().unwrap(), detail["message"].as_str().unwrap())
 }
 
-const TOO_DEEP: (&str, &str) = ("not_json", "the body is not JSON: it nests deeper than 1000 levels");
+const TOO_DEEP: (&str, &str) = ("not_json", "the body is not JSON: it nests deeper than 500 levels");
 
 #[test]
 fn a_body_a_million_levels_deep_is_refused_as_not_json() {
     let (answer, exit) = on_small_stack(|| call_body(&Context::default(), "labels", body(MILLION).as_bytes()));
     let answer: Value = serde_json::from_str(&answer).unwrap();
     assert_eq!((code(&answer), exit), (TOO_DEEP, Exit::Usage));
-    assert!(answer["detail"][0]["hint"].as_str().unwrap().contains("1000 层"));
+    assert!(answer["detail"][0]["hint"].as_str().unwrap().contains("500 层"));
 }
 
 #[test]
@@ -159,4 +170,116 @@ fn a_form_as_deep_as_pydantic_validates_reaches_the_operation() {
     let text = format!("{}CLOSE{}", "ABS(".repeat(deepest - 1), ")".repeat(deepest - 1));
     assert!(answer.starts_with(&format!("{{\"formulas\":[{{\"text\":\"{text}\"")));
     assert_eq!(through_wq_op["formulas"][0]["text"], text.as_str());
+}
+
+/// A tree levels deep.
+fn tree(levels: usize) -> Value {
+    let abs = |tree: Value, _| Value::Array(vec!["ABS".into(), tree]);
+    (1..levels).fold(Value::String("adj_close".into()), abs)
+}
+
+/// expr as a filter's condition, a factor's formula and the weights' formula: a strategy of each.
+fn strategies(expr: &Value) -> [Value; 3] {
+    let factors = serde_json::json!([{ "name": "a", "expr": "close" }]);
+    [
+        serde_json::json!({ "filters": [{ "name": "a", "expr": ["GT", expr, 1] }] }),
+        serde_json::json!({ "factors": [{ "name": "a", "expr": expr }] }),
+        serde_json::json!({ "factors": factors, "weighting": "formula", "formula": expr }),
+    ]
+}
+
+/// The code of the first error each operation that reads a strategy finds in it, on STRATEGY_STACK; "" for none,
+/// INTERNAL for a failure.
+fn first_errors(strategy: &Value) -> [String; 4] {
+    let text = strategy.to_string();
+    let quoted = Value::from(text.as_str());
+    let asked = [
+        ("strategy_validate", format!("{{\"strategy\":{text}}}")),
+        ("strategy_summary", format!("{{\"strategy\":{text}}}")),
+        ("strategy_code_check", format!("{{\"code\":{quoted},\"trial\":false}}")),
+        (
+            "strategy_import_preview",
+            format!("{{\"text\":{quoted},\"file_name\":\"a.json\"}}"),
+        ),
+    ];
+    let answers = on_stack(STRATEGY_STACK, move || {
+        asked.map(|(operation, body)| call_body(&bare(), operation, body.as_bytes()).0)
+    });
+    answers.map(|answer| {
+        let answer = pyjson::loads(&answer).unwrap().to_serde();
+        if answer["name"] == "INTERNAL" {
+            return "INTERNAL".to_string();
+        }
+        let of = |list: &Value| Some(list.as_array()?.iter().find(|e| e["level"] != "warning")?["code"].clone());
+        let found = [&answer["detail"], &answer["issues"], &answer["items"][0]["issues"]].map(of);
+        let code = found.into_iter().flatten().next();
+        code.map_or_else(String::new, |code| code.as_str().unwrap().to_string())
+    })
+}
+
+/// A data root without data.
+fn bare() -> Context {
+    Context {
+        home: Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/library-fixtures/homes/bare")),
+        ..Context::default()
+    }
+}
+
+#[test]
+fn a_strategy_as_deep_as_an_expression_may_be_is_read_and_a_deeper_one_is_refused() {
+    for strategy in &strategies(&tree(MAX_TREE - 1)) {
+        assert_eq!(first_errors(strategy), ["", "", "json_too_deep", "json_too_deep"]); // a text nests 200 levels
+    }
+    for strategy in &strategies(&tree(190)) {
+        assert_eq!(first_errors(strategy), [""; 4]);
+    }
+    for strategy in &strategies(&tree(MAX_DEPTH - 8)) {
+        assert_eq!(first_errors(strategy)[..2], ["too_deep"; 2]);
+    }
+}
+
+/// A formula's compiled tree, as deep as an expression may be, is answered whole and read back in a request.
+#[test]
+fn a_formula_with_the_deepest_tree_is_read() {
+    let calls = MAX_TREE - 1;
+    let text = "ABS(".repeat(calls) + "C" + &")".repeat(calls);
+    for strategy in &strategies(&serde_json::json!({ "text": text }))[1..] {
+        assert_eq!(first_errors(strategy), [""; 4]);
+    }
+}
+
+#[test]
+fn a_formula_nesting_as_deep_as_the_app_reads_is_read_and_a_deeper_one_is_refused() {
+    let nested = |levels: usize| Value::String("(".repeat(levels) + "C" + &")".repeat(levels));
+    for strategy in &strategies(&serde_json::json!({ "text": nested(MAX_NESTING - 1) }))[1..] {
+        assert_eq!(first_errors(strategy), [""; 4]);
+    }
+    for levels in [MAX_NESTING + 1, 9_000] {
+        for strategy in &strategies(&serde_json::json!({ "text": nested(levels) }))[1..] {
+            assert_eq!(first_errors(strategy), ["too_deep"; 4]);
+        }
+    }
+}
+
+#[test]
+fn a_code_and_a_file_nesting_without_end_are_refused() {
+    for text in [
+        "[".repeat(150_000),
+        "{\"a\":".repeat(30_000),
+        "[".repeat(90_000) + &"]".repeat(90_000),
+    ] {
+        let found = on_small_stack(move || {
+            [
+                ("strategy_code_check", serde_json::json!({ "code": text })),
+                (
+                    "strategy_import_preview",
+                    serde_json::json!({ "text": text, "file_name": "a.json" }),
+                ),
+            ]
+            .map(|(operation, body)| call_body(&bare(), operation, body.to_string().as_bytes()).0)
+        });
+        for answer in found {
+            assert!(answer.contains("\"code\":\"json_too_deep\""), "{answer}");
+        }
+    }
 }

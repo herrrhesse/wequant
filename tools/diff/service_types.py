@@ -49,6 +49,10 @@ PORTED = (
     "strategy_versions",
     "strategy_show",
     "strategy_schedule",
+    "strategy_templates",
+    "strategy_code_check",
+    "strategy_code_reference",
+    "strategy_import_preview",
     "data_status",
     "data_calendar",
     "data_index_bars",
@@ -73,7 +77,7 @@ DEEP_FORM = (
 )
 BIG_INT = "the App reads a JsonValue field's int beyond u64 as a float: needs_integer, where Python gives out_of_range"
 BEYOND = "the App refuses an integer beyond 64 bits (wq_service::app_only::DIFFERENT_ANSWERS, out_of_range)"
-TOO_DEEP = "the App refuses a body nesting deeper than 1000 levels (wq_service::app_only::DIFFERENT_ANSWERS)"
+TOO_DEEP = "the App refuses a body nesting deeper than 500 levels (wq_service::app_only::DIFFERENT_ANSWERS)"
 
 
 @dataclass(frozen=True)
@@ -286,7 +290,7 @@ def _nested(depth: int, leaf=None, key: str | None = None):
 
 def _deep_cases() -> list[Case]:
     """Deep requests: pydantic validates a JsonValue to 255 levels (99 on Windows: its RECURSION_GUARD_LIMIT differs
-    by platform), json.loads reads 9,996, the App 1,000. Both limits are tested on each platform: a form 100 levels deep
+    by platform), json.loads reads 9,996, the App 500. Both limits are tested on each platform: a form 100 levels deep
     passes on Linux and is refused on Windows, each as the Python there answers.
 
     A refusal leaves pydantic-core's recursion guard as it was mid-way: on Windows each one lowers the limit of the rest
@@ -315,8 +319,8 @@ def _deep_cases() -> list[Case]:
         found += [Case("formula_format", f'{{"forms": [{deep}, -0, "\\u0078", "x"]}}'.encode())]
     found += [Case("jobs_start", json.dumps({"kind": "backtest", "request": {"z": _nested(depth)}}).encode())
               for depth in (98, 99, 254, 255)]  # fmt: skip
-    found += [Case("labels", json.dumps({"a": _nested(999)}).encode())]  # 1,000 levels with the body's object
-    found += [Case("labels", json.dumps({"a": _nested(1000)}).encode(), TOO_DEEP)]
+    found += [Case("labels", json.dumps({"a": _nested(499)}).encode())]  # 500 levels with the body's object
+    found += [Case("labels", json.dumps({"a": _nested(500)}).encode(), TOO_DEEP)]
     return found
 
 

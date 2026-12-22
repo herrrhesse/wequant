@@ -12,6 +12,7 @@ use crate::hints;
 use crate::models::ScopeKind;
 use crate::models::{IssueKindLabel, Label, Labels, LabelsRequest, ScopeLabel, TemplateLabel, WarningLabel};
 use crate::operations::Answer;
+use crate::types::{Param, Params};
 
 /// (code, name, template, optional clauses by param, repeat separator).
 pub type Warning = (
@@ -1719,6 +1720,36 @@ pub fn reason_text(reason: &Reason) -> String {
         })
         .collect();
     hints::format(template, &words).unwrap_or_else(|_| name.to_string())
+}
+
+/// The Chinese sentence of one of strategy code-check's own codes (CODE_ISSUES) with params (S4.9).
+pub fn code_issue_text(code: &str, params: &Params) -> String {
+    let found = CODE_ISSUES.iter().find(|(c, ..)| *c == code);
+    fill(found.expect("one of code-check's own codes").2, params)
+}
+
+/// The Chinese sentence of a warning (WARNINGS) with params; only of one without optional clauses or repeated items.
+pub fn warning_text(code: &str, params: &Params) -> String {
+    let found = WARNINGS.iter().find(|(c, ..)| *c == code);
+    let (_, _, template, optional, repeat) = found.expect("a warning's code");
+    assert!(
+        optional.is_empty() && repeat.is_none(),
+        "{code} has more than its template"
+    );
+    fill(template, params)
+}
+
+/// template with its params, a number also as a percent: {x}, {x:.1%} and {x:.0%}.
+fn fill(template: &str, params: &Params) -> String {
+    let mut words: Vec<(String, Option<String>)> = Vec::new();
+    for (name, value) in params {
+        words.push((name.clone(), value.as_ref().map(Param::to_string)));
+        if let Some(x) = value.as_ref().and_then(Param::as_f64) {
+            words.push((format!("{name}:.1%"), Some(format!("{:.1}%", x * 100.0))));
+            words.push((format!("{name}:.0%"), Some(format!("{:.0}%", x * 100.0))));
+        }
+    }
+    hints::format(template, &words).expect("a sentence is given its params")
 }
 
 /// Every label table; the same for the same code.
