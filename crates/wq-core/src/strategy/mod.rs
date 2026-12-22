@@ -8,6 +8,7 @@ pub mod form;
 mod section;
 #[allow(clippy::module_inception)] // the module of strategy.py, as its siblings follow their Python modules
 mod strategy;
+pub mod summary;
 
 pub use checks::{POOL_BOARDS, RESERVED};
 pub use errors::{FormError, Key, Position, SpecError, SpecErrors};

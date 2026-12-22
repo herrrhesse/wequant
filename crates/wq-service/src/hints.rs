@@ -671,8 +671,9 @@ fn rules() -> &'static [Rule] {
 fn formats() -> &'static [(&'static str, Regex, &'static str)] {
     static FOUND: OnceLock<Vec<(&'static str, Regex, &'static str)>> = OnceLock::new();
     FOUND.get_or_init(|| {
-        FORMATS
+        crate::app_only::FORMATS
             .iter()
+            .chain(FORMATS)
             .map(|&(code, pattern, template)| (code, Regex::new(pattern).expect("a format pattern compiles"), template))
             .collect()
     })

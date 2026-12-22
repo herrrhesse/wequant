@@ -44,6 +44,13 @@ PORTED = (
     "formula_vocab",
     "strategy_schema",
     "strategy_validate",
+    "strategy_summary",
+    "strategy_list",
+    "strategy_versions",
+    "strategy_show",
+    "data_status",
+    "data_resolve_list",
+    "jobs_list",
 )
 UNTYPED = "the operations outside this track have no request types in Rust yet: any request gets not_ported unchecked"
 SURROGATE = "a lone surrogate has no Rust char: the App reads it as U+FFFD (pyjson), so a message quoting it differs"
@@ -71,7 +78,7 @@ class Case:
 
 def cases() -> list[Case]:
     """Bodies refused for each reason pydantic and the HTTP layer have, a few accepted, and the static operations."""
-    found = [Case(op, b"{}") for op in PORTED]
+    found = [Case(op, b"{}") for op in PORTED if op != "data_status"]  # it names the data root: library_fixtures
     found += [Case("labels", body) for body in (b"", b"  \n", b"\x0c", b"nope", b"{", b'{"a" 1}', b"[1]", b"1", b'"x"')]
     found += [Case("labels", body) for body in (b"null", b'{"a": 1,}', b"NaN", b"\xff{}", b"{}\n x", b'{"x": 1}')]
     found += [Case("labels", b"\xef\xbb\xbf{}"), Case("labels", "{}".encode("utf-16")), Case("labels", b'"\xe4\x41"')]
@@ -156,6 +163,12 @@ def cases() -> list[Case]:
         ("strategy_validate", {"saved": {"id": "x"}}),
         ("strategy_save", {}),
         ("strategy_save", {"strategy": {}, "code": "x"}),
+        ("data_status", {"data_version": 0}),
+        ("data_resolve_list", {"offset": 2, "limit": 7, "status": "proposed"}),
+        ("data_resolve_list", {"limit": 501}),
+        ("data_resolve_list", {"offset": -1}),
+        ("data_resolve_list", {"status": "open"}),
+        ("data_resolve_list", {"code": "600000", "date": "2024-02-30"}),
         ("strategy_list", {"archived": 1}),
         ("strategy_list", {"archived": 2}),
         ("strategy_list", {"archived": 1.0}),
@@ -329,6 +342,7 @@ def python_answer(case: Case, home: Path) -> str:
     from wequant.service.base import error_body, failure
     from wequant.service.contract import OPERATIONS
     from wequant.service.details import validated
+    from wequant.service.queue import Jobs
 
     operation = next((o for o in OPERATIONS if o.__name__ == case.operation), None)
     if operation is None:
@@ -337,7 +351,8 @@ def python_answer(case: Case, home: Path) -> str:
         parsed = validated(get_type_hints(operation)["request"], asyncio.run(_body(_Request(case.body))))
         if case.operation not in PORTED:
             return "valid"
-        return operation(parsed, Context(home, clock=lambda: CLOCK)).model_dump_json()
+        context = Context(home, clock=lambda: CLOCK, jobs=Jobs(home, {}))  # with a job queue, as wequant serve has
+        return operation(parsed, context).model_dump_json()
     except ServiceError as error:
         return error_body(error).model_dump_json()
     except Exception as error:  # as app._respond: anything else is failure's body (INTERNAL)

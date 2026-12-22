@@ -88,7 +88,7 @@ macro_rules! operations {
 }
 
 operations! {
-    data_status: StatusRequest => DataStatus;
+    data_status: StatusRequest => DataStatus = ops::status::data_status;
     data_calendar: CalendarRequest => Calendar;
     data_securities: SecuritiesRequest => Securities;
     data_bars: BarsRequest => Bars;
@@ -98,6 +98,7 @@ operations! {
     data_use_home: UseHomeRequest => HomeSwitched = ops::homes::data_use_home;
     setup_status: SetupStatusRequest => SetupStatus = ops::homes::setup_status;
     setup_save: SetupSaveRequest => SetupStatus = ops::homes::setup_save;
+    data_resolve_list: ResolveListRequest => ResolvePage = ops::resolutions::data_resolve_list;
     expr_check: ExprRequest => ExprCheck = ops::expr::expr_check;
     expr_eval: EvalRequest => EvalResult;
     expr_indicators: IndicatorsRequest => Indicators;
@@ -106,12 +107,12 @@ operations! {
     formula_format: FormatRequest => Formatted = ops::formula::formula_format;
     formula_vocab: VocabRequest => Vocab = ops::formula_vocab::formula_vocab;
     strategy_validate: StrategyRequest => StrategyCheck = ops::strategies::strategy_validate;
-    strategy_summary: StrategyRequest => StrategySummary;
+    strategy_summary: StrategyRequest => StrategySummary = ops::strategies::strategy_summary;
     strategy_schema: StrategySchemaRequest => StrategySchema = ops::strategy_schema;
     strategy_save: SaveRequest => SavedVersion;
-    strategy_list: StrategyListRequest => StrategyList;
-    strategy_versions: VersionsRequest => StrategyVersions;
-    strategy_show: ShowRequest => SavedStrategy;
+    strategy_list: StrategyListRequest => StrategyList = ops::strategies::strategy_list;
+    strategy_versions: VersionsRequest => StrategyVersions = ops::strategies::strategy_versions;
+    strategy_show: ShowRequest => SavedStrategy = ops::strategies::strategy_show;
     strategy_archive: ArchiveRequest => StrategyInfo;
     strategy_export: ExportStrategyRequest => Exported;
     strategy_import_preview: StrategyFileText => ImportPreview;
@@ -144,7 +145,7 @@ operations! {
     runs_import: ImportRequest => RunImported;
     explain: ExplainRequest => Explain;
     jobs_start: JobStartRequest => JobInfo;
-    jobs_list: JobsListRequest => JobList;
+    jobs_list: JobsListRequest => JobList = ops::jobs::jobs_list;
     jobs_show: JobRef => JobInfo;
     jobs_cancel: JobRef => JobInfo;
     jobs_result: JobRef => JobOutput;
@@ -195,7 +196,6 @@ pub const UNTYPED: &[&str] = &[
     "data_own_import",
     "data_verify_submit",
     "data_verify_list",
-    "data_resolve_list",
     "data_resolve_approve",
     "data_resolve_reject",
 ];

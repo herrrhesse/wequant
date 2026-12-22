@@ -916,6 +916,13 @@ impl OfferedIndex {
             OfferedIndex::Csi500 => "000905.SH",
         }
     }
+
+    /// The index of a code, if it is an offered one.
+    pub fn parse(code: &str) -> Option<OfferedIndex> {
+        [OfferedIndex::Csi300, OfferedIndex::Csi500]
+            .into_iter()
+            .find(|index| index.as_str() == code)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]

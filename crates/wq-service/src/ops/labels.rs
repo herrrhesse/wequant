@@ -4,8 +4,11 @@
 //! The tables are labels.py's, in its order, the Chinese copied as it is.
 
 use indexmap::IndexMap;
+use serde_json::Value;
+use wq_store::version::Reason;
 
 use crate::Context;
+use crate::hints;
 use crate::models::ScopeKind;
 use crate::models::{IssueKindLabel, Label, Labels, LabelsRequest, ScopeLabel, TemplateLabel, WarningLabel};
 use crate::operations::Answer;
@@ -852,6 +855,11 @@ pub const VERSION_REASONS: &[Entry] = &[
     ("demo", "生成演示数据", "生成演示数据"),
     ("unspecified", "未注明原因", "未注明原因"),
     ("legacy", "早期版本", "早期版本"),
+    (
+        "pipeline_export",
+        "从 Python 版导出",
+        "从 Python 版的数据版本 {store_version} 导出",
+    ),
 ];
 
 pub const ORDER_CAUSES: &[Entry] = &[
@@ -1694,6 +1702,25 @@ pub const LEGACY_SCOPES: &[Entry] = &[
     ),
 ];
 
+/// The Chinese sentence of a version's reason (labels.reason_text): its name when the params lack a value of the
+/// sentence, 未注明原因 for a code the table lacks.
+pub fn reason_text(reason: &Reason) -> String {
+    let known = |code: &str| VERSION_REASONS.iter().find(|(c, ..)| *c == code);
+    let (_, name, template) = known(&reason.code)
+        .or_else(|| known("unspecified"))
+        .expect("the table has unspecified");
+    let params = reason.params.as_object().into_iter().flatten();
+    let words: Vec<(String, Option<String>)> = params
+        .filter_map(|(key, value)| match value {
+            Value::Null => Some((key.clone(), None)),
+            Value::String(text) => Some((key.clone(), Some(text.clone()))),
+            Value::Number(n) => Some((key.clone(), Some(n.to_string()))),
+            Value::Bool(_) | Value::Array(_) | Value::Object(_) => None,
+        })
+        .collect();
+    hints::format(template, &words).unwrap_or_else(|_| name.to_string())
+}
+
 /// Every label table; the same for the same code.
 pub fn labels(_: LabelsRequest, _: &Context) -> Answer<Labels> {
     let templates = |table: &[Entry]| table.iter().map(|&(c, n, t)| template(c, n, t)).collect();
@@ -1873,10 +1900,34 @@ fn labelled(table: &[Entry]) -> Vec<Label> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn placeholders_are_the_format_fields_once_each() {
         assert_eq!(placeholders("{a} {b:.1%} {a} {{c}} {d!r}"), ["a", "b", "d"]);
         assert!(placeholders("no fields").is_empty());
+    }
+
+    #[test]
+    fn a_version_s_reason_is_its_sentence_filled_from_the_params() {
+        let text = |code: &str, params: Value| {
+            let code = code.to_string();
+            reason_text(&Reason { code, params })
+        };
+        assert_eq!(text("daily_update", json!({"days": 3})), "每日更新，补了 3 个交易日");
+        assert_eq!(
+            text("pipeline_export", json!({"store_version": 4})),
+            "从 Python 版的数据版本 4 导出"
+        );
+        // the exporter's params of a part of the data
+        let part = json!({"store_version": 4, "subset": {"end": "2026-11-06"}});
+        assert_eq!(text("pipeline_export", part), "从 Python 版的数据版本 4 导出");
+        assert_eq!(
+            text("version_import", json!({"name": null})),
+            "从文件导入（原版本 None）"
+        ); // as Python writes None
+        assert_eq!(text("daily_update", json!({})), "每日更新"); // a value missing: the reason's name
+        assert_eq!(text("pipeline_export", Value::Null), "从 Python 版导出");
+        assert_eq!(text("from_the_future", json!({"days": 3})), "未注明原因");
     }
 }

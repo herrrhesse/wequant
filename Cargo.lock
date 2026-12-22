@@ -5208,6 +5208,7 @@ dependencies = [
  "serde_json",
  "toml",
  "wq-rules",
+ "wq-service",
  "wq-source",
  "wq-store",
 ]
@@ -5244,6 +5245,7 @@ dependencies = [
  "strum",
  "windows-sys 0.61.2",
  "wq-core",
+ "wq-rules",
  "wq-store",
 ]
 

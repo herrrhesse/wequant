@@ -28,6 +28,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use serde_json::json;
+use wq_rules::limits::LIMITS_FORMAT;
 use wq_rules::{DELISTING_TOML, RULES_TOML};
 use wq_source::Table;
 use wq_store::date::iso;
@@ -327,6 +328,7 @@ pub fn commit(root: &Path, plan: Plan, created_at: Option<String>) -> Result<u64
         source: plan.record,
         derived: json!({
             "rules": sha256_hex(RULES_TOML.as_bytes()),
+            "limits_format": LIMITS_FORMAT,
             "delisting_toml": sha256_hex(DELISTING_TOML.as_bytes()),
             delistings::DIGEST_KEY: plan.overrides,
         }),
