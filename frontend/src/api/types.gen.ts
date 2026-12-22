@@ -160,6 +160,7 @@ export interface ServiceModels {
   OrderRow?: OrderRow;
   OrdersPage?: OrdersPage;
   OrdersRequest?: OrdersRequest;
+  OverridesPending?: OverridesPending;
   OwnCheck?: OwnCheck;
   OwnImported?: OwnImported;
   OwnProblem?: OwnProblem;
@@ -2101,8 +2102,30 @@ export interface Delistings {
    * An overrides file exists in the data root.
    */
   overrides: boolean;
+  /**
+   * What the overrides file has that the version was not made with; left out when it is the same file, and for a
+   * version that is not the current one.
+   */
+  overrides_pending?: OverridesPending | null;
   counts: DelistingCounts;
   rows: DelistingRow[];
+}
+/**
+ * An overrides file that is not the one the version was made with (the App's own model).
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "OverridesPending".
+ */
+export interface OverridesPending {
+  /**
+   * changed: the next update takes it; bad_file: it has a mistake, which stops the next update; no_access and
+   * file_in_use: the system does not let it be read now.
+   */
+  code: string;
+  /**
+   * What it means, in one Chinese sentence for the user.
+   */
+  hint: string;
 }
 /**
  * The delisted codes of a store version, treated under an execution block.
