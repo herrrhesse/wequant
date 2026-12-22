@@ -11,6 +11,8 @@ comes last, so a panel of every code shows Python's column order only if the App
 version adds data issues of every anomaly class (ISSUES), which the panels excluding anomaly levels read as missing, and
 changes bars (_second_version) so that weekly and monthly bars tell apart what the demo's bars cannot.
 Every panel's weeks and months are compared too: their bars, which days read which bar, and bars placed back on days.
+The sums of a period are also compared alone (SUM_LENGTHS): numpy's summation order for every period length a month
+can have and past it, on values no order adds exactly.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
+import numpy as np
 import polars as pl
 
 from tools import demo_home
@@ -31,7 +34,7 @@ from wequant.data.schema import DATA_ISSUES
 from wequant.data.store import Store
 from wequant.panel import NotInPanel, load_panel
 from wequant.panel.build import PRICE_FIELDS, RAW_FIELDS
-from wequant.panel.periods import ADJUSTED_FIELDS, BAR_FIELDS, PERIODS
+from wequant.panel.periods import ADJUSTED_FIELDS, BAR_FIELDS, PERIODS, aggregate
 
 CODES = [  # out of order: the panel keeps the order it is given
     "688013.SH",
@@ -100,6 +103,7 @@ UNCLASSIFIED = [  # a third version's rows, each of a kind ISSUE_KINDS does not 
     ("bars", "000041.SZ", "2024-03-02", "x_new_kind", "flagged"),  # before the panel's first day: not named
     ("bars", "000041.SZ", "2025-06-14", "w_new_kind", "flagged"),  # after its last day: not named
 ]
+SUM_LENGTHS = [*range(1, 41), 64, 127, 128]  # days of a period whose sum is compared: a month's, and longer
 UNCLASSIFIED_LOAD = {"start": "2024-03-02", "end": "2025-06-15", "codes": CODES, "exclude": ["error"]}
 ROWS = ["2024-03-04", "2025-06-13", "2024-03-02", "2024-03-01", "2025-06-16"]  # in, in, weekend, before, after
 FIELD_ERRORS = [("raw", "turn"), ("raw", "adj_close"), ("adjusted", "volume"), ("adjusted", "amount")]
@@ -121,6 +125,7 @@ def write(out: Path) -> None:
             "load_errors": [{"load": load, **_load_error(store, cache, load)} for load in LOAD_ERRORS],
             "fields": _field_errors(store, cache),
             "unclassified": _unclassified(store, cache),  # last: a third version, which the App's data does not hold
+            "sums": _sums(),
         }
         gc.collect()  # Windows keeps a mapped file: drop the panels' arrays before the folder goes
         (out / "data").mkdir(parents=True)
@@ -228,6 +233,37 @@ def _unclassified(store: Store, cache: Path) -> dict:
     plain = load_panel(store=store, cache_dir=cache, **(UNCLASSIFIED_LOAD | {"exclude": []}))
     plain.raw("close")  # without an excluded level the grids never read the anomalies
     return {"rows": UNCLASSIFIED, "load": UNCLASSIFIED_LOAD, "invalid": found[0]}
+
+
+def _sums() -> list[dict]:
+    """Python's sum of one period's days (periods.aggregate, numpy's add.reduceat) for each length of SUM_LENGTHS, as
+    f64 bits. Each set's values have a fraction no binary number holds (0.1) and mixed signs: alike in size (where the
+    order of adding shows), like amounts, a few orders of magnitude apart, and from 1e-17 to 1e8; the last two sets
+    have days without a bar, and now and then a day without a value or with inf."""
+    rng = np.random.default_rng(76)
+    sizes = [
+        lambda length: rng.uniform(-1, 1, length) * 1e3,
+        lambda length: rng.uniform(0, 1, length) * 1e8,
+        lambda length: rng.standard_normal(length) * 10.0 ** rng.integers(0, 4, length),
+        lambda length: rng.standard_normal(length) * 10.0 ** rng.integers(-17, 9, length),
+        lambda length: rng.uniform(-1, 1, length) * 1e3,
+        lambda length: rng.uniform(0, 1, length) * 1e8,
+    ]
+    found = []
+    for length in SUM_LENGTHS:
+        for n, size in enumerate(sizes):
+            values = size(length) + 0.1
+            bars = rng.random(length) < 0.8 if n >= len(sizes) - 2 else np.ones(length, dtype=bool)
+            if n == len(sizes) - 1 and length % 10 == 3:  # a value missing or infinite now and then
+                values[length // 2] = np.nan if length % 20 == 3 else np.inf
+            total = aggregate(values[:, None], bars[:, None], np.array([0]), "sum")[0, 0]
+            found.append({"values": _bits(values), "bars": bars.tolist(), "sum": _bits(np.array([total]))[0]})
+    return found
+
+
+def _bits(values: np.ndarray) -> list[int]:
+    """Each float64 as its bits, an int JSON holds exactly."""
+    return np.asarray(values, dtype="<f8").view("<u8").tolist()
 
 
 def _load_error(store: Store, cache: Path, load: dict) -> dict:

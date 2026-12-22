@@ -151,7 +151,9 @@ impl<'p, 's> PeriodView<'p, 's> {
         &self.frame.end_rows
     }
 
-    /// An unadjusted bar field: yuan, volume in shares; NaN without a bar.
+    /// An unadjusted bar field: yuan, volume in shares; NaN without a bar. A field that is none refuses with the
+    /// panel's ValueError, where Python's view raises a KeyError (no service answer reaches it: its callers pass bar
+    /// fields only).
     pub fn raw(&self, field: &str) -> Result<&Matrix<f64>> {
         let own = self.panel.raw(field)?;
         let at = RAW_FIELDS.iter().position(|&f| f == field).expect("a raw field");
@@ -371,6 +373,31 @@ mod tests {
         assert!(sum(&[1.0, f64::NAN, 4.0], &[true, true, true]).is_nan());
         assert_eq!(sum(&[1.0, f64::NAN, 4.0], &[true, false, true]), 5.0);
         assert!(sum(&[1.0, 2.0], &[false, false]).is_nan());
+    }
+
+    /// Python's sum of one period (periods.aggregate, numpy's add.reduceat), bit for bit, for every period length up to
+    /// 40 days and 64, 127 and 128, on values no order adds exactly (tools/diff/panel_fixtures.py, SUM_LENGTHS).
+    #[test]
+    fn a_period_s_sum_is_numpy_s_bit_for_bit() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/panel-fixtures/expected.json");
+        let text = std::fs::read_to_string(path)
+            .expect("the panel fixture: generate it with `uv run python -m tools.fixtures panel`");
+        let expected: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let float = |bits: &serde_json::Value| f64::from_bits(bits.as_u64().unwrap());
+        let cases = expected["sums"].as_array().unwrap();
+        for (n, case) in cases.iter().enumerate() {
+            let values: Vec<f64> = case["values"].as_array().unwrap().iter().map(float).collect();
+            let bars: Vec<bool> = case["bars"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|b| b.as_bool().unwrap())
+                .collect();
+            let (found, python) = (sum(&values, &bars), float(&case["sum"]));
+            let same = found.to_bits() == python.to_bits() || (found.is_nan() && python.is_nan());
+            assert!(same, "case {n} of {} days: {found:e}, Python {python:e}", values.len());
+        }
+        assert_eq!(cases.len(), 43 * 6, "every length's sets");
     }
 
     /// numpy 2.5 starts a pairwise sum below 8 values from -0.0, so a sum of negative zeros keeps its sign (measured
