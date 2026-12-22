@@ -435,6 +435,8 @@ export function Day({ run, day, onPick }: { run: RunDetail; day: string | null; 
   const near = shown ? around(days, shown) : null;
   const request: Request<"runs_day"> | null = shown && near?.traded ? { id, date: shown } : null;
   const q = useCall("runs_day", request);
+  // The stock whose judgment chain is open. It stays chosen from day to day, and is asked for on the days that decided
+  // on it only: the backend has no chain for another.
   const [explained, setExplained] = useState<string | null>(null);
   const first = run.daily[0]?.date;
   const last = run.daily[run.daily.length - 1]?.date;
@@ -580,7 +582,7 @@ export function Day({ run, day, onPick }: { run: RunDetail; day: string | null; 
           ) : (
             <span className="note">{t.common.none}</span>
           )}
-          {explained && <RunExplain key={explained} id={id} date={shown!} code={explained} />}
+          {explained && q.data.decisions.some((d) => d.code === explained) && <RunExplain key={explained} id={id} date={shown!} code={explained} />}
         </>
       )}
     </section>

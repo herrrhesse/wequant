@@ -27,6 +27,8 @@ interface Ids {
 }
 interface Read {
   name: string;
+  /** The page needs a run of each of the first n strategies. */
+  runs?: 1 | 2;
   at: (ids: Ids) => string;
   /** What is opened on the page. */
   act?: (page: Page) => Promise<void>;
@@ -43,10 +45,11 @@ const tab = (page: Page) => page.getByRole("tab", { name: "退市与异常" }).c
 const PAGES: Read[] = [
   {
     name: "今日",
+    runs: 1,
     at: () => "#/",
     says: { data_status: part("数据状态"), data_resolve_list: part("数据状态"), jobs_list: part("数据状态"), strategy_list: part("我关注的策略"), runs_list: part("最近的回测"), data_index_bars: part("指数行情"), screen: part("我关注的策略") },
   },
-  { name: "我的策略", at: () => "#/strategy?view=list", says: { strategy_list: part("我的策略"), runs_list: part("我的策略") } },
+  { name: "我的策略", runs: 1, at: () => "#/strategy?view=list", says: { strategy_list: part("我的策略"), runs_list: part("我的策略") } },
   {
     name: "策略",
     at: (x) => `#/strategy?id=${x.own}`,
@@ -61,6 +64,7 @@ const PAGES: Read[] = [
   { name: "新建策略", at: () => "#/strategy?new=pick", says: { strategy_templates: part("新建策略"), strategy_code_reference: part("代码模式") }, silent: { strategy_list: "not used here: only chooses a strategy when none is named" } },
   {
     name: "回测 with two runs compared",
+    runs: 2,
     at: (x) => `#/backtest?run=${x.run}&cmp=${x.run},${x.otherRun}`,
     act: tab,
     says: { strategy_list: part("新建回测"), data_calendar: part("新建回测"), runs_list: "main", runs_show: part("比较"), runs_diff: part("比较"), strategy_summary: part("比较"), strategy_show: part("回测结果"), runs_anomalies: part("更多结果") },
@@ -82,6 +86,7 @@ const PAGES: Read[] = [
   },
   {
     name: "个股",
+    runs: 1,
     at: (x) => `#/stock/600030.SH?run=${x.run}`,
     says: { data_bars: "main", expr_eval: "main", data_issues: "main", runs_orders: "main" },
     silent: { data_calendar: "only bounds the days the chart asks for" },
@@ -90,11 +95,10 @@ const PAGES: Read[] = [
 
 const ids = {} as Ids;
 
-async function backtest(request: APIRequestContext, base: string, id: string): Promise<string> {
-  const job = (await (await request.post(new URL("api/jobs_start", base).href, { data: { kind: "backtest", request: { saved: { id }, save: true } } })).json()) as { id: number };
-  const show = async () => ((await (await request.post(new URL("api/jobs_show", base).href, { data: { id: job.id } })).json()) as { state: string }).state;
-  await expect.poll(show, { timeout: 90_000 }).toBe("succeeded");
-  return ((await (await request.post(new URL("api/jobs_result", base).href, { data: { id: job.id } })).json()) as { run_id: string }).run_id;
+async function backtest(request: APIRequestContext, id: string): Promise<string> {
+  const job = (await (await request.post("api/jobs_start", { data: { kind: "backtest", request: { saved: { id }, save: true } } })).json()) as { id: number };
+  await expect.poll(async () => ((await (await request.post("api/jobs_show", { data: { id: job.id } })).json()) as { state: string }).state, { timeout: 90_000 }).toBe("succeeded");
+  return ((await (await request.post("api/jobs_result", { data: { id: job.id } })).json()) as { run_id: string }).run_id;
 }
 
 test.beforeAll(async ({ request }, testInfo) => {
@@ -102,15 +106,16 @@ test.beforeAll(async ({ request }, testInfo) => {
   const save = async (name: string, top_n: number) => ((await (await request.post(new URL("api/strategy_save", base).href, { data: { strategy: { ...spec, top_n }, name: `${name}-${STAMP}` } })).json()) as { id: string }).id;
   ids.own = await save("e2e-reads", 6);
   ids.other = await save("e2e-reads-other", 7);
-  ids.run = await backtest(request, base, ids.own);
-  ids.otherRun = await backtest(request, base, ids.other);
 });
 
 /** The page's sentences that say there is none of something. */
 const none = async (page: Page) => (await page.locator("main").innerText()).split(/[。；\n]/).map((x) => x.trim()).filter((x) => /没有|还没/.test(x));
 
 for (const p of PAGES) {
-  test(`${p.name}: each read that fails is said where its result would be, and nothing is said to be missing because of it`, async ({ page }) => {
+  test(`${p.name}: each read that fails is said where its result would be, and nothing is said to be missing because of it`, async ({ page, request }) => {
+    // In the test, not before all of them: e2e/ops.json then lists these operations for it (fixtures.ts).
+    if (p.runs) ids.run = await backtest(request, ids.own);
+    if (p.runs === 2) ids.otherRun = await backtest(request, ids.other);
     await page.addInitScript((id) => localStorage.setItem("wequant.follow", JSON.stringify([id])), ids.own);
     const asked = new Set<string>();
     page.on("request", (r) => {
