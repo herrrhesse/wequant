@@ -81,6 +81,21 @@ REASONS = {
     "layered": None,
 }
 FIRST_MADE = "2025-12-31T10:00:00+00:00"  # and when
+# quoted: its trading days, over two years and a weekend, the last one only in version 2; and its index bars by index
+# and day: open, high, low, close (0.001 points), volume, amount, no two of them alike
+QUOTED_DAYS = [dt.date(2024, 12, 27), dt.date(2024, 12, 30), dt.date(2024, 12, 31), dt.date(2025, 1, 2)]
+QUOTES = {
+    "000300.SH": {
+        QUOTED_DAYS[0]: (3_981_034, 4_001_207, 3_966_533, 3_981_033, 15_234_567_800, 291_234_567_890.12),
+        QUOTED_DAYS[1]: (3_979_991, 3_999_999, 3_950_001, 3_987_477, 14_000_000_001, 0.1),
+        QUOTED_DAYS[3]: (3_934_910, 3_935_001, 3_800_777, 3_820_397, 1, 1e16),  # no bar on the 31st
+    },
+    "000905.SH": {  # its first stored day is the calendar's second
+        QUOTED_DAYS[1]: (5_810_123, 5_822_222, 5_701_007, 5_725_713, 13_000_000_000, 170_000_000_000.5),
+        QUOTED_DAYS[2]: (5_725_000, 5_730_303, 5_600_009, 5_602_109, 12_500_000_000, 165_432_109_876.54),
+    },
+    "399001.SZ": {QUOTED_DAYS[0]: (10_659_983, 10_700_000, 10_600_000, 10_659_984, 9, 123_456.789)},
+}
 # homes whose history cannot go further back: their first day and the indexes of their scope
 BACKFILLED = {
     "first-list-day": (dt.date(2006, 1, 4), ("000300.SH",)),  # the first day of the CSI 300's member lists
@@ -115,6 +130,10 @@ def write(out: Path) -> None:
             cases += _cases(name, home, [_ask("data_status", {})])
             _install(_app(home, scratch / f"{name}-app"), home, out / "homes" / name)
 
+        quoted = _quoted(scratch / "quoted")
+        cases += _cases("quoted", quoted, _calendar_requests() + _index_requests())
+        _install(_app(quoted, scratch / "quoted-app"), quoted, out / "homes" / "quoted")
+
         wide = scratch / "wide"
         for id, top_n in (("fits-64-bits", BEYOND - 1), ("beyond-64-bits", BEYOND)):
             _save(wide, id, SHORT | {"top_n": top_n})
@@ -133,7 +152,8 @@ def write(out: Path) -> None:
         for part in ("strategies", "pools"):
             shutil.copytree(demo / part, bare / part)
             shutil.copytree(demo / part, out / "homes" / "bare" / part)
-        asked = [Case("strategy_list", b"{}"), Case("jobs_list", b"{}"), *_status_requests()]
+        asked = [Case(name, b"{}") for name in ("strategy_list", "jobs_list", "runs_list", "data_calendar")]
+        asked += [_ask("data_index_bars", {"codes": ["000300.SH"]}), *_status_requests()]
         cases += _cases("bare", bare, asked)
         for name, broken in (("broken-data", _break_version), ("no-securities", _drop_securities)):
             cases += _cases(name, bare, _data_requests(), differs="no_store")
@@ -155,21 +175,41 @@ def _home(path: Path, scope: str) -> Path:
 
 def _backfilled(path: Path, first: dt.date, indexes: tuple[str, ...]) -> Path:
     """A data root of one stock over two trading days from first, its scope the members of indexes."""
-    days = [first, first + dt.timedelta(1)]
+    _commit_one_stock(path, [first, first + dt.timedelta(1)], indexes)
+    return path
+
+
+def _quoted(path: Path) -> Path:
+    """A data root of one stock with QUOTES: version 1 without the last day, version 2 with it."""
+    for days in (QUOTED_DAYS[:-1], QUOTED_DAYS):
+        fields = ("open", "high", "low", "close", "volume", "amount")
+        bars = [
+            {"code": code, "date": day, **dict(zip(fields, bar)), "source": "demo"}
+            for code, by_day in QUOTES.items()
+            for day, bar in by_day.items()
+            if day in days
+        ]
+        _commit_one_stock(path, days, ("000300.SH",), bars)
+    return path
+
+
+def _commit_one_stock(path: Path, days: list[dt.date], indexes: tuple[str, ...], index_bars: list[dict] = ()) -> None:
+    """A version of one stock on days, its scope the members of indexes, with index_bars."""
     code, prices = LISTED[0], dict.fromkeys(("open", "high", "low", "close", "preclose"), 10_000)
     bar = {"code": code, **prices, "volume": 100, "amount": 1000.0, "preclose_derived": False, "source": "demo"}
-    listed = {"code": code, "exchange": "SH", "board": "main", "first_date": days[0], "last_date": days[1]}
+    listed = {"code": code, "exchange": "SH", "board": "main", "first_date": days[0], "last_date": days[-1]}
     rows = {
         "calendar": [{"date": day} for day in days],
         "securities": [listed | {"list_date": days[0], "source": "demo"}],
         "bars": [bar | {"date": day} for day in days],
         "daily_status": [{"code": code, "date": d, "tradestatus": 1, "is_st": False, "source": "demo"} for d in days],
         "adj_factor": [{"code": code, "ex_date": days[0], "factor": 1.0}],
+        "index_bars": list(index_bars),
     }
     frames = {name: pl.DataFrame(rows.get(name, []), schema=table.schema) for name, table in TABLES.items()}
-    meta = {"source": "demo", "last_trade_date": days[1].isoformat()} | as_meta([Layer(Scope(indexes=indexes), first)])
+    scope = as_meta([Layer(Scope(indexes=indexes), days[0])])
+    meta = {"source": "demo", "last_trade_date": days[-1].isoformat()} | scope
     Store(path, clock=lambda: STAMP).commit(meta, replace=frames, reason="demo")
-    return path
 
 
 def _python_home(data: Path, library: Path, into: Path) -> Path:
@@ -297,6 +337,33 @@ def _ask(operation: str, body: dict) -> Case:
 
 def _status_requests() -> list[Case]:
     return [_ask("data_status", body) for body in ({}, {"data_version": 1}, {"data_version": 2}, {"data_version": 9})]
+
+
+def _ranges() -> list[dict]:
+    """Ranges over QUOTED_DAYS: open, on a trading day, on a day that is none, one day, and with no day in them."""
+    return [
+        {},
+        {"start": "2024-12-30"},
+        {"end": "2024-12-31"},
+        {"start": "2024-12-28", "end": "2025-01-01"},
+        {"start": "2024-12-31", "end": "2024-12-31"},
+        {"start": "2024-12-28", "end": "2024-12-29"},
+        {"start": "2025-01-02", "end": "2024-12-27"},
+        {"start": "2025-01-03"},
+        {"end": "2024-12-26"},
+        {"data_version": 1},
+        {"data_version": 1, "start": "2024-12-31"},
+        {"data_version": 9},
+    ]
+
+
+def _calendar_requests() -> list[Case]:
+    return [_ask("data_calendar", body) for body in _ranges()]
+
+
+def _index_requests() -> list[Case]:
+    codes = [["399001.SZ", "000905.SH", "000300.SH"], ["000300.SH"], ["000016.SH", "000905.SH", "600010.SH"]]
+    return [_ask("data_index_bars", {"codes": asked} | body) for asked in codes for body in _ranges()]
 
 
 def _library_requests(home: Path) -> list[Case]:
@@ -492,6 +559,7 @@ def _damaged_cases(twin: Path, python: Path) -> list[dict]:
     """What the App must answer in the damaged home: its twin's answers, or those with what only the App says. python
     is a Python data root with the damaged library: a case whose answer is Python's own there is not marked."""
     found = _validated(twin) + _listed(twin) + _shown(twin)
+    found += _cases("damaged", twin, [_ask("runs_list", {"offset": 3, "limit": 2})], differs="meta_rebuilt")
     for row in found:
         if row["answer"] == _python(Case(row["operation"], row["body"].encode()), python):
             del row["differs"]

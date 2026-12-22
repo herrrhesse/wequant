@@ -89,12 +89,12 @@ macro_rules! operations {
 
 operations! {
     data_status: StatusRequest => DataStatus = ops::status::data_status;
-    data_calendar: CalendarRequest => Calendar;
+    data_calendar: CalendarRequest => Calendar = ops::calendar::data_calendar;
     data_securities: SecuritiesRequest => Securities;
     data_bars: BarsRequest => Bars;
     data_issues: IssuesRequest => Issues;
     data_delistings: DelistingsRequest => Delistings;
-    data_index_bars: IndexBarsRequest => IndexBars;
+    data_index_bars: IndexBarsRequest => IndexBars = ops::index_bars::data_index_bars;
     data_use_home: UseHomeRequest => HomeSwitched = ops::homes::data_use_home;
     setup_status: SetupStatusRequest => SetupStatus = ops::homes::setup_status;
     setup_save: SetupSaveRequest => SetupStatus = ops::homes::setup_save;
@@ -131,7 +131,7 @@ operations! {
     pools_import: PoolImportRequest => PoolImported;
     screen: ScreenRequest => ScreenResult;
     backtest: BacktestRequest => BacktestResult;
-    runs_list: RunsListRequest => RunsPage;
+    runs_list: RunsListRequest => RunsPage = ops::runs::runs_list;
     runs_show: RunRequest => RunDetail;
     runs_report: RunRequest => RunReport;
     runs_rerun: RunRequest => RunComparison;

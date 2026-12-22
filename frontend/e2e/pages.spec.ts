@@ -2,7 +2,7 @@
 // reads are held (正在读取…, never shown as empty), fail (said where their result would be, never 正在读取… for
 // good) and come back empty (what to do next). Synthetic values only where a route stands in for the backend (D20).
 import type { APIRequestContext, Page, Route } from "@playwright/test";
-import { expect, test, withApi } from "./fixtures";
+import { PORTED, expect, rust, test, withApi } from "./fixtures";
 
 test.skip(!withApi, "needs the API");
 
@@ -46,8 +46,11 @@ const region = (page: Page, name: string) => page.getByRole("region", { name, ex
 
 test.describe("今日", () => {
   test.use({ allowConsole: [/status of 500/] });
-  // 最近的回测 has a run to show, whichever tests ran before.
+  /** The Rust version runs no backtest yet: 最近的回测 has none to show. */
+  const noRuns = rust && !PORTED.has("jobs_start");
+  // Else it has one, whichever tests ran before.
   test.beforeAll(async ({ request }) => {
+    if (noRuns) return;
     const runs = (await (await request.post("api/runs_list", { data: { limit: 1 } })).json()) as { total: number };
     if (runs.total === 0) await backtest(request, await save(request, `今日-运行-${STAMP}`), { start: "2024-03-01", end: "2024-05-31" });
   });
@@ -113,7 +116,8 @@ test.describe("今日", () => {
     const followed = region(page, "我关注的策略");
     await expect(followed.locator(".empty")).toContainText("还没有关注的策略");
     await expect(followed.locator(".card-head")).not.toContainText("收盘后的入选名单");
-    await expect(region(page, "最近的回测").locator("a.line").first()).toBeVisible();
+    if (noRuns) await expect(region(page, "最近的回测")).toContainText("还没有回测过");
+    else await expect(region(page, "最近的回测").locator("a.line").first()).toBeVisible();
     await expect(region(page, "指数行情")).toContainText("本地数据里没有 沪深 300、中证 500 的行情");
     await expect(region(page, "指数行情").locator(".index-row")).toHaveCount(0);
     await expect(region(page, "待处理的数据问题")).toHaveCount(0);
