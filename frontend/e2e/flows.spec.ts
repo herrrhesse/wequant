@@ -2705,6 +2705,9 @@ test("导入: an export of several with history imports back the same strategies
 });
 
 test("导入: rows with errors cannot be chosen and open in the code window to be fixed; 全选 takes every row that can be imported; a file that is not JSON says where and opens in the code window", async ({ page }) => {
+  // The preset once more (the same content: no new version), so that ops.json has strategy_save for this test: what
+  // beforeAll calls is not recorded there, and the third row needs the preset.
+  await page.request.post("api/strategy_save", { data: { strategy: spec, id: preset } });
   const good = `e2e-f12-good-${STAMP}`;
   const bad = `e2e-f12-bad-${STAMP}`;
   const file = JSON.stringify([{ name: good, strategy: { ...spec, top_n: 11 } }, { name: bad, strategy: { top_n: 3, factors: [{ name: "x", expr: { text: "CROS(C, MA(C, 5))" } }] } }, spec], null, 2);
