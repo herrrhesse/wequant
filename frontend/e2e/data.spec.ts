@@ -324,16 +324,18 @@ test("存储: 清理 offers what it would free and says what it removed; the arc
   await expect(card.getByRole("alert")).toBeVisible();
 });
 
-test("版本历史 and 存储 with a number of versions to keep: said with the number, and a box to change it", async ({ page, request }) => {
+test("版本历史 and 存储 with a number of versions to keep: said with the number, a box to change it, and each version can be pinned", async ({ page, request }) => {
   const { keep_versions: n } = (await (await request.post("api/settings_show", { data: {} })).json()) as { keep_versions: number | null };
   test.skip(n === null, "this backend keeps versions by their roles");
   await page.goto("#/data");
   await expect(region(page, "版本历史")).toContainText(`的第 2 版。自动保留最近 ${n} 个版本，另外保留固定的版本。切换到旧版本后`);
   await expect(region(page, "存储").getByLabel("数据版本保留个数")).toHaveValue(String(n));
   await expect(region(page, "存储")).toContainText("保留的存档和固定的版本不会被自动删除。");
+  const rows = region(page, "版本历史").locator(".version-row");
+  await expect(rows.getByRole("button", { name: "固定", exact: true })).toHaveCount(await rows.getByRole("button", { name: "导出" }).count());
 });
 
-test("版本历史 and 存储 with no number of versions to keep (null, the App): which versions stay is said, no box for a number; the archive limit stays", async ({ page }) => {
+test("版本历史 and 存储 with no number of versions to keep (null, the App): which versions stay is said, no box for a number and no pins; the archive limit stays", async ({ page }) => {
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
   await page.route("**/api/settings_show", async (route) => {
@@ -342,6 +344,8 @@ test("版本历史 and 存储 with no number of versions to keep (null, the App)
     await route.fulfill({ response: res, json: { ...(await res.json()), keep_versions: null } });
   });
   await changed(page, "storage_usage", () => ({ keep_versions: null }));
+  // A version said to be pinned is not shown so either.
+  await changed(page, "data_status", (s) => ({ version_list: (s.version_list as object[]).map((v) => ({ ...v, pinned: true })) }));
   await page.goto("#/data");
   const versions = region(page, "版本历史");
   const card = region(page, "存储");
@@ -349,6 +353,8 @@ test("版本历史 and 存储 with no number of versions to keep (null, the App)
   await expect(versions).toContainText("的第 2 版。切换到旧版本后");
   release();
   await expect(versions).toContainText("的第 2 版。自动保留当前版、上一版，以及候选和可靠的版本。切换到旧版本后");
+  await expect(versions.getByRole("button", { name: "导出" }).first()).toBeVisible();
+  await expect(versions).not.toContainText("固定");
   await expect(card.getByLabel("回测存档上限")).toBeVisible();
   await expect(card.getByLabel("数据版本保留个数")).toHaveCount(0);
   await expect(card).not.toContainText("数据版本保留个数");
