@@ -191,6 +191,26 @@ for (const [mode, what] of [["form", { strategy: spec }], ["code", { code }]] as
       await expect.poll(() => now(request, id)).toEqual([`e2e-再改-${mode}-${STAMP}`, 3]);
     });
 
+    test("另存为 while the name becomes readable: what is typed meanwhile goes with the copy, still 新策略（副本）", editorOf(mode), async ({ page, request }) => {
+      const id = await saved(request, `e2e-copying-${mode}`, what);
+      const strategy = await unreadable(page, id);
+      let release = () => {};
+      const held = new Promise<void>((done) => (release = done));
+      await page.route("**/api/strategy_save", async (route) => {
+        const response = await route.fetch();
+        await held;
+        await route.fulfill({ response });
+      });
+      await page.getByRole("button", { name: "另存为" }).click();
+      await edit(page, "8");
+      strategy.readable();
+      release();
+      await expect(page).not.toHaveURL(new RegExp(id));
+      await expect(page.getByLabel("策略名称")).toHaveValue("新策略（副本）");
+      await expect(state(page)).toHaveText("草稿：有未保存的修改");
+      expect(await now(request, id)).toEqual([`e2e-copying-${mode}-${STAMP}`, 1]);
+    });
+
     test("另存为 names the copy 新策略（副本）, not after the id, and leaves the strategy as it was", editorOf(mode), async ({ page, request }) => {
       const id = await saved(request, `e2e-copied-${mode}`, what);
       await unreadable(page, id);
@@ -247,12 +267,23 @@ test.describe("a request refused elsewhere is said on the page too, and is no er
     await page.locator(".pool-picker").getByRole("button", { name: "编辑", exact: true }).click();
     const d = page.getByRole("dialog", { name: "编辑股票池" });
     const problem = d.locator(".problem").getByRole("listitem");
+    // An earlier failure in the dialog gives way to the later one.
+    const unread = "这份清单读不出来";
+    const paste = async () => {
+      await d.getByRole("button", { name: "粘贴一批" }).click();
+      await d.getByLabel("粘贴股票清单").fill("600000");
+      await d.getByRole("button", { name: "加入名单" }).click();
+      await expect(problem).toHaveText(unread);
+    };
+    await page.route("**/api/pools_parse", (route) => route.fulfill({ status: 422, json: { exit: 2, name: "USAGE", message: "x", detail: [{ code: "bad_text", message: "x", loc: ["text"], path: [], position: null, hint: unread }], complete: true } }));
     await page.route("**/api/pools_save", refuse);
+    await paste();
     await d.getByRole("button", { name: "保存" }).click();
     await expect(problem).toHaveText(REASON);
     await page.unroute("**/api/pools_save");
     await page.route("**/api/pools_delete", (route) => route.fulfill({ status: 422, json: { exit: 2, name: "USAGE", message: "x", detail: [{ code: "no_access", message: "x", loc: ["id"], path: [], position: null, hint: "这个股票池删不掉" }], complete: true } }));
     page.on("dialog", (ask) => void ask.accept());
+    await paste();
     await d.getByRole("button", { name: "删除这个股票池" }).click();
     await expect(problem).toHaveText("这个股票池删不掉");
     await expect(d).toBeVisible();

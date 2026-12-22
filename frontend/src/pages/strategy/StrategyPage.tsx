@@ -16,11 +16,13 @@ import { useLabels } from "../../labels";
 import { follows, setFollow } from "../../local";
 import { href, type Route } from "../../router";
 import { strategyLoc } from "../../strategy/locate";
-import { PAGE_DRAFT as DRAFT, mendedDraft, writePageDraft } from "../../strategy/pageDraft";
+import { activeOf, EVERY } from "../../strategy/archived";
+import { PAGE_DRAFT as DRAFT, mendedDraft } from "../../strategy/pageDraft";
 import { blank } from "../../strategy/model";
 import { shownName } from "../../strategy/savedName";
 import { unreadableOf } from "../../strategy/unreadable";
 import { useUi } from "../../ui";
+import { Archived } from "./Archived";
 import { FactorsCard, FiltersCard, ScopeCard, TradeCard } from "./Editor";
 import { ErrPlaces, OtherErrors, type Err } from "./ErrText";
 import { History } from "./History";
@@ -138,7 +140,8 @@ function FileDropLayer() {
 }
 
 function Pages({ route }: { route: Extract<Route, { page: "strategy" }> }) {
-  const list = useCall("strategy_list", {});
+  const list = useCall("strategy_list", EVERY);
+  const active = activeOf(list.data);
   if (route.list) return <MyStrategies />;
   if (route.pick) return <NewStrategy />;
   if (route.fresh) return <Loader key="new" id={null} />;
@@ -147,18 +150,23 @@ function Pages({ route }: { route: Extract<Route, { page: "strategy" }> }) {
   const stored = readLast();
   const unreadable = unreadableOf(list.data);
   const last = stored && (!list.data || [...list.data.rows, ...unreadable].some((r) => r.id === stored)) ? stored : null;
-  const id = route.id || last || list.data?.rows[0]?.id || null;
+  const id = route.id || last || active[0]?.id || null;
   if (!route.id && !last && list.isPending) return <main className="page"><StatusBar /></main>;
   // Which strategies there are is not known: said, not taken for "none" by opening a blank new one.
   if (!route.id && !last && list.isError) return <main className="page"><StatusBar /><OpenFailed error={list.error} head={st.listUnread} /></main>;
   // Nothing saved and nothing begun: start by choosing a blank strategy or a template.
   // With only strategies that do not read, 我的策略 says so instead.
-  if (!route.id && !last && list.data?.rows.length === 0 && !leftOver()) return unreadable.length > 0 ? <MyStrategies /> : <NewStrategy />;
+  if (!route.id && !last && list.data && active.length === 0 && !leftOver()) return unreadable.length > 0 ? <MyStrategies /> : <NewStrategy />;
   return <Loader key={id ?? "new"} id={id} />;
 }
 
 function Loader({ id }: { id: string | null }) {
   const saved = useCall("strategy_show", id ? { id } : null);
+  // Read once for each editor that opens, not at every render: a new strategy's first save gives its draft to the saved
+  // one just before the route follows, and a blank form would open in between and take the draft's place.
+  const { id: savedId = null, n } = saved.data ?? {};
+  const generation = draftGeneration();
+  const draft = useMemo(() => storedDraft(savedId), [savedId, n, generation]);
   if (id && saved.isPending) return <main className="page"><StatusBar /></main>;
   if (id && saved.isError) return <main className="page"><StatusBar /><OpenFailed error={saved.error} /></main>;
   const origin = saved.data ? { id: saved.data.id, name: saved.data.name, n: saved.data.n } : null;
@@ -166,11 +174,10 @@ function Loader({ id }: { id: string | null }) {
   const opened = saved.data?.warnings ?? NONE;
   // A code strategy opens in the code editor only (saved as code, or a new code draft); a form one in the form.
   const v = saved.data;
-  const draft = storedDraft(origin);
   const code = v ? (v.mode === "code" ? (v.code ?? "") : null) : draft?.code !== undefined ? "" : null;
   if (code !== null) {
     const own = draft?.code !== undefined ? { code: draft.code, name: draft.name } : null;
-    return <CodeEditor key={v ? `${v.id}/${v.n}` : `new/${draftGeneration()}`} origin={origin} savedCode={code} initial={own} opened={opened} />;
+    return <CodeEditor key={v ? `${v.id}/${v.n}` : `new/${generation}`} origin={origin} savedCode={code} initial={own} opened={opened} />;
   }
   return (
     <ErrPlaces>
@@ -207,11 +214,11 @@ function withOpened(live: Warning[], opened: Warning[], asRead: boolean): Warnin
   return [...live, ...openedNow(opened, asRead).filter((w) => !live.some((c) => c.code === w.code))];
 }
 
-/** A stored unsaved draft of this origin, if the page was left with one. */
-function storedDraft(origin: Origin | null): { spec: StrategySpec; name: string; code?: string } | null {
+/** A stored unsaved draft of this strategy (null: a new one), if the page was left with one. */
+function storedDraft(id: string | null): { spec: StrategySpec; name: string; code?: string } | null {
   try {
     const v = JSON.parse(localStorage.getItem(DRAFT) ?? "null") as { id: string | null; spec: StrategySpec; name: string; code?: string } | null;
-    return v && v.id === (origin?.id ?? null) ? { spec: mendedDraft(v.spec), name: v.name, ...(typeof v.code === "string" ? { code: v.code } : {}) } : null;
+    return v && v.id === id ? { spec: mendedDraft(v.spec), name: v.name, ...(typeof v.code === "string" ? { code: v.code } : {}) } : null;
   } catch {
     return null;
   }
@@ -220,7 +227,7 @@ function storedDraft(origin: Origin | null): { spec: StrategySpec; name: string;
 function Editor({ origin, savedSpec, opened }: { origin: Origin | null; savedSpec: StrategySpec; opened: Warning[] }) {
   const ui = useUi();
   const L = useLabels();
-  const [initial] = useState(() => storedDraft(origin));
+  const [initial] = useState(() => storedDraft(origin?.id ?? null));
   const [spec, setSpec] = useState<StrategySpec>(initial?.spec ?? savedSpec);
   const [typed, setName] = useState(initial?.name ?? origin?.name ?? st.newName);
   const name = shownName(typed, origin);
@@ -271,9 +278,10 @@ function Editor({ origin, savedSpec, opened }: { origin: Origin | null; savedSpe
   const blocked = errors.length > 0 || (check.isError && !apiErr);
   // The draft, kept for a reload and for 选股 and 回测, with the errors of the check of exactly this draft (else not
   // known yet): those pages do not send a draft the backend would refuse.
+  const { save, doSave, keep } = useSave(origin, name, setNote);
   const checked = spec === settled && !check.isFetching && !check.isPlaceholderData && (check.isSuccess || !!apiErr);
   useEffect(() => {
-    writePageDraft({ id: origin?.id ?? null, spec, name, errors: checked ? errors.length : undefined });
+    keep({ id: origin?.id ?? null, spec, name, errors: checked ? errors.length : undefined });
   }, [spec, name, origin, checked, errors.length]);
   // Updating from the moment of the edit (not only once the debounce ends) until the newest preview has arrived.
   const updating = !blocked && (spec !== settled || check.isFetching || screen.isFetching || check.isPlaceholderData || screen.isPlaceholderData);
@@ -294,8 +302,6 @@ function Editor({ origin, savedSpec, opened }: { origin: Origin | null; savedSpe
   const state = errors.length ? "errors" : !origin ? "never" : dirty ? "dirty" : "saved";
   // A file dropped on the page would start a new strategy in place of these changes: it asks first.
   useUnsavedMark(!!origin && dirty);
-
-  const { save, doSave } = useSave(origin, name, setNote);
 
   const nT = screen.data?.rows.filter((r) => r.role === "target").length ?? 0;
   const nB = screen.data?.rows.filter((r) => r.role === "backup").length ?? 0;
@@ -375,6 +381,7 @@ function Editor({ origin, savedSpec, opened }: { origin: Origin | null; savedSpe
         </div>
         <OtherErrors errors={errors} />
         <Notes warnings={warnings} />
+        {origin && <Archived id={origin.id} />}
         {note && (
           <span role="status" className="ok small b">
             {note}

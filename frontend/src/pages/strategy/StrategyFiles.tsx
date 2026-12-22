@@ -14,6 +14,7 @@ import { lb } from "../../labels";
 import { href } from "../../router";
 import { baseName, codeText, readStrategyFile, wrapped, type FileText } from "../../strategy/codeFile";
 import { libraryHas } from "../../strategy/savedAs";
+import { EVERY } from "../../strategy/archived";
 import { unreadableOf } from "../../strategy/unreadable";
 import { askImport, askNewCode, setImported, type ImportAsk } from "../../strategy/fileDrop";
 import { st } from "./text";
@@ -179,7 +180,7 @@ function FileProblems({ ask, issues }: { ask: ImportAsk; issues: CodeIssue[] }) 
 
 function Items({ ask, preview, onClose }: { ask: ImportAsk; preview: ImportPreview; onClose: () => void }) {
   const items = preview.items;
-  const list = useCall("strategy_list", { archived: true });
+  const list = useCall("strategy_list", EVERY);
   const library = list.data?.rows ?? [];
   const unreadable = unreadableOf(list.data);
   const usable = items.filter((it) => it.ok);
