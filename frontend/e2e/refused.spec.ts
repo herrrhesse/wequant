@@ -221,3 +221,40 @@ test("选股: a note shows its title before its sentence", async ({ page, reques
   await page.goto(`#/picks?id=${id}`);
   await expect(page.locator(".notes-line .warnbox")).toHaveText([UNREAD]);
 });
+
+test.describe("a request refused elsewhere is said on the page too, and is no error of the page's own", () => {
+  test.use({ allowConsole: [/status of 422/] });
+
+  test("开始回测", async ({ page, request }) => {
+    const id = await saved(request, "e2e-refused-run", { strategy: spec });
+    await page.route("**/api/jobs_start", refuse);
+    await page.goto(`#/backtest?use=${id}`);
+    await page.getByRole("button", { name: "开始回测" }).click();
+    await expect(page.locator(".problem").getByRole("listitem")).toHaveText(REASON);
+    await expect(page.getByRole("button", { name: "开始回测" })).toBeEnabled();
+  });
+
+  test("a stock pool: saving it, then deleting it; the dialog stays open", async ({ page, request }) => {
+    const { rows } = await (await request.post("api/data_securities", { data: { query: "6000", limit: 2 } })).json();
+    const pool = await (await request.post("api/pools_save", { data: { name: `e2e-refused-pool-${STAMP}`, codes: rows.map((r: { code: string }) => r.code) } })).json();
+    const id = await saved(request, "e2e-refused-pool", { strategy: spec });
+    await page.goto(`#/strategy?id=${id}`);
+    await page.locator("[data-step=index]").getByRole("button", { name: "自定义名单" }).click();
+    await page.locator(".pool-picker select").selectOption(pool.id);
+    await page.locator(".pool-picker").getByRole("button", { name: "编辑", exact: true }).click();
+    const d = page.getByRole("dialog", { name: "编辑股票池" });
+    const problem = d.locator(".problem").getByRole("listitem");
+    await page.route("**/api/pools_save", refuse);
+    await d.getByRole("button", { name: "保存" }).click();
+    await expect(problem).toHaveText(REASON);
+    await page.unroute("**/api/pools_save");
+    await page.route("**/api/pools_delete", (route) => route.fulfill({ status: 422, json: { exit: 2, name: "USAGE", message: "x", detail: [{ code: "no_access", message: "x", loc: ["id"], path: [], position: null, hint: "这个股票池删不掉" }], complete: true } }));
+    page.on("dialog", (ask) => void ask.accept());
+    await d.getByRole("button", { name: "删除这个股票池" }).click();
+    await expect(problem).toHaveText("这个股票池删不掉");
+    await expect(d).toBeVisible();
+    await page.unroute("**/api/pools_delete");
+    await d.getByRole("button", { name: "删除这个股票池" }).click();
+    await expect(d).toBeHidden();
+  });
+});

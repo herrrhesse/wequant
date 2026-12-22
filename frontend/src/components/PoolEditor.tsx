@@ -231,7 +231,7 @@ export function PoolEditor({ id, onClose, onSaved }: { id: string | null; onClos
               {list.length === 0 && <div className="empty">名单还是空的。用上面的搜索、粘贴、导入文件或从指数添加。</div>}
             </div>
             {loaded.data && loaded.data.missing.length > 0 && <span className="small warn-text">名单里有 {loaded.data.missing.length} 只股票在当前数据里找不到：{loaded.data.missing.slice(0, 8).join("、")}</span>}
-            {(err !== null || saveIt.isError) && <Problem error={err ?? saveIt.error} />}
+            {(err !== null || saveIt.isError || remove.isError) && <Problem error={err ?? saveIt.error ?? remove.error} />}
             <div className="row">
               {id && (
                 <button
@@ -239,8 +239,8 @@ export function PoolEditor({ id, onClose, onSaved }: { id: string | null; onClos
                   className="btn ghost"
                   onClick={async () => {
                     if (!(await confirmed(`删除股票池“${title}”？已经用了它的策略不受影响，它们保存的是一份名单。`))) return;
-                    await remove.mutateAsync({ id });
-                    onClose();
+                    saveIt.reset();
+                    await remove.mutateAsync({ id }).then(onClose, () => undefined);
                   }}
                 >
                   删除这个股票池
@@ -253,9 +253,9 @@ export function PoolEditor({ id, onClose, onSaved }: { id: string | null; onClos
                 type="button"
                 className="btn acc"
                 disabled={!title.trim() || list.length === 0 || saveIt.isPending}
-                onClick={async () => {
-                  const p = await saveIt.mutateAsync({ id, name: title.trim(), codes: list.map((s) => s.code) });
-                  onSaved(p);
+                onClick={() => {
+                  remove.reset();
+                  void saveIt.mutateAsync({ id, name: title.trim(), codes: list.map((s) => s.code) }).then(onSaved, () => undefined);
                 }}
               >
                 保存

@@ -146,7 +146,7 @@ function Wizard({ status }: { status: SetupStatus }) {
     if (job.kind === "data_build" && step === "build") {
       const built = result.data as BuildResult;
       if (built.status !== "built" && built.status !== "exists") return;
-      if (backfill) void start("data_backfill", {}, "history");
+      if (backfill) void start("data_backfill", {}, "history").catch(() => undefined);
       else go("ready");
     }
   }, [job, result.data, step, backfill, client]); // eslint-disable-line react-hooks/exhaustive-deps
