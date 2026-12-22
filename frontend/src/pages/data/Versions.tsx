@@ -5,7 +5,6 @@ import { useState } from "react";
 import { useCall, useCallMutation } from "../../api/client";
 import { EXPORTED, exportFile, importFile, size } from "../../api/files";
 import { ImportButton } from "../../components/FileButton";
-import { NumInput } from "../../components/NumInput";
 import { Problem, ReadFailed } from "../../components/Problem";
 import { localTime } from "../../format";
 import { useLabels } from "../../labels";
@@ -21,11 +20,12 @@ export function Versions() {
   const [err, setErr] = useState<unknown>(null);
   const s = status.data;
   const pinned = new Set(settings.data?.pinned_versions ?? []);
-  const run = async (fn: () => Promise<unknown>, done: string) => {
+  // What an action says when done can depend on its result (the imported version's name).
+  const run = async <T,>(fn: () => Promise<T>, done: string | ((result: T) => string)) => {
     setErr(null);
     try {
-      await fn();
-      setNote(done);
+      const result = await fn();
+      setNote(typeof done === "function" ? done(result) : done);
     } catch (e) {
       setErr(e);
     }
@@ -38,11 +38,14 @@ export function Versions() {
         <ImportButton
           accept=".wqver"
           onFile={(f) =>
-            void run(async () => {
-              const r = await importFile("data_import", f);
-              await client.invalidateQueries({ queryKey: ["data_status"] });
-              setNote(`已导入版本 ${r.data_version_name}`);
-            }, "")
+            void run(
+              async () => {
+                const r = await importFile("data_import", f);
+                await client.invalidateQueries({ queryKey: ["data_status"] });
+                return r;
+              },
+              (r) => `已导入版本 ${r.data_version_name}`,
+            )
           }
         >
           从文件导入版本
@@ -152,19 +155,71 @@ export function Storage() {
         </>
       )}
       {settings.data && (
-        <div className="row">
+        <div className="row wrap">
           <label className="row small">
             回测存档上限（GB）
-            <NumInput aria-label="回测存档上限" style={{ width: 70 }} value={settings.data.runs_limit_gb} onValue={(v) => v !== null && v > 0 && update.mutate({ runs_limit_gb: v })} />
+            <SettingBox
+              label="回测存档上限"
+              width={70}
+              saved={settings.data.runs_limit_gb}
+              refused="上限要大于 0，没有保存"
+              accept={(v) => (v > 0 ? v : null)}
+              onSave={(v) => update.mutate({ runs_limit_gb: v })}
+            />
           </label>
           <label className="row small">
             数据版本保留个数
-            <NumInput aria-label="数据版本保留个数" style={{ width: 60 }} value={settings.data.keep_versions} onValue={(v) => v !== null && v >= 1 && update.mutate({ keep_versions: Math.round(v) })} />
+            <SettingBox
+              label="数据版本保留个数"
+              width={60}
+              saved={settings.data.keep_versions}
+              refused="至少保留 1 个版本，没有保存"
+              accept={(v) => (Math.round(v) >= 1 ? Math.round(v) : null)}
+              onSave={(v) => update.mutate({ keep_versions: v })}
+            />
           </label>
         </div>
       )}
       <span className="note">回测存档超过上限时，自动删除最旧的未保留存档；保留的存档和固定的版本不会被自动删除。</span>
-      {(usage.isError || update.isError || cleanup.isError) && <Problem error={usage.error ?? update.error ?? cleanup.error} />}
+      {/* A failed preview of the cleanup is said: its button would otherwise stay greyed without a reason. */}
+      <ReadFailed of={[usage, preview]} />
+      {(update.isError || cleanup.isError) && <Problem error={update.error ?? cleanup.error} />}
     </section>
+  );
+}
+
+/** A stored setting's number box: saved when the box is left (or Enter), never key by key (typing 10 would save 1
+ * first). A value refused (0, negative, not a number) is said beside it and not saved, and the box goes back to the
+ * saved value; an emptied box goes back without a word. */
+function SettingBox(props: { label: string; width: number; saved: number; refused: string; accept: (v: number) => number | null; onSave: (v: number) => void }) {
+  const [text, setText] = useState<string | null>(null);
+  const [refused, setRefused] = useState(false);
+  const commit = () => {
+    if (text === null) return;
+    setText(null);
+    if (text.trim() === "") return setRefused(false);
+    const typed = Number(text);
+    const v = Number.isFinite(typed) ? props.accept(typed) : null;
+    setRefused(v === null);
+    if (v !== null && v !== props.saved) props.onSave(v);
+  };
+  return (
+    <>
+      <input
+        className="input num"
+        aria-label={props.label}
+        inputMode="decimal"
+        style={{ width: props.width }}
+        value={text ?? String(props.saved)}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => e.key === "Enter" && commit()}
+      />
+      {refused && (
+        <span className="small warn-text" role="alert">
+          {props.refused}
+        </span>
+      )}
+    </>
   );
 }

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useCall } from "../api/client";
 import { useDebounced } from "../hooks";
 import type { Conv, Theme } from "../prefs";
@@ -59,12 +59,16 @@ export function Header(props: Props) {
               </button>
             ))}
           </div>
-          <button type="button" className="pref-btn dev" aria-pressed={props.dev} title={tx.prefs.devTitle} onClick={() => props.setDev(!props.dev)}>
+          <button type="button" className="pref-btn dev" aria-pressed={props.dev} aria-describedby="dev-note" title={tx.prefs.devTitle} onClick={() => props.setDev(!props.dev)}>
             <svg width="14" height="14" viewBox="0 0 20 20" aria-hidden="true">
               <path d="M7 6 L3 10 L7 14 M13 6 L17 10 L13 14" />
             </svg>
             {props.dev ? tx.prefs.devOn : tx.prefs.dev}
           </button>
+          {/* What it does, in sight rather than on hover only (a narrow window keeps the hover: app.css). */}
+          <span id="dev-note" className="dev-note">
+            {tx.prefs.devTitle}
+          </span>
         </div>
       </div>
     </header>
@@ -83,6 +87,16 @@ function Search({ from }: { from: Page }) {
     setQ("");
     location.hash = href.stock(code, { from });
   };
+  // Enter opens the first stock found for what is typed: pressed before those results came (the last keys still
+  // waiting their 200 ms, or being looked up), it waits for them rather than open one found for fewer keys.
+  const [entered, setEntered] = useState(false);
+  const typed = q.trim();
+  const answered = typed !== "" && query === typed && found.data !== undefined;
+  useEffect(() => {
+    if (!entered || !answered) return;
+    setEntered(false);
+    if (rows[0]) go(rows[0].code);
+  });
   return (
     <div className="search">
       <label className="sr-only" htmlFor="q-top">
@@ -97,11 +111,12 @@ function Search({ from }: { from: Page }) {
         onChange={(e) => {
           setQ(e.target.value);
           setOpen(true);
+          setEntered(false);
         }}
         onFocus={() => setOpen(true)}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && rows[0]) go(rows[0].code);
+          if (e.key === "Enter" && typed) setEntered(true);
           if (e.key === "Escape") setOpen(false);
         }}
       />

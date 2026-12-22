@@ -13,6 +13,7 @@ import { href } from "../../router";
 import { cnDate, tx, weekday } from "../../text";
 import { pct, tone } from "../../format";
 import { st } from "../strategy/text";
+import { runName } from "../../runs/compare";
 import { tt } from "./text";
 
 export function TodayPage() {
@@ -20,8 +21,10 @@ export function TodayPage() {
   const show = todayShow.use();
   const pending = useCall("data_resolve_list", { status: "proposed", limit: 3 });
   const hasIssues = (pending.data?.total ?? 0) > 0;
+  // A failed read of them is said in their block: it would otherwise read as none waiting.
+  const issuesShown = show.issues && (hasIssues || pending.isError);
   const set = (k: keyof TodayShow) => todayShow.write({ ...show, [k]: !show[k] });
-  const allHidden = !show.follow && !show.runs && !show.index && !(show.issues && hasIssues);
+  const allHidden = !show.follow && !show.runs && !show.index && !issuesShown;
   return (
     <main className="page">
       <StatusBar
@@ -71,16 +74,17 @@ export function TodayPage() {
           )}
         </div>
       )}
-      {show.issues && hasIssues && pending.data && (
+      {issuesShown && (
         <section className="card" aria-label={tt.issues.title}>
           <div className="card-head">
             <h2>{tt.issues.title}</h2>
-            <span className="tag acc">{tt.issues.count(pending.data.total)}</span>
+            {pending.data && <span className="tag acc">{tt.issues.count(pending.data.total)}</span>}
             <a className="link small push" href={href.data()}>
               {tt.issues.go}
             </a>
           </div>
-          <IssueRows rows={pending.data.rows} />
+          <ReadFailed of={[pending]} />
+          {pending.data && <IssueRows rows={pending.data.rows} />}
         </section>
       )}
       {allHidden && (
@@ -119,8 +123,10 @@ function Followed() {
     <section className="card" aria-label={tt.follow.title}>
       <div className="card-head">
         <h2>{tt.follow.title}</h2>
-        {day && <span className="small muted">{tt.follow.lead(cnDate(day), weekday(day))}</span>}
+        {/* The lists' day and how to add one: with lists to show (the empty state says how otherwise). */}
+        {day && shown.length > 0 && <span className="small muted">{tt.follow.lead(cnDate(day), weekday(day))}</span>}
       </div>
+      {list.isPending && <span className="note">{tx.app.loading}</span>}
       <ReadFailed of={[list]} />
       {list.isSuccess && shown.length === 0 && (
         <div className="empty">
@@ -199,7 +205,9 @@ function RecentRuns() {
           {tt.runs.all}
         </a>
       </div>
-      {runs.isError && <Problem error={runs.error} />}
+      {/* Without the strategies' names a run's name would read 未保存的策略: their failure is said instead of rows. */}
+      {(runs.isPending || list.isPending) && !runs.isError && !list.isError && <span className="note">{tx.app.loading}</span>}
+      <ReadFailed of={[runs, list]} />
       {runs.data && runs.data.rows.length === 0 && (
         <div className="empty">
           <span>{tt.runs.none}</span>
@@ -208,7 +216,7 @@ function RecentRuns() {
           </a>
         </div>
       )}
-      {runs.data && runs.data.rows.length > 0 && (
+      {runs.data && list.data && runs.data.rows.length > 0 && (
         <div className="rows" style={{ gridTemplateColumns: "minmax(0, 1fr) 200px 76px 76px 56px" }}>
           <span className="head">{tt.runs.strategy}</span>
           <span className="head">{tt.runs.range}</span>
@@ -216,10 +224,9 @@ function RecentRuns() {
           <span className="head r">{tt.runs.mdd}</span>
           <span className="head r">{tt.runs.sharpe}</span>
           {runs.data.rows.map((r) => {
-            const id = r.saved_as[0]?.id;
             return (
               <a key={r.id} className="line" href={href.backtest({ run: r.id })}>
-                <span className="b ellipsis">{(id && names.get(id)) || tt.runs.unsaved}</span>
+                <span className="b ellipsis">{runName(r.saved_as, names)}</span>
                 <span className="sub small">{tt.runs.span(r.start, r.end)}</span>
                 <span className={`num r b ${r.annual_return === null ? "" : r.annual_return >= 0 ? "up" : "down"}`}>{pct(r.annual_return, 1, true)}</span>
                 <span className="num r">{pct(r.max_drawdown, 1)}</span>
@@ -240,15 +247,17 @@ function Indexes() {
   const last = status.data?.last_trade_date ?? null;
   const start = last ? new Date(Date.parse(`${last}T00:00:00Z`) - 100 * 864e5).toISOString().slice(0, 10) : null;
   const bars = useCall("data_index_bars", start ? { codes: INDEXES, start, end: last } : null);
-  // Indexes the data has no quotes for are left out; with none, the block is left out.
-  if (bars.data && !INDEXES.some((c) => bars.data.rows.some((r) => r.code === c))) return null;
+  // Indexes the data has no quotes for are named in one sentence (all of them, on data without index quotes).
+  const missing = bars.data ? INDEXES.filter((c) => !bars.data.rows.some((r) => r.code === c)) : [];
   return (
     <section className="card" aria-label={tt.index.title}>
       <div className="card-head">
         <h2>{tt.index.title}</h2>
         {last && <span className="push small muted">{tt.index.lead(cnDate(last))}</span>}
       </div>
+      {(status.isPending || (start !== null && bars.isPending)) && !status.isError && <span className="note">{tx.app.loading}</span>}
       <ReadFailed of={[status, bars]} />
+      {missing.length > 0 && <span className="note">{tt.index.missing(missing.map((c) => st.scope.indexNames[c] ?? c).join("、"))}</span>}
       {bars.data &&
         INDEXES.map((code) => {
           const rows = bars.data.rows.filter((r) => r.code === code).slice(-60);

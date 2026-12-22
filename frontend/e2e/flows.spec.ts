@@ -21,8 +21,12 @@ const spec = {
   backups: 2,
 };
 
-test.beforeAll(async ({ request }) => {
-  const saved = await (await request.post("api/strategy_save", { data: { strategy: spec, name: `e2e-preset-${STAMP}` } })).json();
+// The preset goes to the demo home, whichever test the hook runs for: a hook takes the options of the first test it
+// runs for, so with only the first-run setup chosen (-g), or a worker restarted before one of its tests on CI, a
+// relative URL would save it into the setup's empty folder, which is then no longer empty.
+test.beforeAll(async ({ request }, testInfo) => {
+  const demo = new URL("api/strategy_save", testInfo.project.use.baseURL).href;
+  const saved = await (await request.post(demo, { data: { strategy: spec, name: `e2e-preset-${STAMP}` } })).json();
   preset = saved.id;
 });
 
@@ -327,6 +331,8 @@ test("ordinary pages show no developer details: no curl, hashes, decision number
     // Hash routes load their data after the page itself: give the requests time to finish.
     await page.waitForTimeout(1500);
     await page.waitForLoadState("networkidle");
+    // What folds away counts too (the stock page's 数据来源 once held commands): every <details> opened.
+    await page.evaluate(() => document.querySelectorAll("details").forEach((d) => (d.open = true)));
     // Folder paths and file column names are literal text, not page text.
     await page.evaluate(() => document.querySelectorAll('.path, [translate="no"]').forEach((e) => e.remove()));
     const text = await page.locator("body").innerText();
@@ -1030,6 +1036,18 @@ test.describe("first-run setup", () => {
         await expect(page.getByRole("status", { name: "预计耗时" })).toBeVisible();
       }
       expect(missing).toEqual([]);
+    });
+
+    test("a page clicked during the setup leads back to the same setup, its choices kept", async ({ page }) => {
+      await page.request.post("api/setup_save", { data: { clear: true } });
+      await page.goto("#/setup");
+      const years = page.getByRole("group", { name: "建最近几年" }).getByRole("button", { name: "1 年" });
+      await years.click();
+      await expect(years).toHaveAttribute("aria-pressed", "true");
+      await page.locator("header").getByRole("link", { name: "数据" }).click();
+      await expect(page).toHaveURL(/#\/setup$/);
+      await expect(page.getByRole("heading", { name: "先把本地数据准备好" })).toBeVisible();
+      await expect(years).toHaveAttribute("aria-pressed", "true");
     });
   });
 
