@@ -26,7 +26,7 @@ fn call_fails_with_the_error_body() {
     assert_eq!(failure["detail"][0]["code"], "out_of_range");
     assert_eq!(failure["detail"][0]["hint"], "至少要选一个代码");
     assert_eq!(
-        call("data_bars", json!({"codes": ["600000.SH"]})).unwrap_err()["detail"][0]["code"],
+        call("screen", json!({"strategy": {}})).unwrap_err()["detail"][0]["code"],
         "not_ported"
     );
     let missing = call("data_build", json!({"anything": 1})).unwrap_err();
