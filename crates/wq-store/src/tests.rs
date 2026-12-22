@@ -1664,7 +1664,7 @@ fn a_scope_that_cannot_be_read_is_refused_at_commit_and_named_by_the_validator()
         other => panic!("a scope of every stock and an index was committed: {other:?}"),
     }
     assert_eq!(read_manifest(dir.path()).unwrap().unwrap().current, 1);
-    let cases: [(Value, &str); 6] = [
+    let cases: [(Value, &str); 8] = [
         (serde_json::json!({"layers": []}), "the scope has no layer"),
         (
             serde_json::json!({"layers": [{"indexes": ["000906.SH"], "since": "2023-12-15"}]}),
@@ -1687,8 +1687,22 @@ fn a_scope_that_cannot_be_read_is_refused_at_commit_and_named_by_the_validator()
         ),
         (
             serde_json::json!({"layers": [
+                {"all": true, "since": "2024-06-03"},
+                {"indexes": ["000300.SH"], "since": "2024-06-03"}
+            ]}),
+            "scope layer 0 starts no later than layer 1",
+        ),
+        (
+            serde_json::json!({"layers": [
                 {"indexes": ["000300.SH"], "since": "2024-06-03"},
                 {"indexes": ["000905.SH"], "since": "2023-12-15"}
+            ]}),
+            "scope layer 1 holds stocks layer 0 does not",
+        ),
+        (
+            serde_json::json!({"layers": [
+                {"indexes": ["000300.SH"], "stocks": ["600000.SH"], "since": "2024-06-03"},
+                {"indexes": ["000300.SH"], "stocks": ["000001.SZ"], "since": "2023-12-15"}
             ]}),
             "scope layer 1 holds stocks layer 0 does not",
         ),
