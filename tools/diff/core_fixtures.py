@@ -303,6 +303,7 @@ def _formulas(rng: random.Random) -> list[tuple[str, str, str | None]]:
     cases += [(text, "day", role) for text in ("C>1", "C", "MA(C,5)") for role in ROLES]
     cases += [(text, period, role) for _, _, text, period, role, _ in EXAMPLES]
     cases += _deep_formulas()
+    cases += _close_names()
     cases += [_random_formula(rng) for _ in range(4000)]
     cases += [_typed_formula(rng) for _ in range(3000)]
     return cases
@@ -318,6 +319,30 @@ def _deep_formulas() -> list[tuple[str, str, None]]:
     texts += ["A:=" + "+".join(["C"] * 200) + "; B:=A+A; B"]
     texts += ["A:=C+C;B:=A+A;C1:=B+B;D:=C1+C1;E:=D+D;F:=E+E;G:=F+F;H1:=G+G;I:=H1+H1;J:=I+I;K:=J+J;L1:=K+K;M:=L1+L1;M"]
     return [(text, "day", None) for text in texts if len(text) <= 20_000]
+
+
+def _close_names() -> list[tuple[str, str, None]]:
+    """Unknown names at the edges of the suggestion (get_close_matches, cutoff 0.75), each after the names it is
+    compared with. Autojunk counts only for a name of 200 characters or more, so the long ones define one as long."""
+    c = "C" * 250
+    pairs = [
+        ("WXYQ", ["WXYZ"]),  # 2×3/8 = 0.75: the cutoff, suggested
+        ("WXY", ["WXYZQ"]),  # 0.75 by real_quick_ratio, quick_ratio and ratio alike
+        ("WXYZS", ["WXYZQR"]),  # 2×4/11 ≈ 0.727: under it, none
+        ("WXYQ", ["WXYA", "WXYB"]),  # equal ratios: the greater name, wherever it is defined
+        ("WXYQ", ["WXYB", "WXYA"]),
+        ("WXYQ", ["AWXYQ", "WXYA"]),  # the higher ratio, though the smaller name
+        (c, ["D" + c]),  # autojunk leaves C out: none (0.998 without it)
+        (c, ["C" + c]),  # a match grows forward from the start over left-out characters: suggested
+        ("C" * 199, ["D" + "C" * 199]),  # 199 characters: no autojunk, suggested
+        ("C" * 200, ["D" + "C" * 200]),  # 200: none
+        ("CLOSE" * 50, ["D" + "CLOSE" * 50]),  # every character 50 times: none
+        ("X" * 200 + "CLOSE", ["Q" + "X" * 200 + "R" + "CLOSE"]),  # CLOSE alone matches: none
+        ("X" * 200 + "CLOSE", ["Q" + "X" * 200 + "CLOSE"]),  # the match grows back over the X: suggested
+        ("C" * 197 + "ZZZ", ["D" + "C" * 197 + "ZZZ"]),  # Z 3 times in 200 is kept: suggested
+        ("C" * 196 + "ZZZZ", ["D" + "C" * 196 + "ZZZZ"]),  # 4 times is left out: none
+    ]
+    return [("".join(f"{name}:=C; " for name in names) + f"{word}>1", "day", None) for word, names in pairs]
 
 
 _PIECES = [*FIELD_NAMES, *FUNCTIONS, "A", "B", "N", "XG", "zz", "Clse", "CLOSEE", "MAA", "EMAA", "VOLL", "中文"]
