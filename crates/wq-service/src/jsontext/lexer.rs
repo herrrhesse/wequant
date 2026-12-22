@@ -243,9 +243,7 @@ impl Lexer<'_> {
     /// The escape at i appended to value; the offset after it.
     fn escape(&mut self, i: usize, value: &mut String) -> usize {
         let Some(&next) = self.text.get(i + 1) else {
-            self.slips
-                .push(Slip::new("json_bad_escape", (i, i + 1)).with("escape", '\\'));
-            return i + 1;
+            return i + 1; // the text ends here, so its string is refused as unclosed
         };
         let meant = match next {
             '"' | '\\' | '/' => Some(next),

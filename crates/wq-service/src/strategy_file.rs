@@ -10,7 +10,7 @@ use crate::code::{self, CLOSE, Written, is_error, issue, sort};
 use crate::jsontext::{Part, Span};
 use crate::models::{CodeIssue, CodeIssueLayer, FileKind, IssueLevel, StrategyMode, TextPosition};
 use crate::ops::pools::Data;
-use crate::pyjson::PyValue;
+use crate::pyjson::{self, PyValue};
 use crate::types::Loc;
 
 /// The most characters a file's text may have: as Python's, those of one strategy's text (code::MAX_CODE), which is
@@ -21,10 +21,21 @@ const WRAPPER: &[&str] = &["name", "mode", "note", "strategy", "history"];
 /// A history entry's keys.
 const OLD: &[&str] = &["note", "strategy"];
 
-/// One version: where the file writes its strategy object, and the text a round 2 file says it was saved as.
+/// One version: where the file writes its strategy object, its note, and the text a round 2 file says it was saved as.
 struct Version {
     loc: Vec<Loc>,
+    note: Option<String>,
     code: Option<String>,
+}
+
+/// One version checked.
+pub struct Checked {
+    /// None when it has an error.
+    pub strategy: Option<Strategy>,
+    pub note: Option<String>,
+    /// The text it keeps when saved as code: the file's for a strategy alone, a round 2 file's own, else its object
+    /// indented by 2.
+    pub code: String,
 }
 
 /// One strategy the file holds, its versions checked.
@@ -33,14 +44,24 @@ pub struct Held {
     /// The name the file gives it, else the one its file name gives.
     pub wanted: String,
     pub mode: StrategyMode,
-    /// How many versions it has, history included: none when it is no strategy.
-    pub versions: usize,
+    /// Its versions oldest first, history included: none when it is no strategy.
+    pub versions: Vec<Checked>,
     /// Its wrapper's problems and every version's issues, placed in the file, errors first.
     pub issues: Vec<CodeIssue>,
-    /// Its current version's; None when a version has an error.
-    pub strategy: Option<Strategy>,
     /// The text of its current strategy object: the whole file for a strategy alone; None when it is none.
     pub source: Option<String>,
+}
+
+impl Held {
+    /// No error in any version: it can be imported.
+    pub fn ok(&self) -> bool {
+        !self.versions.is_empty() && !self.issues.iter().any(is_error)
+    }
+
+    /// Its current version's strategy; None when a version has an error.
+    pub fn strategy(&self) -> Option<&Strategy> {
+        self.versions.last().filter(|_| self.ok())?.strategy.as_ref()
+    }
 }
 
 /// A file's text read: its kind, the strategies it holds, unchecked, and its own issues.
@@ -129,7 +150,7 @@ impl StrategyFile<'_> {
 
 fn check(file: &Written, text: &[char], item: Item, data: Option<&Data>) -> Held {
     let mut issues = item.problems;
-    let (mut strategy, mut source) = (None, None);
+    let (mut versions, mut source) = (Vec::new(), None);
     for (k, version) in item.versions.iter().enumerate() {
         let (start, end) = if item.whole {
             (0, text.len())
@@ -153,19 +174,35 @@ fn check(file: &Written, text: &[char], item: Item, data: Option<&Data>) -> Held
                 )
             });
         }
-        strategy = reading.strategy;
-        source = Some(text[start..end].iter().collect());
+        let written: String = text[start..end].iter().collect();
+        versions.push(Checked {
+            strategy: reading.strategy,
+            note: version.note.clone(),
+            code: match &version.code {
+                _ if item.whole => written.clone(),
+                Some(code) => code.clone(),
+                None => pyjson::dumps(value_at(&file.value, &version.loc), 2),
+            },
+        });
+        source = Some(written);
     }
     sort(&mut issues);
     Held {
         n: item.n,
         wanted: item.wanted,
         mode: item.mode,
-        versions: item.versions.len(),
-        strategy: strategy.filter(|_| !issues.iter().any(is_error)),
+        versions,
         issues,
         source,
     }
+}
+
+fn value_at<'v>(value: &'v PyValue, loc: &[Loc]) -> &'v PyValue {
+    loc.iter().fold(value, |value, part| match (value, part) {
+        (PyValue::List(items), Loc::Index(i)) => &items[*i as usize],
+        (value, Loc::Key(key)) => value.get(key).expect("a version is where the file writes it"),
+        _ => unreachable!("a version is where the file writes it"),
+    })
 }
 
 fn span(file: &Written, loc: &[Loc]) -> Span {
@@ -183,6 +220,7 @@ fn bare(n: usize, wanted: &str, loc: &[Loc]) -> Item {
         mode: StrategyMode::Code,
         versions: vec![Version {
             loc: loc.to_vec(),
+            note: None,
             code: None,
         }],
         problems: Vec::new(),
@@ -254,11 +292,13 @@ fn wrapper(file: &Written, value: &PyValue, loc: &[Loc], n: usize, default: &str
         problems.extend(unknown(file, old, &entry, OLD));
         versions.push(Version {
             loc: [entry, vec!["strategy".into()]].concat(),
+            note: note(old),
             code: None,
         });
     }
     versions.push(Version {
         loc: at("strategy"),
+        note: note(value),
         code: None,
     });
     Item {
@@ -295,6 +335,7 @@ fn legacy(file: &Written, value: &PyValue, stem: &str) -> Item {
         };
         versions.push(Version {
             loc: [&entry[..], &["strategy".into()]].concat(),
+            note: note(old),
             code,
         });
     }
@@ -326,6 +367,14 @@ fn legacy(file: &Written, value: &PyValue, stem: &str) -> Item {
 /// A wrapper or a history entry has a strategy object; a strategy has no strategy field.
 fn wraps(value: &PyValue) -> bool {
     matches!(value.get("strategy"), Some(PyValue::Dict(_)))
+}
+
+/// The note of a wrapper or a history entry; None for an empty one or one that is no text.
+fn note(value: &PyValue) -> Option<String> {
+    match value.get("note") {
+        Some(PyValue::Str(note)) if !note.is_empty() => Some(note.clone()),
+        _ => None,
+    }
 }
 
 /// A name of more than spaces.
@@ -366,9 +415,8 @@ fn bad_wrapper(file: &Written, loc: Vec<Loc>, key: &str, advice: &str, part: Par
 fn reads_as(code: &str, strategy: Option<&Strategy>) -> bool {
     let text: Vec<char> = code.chars().collect();
     let written = code::strategy_of(&text);
-    written
-        .zip(strategy)
-        .is_some_and(|(written, strategy)| written.key() == strategy.key())
+    let same = |written: Strategy| strategy.is_some_and(|strategy| written.key() == strategy.key());
+    written.is_ok_and(same)
 }
 
 /// An issue of the text from offset start of the file on, placed in the file.

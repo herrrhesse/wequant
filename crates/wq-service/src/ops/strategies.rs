@@ -8,13 +8,15 @@ use wq_core::strategy::{FormError, Key, SpecError, SpecErrors, Strategy, weight_
 
 use crate::Context;
 use crate::app_only::SAVED_BEYOND_HINT;
-use crate::error::usage;
+use crate::code;
+use crate::error::{closed, not_written, usage};
 use crate::json;
-use crate::library::{Entry, Library, NotRead, read_warnings};
+use crate::library::{Content, Entry, Library, NotRead, NotSaved, read_warnings};
 use crate::models::{
-    ErrorBody, ErrorDetail, SavedStrategy, ShowRequest, StrategyCheck, StrategyInfo, StrategyList, StrategyListRequest,
-    StrategyRequest, StrategySpec, StrategySummary, StrategyVersionInfo, StrategyVersions, SummaryPart, TextPosition,
-    UnreadableStrategy, UnreadableVersion, VersionsRequest, Warning,
+    ArchiveRequest, ErrorBody, ErrorDetail, SaveRequest, SavedStrategy, SavedVersion, ShowRequest, StrategyCheck,
+    StrategyInfo, StrategyList, StrategyListRequest, StrategyRequest, StrategySpec, StrategySummary,
+    StrategyVersionInfo, StrategyVersions, SummaryPart, TextPosition, UnreadableStrategy, UnreadableVersion,
+    VersionsRequest, Warning,
 };
 use crate::operations::Answer;
 use crate::ops::homes::home;
@@ -32,7 +34,7 @@ pub fn strategy_validate(request: StrategyRequest, context: &Context) -> Answer<
     warnings.extend(scope_warnings(&strategy, &home));
     Ok(StrategyCheck {
         form: spec_of(&strategy)?,
-        saved_as: library.listed().saved_as(&found),
+        saved_as: library.saved_as(&found),
         strategy_hash: found,
         weight_shares: weight_shares(&strategy).into_iter().collect(),
         warnings,
@@ -65,12 +67,86 @@ fn summary_part(part: Part) -> SummaryPart {
     }
 }
 
+/// Save the strategy as the next version of id (a new strategy without one); unchanged content adds no version.
+pub fn strategy_save(request: SaveRequest, context: &Context) -> Answer<SavedVersion> {
+    let (home, _) = home(context)?;
+    let strategy = match (&request.code, &request.strategy) {
+        (Some(code), _) => code_strategy(code)?,
+        (None, spec) => to_strategy(
+            spec.as_ref().expect("the request gives strategy or code"),
+            &["strategy"],
+        )?,
+    };
+    let content = Content {
+        strategy: &strategy,
+        code: request.code.as_deref(),
+        note: request.note.as_deref(),
+    };
+    let library = library(&home);
+    let (fresh, name) = (context.fresh, request.name.as_deref());
+    let saved = match &request.id {
+        Some(id) => library.save(id, name, &content, &(fresh.now)()),
+        None => library.new_id(fresh.token).and_then(|id| {
+            let saved = library.save(&id, name, &content, &(fresh.now)());
+            if saved.is_err() {
+                library.discard(&id);
+            }
+            saved
+        }),
+    };
+    let (entry, created) = saved.map_err(not_saved)?;
+    let current = entry.current();
+    Ok(SavedVersion {
+        n: current.n,
+        strategy_hash: current.strategy_hash.clone(),
+        created,
+        saved_at: current.saved_at.clone(),
+        id: entry.id,
+        name: entry.name,
+    })
+}
+
+/// The strategy text is written as; USAGE code_has_errors at code otherwise.
+fn code_strategy(text: &str) -> Answer<Strategy> {
+    let text: Vec<char> = text.chars().collect();
+    code::strategy_of(&text).map_err(|mut issues| {
+        code::sort(&mut issues);
+        let errors = issues.iter().filter(|issue| code::is_error(issue)).count();
+        let first = &issues[0];
+        let message = format!(
+            "the code has {errors} error(s), the first: {} {}",
+            first.code, first.text
+        );
+        usage(
+            vec![ErrorDetail::new("code_has_errors", message, vec!["code".into()])],
+            true,
+        )
+    })
+}
+
+/// Archive a strategy (hidden from the list, its files kept) or restore it.
+pub fn strategy_archive(request: ArchiveRequest, context: &Context) -> Answer<StrategyInfo> {
+    let (home, _) = home(context)?;
+    let library = library(&home);
+    let archived = library.archive(&request.id, request.restore, &(context.fresh.now)());
+    Ok(strategy_info(&archived.map_err(not_saved)?, &library))
+}
+
+/// The library's refusal to write as the service's: as reading's, LOCKED, or why the file was not written.
+pub(crate) fn not_saved(error: NotSaved) -> ErrorBody {
+    match error {
+        NotSaved::Refused(why) => located(why, &[]),
+        NotSaved::Locked(message) => ErrorBody::new(Exit::Locked, message, Vec::new(), true),
+        NotSaved::Failed(why) => not_written(&why, Vec::new()),
+    }
+}
+
 /// The saved strategies by id, archived ones only when asked for; those the App cannot open are named with why,
 /// archived or not (their meta.json may not say).
 pub fn strategy_list(request: StrategyListRequest, context: &Context) -> Answer<StrategyList> {
     let (home, _) = home(context)?;
     let library = library(&home);
-    let listed = library.listed();
+    let listed = library.listed().map_err(not_listed)?;
     let rows = listed
         .entries
         .iter()
@@ -215,7 +291,7 @@ pub(crate) fn spec_of(strategy: &Strategy) -> Answer<StrategySpec> {
 }
 
 /// A library's refusal as the service's, located under loc: NOT_FOUND, or USAGE (strategies.located).
-fn located(error: NotRead, loc: &[&str]) -> ErrorBody {
+pub(crate) fn located(error: NotRead, loc: &[&str]) -> ErrorBody {
     let under = |field: &str| locate(loc, &[field.into()]);
     match error {
         NotRead::NotSaved(code, message) => {
@@ -226,6 +302,15 @@ fn located(error: NotRead, loc: &[&str]) -> ErrorBody {
         NotRead::Newer(message) => usage(vec![ErrorDetail::new("bad_file", message, under("id"))], true),
         NotRead::Spec(error) => usage(spec_details(&error.into(), loc), true),
         NotRead::Form(error) => refused(error, loc),
+        NotRead::Closed(path, error) => closed(&path, error, under("id")),
+    }
+}
+
+/// The refusal to list the library, which no field of a request names.
+pub(crate) fn not_listed(error: NotRead) -> ErrorBody {
+    match error {
+        NotRead::Closed(path, error) => closed(&path, error, Vec::new()),
+        other => located(other, &[]),
     }
 }
 

@@ -41,7 +41,7 @@ import polars as pl
 from tools import demo_home
 from tools.app_export.export import export
 from tools.app_export.fixture import STAMP, STAMPED, keep
-from tools.diff import code_fixtures
+from tools.diff import code_fixtures, library_writes
 from tools.diff.service_types import Case, python_answer
 from wequant import service
 from wequant.canonical import digest, document
@@ -109,7 +109,7 @@ BACKFILLED = {
 
 
 def write(out: Path) -> None:
-    """Write the fixture into out: homes/<name>/ (App data roots), cases.json and words.json."""
+    """Write the fixture into out: homes/<name>/ (App data roots), cases.json, writes.json and words.json."""
     with tempfile.TemporaryDirectory(prefix="wq-library-fixture-", ignore_cleanup_errors=True) as scratch:
         scratch = Path(scratch)
         cases = []
@@ -170,6 +170,8 @@ def write(out: Path) -> None:
             _install(csi300_app, demo, out / "homes" / name)
             broken(out / "homes" / name)
         gc.collect()
+    writes = json.dumps(library_writes.rows(), indent=1, ensure_ascii=False)
+    (out / "writes.json").write_text(writes + "\n", "utf-8", newline="\n")
     words = json.dumps(code_fixtures.word_characters())
     (out / "words.json").write_text(words + "\n", "utf-8", newline="\n")
     text = json.dumps(cases, indent=1, ensure_ascii=False) + "\n"

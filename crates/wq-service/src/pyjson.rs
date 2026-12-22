@@ -366,13 +366,60 @@ fn utf8(mut bytes: &[u8]) -> Result<String, String> {
     }
 }
 
-/// json.dumps(value, ensure_ascii=False) of null, a bool, a number or a string: an infinity as Infinity.
+/// json.dumps(value, ensure_ascii=False, indent=indent), a dict's keys in its order.
+pub fn dumps(value: &PyValue, indent: usize) -> String {
+    let mut out = String::new();
+    dump(value, indent, 0, &mut out);
+    out
+}
+
+fn dump(value: &PyValue, indent: usize, depth: usize, out: &mut String) {
+    let line = |depth: usize, out: &mut String| {
+        out.push('\n');
+        out.extend(std::iter::repeat_n(' ', indent * depth));
+    };
+    let comma = |i: usize, out: &mut String| {
+        if i > 0 {
+            out.push(',')
+        }
+    };
+    match value {
+        PyValue::List(items) if !items.is_empty() => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                comma(i, out);
+                line(depth + 1, out);
+                dump(item, indent, depth + 1, out);
+            }
+            line(depth, out);
+            out.push(']');
+        }
+        PyValue::Dict(pairs) if !pairs.is_empty() => {
+            out.push('{');
+            for (i, (key, item)) in pairs.iter().enumerate() {
+                comma(i, out);
+                line(depth + 1, out);
+                out.push_str(&quoted(key));
+                out.push_str(": ");
+                dump(item, indent, depth + 1, out);
+            }
+            line(depth, out);
+            out.push('}');
+        }
+        PyValue::List(_) => out.push_str("[]"),
+        PyValue::Dict(_) => out.push_str("{}"),
+        scalar => out.push_str(&dumps_scalar(scalar)),
+    }
+}
+
+/// json.dumps(value, ensure_ascii=False) of null, a bool, a number or a string: NaN and the infinities by name.
 pub fn dumps_scalar(value: &PyValue) -> String {
     match value {
         PyValue::Null => "null".into(),
         PyValue::Bool(b) => b.to_string(),
         PyValue::Int(n) => n.to_string(),
         PyValue::BigInt(digits) => digits.clone(),
+        PyValue::Float(x) if x.is_nan() => "NaN".into(),
         PyValue::Float(x) if x.is_infinite() => if *x > 0.0 { "Infinity" } else { "-Infinity" }.into(),
         PyValue::Float(x) => repr_float(*x),
         PyValue::Str(s) => quoted(s),
