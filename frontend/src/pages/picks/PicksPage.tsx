@@ -10,7 +10,7 @@ import { fromPool, PoolPicker } from "../strategy/PoolPicker";
 import type { Reject, ScreenResult, ScreenRow, StrategySpec } from "../../api/types.gen";
 import { Problem, ReadFailed } from "../../components/Problem";
 import { StatusBar } from "../../components/StatusBar";
-import { WarningText } from "../../components/WarningText";
+import { WarningNote } from "../../components/WarningText";
 import { pct } from "../../format";
 import { useLabels } from "../../labels";
 import { href, type Route } from "../../router";
@@ -18,6 +18,7 @@ import { unreadableName, unreadableOf } from "../../strategy/unreadable";
 import { tx } from "../../text";
 import { useUi } from "../../ui";
 import { stepName } from "../strategy/Preview";
+import { st } from "../strategy/text";
 import { formulaWords, rejectFormulaValues, sellIsDefault, sellOf } from "../../strategy/formula";
 import { Holdings } from "./Holdings";
 import { PeriodTag } from "../../components/PeriodTag";
@@ -25,6 +26,7 @@ import { MiniK } from "./MiniK";
 import { ChainView } from "../../components/ChainView";
 import { boxes, readCondition, UNIT_TEXT } from "../../strategy/model";
 import { draftGap, readPageDraft } from "../../strategy/pageDraft";
+import { nameToCopy } from "../../strategy/savedName";
 import { toDisplay, type Unit } from "../../strategy/fields";
 
 /** The display unit of each value condition, by name (rank conditions keep the backend's number). */
@@ -150,10 +152,12 @@ export function PicksPage({ route }: { route: PicksRoute }) {
               <button
                 type="button"
                 className="btn sm"
-                onClick={async () => {
-                  const v = await save.mutateAsync({ strategy: variant, name: `${baseName}（变体）` });
-                  location.hash = href.strategy(v.id);
-                }}
+                onClick={() =>
+                  save.mutateAsync({ strategy: variant, name: `${nameToCopy(baseName, d ? d.id : id, st.newName)}（变体）` }).then(
+                    (v) => void (location.hash = href.strategy(v.id)),
+                    () => undefined,
+                  )
+                }
               >
                 另存为新策略
               </button>
@@ -223,8 +227,8 @@ export function PicksPage({ route }: { route: PicksRoute }) {
       {r && r.warnings.length > 0 && (
         <div className="notes-line">
           {r.warnings.map((w, i) => (
-            <span key={i} className="warnbox" title={L.warningName(w.code)}>
-              <WarningText w={w} />
+            <span key={i} className="warnbox">
+              <WarningNote w={w} />
             </span>
           ))}
         </div>

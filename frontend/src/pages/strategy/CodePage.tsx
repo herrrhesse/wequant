@@ -5,30 +5,31 @@
 // errors, or the help. The text is saved exactly as written, and only without errors (warnings do not stop it).
 import { keepPreviousData } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { useCall, useCallMutation } from "../../api/client";
+import { useCall } from "../../api/client";
 import type { StrategySpec, Warning } from "../../api/types.gen";
 import { CodeBox, type CodeBoxHandle } from "../../components/code/CodeBox";
 import { FileButton } from "../../components/FileButton";
 import { IssueList } from "../../components/code/IssueList";
 import { formatJson } from "../../components/code/json";
 import { Problem } from "../../components/Problem";
-import { WarningText } from "../../components/WarningText";
 import { StatusBar } from "../../components/StatusBar";
 import { useDebounced } from "../../hooks";
 import { useLabels } from "../../labels";
 import { follows, setFollow } from "../../local";
 import { href } from "../../router";
 import { marksOf, toIssue, useCodeCheck, useFullCheck, useLastGood, type CodeCheckResult, type CodeLayer } from "../../strategy/code";
-import { PAGE_DRAFT, writePageDraft } from "../../strategy/pageDraft";
+import { writePageDraft } from "../../strategy/pageDraft";
+import { shownName } from "../../strategy/savedName";
 import { clearOpenedNote, peekOpenedNote, useDragging, useDropTargetOf, type ImportAsk } from "../../strategy/fileDrop";
 import { PickOne, readForCode } from "./StrategyFiles";
 import type { ImportPreview } from "../../api/types.gen";
 import { CodeHelp } from "./CodeHelp";
 import { History } from "./History";
+import { Notes, openedNow } from "./Notes";
 import { Preview, stepName } from "./Preview";
 import { st } from "./text";
+import { LAST, useSave } from "./useSave";
 
-const LAST = "wequant.strategy.last";
 /** File types the code window opens. */
 export const CODE_FILES = ".json,.txt,application/json,text/plain";
 
@@ -59,10 +60,11 @@ interface Origin {
   name: string;
 }
 
-/** opened: what reading the saved version said (strategy_show's warnings), shown while the text is that version's. */
+/** opened: what reading the saved version said (strategy_show's warnings), shown while it holds (openedNow). */
 export function CodeEditor({ origin, savedCode, initial, opened }: { origin: Origin | null; savedCode: string; initial: { code: string; name: string } | null; opened: Warning[] }) {
   const [text, setText] = useState(initial?.code ?? savedCode);
-  const [name, setName] = useState(initial?.name ?? origin?.name ?? st.newName);
+  const [typed, setName] = useState(initial?.name ?? origin?.name ?? st.newName);
+  const name = shownName(typed, origin);
   const [hl, setHl] = useState<string | null>(null);
   const [side, setSide] = useState<"preview" | "help">("preview");
   // Opened on a strategy just made from a dropped file: says so.
@@ -127,22 +129,7 @@ export function CodeEditor({ origin, savedCode, initial, opened }: { origin: Ori
   const state = known && nErr ? "errors" : !origin ? "never" : dirty ? "dirty" : "saved";
   const why = stale || !shown ? st.code.checking : nErr > 0 ? st.code.cannotSave(nErr) : null;
 
-  const save = useCallMutation("strategy_save", ["strategy_list", "strategy_versions", "strategy_show"]);
-  const doSave = async (asNew: boolean) => {
-    const n = asNew ? `${name}${st.copySuffix}` : name;
-    const r = await save.mutateAsync({ code: text, id: asNew ? null : (origin?.id ?? null), name: n });
-    try {
-      localStorage.removeItem(PAGE_DRAFT);
-      localStorage.setItem(LAST, r.id);
-    } catch {
-      // storage unavailable
-    }
-    if (asNew || !origin) {
-      location.hash = href.strategy(r.id);
-      return;
-    }
-    setNote(r.created ? st.saved : st.unchanged);
-  };
+  const { save, doSave } = useSave(origin, name, setNote);
 
   const format = () => {
     const r = formatJson(text);
@@ -186,10 +173,10 @@ export function CodeEditor({ origin, savedCode, initial, opened }: { origin: Ori
                 {st.follow}
               </label>
             )}
-            <button type="button" className="btn" disabled={!ok || !name.trim() || (!dirty && !!origin) || save.isPending} onClick={() => void doSave(false)}>
+            <button type="button" className="btn" disabled={!ok || !name.trim() || (!dirty && !!origin) || save.isPending} onClick={() => void doSave({ code: text }, false)}>
               {st.save}
             </button>
-            <button type="button" className="btn soft" disabled={!ok || save.isPending} onClick={() => void doSave(true)}>
+            <button type="button" className="btn soft" disabled={!ok || save.isPending} onClick={() => void doSave({ code: text }, true)}>
               {st.saveAs}
             </button>
             <button type="button" className="btn soft" aria-pressed={showHistory} disabled={!origin} onClick={() => setShowHistory(!showHistory)}>
@@ -218,15 +205,7 @@ export function CodeEditor({ origin, savedCode, initial, opened }: { origin: Ori
             )}
           </div>
         </div>
-        {opened.length > 0 && text === savedCode && (
-          <ul className="warn-list" aria-label="提示">
-            {opened.map((w, i) => (
-              <li key={i}>
-                <WarningText w={w} />
-              </li>
-            ))}
-          </ul>
-        )}
+        <Notes warnings={openedNow(opened, text === savedCode)} />
         {note && (
           <span role="status" className="small b">
             {note}

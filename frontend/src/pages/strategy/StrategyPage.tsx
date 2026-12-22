@@ -5,12 +5,12 @@ import { SellCard } from "./SellCard";
 import { formulaTexts } from "../../strategy/formula";
 import { keepPreviousData } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { commandOf, useCall, useCallMutation } from "../../api/client";
+import { commandOf, useCall } from "../../api/client";
 import { ApiError, notPorted } from "../../api/http";
 import type { StrategySpec, Warning } from "../../api/types.gen";
 import { Problem, ReadFailedLine } from "../../components/Problem";
 import { StatusBar } from "../../components/StatusBar";
-import { SCOPE_WARNINGS, WarningText } from "../../components/WarningText";
+import { SCOPE_WARNINGS } from "../../components/WarningText";
 import { useDebounced } from "../../hooks";
 import { useLabels } from "../../labels";
 import { follows, setFollow } from "../../local";
@@ -18,12 +18,14 @@ import { href, type Route } from "../../router";
 import { strategyLoc } from "../../strategy/locate";
 import { PAGE_DRAFT as DRAFT, mendedDraft, writePageDraft } from "../../strategy/pageDraft";
 import { blank } from "../../strategy/model";
+import { shownName } from "../../strategy/savedName";
 import { unreadableOf } from "../../strategy/unreadable";
 import { useUi } from "../../ui";
 import { FactorsCard, FiltersCard, ScopeCard, TradeCard } from "./Editor";
 import { ErrPlaces, OtherErrors, type Err } from "./ErrText";
 import { History } from "./History";
 import { MyStrategies } from "./MyStrategies";
+import { Notes, openedNow } from "./Notes";
 import { draftGeneration, leftOver, NewStrategy, startCodeDraft } from "./NewStrategy";
 import { Preview } from "./Preview";
 import { CodeEditor } from "./CodePage";
@@ -31,8 +33,7 @@ import { ImportDialog, PickOne, readForCode } from "./StrategyFiles";
 import type { ImportPreview } from "../../api/types.gen";
 import { askImport, askNewCode, hasUnsaved, setImported, setOpenedNote, useDragging, useDropTarget, useImportAsk, useNewCodeAsk, useUnsavedMark, useWindowFileDrop, type ImportAsk, type NewCodeAsk } from "../../strategy/fileDrop";
 import { st } from "./text";
-
-const LAST = "wequant.strategy.last";
+import { LAST, useSave } from "./useSave";
 
 interface Origin {
   id: string;
@@ -199,11 +200,11 @@ function OpenFailed({ error, head }: { error: unknown; head?: string }) {
   );
 }
 
-/** The warnings to show: those of the draft (live), and while the draft is the saved version as read, what reading it
- * said that they do not (a rebuilt meta.json, versions whose files do not read, an older strategy format, formulas that
+/** The warnings to show: those of the draft (live), and what reading the saved version said that they do not and that
+ * holds now (openedNow: a rebuilt meta.json, versions whose files do not read, an older strategy format, formulas that
  * now compile to other trees), each code once. */
 function withOpened(live: Warning[], opened: Warning[], asRead: boolean): Warning[] {
-  return asRead ? [...live, ...opened.filter((w) => !live.some((c) => c.code === w.code))] : live;
+  return [...live, ...openedNow(opened, asRead).filter((w) => !live.some((c) => c.code === w.code))];
 }
 
 /** A stored unsaved draft of this origin, if the page was left with one. */
@@ -221,7 +222,8 @@ function Editor({ origin, savedSpec, opened }: { origin: Origin | null; savedSpe
   const L = useLabels();
   const [initial] = useState(() => storedDraft(origin));
   const [spec, setSpec] = useState<StrategySpec>(initial?.spec ?? savedSpec);
-  const [name, setName] = useState(initial?.name ?? origin?.name ?? st.newName);
+  const [typed, setName] = useState(initial?.name ?? origin?.name ?? st.newName);
+  const name = shownName(typed, origin);
   const [undo, setUndo] = useState<{ spec: StrategySpec; name: string }[]>([]);
   const [hl, setHl] = useState<string | null>(null);
   const [note, setNote] = useState("");
@@ -280,7 +282,7 @@ function Editor({ origin, savedSpec, opened }: { origin: Origin | null; savedSpe
   // No stock names in the data: 剔除退市整理期 cannot tell the period (the backend's delisting_unknown), said on its row.
   const delistingNone = screen.data?.warnings.find((w) => w.code === "delisting_unknown");
   // The check's warnings, and the preview's data-scope warning for its day when the check has not given that one; with
-  // what reading the saved version said while the draft is that version, unedited.
+  // what reading the saved version said, while it holds.
   const live = [...(check.data?.warnings ?? []), ...(screen.data?.warnings ?? []).filter((w) => SCOPE_WARNINGS.has(w.code) && !check.data?.warnings.some((c) => c.code === w.code))];
   const warnings = withOpened(live, opened, spec === savedSpec);
 
@@ -293,22 +295,7 @@ function Editor({ origin, savedSpec, opened }: { origin: Origin | null; savedSpe
   // A file dropped on the page would start a new strategy in place of these changes: it asks first.
   useUnsavedMark(!!origin && dirty);
 
-  const save = useCallMutation("strategy_save", ["strategy_list", "strategy_versions", "strategy_show", "strategy_validate"]);
-  const doSave = async (asNew: boolean) => {
-    const n = asNew ? `${name}${st.copySuffix}` : name;
-    const r = await save.mutateAsync({ strategy: spec, id: asNew ? null : (origin?.id ?? null), name: n });
-    try {
-      localStorage.removeItem(DRAFT);
-      localStorage.setItem(LAST, r.id);
-    } catch {
-      // storage unavailable
-    }
-    if (asNew || !origin) {
-      location.hash = href.strategy(r.id);
-      return;
-    }
-    setNote(r.created ? st.saved : st.unchanged);
-  };
+  const { save, doSave } = useSave(origin, name, setNote);
 
   const nT = screen.data?.rows.filter((r) => r.role === "target").length ?? 0;
   const nB = screen.data?.rows.filter((r) => r.role === "backup").length ?? 0;
@@ -360,10 +347,10 @@ function Editor({ origin, savedSpec, opened }: { origin: Origin | null; savedSpe
             >
               {st.undo}
             </button>
-            <button type="button" className="btn" title={noFactors ? st.factors.empty : undefined} disabled={blocked || noFactors || !name.trim() || (!dirty && !!origin) || save.isPending} onClick={() => void doSave(false)}>
+            <button type="button" className="btn" title={noFactors ? st.factors.empty : undefined} disabled={blocked || noFactors || !name.trim() || (!dirty && !!origin) || save.isPending} onClick={() => void doSave({ strategy: spec }, false)}>
               {st.save}
             </button>
-            <button type="button" className="btn soft" title={noFactors ? st.factors.empty : undefined} disabled={blocked || noFactors || save.isPending} onClick={() => void doSave(true)}>
+            <button type="button" className="btn soft" title={noFactors ? st.factors.empty : undefined} disabled={blocked || noFactors || save.isPending} onClick={() => void doSave({ strategy: spec }, true)}>
               {st.saveAs}
             </button>
             <button type="button" className="btn soft" aria-pressed={showHistory} disabled={!origin} onClick={() => setShowHistory(!showHistory)}>
@@ -387,15 +374,7 @@ function Editor({ origin, savedSpec, opened }: { origin: Origin | null; savedSpe
           </div>
         </div>
         <OtherErrors errors={errors} />
-        {warnings.length > 0 && (
-          <ul className="warn-list" aria-label="提示">
-            {warnings.map((w, i) => (
-              <li key={i}>
-                <WarningText w={w} />
-              </li>
-            ))}
-          </ul>
-        )}
+        <Notes warnings={warnings} />
         {note && (
           <span role="status" className="ok small b">
             {note}

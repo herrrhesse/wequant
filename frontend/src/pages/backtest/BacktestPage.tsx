@@ -174,10 +174,12 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
           type="button"
           className="btn acc push"
           disabled={!request || begin.isPending}
-          onClick={async () => {
+          onClick={() => {
             if (!request) return;
-            const j = await begin.mutateAsync({ kind: "backtest", request: { ...request } });
-            onStarted(j.id);
+            void begin.mutateAsync({ kind: "backtest", request: { ...request } }).then(
+              (j) => onStarted(j.id),
+              () => undefined,
+            );
           }}
         >
           开始回测
