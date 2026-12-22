@@ -18,7 +18,6 @@ import { useLabels } from "../../labels";
 import { follows, setFollow } from "../../local";
 import { href } from "../../router";
 import { marksOf, toIssue, useCodeCheck, useFullCheck, useLastGood, type CodeCheckResult, type CodeLayer } from "../../strategy/code";
-import { writePageDraft } from "../../strategy/pageDraft";
 import { shownName } from "../../strategy/savedName";
 import { clearOpenedNote, peekOpenedNote, useDragging, useDropTargetOf, type ImportAsk } from "../../strategy/fileDrop";
 import { PickOne, readForCode } from "./StrategyFiles";
@@ -114,8 +113,9 @@ export function CodeEditor({ origin, savedCode, initial, opened }: { origin: Ori
   // The text as typed survives a reload; 选股 and 回测 run the strategy of the last text without errors, and only
   // when this text has none (they read the error count of exactly this text, else not known yet).
   const known = !stale && !!shown;
+  const { save, doSave, keep } = useSave(origin, name, setNote);
   useEffect(() => {
-    writePageDraft({
+    keep({
       id: origin?.id ?? null,
       spec: good ?? ({} as StrategySpec),
       name,
@@ -128,8 +128,6 @@ export function CodeEditor({ origin, savedCode, initial, opened }: { origin: Ori
   const dirty = !origin || text !== savedCode || name !== origin.name;
   const state = known && nErr ? "errors" : !origin ? "never" : dirty ? "dirty" : "saved";
   const why = stale || !shown ? st.code.checking : nErr > 0 ? st.code.cannotSave(nErr) : null;
-
-  const { save, doSave } = useSave(origin, name, setNote);
 
   const format = () => {
     const r = formatJson(text);

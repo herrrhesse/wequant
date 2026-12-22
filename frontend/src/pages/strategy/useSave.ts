@@ -1,35 +1,56 @@
 // Saving the strategy open in an editor: one path for the form and the code window.
+import { useEffect, useRef } from "react";
 import { useCallMutation } from "../../api/client";
 import type { StrategySpec } from "../../api/types.gen";
 import { href } from "../../router";
-import { draftIs, PAGE_DRAFT } from "../../strategy/pageDraft";
-import { nameToCopy, nameToSave } from "../../strategy/savedName";
+import { draftAfterSave } from "../../strategy/draftAfterSave";
+import { PAGE_DRAFT, writePageDraft, type PageDraft } from "../../strategy/pageDraft";
+import { nameToCopy, nameToSave, shownName } from "../../strategy/savedName";
 import { st } from "./text";
 
 /** The strategy opened last (its id): 策略 opens it again. */
 export const LAST = "wequant.strategy.last";
 
 /** save: the request's state, whose error the page shows. doSave(content, asNew): a new version of origin, or a strategy
- * of its own (另存为, or nothing saved yet), which then opens. note takes what a save that worked says. */
+ * of its own (另存为, or nothing saved yet), which then opens. note takes what a save that worked says. keep(draft): the
+ * editor's draft, stored as it changes. */
 export function useSave(origin: { id: string; name: string } | null, name: string, note: (text: string) => void) {
   const save = useCallMutation("strategy_save", ["strategy_list", "strategy_versions", "strategy_show", "strategy_validate"]);
+  // The strategy as read last: its name may become readable while a save runs.
+  const read = useRef(origin);
+  useEffect(() => {
+    read.current = origin;
+  }, [origin]);
+  // What a draft becomes before it is stored: once a new strategy is about to open, the last typed goes to that one too.
+  const as = useRef((draft: PageDraft | null) => draft);
+  const keep = (draft: PageDraft | null) => {
+    const next = as.current(draft);
+    if (next) writePageDraft(next);
+    else localStorage.removeItem(PAGE_DRAFT);
+  };
   const doSave = (content: { strategy: StrategySpec } | { code: string }, asNew: boolean) => {
     note("");
+    const own = asNew || !origin;
     const named = asNew ? `${nameToCopy(name, origin?.id ?? null, st.newName)}${st.copySuffix}` : nameToSave(name, origin);
     return save.mutateAsync({ ...content, id: asNew ? null : (origin?.id ?? null), name: named }).then(
       (r) => {
+        const after = (draft: PageDraft | null) => {
+          const from = { id: origin?.id ?? null, name: shownName(name, read.current) };
+          return draftAfterSave(draft, from, content, own ? { id: r.id, name: r.name } : from);
+        };
         try {
-          // What was typed into this strategy while the save ran stays its draft: the editor opens the new version with it.
-          if (asNew || !origin || draftIs(localStorage.getItem(PAGE_DRAFT), content, name)) localStorage.removeItem(PAGE_DRAFT);
+          // What was typed while the save ran stays: the editor opens the new version, or the new strategy, with it.
+          keep(after(JSON.parse(localStorage.getItem(PAGE_DRAFT) ?? "null") as PageDraft | null));
+          if (own) as.current = after;
           localStorage.setItem(LAST, r.id);
         } catch {
           // storage unavailable
         }
-        if (asNew || !origin) location.hash = href.strategy(r.id);
+        if (own) location.hash = href.strategy(r.id);
         else note(r.created ? st.saved : st.unchanged);
       },
       () => undefined, // save.error says why
     );
   };
-  return { save, doSave };
+  return { save, doSave, keep };
 }
