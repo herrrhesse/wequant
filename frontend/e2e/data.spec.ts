@@ -3,7 +3,7 @@
 // result would be) and come back empty (said). Writes that would change the e2e home for later tests (approving a data
 // problem, cleaning up, the storage settings, an imported version, an update) answer from a route here: what is
 // checked is what the page sends and says. Synthetic values only (D20).
-import type { Page, Route } from "@playwright/test";
+import type { Locator, Page, Route } from "@playwright/test";
 import { expect, test, withApi } from "./fixtures";
 import { doesNotNeed } from "./notNeeded";
 
@@ -322,6 +322,99 @@ test("存储: 清理 offers what it would free and says what it removed; the arc
   await limit.fill("4");
   await limit.press("Tab");
   await expect(card.getByRole("alert")).toBeVisible();
+});
+
+test("版本历史 and 存储 with a number of versions to keep: said with the number, and a box to change it", async ({ page, request }) => {
+  const { keep_versions: n } = (await (await request.post("api/settings_show", { data: {} })).json()) as { keep_versions: number | null };
+  test.skip(n === null, "this backend keeps versions by their roles");
+  await page.goto("#/data");
+  await expect(region(page, "版本历史")).toContainText(`的第 2 版。自动保留最近 ${n} 个版本，另外保留固定的版本。切换到旧版本后`);
+  await expect(region(page, "存储").getByLabel("数据版本保留个数")).toHaveValue(String(n));
+  await expect(region(page, "存储")).toContainText("保留的存档和固定的版本不会被自动删除。");
+});
+
+test("版本历史 and 存储 with no number of versions to keep (null, the App): which versions stay is said, no box for a number; the archive limit stays", async ({ page }) => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  await page.route("**/api/settings_show", async (route) => {
+    const res = await route.fetch();
+    await gate;
+    await route.fulfill({ response: res, json: { ...(await res.json()), keep_versions: null } });
+  });
+  await changed(page, "storage_usage", () => ({ keep_versions: null }));
+  await page.goto("#/data");
+  const versions = region(page, "版本历史");
+  const card = region(page, "存储");
+  // Until the settings are read, no rule is said: not one with a blank number.
+  await expect(versions).toContainText("的第 2 版。切换到旧版本后");
+  release();
+  await expect(versions).toContainText("的第 2 版。自动保留当前版、上一版，以及候选和可靠的版本。切换到旧版本后");
+  await expect(card.getByLabel("回测存档上限")).toBeVisible();
+  await expect(card.getByLabel("数据版本保留个数")).toHaveCount(0);
+  await expect(card).not.toContainText("数据版本保留个数");
+  await expect(card).toContainText("自动删除最旧的未保留存档；保留的存档不会被自动删除。");
+  await expect(page.getByRole("main")).not.toContainText(/null|最近\s*—?\s*个版本/);
+});
+
+test.describe("存储 refused", () => {
+  test.use({ allowConsole: [/status of (409|422)/] });
+
+  const refuse = (status: number, code: string, hint: string) => (route: Route) =>
+    route.fulfill({ status, json: { name: status === 409 ? "LOCKED" : "USAGE", exit: status === 409 ? 5 : 2, message: "refused on purpose in the test", detail: [{ code, message: "", hint, loc: [] }], complete: true } });
+  /** Read whole: nothing of it cut off or running out of the card, in the App's smallest window and in a narrower one. */
+  const whole = async (page: Page, said: Locator) => {
+    for (const width of [1280, 1024, 420]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect(said).toBeVisible();
+      expect(await said.evaluate((x) => [x, ...x.querySelectorAll("*")].every((y) => y.scrollWidth <= y.clientWidth + 1 || getComputedStyle(y).display === "inline")), `${width}`).toBe(true);
+      const [box, card] = [(await said.boundingBox())!, (await region(page, "存储").boundingBox())!];
+      expect(box.x + box.width, `${width}`).toBeLessThanOrEqual(card.x + card.width);
+    }
+  };
+
+  test("a version whose record does not read: the usage and the cleanup each say the backend's whole reason, and not that the request was wrong", async ({ page }) => {
+    const why = "数据版本 41 的记录（versions/41.json）读不出来，分不出哪些文件还有用，所以什么都没有删；当前数据照常能用。有备份的话，请把这个文件恢复回来";
+    const card = region(page, "存储");
+    const said = card.getByRole("alert");
+    const clean = card.getByRole("button", { name: /^清理可清理的部分/ });
+    await page.route("**/api/storage_cleanup", refuse(422, "data_root_incomplete", why));
+    await page.goto("#/data");
+    // The usage reads, its preview of the cleanup does not.
+    await expect(said).toHaveText(`没有清理${why}`);
+    await expect(clean).toBeDisabled();
+    await whole(page, said);
+    await page.route("**/api/storage_usage", refuse(422, "data_root_incomplete", why));
+    await page.reload();
+    await expect(said).toHaveText(`没有统计${why}`);
+    await expect(clean).toHaveCount(0);
+    await expect(card).not.toContainText("请求不合法");
+    await whole(page, said);
+  });
+
+  test("a cleanup while the data is updated, or of a folder that is a link: the backend's whole reason, and nothing said to be removed", async ({ page }) => {
+    const card = region(page, "存储");
+    const said = card.getByRole("alert");
+    const clean = card.getByRole("button", { name: /^清理可清理的部分/ });
+    const busy = "正在更新数据，等它结束后再清理；没有删除任何文件";
+    const linked = `/media/用户/${"一个名字很长而且中间没有空格的数据文件夹".repeat(3)}/${"a".repeat(90)} 是指向别处的链接，这样的数据文件夹只能读，不能清理`;
+    let answer = refuse(409, "store_busy", busy);
+    await page.route("**/api/storage_cleanup", async (route) => {
+      if (!(route.request().postDataJSON() as { dry_run: boolean }).dry_run) return answer(route);
+      const res = await route.fetch();
+      const real = (await res.json()) as { before: object };
+      await route.fulfill({ response: res, json: { ...real, before: { ...real.before, free: 3 * 1024 ** 2 } } });
+    });
+    await page.goto("#/data");
+    await clean.click();
+    await expect(said).toContainText(busy);
+    await expect(card.getByRole("status")).toHaveCount(0);
+    await whole(page, said);
+    answer = refuse(422, "outside_data_root", linked);
+    await clean.click();
+    await expect(said).toHaveText(`没有清理${linked}`);
+    await expect(card.getByRole("status")).toHaveCount(0);
+    await whole(page, said);
+  });
 });
 
 test("存储位置: the trading calendar's span and how many days; a failed status read is said and 更改位置… is greyed; 重新运行首次启动向导 opens the setup", async ({ page, request }) => {
