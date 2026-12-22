@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::scope::DataScope;
+
 /// manifest.json's format. 2: marks (the candidate and reliable versions), ruled_out and last_id.
 pub const MANIFEST_FORMAT: u32 = 2;
 
@@ -18,8 +20,9 @@ pub const RELIABLE: &str = "reliable";
 /// The format of a version: of versions/<id>.json and of everything it lists (the tables' columns, the grid fields,
 /// meta/securities, which repeats the number). Any change to what a version holds takes the next number, and readers
 /// refuse a version of another number by name rather than by whatever field it lacks. 2: meta/securities gained
-/// list_days_bound. 3: the grid gained preclose_source. 4: meta/securities gained delisting.
-pub const VERSION_FORMAT: u32 = 4;
+/// list_days_bound. 3: the grid gained preclose_source. 4: meta/securities gained delisting. 5: the version file
+/// gained scope (no migration: format 4 was the desktop App's before its release).
+pub const VERSION_FORMAT: u32 = 5;
 
 /// manifest.json: the version readers open, the one before it, and the versions marked for a further role
 /// (candidate, reliable). Every version one of them names is kept; no other is.
@@ -192,6 +195,9 @@ pub struct VersionDoc {
     /// What the derived fields were computed with: rule-book digest, limit format...
     #[serde(default)]
     pub derived: Value,
+    /// The stocks the version holds bars for ([`crate::scope`]); None: every stock from its first trading day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<DataScope>,
     pub calendar: CalendarInfo,
     pub codes: u64,
     /// axis/calendar, axis/codes, meta/securities, meta/factors, meta/members, meta/index_bars, issues.

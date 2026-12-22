@@ -26,6 +26,7 @@ pub mod pytext;
 pub mod pyunicode;
 mod read;
 pub mod roles;
+pub mod scope;
 mod validate;
 pub mod version;
 pub mod views;

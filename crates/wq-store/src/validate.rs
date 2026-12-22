@@ -18,6 +18,7 @@ use crate::fields::{
     self, FIELDS, FieldSpec, LIMITED, NA_I32, NA_I64, NO_BAR, PRECLOSE_NONE, PRECLOSE_SOURCED, TRADED, Values,
 };
 use crate::read::{Security, Store, read_manifest, read_version};
+use crate::scope;
 use crate::version::{CANDIDATE, Manifest, MarkedBy, RELIABLE};
 use crate::write::{DATA_DIRS, TMP, files_under, relative, version_ids, year_ranges};
 
@@ -340,6 +341,9 @@ impl Checker<'_> {
                 self.error(&vpath, format!("has no {role} file"));
                 intact = false;
             }
+        }
+        for problem in doc.scope.iter().flat_map(scope::problems) {
+            self.error(&vpath, problem);
         }
         for (name, grid) in &doc.grid {
             if fields::spec(name).is_none() {

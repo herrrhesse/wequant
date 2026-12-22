@@ -59,7 +59,7 @@ impl Holds {
             Holds::Missing | Holds::Empty | Holds::AppData => return None,
             Holds::PythonData => PYTHON_DATA.to_string(),
             Holds::Incomplete(Incomplete::Older) => {
-                "这里的数据格式旧了，桌面版读不了，需要重新建库：请选一个空文件夹".to_string()
+                "这里的数据格式旧了，桌面版读不了：请重新导出，或者选一个空文件夹重新建库".to_string()
             }
             Holds::Incomplete(Incomplete::Newer) => {
                 "这里的数据是更新的桌面版写的，这个版本打不开：请先更新桌面版".to_string()

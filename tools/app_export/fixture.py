@@ -1,7 +1,9 @@
 """The Rust test fixture crates/wq-store/tests/fixtures/demo-small: six weeks of four demo stocks across a year end,
 exported to the App format, and expected.json: what the Python panel reads over the same days and codes, each matrix
 as the sha256 of its cells column by column (little-endian float64, or int64 for integers and flags), so that the
-repository holds no table of values (D20) and the Rust test still compares every cell bit for bit.
+repository holds no table of values (D20) and the Rust test still compares every cell bit for bit. scopes.json: how
+wequant.data.scope reads a manifest's scope key (its layers and what they cover, or its ValueError), for the Rust
+reader of a version's scope.
 
 Run: uv run python -m tools.fixtures store
 
@@ -16,6 +18,7 @@ system and at every commit: the version's created_at and every code_version it r
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import gc
 import hashlib
 import json
@@ -28,6 +31,8 @@ import numpy as np
 from tools import demo_home
 from tools.app_export import appfmt, preclose
 from tools.app_export.export import _grid, export
+from wequant.data.indexes import OFFERED
+from wequant.data.scope import ALL, Layer, Scope, as_meta, covers, layers
 from wequant.data.store import Store
 from wequant.panel import load_panel
 
@@ -101,6 +106,46 @@ def build(out: Path = OUT) -> None:
                 shutil.copy2(source, out / "data" / name)
         text = json.dumps(expected, indent=0, ensure_ascii=False) + "\n"
         (out / "expected.json").write_text(text, "utf-8", newline="\n")
+        text = json.dumps(_scopes(), indent=0, ensure_ascii=False) + "\n"
+        (out / "scopes.json").write_text(text, "utf-8", newline="\n")
+
+
+def _scopes() -> list[dict]:
+    """Each case's scope key (null: none), the first trading day, and what layers and covers make of them."""
+    first, days = "2023-12-11", [dt.date(2023, 12, 11), dt.date(2024, 3, 1), dt.date(2025, 7, 1)]
+    written = lambda **layer: {"layers": [{**layer, "since": first}]}  # noqa: E731
+    keys = {
+        "no scope key": None,
+        "every stock": as_meta([Layer(ALL, days[0])])["scope"],
+        "one index": as_meta([Layer(Scope(indexes=("000300.SH",)), days[0])])["scope"],
+        "layers with since": as_meta(
+            [
+                Layer(ALL, days[2]),
+                Layer(Scope(indexes=OFFERED, stocks=("600000.SH",)), days[1]),
+                Layer(Scope(indexes=("000905.SH",)), days[0]),
+            ]
+        )["scope"],
+        "written out of order": written(
+            indexes=["000905.SH", "000300.SH", "000905.SH"], stocks=["600030.SH", "000001.SZ", "600030.SH"]
+        ),
+        "keys left out": written(indexes=["000905.SH"]),
+        "every stock and an index": written(all=True, indexes=["000300.SH"], stocks=[]),
+        "no stock at all": written(all=False, indexes=[], stocks=[]),
+        "an index not offered": written(indexes=["000300.SH", "000906.SH", "000852.SH"]),
+        "codes that are not codes": written(stocks=["600000", "1", "2", "3", "4", "5"]),
+    }
+    return [{"case": name, "scope": key, "first": first, **_read(key, first)} for name, key in keys.items()]
+
+
+def _read(key: dict | None, first: str) -> dict:
+    try:
+        found = layers({} if key is None else {"scope": key}, dt.date.fromisoformat(first))
+    except ValueError as error:
+        return {"error": str(error)}
+    return {
+        "layers": [{**layer.scope.as_json(), "since": layer.since.isoformat()} for layer in found],
+        "covers": [[code, since.isoformat()] for code, since in covers(found).items()],
+    }
 
 
 def main(argv: list[str] | None = None) -> int:

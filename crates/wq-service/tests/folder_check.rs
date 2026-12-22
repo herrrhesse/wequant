@@ -104,9 +104,17 @@ fn files_of_the_current_version_not_there_make_it_incomplete_and_are_counted() {
 #[test]
 fn data_of_another_format_is_incomplete_and_says_whether_it_is_older_or_newer() {
     let cases = [
-        ("manifest.json", u64::from(MANIFEST_FORMAT) - 1, "格式旧了"),
+        (
+            "manifest.json",
+            u64::from(MANIFEST_FORMAT) - 1,
+            "格式旧了，桌面版读不了：请重新导出",
+        ),
         ("manifest.json", u64::from(MANIFEST_FORMAT) + 1, "请先更新桌面版"),
-        ("versions/1.json", u64::from(VERSION_FORMAT) - 1, "格式旧了"),
+        (
+            "versions/1.json",
+            u64::from(VERSION_FORMAT) - 1,
+            "格式旧了，桌面版读不了：请重新导出",
+        ),
         ("versions/1.json", u64::from(VERSION_FORMAT) + 1, "请先更新桌面版"),
     ];
     for (i, (file, format, words)) in cases.into_iter().enumerate() {

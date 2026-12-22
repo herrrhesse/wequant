@@ -42,6 +42,7 @@ pub fn app_data(dir: &Path, listed: &[&str], written: &[&str]) -> u64 {
         },
         source: Value::Null,
         derived: Value::Null,
+        scope: None,
         calendar: CalendarInfo {
             days: 0,
             first: None,
