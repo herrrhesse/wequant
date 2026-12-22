@@ -243,6 +243,43 @@
   "strategy_save",
   "strategy_show"
  ],
+ "flows.spec.ts › a saved code strategy's own notes show in the labels' words while the text is that version's; a change to the text takes them away": [
+  "data_resolve_list",
+  "data_status",
+  "jobs_list",
+  "labels",
+  "screen",
+  "setup_status",
+  "strategy_code_check",
+  "strategy_list",
+  "strategy_save",
+  "strategy_show"
+ ],
+ "flows.spec.ts › a saved strategy that does not open › says why with the backend's reason, the App's hint first, and offers 我的策略 and 新建": [
+  "data_resolve_list",
+  "data_status",
+  "jobs_list",
+  "labels",
+  "setup_status",
+  "strategy_list",
+  "strategy_save",
+  "strategy_show"
+ ],
+ "flows.spec.ts › a saved strategy's own notes (strategy_show's warnings) show in the labels' words while the draft is that version: an edit takes them away, 撤销 brings them back": [
+  "data_resolve_list",
+  "data_status",
+  "expr_indicators",
+  "formula_vocab",
+  "jobs_list",
+  "labels",
+  "screen",
+  "setup_status",
+  "strategy_list",
+  "strategy_save",
+  "strategy_schedule",
+  "strategy_show",
+  "strategy_validate"
+ ],
  "flows.spec.ts › a strategy saved with an index no longer offered opens and shows it as an old option": [
   "data_resolve_list",
   "data_status",
