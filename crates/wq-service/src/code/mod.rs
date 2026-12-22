@@ -106,9 +106,11 @@ pub fn checked(text: &[char], data: Option<&Data>) -> Reading {
     reading
 }
 
-/// The strategy text is written as; None when it has an error.
-pub fn strategy_of(text: &[char]) -> Option<Strategy> {
-    read_into(&mut Reading::default(), text).map(|(_, strategy)| strategy)
+/// The strategy text is written as, else its issues.
+pub fn strategy_of(text: &[char]) -> Result<Strategy, Vec<CodeIssue>> {
+    let mut reading = Reading::default();
+    let found = read_into(&mut reading, text).map(|(_, strategy)| strategy);
+    found.ok_or(reading.issues)
 }
 
 /// text through the static layers syntax, structure, formulas and rules into reading; its strategy when none has an

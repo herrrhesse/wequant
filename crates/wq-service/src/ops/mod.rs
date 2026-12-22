@@ -22,6 +22,7 @@ pub mod runs;
 pub mod schedule;
 pub mod status;
 pub mod strategies;
+pub mod strategy_export;
 pub mod strategy_files;
 pub mod templates;
 

@@ -1,6 +1,7 @@
 //! Failures as the Python version reports them (base.error_body, details.usage): an ErrorBody of exit code, name,
 //! message and located details, each detail with the hint of the rule it breaks.
 
+use crate::files::{NotWritten, Why};
 use crate::hints;
 use crate::models::{ErrorBody, ErrorDetail};
 use crate::types::{Exit, Loc};
@@ -47,6 +48,45 @@ impl ErrorBody {
     /// The JSON the Python version prints for it (model_dump_json).
     pub fn to_json(&self) -> String {
         serde_json::to_string(self).expect("an ErrorBody serializes")
+    }
+}
+
+/// A file that was not written, at loc. One in use is the Python version's own refusal (base.failure): LOCKED, at no
+/// loc and in the code's general sentence; the others fail it (app_only::DIFFERENT_ANSWERS).
+pub fn not_written(error: &NotWritten, loc: Vec<Loc>) -> ErrorBody {
+    let path = error.path.display();
+    let name = error.path.file_name().unwrap_or_default().display();
+    let (exit, code, hint) = match &error.why {
+        Why::InUse => return ErrorBody::one(Exit::Locked, "file_in_use", error.to_string()),
+        Why::Other(_) => return ErrorBody::new(Exit::Internal, error.to_string(), Vec::new(), true),
+        Why::IsFolder => {
+            let hint = format!("{path} 是一个文件夹，请在后面加上文件名");
+            (Exit::Usage, "exists", hint)
+        }
+        Why::NoFolder => {
+            let hint = format!("没法写入 {path}：它所在的文件夹不存在，也建不出来");
+            (Exit::NotFound, "no_directory", hint)
+        }
+        Why::BadName => {
+            let hint = format!("“{name}” 不能用作文件名：太长，或者含有系统不许用的字符。请换一个名称");
+            (Exit::Usage, "bad_name", hint)
+        }
+        Why::NoAccess => {
+            let hint = format!("没有权限写入 {path}，请检查这个文件夹的权限");
+            (Exit::Usage, "no_access", hint)
+        }
+        Why::NoSpace => {
+            let hint = format!("磁盘空间不够，写不下 {path}；请腾出一些空间再试");
+            (Exit::Usage, "no_space", hint)
+        }
+    };
+    let detail = ErrorDetail {
+        hint: Some(hint),
+        ..ErrorDetail::new(code, error.to_string(), loc)
+    };
+    match exit {
+        Exit::Usage => usage(vec![detail], true),
+        exit => ErrorBody::new(exit, error.to_string(), vec![detail], true),
     }
 }
 

@@ -1,11 +1,13 @@
-//! Saved strategies (wequant/strategy/library.py), read only: each id's versions as write-once files <n>.json in
-//! <home>/strategies/<id>, indexed by its meta.json; the version files are the truth. Reading takes no lock: Python's
-//! save and archive replace each file whole under <id>/.lock, which only they hold.
+//! Saved strategies (wequant/strategy/library.py): each id's versions as write-once files <n>.json in
+//! <home>/strategies/<id>, indexed by its meta.json; the version files are the truth. Reading takes no lock: save and
+//! archive (write.rs), here and in Python, replace each file whole under <id>/.lock, which only they hold.
 //!
 //! A file WeQuant never writes is damaged, even where Python happens to read it (app_only::DIFFERENT_ANSWERS): a
 //! meta.json that does not read as WeQuant writes it is read as missing, its versions rebuilt from their files; a
 //! version file that does not read is no version, and reading its strategy says so (version_unreadable); a strategy
 //! with a meta.json of a newer format, or without one version that reads, is refused, and strategy_list names it.
+
+mod write;
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -22,6 +24,8 @@ use wq_store::pytext::repr_str;
 use crate::models::{SavedRef, StrategyMode, Warning};
 use crate::pyjson::{self, PyValue};
 use crate::types::Param;
+
+pub use write::{Content, NotSaved};
 
 /// The meta.json format this version reads.
 pub const FORMAT: i64 = 1;
@@ -168,13 +172,7 @@ impl Library {
 
     /// The saved strategy id: bad_ref unless it is an id, unknown_strategy without one, bad_file for a newer format.
     pub fn entry(&self, id: &str) -> Result<Entry, NotRead> {
-        if !is_id(id) {
-            let message = format!(
-                "{} is not a strategy id: a-z, 0-9 and -, 1 to 40, not starting with -",
-                repr_str(id)
-            );
-            return Err(NotRead::Spec(SpecError::new("bad_ref", vec!["id".into()], message)));
-        }
+        check_id(id)?;
         self.read(id)?
             .ok_or_else(|| NotRead::NotSaved("unknown_strategy", format!("no saved strategy {}", repr_str(id))))
     }
@@ -217,7 +215,7 @@ impl Library {
     }
 
     /// Why version n of entry, whose file or code does not read, is refused.
-    fn refusal(&self, entry: &Entry, n: i64) -> NotRead {
+    pub fn refusal(&self, entry: &Entry, n: i64) -> NotRead {
         self.all_lost(entry).unwrap_or_else(|| NotRead::version(&entry.id, n))
     }
 
@@ -256,6 +254,31 @@ impl Library {
     /// id's index, rebuilt from the version files where meta.json disagrees with them or does not read; None without a
     /// version file.
     fn read(&self, id: &str) -> Result<Option<Entry>, NotRead> {
+        let Some(folder) = self.folder(id)? else {
+            return Ok(None);
+        };
+        if folder.versions.is_empty() {
+            return Err(NotRead::every_version(id, &folder.lost));
+        }
+        let index = folder.index.unwrap_or_else(|| Index {
+            name: id.to_string(),
+            created_at: folder.versions[0].saved_at.clone(),
+            archived: false,
+            versions: Vec::new(),
+        });
+        Ok(Some(Entry {
+            id: id.to_string(),
+            name: index.name,
+            created_at: index.created_at,
+            archived: index.archived,
+            versions: folder.versions,
+            rebuilt: folder.rebuilt,
+            lost: folder.lost,
+        }))
+    }
+
+    /// What id's folder holds; None without a version file.
+    fn folder(&self, id: &str) -> Result<Option<Folder>, NotRead> {
         let directory = self.root.join(id);
         let (files, mut lost) = version_files(&directory);
         if files.is_empty() && lost.is_empty() {
@@ -283,29 +306,25 @@ impl Library {
                 None => lost.push(n.to_string()),
             }
         }
-        let lost = in_order(lost);
-        if versions.is_empty() {
-            return Err(NotRead::every_version(id, &lost));
-        }
         let read: Vec<i64> = versions.iter().map(|v| v.n).collect();
         let rebuilt = read.iter().filter(|n| !indexed.contains_key(n)).count()
             + indexed.keys().filter(|n| !files.contains_key(n)).count();
-        let index = index.unwrap_or_else(|| Index {
-            name: id.to_string(),
-            created_at: versions[0].saved_at.clone(),
-            archived: false,
-            versions: Vec::new(),
-        });
-        Ok(Some(Entry {
-            id: id.to_string(),
-            name: index.name,
-            created_at: index.created_at,
-            archived: index.archived,
+        Ok(Some(Folder {
+            index,
             versions,
             rebuilt,
-            lost,
+            lost: in_order(lost),
         }))
     }
+}
+
+/// A strategy's folder read: its meta.json, and Entry's versions (perhaps none), rebuilt and lost.
+#[derive(Default)]
+struct Folder {
+    index: Option<Index>,
+    versions: Vec<Version>,
+    rebuilt: usize,
+    lost: Vec<String>,
 }
 
 /// The text of a code file, Some(None) without one; None if it does not read or is not UTF-8.
@@ -370,6 +389,16 @@ pub(crate) fn warning<const N: usize>(code: &str, text: String, params: [(&str, 
     }
 }
 
+/// bad_ref unless id is a strategy id.
+fn check_id(id: &str) -> Result<(), NotRead> {
+    if is_id(id) {
+        return Ok(());
+    }
+    let id = repr_str(id);
+    let message = format!("{id} is not a strategy id: a-z, 0-9 and -, 1 to 40, not starting with -");
+    Err(NotRead::Spec(SpecError::new("bad_ref", vec!["id".into()], message)))
+}
+
 /// library.ID: a-z, 0-9 and -, 1 to 40, not starting with -.
 fn is_id(id: &str) -> bool {
     let ok = |b: &u8| b.is_ascii_lowercase() || b.is_ascii_digit();
@@ -384,13 +413,9 @@ fn version_files(directory: &Path) -> (BTreeMap<i64, PathBuf>, Vec<String>) {
         let Ok(name) = item.file_name().into_string() else {
             continue;
         };
-        let Some(digits) = name.strip_suffix(".json") else {
+        let Some(digits) = name.strip_suffix(".json").and_then(number) else {
             continue;
         };
-        let digits_only = !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
-        if !digits_only || digits.starts_with('0') {
-            continue;
-        }
         match digits.parse::<i64>() {
             Ok(n) => {
                 files.insert(n, item.path());
@@ -399,6 +424,12 @@ fn version_files(directory: &Path) -> (BTreeMap<i64, PathBuf>, Vec<String>) {
         }
     }
     (files, lost)
+}
+
+/// A version's number as a file name writes it: digits, the first not 0.
+fn number(stem: &str) -> Option<&str> {
+    let digits = !stem.is_empty() && stem.bytes().all(|b| b.is_ascii_digit());
+    (digits && !stem.starts_with('0')).then_some(stem)
 }
 
 /// The index entry of a version file meta.json does not list: saved_at the time the file was written, its strategy

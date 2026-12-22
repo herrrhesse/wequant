@@ -182,7 +182,34 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          code (unknown_version, version_not_kept, exit 3); the App refuses it at that field with exit 2, before it \
          checks the strategy as a whole. Where Python's own bounds refuse the integer, the App answers the same; a \
          version number that fits 64 bits and is not there gets Python's answer. Strategy code-check and \
-         import-preview say so at the integer in the text",
+         import-preview say so at the integer in the text. A strategy with a version file numbered 2**63 - 1 takes no \
+         new version (no later number fits 64 bits)",
+    ),
+    (
+        "exists",
+        "strategy export to a path that is a folder fails Python (INTERNAL): the App refuses it with exists at path, \
+         asking for a file name after it",
+    ),
+    (
+        "bad_name",
+        "strategy export to a file name the system does not take (too long, empty, with characters it forbids) fails \
+         Python (INTERNAL), or on Windows writes elsewhere (a:b into a stream of a, NUL nowhere): the App refuses it \
+         with bad_name at path",
+    ),
+    (
+        "no_directory",
+        "strategy save, archive, import and export into a folder that is missing and cannot be made (a file in its way, a \
+         drive that is gone) fail Python (INTERNAL): the App names the file with no_directory, at path for an export",
+    ),
+    (
+        "no_access",
+        "strategy save, archive, import and export into a folder the user may not write to fail Python (INTERNAL): the \
+         App names the file with no_access, at path for an export",
+    ),
+    (
+        "no_space",
+        "strategy save, archive, import and export on a full disk fail Python (INTERNAL): the App names the file with \
+         no_space, at path for an export",
     ),
     (
         "trial_failed",
@@ -232,7 +259,22 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          does not read (not UTF-8 JSON of finite numbers, a lone surrogate, more than 500 levels, a number beyond i64 \
          in its name) fails Python (INTERNAL); the App leaves that version out, of saved_as too, and reading its \
          strategy says which (version_unreadable). Python's strategy validate of any strategy and its runs list fail \
-         on such a file, as they read every saved strategy; the App's do not (wq_service::library)",
+         on such a file, as they read every saved strategy; the App's do not (wq_service::library). Strategy save and \
+         archive rename the damaged meta.json to meta.damaged-1.json (2, 3 … while taken) before they write the \
+         rebuilt one, and an unlisted file that does not read keeps its bytes and its number: a new version takes the \
+         number after the largest",
+    ),
+    (
+        "mode_mismatch",
+        "a strategy whose current version does not read is a form's or a code's as its newest version that reads is, \
+         else as its last one's files say, and saving the other way is refused with mode_mismatch, where Python fails \
+         (INTERNAL) or judges by the current one alone. A code file a power cut left without its version: saving a \
+         form takes the number after it, as with its number Python's version reads as written in that code",
+    ),
+    (
+        "json_unexpected",
+        "strategy export of several strategies, or with history, one of them written as code after a byte order mark: \
+         Python fails reading it (INTERNAL), the App reads it as strategy save and code-check do, without the mark",
     ),
     (
         "hash_mismatch",
@@ -242,13 +284,18 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          versions reads is refused with the versions that do not (x: none of its version files can be read: 1、2), \
          whether meta.json lists them or not; it is left out of saved_as and of strategy_list's rows, where Python \
          keeps it while its meta.json reads, and named by strategy_list (unreadable). A version changed by hand, whose \
-         file reads, is refused in Python's words",
+         file reads, is refused in Python's words. Strategy save makes a new version whenever the current one, listed \
+         in meta.json, does not read, whatever version its content equals, so that the strategy opens again; strategy \
+         archive refuses a strategy as strategy show does. Strategy export refuses at ids[k] a strategy whose current \
+         version does not read or was changed by hand, and with history one with any such version, the unlisted ones \
+         too (x@1 cannot be read: its history cannot be exported)",
     ),
     (
         "bad_file",
         "a saved strategy whose meta.json has a newer format (an integer above 1) fails Python (INTERNAL), and so do \
          the check of every other strategy (saved_as) and strategy_list: the App leaves it out of saved_as, names it in \
-         strategy_list (unreadable), and refuses to read it with bad_file at its id, asking to update WeQuant",
+         strategy_list (unreadable), and refuses to read, save, archive or export it with bad_file at its id, asking to \
+         update WeQuant; nothing is written",
     ),
     (
         "unknown_pool",
@@ -297,6 +344,12 @@ pub const HINTS: &[(&str, Option<&str>, &str, &str)] = &[
         Some("id"),
         "saved by a newer WeQuant",
         "这个策略是用更新版本的 WeQuant 保存的，请先把 WeQuant 更新到最新版再打开",
+    ),
+    (
+        "out_of_range",
+        Some("id"),
+        "no later number fits 64 bits",
+        "这个策略的版本号太大，存不下更新的版本；请另存为新策略",
     ),
     (
         "hash_mismatch",

@@ -25,6 +25,7 @@ pub fn context(home: Option<PathBuf>, settings: Option<PathBuf>, protected_dirs:
         default_home: std::env::home_dir().map(|home| home.join(folders::DEFAULT_HOME)),
         settings,
         protected_dirs,
+        ..Context::default()
     }
 }
 

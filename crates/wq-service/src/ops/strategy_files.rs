@@ -1,20 +1,25 @@
-//! strategy import-preview (wequant/service/strategy_files.py, S4.10): the strategies a file holds, each checked.
+//! strategy import-preview and import (wequant/service/strategy_files.py, S4.10): the strategies a file holds, each
+//! checked, then the ones picked saved, all or none.
 
 use std::collections::HashSet;
+use std::path::Path;
 
 use wq_core::strategy::Strategy;
 use wq_core::strategy::summary::{sentence, summary};
 
-use crate::Context;
 use crate::code::is_error;
 use crate::error::usage;
-use crate::library::Listed;
-use crate::models::{ErrorDetail, ImportItem, ImportPreview, StrategyFileText};
+use crate::library::{Content, Entry, Library, Listed, NotSaved};
+use crate::models::{
+    CodeIssue, ErrorDetail, FileKind, ImportItem, ImportPick, ImportPreview, ImportedStrategy, StrategiesImported,
+    StrategyFileText, StrategyImportRequest, StrategyMode,
+};
 use crate::operations::Answer;
 use crate::ops::homes::home;
 use crate::ops::pools::Data;
-use crate::ops::strategies::library;
+use crate::ops::strategies::{library, not_saved};
 use crate::strategy_file::{Held, read_file};
+use crate::{Context, Fresh};
 
 /// A file's text, in UTF-8.
 const MAX_BYTES: usize = 2 * 1024 * 1024;
@@ -22,56 +27,184 @@ const MAX_STRATEGIES: usize = 500;
 /// The issues an item shows.
 const SHOWN: usize = 5;
 
+/// A file's strategies, checked.
+struct Found {
+    kind: Option<FileKind>,
+    issues: Vec<CodeIssue>,
+    held: Vec<Held>,
+}
+
 /// The strategies a file holds, each checked as code-check checks a text; nothing is saved.
 pub fn strategy_import_preview(request: StrategyFileText, context: &Context) -> Answer<ImportPreview> {
     let (home, _) = home(context)?;
+    let found = read(&request.text, &request.file_name, &home)?;
+    let saved = library(&home).listed();
+    let mut taken = saved.names();
+    let mut items = Vec::new();
+    for held in found.held {
+        let name = free(&held.wanted, &mut taken);
+        items.push(item(held, name, &saved));
+    }
+    Ok(ImportPreview {
+        ok: found.issues.is_empty() && items.iter().all(|item| item.ok),
+        kind: found.kind,
+        issues: found.issues,
+        items,
+    })
+}
+
+/// Save the strategies picked, each under a new id; USAGE and nothing saved when any has an error, and none stays when
+/// saving one fails.
+pub fn strategy_import(request: StrategyImportRequest, context: &Context) -> Answer<StrategiesImported> {
+    let (home, _) = home(context)?;
+    let found = read(&request.text, &request.file_name, &home)?;
+    if let Some(first) = found.issues.first() {
+        let message = format!(
+            "the file has {} error(s), nothing was imported; the first: {}",
+            found.issues.len(),
+            first.text
+        );
+        let detail = ErrorDetail {
+            position: first.position.clone(),
+            ..ErrorDetail::new("file_has_errors", message, vec!["text".into()])
+        };
+        return Err(usage(vec![detail], true));
+    }
+    let picks = request.picks.unwrap_or_else(|| {
+        let every = found.held.iter().map(|held| held.n as i64);
+        every
+            .map(|n| ImportPick {
+                n,
+                name: None,
+                mode: None,
+            })
+            .collect()
+    });
+    let chosen = chosen(&found.held, &picks)?;
+    let library = library(&home);
+    let mut taken = library.listed().names();
+    let (mut made, mut saved) = (Vec::new(), Vec::new());
+    for (pick, held) in picks.iter().zip(chosen) {
+        let name = free(pick.name.as_ref().unwrap_or(&held.wanted), &mut taken);
+        let mode = pick.mode.unwrap_or(held.mode);
+        match save(&library, held, &name, mode, context.fresh, &mut made) {
+            Ok(entry) => saved.push(ImportedStrategy {
+                n: pick.n,
+                versions: entry.versions.len() as i64,
+                id: entry.id,
+                name,
+                mode,
+            }),
+            Err(error) => {
+                made.iter().for_each(|id| library.discard(id));
+                return Err(not_saved(error));
+            }
+        }
+    }
+    Ok(StrategiesImported { strategies: saved })
+}
+
+/// The file's strategies, checked; USAGE when it is over the limits.
+fn read(text: &str, file_name: &str, home: &Path) -> Answer<Found> {
     let refused = |code, message| usage(vec![ErrorDetail::new(code, message, vec!["text".into()])], true);
-    if request.text.len() > MAX_BYTES {
-        let size = request.text.len() as f64 / 1024.0 / 1024.0;
+    if text.len() > MAX_BYTES {
+        let size = text.len() as f64 / 1024.0 / 1024.0;
         let message = format!(
             "the file has {size:.1} MB of text; at most {} MB",
             MAX_BYTES / 1024 / 1024
         );
         return Err(refused("file_too_large", message));
     }
-    let text: Vec<char> = request.text.chars().collect();
-    let mut file = read_file(&text, stem(&request.file_name));
+    let text: Vec<char> = text.chars().collect();
+    let mut file = read_file(&text, stem(file_name));
     if file.len() > MAX_STRATEGIES {
         let message = format!("the file has {} strategies; at most {MAX_STRATEGIES}", file.len());
         return Err(refused("too_many_strategies", message));
     }
-    let saved = library(&home).listed();
-    let mut taken = saved.names();
-    let mut items = Vec::new();
-    for held in file.checked(Data::read(&home).as_ref()) {
-        let name = free(&held.wanted, &taken);
-        taken.insert(name.clone());
-        items.push(item(held, name, &saved));
-    }
-    Ok(ImportPreview {
-        ok: file.issues.is_empty() && items.iter().all(|item| item.ok),
+    Ok(Found {
+        held: file.checked(Data::read(home).as_ref()),
         kind: file.kind,
         issues: file.issues,
-        items,
     })
 }
 
+/// The strategies picked; USAGE naming each pick that is not in the file, picked twice or has an error.
+fn chosen<'h>(held: &'h [Held], picks: &[ImportPick]) -> Answer<Vec<&'h Held>> {
+    let (mut problems, mut found) = (Vec::new(), Vec::new());
+    for (k, pick) in picks.iter().enumerate() {
+        let (n, at) = (pick.n, || vec!["picks".into(), k.into()]);
+        let number = || [at(), vec!["n".into()]].concat();
+        let picked = usize::try_from(n).ok().and_then(|n| held.get(n.checked_sub(1)?));
+        match picked {
+            None => {
+                let message = format!("no strategy {n} in the file, which has {}", held.len());
+                problems.push(ErrorDetail::new("unknown_pick", message, number()));
+            }
+            Some(_) if picks[..k].iter().any(|earlier| earlier.n == n) => {
+                let message = format!("strategy {n} is picked twice");
+                problems.push(ErrorDetail::new("pick_twice", message, number()));
+            }
+            Some(held) if !held.ok() => {
+                let errors: Vec<&CodeIssue> = held.issues.iter().filter(|issue| is_error(issue)).collect();
+                let message = format!(
+                    "strategy {n} ({}) has {} error(s), nothing was imported; the first: {}",
+                    held.wanted,
+                    errors.len(),
+                    errors[0].text
+                );
+                problems.push(ErrorDetail {
+                    position: errors[0].position.clone(),
+                    ..ErrorDetail::new("pick_has_errors", message, at())
+                });
+            }
+            Some(held) => found.push(held),
+        }
+    }
+    match problems.is_empty() {
+        true => Ok(found),
+        false => Err(usage(problems, true)),
+    }
+}
+
+/// held's versions saved in order as a new strategy named name, whose id is added to made.
+fn save(
+    library: &Library,
+    held: &Held,
+    name: &str,
+    mode: StrategyMode,
+    fresh: Fresh,
+    made: &mut Vec<String>,
+) -> Result<Entry, NotSaved> {
+    let id = library.new_id(fresh.token)?;
+    made.push(id.clone());
+    let mut entry = None;
+    for version in &held.versions {
+        let content = Content {
+            strategy: version.strategy.as_ref().expect("a strategy without errors"),
+            code: (mode == StrategyMode::Code).then_some(&version.code),
+            note: version.note.as_deref(),
+        };
+        entry = Some(library.save(&id, Some(name), &content, &(fresh.now)())?.0);
+    }
+    Ok(entry.expect("a strategy to import has a version"))
+}
+
 fn item(held: Held, name: String, saved: &Listed) -> ImportItem {
-    let hash = held.strategy.as_ref().map(Strategy::hash);
+    let hash = held.strategy().map(Strategy::hash);
     let errors = held.issues.iter().filter(|issue| is_error(issue)).count();
     ImportItem {
         n: held.n as i64,
         name,
-        wanted_name: held.wanted,
         mode: held.mode,
-        versions: held.versions as i64,
-        ok: held.strategy.is_some(),
+        versions: held.versions.len() as i64,
+        ok: held.ok(),
         errors: errors as i64,
         warnings: (held.issues.len() - errors) as i64,
-        issues: held.issues.into_iter().take(SHOWN).collect(),
-        summary: held.strategy.as_ref().map(|strategy| sentence(&summary(strategy))),
+        summary: held.strategy().map(|strategy| sentence(&summary(strategy))),
         saved_as: hash.as_ref().map_or_else(Vec::new, |hash| saved.saved_as(hash)),
         strategy_hash: hash,
+        wanted_name: held.wanted,
+        issues: held.issues.into_iter().take(SHOWN).collect(),
         source: held.source,
     }
 }
@@ -107,11 +240,13 @@ fn after_drive(path: &str) -> &str {
     }
 }
 
-/// wanted, or wanted (2), (3)… while taken.
-fn free(wanted: &str, taken: &HashSet<String>) -> String {
+/// wanted, or wanted (2), (3)… while taken; then taken too.
+fn free(wanted: &str, taken: &mut HashSet<String>) -> String {
     let numbered = (2..).map(|n| format!("{wanted} ({n})"));
     let mut names = std::iter::once(wanted.to_string()).chain(numbered);
-    names.find(|name| !taken.contains(name)).expect("one of them is free")
+    names
+        .find(|name| taken.insert(name.clone()))
+        .expect("one of them is free")
 }
 
 #[cfg(test)]
