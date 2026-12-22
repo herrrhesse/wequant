@@ -15,7 +15,11 @@
 //   WQ_E2E_MODE      release | dev                   (default: release)
 //   WEQUANT_TOKEN    the API token every serve takes (default: a new random one), which Playwright sends
 //   WQ_BACKEND       python | rust                   (default: python)
-//   WQ_WQ            the wq binary, rust backend     (default: ../target/debug/wq, built by cargo build -p wq-cli)
+//   WQ_WQ            the wq binary, rust backend     (default: wq in the debug folder of $CARGO_TARGET_DIR, else of
+//                                                    ../target, which the run builds first: see WQ_BUILD_WQ)
+//   WQ_BUILD_WQ      0: take that wq as it is        (default, rust backend with no WQ_WQ: cargo build -p wq-cli
+//                                                    first, so a run never takes a wq older than the source; a few
+//                                                    seconds when it is up to date. CI builds it in a step of its own)
 // The rust backend: the demo home is exported to the App's data format (tools.app_export; a failure fails the run,
 // it never falls back to Python) and scripts/wq-bridge.mjs answers the pages from `wq op` on it, release shape only.
 // Each bridge is a fake App: a settings file of its own and two folders of the App's own (--settings, --protected,
@@ -31,6 +35,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { homedir } from "node:os";
 import { basename, delimiter, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -70,7 +75,9 @@ const cfg = {
   webPort: env.WQ_WEB_PORT ?? (await freePort()),
   mode: env.WQ_E2E_MODE ?? "release",
   backend: env.WQ_BACKEND === "rust" ? "rust" : "python",
-  wq: resolve(root, env.WQ_WQ ?? `../target/debug/wq${process.platform === "win32" ? ".exe" : ""}`),
+  wq: env.WQ_WQ ? resolve(root, env.WQ_WQ) : resolve(env.CARGO_TARGET_DIR ? resolve(repo, env.CARGO_TARGET_DIR) : resolve(repo, "target"), "debug", `wq${process.platform === "win32" ? ".exe" : ""}`),
+  // A wq named by WQ_WQ is someone's own build: cargo build -p wq-cli would not make it.
+  buildWq: env.WQ_BACKEND === "rust" && !env.WQ_WQ && env.WQ_BUILD_WQ !== "0",
 };
 const rust = cfg.backend === "rust";
 if (rust && cfg.mode === "dev") throw new Error("WQ_BACKEND=rust runs the release shape only");
@@ -84,6 +91,22 @@ const quote = (path) => `"${path}"`;
  * finds as the App does; a fake App's settings file and own folders. */
 const bridgeCmd = (app, port, settings, protectedDirs) =>
   `node ${quote(resolve(root, "scripts/wq-bridge.mjs"))} --wq ${quote(cfg.wq)}${app ? ` --home ${quote(app)}` : ""} --port ${port} --static ${quote(resolve(root, "dist"))} -- --settings ${quote(settings)}${protectedDirs.map((d) => ` --protected ${quote(d)}`).join("")}`;
+
+/** cargo: where rustup puts it (CARGO_HOME, else ~/.cargo), which the PATH of a shell that is not a login shell may
+ * lack; else whatever cargo the PATH has. */
+function cargoBin() {
+  const installed = resolve(env.CARGO_HOME ?? resolve(homedir(), ".cargo"), "bin", `cargo${process.platform === "win32" ? ".exe" : ""}`);
+  return existsSync(installed) ? installed : "cargo";
+}
+
+/** The wq the run takes, built from the source as it is now: an older wq would answer for operations as they were. */
+function buildWq() {
+  const cargo = cargoBin();
+  log(`$ ${cargo} build -p wq-cli  (WQ_BUILD_WQ=0 takes ${cfg.wq} as it is)`);
+  const r = spawnSync(cargo, ["build", "-p", "wq-cli"], { cwd: repo, stdio: "inherit", env });
+  if (r.error) throw new Error(`no cargo to build wq (${r.error.message}): install Rust, or build wq yourself and set WQ_BUILD_WQ=0 or WQ_WQ`);
+  if (r.status !== 0) throw new Error(`cargo build -p wq-cli failed (${r.status})`);
+}
 
 /** The operations the Rust version computes, as `wq ops` lists them (every operation by name, with whether it is
  * ported). Without a wq binary, null: against Python the not-ported tests then skip, saying why; against the Rust
@@ -272,6 +295,8 @@ try {
   mkdirSync(scratch, { recursive: true });
   for (const f of [recordFile, skipFile, reportFile]) rmSync(f, { force: true });
   mkdirSync(logs, { recursive: true });
+  if (cfg.buildWq) buildWq();
+  else if (rust) log(`wq taken as it is: ${cfg.wq} (${env.WQ_WQ ? "WQ_WQ" : "WQ_BUILD_WQ=0"})`);
   const ported = portedOps();
   let empty = "";
   const rustEnv = {};
