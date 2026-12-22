@@ -44,6 +44,18 @@ export function writePageDraft(d: PageDraft) {
   }
 }
 
+/** Whether a stored draft (its JSON) is what was saved, in settings or text and in name: not when something was typed
+ * while the save ran. */
+export function draftIs(stored: string | null, saved: { strategy: StrategySpec } | { code: string }, name: string): boolean {
+  try {
+    const d = JSON.parse(stored ?? "null") as PageDraft | null;
+    if (!d || d.name !== name) return false;
+    return "code" in saved ? d.code === saved.code : d.code === undefined && JSON.stringify(d.spec) === JSON.stringify(saved.strategy);
+  } catch {
+    return false;
+  }
+}
+
 /** No enabled factor: nothing to rank, so a hold count cannot be met (the strategy page asks without one). */
 export const hasNoFactors = (spec: StrategySpec) => !(spec.factors ?? []).some((f) => f.enabled !== false);
 
