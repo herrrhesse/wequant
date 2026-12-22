@@ -11,6 +11,7 @@ The homes (synthetic data only, tools/demo_home):
 - first-list-day, between-lists: history that cannot go further back (data_status's backfill_floor): it starts on the
   day the CSI 300's member lists do, or between the first lists of the CSI 300 and the CSI 500, the later one deciding.
 - bare: demo's library without data.
+- wide: two saved strategies, one holding the largest integer 64 bits do, one an integer beyond, which the App refuses.
 - damaged: demo's data with library files WeQuant never writes (app_only::DIFFERENT_ANSWERS). Python's answers are
   those of its twin, where each such file is what the App reads it as: a damaged meta.json missing, an unreadable
   version file or pool file gone, a meta.json of a newer format's strategy gone; where the App says more (bad_file,
@@ -62,6 +63,12 @@ NEWER += "WeQuant to read it"
 NEWER_HINT = "这个策略是用更新版本的 WeQuant 保存的，请先把 WeQuant 更新到最新版再打开"
 UNREADABLE_HINT = "这个策略的第 {n} 版读不出来，打不开。可以在「我的策略」里打开其他版本"
 ALL_LOST_HINT = "这个策略的版本文件都读不出来，打不开"
+BEYOND = 2**63  # the first integer 64 bits do not hold
+BEYOND_TEXT = "Input should be less than or equal to 9223372036854775807"
+BEYOND_HINT = "这个数太大了，请改小一些"
+BELOW_TEXT = "Input should be greater than or equal to -9223372036854775808"
+BELOW_HINT = "这个数太小了，请改大一些"
+SAVED_BEYOND_HINT = "这个策略里保存的数太大，打不开；请新建一个策略，把这个数填小一些"
 WRITTEN = int(dt.datetime.fromisoformat(STAMP).timestamp())  # version file n's time: n minutes later (saved_at)
 # why each home's first version was made, by the Python home and the App's alike (params by name, the order the App
 # writes them in); None: written before reasons
@@ -107,6 +114,13 @@ def write(out: Path) -> None:
             home = _backfilled(scratch / name, first, indexes)
             cases += _cases(name, home, [_ask("data_status", {})])
             _install(_app(home, scratch / f"{name}-app"), home, out / "homes" / name)
+
+        wide = scratch / "wide"
+        for id, top_n in (("fits-64-bits", BEYOND - 1), ("beyond-64-bits", BEYOND)):
+            _save(wide, id, SHORT | {"top_n": top_n})
+        _stamp(wide)
+        cases += _wide_cases(demo, wide)
+        shutil.copytree(wide / "strategies", out / "homes" / "wide" / "strategies")
 
         twin = scratch / "twin"
         shutil.copytree(demo, twin, ignore=shutil.ignore_patterns("strategies", "pools"))
@@ -476,8 +490,49 @@ def _damaged_cases(twin: Path, python: Path) -> list[dict]:
     return found
 
 
-def _row(case: Case, answer: str, differs: str) -> dict:
-    row = {"home": "damaged", "operation": case.operation, "body": case.body.decode("utf-8")}
+def _wide_cases(demo: Path, wide: Path) -> list[dict]:
+    """Integers at the edge of 64 bits: Python's answers up to 2**63 - 1, the App's refusal where the first one beyond
+    is, in a request to demo or in a strategy Python saved in wide."""
+
+    def asked(n: int) -> list[tuple[Case, list[str]]]:
+        return [
+            (_ask("strategy_validate", {"strategy": SHORT | {"top_n": n}}), ["strategy", "top_n"]),
+            (_ask("strategy_summary", {"strategy": SHORT | {"top_n": n}}), ["strategy", "top_n"]),
+            (_ask("strategy_validate", {"strategy": {"top_n": n}}), ["strategy", "top_n"]),  # and no factor
+            (_ask("strategy_validate", {"saved": {"id": "demo-momentum", "n": n}}), ["saved", "n"]),
+            (_ask("strategy_show", {"id": "demo-momentum", "n": n}), ["n"]),
+            (_ask("data_status", {"data_version": n}), ["data_version"]),
+            (_ask("data_resolve_list", {"offset": n}), ["offset"]),
+        ]
+
+    def saved(id: str) -> list[tuple[Case, list[str]]]:
+        by_id = {"saved": {"id": id}}
+        found = [
+            (_ask(operation, by_id), ["saved", "top_n"]) for operation in ("strategy_validate", "strategy_summary")
+        ]
+        return [*found, (_ask("strategy_show", {"id": id}), ["top_n"])]
+
+    # listed as any other: its file reads, so it is not among the unreadable ones
+    listed = [_ask("strategy_list", {}), _ask("strategy_versions", {"id": "beyond-64-bits"})]
+    bounded = [
+        _ask("data_resolve_list", {"limit": BEYOND}),
+        _ask("strategy_show", {"id": "demo-momentum", "n": -BEYOND - 1}),
+    ]
+    found = _cases("demo", demo, [case for case, _ in asked(BEYOND - 1)] + bounded)  # Python's own bounds come first
+    found += _cases("wide", wide, [case for case, _ in saved("fits-64-bits")] + listed)
+    beyond = (("demo", asked(BEYOND), BEYOND_HINT), ("wide", saved("beyond-64-bits"), SAVED_BEYOND_HINT))
+    for home, cases, hint in beyond:
+        for case, loc in cases:
+            answer = _refusal("out_of_range", BEYOND_TEXT, loc, hint, complete=False)
+            found.append(_row(case, answer, "out_of_range", home))
+    # explain's data_version has no lower bound of its own
+    explain = {"saved": {"id": "demo-momentum"}, "code": "600030.SH", "date": "2024-06-03", "data_version": -BEYOND - 1}
+    below = _refusal("out_of_range", BELOW_TEXT, ["data_version"], BELOW_HINT, complete=False)
+    return [*found, _row(_ask("explain", explain), below, "out_of_range", "demo")]
+
+
+def _row(case: Case, answer: str, differs: str, home: str = "damaged") -> dict:
+    row = {"home": home, "operation": case.operation, "body": case.body.decode("utf-8")}
     return row | {"answer": answer, "differs": differs}
 
 
@@ -488,9 +543,9 @@ def _with(answer: str, change: callable) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def _refusal(code: str, message: str, loc: list[str], hint: str) -> str:
+def _refusal(code: str, message: str, loc: list[str], hint: str, complete: bool = True) -> str:
     detail = ErrorDetail(code=code, message=message, loc=loc, hint=hint)
-    return error_body(usage([detail])).model_dump_json()
+    return error_body(usage([detail], complete=complete)).model_dump_json()
 
 
 def _unopened(id: str, n: int | None, loc: list[str]) -> str:

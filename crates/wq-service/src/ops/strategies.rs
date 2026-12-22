@@ -7,6 +7,7 @@ use wq_core::strategy::summary::{Number, Part, sentence, summary};
 use wq_core::strategy::{FormError, Int, Key, SpecError, SpecErrors, Strategy, weight_shares};
 
 use crate::Context;
+use crate::app_only::SAVED_BEYOND_HINT;
 use crate::error::usage;
 use crate::json::{self, JsonValue};
 use crate::library::{Entry, Library, NotRead, read_warnings};
@@ -18,7 +19,9 @@ use crate::models::{
 use crate::operations::Answer;
 use crate::ops::homes::home;
 use crate::ops::pools::{pool_drift, scope_warnings};
+use crate::pyjson;
 use crate::types::{Exit, Loc, Param};
+use crate::validate::validated;
 
 /// Check a strategy: its hash, canonical form, weight shares and the saved versions with the same content.
 pub fn strategy_validate(request: StrategyRequest, context: &Context) -> Answer<StrategyCheck> {
@@ -52,7 +55,7 @@ pub fn strategy_summary(request: StrategyRequest, context: &Context) -> Answer<S
 fn summary_part(part: Part) -> SummaryPart {
     let number = |number| match number {
         Number::Int(Int::Small(n)) => Param::Int(n),
-        // the form of StrategySpec holds none beyond i64; a version file by hand can
+        // none is beyond i64: a request's integers fit it, a version file's are checked (fits_a_request)
         Number::Int(Int::Big(digits)) => Param::Float(digits.parse().unwrap_or(f64::INFINITY)),
         Number::Float(x) => Param::Float(x),
         Number::Text(text) => Param::Str(text),
@@ -150,6 +153,7 @@ pub fn strategy_show(request: ShowRequest, context: &Context) -> Answer<SavedStr
     let library = library(&home);
     let refuse = |why| located(why, &[]);
     let (entry, version, strategy) = library.load(&request.id, request.n).map_err(refuse)?;
+    fits_a_request(&strategy, &[])?;
     let code = library.code(&entry, version.n).map_err(refuse)?;
     let mut warnings = read_warnings(&entry, &version, &strategy);
     warnings.extend(scope_warnings(&strategy, &home));
@@ -182,6 +186,7 @@ pub fn resolve(request: &StrategyRequest, library: &Library) -> Answer<(Strategy
     }
     let saved = request.saved.as_ref().expect("the request gives strategy or saved");
     let (entry, version, strategy) = library.load(&saved.id, saved.n).map_err(|e| located(e, &["saved"]))?;
+    fits_a_request(&strategy, &["saved"])?;
     let warnings = read_warnings(&entry, &version, &strategy);
     Ok((strategy, warnings))
 }
@@ -190,6 +195,21 @@ pub fn resolve(request: &StrategyRequest, library: &Library) -> Answer<(Strategy
 pub fn to_strategy(spec: &StrategySpec, loc: &[&str]) -> Answer<Strategy> {
     let form = json::form_of(&JsonValue::of(spec));
     Strategy::from_form(&form).map_err(|error| refused(error, loc))
+}
+
+/// Refuse a version file's strategy, under loc, where a request giving it would be: at an int beyond 64 bits.
+fn fits_a_request(strategy: &Strategy, loc: &[&str]) -> Answer<()> {
+    let Err(error) = spec_of(strategy) else {
+        return Ok(());
+    };
+    let Err((mut details, complete)) = validated("StrategySpec", &pyjson::value(&strategy.form())) else {
+        return Err(error);
+    };
+    for detail in &mut details {
+        detail.loc.splice(..0, locate(loc, &[]));
+        detail.hint = Some(SAVED_BEYOND_HINT.into());
+    }
+    Err(usage(details, complete))
 }
 
 /// The strategy as the core reads it, every default filled in (StrategySpec.model_validate(strategy.form)).
