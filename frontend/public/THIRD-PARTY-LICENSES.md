@@ -8,7 +8,7 @@ edit by hand.
 
 | Crate | Version | License | In | Source |
 |---|---|---|---|---|
-| adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | Linux | https://crates.io/crates/adler2/2.0.1, https://github.com/oyvindln/adler2 |
+| adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/adler2/2.0.1, https://github.com/oyvindln/adler2 |
 | aho-corasick | 1.1.5 | Unlicense OR MIT | Linux, Windows | https://crates.io/crates/aho-corasick/1.1.5, https://github.com/BurntSushi/aho-corasick |
 | alloc-no-stdlib | 3.0.0 | BSD-3-Clause | Linux, Windows | https://crates.io/crates/alloc-no-stdlib/3.0.0, https://github.com/dropbox/rust-alloc-no-stdlib |
 | alloc-stdlib | 0.3.0 | BSD-3-Clause | Linux, Windows | https://crates.io/crates/alloc-stdlib/0.3.0, https://github.com/dropbox/rust-alloc-no-stdlib |
@@ -58,7 +58,7 @@ edit by hand.
 | fastrand | 2.5.0 | Apache-2.0 OR MIT | Linux, Windows | https://crates.io/crates/fastrand/2.5.0, https://github.com/smol-rs/fastrand |
 | field-offset | 0.3.6 | MIT OR Apache-2.0 | Linux | https://crates.io/crates/field-offset/0.3.6, https://github.com/Diggsey/rust-field-offset |
 | filetime | 0.2.30 | MIT OR Apache-2.0 | Linux | https://crates.io/crates/filetime/0.2.30, https://github.com/alexcrichton/filetime |
-| flate2 | 1.1.11 | MIT OR Apache-2.0 | Linux | https://crates.io/crates/flate2/1.1.11, https://github.com/rust-lang/flate2-rs |
+| flate2 | 1.1.11 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/flate2/1.1.11, https://github.com/rust-lang/flate2-rs |
 | fnv | 1.0.7 | Apache-2.0  OR  MIT | Linux, Windows | https://crates.io/crates/fnv/1.0.7, https://github.com/servo/rust-fnv |
 | form_urlencoded | 1.2.3 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/form_urlencoded/1.2.3, https://github.com/servo/rust-url |
 | futures-channel | 0.3.34 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/futures-channel/0.3.34, https://github.com/rust-lang/futures-rs |
@@ -128,7 +128,7 @@ edit by hand.
 | memoffset | 0.9.1 | MIT | Linux | https://crates.io/crates/memoffset/0.9.1, https://github.com/Gilnaa/memoffset |
 | mime | 0.3.18 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/mime/0.3.18, https://github.com/hyperium/mime |
 | minisign-verify | 0.3.2 | MIT | Linux, Windows | https://crates.io/crates/minisign-verify/0.3.2, https://github.com/jedisct1/rust-minisign-verify |
-| miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | Linux | https://crates.io/crates/miniz_oxide/0.9.1, https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide |
+| miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | Linux, Windows | https://crates.io/crates/miniz_oxide/0.9.1, https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide |
 | mio | 1.2.6 | MIT | Linux, Windows | https://crates.io/crates/mio/1.2.6, https://github.com/tokio-rs/mio |
 | muda | 0.22.2 | Apache-2.0 OR MIT | Linux, Windows | https://crates.io/crates/muda/0.22.2, https://github.com/tauri-apps/muda |
 | ndarray | 0.17.2 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/ndarray/0.17.2, https://github.com/rust-ndarray/ndarray |
@@ -181,7 +181,7 @@ edit by hand.
 | serde_with | 3.25.0 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/serde_with/3.25.0, https://github.com/jonasbb/serde_with/ |
 | serialize-to-javascript | 0.1.2 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/serialize-to-javascript/0.1.2, https://github.com/chippers/serialize-to-javascript |
 | sha2 | 0.11.3 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/sha2/0.11.3, https://github.com/RustCrypto/hashes |
-| simd-adler32 | 0.3.10 | MIT | Linux | https://crates.io/crates/simd-adler32/0.3.10, https://github.com/mcountryman/simd-adler32 |
+| simd-adler32 | 0.3.10 | MIT | Linux, Windows | https://crates.io/crates/simd-adler32/0.3.10, https://github.com/mcountryman/simd-adler32 |
 | siphasher | 1.0.5 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/siphasher/1.0.5, https://github.com/jedisct1/rust-siphash |
 | slab | 0.4.12 | MIT | Linux, Windows | https://crates.io/crates/slab/0.4.12, https://github.com/tokio-rs/slab |
 | smallvec | 1.16.6 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/smallvec/1.16.6, https://github.com/smallvec/smallvec |

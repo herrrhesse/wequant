@@ -49,7 +49,7 @@ pub struct Delistings {
 #[schemars(transform = crate::schema::ordered::<Self>)]
 pub struct OverridesPending {
     /// changed: the next update takes it; bad_file: it has a mistake, which stops the next update; no_access and
-    /// file_in_use: the system does not let it be read now.
+    /// file_in_use: the system does not let it be read now; hash_mismatch: its disk fails to give it.
     pub code: String,
     /// What it means, in one Chinese sentence for the user.
     pub hint: String,

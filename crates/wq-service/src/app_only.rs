@@ -397,10 +397,9 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          the version asked for does not read, or its index bars, or where it has no trading day (status and schedule), \
          fail Python (INTERNAL): the App refuses with what the folder check says of the folder, or names the version \
          asked for. Another kept version that does not read is no error (FIELDS, unreadable_versions). So are data \
-         securities, data bars (whose names are the current version's), data issues, data delistings, expr \
-         indicators and pools parse, import, \
-         from-index and export, where a file they read does not read. Sound data fails Python too (INTERNAL) where a \
-         delisted stock never traded, in data delistings: the App answers, its last close null",
+         securities, data bars (whose names are the current version's), data issues, data delistings, expr indicators \
+         and pools parse, import, from-index and export, where a file they read does not read. Sound data fails Python \
+         too (INTERNAL) where a delisted stock never traded, in data delistings: the App answers, its last close null",
     ),
     (
         "no_job_queue",
