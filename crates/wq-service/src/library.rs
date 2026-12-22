@@ -99,7 +99,8 @@ impl NotRead {
     }
 }
 
-/// The saved strategies by id: those that read, and those that do not with why and their name if meta.json gives one.
+/// The saved strategies by id: those with a version that reads, and the others with why and their name if meta.json
+/// gives one.
 pub struct Listed {
     pub entries: Vec<Entry>,
     pub unreadable: Vec<(String, Option<String>, NotRead)>,
@@ -127,8 +128,11 @@ impl Library {
         ids.sort();
         let (mut entries, mut unreadable) = (Vec::new(), Vec::new());
         for id in ids {
-            match self.read(&id) {
-                Ok(entry) => entries.extend(entry),
+            let Some(read) = self.read(&id).transpose() else {
+                continue;
+            };
+            match read.and_then(|entry| self.all_lost(&entry).map_or(Ok(entry), Err)) {
+                Ok(entry) => entries.push(entry),
                 Err(why) => {
                     let name = name_of(&self.root.join(&id).join("meta.json"));
                     unreadable.push((id, name, why));
@@ -178,22 +182,35 @@ impl Library {
     /// The versions of entry whose file or code does not read, those meta.json does not list included; not those whose
     /// number is beyond i64. Reading one of them is refused.
     pub fn unreadable(&self, entry: &Entry) -> Vec<i64> {
-        let id = &entry.id;
-        let reads = |n: i64| read_form(&self.file(id, n)).is_some() && read_code(&self.code_file(id, n)).is_some();
-        let listed = entry.versions.iter().map(|v| v.n).filter(|&n| !reads(n));
+        let listed = entry
+            .versions
+            .iter()
+            .map(|v| v.n)
+            .filter(|&n| !self.reads(&entry.id, n));
         let mut found: Vec<i64> = listed.chain(entry.lost.iter().filter_map(|n| n.parse().ok())).collect();
         found.sort_unstable();
         found
     }
 
-    /// Why version n of entry, whose file or code does not read, is refused: as every_version when no other one reads.
+    /// Why version n of entry, whose file or code does not read, is refused.
     fn refusal(&self, entry: &Entry, n: i64) -> NotRead {
-        let unreadable = self.unreadable(entry);
-        if entry.versions.iter().any(|v| !unreadable.contains(&v.n)) {
-            return NotRead::version(&entry.id, n);
+        self.all_lost(entry).unwrap_or_else(|| NotRead::version(&entry.id, n))
+    }
+
+    /// every_version's refusal when no version of entry reads; the current one is tried first, and the first that reads
+    /// ends the search.
+    fn all_lost(&self, entry: &Entry) -> Option<NotRead> {
+        if entry.versions.iter().rev().any(|v| self.reads(&entry.id, v.n)) {
+            return None;
         }
         let listed = entry.versions.iter().map(|v| v.n.to_string());
-        NotRead::every_version(&entry.id, &in_order(listed.chain(entry.lost.clone()).collect()))
+        let lost = in_order(listed.chain(entry.lost.clone()).collect());
+        Some(NotRead::every_version(&entry.id, &lost))
+    }
+
+    /// Version n's file and its code, if it was written as code, read.
+    fn reads(&self, id: &str, n: i64) -> bool {
+        read_form(&self.file(id, n)).is_some() && read_code(&self.code_file(id, n)).is_some()
     }
 
     /// code when version n of id was written as code, else form.
@@ -212,7 +229,7 @@ impl Library {
         self.root.join(id).join(format!("{n}.code.json"))
     }
 
-    /// Every saved version with this content, archived strategies included.
+    /// Every saved version with this content, archived strategies included; none of a strategy that cannot be opened.
     pub fn saved_as(&self, strategy_hash: &str) -> Vec<SavedRef> {
         let entries = self.listed().entries;
         let saved = entries.iter().flat_map(|e| e.versions.iter().map(move |v| (e, v)));

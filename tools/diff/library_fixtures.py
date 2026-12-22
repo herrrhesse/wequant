@@ -405,6 +405,10 @@ def _twin_library(twin: Path) -> None:
     _save(twin, "only-version", SHORT | {"top_n": 19}, name="只有一版")
     for top_n in (20, 21):
         _save(twin, "both-versions", SHORT | {"top_n": top_n})
+    service.strategy_archive(service.ArchiveRequest(id="both-versions"), _context(twin))
+    for top_n in (22, 23):
+        _save(twin, "first-version", SHORT | {"top_n": top_n})
+    _save(twin, "only-code", CODE.replace("0.2", "0.3"))
     _save(twin, "code-not-utf8", CODE)
     _save(twin, "code-not-utf8", CODE + "\n")
     _pool(twin, "p-same", "同一份", LISTED)
@@ -435,9 +439,11 @@ def _damage(home: Path) -> None:
     (strategies / "version-not-utf8" / "2.json").write_bytes(b'{"top_n": "\xff"}\n')
     (strategies / "version-lost" / "2.json").write_bytes(b'{"top_n": 5')
     (strategies / "only-version" / "1.json").write_bytes(b"")
-    for n in (1, 2):
+    for n in (1, 2, 10):  # meta.json does not list 10
         (strategies / "both-versions" / f"{n}.json").write_bytes(b"")
-    (strategies / "code-not-utf8" / "2.code.json").write_bytes(b'{"top_n": "\xff"}\n')
+    (strategies / "first-version" / "1.json").write_bytes(b"")
+    for id, n in (("code-not-utf8", 2), ("only-code", 1)):  # their forms read
+        (strategies / id / f"{n}.code.json").write_bytes(b'{"top_n": "\xff"}\n')
     lost = strategies / "versions-lost"
     (lost / "2.json").write_bytes(b'{"top_n": NaN}\n')
     (lost / "3.json").write_bytes(b'{"top_n": 3, "note": "\\ud800"}\n')
@@ -462,7 +468,13 @@ def _damage(home: Path) -> None:
 
 
 # Of the damaged home: strategies the App cannot open, with the versions it names; versions it cannot open.
-ALL_LOST = {"all-lost": ["1", "2", "10"], "all-lost-no-meta": ["1"], "only-version": ["1"], "both-versions": ["1", "2"]}
+ALL_LOST = {
+    "all-lost": ["1", "2", "10"],
+    "all-lost-no-meta": ["1"],
+    "both-versions": ["1", "2", "10"],
+    "only-code": ["1"],
+    "only-version": ["1"],
+}
 UNREADABLE = {
     "version-not-json": [2],
     "version-not-utf8": [2],
@@ -470,7 +482,9 @@ UNREADABLE = {
     "versions-lost": [2, 3, 10],
     "code-not-utf8": [2],
     "only-version": [1],
-    "both-versions": [1, 2],
+    "both-versions": [1, 2, 10],
+    "first-version": [1],
+    "only-code": [1],
 }
 
 
@@ -569,6 +583,7 @@ def _validated(twin: Path) -> list[dict]:
             {"saved": {"id": "version-not-json", "n": 1}},
             {"saved": {"id": "meta-only"}},
             {"strategy": TWIN_SAME},
+            {"strategy": SHORT | {"top_n": 14}},  # version 2 of version-not-json, which meta.json vouches for
             {"strategy": _stocks(LISTED, "p-same")},
         ],
         "unknown_pool": [
@@ -584,7 +599,13 @@ def _validated(twin: Path) -> list[dict]:
         case = _ask("strategy_validate", {"saved": {"id": id}})
         answer = _with(_python(case, twin), lambda value, id=id: value["warnings"].insert(0, _left_out(id)))
         found.append(_row(case, answer, "meta_rebuilt"))
-    for id, n in (("version-not-json", 2), ("version-not-utf8", 2), *((id, None) for id in ALL_LOST)):
+    # the content of strategies that cannot be opened: saved nowhere; only-code's form reads, which is all this needs
+    lost = [{"strategy": SHORT | {"top_n": n}} for n in (19, 20, 21)] + [{"saved": {"id": "only-code"}}]
+    for case in (_ask("strategy_validate", body) for body in lost):
+        answer = _with(_python(case, twin), lambda value: value["saved_as"].clear())
+        found.append(_row(case, answer, "hash_mismatch"))
+    unopened = [(id, None) for id in ALL_LOST if id != "only-code"]
+    for id, n in (("version-not-json", 2), ("version-not-utf8", 2), *unopened):
         found.append(
             _row(_ask("strategy_validate", {"saved": {"id": id}}), _unopened(id, n, ["saved"]), "hash_mismatch")
         )
@@ -595,15 +616,19 @@ def _validated(twin: Path) -> list[dict]:
 
 def _listed(twin: Path) -> list[dict]:
     """strategy_list and strategy_versions: the twin's, naming what the App cannot open."""
-    unopened = [
-        {"id": "all-lost", "name": None, "code": "hash_mismatch", "hint": ALL_LOST_HINT},
-        {"id": "all-lost-no-meta", "name": None, "code": "hash_mismatch", "hint": ALL_LOST_HINT},
-        {"id": "meta-newer", "name": "新版策略", "code": "bad_file", "hint": NEWER_HINT},
-    ]
+    names = {"both-versions": "both-versions", "only-code": "only-code", "only-version": "只有一版"}  # by meta.json
+    lost = {"code": "hash_mismatch", "hint": ALL_LOST_HINT}
+    unopened = [{"id": id, "name": names.get(id)} | lost for id in ALL_LOST]
+    unopened.append({"id": "meta-newer", "name": "新版策略", "code": "bad_file", "hint": NEWER_HINT})
+    unopened.sort(key=lambda row: row["id"])
+
+    def left(value: dict) -> None:
+        value.update(rows=[row for row in value["rows"] if row["id"] not in ALL_LOST], unreadable=unopened)
+
     found = []
     for body in ({}, {"archived": True}):
         case = _ask("strategy_list", body)
-        answer = _with(_python(case, twin), lambda value: value.update(unreadable=unopened))
+        answer = _with(_python(case, twin), left)
         found.append(_row(case, answer, "hash_mismatch"))
     for entry in Library(twin / "strategies").entries():
         case, numbers = _ask("strategy_versions", {"id": entry.id}), UNREADABLE.get(entry.id, [])
