@@ -16,6 +16,42 @@ use serde::{Deserialize, Serialize};
 /// An object's keys in their order.
 pub type Object = IndexMap<String, JsonValue>;
 
+/// A tree's canonical form (wq_core's Value) as free JSON; a form holds no NaN, infinity or int beyond i64.
+pub fn of_form(form: &wq_core::expr::Value) -> JsonValue {
+    use wq_core::expr::Value;
+    match form {
+        Value::Null => JsonValue::Null,
+        Value::Bool(b) => JsonValue::Bool(*b),
+        Value::Int(n) => JsonValue::Number((*n).into()),
+        Value::BigInt(digits) => digits
+            .parse::<f64>()
+            .ok()
+            .and_then(serde_json::Number::from_f64)
+            .map_or(JsonValue::Null, JsonValue::Number),
+        Value::Float(x) => serde_json::Number::from_f64(*x).map_or(JsonValue::Null, JsonValue::Number),
+        Value::Str(s) => JsonValue::String(s.clone()),
+        Value::List(items) => JsonValue::Array(items.iter().map(of_form).collect()),
+        Value::Dict(pairs) => JsonValue::Object(pairs.iter().map(|(k, v)| (k.clone(), of_form(v))).collect()),
+    }
+}
+
+/// The Python value of free JSON, as a form for wq_core::expr (an int beyond u64 is a float here already).
+pub fn form_of(json: &JsonValue) -> wq_core::expr::Value {
+    use wq_core::expr::Value;
+    match json {
+        JsonValue::Null => Value::Null,
+        JsonValue::Bool(b) => Value::Bool(*b),
+        JsonValue::Number(n) => match (n.as_i64(), n.as_u64()) {
+            (Some(i), _) => Value::Int(i),
+            (None, Some(u)) => Value::BigInt(u.to_string()),
+            (None, None) => Value::Float(n.as_f64().unwrap_or(f64::NAN)),
+        },
+        JsonValue::String(s) => Value::Str(s.clone()),
+        JsonValue::Array(items) => Value::List(items.iter().map(form_of).collect()),
+        JsonValue::Object(pairs) => Value::Dict(pairs.iter().map(|(k, v)| (k.clone(), form_of(v))).collect()),
+    }
+}
+
 /// Any JSON value; its schema is {} under $defs/JsonValue.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum JsonValue {
@@ -230,6 +266,71 @@ impl<'de> Visitor<'de> for JsonVisitor {
             object.insert(k, v);
         }
         Ok(JsonValue::Object(object))
+    }
+}
+
+/// A typed request read from the validated value itself: serde_json's text reader stops at 128 levels, short of the
+/// 255 pydantic validates (a form of formula format), and serde_json's Value would sort an object's keys.
+impl<'de> Deserializer<'de> for JsonValue {
+    type Error = de::value::Error;
+
+    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        match self {
+            JsonValue::Null => visitor.visit_unit(),
+            JsonValue::Bool(b) => visitor.visit_bool(b),
+            JsonValue::Number(n) => match (n.as_i64(), n.as_u64()) {
+                (Some(i), _) => visitor.visit_i64(i),
+                (None, Some(u)) => visitor.visit_u64(u),
+                (None, None) => visitor.visit_f64(n.as_f64().unwrap_or(f64::NAN)),
+            },
+            JsonValue::String(s) => visitor.visit_string(s),
+            JsonValue::Array(items) => visitor.visit_seq(de::value::SeqDeserializer::new(items.into_iter())),
+            JsonValue::Object(pairs) => visitor.visit_map(de::value::MapDeserializer::new(pairs.into_iter())),
+        }
+    }
+
+    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        match self {
+            JsonValue::Null => visitor.visit_none(),
+            value => visitor.visit_some(value),
+        }
+    }
+
+    fn deserialize_newtype_struct<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        visitor.visit_newtype_struct(self)
+    }
+
+    /// A unit variant is its name; another, an object of one key, as serde_json writes them.
+    fn deserialize_enum<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        _variants: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        match self {
+            JsonValue::String(s) => visitor.visit_enum(de::IntoDeserializer::into_deserializer(s)),
+            JsonValue::Object(pairs) => visitor.visit_enum(de::value::MapAccessDeserializer::new(
+                de::value::MapDeserializer::new(pairs.into_iter()),
+            )),
+            other => other.deserialize_any(visitor),
+        }
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf unit unit_struct seq tuple
+        tuple_struct map struct identifier ignored_any
+    }
+}
+
+impl<'de> de::IntoDeserializer<'de, de::value::Error> for JsonValue {
+    type Deserializer = JsonValue;
+
+    fn into_deserializer(self) -> JsonValue {
+        self
     }
 }
 

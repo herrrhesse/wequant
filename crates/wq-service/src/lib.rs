@@ -74,8 +74,13 @@ pub fn call_in(
         }
         false => Some(request),
     };
-    match respond(context, name, || request.map(PyValue::from).ok_or_else(too_deep)) {
-        Ok(json) => Ok(serde_json::from_str(&json).expect("a result is JSON")),
+    // The result is read back as pyjson reads a body: serde_json's reader stops at 128 levels, short of a tree's 256.
+    let answer = respond(context, name, || request.map(PyValue::from).ok_or_else(too_deep)).and_then(|json| {
+        pyjson::loads(&json)
+            .map_err(|e| ErrorBody::new(Exit::Internal, format!("the result does not read: {e}"), vec![], true))
+    });
+    match answer {
+        Ok(result) => Ok(result.to_serde()),
         Err(failure) => Err(serde_json::to_value(&failure).expect("an ErrorBody serializes")),
     }
 }

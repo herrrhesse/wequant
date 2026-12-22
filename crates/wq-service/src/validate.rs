@@ -698,6 +698,14 @@ fn python_digits(s: &str) -> Option<String> {
 
 const FLOAT_TYPE: &str = "Input should be a valid number";
 
+/// A str as pydantic's lax float reads it, or its error type and message.
+pub(crate) fn lax_float(s: &str) -> Result<f64, (&'static str, String)> {
+    match number(&PyValue::Str(s.to_string()), false) {
+        Ok(n) => Ok(n.as_f64()),
+        Err(error) => Err(error),
+    }
+}
+
 /// float: strict takes an int or a float; lax also a bool and a string of a number. Never NaN or an infinity
 /// (Model's allow_inf_nan=False).
 fn number(input: &PyValue, strict: bool) -> Check<Num> {

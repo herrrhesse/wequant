@@ -41,12 +41,43 @@ pub const VERSION_REASONS: &[(&str, &str)] = &[
 ];
 
 /// Answers the App gives where the Python version answers otherwise, each by its error code with why.
-pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[(
-    "not_json",
-    "a body nesting deeper than 1000 levels (wq_service::pyjson::MAX_DEPTH): json.loads reads 9,996 levels and fails \
-     past them with a plain-text 500; the App refuses past 1000 so that reading, checking and dropping a request stay \
-     well within a 2 MB stack",
-)];
+pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
+    (
+        "not_json",
+        "a body nesting deeper than 1000 levels (wq_service::pyjson::MAX_DEPTH): json.loads reads 9,996 levels and \
+         fails past them with a plain-text 500; the App refuses past 1000 so that reading, checking and dropping a \
+         request stay well within a 2 MB stack",
+    ),
+    (
+        "too_deep",
+        "formula text nesting a few hundred levels of parentheses, calls and signs (330 to 495, by their shape) fails \
+         Python's recursion (INTERNAL): the App reads 500 levels and refuses deeper ones (wq_core::formula::MAX_NESTING). \
+         A formula whose tree is 256 levels deep (about 100 on Windows) fails Python building formula check's answer, \
+         as pydantic validates its tree, a JsonValue, no deeper (INTERNAL): the App answers the check. A form nesting \
+         deeper than 9,996 levels (about 3,000 on Windows) fails expr check's json.loads (INTERNAL): the App reads on \
+         and answers as from_form refuses it",
+    ),
+    (
+        "needs_series",
+        "formula check of a formula with an unused line whose value is a quoted name that is no finite number ('abc', \
+         'inf'): Python's FormulaVariable takes the value as a float, so pydantic reads the text as a number and fails \
+         (INTERNAL); the App refuses the line as Python refuses the name used (a quoted name 'abc' cannot be computed \
+         with), at the quoted name",
+    ),
+    (
+        "bad_constant",
+        "formula check of a formula with an unused constant line that is not finite (1e999, 1e308*10, 1e999-1e999): \
+         Python's FormulaVariable refuses inf and nan (INTERNAL); the App refuses the line at its constant (A must be a \
+         finite number, not inf)",
+    ),
+    (
+        "needs_integer",
+        "formula format of a form with an int beyond u64 where an integer belongs (10**30): the App reads a JsonValue \
+         field's number as serde_json holds it, such an int as a float, so the form's error is needs_integer (must be an \
+         integer constant, not 1e+30) where Python's is out_of_range (must be at most 4611686018427387904, not \
+         1000000000000000000000000000000); both answer the request with exit 0",
+    ),
+];
 
 /// Issue kinds only the App records: its merge flags or skips rows where the Python merge stops for a decision, and only
 /// it refills empty cells from the raw layer (wq_store::roles::APP_ISSUE_KINDS, with their levels).

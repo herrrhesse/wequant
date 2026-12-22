@@ -1,5 +1,8 @@
-//! Python's text of values, where a file has to hold exactly what the Python version writes: repr of a float, and the
-//! JSON of a data_issues detail (wequant.data.issues.encode: json.dumps with sorted keys, ensure_ascii=False).
+//! Python's text of values, where a file or a message has to hold exactly what the Python version writes: repr of a
+//! float and of a str, and the JSON of a data_issues detail (wequant.data.issues.encode: json.dumps with sorted keys,
+//! ensure_ascii=False).
+
+use crate::pyunicode::is_printable;
 
 /// repr(x) of a float: the shortest text that reads back as x, in exponent form below 1e-4 and from 1e16 on.
 pub fn repr_float(x: f64) -> String {
@@ -32,6 +35,43 @@ pub fn repr_float(x: f64) -> String {
         }
     };
     format!("{sign}{text}")
+}
+
+/// repr(s): single quotes unless s has one and no double quote, backslash escapes, \x/\u/\U for what
+/// str.isprintable() refuses.
+pub fn repr_str(s: &str) -> String {
+    let quote = if s.contains('\'') && !s.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push(quote);
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            c if c == quote => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if !is_printable(c) => {
+                let n = u32::from(c);
+                if n < 0x100 {
+                    out.push_str(&format!("\\x{n:02x}"));
+                } else if n < 0x10000 {
+                    out.push_str(&format!("\\u{n:04x}"));
+                } else {
+                    out.push_str(&format!("\\U{n:08x}"));
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out.push(quote);
+    out
 }
 
 /// The shortest digits that read back as x (finite, not negative) and the exponent of the first. Of two such texts
@@ -132,7 +172,7 @@ fn text(value: &Json) -> String {
 
 /// A JSON string as json.dumps writes it with ensure_ascii=False: only the quote, the backslash and control
 /// characters escaped.
-fn quoted(s: &str) -> String {
+pub fn quoted(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
     for c in s.chars() {

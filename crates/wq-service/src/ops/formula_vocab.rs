@@ -1,12 +1,15 @@
 //! formula vocab (formula_vocab.py, S4.1): every function and field a formula can use, in Chinese, the TDX names it
 //! refuses and why, and examples, for the formula editor's completion and help.
 //!
-//! The tables are formula_vocab.py's and formula/names.py's, in their order, the Chinese copied as it is. The names
-//! tables belong to the formula language (wq-core, P4); they move there when it is ported.
+//! The tables are formula_vocab.py's, in their order, the Chinese copied as it is; the names a formula can use and
+//! refuses are the formula language's (wq_core::formula::names).
+
+use wq_core::formula::names::{
+    ALIASES, DRAWING, FAMILY_FUNCTIONS, FIELD_NAMES, FUTURE_NAMES, NO_DATA, PERIOD_FUNCTIONS, UNSUPPORTED,
+};
 
 use crate::Context;
 use crate::hints::MISSING;
-use crate::json::JsonValue;
 use crate::models::{
     FieldUnit, FormulaCategory, FormulaExample, FormulaField, FormulaFunction, FormulaRole, Period, RefusedCode,
     RefusedName, Returns, Vocab, VocabRequest,
@@ -325,9 +328,6 @@ pub const FUNCTION_TEXT: &[(&str, FormulaCategory, &str, Returns, &str, &str)] =
     ),
 ];
 
-/// alias -> function.
-pub const ALIASES: &[(&str, &str)] = &[("EXPMA", "EMA"), ("IFF", "IF")];
-
 /// text name -> (unit, category, sentence).
 pub const FIELD_TEXT: &[(&str, FieldUnit, FormulaCategory, &str)] = &[
     ("OPEN", FieldUnit::Yuan, C::Price, "开盘价，后复权"),
@@ -390,201 +390,6 @@ pub const FIELD_TEXT: &[(&str, FieldUnit, FormulaCategory, &str)] = &[
     ),
     ("DELISTING", FieldUnit::Bool, C::Status, "处于退市整理期"),
 ];
-
-/// formula/names.py FIELD_NAMES: every name a formula reads a field by -> (the expression's key, its form as JSON).
-pub const FIELD_NAMES: &[(&str, &str, &str)] = &[
-    ("OPEN", "\"adj_open\"", "\"adj_open\""),
-    ("HIGH", "\"adj_high\"", "\"adj_high\""),
-    ("LOW", "\"adj_low\"", "\"adj_low\""),
-    ("CLOSE", "\"adj_close\"", "\"adj_close\""),
-    ("PRECLOSE", "\"adj_preclose\"", "\"adj_preclose\""),
-    ("RAW_OPEN", "\"open\"", "\"open\""),
-    ("RAW_HIGH", "\"high\"", "\"high\""),
-    ("RAW_LOW", "\"low\"", "\"low\""),
-    ("RAW_CLOSE", "\"close\"", "\"close\""),
-    ("RAW_PRECLOSE", "\"preclose\"", "\"preclose\""),
-    ("VOL", "[\"DIV\",\"volume\",100.0]", "[\"DIV\", \"volume\", 100.0]"),
-    ("RAW_VOLUME", "\"volume\"", "\"volume\""),
-    ("AMOUNT", "\"amount\"", "\"amount\""),
-    ("ADJ_OPEN", "\"adj_open\"", "\"adj_open\""),
-    ("ADJ_HIGH", "\"adj_high\"", "\"adj_high\""),
-    ("ADJ_LOW", "\"adj_low\"", "\"adj_low\""),
-    ("ADJ_CLOSE", "\"adj_close\"", "\"adj_close\""),
-    ("ADJ_PRECLOSE", "\"adj_preclose\"", "\"adj_preclose\""),
-    ("FACTOR", "\"factor\"", "\"factor\""),
-    ("LIMIT_UP_PRICE", "\"limit_up_price\"", "\"limit_up_price\""),
-    ("LIMIT_DOWN_PRICE", "\"limit_down_price\"", "\"limit_down_price\""),
-    ("LIMIT_UP", "\"limit_up\"", "\"limit_up\""),
-    ("LIMIT_DOWN", "\"limit_down\"", "\"limit_down\""),
-    ("LIMIT_LOCKED", "\"limit_locked\"", "\"limit_locked\""),
-    ("LIMIT_KNOWN", "\"limit_known\"", "\"limit_known\""),
-    ("ST", "\"st\"", "\"st\""),
-    ("ST_KNOWN", "\"st_known\"", "\"st_known\""),
-    ("LIST_DAYS", "\"list_days\"", "\"list_days\""),
-    ("DELISTING", "\"delisting\"", "\"delisting\""),
-    ("O", "\"adj_open\"", "\"adj_open\""),
-    ("H", "\"adj_high\"", "\"adj_high\""),
-    ("L", "\"adj_low\"", "\"adj_low\""),
-    ("C", "\"adj_close\"", "\"adj_close\""),
-    ("V", "[\"DIV\",\"volume\",100.0]", "[\"DIV\", \"volume\", 100.0]"),
-    ("VOLUME", "[\"DIV\",\"volume\",100.0]", "[\"DIV\", \"volume\", 100.0]"),
-    ("AMO", "\"amount\"", "\"amount\""),
-];
-
-/// formula/names.py FUTURE_NAMES (a set: sorted where it is listed).
-pub const FUTURE_NAMES: &[&str] = &[
-    "BACKSET",
-    "BARSNEXT",
-    "CONST",
-    "CURRBARSCOUNT",
-    "DCLOSE",
-    "DHIGH",
-    "DLOW",
-    "DOPEN",
-    "DRAWLINE",
-    "DVOL",
-    "FILTERX",
-    "ISLASTBAR",
-    "PEAK",
-    "PEAKBARS",
-    "REFX",
-    "REFXV",
-    "TOTALBARSCOUNT",
-    "TROUGH",
-    "TROUGHBARS",
-    "XMA",
-    "ZIG",
-    "ZIGA",
-];
-
-/// formula/names.py NO_DATA: name -> the data it needs (hints.MISSING says it in Chinese).
-pub const NO_DATA: &[(&str, &str)] = &[
-    ("FINANCE", "financial statements"),
-    ("FINVALUE", "financial statements"),
-    ("FINONE", "financial statements"),
-    ("GPJYVALUE", "financial statements"),
-    ("GPJYONE", "financial statements"),
-    ("DYNAINFO", "real-time quotes"),
-    ("CAPITAL", "share capital"),
-    ("TOTALCAPITAL", "share capital"),
-    ("INDEXC", "market index bars"),
-    ("INDEXO", "market index bars"),
-    ("INDEXH", "market index bars"),
-    ("INDEXL", "market index bars"),
-    ("INDEXV", "market index bars"),
-    ("INDEXA", "market index bars"),
-    ("INDEXADV", "market index bars"),
-    ("INDEXDEC", "market index bars"),
-    ("ADVANCE", "advancing and declining counts"),
-    ("DECLINE", "advancing and declining counts"),
-    ("BUYVOL", "tick trades"),
-    ("SELLVOL", "tick trades"),
-    ("ISBUYORDER", "tick trades"),
-    ("WINNER", "chip distribution"),
-    ("LWINNER", "chip distribution"),
-    ("PWINNER", "chip distribution"),
-    ("COST", "chip distribution"),
-    ("COSTEX", "chip distribution"),
-    ("PPART", "chip distribution"),
-    ("HYZSCODE", "industries and sectors"),
-    ("HYBLOCK", "industries and sectors"),
-    ("GNBLOCK", "industries and sectors"),
-    ("INBLOCK", "industries and sectors"),
-    ("BLOCKSETNUM", "industries and sectors"),
-    ("DATE", "dates and times"),
-    ("TIME", "dates and times"),
-    ("YEAR", "dates and times"),
-    ("MONTH", "dates and times"),
-    ("DAY", "dates and times"),
-    ("WEEKDAY", "dates and times"),
-    ("HOUR", "dates and times"),
-    ("MINUTE", "dates and times"),
-    ("PERIOD", "dates and times"),
-    ("CODE", "codes and names"),
-    ("SETCODE", "codes and names"),
-    ("STKNAME", "codes and names"),
-    ("STKINDI", "codes and names"),
-];
-
-pub const UNSUPPORTED: &[&str] = &[
-    "SQRT",
-    "POW",
-    "EXP",
-    "LOG",
-    "MOD",
-    "INTPART",
-    "ROUND",
-    "FLOOR",
-    "CEILING",
-    "SIN",
-    "COS",
-    "TAN",
-    "ASIN",
-    "ACOS",
-    "ATAN",
-    "SIGN",
-    "REVERSE",
-    "MEMA",
-    "DMA",
-    "TMA",
-    "AMA",
-    "TRMA",
-    "FORCAST",
-    "DEVSQ",
-    "VAR",
-    "VARP",
-    "COVAR",
-    "RELATE",
-    "BETA",
-    "RANGE",
-    "LONGCROSS",
-    "UPNDAY",
-    "DOWNNDAY",
-    "NDAY",
-    "LAST",
-    "TFILTER",
-    "FILTER",
-    "SAR",
-    "SARTURN",
-    "HOD",
-    "LOD",
-    "SUMBARS",
-    "BARSSINCE",
-    "BARSSINCEN",
-    "ISUP",
-    "ISDOWN",
-    "ISEQUAL",
-    "CONST2",
-    "ZTPRICE",
-    "DTPRICE",
-];
-
-pub const DRAWING: &[&str] = &[
-    "DRAWTEXT",
-    "DRAWTEXT_FIX",
-    "DRAWICON",
-    "DRAWKLINE",
-    "DRAWBAND",
-    "DRAWNUMBER",
-    "DRAWNUMBER_FIX",
-    "DRAWSL",
-    "DRAWGBK",
-    "STICKLINE",
-    "POLYLINE",
-    "PLOYLINE",
-    "PARTLINE",
-    "FILLRGN",
-    "BUY",
-    "SELL",
-    "BUYSHORT",
-    "SELLSHORT",
-    "TIPS",
-    "DRAWNULL",
-];
-
-pub const PERIOD_FUNCTIONS: &[&str] = &["WEEK", "MONTH"];
-
-pub const FAMILY_FUNCTIONS: &[&str] = &["MEMBER", "BOARD", "EXCHANGE"];
 
 /// (title, description, text, period, role, complete).
 pub const EXAMPLES: &[(&str, &str, &str, Period, FormulaRole, bool)] = &[
@@ -662,32 +467,33 @@ pub fn formula_vocab(_: VocabRequest, _: &Context) -> Answer<Vocab> {
             category,
             description: text.to_string(),
             example: example.to_string(),
-            tdx: !PERIOD_FUNCTIONS.contains(&name)
-                && !FAMILY_FUNCTIONS.contains(&name)
+            tdx: !PERIOD_FUNCTIONS.iter().any(|(n, _)| *n == name)
+                && !FAMILY_FUNCTIONS.iter().any(|(n, _)| *n == name)
                 && !["CODES", "TS_RANK", "CORR"].contains(&name)
                 && category != FormulaCategory::CrossSection,
         })
         .collect();
-    let field = |name: &str| {
+    let reads = |name: &str| {
         FIELD_NAMES
             .iter()
-            .find(|(n, _, _)| *n == name)
+            .find(|(n, _)| *n == name)
             .expect("a field's text names a field")
+            .1
     };
     let fields = FIELD_TEXT
         .iter()
         .map(|&(name, unit, category, text)| {
-            let (_, key, form) = field(name);
+            let read = reads(name);
             FormulaField {
                 name: name.to_string(),
                 aliases: sorted(
                     FIELD_NAMES
                         .iter()
-                        .filter(|(a, k, _)| k == key && *a != name)
-                        .map(|(a, _, _)| *a)
+                        .filter(|(a, r)| *r == read && *a != name)
+                        .map(|(a, _)| *a)
                         .collect(),
                 ),
-                form: JsonValue::parse(form).expect("a field's form is JSON"),
+                form: crate::json::of_form(&read.expr().form()),
                 unit,
                 category,
                 description: text.to_string(),

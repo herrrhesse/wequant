@@ -19,7 +19,27 @@ pub enum PyValue {
     Dict(Vec<(String, PyValue)>),
 }
 
+/// Dropped without recursion: a form read from text (loads_form) may nest thousands of levels.
+impl Drop for PyValue {
+    fn drop(&mut self) {
+        let mut todo = Vec::new();
+        self.take_items(&mut todo);
+        while let Some(mut value) = todo.pop() {
+            value.take_items(&mut todo);
+        }
+    }
+}
+
 impl PyValue {
+    /// Move a list's or a dict's values into todo, leaving it empty.
+    fn take_items(&mut self, todo: &mut Vec<PyValue>) {
+        match self {
+            PyValue::List(items) => todo.append(items),
+            PyValue::Dict(pairs) => todo.extend(pairs.drain(..).map(|(_, v)| v)),
+            _ => {}
+        }
+    }
+
     /// Python's type name, as messages show it.
     pub fn type_name(&self) -> &'static str {
         match self {
@@ -344,13 +364,43 @@ fn utf8(mut bytes: &[u8]) -> Result<String, String> {
 }
 
 /// json.loads of a str (a body json.loads(bytes) decoded, see [`decode`]).
+/// The Python value json.loads gives, as a form for wq_core::expr; converted without recursion (loads_form).
+pub fn form(value: &PyValue) -> wq_core::expr::Value {
+    use wq_core::expr::Value;
+    fn split(value: &PyValue) -> Part<&PyValue, Value> {
+        Part::Leaf(match value {
+            PyValue::Null => Value::Null,
+            PyValue::Bool(b) => Value::Bool(*b),
+            PyValue::Int(i) => Value::Int(*i),
+            PyValue::BigInt(digits) => Value::BigInt(digits.clone()),
+            PyValue::Float(x) => Value::Float(*x),
+            PyValue::Str(s) => Value::Str(s.clone()),
+            PyValue::List(items) => return Part::List(items.iter().collect()),
+            PyValue::Dict(pairs) => return Part::Dict(pairs.iter().map(|(k, v)| (k.clone(), v)).collect()),
+        })
+    }
+    rebuild(value, split, Value::List, Value::Dict)
+}
+
+/// A body as json.loads reads it, refused past MAX_DEPTH levels.
 pub fn loads(text: &str) -> Result<PyValue, DecodeError> {
+    loads_within(text, MAX_DEPTH)
+}
+
+/// A form's JSON text as json.loads reads it, at any depth: Python reads 9,996 levels (about 3,000 on Windows, its C
+/// recursion limit there) and fails past them (a RecursionError, INTERNAL), and the App reads on
+/// (app_only::DIFFERENT_ANSWERS); its values are built, checked and dropped without recursion.
+pub fn loads_form(text: &str) -> Result<PyValue, DecodeError> {
+    loads_within(text, usize::MAX)
+}
+
+fn loads_within(text: &str, limit: usize) -> Result<PyValue, DecodeError> {
     let chars: Vec<char> = text.chars().collect();
     if chars.first() == Some(&'\u{feff}') {
-        let parser = Parser::new(&chars, text);
+        let parser = Parser::new(&chars, text, limit);
         return Err(parser.error("Unexpected UTF-8 BOM (decode using utf-8-sig)", 0));
     }
-    let parser = Parser::new(&chars, text);
+    let parser = Parser::new(&chars, text, limit);
     let start = parser.ws(0);
     let (value, end) = parser
         .scan(start)?
@@ -365,6 +415,8 @@ pub fn loads(text: &str) -> Result<PyValue, DecodeError> {
 struct Parser<'a> {
     s: &'a [char],
     text: &'a str,
+    /// The most lists and objects open at once.
+    limit: usize,
 }
 
 /// A list or an object being read: what it holds so far; an object also the key whose value is read next.
@@ -388,8 +440,8 @@ enum Next {
 type Scanned = Option<(PyValue, usize)>;
 
 impl<'a> Parser<'a> {
-    fn new(s: &'a [char], text: &'a str) -> Parser<'a> {
-        Parser { s, text }
+    fn new(s: &'a [char], text: &'a str, limit: usize) -> Parser<'a> {
+        Parser { s, text, limit }
     }
 
     fn error(&self, msg: &str, pos: usize) -> DecodeError {
@@ -422,13 +474,13 @@ impl<'a> Parser<'a> {
     /// scanner.scan_once: the value at idx and where it ends; None (StopIteration) when no value starts there.
     ///
     /// The lists and objects being read are kept on a stack of their own, not the thread's: Python's scanner recurses
-    /// once per level, which takes kilobytes of a debug build's stack. Past MAX_DEPTH open ones it fails too_deep.
+    /// once per level, which takes kilobytes of a debug build's stack. Past its limit of open ones it fails too_deep.
     fn scan(&self, mut idx: usize) -> Result<Scanned, DecodeError> {
         let mut open: Vec<Open> = Vec::new();
         loop {
             let (mut value, mut end) = match self.at(idx) {
                 Some(bracket @ ('{' | '[')) => {
-                    if open.len() == MAX_DEPTH {
+                    if open.len() == self.limit {
                         return Err(DecodeError::too_deep());
                     }
                     let opened = if bracket == '{' {
@@ -691,9 +743,9 @@ impl<'a> Parser<'a> {
 
 impl PyValue {
     fn negated(self, negative: bool) -> PyValue {
-        match self {
+        match &self {
             PyValue::BigInt(digits) if negative => PyValue::BigInt(format!("-{digits}")),
-            other => other,
+            _ => self,
         }
     }
 }
