@@ -414,6 +414,7 @@
   "data_status",
   "jobs_list",
   "labels",
+  "runs_list",
   "setup_status",
   "strategy_list",
   "strategy_save",
@@ -882,6 +883,7 @@
   "data_resolve_list",
   "data_status",
   "expr_indicators",
+  "formula_format",
   "formula_vocab",
   "fs_list",
   "jobs_list",
@@ -894,6 +896,7 @@
   "storage_usage",
   "strategy_code_reference",
   "strategy_list",
+  "strategy_schedule",
   "strategy_show",
   "strategy_templates",
   "strategy_validate"
@@ -1188,6 +1191,7 @@
   "strategy_validate"
  ],
  "flows.spec.ts › storage: an old version in use is announced and one click goes back; a pinned version says so; a run exports and imports": [
+  "@upload",
   "data_calendar",
   "data_delistings",
   "data_issues",
@@ -1200,6 +1204,7 @@
   "jobs_list",
   "labels",
   "runs_export",
+  "runs_import",
   "runs_list",
   "runs_pin",
   "runs_show",
@@ -2193,6 +2198,7 @@
   "jobs_start",
   "labels",
   "runs_export",
+  "runs_import",
   "runs_list",
   "runs_show",
   "settings_show",
