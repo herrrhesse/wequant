@@ -178,19 +178,35 @@ def test_one_writer_at_a_time(tmp_path):
     appfmt.Writer(tmp_path / "app").close()
 
 
-def _rust_kinds(name: str) -> dict[str, str | None]:
-    """wq-store's table of issue kinds called name (roles.rs): kind -> level, as wequant names levels."""
-    rust = (fixture.REPO / "crates" / "wq-store" / "src" / "roles.rs").read_text("utf-8")
-    block = re.search(rf"pub const {name}: &\[\(&str, IssueLevel\)\] = &\[(.*?)\];", rust, re.DOTALL).group(1)
-    names = {"Error": "error", "Suspicious": "suspicious", "Notice": "notice", "None": None}
-    return {k: names[v] for k, v in re.findall(r'\("(\w+)", IssueLevel::(\w+)\)', block)}
+def _rust_kinds(name: str) -> dict[str, tuple]:
+    """wq-store's table of issue kinds called name (issue_kinds.rs), in its order: kind -> (table, state, anomaly,
+    level), as wequant names classes and levels."""
+    rust = (fixture.REPO / "crates" / "wq-store" / "src" / "issue_kinds.rs").read_text("utf-8")
+    block = re.search(rf"pub const {name}: &\[IssueKind\] = &\[(.*?)\n\];", rust, re.DOTALL).group(1)
+    row = r'kind\("(\w+)", "(\w+)", (true|false), (None|Some\(A::(\w+)\)), L::(\w+)\)'
+    levels = {"Error": "error", "Suspicious": "suspicious", "Notice": "notice", "None": None}
+    return {
+        kind: (table, state == "true", anomaly.lower() if anomaly else None, levels[level])
+        for kind, table, state, _, anomaly, level in re.findall(row, block)
+    }
 
 
-def test_wq_store_knows_every_issue_kind_at_its_level():
-    """Candidates are judged by levels from wq-store's own table of kinds: it must be wequant's."""
+def test_wq_store_knows_every_issue_kind_as_wequant_does():
+    """Candidates are judged by levels, and the panel excludes days by classes, from wq-store's own table of kinds: it
+    must be wequant's, in its order."""
     from wequant.data.schema import ISSUE_KINDS
 
-    assert _rust_kinds("ISSUE_KINDS") == {k: v.level for k, v in ISSUE_KINDS.items()}
+    wanted = [(k, (v.table, v.state, v.anomaly, v.level)) for k, v in ISSUE_KINDS.items()]
+    assert list(_rust_kinds("ISSUE_KINDS").items()) == wanted
+
+
+def test_wq_store_s_levels_and_actions_without_an_anomaly_are_wequant_s():
+    from wequant.data.schema import LEVELS, NOT_ANOMALOUS_ACTIONS
+
+    rust = (fixture.REPO / "crates" / "wq-store" / "src" / "issue_kinds.rs").read_text("utf-8")
+    for name, python in (("LEVELS", LEVELS), ("NOT_ANOMALOUS_ACTIONS", NOT_ANOMALOUS_ACTIONS)):
+        block = re.search(rf"pub const {name}: [^=]+= &?\[(.*?)\];", rust, re.DOTALL).group(1)
+        assert tuple(re.findall(r'"(\w+)"', block)) == python, name
 
 
 def test_the_app_s_own_issue_kinds_are_none_of_wequant_s():
@@ -199,19 +215,21 @@ def test_the_app_s_own_issue_kinds_are_none_of_wequant_s():
 
     app = _rust_kinds("APP_ISSUE_KINDS")
     assert app and not set(app) & set(ISSUE_KINDS)
+    assert not any(state for _, state, _, _ in app.values()), "an App kind is never a state"
 
 
-def test_the_labels_of_the_app_s_issue_kinds_name_the_tables_its_merge_records_them_in():
-    """labels (wq-service) lists each kind of wq-store's App table once, with a table of the merge's flag table."""
+def test_the_app_s_issue_kinds_are_labelled_and_name_the_tables_its_merge_records_them_in():
+    """labels (wq-service) names each kind of wq-store's App table once, in its order, and wq-store gives each a table
+    of the merge's flag table."""
     crates = fixture.REPO / "crates"
     labels = (crates / "wq-service" / "src" / "ops" / "labels.rs").read_text("utf-8")
-    block = re.search(r"pub const APP_ISSUE_KINDS: &\[AppIssueKind\] = &\[(.*?)\n\];", labels, re.DOTALL).group(1)
-    labelled = re.findall(r'\(\s*"(\w+)",\s*"(\w+)",', block)
+    block = re.search(r"pub const APP_ISSUE_KIND_TEXT: &\[Entry\] = &\[(.*?)\n\];", labels, re.DOTALL).group(1)
+    labelled = re.findall(r'\(\s*"(\w+)",', block)
     flags = (crates / "wq-data" / "src" / "merge" / "flags.rs").read_text("utf-8")
     recorded = set(re.findall(r'\("(\w+)", "(\w+)", "\w+"\)', flags))
     app = _rust_kinds("APP_ISSUE_KINDS")
-    assert sorted(kind for kind, _ in labelled) == sorted(app)
-    assert {(kind, table) for kind, table in recorded if kind in app} == set(labelled)
+    assert labelled == list(app)
+    assert {(kind, table) for kind, table in recorded if kind in app} == {(k, v[0]) for k, v in app.items()}
 
 
 def test_the_format_numbers_are_wq_store_s_and_another_format_is_refused_by_its_number(demo, tmp_path):

@@ -23,6 +23,7 @@ use crate::check::read_check;
 use crate::date;
 use crate::error::{At, Error, Result, format_error};
 use crate::fields;
+use crate::issue_kinds::{IssueLevel, issue_level};
 use crate::lock::WriteLock;
 use crate::read::{Store, read_manifest, read_version};
 use crate::version::{CANDIDATE, Manifest, Mark, MarkedBy, RELIABLE, RuledOut, Why};
@@ -96,97 +97,6 @@ fn issues_of(root: &Path, id: u64) -> Result<Vec<Issue>> {
         .ok_or_else(|| format_error(&root.join(format!("versions/{id}.json")), "has no issues file"))?;
     let path = root.join(&entry.path);
     parse_issues(&path, &std::fs::read(&path).at(&path)?)
-}
-
-/// How much an issue kind taints the data it marks (wequant.data.schema ISSUE_KINDS: an anomaly's level).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum IssueLevel {
-    /// The data contradicted the exchange's and was corrected or dropped by an approved, evidenced resolution.
-    Error,
-    Suspicious,
-    Notice,
-    /// Not an anomaly: no cell a run reads is affected.
-    None,
-}
-
-impl IssueLevel {
-    /// Its name as wequant writes levels (error, suspicious, notice); None for IssueLevel::None.
-    pub fn name(self) -> Option<&'static str> {
-        match self {
-            IssueLevel::Error => Some("error"),
-            IssueLevel::Suspicious => Some("suspicious"),
-            IssueLevel::Notice => Some("notice"),
-            IssueLevel::None => None,
-        }
-    }
-}
-
-/// Every data_issues kind and its level, as wequant.data.schema.ISSUE_KINDS has them (a test compares the two).
-pub const ISSUE_KINDS: &[(&str, IssueLevel)] = &[
-    ("adj_blip", IssueLevel::Suspicious),
-    ("amount_carried", IssueLevel::Error),
-    ("amount_mismatch", IssueLevel::Suspicious),
-    ("average_price", IssueLevel::Error),
-    ("bar_added", IssueLevel::Notice),
-    ("bar_unconfirmed", IssueLevel::Suspicious),
-    ("before_first_bar", IssueLevel::None),
-    ("close_preclose_off", IssueLevel::Suspicious),
-    ("duplicate_code", IssueLevel::None),
-    ("event_added", IssueLevel::Notice),
-    ("event_missing", IssueLevel::Suspicious),
-    ("event_step_off", IssueLevel::Suspicious),
-    ("event_unconfirmed", IssueLevel::Suspicious),
-    ("event_unimplied", IssueLevel::Suspicious),
-    ("invalid_member_code", IssueLevel::None),
-    ("limit_breach", IssueLevel::Notice),
-    ("no_bars", IssueLevel::None),
-    ("off_scale", IssueLevel::Suspicious),
-    ("own_price_order", IssueLevel::Error),
-    ("own_row_dropped", IssueLevel::Suspicious),
-    ("preclose_mismatch", IssueLevel::Suspicious),
-    ("preclose_odd", IssueLevel::Error),
-    ("price_mismatch", IssueLevel::Error),
-    ("price_noted", IssueLevel::Notice),
-    ("price_unverified", IssueLevel::Suspicious),
-    ("removed_security", IssueLevel::None),
-    ("snapshot_truncated", IssueLevel::Suspicious),
-    ("stale_volume", IssueLevel::Error),
-    ("step_mismatch", IssueLevel::Suspicious),
-    ("tradestatus_conflict", IssueLevel::Suspicious),
-    ("volume_mismatch", IssueLevel::Suspicious),
-    ("volume_noted", IssueLevel::Notice),
-    ("volume_truncated", IssueLevel::Error),
-    ("volume_unverified", IssueLevel::Suspicious),
-];
-
-/// The kinds only the App's merge records (wq-data's merge::flags), none of them wequant's: each at the level of the
-/// wequant kind nearest in meaning (docs/app-format.md, "data_issues 的级别").
-pub const APP_ISSUE_KINDS: &[(&str, IssueLevel)] = &[
-    ("amount_differs", IssueLevel::Suspicious),
-    ("basic_malformed", IssueLevel::Notice),
-    ("code_malformed", IssueLevel::None),
-    ("duplicate_row", IssueLevel::Suspicious),
-    ("factor_unusable", IssueLevel::Notice),
-    ("index_row_malformed", IssueLevel::Suspicious),
-    ("members_unusable", IssueLevel::Suspicious),
-    ("outside_span", IssueLevel::Suspicious),
-    ("price_differs", IssueLevel::Suspicious),
-    ("price_missing", IssueLevel::Suspicious),
-    ("price_order", IssueLevel::Error),
-    ("row_malformed", IssueLevel::Suspicious),
-    ("source_differs", IssueLevel::Suspicious),
-    ("status_malformed", IssueLevel::Suspicious),
-    ("turn_malformed", IssueLevel::None),
-    ("volume_differs", IssueLevel::Suspicious),
-];
-
-/// The level of an issue kind, wequant's or the App's; None for a kind this WeQuant does not know.
-pub fn issue_level(kind: &str) -> Option<IssueLevel> {
-    ISSUE_KINDS
-        .iter()
-        .chain(APP_ISSUE_KINDS)
-        .find(|(k, _)| *k == kind)
-        .map(|&(_, level)| level)
 }
 
 /// The error-level rows of after that before does not have (by table, code, date and kind): the ones recorded since.

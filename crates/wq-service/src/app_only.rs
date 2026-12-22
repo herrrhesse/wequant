@@ -119,9 +119,9 @@ pub const HINTS: &[(&str, Option<&str>, &str, &str)] = &[
 ];
 
 /// Issue kinds only the App records: its merge flags or skips rows where the Python merge stops for a decision, and only
-/// it refills empty cells from the raw layer (wq_store::roles::APP_ISSUE_KINDS, with their levels).
+/// it refills empty cells from the raw layer (wq_store::issue_kinds::APP_ISSUE_KINDS, with their levels).
 pub fn issue_kinds() -> impl Iterator<Item = &'static str> {
-    wq_store::roles::APP_ISSUE_KINDS.iter().map(|(kind, _)| *kind)
+    wq_store::issue_kinds::APP_ISSUE_KINDS.iter().map(|k| k.kind)
 }
 
 const APP_TITLE: &str = "WeQuant App models";

@@ -123,17 +123,24 @@ fn every_answer_only_the_app_gives_has_a_code_python_gives_too() {
 }
 
 #[test]
-fn labels_gives_each_app_issue_kind_its_wq_store_level() {
+fn labels_gives_each_app_issue_kind_its_wq_store_table_class_and_level() {
     let (answer, _) = call_body(&Context::default(), "labels", b"{}");
     let labels: Value = serde_json::from_str(&answer).unwrap();
-    for &(kind, level) in wq_store::roles::APP_ISSUE_KINDS {
+    for kind in wq_store::issue_kinds::APP_ISSUE_KINDS {
         let entries: Vec<&Value> = labels["issue_kinds"]
             .as_array()
             .unwrap()
             .iter()
-            .filter(|entry| entry["code"] == kind)
+            .filter(|entry| entry["code"] == kind.kind)
             .collect();
-        assert_eq!(entries.len(), 1, "{kind}");
-        assert_eq!(entries[0]["level"].as_str(), level.name(), "{kind}");
+        assert_eq!(entries.len(), 1, "{}", kind.kind);
+        assert_eq!(entries[0]["table"].as_str(), Some(kind.table), "{}", kind.kind);
+        assert_eq!(
+            entries[0]["anomaly"].as_str(),
+            kind.anomaly.map(|a| a.name()),
+            "{}",
+            kind.kind
+        );
+        assert_eq!(entries[0]["level"].as_str(), kind.level.name(), "{}", kind.kind);
     }
 }
