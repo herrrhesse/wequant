@@ -2153,6 +2153,27 @@
   "setup_status",
   "strategy_list"
  ],
+ "pool-deleted.spec.ts › 自定义名单: deleting the strategy's stock pool says it is deleted at once and after a reload, offers no update and no edit, and the strategy keeps its list": [
+  "data_resolve_list",
+  "data_securities",
+  "data_status",
+  "expr_indicators",
+  "formula_check",
+  "formula_vocab",
+  "jobs_list",
+  "labels",
+  "pools_delete",
+  "pools_list",
+  "pools_save",
+  "pools_show",
+  "screen",
+  "setup_status",
+  "strategy_list",
+  "strategy_save",
+  "strategy_schedule",
+  "strategy_show",
+  "strategy_validate"
+ ],
  "reads.spec.ts › 个股: each read that fails is said where its result would be, and nothing is said to be missing because of it": [
   "data_bars",
   "data_calendar",
