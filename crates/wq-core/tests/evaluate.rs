@@ -6,10 +6,10 @@ mod common;
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
-use common::decode;
+use common::{Scratch, copy_dir, decode};
 use serde_json::Value as Json;
 use wq_core::expr::{Cache, Expr, Grid, evaluate, evaluate_all, from_form, panel_key, vocab};
 use wq_core::panel::{Load, Panel, PanelError};
@@ -37,41 +37,6 @@ fn fixture() -> &'static Path {
 
 fn expected() -> Json {
     serde_json::from_str(&fs::read_to_string(fixture().join("expected.json")).unwrap()).unwrap()
-}
-
-/// A copy of the fixture's data directory: opening a version writes its reader lock, which must not land in the
-/// source tree.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Scratch {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let to = std::env::temp_dir().join(format!("wq-evaluate-{name}-{}-{nanos}", std::process::id()));
-        copy_dir(&fixture().join("data"), &to);
-        Scratch(to)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn copy_dir(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_dir(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), &target).unwrap();
-        }
-    }
 }
 
 fn strings(found: &Json) -> Vec<String> {
@@ -180,7 +145,7 @@ fn mismatch(grid: &Grid, result: &Json) -> Option<String> {
 /// give one the other's grid.
 #[test]
 fn every_expression_alone_gets_python_s_grid() {
-    let copy = Scratch::new("singles");
+    let copy = Scratch::of(&fixture().join("data"), "singles");
     let store = Store::open(&copy.0).unwrap();
     let cache = Cache::default();
     let mut failed = Vec::new();
@@ -198,7 +163,7 @@ fn every_expression_alone_gets_python_s_grid() {
 
 #[test]
 fn roots_sharing_subtrees_and_seeds_get_python_s_grids() {
-    let copy = Scratch::new("roots");
+    let copy = Scratch::of(&fixture().join("data"), "roots");
     let store = Store::open(&copy.0).unwrap();
     for case in expected()["panels"].as_array().unwrap() {
         let panel = load(&store, &case["load"]).unwrap();
@@ -222,7 +187,7 @@ fn roots_sharing_subtrees_and_seeds_get_python_s_grids() {
 
 #[test]
 fn the_cache_counts_and_keeps_as_python_s() {
-    let copy = Scratch::new("cache");
+    let copy = Scratch::of(&fixture().join("data"), "cache");
     let store = Store::open(&copy.0).unwrap();
     for sequence in expected()["cache"].as_array().unwrap() {
         let panel = load(&store, &sequence["load"]).unwrap();
@@ -250,7 +215,10 @@ fn the_cache_counts_and_keeps_as_python_s() {
 /// its id or its directory.
 #[test]
 fn one_cache_tells_apart_versions_of_the_same_id() {
-    let (first, second) = (Scratch::new("first"), Scratch::new("second"));
+    let (first, second) = (
+        Scratch::of(&fixture().join("data"), "first"),
+        Scratch::of(&fixture().join("data"), "second"),
+    );
     commit_changing_close(&first.0, 100);
     commit_changing_close(&second.0, 200);
     let ma = expr(&serde_json::json!([{"list": 3}, "MA", "close", {"int": "5"}]));
@@ -281,7 +249,7 @@ fn one_cache_tells_apart_versions_of_the_same_id() {
 /// A root the cache holds for the panel is read from it, not computed: a grid planted under its key comes back.
 #[test]
 fn a_cached_root_is_read_not_computed() {
-    let copy = Scratch::new("planted");
+    let copy = Scratch::of(&fixture().join("data"), "planted");
     let store = Store::open(&copy.0).unwrap();
     let panel = Panel::load(&store, Load::default()).unwrap();
     let ma = expr(&serde_json::json!([{"list": 3}, "MA", "close", {"int": "5"}]));

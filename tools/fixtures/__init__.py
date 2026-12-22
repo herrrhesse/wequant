@@ -44,6 +44,7 @@ FIXTURES = {
     "merge": Fixture("crates/wq-data/tests/merge-fixtures", "tools.diff.merge_fixtures:write"),
     "panel": Fixture("crates/wq-core/tests/panel-fixtures", "tools.diff.panel_fixtures:write"),
     "rules": Fixture("crates/wq-rules/tests/fixtures", "tools.diff.rules_fixtures:write"),
+    "section": Fixture("crates/wq-core/tests/section-fixtures", "tools.diff.section_fixtures:write"),
     "service": Fixture("crates/wq-service/tests/fixtures", "tools.diff.service_types:write_fixture"),
     "store": Fixture("crates/wq-store/tests/fixtures/demo-small", "tools.app_export.fixture:build"),
 }

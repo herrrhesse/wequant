@@ -140,6 +140,29 @@ impl Sell {
     }
 }
 
+/// A funnel step: a condition, or a group, which has no expression and combines its members by mode. Chain steps
+/// narrow the funnel; a group's members do not.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step<'a> {
+    pub name: &'a str,
+    pub expr: Option<&'a Expr>,
+    pub members: Vec<&'a str>,
+    pub mode: &'static str,
+    pub chain: bool,
+}
+
+impl<'a> Step<'a> {
+    fn condition(condition: &'a Condition, chain: bool) -> Step<'a> {
+        Step {
+            name: &condition.name,
+            expr: Some(&condition.expr.expr),
+            members: Vec::new(),
+            mode: "all",
+            chain,
+        }
+    }
+}
+
 /// Who may be held, how they rank, how many, how often and at what weights.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Strategy {
@@ -195,6 +218,37 @@ impl Strategy {
     /// The strategy a form describes: SpecErrors of every field error, else of every rule across fields broken.
     pub fn from_form(form: &Value) -> Result<Strategy, FormError> {
         parse_form(form).map_err(|raised| raised.into_form_error())
+    }
+
+    /// The enabled filter steps in funnel order: a condition, or a group's enabled conditions then the group.
+    pub fn steps(&self) -> Vec<Step<'_>> {
+        let mut steps = Vec::new();
+        for item in &self.filters {
+            match item {
+                Filter::Condition(c) if c.enabled => steps.push(Step::condition(c, true)),
+                Filter::Group(g) if g.enabled => {
+                    let enabled: Vec<&Condition> = g.conditions.iter().filter(|c| c.enabled).collect();
+                    if enabled.is_empty() {
+                        continue;
+                    }
+                    steps.extend(enabled.iter().map(|c| Step::condition(c, false)));
+                    steps.push(Step {
+                        name: &g.name,
+                        expr: None,
+                        members: enabled.iter().map(|c| c.name.as_str()).collect(),
+                        mode: g.mode,
+                        chain: true,
+                    });
+                }
+                _ => {}
+            }
+        }
+        steps
+    }
+
+    /// The enabled factors, in order.
+    pub fn ranking(&self) -> Vec<&Factor> {
+        self.factors.iter().filter(|f| f.enabled).collect()
     }
 
     /// Its canonical form: plain JSON with defaults left out.
