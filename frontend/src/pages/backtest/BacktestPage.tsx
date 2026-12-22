@@ -6,14 +6,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { commandOf, modelDefaults, useCall, useCallMutation } from "../../api/client";
 import { INDEX_CHOICES, indexName } from "../../components/IndexSeg";
 import { NEWEST_RUNS, noRunOf } from "../../runs/latest";
-import { DELISTING_AUTO, NO_BENCHMARK, PRICE_NAMES, runName, SETTING_NAMES } from "../../runs/compare";
+import { NO_BENCHMARK, PRICE_NAMES, runName, SETTING_NAMES } from "../../runs/compare";
 import { cancelJob, finished, useJob } from "../../api/jobs";
 import { jobView } from "../../api/jobstate";
-import type { DataSpec, ErrorBody, ExecutionSpec, JobInfo, RunRow } from "../../api/types.gen";
+import type { BacktestRequest, DataSpec, ErrorBody, ExecutionSpec, JobInfo, RunRow } from "../../api/types.gen";
+import { Choice } from "../../components/Choice";
 import { NumInput } from "../../components/NumInput";
 import { Problem, ReadFailed } from "../../components/Problem";
 import { StatusBar } from "../../components/StatusBar";
 import { useElapsed } from "../../hooks";
+import { t } from "../../i18n";
 import { useLabels, type LabelBook } from "../../labels";
 import { href, type Route } from "../../router";
 import { draftGap, readPageDraft } from "../../strategy/pageDraft";
@@ -82,7 +84,6 @@ export function BacktestPage({ route }: { route: BacktestRoute }) {
 }
 
 function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null; chosen: string; onChoose: (key: string) => void; onStarted: (id: number) => void }) {
-  const L = useLabels();
   const ui = useUi();
   const defaults = modelDefaults("BacktestRequest");
   const list = useCall("strategy_list", {});
@@ -112,8 +113,8 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
   const from = start || first;
   const to = end || last;
   const subject = chosen === "__draft" ? (draft && !gap ? { strategy: draft.spec } : null) : chosen ? { saved: { id: chosen } } : null;
-  const request = subject && from && to ? { ...subject, start: from, end: to, cash: Number(cash), execution, data, benchmark: benchmark || null, save: true } : null;
-  const ex = (k: keyof ExecutionSpec, v: unknown) => setExecution({ ...execution, [k]: v });
+  const request: BacktestRequest | null = subject && from && to ? { ...subject, start: from, end: to, cash: Number(cash), execution, data, benchmark: benchmark || null, save: true } : null;
+  const ex = <K extends keyof ExecutionSpec>(k: K, v: ExecutionSpec[K]) => setExecution({ ...execution, [k]: v });
   // A number field as typed: "0." stays while typing (Number("0.") is 0, which rewrote the field), and an emptied
   // field means the default again.
   const exNum = (k: "commission_rate" | "min_commission" | "slippage_bps") => (v: number | null) => ex(k, v ?? (defaults.execution as ExecutionSpec)[k]);
@@ -175,7 +176,7 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
           disabled={!request || begin.isPending}
           onClick={async () => {
             if (!request) return;
-            const j = await begin.mutateAsync({ kind: "backtest", request: request as never });
+            const j = await begin.mutateAsync({ kind: "backtest", request: { ...request } });
             onStarted(j.id);
           }}
         >
@@ -204,13 +205,7 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
         <div className="row">
           <label className="field">
             {SETTING_NAMES.price}
-            <select className="select" value={execution.price ?? "open"} onChange={(e) => ex("price", e.target.value)}>
-              {Object.entries(PRICE_NAMES).map(([k, name]) => (
-                <option key={k} value={k}>
-                  {name}
-                </option>
-              ))}
-            </select>
+            <Choice label={SETTING_NAMES.price} value={execution.price ?? "open"} names={PRICE_NAMES} onChange={(v) => ex("price", v)} />
           </label>
           <label className="field">
             {SETTING_NAMES.commission_rate}
@@ -226,14 +221,7 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
           </label>
           <label className="field">
             {SETTING_NAMES.delisting}
-            <select className="select" value={execution.delisting ?? "auto"} onChange={(e) => ex("delisting", e.target.value)}>
-              <option value="auto">{DELISTING_AUTO}</option>
-              {["write_down", "exit", "hold"].map((k) => (
-                <option key={k} value={k}>
-                  {L.of("delisting_treatments", k)}
-                </option>
-              ))}
-            </select>
+            <Choice label={SETTING_NAMES.delisting} value={execution.delisting ?? "auto"} names={t.runs.delistingModes} onChange={(v) => ex("delisting", v)} />
           </label>
         </div>
       )}
@@ -241,7 +229,7 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
       <ReadFailed of={[list, calendar]} />
       {ui.dev && request && (
         <div className="dev-row">
-          <button type="button" className="dev-btn" onClick={() => void navigator.clipboard?.writeText(commandOf("backtest", request as never))}>
+          <button type="button" className="dev-btn" onClick={() => void navigator.clipboard?.writeText(commandOf("backtest", request))}>
             复制回测命令
           </button>
         </div>

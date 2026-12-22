@@ -1,5 +1,6 @@
 """The fixture of what wq-service reads from a data root: its versions (data_status), saved strategies (strategy_list,
-_versions, _show, _summary, _validate, _schedule) and stock pools. Data roots Python builds, every version exported to
+_versions, _show, _summary, _validate, _schedule) and stock pools, and of the strategy texts and files checked beside
+them (code_fixtures). Data roots Python builds, every version exported to
 the App format with the same reason and time, their strategies/ and pools/ copied byte for byte, and Python's answers
 in them.
 
@@ -40,6 +41,7 @@ import polars as pl
 from tools import demo_home
 from tools.app_export.export import export
 from tools.app_export.fixture import STAMP, STAMPED, keep
+from tools.diff import code_fixtures
 from tools.diff.service_types import Case, python_answer
 from wequant import service
 from wequant.canonical import digest, document
@@ -107,7 +109,7 @@ BACKFILLED = {
 
 
 def write(out: Path) -> None:
-    """Write the fixture into out: homes/<name>/ (App data roots) and cases.json."""
+    """Write the fixture into out: homes/<name>/ (App data roots), cases.json and words.json."""
     with tempfile.TemporaryDirectory(prefix="wq-library-fixture-", ignore_cleanup_errors=True) as scratch:
         scratch = Path(scratch)
         cases = []
@@ -123,6 +125,8 @@ def write(out: Path) -> None:
         asked = _scope_requests() + _library_requests(csi300) + _status_requests()  # strategies beyond its data
         cases += _cases("csi300", csi300, asked + _schedule_requests() + _schedule_refusals())
         cases += _beyond_the_days(csi300)
+        cases += _cases("csi300", csi300, code_fixtures.with_data())
+        cases += [_row(*found, "csi300") for found in code_fixtures.differing(csi300)]
         csi300_app = _app(csi300, scratch / "csi300-app")
         _install(csi300_app, csi300, out / "homes" / "csi300")
 
@@ -159,12 +163,15 @@ def write(out: Path) -> None:
             shutil.copytree(demo / part, out / "homes" / "bare" / part)
         asked = [Case(name, b"{}") for name in ("strategy_list", "jobs_list", "runs_list", "data_calendar")]
         asked += [_ask("data_index_bars", {"codes": ["000300.SH"]}), *_status_requests(), _schedule({})]
-        cases += _cases("bare", bare, asked)
+        cases += _cases("bare", bare, asked + code_fixtures.without_data())
         for name, broken in (("broken-data", _break_version), ("no-securities", _drop_securities)):
             cases += _cases(name, bare, _data_requests(), differs="no_store")
+            cases += [_row(*found, name) for found in code_fixtures.unreadable(bare, code_fixtures.UNREADABLE[name])]
             _install(csi300_app, demo, out / "homes" / name)
             broken(out / "homes" / name)
         gc.collect()
+    words = json.dumps(code_fixtures.word_characters())
+    (out / "words.json").write_text(words + "\n", "utf-8", newline="\n")
     text = json.dumps(cases, indent=1, ensure_ascii=False) + "\n"
     (out / "cases.json").write_text(text, "utf-8", newline="\n")
 

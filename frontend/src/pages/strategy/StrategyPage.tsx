@@ -16,11 +16,12 @@ import { useLabels } from "../../labels";
 import { follows, setFollow } from "../../local";
 import { href, type Route } from "../../router";
 import { strategyLoc } from "../../strategy/locate";
-import { PAGE_DRAFT as DRAFT, writePageDraft } from "../../strategy/pageDraft";
+import { PAGE_DRAFT as DRAFT, mendedDraft, writePageDraft } from "../../strategy/pageDraft";
 import { blank } from "../../strategy/model";
 import { unreadableOf } from "../../strategy/unreadable";
 import { useUi } from "../../ui";
-import { FactorsCard, FiltersCard, ScopeCard, TradeCard, type Err } from "./Editor";
+import { FactorsCard, FiltersCard, ScopeCard, TradeCard } from "./Editor";
+import { ErrPlaces, OtherErrors, type Err } from "./ErrText";
 import { History } from "./History";
 import { MyStrategies } from "./MyStrategies";
 import { draftGeneration, leftOver, NewStrategy, startCodeDraft } from "./NewStrategy";
@@ -170,7 +171,11 @@ function Loader({ id }: { id: string | null }) {
     const own = draft?.code !== undefined ? { code: draft.code, name: draft.name } : null;
     return <CodeEditor key={v ? `${v.id}/${v.n}` : `new/${draftGeneration()}`} origin={origin} savedCode={code} initial={own} opened={opened} />;
   }
-  return <Editor key={saved.data ? `${saved.data.id}/${saved.data.n}` : "new"} origin={origin} savedSpec={saved.data?.strategy ?? blank()} opened={opened} />;
+  return (
+    <ErrPlaces>
+      <Editor key={saved.data ? `${saved.data.id}/${saved.data.n}` : "new"} origin={origin} savedSpec={saved.data?.strategy ?? blank()} opened={opened} />
+    </ErrPlaces>
+  );
 }
 
 const NONE: Warning[] = [];
@@ -205,7 +210,7 @@ function withOpened(live: Warning[], opened: Warning[], asRead: boolean): Warnin
 function storedDraft(origin: Origin | null): { spec: StrategySpec; name: string; code?: string } | null {
   try {
     const v = JSON.parse(localStorage.getItem(DRAFT) ?? "null") as { id: string | null; spec: StrategySpec; name: string; code?: string } | null;
-    return v && v.id === (origin?.id ?? null) ? { spec: v.spec, name: v.name, ...(typeof v.code === "string" ? { code: v.code } : {}) } : null;
+    return v && v.id === (origin?.id ?? null) ? { spec: mendedDraft(v.spec), name: v.name, ...(typeof v.code === "string" ? { code: v.code } : {}) } : null;
   } catch {
     return null;
   }
@@ -255,7 +260,7 @@ function Editor({ origin, savedSpec, opened }: { origin: Origin | null; savedSpe
   const apiErr = check.error instanceof ApiError && check.error.status === 422 && !notPorted(check.error) ? check.error : null;
   const errors: Err[] = (apiErr?.body.detail ?? []).map((d) => ({
     loc: strategyLoc(d.loc ?? []),
-    text: L.detail(d),
+    text: L.detail(d) || d.message,
     // A place in a formula's text: the formula editor underlines it and says it, the row need not repeat it.
     inFormula: !!d.position,
   }));
@@ -381,6 +386,7 @@ function Editor({ origin, savedSpec, opened }: { origin: Origin | null; savedSpe
             )}
           </div>
         </div>
+        <OtherErrors errors={errors} />
         {warnings.length > 0 && (
           <ul className="warn-list" aria-label="提示">
             {warnings.map((w, i) => (

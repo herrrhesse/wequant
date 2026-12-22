@@ -49,7 +49,11 @@ pub fn pool_drift(strategy: &Strategy, home: &Path) -> Option<PoolDrift> {
 /// for a scope the current version's data does not cover (S2.11). A data root whose current version does not read
 /// gives neither data warning, as one without data (app_only::DIFFERENT_ANSWERS, no_store).
 pub fn scope_warnings(strategy: &Strategy, home: &Path) -> Vec<Warning> {
-    let data = Data::read(home);
+    scope_warnings_on(strategy, Data::read(home).as_ref())
+}
+
+/// scope_warnings with the data read before, for a check of several strategies.
+pub(crate) fn scope_warnings_on(strategy: &Strategy, data: Option<&Data>) -> Vec<Warning> {
     let mut found = Vec::new();
     let pool = &strategy.pool;
     if let Some(index) = pool.index.filter(|index| LEGACY.contains(index)) {
@@ -61,7 +65,7 @@ pub fn scope_warnings(strategy: &Strategy, home: &Path) -> Vec<Warning> {
         let text = format!("the older scope option {name} is no longer offered to new strategies");
         found.push(warning("legacy_index", text, [("name", Param::Str(name.into()))]));
     }
-    if let (Some(stocks), Some(data)) = (&pool.stocks, &data) {
+    if let (Some(stocks), Some(data)) = (&pool.stocks, data) {
         found.extend(not_in_data(&stocks.codes, &data.stocks));
     }
     found.extend(data.and_then(|data| beyond_data(strategy, &data.layers)));
@@ -91,8 +95,10 @@ fn not_in_data(codes: &[String], stocks: &HashSet<String>) -> Option<Warning> {
     Some(warning("stocks_not_in_data", text, params))
 }
 
-/// What the data root's current version holds; None without one, or when it does not read.
-struct Data {
+/// What a version of the data holds.
+pub(crate) struct Data {
+    /// Its trading days.
+    pub days: usize,
     /// The stocks of its securities list.
     stocks: HashSet<String>,
     /// Its layers, widest first; never empty.
@@ -100,13 +106,21 @@ struct Data {
 }
 
 impl Data {
+    /// The data root's current version; None without one, or when it does not read.
     // TODO: once data_use_version is ported, stocks_not_in_data reads the version in use (pools._stocks), as Python
     // does; with a test. Until then the version in use is always the current one.
-    fn read(home: &Path) -> Option<Data> {
-        let store = Store::open(home).ok()?;
-        let securities = store.securities().ok()?;
-        let layers = scope::held(store.doc()).ok().filter(|layers| !layers.is_empty())?;
-        Some(Data {
+    pub fn read(home: &Path) -> Option<Data> {
+        Data::of(&Store::open(home).ok()?).ok()
+    }
+
+    pub fn of(store: &Store) -> wq_store::Result<Data> {
+        let securities = store.securities()?;
+        let layers = scope::held(store.doc()).map_err(wq_store::Error::Invalid)?;
+        if layers.is_empty() {
+            return Err(wq_store::Error::Invalid("the version's scope has no layer".into()));
+        }
+        Ok(Data {
+            days: store.calendar().len(),
             stocks: securities.iter().flatten().map(|s| s.code.clone()).collect(),
             layers,
         })

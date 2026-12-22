@@ -1,4 +1,5 @@
 // Chinese text of the screen (选股) and backtest (回测) pages.
+import type { ExecutionSpec } from "../api/types.gen";
 
 
 
@@ -158,7 +159,8 @@ export const runs = {
     delisting: "退市处理",
     failure_recovery: "减记回收比例",
   },
-  delistingModes: { auto: "按原因自动", write_down: "减记", sell_at_last_close: "按最后收盘价卖出", hold: "照旧持有" } as Record<string, string>,
+  /** The settings of 退市处理. What then happened to a holding (exit, ...) is another list: labels.delisting_treatments. */
+  delistingModes: { auto: "按原因自动", write_down: "减记", sell_at_last_close: "按最后收盘价卖出", hold: "照旧持有" } satisfies Record<NonNullable<ExecutionSpec["delisting"]>, string>,
   dataModes: { flag: "使用并标记", exclude_day: "剔除当天的异常数据" } as Record<string, string>,
   kpi: "指标",
   kpiNote: "没有值时写明原因。",

@@ -3,13 +3,13 @@
 
 use std::path::Path;
 
-use wq_core::strategy::summary::{Number, Part, sentence, summary};
-use wq_core::strategy::{FormError, Int, Key, SpecError, SpecErrors, Strategy, weight_shares};
+use wq_core::strategy::summary::{Part, sentence, summary};
+use wq_core::strategy::{FormError, Key, SpecError, SpecErrors, Strategy, weight_shares};
 
 use crate::Context;
 use crate::app_only::SAVED_BEYOND_HINT;
 use crate::error::usage;
-use crate::json::{self, JsonValue};
+use crate::json;
 use crate::library::{Entry, Library, NotRead, read_warnings};
 use crate::models::{
     ErrorBody, ErrorDetail, SavedStrategy, ShowRequest, StrategyCheck, StrategyInfo, StrategyList, StrategyListRequest,
@@ -20,7 +20,7 @@ use crate::operations::Answer;
 use crate::ops::homes::home;
 use crate::ops::pools::{pool_drift, scope_warnings};
 use crate::pyjson;
-use crate::types::{Exit, Loc, Param};
+use crate::types::{Exit, Loc};
 use crate::validate::validated;
 
 /// Check a strategy: its hash, canonical form, weight shares and the saved versions with the same content.
@@ -32,7 +32,7 @@ pub fn strategy_validate(request: StrategyRequest, context: &Context) -> Answer<
     warnings.extend(scope_warnings(&strategy, &home));
     Ok(StrategyCheck {
         form: spec_of(&strategy)?,
-        saved_as: library.saved_as(&found),
+        saved_as: library.listed().saved_as(&found),
         strategy_hash: found,
         weight_shares: weight_shares(&strategy).into_iter().collect(),
         warnings,
@@ -53,13 +53,6 @@ pub fn strategy_summary(request: StrategyRequest, context: &Context) -> Answer<S
 }
 
 fn summary_part(part: Part) -> SummaryPart {
-    let number = |number| match number {
-        Number::Int(Int::Small(n)) => Param::Int(n),
-        // none is beyond i64: a request's integers fit it, a version file's are checked (fits_a_request)
-        Number::Int(Int::Big(digits)) => Param::Float(digits.parse().unwrap_or(f64::INFINITY)),
-        Number::Float(x) => Param::Float(x),
-        Number::Text(text) => Param::Str(text),
-    };
     let fields = part.loc.into_iter();
     SummaryPart {
         loc: fields.map(|keys| keys.into_iter().map(Loc::from).collect()).collect(),
@@ -67,7 +60,7 @@ fn summary_part(part: Part) -> SummaryPart {
         params: part
             .params
             .into_iter()
-            .map(|(name, n)| (name, Some(number(n))))
+            .map(|(name, n)| (name, Some(n.into())))
             .collect(),
     }
 }
@@ -193,8 +186,10 @@ pub fn resolve(request: &StrategyRequest, library: &Library) -> Answer<(Strategy
 
 /// The core strategy of a StrategySpec; USAGE with every field error located under loc.
 pub fn to_strategy(spec: &StrategySpec, loc: &[&str]) -> Answer<Strategy> {
-    let form = json::form_of(&JsonValue::of(spec));
-    Strategy::from_form(&form).map_err(|error| refused(error, loc))
+    let text = serde_json::to_string(spec).expect("a strategy serializes");
+    // not serde_json's reader: it stops at 128 levels
+    let form = pyjson::loads(&text).expect("a strategy nests no deeper than its request");
+    Strategy::from_form(&pyjson::form(&form)).map_err(|error| refused(error, loc))
 }
 
 /// Refuse a version file's strategy, under loc, where a request giving it would be: at an int beyond 64 bits.
@@ -213,7 +208,7 @@ fn fits_a_request(strategy: &Strategy, loc: &[&str]) -> Answer<()> {
 }
 
 /// The strategy as the core reads it, every default filled in (StrategySpec.model_validate(strategy.form)).
-fn spec_of(strategy: &Strategy) -> Answer<StrategySpec> {
+pub(crate) fn spec_of(strategy: &Strategy) -> Answer<StrategySpec> {
     serde::Deserialize::deserialize(json::of_form(&strategy.form())).map_err(|e: serde::de::value::Error| {
         ErrorBody::new(Exit::Internal, format!("ValidationError: {e}"), Vec::new(), true)
     })
@@ -267,9 +262,9 @@ fn spec_detail(error: &SpecError, loc: &[&str]) -> ErrorDetail {
 }
 
 fn locate(prefix: &[&str], keys: &[Key]) -> Vec<Loc> {
-    let keys = keys.iter().map(|key| match key {
-        Key::Name(name) => Loc::Key(name.clone()),
-        Key::Index(i) => Loc::Index(*i as i64),
-    });
-    prefix.iter().map(|&k| Loc::Key(k.into())).chain(keys).collect()
+    prefix
+        .iter()
+        .map(|&k| Loc::from(k))
+        .chain(keys.iter().map(Loc::from))
+        .collect()
 }

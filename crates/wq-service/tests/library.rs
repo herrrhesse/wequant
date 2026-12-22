@@ -13,15 +13,16 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use wq_service::json::JsonValue;
+use wq_service::pyfmt::is_word;
 use wq_service::{Context, app_only, call_body};
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/library-fixtures")
 }
 
-/// The fixture's cases; a missing fixture fails the test (it is never skipped) and names the command that writes it.
-fn cases() -> Vec<Value> {
-    let path = fixtures().join("cases.json");
+/// A file of the fixture; a missing one fails the test (it is never skipped) and names the command that writes it.
+fn fixture<T: serde::de::DeserializeOwned>(name: &str) -> T {
+    let path = fixtures().join(name);
     let text = fs::read_to_string(&path).unwrap_or_else(|error| {
         panic!(
             "cannot read {}: {error}\nthe fixture is generated, not committed (D20); write it with\n    \
@@ -30,6 +31,10 @@ fn cases() -> Vec<Value> {
         )
     });
     serde_json::from_str(&text).unwrap()
+}
+
+fn cases() -> Vec<Value> {
+    fixture("cases.json")
 }
 
 /// The answer a case expects, its {home} the path the test reads that home at.
@@ -138,6 +143,39 @@ fn the_fixture_reads_every_kind_of_damaged_file() {
     for code in ["meta_rebuilt", "hash_mismatch", "unknown_pool", "bad_file", "no_store"] {
         assert!(differs(code) > 0, "{code}");
     }
+}
+
+/// A formula's name is made of the characters Python's re matches with \w, and an unknown field is told from others by
+/// them: of any script, as Python's Unicode has them.
+#[test]
+fn a_word_character_is_what_python_s_re_matches() {
+    let ranges: Vec<(u32, u32)> = fixture("words.json");
+    let python = |c: char| {
+        ranges
+            .iter()
+            .any(|&(first, last)| (first..=last).contains(&u32::from(c)))
+    };
+    let differ: Vec<char> = ('\0'..=char::MAX).filter(|&c| is_word(c) != python(c)).collect();
+    assert_eq!(differ, []);
+}
+
+/// An imported strategy gets another name where a saved one has its own, one the App cannot open too: the save after it
+/// would find the name taken.
+#[test]
+fn a_name_of_a_strategy_that_does_not_read_is_taken() {
+    let one = |name: &str| format!("{{\"name\": \"{name}\", \"strategy\": {{\"filters\": []}}}}");
+    let names = ["新版策略", "只有一版", "all-lost", "没有人用"];
+    let text = format!("[{}]", names.map(one).join(","));
+    let body = serde_json::json!({ "text": text, "file_name": "a.json" }).to_string();
+    let (answer, _) = call_body(&context("damaged"), "strategy_import_preview", body.as_bytes());
+    let answer: Value = serde_json::from_str(&answer).unwrap();
+    let given: Vec<&str> = answer["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(given, ["新版策略 (2)", "只有一版 (2)", "all-lost (2)", "没有人用"]);
 }
 
 /// The App's and Python's values of a field, for every case both answer.

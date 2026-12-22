@@ -25,6 +25,19 @@ pub enum Int {
 }
 
 impl Int {
+    /// An int from its digits, without a leading zero.
+    pub fn of_digits(digits: &str) -> Int {
+        digits.parse().map_or_else(|_| Int::Big(digits.to_string()), Int::Small)
+    }
+
+    /// float(n).
+    pub fn as_f64(&self) -> f64 {
+        match self {
+            Int::Small(n) => *n as f64,
+            Int::Big(digits) => digits.parse().expect("an int's digits"),
+        }
+    }
+
     pub fn value(&self) -> Value {
         match self {
             Int::Small(n) => Value::Int(*n),
@@ -48,8 +61,7 @@ impl Int {
                 let n = u128::from(n.unsigned_abs());
                 ((one + n / 2) / n) as f64 / one as f64
             }
-            Int::Small(n) => 1.0 / *n as f64,
-            Int::Big(digits) => 1.0 / digits.parse::<f64>().expect("an int's digits"),
+            n => 1.0 / n.as_f64(),
         }
     }
 

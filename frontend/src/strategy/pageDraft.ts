@@ -18,10 +18,19 @@ export interface PageDraft {
   code?: string;
 }
 
+/** A draft's settings without a weight formula that its weighting does not use. The strategy page once left one there,
+ * which the backend refuses and the page did not show: such a draft is good again as it is. */
+export function mendedDraft(spec: StrategySpec): StrategySpec {
+  return spec?.formula && spec.weighting !== "formula" ? { ...spec, formula: null } : spec;
+}
+
 export function readPageDraft(): PageDraft | null {
   try {
     const v = JSON.parse(localStorage.getItem(PAGE_DRAFT) ?? "null") as PageDraft | null;
-    return v && typeof v.spec === "object" && v.spec !== null ? v : null;
+    if (!v || typeof v.spec !== "object" || v.spec === null) return null;
+    const spec = mendedDraft(v.spec);
+    // The mended error was one of those counted.
+    return spec === v.spec ? v : { ...v, spec, errors: v.errors ? v.errors - 1 : v.errors };
   } catch {
     return null;
   }

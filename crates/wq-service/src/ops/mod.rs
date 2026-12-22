@@ -5,6 +5,8 @@
 //! runs_list, data_resolve_list).
 
 pub mod calendar;
+pub mod code;
+pub mod code_reference;
 pub mod data;
 pub mod expr;
 pub mod folder_check;
@@ -20,6 +22,8 @@ pub mod runs;
 pub mod schedule;
 pub mod status;
 pub mod strategies;
+pub mod strategy_files;
+pub mod templates;
 
 use crate::Context;
 use crate::models::{ExecutionSpec, SchemaRequest, ServiceSchema, StrategySchema, StrategySchemaRequest, StrategySpec};

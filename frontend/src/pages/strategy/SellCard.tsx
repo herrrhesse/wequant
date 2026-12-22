@@ -9,7 +9,8 @@ import { concerns, type Loc } from "../../strategy/locate";
 import { editSell, formulaExpr, sellOf, type SellSpec } from "../../strategy/formula";
 import { namesIn, uniqueName } from "../../strategy/model";
 import { ExprFormula, useExample } from "./ExprFormula";
-import type { EditorProps, Err } from "./Editor";
+import type { EditorProps } from "./Editor";
+import { ErrText, type Err } from "./ErrText";
 import { st } from "./text";
 
 type Num = "stop_loss" | "take_profit" | "trailing_stop" | "max_hold_days" | "min_hold_days" | "cooldown_days";
@@ -58,11 +59,7 @@ export function SellCard({ spec, edit, errors }: EditorProps) {
           {r.words[1]}
         </span>
         {L.help("sell_rules", r.code) && <span className="tiny muted sell-help">{L.help("sell_rules", r.code)}</span>}
-        {errs.map((e, i) => (
-          <span key={i} className="err-text">
-            {e.text}
-          </span>
-        ))}
+        <ErrText errors={errs} all />
       </div>
     );
   };
@@ -97,11 +94,7 @@ export function SellCard({ spec, edit, errors }: EditorProps) {
             {st.sell.keepOverStops}
           </label>
         )}
-        {errs.map((e, i) => (
-          <span key={i} className="err-text">
-            {e.text}
-          </span>
-        ))}
+        <ErrText errors={errs} all />
       </div>
     );
   };
@@ -122,11 +115,7 @@ export function SellCard({ spec, edit, errors }: EditorProps) {
         </div>
         <span className="small sub">{L.help("sell_modes", mode) || st.sell.modeHelp[mode]}</span>
         {mode === "rules" && !anySell && <span className="warnbox">{st.sell.needRule}</span>}
-        {modeErrs.map((e, i) => (
-          <span key={i} className="err-text">
-            {e.text}
-          </span>
-        ))}
+        <ErrText errors={modeErrs} all />
       </div>
       <div className="sell-rules">
         {RULES.map(numRule)}

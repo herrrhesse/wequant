@@ -123,8 +123,8 @@ pub const DIFFERENT_FIELDS: &[(&str, &str, &str)] = &[
 pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     (
         "not_json",
-        "a body nesting deeper than 1000 levels (wq_service::pyjson::MAX_DEPTH): json.loads reads 9,996 levels and \
-         fails past them with a plain-text 500; the App refuses past 1000 so that reading, checking and dropping a \
+        "a body nesting deeper than 500 levels (wq_service::pyjson::MAX_DEPTH): json.loads reads 9,996 levels and \
+         fails past them with a plain-text 500; the App refuses past 500 so that reading, checking and dropping a \
          request stay well within a 2 MB stack",
     ),
     (
@@ -134,7 +134,8 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          A strategy form whose formula nests that deep (a chain of 3,000 additions, say) fails Strategy.from_form the \
          same way; the App refuses it with too_deep at the formula. \
          A formula whose tree is 256 levels deep (about 100 on Windows) fails Python building formula check's answer, \
-         as pydantic validates its tree, a JsonValue, no deeper (INTERNAL): the App answers the check. A form nesting \
+         as pydantic validates its tree, a JsonValue, no deeper (INTERNAL): the App answers the check. Strategy \
+         code-check and import-preview of such formula texts and trees are the same. A form nesting \
          deeper than 9,996 levels (about 3,000 on Windows) fails expr check's json.loads (INTERNAL): the App reads on \
          and answers as from_form refuses it",
     ),
@@ -149,7 +150,9 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
         "bad_constant",
         "formula check of a formula with an unused constant line that is not finite (1e999, 1e308*10, 1e999-1e999): \
          Python's FormulaVariable refuses inf and nan (INTERNAL); the App refuses the line at its constant (A must be a \
-         finite number, not inf)",
+         finite number, not inf). An integer beyond any float (10**400) in a form given to formula format: Python \
+         answers with an error of that form; the App refuses the request at the integer in it (a constant must be a \
+         finite number, not 1000…)",
     ),
     (
         "needs_integer",
@@ -178,21 +181,62 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          has no such limit and takes it, or looks for a version of that number and refuses with another name and exit \
          code (unknown_version, version_not_kept, exit 3); the App refuses it at that field with exit 2, before it \
          checks the strategy as a whole. Where Python's own bounds refuse the integer, the App answers the same; a \
-         version number that fits 64 bits and is not there gets Python's answer",
+         version number that fits 64 bits and is not there gets Python's answer. Strategy code-check and \
+         import-preview say so at the integer in the text",
+    ),
+    (
+        "trial_failed",
+        "strategy code-check's trial screens the strategy on the data's last day: the App has no screen yet and says \
+         so (ops::code::NO_SCREEN). On data that does not read, which fails Python (INTERNAL), the App checks the text as \
+         without data and the trial's reason is what the folder check says of the folder (data_root_incomplete)",
+    ),
+    (
+        "not_a_choice",
+        "strategy code-check and import-preview of a list or an object where one of a few texts belongs (period: \
+         [\"week\"]) fail Python, which looks it up among the texts to suggest one (INTERNAL): the App refuses it with \
+         not_a_choice and no suggestion, as Python does a number there",
+    ),
+    (
+        "wrong_type",
+        "strategy code-check and import-preview of a text that Python takes for a number and then cannot read as one \
+         (\"²\", \"①\", \"--5\", more than 4300 digits) where a number belongs fail Python (INTERNAL): the App refuses \
+         it with wrong_type and no suggestion, as Python does any other text there",
+    ),
+    (
+        "json_bad_escape",
+        "half of a surrogate pair written as an escape (\\ud800) in a strategy's code or an imported file, which no \
+         answer in UTF-8 can hold: Python fails where the text appears in its answer (INTERNAL) and passes over it \
+         where it does not; the App refuses it at the escape with json_bad_escape (jsontext)",
+    ),
+    (
+        "json_bad_number",
+        "a hexadecimal number in a strategy's code or an imported file whose decimal form has more than 4300 digits, \
+         or whose percent is beyond any float: Python fails writing the number to suggest (INTERNAL); the App refuses it \
+         with json_bad_number and no suggestion",
+    ),
+    (
+        "band_large",
+        "an integer beyond 128 bits among a strategy code issue's params (1e300 read as a percent, 10**40 out of \
+         range), which Python writes with all its digits: the App writes it as a float (1e+300), the same number to \
+         any reader that holds numbers as floats, such as the page. Its text has every digit in both",
+    ),
+    (
+        "take_profit_as_percent",
+        "as band_large: an integer beyond 128 bits among the issue's params is written as a float",
     ),
     (
         "meta_rebuilt",
         "a saved strategy's meta.json that does not read as WeQuant writes it (not JSON, a key missing, a value of \
          another type, such as n 1.0): Python fails on most (INTERNAL) and reads some as they are; the App reads it as \
          missing, its versions rebuilt from their files, with meta_rebuilt. A version file meta.json does not list that \
-         does not read (not UTF-8 JSON of finite numbers, a lone surrogate, more than 1000 levels, a number beyond i64 \
+         does not read (not UTF-8 JSON of finite numbers, a lone surrogate, more than 500 levels, a number beyond i64 \
          in its name) fails Python (INTERNAL); the App leaves that version out, of saved_as too, and reading its \
          strategy says which (version_unreadable). Python's strategy validate of any strategy and its runs list fail \
          on such a file, as they read every saved strategy; the App's do not (wq_service::library)",
     ),
     (
         "hash_mismatch",
-        "a saved version whose file does not read (not UTF-8 JSON of finite numbers, a lone surrogate, more than 1000 \
+        "a saved version whose file does not read (not UTF-8 JSON of finite numbers, a lone surrogate, more than 500 \
          levels), or whose code file is not UTF-8, fails Python reading it (INTERNAL); the App refuses it with \
          hash_mismatch (x@2: its file cannot be read), and a hint naming the version. A saved strategy none of whose \
          versions reads is refused with the versions that do not (x: none of its version files can be read: 1、2), \
@@ -215,8 +259,9 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     (
         "no_store",
         "a data root whose current version does not read (its version file, its securities list) fails Python's scope \
-         warnings (INTERNAL): the App checks the strategy as on a data root without data, without stocks_not_in_data \
-         and scope_beyond_data; the data's own checks report the damage",
+         warnings (INTERNAL), and so strategy validate, code-check and import-preview: the App checks the strategy as \
+         on a data root without data, without stocks_not_in_data, scope_beyond_data and bars_beyond_data; the data's \
+         own checks report the damage",
     ),
     (
         "data_root_incomplete",
