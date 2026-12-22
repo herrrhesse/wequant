@@ -678,6 +678,28 @@ fn a_malformed_overrides_file_stops_the_rederive_and_writes_nothing() {
     assert_eq!(Store::open(root).unwrap().id(), 1);
 }
 
+/// Taken for no file, it would give every stock the user classified the rule's kind again.
+#[cfg(unix)]
+#[test]
+fn an_overrides_folder_that_may_not_be_opened_stops_the_rederive_and_writes_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let scratch = Scratch::copy(&fixtures().join("overrides").join("base"), "rederive-closed");
+    let root = &scratch.0;
+    let folder = root.join("overrides");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(root.join(delistings::OVERRIDES), OVERRIDDEN).unwrap();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).unwrap();
+    let stopped = merge::rederive(&Store::open(root).unwrap()).map(|plan| plan.base());
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+
+    match stopped {
+        Err(MergeError::Stop(stop)) => assert_eq!(stop.kind(), "overrides"),
+        other => panic!("the closed folder gave {other:?}"),
+    }
+    assert_eq!(Store::open(root).unwrap().id(), 1);
+}
+
 #[test]
 fn a_rederive_with_nothing_changed_keeps_every_file_the_adjustment_rows_included() {
     let scenario = fixtures().join("adjustment");

@@ -323,7 +323,7 @@ pub(crate) fn not_listed(error: NotRead) -> ErrorBody {
 
 /// A form's refusal as USAGE under loc. An ExprError outside any place in a formula's text (Python lets it through,
 /// INTERNAL) is refused at loc; a ValueError (MetricSpec's, which no strategy form reads) is Python's INTERNAL.
-fn refused(error: FormError, loc: &[&str]) -> ErrorBody {
+pub(crate) fn refused(error: FormError, loc: &[&str]) -> ErrorBody {
     match error {
         FormError::Spec(errors) => usage(spec_details(&errors, loc), errors.complete),
         FormError::Expr(error) => {
