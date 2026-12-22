@@ -114,23 +114,33 @@ fn answered(case: &Json, value: &Value, answers: &Json) -> Option<String> {
     (!differs.is_empty()).then(|| differs.join("; "))
 }
 
-/// The App refuses a case for its own limit: Python's errors (none when Python accepts) with one error added,
-/// out_of_range at place.
+/// The App refuses a case for its own limit, out_of_range at place, as one more field error: beside Python's field
+/// errors (none when Python accepts), in their place; alone where Python refused for a rule across fields, which waits
+/// for the fields (complete false); and where another error escapes (MetricSpec's ValueError), that error as Python's.
+/// An execution on its own raises its one error (complete), as a SpecError reads.
 fn beyond_limit(case: &Json, place: &[Key], found: &Result<(Value, Json), FormError>) -> Option<String> {
-    let Err(FormError::Spec(errors)) = found else {
-        return Some("not refused for the App's limit".into());
+    let python = case.get("error");
+    let error = match found {
+        Ok((value, _)) => return Some(format!("accepted as {}", canonical(value))),
+        Err(error) if python.is_some_and(|p| p.get("errors").is_none()) => {
+            return (error_json(error) != python_error(case)).then(|| error_json(error).to_string());
+        }
+        Err(error) => error,
+    };
+    let FormError::Spec(errors) = error else {
+        return Some(error_json(error).to_string());
     };
     let (limits, others): (Vec<&SpecError>, Vec<&SpecError>) = errors
         .errors
         .iter()
         .partition(|e| e.code == "out_of_range" && e.loc == place);
-    let python: Vec<Json> = case
-        .pointer("/error/errors")
-        .and_then(Json::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let fields: Vec<Json> = match python {
+        Some(p) if p["complete"] == false => p["errors"].as_array().unwrap().clone(),
+        _ => Vec::new(),
+    };
     let others: Vec<Json> = others.into_iter().map(spec_json).collect();
-    (limits.len() != 1 || others != python).then(|| error_json(found.as_ref().unwrap_err()).to_string())
+    let complete = place.len() == 1;
+    (limits.len() != 1 || others != fields || errors.complete != complete).then(|| error_json(error).to_string())
 }
 
 /// Where Python's recursion fails, the App's refusal: too_deep, and nothing else.

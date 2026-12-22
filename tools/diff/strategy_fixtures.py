@@ -328,7 +328,8 @@ def _picked() -> list[object]:
             "2026-W53", "2015-W53-1", "2024-W01-0", "2024-001", "0000-01-01", "0001-01-01", "9999-12-31", "2024-02-29",
             "2023-02-29", "2024-1-2", " 2024-01-02", "2024-01-02T00:00", "２０２４-01-02", "2024/01/02", "20240102xy",
             "2024010200", "2024W011xx", "2024-W01xx", "20240102é", "9999-W52-6", "0001-W01-1", "", "2024-W1",
-            "2024-w01", "+2024-01-02", "2024-13-01", "2024-00-10", "2024-12-00"]  # fmt: skip
+            "2024-w01", "+2024-01-02", "2024-13-01", "2024-00-10", "2024-12-00", "2024-01-02x", "2024-W01-1x",
+            "20240102xyz"]  # fmt: skip
     forms += [{"anchor": day} for day in days]
     for field in ("top_n", "backups", "every", "hold_rank", "band", "max_weight", "period", "weighting", "anchor"):
         forms += [{field: value} for value in (None, True, "1", 1.5, -1, 0, 10**400, [], float("nan"))]
@@ -398,7 +399,24 @@ def _backtest(rng: random.Random, strategies: list) -> object:
 
 def _backtests(rng: random.Random) -> list[object]:
     strategies = [form for _, form in examples()] + [{"anchor": "2020-06-01"}, {"top_n": 0}, {}]
-    return [_backtest(rng, strategies) for _ in range(1500)]
+    return _picked_backtests() + [_backtest(rng, strategies) for _ in range(1500)]
+
+
+def _picked_backtests() -> list[object]:
+    """-0.0 written back as 0.0, defaults written as ints, and the App's limits beside each kind of Python refusal:
+    field errors, a rule across fields (cash), and MetricSpec's ValueError before and after the execution."""
+    zeros = ("commission_rate", "min_commission", "slippage_bps", "failure_recovery")
+    beyond = {"commission_rate": 1e-300}
+    return [
+        {"strategy": {}, "metrics": {"risk_free_rate": -0.0, "tail_fraction": -0.0}},
+        {"strategy": {}, "execution": dict.fromkeys(zeros, -0.0)},
+        {"strategy": {}, "cash": 1000000, "benchmark": None, "metrics": {"periods_per_year": 10**30}},
+        {"strategy": {"anchor": "2021-01-04"}, "start": "2021-01-04", "end": "2021-01-04"},
+        {"strategy": {"top_n": 0}, "execution": {"slippage_bps": 1e-15}},
+        {"strategy": {}, "execution": beyond, "cash": 0.001},
+        {"strategy": {}, "execution": beyond, "metrics": {"tail_fraction": 1}},
+        {"strategy": {}, "metrics": {"tail_fraction": 1}, "execution": beyond},
+    ]
 
 
 def random_formula_text(rng: random.Random) -> str:
