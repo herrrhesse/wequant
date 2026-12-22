@@ -158,6 +158,15 @@ test("a draft an earlier version left with a formula beside 等权 saves as it i
   const left = { ...kept, top_n: 20, formula: { text: "1/C", period: "day" } };
   // Only the unused formula goes; everything else stays as it was left.
   const mended = { ...left, formula: null };
+  /** Open the strategy page on this draft of a new strategy. The editor open before writes its own draft when its check
+   * answers, which may be late: it is left first. */
+  const openNew = async (d: Record<string, unknown>) => {
+    await page.goto("#/data");
+    await expect(page.locator(".strat-bar")).toHaveCount(0);
+    await page.evaluate((v) => localStorage.setItem("wequant.strategy.draft", v), JSON.stringify({ id: null, ...d }));
+    await page.goto("#/strategy?new=1");
+    await expect(page.locator("#s-name")).toHaveValue(d.name as string);
+  };
   const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem("wequant.strategy.draft")!) as { id: string | null; name: string; spec: unknown });
   // The backend has never saved such a strategy: only a draft can be one.
   expect((await request.post("api/strategy_save", { data: { strategy: left, name: `不收-${STAMP}` } })).status()).toBe(422);
@@ -184,15 +193,12 @@ test("a draft an earlier version left with a formula beside 等权 saves as it i
   await expect(state).toHaveText("已保存");
   expect((await (await request.post("api/strategy_show", { data: { id } })).json()).strategy).toMatchObject({ top_n: 20, weighting: "equal", formula: null });
   // A new strategy's.
-  await page.evaluate((v) => localStorage.setItem("wequant.strategy.draft", v), JSON.stringify({ id: null, name: `新的旧草稿-${STAMP}`, spec: { ...left, top_n: 21 }, errors: 1 }));
-  await page.goto("#/strategy?new=1");
+  await openNew({ name: `新的旧草稿-${STAMP}`, spec: { ...left, top_n: 21 }, errors: 1 });
   await save.click();
   await expect(state).toHaveText("已保存");
   // A formula in use is no leftover: that draft stays whole.
   const used = { ...left, top_n: 22, weighting: "formula" };
-  await page.evaluate((v) => localStorage.setItem("wequant.strategy.draft", v), JSON.stringify({ id: null, name: "用着公式", spec: used }));
-  await page.goto("#/strategy?new=1");
-  await expect(page.locator("#s-name")).toHaveValue("用着公式");
+  await openNew({ name: "用着公式", spec: used });
   await expect(page.locator("#loc-formula textarea")).toHaveValue("1/C");
   await expect(save).toBeEnabled();
   expect((await stored()).spec).toEqual(used);
