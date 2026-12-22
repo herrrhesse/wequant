@@ -85,7 +85,8 @@ def write(out: Path) -> None:
         _install(app, demo, out / "homes" / "demo")
 
         csi300 = _home(scratch / "csi300", "csi300")
-        cases += _cases("csi300", csi300, _scope_requests() + _status_requests())
+        asked = _scope_requests() + _library_requests(csi300) + _status_requests()  # strategies beyond its data
+        cases += _cases("csi300", csi300, asked)
         csi300_app = _app(csi300, scratch / "csi300-app")
         _install(csi300_app, csi300, out / "homes" / "csi300")
 
@@ -361,6 +362,8 @@ def _twin_library(twin: Path) -> None:
     for id in ("version-lost", "versions-lost"):
         _save(twin, id, SHORT | {"top_n": 15})
     _save(twin, "only-version", SHORT | {"top_n": 19}, name="只有一版")
+    for top_n in (20, 21):
+        _save(twin, "both-versions", SHORT | {"top_n": top_n})
     _save(twin, "code-not-utf8", CODE)
     _save(twin, "code-not-utf8", CODE + "\n")
     _pool(twin, "p-same", "同一份", LISTED)
@@ -391,6 +394,8 @@ def _damage(home: Path) -> None:
     (strategies / "version-not-utf8" / "2.json").write_bytes(b'{"top_n": "\xff"}\n')
     (strategies / "version-lost" / "2.json").write_bytes(b'{"top_n": 5')
     (strategies / "only-version" / "1.json").write_bytes(b"")
+    for n in (1, 2):
+        (strategies / "both-versions" / f"{n}.json").write_bytes(b"")
     (strategies / "code-not-utf8" / "2.code.json").write_bytes(b'{"top_n": "\xff"}\n')
     lost = strategies / "versions-lost"
     (lost / "2.json").write_bytes(b'{"top_n": NaN}\n')
@@ -416,7 +421,7 @@ def _damage(home: Path) -> None:
 
 
 # Of the damaged home: strategies the App cannot open, with the versions it names; versions it cannot open.
-ALL_LOST = {"all-lost": ["1", "2", "10"], "all-lost-no-meta": ["1"], "only-version": ["1"]}
+ALL_LOST = {"all-lost": ["1", "2", "10"], "all-lost-no-meta": ["1"], "only-version": ["1"], "both-versions": ["1", "2"]}
 UNREADABLE = {
     "version-not-json": [2],
     "version-not-utf8": [2],
@@ -424,6 +429,7 @@ UNREADABLE = {
     "versions-lost": [2, 3, 10],
     "code-not-utf8": [2],
     "only-version": [1],
+    "both-versions": [1, 2],
 }
 
 

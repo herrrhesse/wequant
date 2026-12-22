@@ -157,7 +157,7 @@ impl Library {
         let entry = self.entry(id)?;
         let version = entry.version(n)?.clone();
         let Some(form) = read_form(&self.file(id, version.n)) else {
-            return Err(unreadable(&entry, version.n));
+            return Err(self.refusal(&entry, version.n));
         };
         if digest(&identity(&form)) != version.strategy_hash {
             let message = format!(
@@ -172,22 +172,28 @@ impl Library {
 
     /// The text version n of entry was written as, byte for byte; None for a version saved from the form.
     pub fn code(&self, entry: &Entry, n: i64) -> Result<Option<String>, NotRead> {
-        let path = self.code_file(&entry.id, n);
-        if !path.exists() {
-            return Ok(None);
-        }
-        let text = fs::read(path).ok().and_then(|bytes| String::from_utf8(bytes).ok());
-        text.map(Some).ok_or_else(|| unreadable(entry, n))
+        read_code(&self.code_file(&entry.id, n)).ok_or_else(|| self.refusal(entry, n))
     }
 
     /// The versions of entry whose file or code does not read, those meta.json does not list included; not those whose
     /// number is beyond i64. Reading one of them is refused.
     pub fn unreadable(&self, entry: &Entry) -> Vec<i64> {
-        let reads = |n: i64| read_form(&self.file(&entry.id, n)).is_some() && self.code(entry, n).is_ok();
+        let id = &entry.id;
+        let reads = |n: i64| read_form(&self.file(id, n)).is_some() && read_code(&self.code_file(id, n)).is_some();
         let listed = entry.versions.iter().map(|v| v.n).filter(|&n| !reads(n));
         let mut found: Vec<i64> = listed.chain(entry.lost.iter().filter_map(|n| n.parse().ok())).collect();
         found.sort_unstable();
         found
+    }
+
+    /// Why version n of entry, whose file or code does not read, is refused: as every_version when no other one reads.
+    fn refusal(&self, entry: &Entry, n: i64) -> NotRead {
+        let unreadable = self.unreadable(entry);
+        if entry.versions.iter().any(|v| !unreadable.contains(&v.n)) {
+            return NotRead::version(&entry.id, n);
+        }
+        let listed = entry.versions.iter().map(|v| v.n.to_string());
+        NotRead::every_version(&entry.id, &in_order(listed.chain(entry.lost.clone()).collect()))
     }
 
     /// code when version n of id was written as code, else form.
@@ -274,14 +280,12 @@ impl Library {
     }
 }
 
-/// Why version n of entry does not read, its file or its code's; as every_version when entry has no other version.
-fn unreadable(entry: &Entry, n: i64) -> NotRead {
-    if entry.versions.iter().any(|v| v.n != n) {
-        return NotRead::version(&entry.id, n);
+/// The text of a code file, Some(None) without one; None if it does not read or is not UTF-8.
+fn read_code(path: &Path) -> Option<Option<String>> {
+    if !path.exists() {
+        return Some(None);
     }
-    let mut versions = entry.lost.clone();
-    versions.push(n.to_string());
-    NotRead::every_version(&entry.id, &in_order(versions))
+    String::from_utf8(fs::read(path).ok()?).ok().map(Some)
 }
 
 /// Version numbers by their value, which may be beyond i64.
