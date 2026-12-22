@@ -161,7 +161,7 @@ test("a draft an earlier version left with a formula beside 等权 saves as it i
   /** Open the strategy page on this draft of a new strategy. The editor open before writes its own draft when its check
    * answers, which may be late: it is left first. */
   const openNew = async (d: Record<string, unknown>) => {
-    await page.goto("#/data");
+    await page.goto("#/backtest");
     await expect(page.locator(".strat-bar")).toHaveCount(0);
     await page.evaluate((v) => localStorage.setItem("wequant.strategy.draft", v), JSON.stringify({ id: null, ...d }));
     await page.goto("#/strategy?new=1");
