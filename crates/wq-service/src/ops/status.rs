@@ -12,7 +12,7 @@ use super::data::{day_of, open, reading, trading_range};
 use super::folder_check::shown;
 use super::homes::home;
 use super::labels::{SCOPES, reason_text};
-use super::pools::scope_label;
+use super::scopes::scope_label;
 use crate::Context;
 use crate::json::JsonValue;
 use crate::models::{

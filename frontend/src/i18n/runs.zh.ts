@@ -256,6 +256,14 @@ export const runs = {
 export const problem = {
   unreachable: "后端未启动：在终端运行 wequant serve",
   usage: "请求不合法",
+  // What a refusal of these means to the user, who asked for nothing wrong: a file in use, a folder without permission.
+  refused: {
+    strategy_save: "没有保存",
+    strategy_export: "没有导出",
+    strategy_import: "没有导入",
+    strategy_import_preview: "没有导入",
+    strategy_list: "策略列表读不出来",
+  } as Record<string, string>,
   notFound: "找不到",
   locked: "数据库正被另一个任务使用（例如更新数据），稍后再试",
   unavailable: "外部数据源暂时连不上",

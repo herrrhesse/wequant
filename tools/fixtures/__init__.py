@@ -36,6 +36,7 @@ class Fixture:
 
 
 FIXTURES = {
+    "account": Fixture("crates/wq-core/tests/account-fixtures", "tools.diff.account_fixtures:write"),
     "core": Fixture("crates/wq-core/tests/fixtures", "tools.diff.core_fixtures:write"),
     "derive": Fixture("crates/wq-data/tests/fixtures", "tools.diff.derive_fixtures:write"),
     "evaluate": Fixture("crates/wq-core/tests/evaluate-fixtures", "tools.diff.evaluate_fixtures:write"),

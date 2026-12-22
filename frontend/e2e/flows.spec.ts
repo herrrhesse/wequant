@@ -4,6 +4,7 @@ import { basename, dirname, join } from "node:path";
 import type { APIRequestContext, Locator, Page, Route } from "@playwright/test";
 import type { CodeCheck, CodeIssue, ErrorDetail } from "../src/api/types.gen";
 import { expect, test, withApi } from "./fixtures";
+import { doesNotNeed } from "./notNeeded";
 
 // Locally a run stops at its first failure; on CI every test runs, so one failure does not hide the ones after it
 // (a failed test's worker restarts and beforeAll runs again for the rest).
@@ -141,7 +142,7 @@ test("strategy to backtest: no run button or last run here; 回测 opens the for
   await expect(page.locator(".current-tag")).toHaveCount(1);
 });
 
-test("backtest: a running job's card stays across pages and shows 已取消 after cancel", async ({ page }) => {
+test("backtest: a running job's card stays across pages and shows 已取消 after cancel", doesNotNeed("@job_events", "jobs_cancel", "jobs_show"), async ({ page }) => {
   // The job's states come from the backend's job list; here they are played back so the run stays in progress.
   let state = "running";
   const job = () => ({
@@ -167,7 +168,7 @@ test("backtest: a running job's card stays across pages and shows 已取消 afte
   await expect(card).toContainText("已取消");
 });
 
-test("today: a strategy shown on today appears there; hiding a block keeps it hidden after a reload", async ({ page }) => {
+test("today: a strategy shown on today appears there; hiding a block keeps it hidden after a reload", doesNotNeed("expr_indicators", "screen"), async ({ page }) => {
   await page.goto(`#/strategy?id=${preset}`);
   await page.locator(".strat-bar label.switch").click();
   await expect(page.getByRole("switch", { name: "在今日显示" })).toBeChecked();
@@ -404,7 +405,7 @@ test("picks with no saved strategy: the draft is computed; with no draft either,
   await fresh.close();
 });
 
-test("the scrollbar's room is always kept: a page growing taller does not shift sideways", async ({ page }) => {
+test("the scrollbar's room is always kept: a page growing taller does not shift sideways", doesNotNeed("expr_indicators", "screen"), async ({ page }) => {
   // The test browser hides scrollbars, so the rule itself is checked: the page and the strategy preview keep the room.
   await page.goto("#/strategy?new=1");
   await expect(page.locator(".strat-aside")).toBeVisible();
@@ -584,7 +585,7 @@ interface Template {
 }
 const strategyCount = async (page: Page) => ((await (await page.request.post("api/strategy_list", { data: {} })).json()).rows as unknown[]).length;
 
-test("修改历史: an older version compares with now part by part; 恢复这一版 puts it back as an unsaved change, 撤销 takes that back, and saving it makes a new version", async ({ page, request }) => {
+test("修改历史: an older version compares with now part by part; 恢复这一版 puts it back as an unsaved change, 撤销 takes that back, and saving it makes a new version", doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
   const name = `e2e-history-${STAMP}`;
   const first = await (await request.post("api/strategy_save", { data: { strategy: spec, name } })).json();
   await request.post("api/strategy_save", { data: { strategy: { ...spec, top_n: 8 }, id: first.id, name } });
@@ -632,7 +633,7 @@ test("修改历史: an older version compares with now part by part; 恢复这�
   expect(shown.n).toBe(3);
 });
 
-test("修改历史: versions whose files do not read (the App's strategy_versions) are listed with the backend's reason and cannot be picked, those not in rows by their number; with none, nothing is said", async ({ page, request }) => {
+test("修改历史: versions whose files do not read (the App's strategy_versions) are listed with the backend's reason and cannot be picked, those not in rows by their number; with none, nothing is said", doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
   const name = `e2e-history-unreadable-${STAMP}`;
   const first = await (await request.post("api/strategy_save", { data: { strategy: spec, name } })).json();
   for (const top_n of [6, 7, 8]) await request.post("api/strategy_save", { data: { strategy: { ...spec, top_n }, id: first.id, name } });
@@ -696,7 +697,7 @@ test.describe("修改历史 that fails to read", () => {
   // The failures are on purpose; Chrome logs each.
   test.use({ allowConsole: [/status of 500/] });
 
-  test("says so: a version not read is not compared as having nothing in it, nor the list as empty; one that reads can still be restored", async ({ page, request }) => {
+  test("says so: a version not read is not compared as having nothing in it, nor the list as empty; one that reads can still be restored", doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
     const first = await (await request.post("api/strategy_save", { data: { strategy: spec, name: `e2e-history-failed-${STAMP}` } })).json();
     await request.post("api/strategy_save", { data: { strategy: { ...spec, top_n: 8 }, id: first.id } });
     const history = page.getByRole("region", { name: "修改历史" });
@@ -742,7 +743,7 @@ test.describe("修改历史 that fails to read", () => {
   });
 });
 
-test("修改历史 in code: 恢复这一版 puts the older text in the editor as one edit Ctrl+Z takes back, and saving it makes a new version", async ({ page, request }) => {
+test("修改历史 in code: 恢复这一版 puts the older text in the editor as one edit Ctrl+Z takes back, and saving it makes a new version", doesNotNeed("screen"), async ({ page, request }) => {
   const older = `{\n  "factors": [{"name": "20 日涨幅", "expr": {"text": "C / REF(C, 20) - 1"}}],\n  "top_n": 6\n}`;
   const newer = older.replace(`"top_n": 6`, `"top_n": 7`);
   const name = `e2e-history-code-${STAMP}`;
@@ -799,7 +800,7 @@ async function withReadNotes(page: Page) {
   });
 }
 
-test("a saved strategy's own notes (strategy_show's warnings) show in the labels' words while the draft is that version: an edit takes them away, 撤销 brings them back", async ({ page, request }) => {
+test("a saved strategy's own notes (strategy_show's warnings) show in the labels' words while the draft is that version: an edit takes them away, 撤销 brings them back", doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
   const saved = await (await request.post("api/strategy_save", { data: { strategy: spec, name: `e2e-read-notes-${STAMP}` } })).json();
   await withReadNotes(page);
   await page.goto(`#/strategy?id=${saved.id}`);
@@ -817,7 +818,7 @@ test("a saved strategy's own notes (strategy_show's warnings) show in the labels
   for (const s of READ_SENTENCES) await expect(notes.getByText(s, { exact: true })).toBeVisible();
 });
 
-test("a saved code strategy's own notes show in the labels' words while the text is that version's; a change to the text takes them away", async ({ page, request }) => {
+test("a saved code strategy's own notes show in the labels' words while the text is that version's; a change to the text takes them away", doesNotNeed("screen"), async ({ page, request }) => {
   const code = `{\n  "factors": [{"name": "20 日涨幅", "expr": {"text": "C / REF(C, 20) - 1"}}],\n  "top_n": 6\n}`;
   const saved = await (await request.post("api/strategy_save", { data: { code, name: `e2e-read-notes-code-${STAMP}` } })).json();
   await withReadNotes(page);
@@ -1234,7 +1235,7 @@ test.describe("first-run setup", () => {
       expect(missing).toEqual([]);
     });
 
-    test("a page clicked during the setup leads back to the same setup, its choices kept", async ({ page }) => {
+    test("a page clicked during the setup leads back to the same setup, its choices kept", doesNotNeed("data_build_estimate", "fs_list"), async ({ page }) => {
       await page.request.post("api/setup_save", { data: { clear: true } });
       await page.goto("#/setup");
       const years = page.getByRole("group", { name: "建最近几年" }).getByRole("button", { name: "1 年" });
@@ -1885,7 +1886,7 @@ test("公式: the user's weekly KDJ pasted into a condition passes, on 周线, a
   for (const name of ["KDJ A", "KDJ B", "KDJ C"]) await expect(picks.getByRole("button", { name: new RegExp(name) }).locator(".period-tag")).toHaveText("周线");
 });
 
-test("公式: a misspelt function is underlined where it is, its line marked, with the backend's Chinese hint", async ({ page }) => {
+test("公式: a misspelt function is underlined where it is, its line marked, with the backend's Chinese hint", doesNotNeed("expr_indicators", "screen"), async ({ page }) => {
   await page.goto("#/strategy?new=1");
   await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();
   await page.getByRole("button", { name: /自定义公式/ }).click();
@@ -1939,7 +1940,7 @@ test("公式: the trial lists one row per weekly bar of the stock in the dates, 
   expect(copied[0]!.split("\t")).toContain("XG");
 });
 
-test("公式: an existing JSON expression opens as text; leaving it unchanged keeps it a tree, a comment added keeps the hash", async ({ page, request }) => {
+test("公式: an existing JSON expression opens as text; leaving it unchanged keeps it a tree, a comment added keeps the hash", doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
   const tree = ["GT", ["MA", "adj_close", 5], ["MA", "adj_close", 20]];
   const strategy = { ...spec, filters: [{ name: "短均线在长均线上", expr: tree }] };
   const saved = await (await request.post("api/strategy_save", { data: { strategy, name: `e2e-json-${STAMP}` } })).json();
@@ -1967,7 +1968,7 @@ test("公式: an existing JSON expression opens as text; leaving it unchanged ke
 
 /* ---------- F10 S4.2: sell rules ---------- */
 
-test("卖出规则: a strategy saved before them opens as 调仓时不再入选就卖 with no rule, and stays unchanged", async ({ page, request }) => {
+test("卖出规则: a strategy saved before them opens as 调仓时不再入选就卖 with no rule, and stays unchanged", doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
   const before = await (await request.post("api/strategy_show", { data: { id: preset } })).json();
   await page.goto(`#/strategy?id=${preset}`);
   const card = page.getByRole("region", { name: "卖出规则" });
@@ -2070,7 +2071,7 @@ test("代码模式: the weekly KDJ example pasted has no error and shows the liv
   await expect(page.locator(".list-grid .inner", { hasText: `e2e-preset-${STAMP}` }).locator(".code-tag")).toHaveCount(0);
 });
 
-test("代码模式: a trailing comma, a full-width comma, a code fence, top_m and a misspelt formula function are each underlined at their place and selected by a click; errors keep it from saving, warnings do not", async ({ page }) => {
+test("代码模式: a trailing comma, a full-width comma, a code fence, top_m and a misspelt formula function are each underlined at their place and selected by a click; errors keep it from saving, warnings do not", doesNotNeed("screen"), async ({ page }) => {
   await newCode(page);
   const box = codeBox(page);
   const save = page.getByRole("button", { name: "保存", exact: true });
@@ -2103,7 +2104,7 @@ test("代码模式: a trailing comma, a full-width comma, a code fence, top_m an
   await expect(save).toBeEnabled();
 });
 
-test("代码模式: a formula written as a plain string and a misspelt field name are each fixed in one click (the backend's replacement for the value alone); then there is no error", async ({ page }) => {
+test("代码模式: a formula written as a plain string and a misspelt field name are each fixed in one click (the backend's replacement for the value alone); then there is no error", doesNotNeed("screen"), async ({ page }) => {
   await newCode(page);
   const box = codeBox(page);
   const code = '{\n  "factors": [{"name": "动量", "expr": "CLOSE/REF(CLOSE,20)"}],\n  "top_n": 10\n}\n';
@@ -2147,8 +2148,9 @@ test("代码模式: 检查 runs the whole check with a trial on the latest day, 
   await expect(page.locator(".strat-aside .funnel.frozen")).toBeVisible();
 });
 
-test("代码模式: a check without a trial says why once: the trial's own warning when it failed, else that the code has errors or there is no data", async ({ page }) => {
-  await page.goto(`#/strategy?id=${codeId}`);
+test("代码模式: a check without a trial says why once: the trial's own warning when it failed, else that the code has errors or there is no data", doesNotNeed("screen"), async ({ page, request }) => {
+  const saved = await (await request.post("api/strategy_save", { data: { code: await kdjExample(request), name: `e2e-code-no-trial-${STAMP}` } })).json();
+  await page.goto(`#/strategy?id=${saved.id}`);
   await expect(codeState(page)).toHaveText(/^没有错误/);
   // The whole check's answer as the backend gives it when the trial fails (the desktop app cannot do one yet), and
   // without that warning.
@@ -2204,7 +2206,7 @@ test("代码模式: a code strategy picks and backtests like any other; its run 
   await expect(page).toHaveURL(new RegExp(`run=${run}`), { timeout: 90_000 });
 });
 
-test("代码模式: long lines wrap by default with one number per line; an error far along a formula line is underlined on its word, wrapped or not, and the choice is kept", async ({
+test("代码模式: long lines wrap by default with one number per line; an error far along a formula line is underlined on its word, wrapped or not, and the choice is kept", doesNotNeed("screen"), async ({
   page,
   request,
 }) => {
@@ -2250,7 +2252,7 @@ test("代码模式: long lines wrap by default with one number per line; an erro
   await expect(wrap).toBeChecked();
 });
 
-test("公式: a comment with an emoji before a misspelt name: the place and the underline still land on the name (columns in UTF-16)", async ({ page }) => {
+test("公式: a comment with an emoji before a misspelt name: the place and the underline still land on the name (columns in UTF-16)", doesNotNeed("expr_indicators", "screen"), async ({ page }) => {
   await page.goto("#/strategy?new=1");
   await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();
   await page.getByRole("button", { name: /自定义公式/ }).click();
@@ -2260,7 +2262,7 @@ test("公式: a comment with an emoji before a misspelt name: the place and the 
   await expect(page.getByTestId("formula-underline")).toHaveText("AMOUT");
 });
 
-test("status bar: a failed update says when it failed and why in short; 查看原因 shows the backend's whole explanation", async ({ page }) => {
+test("status bar: a failed update says when it failed and why in short; 查看原因 shows the backend's whole explanation", doesNotNeed("@job_events", "jobs_start"), async ({ page }) => {
   // Replayed in the browser (nothing is downloaded): the backend's failed job when the BaoStock component is missing.
   const hint = "缺少 BaoStock 组件，没法下载数据：请在 wequant 目录里运行 uv sync --extra server 装上它，再重新启动 wequant";
   const job = {
@@ -2282,7 +2284,7 @@ test("status bar: a failed update says when it failed and why in short; 查看�
   await expect(page.getByRole("tooltip", { name: "更新失败的原因" })).toHaveCount(0);
 });
 
-test("status bar: a running update says its stage in the backend's words and how long it has left", async ({ page }) => {
+test("status bar: a running update says its stage in the backend's words and how long it has left", doesNotNeed("@job_events", "jobs_show", "jobs_start"), async ({ page }) => {
   // Replayed in the browser (nothing is downloaded): an update fetching a small by-stock list, about 4 minutes to go.
   const job = {
     id: 990003, kind: "data_update", state: "running", request: {}, data_version: null, data_version_name: null, position: null, fraction: 0.3, stage: "update_stocks",
@@ -2345,7 +2347,7 @@ test("代码模式: a strategy file dropped on the code window replaces the text
   await expect(page.locator(".strat-bar").getByRole("status")).toHaveText(/^一次只载入一个文件：拖进来 2 个，载入的是第一个 a\.json。已载入 a\.json/);
 });
 
-test("代码模式: 打开文件… loads a UTF-16 file; a file of several strategies asks which one; an old export loads its strategy; a binary file and one over the backend's limit are refused, saying why, and the text stays", async ({ page }) => {
+test("代码模式: 打开文件… loads a UTF-16 file; a file of several strategies asks which one; an old export loads its strategy; a binary file and one over the backend's limit are refused, saying why, and the text stays", doesNotNeed("screen"), async ({ page }) => {
   await newCode(page);
   const box = codeBox(page);
   const input = page.getByRole("region", { name: "策略代码" }).locator("input[type=file]");
@@ -2780,7 +2782,7 @@ test("导入: a file dropped on 我的策略 opens the import dialog (松开导�
   expect(after.find((r) => r.name === `旧-${STAMP}`)).toMatchObject({ versions: 2, mode: "form" });
 });
 
-test("代码模式: a file of several strategies dropped on the code window asks which one; the one chosen loads as written in the file (undoably); 全部导入… opens the import dialog on the same file", async ({ page }) => {
+test("代码模式: a file of several strategies dropped on the code window asks which one; the one chosen loads as written in the file (undoably); 全部导入… opens the import dialog on the same file", doesNotNeed("screen"), async ({ page }) => {
   const items = [{ name: `甲-${STAMP}`, strategy: { top_n: 2 } }, { name: `乙-${STAMP}`, strategy: { ...spec, top_n: 15 } }, { top_n: 1 }];
   const file = JSON.stringify(items, null, 2);
   await newCode(page);

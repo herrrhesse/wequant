@@ -22,6 +22,7 @@ from tools.app_export.fixture import STAMP
 from tools.diff import service_types
 from tools.diff.service_types import Case, python_answer
 from wequant.canonical import digest, document
+from wequant.pools import book
 from wequant.service.base import ErrorDetail, error_body, not_found
 from wequant.service.details import usage
 from wequant.strategy import library
@@ -70,6 +71,9 @@ def rows() -> list[dict]:
     """Every sequence with Python's answers, as the fixture holds it."""
     found = [*_saved(), *_archived(), *_exported(), *_imported()]
     found += [*_saved_over_damage(), *_other_damage(), *_not_exported(), *_not_written()]
+    from tools.diff.pool_fixtures import sequences  # it builds on this module
+
+    found += sequences()
     return [_row(sequence) for sequence in found]
 
 
@@ -90,10 +94,11 @@ def _row(sequence: Sequence) -> dict:
 
 
 def _with_counted_ids(steps: list[Step], now: str):
-    """steps, each taken with the clock at now and the ids counted from s-00000001 over all of them."""
+    """steps, each taken with the clock at now and the ids counted from 00000001 over all of them."""
     count = itertools.count(1)
     ids = SimpleNamespace(token_hex=lambda _: f"{next(count):08x}")
-    with mock.patch.object(library, "secrets", ids), mock.patch.object(service_types, "CLOCK", now):
+    counted = [mock.patch.object(module, "secrets", ids) for module in (library, book)]
+    with counted[0], counted[1], mock.patch.object(service_types, "CLOCK", now):
         yield from steps
 
 
@@ -197,7 +202,17 @@ def _saved() -> list[Sequence]:
     crlf = {"strategies/s1/1.json": _strategy("s1", FORM)["strategies/s1/1.json"].replace(b"\n", b"\r\n")}
     by_hand = _strategy("s1", FORM)["strategies/s1/1.json"].replace(b'"top_n":5', b'"top_n":6')
     many = _strategy("s1", *([FORM, OTHER] * 6))
-    errors = [CODE.replace("0.2", "2"), CODE.replace("}\n", "", 1), "", "[]", '{"top_n": 0, "a": 1}', "\ufeff" + CODE]
+    turned = _strategy("s1", FORM, OTHER) | {"strategies/s1/2.code.json": json.dumps(OTHER).encode()}
+    rules = '{"hold_rank": 1, "top_n": 300}'  # found in another order than they stand in
+    errors = [
+        rules,
+        CODE.replace("0.2", "2"),
+        CODE.replace("}\n", "", 1),
+        "",
+        "[]",
+        '{"top_n": 0, "a": 1}',
+        "\ufeff" + CODE,
+    ]
     return [
         Sequence(
             "a new strategy, then the same content under other names and with a note, which only a new version keeps",
@@ -211,6 +226,7 @@ def _saved() -> list[Sequence]:
                 _show("s-00000002"),
             ],
         ),
+        Sequence("a form, then code: the newest version tells", [_save(CODE, id="s1"), _save(FORM, id="s1")], turned),
         Sequence("the same trees written otherwise", [_save(FORM, id="s1"), _save(SAME_TREE, id="s1")]),
         Sequence("a new id skips those that exist", [_save(FORM)], _strategy("s-00000001", OTHER)),
         Sequence("no id", [_save(FORM, id=id) for id in ("Bad_Id", "-a", "a" * 41, "", "../s1")]),
@@ -391,6 +407,12 @@ def _other_damage() -> list[Sequence]:
             after={"strategies/s1/.lock": b""},
         ),
         Sequence(
+            "no version reads and no meta.json: the last file tells it is a form",
+            [_save(CODE, "hash_mismatch", _mismatch(FROM_FORM), id="s1")],
+            _without(form | lost, "meta.json") | {"strategies/s1/1.code.json": CODE.encode()},
+            after={"strategies/s1/.lock": b""},
+        ),
+        Sequence(
             "no version reads: saving makes one that does",
             [_save(FORM, "hash_mismatch", id="s1"), _show("s1")],
             form | lost,
@@ -442,7 +464,7 @@ def _other_damage() -> list[Sequence]:
 def _not_exported() -> list[Sequence]:
     files = _strategy("s1", FORM, OTHER, name="动量") | _strategy("s2", FORM)
     first, current = files | {"strategies/s1/1.json": b""}, files | {"strategies/s1/2.json": NOT_UTF8}
-    unlisted = files | {"strategies/s1/3.json": NOT_UTF8}
+    unlisted, next = files | {"strategies/s1/3.json": NOT_UTF8}, {"strategies/s1/4.json": NOT_UTF8}
     both = first | current | {"strategies/s1/1.json": b""}
     key = files["strategies/s1/2.json"]
     changed = files | {"strategies/s1/2.json": key.replace(b'"top_n":6', b'"top_n":7')}
@@ -467,6 +489,7 @@ def _not_exported() -> list[Sequence]:
         Sequence("without its history", [_export("s2", "s1")], first),
         Sequence("the current version does not read", [_export("s2", "s1", **asked, answer=unread)], current),
         Sequence("an unlisted version does not read", [_export("s2", "s1", **asked, answer=history(3))], unlisted),
+        Sequence("two of them: the first is named", [_export("s2", "s1", **asked, answer=history(3))], unlisted | next),
         Sequence("without the unlisted version", [_export("s1", differs="meta_rebuilt")], unlisted, files),
         Sequence("no version reads", [_export("s2", "s1", differs="hash_mismatch", answer=lost)], both),
         Sequence(

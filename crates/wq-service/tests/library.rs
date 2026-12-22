@@ -7,9 +7,11 @@
 //! files are never made.
 //! The fixture is generated, not committed (D20): `uv run python -m tools.fixtures library`.
 
+mod common;
+
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
 use serde_json::Value;
 use wq_service::json::JsonValue;
@@ -40,11 +42,7 @@ fn cases() -> Vec<Value> {
 /// The answer a case expects, its {home} the path the test reads that home at.
 fn answer(case: &Value) -> String {
     let home = std::path::absolute(fixtures().join("homes").join(case["home"].as_str().unwrap())).unwrap();
-    let path = serde_json::to_string(home.to_str().unwrap()).unwrap();
-    case["answer"]
-        .as_str()
-        .unwrap()
-        .replace("{home}", path.trim_matches('"'))
+    common::placed(case["answer"].as_str().unwrap(), &home, MAIN_SEPARATOR)
 }
 
 /// The fields of an operation's answer whose value is the App's own.
@@ -92,6 +90,28 @@ fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
         }
     }
     found
+}
+
+/// As on Windows, whichever system the tests run on: only the path from the home takes its separator.
+#[test]
+fn only_the_path_from_the_home_is_written_with_the_system_s_separator() {
+    let home = Path::new(r"D:\a/b");
+    for (text, expected) in [
+        (r#"{"path":"{home}"}"#, r#"{"path":"D:\\a/b"}"#),
+        (
+            "{home}/pools/p-1.json: no 1/2, {home}/x 坏了/没有",
+            r"D:\\a/b\\pools\\p-1.json: no 1/2, D:\\a/b\\x 坏了/没有",
+        ),
+        (
+            "没法写入 {home}/file/x.json：a/b",
+            r"没法写入 D:\\a/b\\file\\x.json：a/b",
+        ),
+        (r#"["{home}/a","c/d"]"#, r#"["D:\\a/b\\a","c/d"]"#),
+        (r"{home}\\exports\\ 空 格.json", r"D:\\a/b\\exports\\ 空 格.json"),
+        ("a/b", "a/b"),
+    ] {
+        assert_eq!(common::placed(text, home, '\\'), expected, "{text}");
+    }
 }
 
 #[test]

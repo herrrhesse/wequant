@@ -8,7 +8,7 @@ use super::{Written, issue, said};
 use crate::jsontext::Part;
 use crate::models::{CodeIssue, CodeIssueLayer, IssueLevel};
 use crate::ops::labels::{Entry, PERIOD_TEXT, REBALANCE_PERIODS, SELL_RULES, code_issue_text, warning_text};
-use crate::ops::pools::{Data, scope_warnings_on};
+use crate::ops::scopes::{Data, scope_warnings_on};
 use crate::pyfmt::repr_float;
 use crate::types::{Loc, Param, Params};
 

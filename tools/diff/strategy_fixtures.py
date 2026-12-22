@@ -2,8 +2,8 @@
 and forms drawn from a fixed seed, with what Python's from_form answers for each (the canonical form, key and hash, or
 the errors). core_fixtures writes them into its directory; values are tokens as there (core_fixtures.encode).
 
-An execution beyond the App's limits is marked app_limit by a rule of its own here (decimal places of the rate as
-written, the minimum in yuan), so the Rust tests know where the App refuses what Python accepts.
+A form beyond the App's limits is marked app_limit, the place of the field at fault, by a rule of its own here (decimal
+places of a rate as written, amounts in yuan), so the Rust tests know where the App refuses what Python accepts.
 """
 
 from __future__ import annotations
@@ -25,7 +25,8 @@ from wequant.strategy.form import identity
 from wequant.strategy.library import strategy_hash
 from wequant.strategy.summary import sentence, summary
 
-MAX_RATE_PLACES, MAX_BPS_PLACES, MAX_MIN_COMMISSION = 18, 14, 1e12  # the App's limits (wq-core account/execution.rs)
+# the App's limits (wq-core account/execution.rs)
+MAX_RATE_PLACES, MAX_BPS_PLACES, MAX_MIN_COMMISSION, MAX_CASH = 18, 14, 1e12, 1e12
 VALUES = (0, 1, 5, 999, 1_000_000, 123_456_789, 10**15, 2**62, 2**63 - 1)  # trade values in 厘 for commission()
 
 
@@ -79,7 +80,7 @@ def _execution_case(form: object) -> dict:
     except (SpecError, SpecErrors, ValueError) as error:
         return case | {"error": _error(error)}
     if _beyond(execution) is not None:
-        return case | {"app_limit": _beyond(execution)}
+        return case | {"app_limit": [_beyond(execution)]}
     costs = [[value, execution.commission(value), execution.slippage(value)] for value in VALUES]
     return case | {"canonical": encode(execution.to_dict()), "costs": [[str(n) for n in row] for row in costs]}
 
@@ -93,9 +94,11 @@ def _backtest_case(form: object) -> dict:
     except (SpecError, SpecErrors, ExprError, ValueError) as error:
         execution = form.get("execution") if isinstance(form, dict) else None
         beyond = _beyond(_execution_or_none(execution))
-        return case | {"error": _error(error)} | ({"app_limit": beyond} if beyond else {})
+        return case | {"error": _error(error)} | ({"app_limit": ["execution", beyond]} if beyond else {})
     if _beyond(backtest.execution) is not None:
-        return case | {"app_limit": _beyond(backtest.execution)}
+        return case | {"app_limit": ["execution", _beyond(backtest.execution)]}
+    if backtest.cash > MAX_CASH:
+        return case | {"app_limit": ["cash"]}
     return case | {"canonical": encode(backtest.form), "key": backtest.key}
 
 
@@ -444,7 +447,8 @@ def _backtests(rng: random.Random) -> list[object]:
 
 def _picked_backtests() -> list[object]:
     """-0.0 written back as 0.0, defaults written as ints, and the App's limits beside each kind of Python refusal:
-    field errors, a rule across fields (cash), and MetricSpec's ValueError before and after the execution."""
+    field errors, a rule across fields (cash), and MetricSpec's ValueError before and after the execution. The limit on
+    cash comes after every rule of Python's."""
     zeros = ("commission_rate", "min_commission", "slippage_bps", "failure_recovery")
     beyond = {"commission_rate": 1e-300}
     return [
@@ -454,6 +458,9 @@ def _picked_backtests() -> list[object]:
         {"strategy": {"anchor": "2021-01-04"}, "start": "2021-01-04", "end": "2021-01-04"},
         {"strategy": {"top_n": 0}, "execution": {"slippage_bps": 1e-15}},
         {"strategy": {}, "execution": beyond, "cash": 0.001},
+        *({"strategy": {}, "cash": cash} for cash in (1e12, 1e12 + 0.01, 1e300)),
+        {"strategy": {}, "cash": 1e300, "benchmark": ""},
+        {"strategy": {}, "cash": 1e300, "execution": beyond},
         {"strategy": {}, "execution": beyond, "metrics": {"tail_fraction": 1}},
         {"strategy": {}, "metrics": {"tail_fraction": 1}, "execution": beyond},
     ]

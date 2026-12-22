@@ -248,10 +248,12 @@ function History({ first, floor, floors }: { first: string | null; floor: Backfi
               type="button"
               className="btn sm soft"
               disabled={begin.isPending}
-              onClick={async () => {
-                const j = await begin.mutateAsync({ kind: "data_backfill", request: {} });
-                setJobId(j.id);
-              }}
+              onClick={() =>
+                begin.mutateAsync({ kind: "data_backfill", request: {} }).then(
+                  (j) => setJobId(j.id),
+                  () => undefined,
+                )
+              }
             >
               {job?.state === "cancelled" ? "继续补齐" : `补齐更早的历史（到 ${back} 年）`}
             </button>

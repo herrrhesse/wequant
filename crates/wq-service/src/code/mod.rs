@@ -17,7 +17,7 @@ use wq_core::strategy::Strategy;
 use crate::jsontext::{Lines, Part, Place, Span};
 use crate::models::{CodeIssue, CodeIssueLayer, CodeLayer, IssueLevel, LayerOutcome, LayerState, TextPosition};
 use crate::ops::labels::{ERROR_CODES, code_issue_text};
-use crate::ops::pools::Data;
+use crate::ops::scopes::Data;
 use crate::pyjson::PyValue;
 use crate::types::{Loc, Param, Params};
 

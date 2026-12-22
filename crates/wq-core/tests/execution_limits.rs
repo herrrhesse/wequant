@@ -85,8 +85,8 @@ fn a_rate_below_the_forms_range_with_all_its_digits_is_refused() {
 
 #[test]
 fn the_largest_trade_at_the_limits_costs_without_overflow() {
-    let rate = read("commission_rate", 0.012345678901234568).unwrap();
-    let slippage = read("slippage_bps", 9999.99999999999).unwrap();
+    let rate = read("commission_rate", 0.012345678901234568).unwrap().costs();
+    let slippage = read("slippage_bps", 9999.99999999999).unwrap().costs();
     // Python's Execution, with exact fractions: i64::MAX 厘 × 0.012345678901234568 is 11386878955363491.001... fen
     assert_eq!(rate.commission(i64::MAX), 113_868_789_553_634_910);
     // and × 0.999999999999999 (9999.99999999999 bps) is 922337203685476658.36... fen

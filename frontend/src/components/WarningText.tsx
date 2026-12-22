@@ -6,6 +6,19 @@ import { href } from "../router";
 
 export const SCOPE_WARNINGS = new Set(["scope_beyond_data", "scope_beyond_data_before"]);
 
+/** A warning's title and sentence, in one line. */
+export function WarningNote({ w }: { w: Warning }) {
+  const title = lb().warningName(w.code);
+  return (
+    <>
+      {title && <strong>{title}：</strong>}
+      <span>
+        <WarningText w={w} />
+      </span>
+    </>
+  );
+}
+
 export function WarningText({ w }: { w: Warning }) {
   const text = lb().warning(w);
   const link = SCOPE_WARNINGS.has(w.code);

@@ -55,16 +55,23 @@ const env = { ...fileEnv, ...process.env };
 env.WEQUANT_TOKEN ||= randomBytes(24).toString("base64url"); // every serve and Playwright inherit it
 const uvDefault = "/home/sure/micromamba/envs/quant/bin/uv";
 
-/** A port nothing listens on now. */
-function freePort() {
-  return new Promise((ok, fail) => {
-    const srv = createServer();
-    srv.once("error", fail);
-    srv.listen(0, "127.0.0.1", () => {
-      const { port } = srv.address();
-      srv.close(() => ok(String(port)));
+const given = new Set();
+/** A port nothing listens on now, never one given before in this run: the server it was given to may not listen yet
+ * (Python takes a second), and the system may offer it again. */
+async function freePort() {
+  for (;;) {
+    const port = await new Promise((ok, fail) => {
+      const srv = createServer();
+      srv.once("error", fail);
+      srv.listen(0, "127.0.0.1", () => {
+        const { port } = srv.address();
+        srv.close(() => ok(String(port)));
+      });
     });
-  });
+    if (given.has(port)) continue;
+    given.add(port);
+    return port;
+  }
 }
 const cfg = {
   uv: env.WQ_UV ?? (existsSync(uvDefault) ? uvDefault : "uv"),
@@ -183,6 +190,7 @@ function rustSummary(ported) {
   const entries = readLines(skipFile);
   const skipped = entries.filter((e) => e.missing);
   const stale = entries.filter((e) => e.stale);
+  const without = entries.filter((e) => e.without);
   const missed = new Map();
   for (const e of skipped) for (const op of e.missing) missed.set(op, (missed.get(op) ?? 0) + 1);
   const top = [...missed].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 12);
@@ -198,6 +206,12 @@ function rustSummary(ported) {
     "",
     `Missed most (tests that need it): ${top.map(([op, k]) => `${op} ${k}`).join(" · ") || "none"}`,
   ];
+  if (without.length) {
+    const spared = new Map();
+    for (const e of without) for (const op of e.without) spared.set(op, (spared.get(op) ?? 0) + 1);
+    const ops = [...spared].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([op, k]) => `${op} ${k}`);
+    lines.push("", `Run without operations they call and do not need (doesNotNeed): ${without.length} tests; ${ops.join(" · ")}`);
+  }
   // The other skips, as against Python (those for missing operations are counted above).
   const other = skipsByReason().filter(([key]) => !key.includes(": not in the Rust version yet: "));
   if (other.length) lines.push("", "Skipped for other reasons, by file and reason:", ...other.map(([key, k]) => `- ${k} × ${key}`));

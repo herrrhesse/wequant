@@ -14,6 +14,7 @@ import { cnDate, tx, weekday } from "../../text";
 import { pct, tone } from "../../format";
 import { st } from "../strategy/text";
 import { runName } from "../../runs/compare";
+import { activeOf, EVERY } from "../../strategy/archived";
 import { strategyNames, unreadableName, unreadableOf } from "../../strategy/unreadable";
 import { tt } from "./text";
 
@@ -115,9 +116,9 @@ function IssueRows({ rows }: { rows: { code: string; date: string; kind: string;
 
 function Followed() {
   const ids = follows.use();
-  const list = useCall("strategy_list", {});
+  const list = useCall("strategy_list", EVERY);
   const status = useCall("data_status", {});
-  const byId = new Map((list.data?.rows ?? []).map((s) => [s.id, s]));
+  const byId = new Map(activeOf(list.data).map((s) => [s.id, s]));
   const shown = ids.map((id) => byId.get(id)).filter((s): s is StrategyInfo => !!s);
   // Followed, but its files do not read: said here, as it would else be missing without a word.
   const unreadable = unreadableOf(list.data).filter((u) => ids.includes(u.id));
@@ -204,7 +205,7 @@ function FollowCard({ s }: { s: StrategyInfo }) {
 
 function RecentRuns() {
   const runs = useCall("runs_list", { limit: 5 });
-  const list = useCall("strategy_list", {});
+  const list = useCall("strategy_list", EVERY);
   const names = strategyNames(list.data);
   return (
     <section className="card" aria-label={tt.runs.title}>

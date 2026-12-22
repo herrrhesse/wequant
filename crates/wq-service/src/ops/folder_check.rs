@@ -4,14 +4,14 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::folders::{self, Holds};
+use crate::folders::{self, Holds, NoFolder};
 use crate::models::{ErrorBody, ErrorDetail, FolderCheck, FolderCheckRequest};
 use crate::operations::Answer;
 use crate::{Context, Exit, disk};
 
 /// The folder's kind, why data_use_home would refuse it, its disk's free space, and its size when it holds the App's
 /// data. Refused as data_use_home refuses: a file (no_directory), a folder it cannot read (no_access), one in the
-/// App's own folders (inside_app_folder).
+/// App's own folders (inside_app_folder), a name Windows takes for no folder (bad_name).
 pub fn folder_check(request: FolderCheckRequest, context: &Context) -> Answer<FolderCheck> {
     let path = target(&request.path, context)?;
     let holds = folders::holds(&path).map_err(|error| unreadable(&path, &error))?;
@@ -27,13 +27,23 @@ pub fn folder_check(request: FolderCheckRequest, context: &Context) -> Answer<Fo
 
 /// The folder a request names, written as every data root is; refused when it lies in the App's own folders.
 pub(crate) fn target(path: &str, context: &Context) -> Answer<PathBuf> {
-    let target = folders::normalized(Path::new(path))
-        .map_err(|_| refused(Exit::NotFound, "no_directory", format!("{path:?} is not a folder")))?;
+    let target = folders::normalized(Path::new(path)).map_err(|why| match why {
+        NoFolder::Name(..) => bad_name(&why, "path"),
+        NoFolder::System(_) => refused(Exit::NotFound, "no_directory", format!("{path:?} is not a folder")),
+    })?;
     if let Some(own) = folders::protected(&target, &context.protected_dirs) {
         let message = format!("{} is in the app's own folder {}", shown(&target), own.display());
         return Err(refused(Exit::Usage, "inside_app_folder", message));
     }
     Ok(target)
+}
+
+/// The refusal of a path with a name Windows takes for no folder, at field.
+pub(crate) fn bad_name(why: &NoFolder, field: &str) -> ErrorBody {
+    let mut failure = refused(Exit::Usage, "bad_name", why.to_string());
+    failure.detail[0].loc = vec![field.into()];
+    failure.detail[0].hint = why.hint();
+    failure
 }
 
 /// How a path is written in answers.

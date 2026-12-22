@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 wq-kernels = { path = "../wq-kernels" }
+wq-rules = { path = "../wq-rules" }
 wq-store = { path = "../wq-store" }
 
 [dev-dependencies]

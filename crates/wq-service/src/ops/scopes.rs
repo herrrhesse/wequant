@@ -1,0 +1,184 @@
+//! What a strategy's stock list and scope meet in the data root (wequant/service/pools.py's scope_warnings, scopes.py).
+
+use std::collections::HashSet;
+use std::path::Path;
+
+use wq_core::strategy::Strategy;
+use wq_store::Store;
+use wq_store::scope::{self, LEGACY, Layer, Scope};
+
+use crate::library::warning;
+use crate::models::Warning;
+use crate::ops::labels::{LEGACY_SCOPES, SCOPES};
+use crate::types::Param;
+
+/// The codes a stocks_not_in_data warning names before "…".
+const SHOWN_MISSING: usize = 20;
+
+/// legacy_index for an index no longer offered; stocks_not_in_data for listed codes the data lacks; scope_beyond_data
+/// for a scope the current version's data does not cover (S2.11). A data root whose current version does not read
+/// gives neither data warning, as one without data (app_only::DIFFERENT_ANSWERS, no_store).
+pub fn scope_warnings(strategy: &Strategy, home: &Path) -> Vec<Warning> {
+    scope_warnings_on(strategy, Data::read(home).as_ref())
+}
+
+/// scope_warnings with the data read before, for a check of several strategies.
+pub(crate) fn scope_warnings_on(strategy: &Strategy, data: Option<&Data>) -> Vec<Warning> {
+    let mut found = Vec::new();
+    let pool = &strategy.pool;
+    if let Some(index) = pool.index.filter(|index| LEGACY.contains(index)) {
+        let name = LEGACY_SCOPES
+            .iter()
+            .find(|(code, ..)| *code == index)
+            .expect("a legacy scope")
+            .1;
+        let text = format!("the older scope option {name} is no longer offered to new strategies");
+        found.push(warning("legacy_index", text, [("name", Param::Str(name.into()))]));
+    }
+    if let (Some(stocks), Some(data)) = (&pool.stocks, data) {
+        found.extend(not_in_data(&stocks.codes, &data.stocks));
+    }
+    found.extend(data.and_then(|data| beyond_data(strategy, &data.layers)));
+    found
+}
+
+/// stocks_not_in_data for listed codes that are no stock of the data, the first 20 named; none when the data lists no
+/// stock at all.
+fn not_in_data(codes: &[String], stocks: &HashSet<String>) -> Option<Warning> {
+    let missing: Vec<&str> = codes
+        .iter()
+        .map(String::as_str)
+        .filter(|code| !stocks.contains(*code))
+        .collect();
+    if stocks.is_empty() || missing.is_empty() {
+        return None;
+    }
+    let shown = missing[..missing.len().min(SHOWN_MISSING)].join("、");
+    let shown = if missing.len() > SHOWN_MISSING {
+        shown + "…"
+    } else {
+        shown
+    };
+    let count = missing.len();
+    let text = format!("{count} listed codes are not stocks of the data: {shown}");
+    let params = [("count", Param::Int(count as i64)), ("codes", Param::Str(shown))];
+    Some(warning("stocks_not_in_data", text, params))
+}
+
+/// What a version of the data holds.
+pub(crate) struct Data {
+    /// Its trading days.
+    pub days: usize,
+    /// The stocks of its securities list.
+    stocks: HashSet<String>,
+    /// Its layers, widest first; never empty.
+    layers: Vec<Layer>,
+}
+
+impl Data {
+    /// The data root's current version; None without one, or when it does not read.
+    // TODO: once data_use_version is ported, stocks_not_in_data reads the version in use (pools._stocks), as Python
+    // does; with a test. Until then the version in use is always the current one.
+    pub fn read(home: &Path) -> Option<Data> {
+        Data::of(&Store::open(home).ok()?).ok()
+    }
+
+    pub fn of(store: &Store) -> wq_store::Result<Data> {
+        let securities = store.securities()?;
+        let layers = scope::held(store.doc()).map_err(wq_store::Error::Invalid)?;
+        if layers.is_empty() {
+            return Err(wq_store::Error::Invalid("the version's scope has no layer".into()));
+        }
+        Ok(Data {
+            days: store.calendar().len(),
+            stocks: securities.iter().flatten().map(|s| s.code.clone()).collect(),
+            layers,
+        })
+    }
+}
+
+/// scope_beyond_data when no layer of the data covers the strategy's scope (scopes.beyond_warnings without a day).
+fn beyond_data(strategy: &Strategy, layers: &[Layer]) -> Option<Warning> {
+    if strategy.pool.stocks.is_some() {
+        return None;
+    }
+    let code = strategy.pool.index.unwrap_or("all");
+    let covered = scope::covers(layers).iter().any(|(covered, _)| *covered == code);
+    if covered {
+        return None;
+    }
+    let names = SCOPES.iter().map(|&(c, name, ..)| (c, name));
+    let name = names
+        .chain(LEGACY_SCOPES.iter().map(|&(c, name, _)| (c, name)))
+        .find(|(c, _)| *c == code)?
+        .1;
+    let data = scope_label(&layers[0].scope);
+    let text = format!("the data holds only {data}; {name} picks among those stocks alone");
+    let params = [("scope", Param::Str(name.into())), ("data", Param::Str(data))];
+    Some(warning("scope_beyond_data", text, params))
+}
+
+/// The Chinese name of a data scope; the same in layers, warnings and job params.
+pub fn scope_label(scope: &Scope) -> String {
+    let name = |code: &str| SCOPES.iter().find(|(c, ..)| *c == code).expect("an offered scope").1;
+    if scope.all {
+        return name("all").to_string();
+    }
+    let mut names: Vec<String> = scope.indexes.iter().map(|index| name(index).to_string()).collect();
+    if !scope.stocks.is_empty() {
+        names.push(format!("{} {} 只", name("stocks"), scope.stocks.len()));
+    }
+    names.join(" + ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wq_core::expr::Value;
+
+    fn scope(all: bool, indexes: &[&str], stocks: &[&str]) -> Scope {
+        let owned = |codes: &[&str]| codes.iter().map(|c| c.to_string()).collect::<Vec<_>>();
+        Scope::new(all, &owned(indexes), &owned(stocks)).unwrap()
+    }
+
+    #[test]
+    fn a_data_scope_is_named_by_its_indexes_then_its_count_of_stocks() {
+        assert_eq!(scope_label(&scope(true, &[], &[])), "沪深全部");
+        assert_eq!(
+            scope_label(&scope(false, &["000905.SH", "000300.SH"], &[])),
+            "沪深300 + 中证500"
+        );
+        let listed = scope(false, &["000300.SH"], &["600000.SH", "000001.SZ", "600519.SH"]);
+        assert_eq!(scope_label(&listed), "沪深300 + 自定义名单 3 只");
+        assert_eq!(scope_label(&scope(false, &[], &["600000.SH"])), "自定义名单 1 只");
+    }
+
+    #[test]
+    fn data_that_lists_no_stock_misses_none() {
+        let codes = vec!["600000.SH".to_string()];
+        assert_eq!(not_in_data(&codes, &HashSet::new()), None);
+        let other = HashSet::from(["000001.SZ".to_string()]);
+        assert_eq!(
+            not_in_data(&codes, &other).map(|w| w.params["count"].clone()),
+            Some(Some(Param::Int(1)))
+        );
+    }
+
+    #[test]
+    fn data_short_of_a_scope_is_named_by_its_first_layer() {
+        let every = Strategy::from_form(&Value::Dict(Vec::new())).unwrap();
+        let layers = [
+            Layer {
+                scope: scope(false, &["000300.SH", "000905.SH"], &[]),
+                since: 200,
+            },
+            Layer {
+                scope: scope(false, &["000300.SH"], &[]),
+                since: 100,
+            },
+        ];
+        let found = beyond_data(&every, &layers).expect("every stock is beyond two indexes");
+        assert_eq!(found.params["data"], Some(Param::Str("沪深300 + 中证500".into())));
+        assert_eq!(found.params["scope"], Some(Param::Str("沪深全部".into())));
+    }
+}

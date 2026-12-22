@@ -235,3 +235,136 @@ fn no_switch_while_another_writer_holds_the_data_root_in_use() {
     assert_eq!((&error["name"], code(&error)), (&json!("LOCKED"), "store_busy"));
     assert!(!base.join("new").exists() && !base.join("settings.json").exists());
 }
+
+/// Linux takes the names Windows does not.
+#[cfg(unix)]
+#[test]
+fn a_name_only_windows_refuses_is_taken() {
+    let base = folder("homes-odd-names");
+    let context = app(&base);
+    for name in ["c:x", "NUL", "a?"] {
+        let path = base.join(name);
+        assert_eq!(kind(&context, &path)["kind"], "missing", "{name}");
+        use_home(&context, &path, true).unwrap();
+        assert_eq!(status(&context)["home"], json!(path));
+    }
+}
+
+#[cfg(windows)]
+mod windows {
+    use super::*;
+
+    const FORBIDDEN: &str = "不能用作文件夹名：含有系统不许用的字符。请换一个文件夹";
+    const DEVICE: &str = "是系统保留的名字，不能用作文件夹名。请换一个文件夹";
+
+    /// The names in dir, in order.
+    fn names(dir: &Path) -> Vec<String> {
+        let items = fs::read_dir(dir).unwrap();
+        let mut names: Vec<String> = items.map(|i| i.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    }
+
+    /// Paths with a part Windows takes for no folder, below base: the part, and why.
+    fn refused(base: &Path) -> Vec<(String, &'static str, &'static str)> {
+        let below = |rest: &str| format!(r"{}\{rest}", base.display()); // as text: join would drop base
+        vec![
+            (below(r"data\c:x"), "c:x", FORBIDDEN),
+            (below(r"c:x\data"), "c:x", FORBIDDEN),
+            (r"~\c:x".to_string(), "c:x", FORBIDDEN),
+            (below("a?"), "a?", FORBIDDEN),
+            (below(r"own\c:x"), "c:x", FORBIDDEN),
+            // another way to write base\own itself, the App's own folder
+            (below("own::$INDEX_ALLOCATION"), "own::$INDEX_ALLOCATION", FORBIDDEN),
+            (below("NUL"), "NUL", DEVICE),
+            (below(r"com1.old\data"), "com1.old", DEVICE),
+        ]
+    }
+
+    #[test]
+    fn a_path_with_a_part_windows_takes_for_no_folder_is_refused_and_nothing_made() {
+        let base = folder("homes-bad-names");
+        fs::create_dir_all(base.join("own")).unwrap();
+        let context = Context {
+            protected_dirs: vec![base.join("own")],
+            ..app(&base)
+        };
+        let here = names(Path::new("."));
+        for (path, part, why) in refused(&base) {
+            let asked = [
+                call(&context, "folder_check", json!({"path": path})),
+                call(&context, "data_use_home", json!({"path": path, "empty_ok": true})),
+            ];
+            for error in asked.map(Result::unwrap_err) {
+                let detail = &error["detail"][0];
+                assert_eq!((&error["name"], code(&error)), (&json!("USAGE"), "bad_name"), "{path}");
+                assert_eq!(detail["loc"], json!(["path"]), "{path}");
+                assert_eq!(detail["hint"], json!(format!("“{part}” {why}")), "{path}");
+            }
+            for field in ["home", "import_path"] {
+                let error = call(&context, "setup_save", json!({field: path})).unwrap_err();
+                assert_eq!(
+                    (code(&error), &error["detail"][0]["loc"]),
+                    ("bad_name", &json!([field]))
+                );
+            }
+            assert_eq!(names(&base), ["own"], "{path}");
+        }
+        assert_eq!(names(&base.join("own")), Vec::<String>::new());
+        assert_eq!(names(Path::new(".")), here, "nothing is made in the current folder");
+    }
+
+    /// Python's abspath cuts a name's dots and blanks at its end: the folder is the one without them.
+    #[test]
+    fn a_dot_or_a_blank_at_the_end_is_cut_off() {
+        let base = folder("homes-dot-end");
+        let data = base.join("data");
+        app_data(&data, &[], &[]);
+        for end in [".", " ", ".. "] {
+            let path = format!("{}{end}", data.display());
+            let answer = call(&app(&base), "folder_check", json!({"path": path})).unwrap();
+            assert_eq!(
+                (&answer["path"], &answer["kind"]),
+                (&json!(data), &json!("app_data")),
+                "{end:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_path_with_the_long_prefix_is_taken() {
+        let base = folder("homes-long-prefix");
+        let data = std::path::absolute(base.join("data")).unwrap();
+        app_data(&data, &[], &[]);
+        let path = format!(r"\\?\{}", data.display());
+        let answer = call(&app(&base), "folder_check", json!({"path": path})).unwrap();
+        assert_eq!((&answer["path"], &answer["kind"]), (&json!(path), &json!("app_data")));
+    }
+
+    /// Changed by hand: the App opens its setup, where another folder is chosen; nothing else uses the path.
+    #[test]
+    fn settings_that_name_such_a_folder_open_the_setup() {
+        let base = folder("homes-saved-bad-name");
+        let data = base.join("data");
+        app_data(&data, &[], &[]);
+        let bad = format!("{}::$INDEX_ALLOCATION", data.display());
+        write(&base.join("settings.json"), json!({"home": bad}).to_string().as_bytes());
+        let context = app(&base);
+        let found = status(&context);
+        assert_eq!((&found["home"], &found["home_source"]), (&json!(bad), &json!("config")));
+        assert_eq!(
+            (&found["has_data"], &found["needs_setup"]),
+            (&json!(false), &json!(true))
+        );
+        for (name, request) in [("data_status", json!({})), ("strategy_save", json!({"strategy": {}}))] {
+            let error = call(&context, name, request).unwrap_err();
+            assert_eq!((&error["name"], code(&error)), (&json!("USAGE"), "bad_name"), "{name}");
+        }
+        assert_eq!(names(&base), ["data", "settings.json"]);
+        assert_eq!(
+            use_home(&context, &data, false).unwrap(),
+            json!({"home": data, "previous": bad})
+        );
+        assert_eq!(status(&context)["has_data"], json!(true));
+    }
+}

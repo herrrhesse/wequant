@@ -9,7 +9,7 @@ use crate::code::texts::value_words;
 use crate::code::{self, CLOSE, Written, is_error, issue, sort};
 use crate::jsontext::{Part, Span};
 use crate::models::{CodeIssue, CodeIssueLayer, FileKind, IssueLevel, StrategyMode, TextPosition};
-use crate::ops::pools::Data;
+use crate::ops::scopes::Data;
 use crate::pyjson::{self, PyValue};
 use crate::types::Loc;
 

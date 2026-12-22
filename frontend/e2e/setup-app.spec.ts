@@ -11,6 +11,7 @@
 import type { Page } from "@playwright/test";
 import { join } from "node:path";
 import { expect, test, withApi } from "./fixtures";
+import { doesNotNeed } from "./notNeeded";
 
 test.skip(!withApi, "needs wequant serve (npm run e2e starts it)");
 
@@ -173,7 +174,7 @@ test("App 首次启动: the default folder, not made yet, says it will be made; 
   expect(s.http.filter((op) => op.startsWith("fs_"))).toEqual([]);
 });
 
-test("App 首次启动: the Python version's data folder cannot be used: the backend's reason, and no 下一步", async ({ page }) => {
+test("App 首次启动: the Python version's data folder cannot be used: the backend's reason, and no 下一步", doesNotNeed("data_build_estimate"), async ({ page }) => {
   await open(page);
   await choose(page, PYTHON);
   await expect(blocked(page)).toHaveText(PYTHON_WHY);
@@ -209,7 +210,7 @@ test("App 首次启动: a disk smaller than the build's estimate warns but lets 
   await expect(warning).toHaveCount(0);
 });
 
-test("App 首次启动: should the system's folder dialog fail, it says so with 重试, which opens it again; no folder browser in the app", async ({ page }) => {
+test("App 首次启动: should the system's folder dialog fail, it says so with 重试, which opens it again; no folder browser in the app", doesNotNeed("data_build_estimate"), async ({ page }) => {
   await open(page, { dialog: { fail: "dialog plugin unavailable" } });
   await page.getByRole("button", { name: "浏览…" }).click();
   const failed = page.getByRole("alertdialog", { name: "选择数据存放的文件夹" });

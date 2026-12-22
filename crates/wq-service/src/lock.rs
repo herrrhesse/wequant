@@ -2,7 +2,7 @@
 //! Linux, on Windows one byte past the text, so that the holder it names stays readable to others.
 
 use std::fs::{File, OpenOptions};
-use std::io::{self, Seek, Write};
+use std::io::{self, Write};
 use std::path::Path;
 
 use wq_store::pytext::quoted;
@@ -40,7 +40,6 @@ impl Lock {
 
     fn write(&mut self, text: &str) -> io::Result<()> {
         self.file.set_len(0)?;
-        self.file.rewind()?;
         self.file.write_all(text.as_bytes())?;
         self.file.sync_all()
     }

@@ -16,7 +16,8 @@ const NO_RETRY = new Set(["source_missing"]);
 
 /** One error, explained. 422 errors are usually located on controls instead; this is the fallback. A dialog the user
  * closed (Cancelled) is no error: nothing. head, when given, says what failed in place of the heading of a refusal (422)
- * or of something not found (404); a lock, an unreachable source or the program's own failure keeps its own. */
+ * or of something not found (404), and so do the operations of problem.refused by themselves; a lock, an unreachable
+ * source or the program's own failure keeps its own. */
 export function Problem({ error, onRetry, head: what }: { error: unknown; onRetry?: () => void; head?: string }) {
   const { dev } = useUi();
   const L = useLabels();
@@ -26,7 +27,7 @@ export function Problem({ error, onRetry, head: what }: { error: unknown; onRetr
   if (!(error instanceof ApiError)) return <p className="problem">{String(error)}</p>;
   if (notPorted(error)) return <NotPorted error={error} />;
   const b = error.body;
-  const own = what && (error.status === 404 || error.status === 422) ? what : null;
+  const own = error.status === 404 || error.status === 422 ? (what ?? p.refused[error.operation]) : null;
   const head =
     own ?? (error.status === 404 ? p.notFound : error.status === 409 ? p.locked : error.status === 503 ? p.unavailable : error.status >= 500 ? p.internal : p.usage);
   return (

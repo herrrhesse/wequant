@@ -11,6 +11,7 @@ frontend/*.tsbuildinfo
 frontend/fixtures/
 target/
 crates/wq-core/tests/fixtures/
+crates/wq-core/tests/account-fixtures/
 crates/wq-core/tests/evaluate-fixtures/
 crates/wq-core/tests/frames-fixtures/
 crates/wq-core/tests/panel-fixtures/

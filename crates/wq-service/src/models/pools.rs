@@ -36,6 +36,24 @@ pub struct PoolsListRequest {}
 #[schemars(transform = crate::schema::ordered::<Self>)]
 pub struct PoolList {
     pub rows: Vec<PoolRow>,
+    /// Files of the pools folder the App cannot open as a pool, by name; left out when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("x-optional" = true))]
+    pub unreadable: Vec<UnreadablePool>,
+}
+
+/// A stock pool's file the App cannot open (the App's own model).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct UnreadablePool {
+    /// Its name in the pools folder, such as p-0123abcd.json.
+    pub file: String,
+    /// bad_file: it is damaged, or a newer WeQuant saved it; bad_name: WeQuant gives no pool such a file name; no_access
+    /// and file_in_use: the system does not let it be read now.
+    pub code: String,
+    /// Why, in one Chinese sentence for the user.
+    pub hint: String,
 }
 
 /// One stock pool in the list.

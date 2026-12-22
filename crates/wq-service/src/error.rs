@@ -2,9 +2,9 @@
 //! message and located details, each detail with the hint of the rule it breaks.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use crate::files::{NotWritten, Why, failure};
+use crate::files::{NotWritten, Why, failure, reason};
 use crate::hints;
 use crate::models::{ErrorBody, ErrorDetail};
 use crate::types::{Exit, Loc};
@@ -54,10 +54,42 @@ impl ErrorBody {
     }
 }
 
-/// A folder or a file the system does not let the App read, at loc: in it may be all it held.
-pub fn closed(path: &Path, error: io::Error, loc: Vec<Loc>) -> ErrorBody {
-    let (reason, what) = (error.to_string(), if path.is_dir() { "文件夹" } else { "文件" });
-    let path = path.display();
+/// A folder or a file the system does not let the App read: in it may be all it held. Which of the two it is only its
+/// reader knows: inside a folder that is closed too, the system does not say.
+#[derive(Debug)]
+pub struct Closed {
+    path: PathBuf,
+    what: &'static str,
+    error: io::Error,
+}
+
+impl Closed {
+    pub fn folder(path: &Path, error: io::Error) -> Closed {
+        Closed {
+            path: path.to_path_buf(),
+            what: "文件夹",
+            error,
+        }
+    }
+
+    pub fn file(path: &Path, error: io::Error) -> Closed {
+        Closed {
+            path: path.to_path_buf(),
+            what: "文件",
+            error,
+        }
+    }
+
+    /// Why, in the App's words where it has them.
+    pub fn reason(&self) -> String {
+        reason(&self.error)
+    }
+}
+
+/// What the system does not let the App read, at loc.
+pub fn closed(Closed { path, what, error }: Closed, loc: Vec<Loc>) -> ErrorBody {
+    let (path, message) = (path.display(), format!("cannot read {}: {error}", path.display()));
+    let reason = reason(&error);
     let (exit, code, hint) = match failure(error) {
         Why::NoAccess => {
             let hint = format!("没有权限打开 {path}，请检查这个{what}的权限");
@@ -72,7 +104,6 @@ pub fn closed(path: &Path, error: io::Error, loc: Vec<Loc>) -> ErrorBody {
             (Exit::Usage, "hash_mismatch", hint)
         }
     };
-    let message = format!("cannot read {path}: {reason}");
     let detail = ErrorDetail {
         hint: Some(hint),
         ..ErrorDetail::new(code, message.clone(), loc)
@@ -81,6 +112,19 @@ pub fn closed(path: &Path, error: io::Error, loc: Vec<Loc>) -> ErrorBody {
         Exit::Usage => usage(vec![detail], true),
         exit => ErrorBody::new(exit, message, vec![detail], true),
     }
+}
+
+/// A file that was not deleted; it is there as it was.
+pub fn not_deleted(error: &NotWritten) -> ErrorBody {
+    if !matches!(error.why, Why::NoAccess) {
+        return not_written(error, Vec::new());
+    }
+    let path = error.path.display();
+    let detail = ErrorDetail {
+        hint: Some(format!("没有权限删除 {path}，请检查它所在文件夹的权限")),
+        ..ErrorDetail::new("no_access", format!("no permission to delete {path}"), Vec::new())
+    };
+    usage(vec![detail], true)
 }
 
 /// A file that was not written, at loc. One in use is the Python version's own refusal (base.failure): LOCKED, at no

@@ -3,6 +3,7 @@
 // strategy, the pages do not read what they would not show.
 import type { Locator, Page, Route } from "@playwright/test";
 import { expect, test, withApi } from "./fixtures";
+import { doesNotNeed } from "./notNeeded";
 
 test.skip(!withApi, "needs the API");
 // The failures below are on purpose; Chrome logs each.
@@ -200,7 +201,7 @@ test("退市与异常: when the full list of anomalies fails to read, the first 
   await expect(part).toHaveCount(0);
 });
 
-test("策略: strategies that fail to read are not none: no blank new strategy opens; a check that fails is no unsaved change", async ({ page }) => {
+test("策略: strategies that fail to read are not none: no blank new strategy opens; a check that fails is no unsaved change", doesNotNeed("expr_indicators"), async ({ page }) => {
   await page.route("**/api/strategy_list", fail);
   await page.goto("#/strategy");
   await expect(page.getByText("已保存的策略没有读出来，所以没有打开任何一个。")).toBeVisible();
@@ -283,7 +284,7 @@ test.describe("the first-run setup", () => {
     // The data status of a folder without data.
     test.use({ allowConsole: [/status of (404|500)/] });
 
-    test("without data every page still opens the setup, which says why it cannot go on and tries again on 重试", async ({ page }) => {
+    test("without data every page still opens the setup, which says why it cannot go on and tries again on 重试", doesNotNeed("data_build_estimate", "fs_list"), async ({ page }) => {
       await page.request.post("api/setup_save", { data: { clear: true } });
       await page.route("**/api/setup_status", fail);
       const asked = new Set<string>();
@@ -311,7 +312,7 @@ test.describe("the first-run setup", () => {
     });
   });
 
-  test("labels that fail to read are said on the setup too, once", async ({ page }) => {
+  test("labels that fail to read are said on the setup too, once", doesNotNeed("data_build_estimate", "fs_list"), async ({ page }) => {
     await page.request.post("api/setup_save", { data: { clear: true } });
     await page.route("**/api/labels", fail);
     await page.goto("#/setup");

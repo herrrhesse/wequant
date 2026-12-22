@@ -63,6 +63,14 @@ PORTED = (
     "data_resolve_list",
     "jobs_list",
     "runs_list",
+    "pools_list",
+    "pools_show",
+    "pools_save",
+    "pools_delete",
+    "pools_parse",
+    "pools_from_index",
+    "pools_export",
+    "pools_import",
 )
 # without data; cases in library_fixtures
 NAMING_THE_ROOT = ("strategy_schedule", "data_status", "data_calendar", "data_index_bars")

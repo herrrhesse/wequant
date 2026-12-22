@@ -54,6 +54,45 @@ fn whole(context: &Context) {
     let shown = call(context, "strategy_show", &json!({"id": "s1"}));
     assert_eq!((&shown["name"], &shown["n"]), (&json!("动量"), &json!(2)), "{shown}");
     assert_eq!((&shown["note"], &shown["warnings"]), (&json!("最多 0.5"), &json!([])));
+    let versions = call(context, "strategy_versions", &json!({"id": "s1"}));
+    assert_eq!(versions.get("meta_unreadable"), None, "{versions}");
+}
+
+/// While s1's meta.json cannot be read for reason, each operation that shows s1 says so, in one text: its name is its
+/// id, and its notes and whether it is archived are not known.
+fn says_why(context: &Context, reason: &str) {
+    let shown = call(context, "strategy_show", &json!({"id": "s1"}));
+    assert_eq!((&shown["name"], &shown["n"]), (&json!("s1"), &json!(2)), "{shown}");
+    let [warning] = shown["warnings"].as_array().unwrap().as_slice() else {
+        panic!("one warning: {shown}");
+    };
+    assert_eq!(warning["code"], json!("meta_unreadable"));
+    let labels = call(context, "labels", &json!({}));
+    let mut texts = labels["warnings"].as_array().unwrap().iter();
+    let text = texts.find(|row| row["code"] == warning["code"]).unwrap();
+    let reads = text["template"]
+        .as_str()
+        .unwrap()
+        .replace("{reason}", warning["params"]["reason"].as_str().unwrap());
+    assert_eq!(
+        reads,
+        format!(
+            "meta.json 现在读不了（{reason}）：名称先显示为编号，备注和归档状态看不到，保存时间取自版本文件。\
+             这个文件本身可能没有问题，请检查它的权限，或者关掉正在使用它的程序"
+        )
+    );
+    let listed = call(context, "strategy_list", &json!({}));
+    let rows = listed["rows"].as_array().unwrap();
+    assert_eq!(
+        (&rows[0]["id"], &rows[0]["name"]),
+        (&json!("s1"), &json!("s1")),
+        "{listed}"
+    );
+    assert_eq!(&rows[0]["meta_unreadable"], warning);
+    assert_eq!(rows[1].get("meta_unreadable"), None, "s2's reads: {listed}");
+    let versions = call(context, "strategy_versions", &json!({"id": "s1"}));
+    assert_eq!(&versions["meta_unreadable"], warning, "{versions}");
+    assert_eq!(versions["rows"][0]["note"], json!(null));
 }
 
 #[cfg(unix)]
@@ -109,6 +148,22 @@ mod unix {
         whole(&context);
     }
 
+    /// Inside a folder that may not be entered, the system does not even say what is a folder.
+    #[test]
+    fn a_strategy_in_a_library_that_cannot_be_entered_is_refused_as_a_folder() {
+        let (home, context) = home("closed-to-enter");
+        let library = home.join("strategies");
+        let closed = Closed::new(&library, 0o000);
+        let folder = library.join("s1");
+        let hint = format!("没有权限打开 {}，请检查这个文件夹的权限", folder.display());
+        for (operation, body, loc) in &requests()[3..] {
+            let answer = call(&context, operation, body);
+            assert_eq!(detail(&answer), ("no_access", loc, hint.as_str()), "{operation}");
+        }
+        drop(closed);
+        whole(&context);
+    }
+
     #[test]
     fn a_library_that_is_not_listed_is_no_empty_one() {
         let (home, context) = home("closed-library");
@@ -158,14 +213,7 @@ mod unix {
             let answer = call(&context, operation, body);
             assert_eq!(answer.get("exit"), None, "{operation}: {answer}");
         }
-        let shown = call(&context, "strategy_show", &json!({"id": "s1"}));
-        let reason = "Permission denied (os error 13)";
-        let unread = json!([{
-            "code": "meta_unreadable",
-            "text": format!("meta.json cannot be read now ({reason}); the version files were read instead"),
-            "params": {"reason": reason},
-        }]);
-        assert_eq!((&shown["n"], &shown["warnings"]), (&json!(2), &unread), "{shown}");
+        says_why(&context, "没有权限");
         drop(closed);
         assert_eq!(files(&home), before);
         whole(&context);
@@ -276,8 +324,7 @@ mod windows {
             assert_eq!(answer["name"], json!("LOCKED"), "{answer}");
             assert_eq!(detail(&answer), ("file_in_use", loc, hint.as_str()), "{operation}");
         }
-        let shown = call(&context, "strategy_show", &json!({"id": "s1"}));
-        assert_eq!(shown["warnings"][0]["code"], json!("meta_unreadable"), "{shown}");
+        says_why(&context, "正被别的程序打开");
         drop(held);
         assert_eq!(files(&home), before);
 

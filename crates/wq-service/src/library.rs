@@ -15,7 +15,7 @@ mod write;
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -26,9 +26,10 @@ use wq_core::strategy::{FormError, STRATEGY_VERSION, SpecError, Strategy, identi
 use wq_store::date;
 use wq_store::pytext::repr_str;
 
-use crate::files;
+use crate::error::Closed;
+use crate::files::{self, is_absent};
 use crate::models::{SavedRef, StrategyMode, Warning};
-use crate::pyjson::{self, PyValue};
+use crate::pyjson::{self, Format, PyValue};
 use crate::types::Param;
 
 pub use write::{Content, NotSaved};
@@ -93,7 +94,7 @@ pub enum NotRead {
     /// The version's form, as Strategy.from_form refuses it.
     Form(FormError),
     /// A folder or a meta.json the system does not let the App read: what it holds is not known.
-    Closed(PathBuf, io::Error),
+    Closed(Closed),
 }
 
 impl NotRead {
@@ -355,7 +356,7 @@ impl Folder {
             versions: self.versions,
             rebuilt: self.rebuilt,
             lost: self.lost,
-            unread: self.unread.map(|error| error.to_string()),
+            unread: self.unread.map(|error| files::reason(&error)),
         })
     }
 }
@@ -394,14 +395,7 @@ pub fn read_warnings(entry: &Entry, version: &Version, strategy: &Strategy) -> V
             [("versions", Param::Int(versions as i64))],
         ));
     }
-    if let Some(reason) = &entry.unread {
-        let text = format!("meta.json cannot be read now ({reason}); the version files were read instead");
-        found.push(warning(
-            "meta_unreadable",
-            text,
-            [("reason", Param::Str(reason.clone()))],
-        ));
-    }
+    found.extend(meta_unreadable(entry));
     if !entry.lost.is_empty() {
         let (count, versions) = (entry.lost.len(), entry.lost.join("、"));
         let text = format!("{count} version files cannot be read and were left out: {versions}");
@@ -417,6 +411,13 @@ pub fn read_warnings(entry: &Entry, version: &Version, strategy: &Strategy) -> V
         found.push(warning("formula_recompiled", text, params));
     }
     found
+}
+
+/// Why entry's name, notes and archived state are not known, where the system does not let its meta.json be read.
+pub fn meta_unreadable(entry: &Entry) -> Option<Warning> {
+    let reason = entry.unread.clone()?;
+    let text = format!("meta.json cannot be read now ({reason}); the version files were read instead");
+    Some(warning("meta_unreadable", text, [("reason", Param::Str(reason))]))
 }
 
 pub(crate) fn warning<const N: usize>(code: &str, text: String, params: [(&str, Param); N]) -> Warning {
@@ -453,13 +454,8 @@ fn names_in(folder: &Path) -> Result<Vec<String>, NotRead> {
     match listed {
         Ok::<Vec<_>, _>(names) => Ok(names.into_iter().filter_map(|name| name.into_string().ok()).collect()),
         Err(error) if is_absent(&error) => Ok(Vec::new()),
-        Err(error) => Err(NotRead::Closed(folder.to_path_buf(), error)),
+        Err(error) => Err(NotRead::Closed(Closed::folder(folder, error))),
     }
-}
-
-/// Whether error says that nothing is there, or nothing in it as it is no folder.
-fn is_absent(error: &io::Error) -> bool {
-    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
 }
 
 /// The version files of a folder by n, and the names of those whose n is beyond i64 (lost).
@@ -568,11 +564,10 @@ fn meta_of(found: &PyValue) -> Meta {
         return Meta::None;
     };
     let get = |key: &str| pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v);
-    match get("format") {
-        Some(PyValue::Int(FORMAT)) => {}
-        Some(PyValue::Int(n)) if *n > FORMAT => return Meta::Newer(n.to_string()),
-        Some(PyValue::BigInt(digits)) if !digits.starts_with('-') => return Meta::Newer(digits.clone()),
-        _ => return Meta::None,
+    match pyjson::format_of(found, FORMAT) {
+        Format::Known => {}
+        Format::Newer(format) => return Meta::Newer(format),
+        Format::Unknown => return Meta::None,
     }
     let (
         Some(PyValue::Str(name)),
@@ -703,6 +698,23 @@ mod tests {
         assert_eq!(with(big), Meta::Newer(big.into()));
         for format in ["0", "-3", "-1000000000000000000000000000000", "2.0", "\"2\"", "null"] {
             assert_eq!(with(format), Meta::None, "{format}");
+        }
+    }
+
+    /// JSON has no such numbers, but Python's json reads them, and no strategy is hashed with them.
+    #[test]
+    fn a_form_with_a_number_that_is_not_finite_does_not_read() {
+        for (form, reads) in [
+            (r#"{"a": [1.5, {"b": 2.5}]}"#, true),
+            (r#"{"a": [1.5, NaN]}"#, false),
+            (r#"{"a": [Infinity, 1.5]}"#, false),
+            (r#"{"a": [1.5, {"b": -Infinity, "c": 1.5}]}"#, false),
+        ] {
+            assert_eq!(
+                finite(&pyjson::form(&pyjson::loads_file(form).unwrap())),
+                reads,
+                "{form}"
+            );
         }
     }
 

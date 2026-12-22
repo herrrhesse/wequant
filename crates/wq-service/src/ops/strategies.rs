@@ -11,7 +11,7 @@ use crate::app_only::SAVED_BEYOND_HINT;
 use crate::code;
 use crate::error::{closed, not_written, usage};
 use crate::json;
-use crate::library::{Content, Entry, Library, NotRead, NotSaved, read_warnings};
+use crate::library::{Content, Entry, Library, NotRead, NotSaved, meta_unreadable, read_warnings};
 use crate::models::{
     ArchiveRequest, ErrorBody, ErrorDetail, SaveRequest, SavedStrategy, SavedVersion, ShowRequest, StrategyCheck,
     StrategyInfo, StrategyList, StrategyListRequest, StrategyRequest, StrategySpec, StrategySummary,
@@ -20,7 +20,8 @@ use crate::models::{
 };
 use crate::operations::Answer;
 use crate::ops::homes::home;
-use crate::ops::pools::{pool_drift, scope_warnings};
+use crate::ops::pools::pool_drift;
+use crate::ops::scopes::scope_warnings;
 use crate::pyjson;
 use crate::types::{Exit, Loc};
 use crate::validate::validated;
@@ -32,13 +33,15 @@ pub fn strategy_validate(request: StrategyRequest, context: &Context) -> Answer<
     let (strategy, mut warnings) = resolve(&request, &library)?;
     let found = strategy.hash();
     warnings.extend(scope_warnings(&strategy, &home));
+    let (pool_drift, pool_unreadable) = pool_drift(&strategy, &home);
+    warnings.extend(pool_unreadable);
     Ok(StrategyCheck {
         form: spec_of(&strategy)?,
         saved_as: library.saved_as(&found),
         strategy_hash: found,
         weight_shares: weight_shares(&strategy).into_iter().collect(),
         warnings,
-        pool_drift: pool_drift(&strategy, &home),
+        pool_drift,
     })
 }
 
@@ -169,6 +172,7 @@ fn strategy_info(entry: &Entry, library: &Library) -> StrategyInfo {
         current_hash: current.strategy_hash.clone(),
         current_saved_at: current.saved_at.clone(),
         mode: library.mode(&entry.id, current.n),
+        meta_unreadable: meta_unreadable(entry),
     }
 }
 
@@ -210,6 +214,7 @@ pub fn strategy_versions(request: VersionsRequest, context: &Context) -> Answer<
     Ok(StrategyVersions {
         rows: entry.versions.iter().map(row).collect(),
         unreadable: unreadable.collect(),
+        meta_unreadable: meta_unreadable(&entry),
         id: entry.id.clone(),
         name: entry.name.clone(),
         archived: entry.archived,
@@ -226,13 +231,15 @@ pub fn strategy_show(request: ShowRequest, context: &Context) -> Answer<SavedStr
     let code = library.code(&entry, version.n).map_err(refuse)?;
     let mut warnings = read_warnings(&entry, &version, &strategy);
     warnings.extend(scope_warnings(&strategy, &home));
+    let (pool_drift, pool_unreadable) = pool_drift(&strategy, &home);
+    warnings.extend(pool_unreadable);
     Ok(SavedStrategy {
         strategy: spec_of(&strategy)?,
         mode: library.mode(&entry.id, version.n),
         code,
         summary: sentence(&summary(&strategy)),
         warnings,
-        pool_drift: pool_drift(&strategy, &home),
+        pool_drift,
         id: entry.id,
         name: entry.name,
         n: version.n,
@@ -302,14 +309,14 @@ pub(crate) fn located(error: NotRead, loc: &[&str]) -> ErrorBody {
         NotRead::Newer(message) => usage(vec![ErrorDetail::new("bad_file", message, under("id"))], true),
         NotRead::Spec(error) => usage(spec_details(&error.into(), loc), true),
         NotRead::Form(error) => refused(error, loc),
-        NotRead::Closed(path, error) => closed(&path, error, under("id")),
+        NotRead::Closed(what) => closed(what, under("id")),
     }
 }
 
 /// The refusal to list the library, which no field of a request names.
 pub(crate) fn not_listed(error: NotRead) -> ErrorBody {
     match error {
-        NotRead::Closed(path, error) => closed(&path, error, Vec::new()),
+        NotRead::Closed(what) => closed(what, Vec::new()),
         other => located(other, &[]),
     }
 }

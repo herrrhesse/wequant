@@ -22,6 +22,7 @@ pub mod lock;
 pub mod models;
 pub mod operations;
 pub mod ops;
+mod paths;
 pub mod pools;
 pub mod pyfmt;
 pub mod pyjson;

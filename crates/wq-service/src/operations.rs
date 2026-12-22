@@ -59,7 +59,7 @@ pub fn not_ported(name: &str) -> ErrorBody {
     body
 }
 
-pub const NOT_PORTED_HINT: &str = "这个操作还没有移植到 Rust 版，请先用 Python 版（wequant）";
+pub const NOT_PORTED_HINT: &str = "桌面版还没有这个功能，请先用 Python 版（wequant）";
 
 macro_rules! operations {
     ($($name:ident: $request:ty => $result:ty $(= $operation:path)?;)*) => {
@@ -121,14 +121,14 @@ operations! {
     strategy_templates: TemplatesRequest => Templates = ops::templates::strategy_templates;
     strategy_code_check: CodeCheckRequest => CodeCheck = ops::code::strategy_code_check;
     strategy_code_reference: CodeReferenceRequest => CodeReference = ops::code_reference::strategy_code_reference;
-    pools_list: PoolsListRequest => PoolList;
-    pools_show: PoolRequest => PoolOut;
-    pools_save: PoolSaveRequest => PoolOut;
-    pools_delete: PoolRequest => PoolOut;
-    pools_parse: ParseRequest => ParsedStocks;
-    pools_from_index: IndexPoolRequest => IndexPool;
-    pools_export: PoolRequest => PoolCsv;
-    pools_import: PoolImportRequest => PoolImported;
+    pools_list: PoolsListRequest => PoolList = ops::pools::pools_list;
+    pools_show: PoolRequest => PoolOut = ops::pools::pools_show;
+    pools_save: PoolSaveRequest => PoolOut = ops::pools::pools_save;
+    pools_delete: PoolRequest => PoolOut = ops::pools::pools_delete;
+    pools_parse: ParseRequest => ParsedStocks = ops::pools::pools_parse;
+    pools_from_index: IndexPoolRequest => IndexPool = ops::pools::pools_from_index;
+    pools_export: PoolRequest => PoolCsv = ops::pools::pools_export;
+    pools_import: PoolImportRequest => PoolImported = ops::pools::pools_import;
     screen: ScreenRequest => ScreenResult;
     backtest: BacktestRequest => BacktestResult;
     runs_list: RunsListRequest => RunsPage = ops::runs::runs_list;
