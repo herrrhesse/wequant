@@ -8,6 +8,8 @@ The homes (synthetic data only, tools/demo_home):
   pools, one the same as its strategy's copy, one changed, one gone.
 - csi300: the demo home holding only the CSI 300 members (scope_beyond_data).
 - layered: every stock from a later day, the CSI 300 members before (data_status).
+- first-list-day, between-lists: history that cannot go further back (data_status's backfill_floor): it starts on the
+  day the CSI 300's member lists do, or between the first lists of the CSI 300 and the CSI 500, the later one deciding.
 - bare: demo's library without data.
 - damaged: demo's data with library files WeQuant never writes (app_only::DIFFERENT_ANSWERS). Python's answers are
   those of its twin, where each such file is what the App reads it as: a damaged meta.json missing, an unreadable
@@ -39,6 +41,8 @@ from tools.diff.service_types import Case, python_answer
 from wequant import service
 from wequant.canonical import digest, document
 from wequant.data.raw import BaoStockRaw
+from wequant.data.schema import TABLES
+from wequant.data.scope import Layer, Scope, as_meta
 from wequant.data.store import Store, version_reason
 from wequant.pools.book import PoolBook
 from wequant.service.base import ErrorDetail, error_body
@@ -70,6 +74,11 @@ REASONS = {
     "layered": None,
 }
 FIRST_MADE = "2025-12-31T10:00:00+00:00"  # and when
+# homes whose history cannot go further back: their first day and the indexes of their scope
+BACKFILLED = {
+    "first-list-day": (dt.date(2006, 1, 4), ("000300.SH",)),  # the first day of the CSI 300's member lists
+    "between-lists": (dt.date(2006, 6, 1), ("000300.SH", "000905.SH")),  # the CSI 500's start on 2007-01-15
+}
 
 
 def write(out: Path) -> None:
@@ -93,6 +102,11 @@ def write(out: Path) -> None:
         layered = _home(scratch / "layered", "layered")
         cases += _cases("layered", layered, _status_requests())
         _install(_app(layered, scratch / "layered-app"), layered, out / "homes" / "layered")
+
+        for name, (first, indexes) in BACKFILLED.items():
+            home = _backfilled(scratch / name, first, indexes)
+            cases += _cases(name, home, [_ask("data_status", {})])
+            _install(_app(home, scratch / f"{name}-app"), home, out / "homes" / name)
 
         twin = scratch / "twin"
         shutil.copytree(demo, twin, ignore=shutil.ignore_patterns("strategies", "pools"))
@@ -122,6 +136,25 @@ def _home(path: Path, scope: str) -> Path:
     kept = path / "manifests" / "manifest.v1.json"
     first = json.loads(kept.read_text("utf-8")) | {"created_at": FIRST_MADE, "reason": REASONS[path.name]}
     kept.write_text(json.dumps(first), "utf-8")
+    return path
+
+
+def _backfilled(path: Path, first: dt.date, indexes: tuple[str, ...]) -> Path:
+    """A data root of one stock over two trading days from first, its scope the members of indexes."""
+    days = [first, first + dt.timedelta(1)]
+    code, prices = LISTED[0], dict.fromkeys(("open", "high", "low", "close", "preclose"), 10_000)
+    bar = {"code": code, **prices, "volume": 100, "amount": 1000.0, "preclose_derived": False, "source": "demo"}
+    listed = {"code": code, "exchange": "SH", "board": "main", "first_date": days[0], "last_date": days[1]}
+    rows = {
+        "calendar": [{"date": day} for day in days],
+        "securities": [listed | {"list_date": days[0], "source": "demo"}],
+        "bars": [bar | {"date": day} for day in days],
+        "daily_status": [{"code": code, "date": d, "tradestatus": 1, "is_st": False, "source": "demo"} for d in days],
+        "adj_factor": [{"code": code, "ex_date": days[0], "factor": 1.0}],
+    }
+    frames = {name: pl.DataFrame(rows.get(name, []), schema=table.schema) for name, table in TABLES.items()}
+    meta = {"source": "demo", "last_trade_date": days[1].isoformat()} | as_meta([Layer(Scope(indexes=indexes), first)])
+    Store(path, clock=lambda: STAMP).commit(meta, replace=frames, reason="demo")
     return path
 
 
