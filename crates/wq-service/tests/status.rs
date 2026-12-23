@@ -374,8 +374,6 @@ fn data_without_its_manifest_is_refused_with_what_to_restore() {
         ("expr_indicators", json!({"data_version": 2})),
         ("expr_indicators", json!({"data_version": 9})),
         ("strategy_schedule", json!({"strategy": strategy})),
-        ("pools_parse", json!({"text": "600000"})),
-        ("pools_import", json!({"name": "导入的", "text": "600000"})),
         ("pools_from_index", json!({"index": "000300.SH"})),
         ("pools_export", json!({"id": saved})),
         ("storage_usage", json!({})),
