@@ -273,6 +273,26 @@ impl RawCache {
         fs::metadata(self.path(query)).is_ok_and(|found| found.is_file() && found.len() > 0)
     }
 
+    /// The days up to which a query about a stock has its file, from its own first day on and with its own fields: the
+    /// ends of the ranges asked for as the data grew. The last comes first.
+    pub fn ends(&self, query: &Query) -> Vec<String> {
+        let path = self.path(query);
+        let names = path.parent().and_then(|folder| fs::read_dir(folder).ok());
+        let end_of = |name: String| {
+            let end = name.split('_').nth(1)?.get(..10)?.to_string();
+            let path = RawCache::relative_path(&query.until(&end)?);
+            (path.file_name()? == name.as_str()).then_some(end)
+        };
+        let mut ends: Vec<String> = names
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| end_of(entry.file_name().into_string().ok()?))
+            .collect();
+        ends.sort_unstable_by(|a, b| b.cmp(a));
+        ends
+    }
+
     /// Whether there is any answer's file.
     pub fn has_answers(&self) -> bool {
         fn within(folder: &Path) -> bool {

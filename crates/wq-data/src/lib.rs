@@ -4,6 +4,8 @@ pub mod build;
 
 pub mod derive;
 
+mod downloads;
+
 #[cfg(feature = "fake")]
 pub mod fake;
 
