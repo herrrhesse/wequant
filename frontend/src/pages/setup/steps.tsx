@@ -8,6 +8,7 @@ import { buildSpace, useFolderCheck } from "../../api/folders";
 import { FolderPicker, FolderProblem } from "../../components/FolderPicker";
 import { about, fillYears, JobBar } from "../../components/JobBar";
 import { Problem, ReadFailed } from "../../components/Problem";
+import { UnreadableFiles } from "../../components/UnreadableFiles";
 import { useLabels } from "../../labels";
 import { href } from "../../router";
 import { facts, startDraft } from "../strategy/NewStrategy";
@@ -110,6 +111,7 @@ export function SourceStep(props: {
           {view.blocked}
         </span>
       )}
+      {source === "existing" && <UnreadableFiles check={here.check} className="col tight" />}
       {view.resumes && (
         <span className="small sub" role="note" aria-label="上次的建库">
           {view.resumes}
@@ -158,7 +160,7 @@ export function SourceStep(props: {
                 合计约 {show(estimate.data.stocks)} 只股票、{show(estimate.data.days)} 个交易日，预计
                 {about(estimate.data.seconds)}
                 {estimate.data.already > 0
-                  ? `；上次已经下载了 ${estimate.data.already} 只股票，这次不用重下`
+                  ? `；上次已经下载了 ${estimate.data.already} 只股票，当天按同样的年数继续，不用重下`
                   : ""}
               </span>
             )}

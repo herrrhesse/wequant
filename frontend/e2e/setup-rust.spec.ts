@@ -8,7 +8,7 @@
 // of the fake App's own folders (--protected), and the default folder, not made yet. Each test starts with no settings
 // and no default folder.
 import type { Page } from "@playwright/test";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { expect, rust, test } from "./fixtures";
 
@@ -129,4 +129,22 @@ test("App 首次启动 on wq-service: the App's own data is recognised; 使用�
   await expect(blocked(page)).toHaveCount(0);
   await page.getByRole("button", { name: "使用这份数据" }).click();
   await expect.poll(() => (existsSync(settings()) ? saved().home : undefined)).toBe(env("WQ_RUST_APP_HOME"));
+});
+
+test("App 首次启动 on wq-service: the App's own data with a trading calendar that does not read: said in the backend's words, and used all the same", async ({ page }) => {
+  const file = join(env("WQ_RUST_APP_HOME"), "trading_days.json");
+  const kept = existsSync(file) ? readFileSync(file) : null;
+  try {
+    writeFileSync(file, '{"days": [');
+    await app(page);
+    await page.getByRole("button", { name: /使用已有的数据/ }).click();
+    await choose(page, env("WQ_RUST_APP_HOME"));
+    await expect(page.getByRole("note", { name: "读不出来的文件" })).toContainText("交易日历（trading_days.json）读不出来");
+    await expect(blocked(page)).toHaveCount(0);
+    await page.getByRole("button", { name: "使用这份数据" }).click();
+    await expect.poll(() => (existsSync(settings()) ? saved().home : undefined)).toBe(env("WQ_RUST_APP_HOME"));
+  } finally {
+    if (kept) writeFileSync(file, kept);
+    else rmSync(file, { force: true });
+  }
 });
