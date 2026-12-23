@@ -1,6 +1,6 @@
 // The desktop app's word on updates (flow.ts). UpdateBar: at the foot of the page while a newer version is found, its
-// number and notes with 安装 and 以后再说; while installing, where it is (waiting for the jobs, downloading,
-// restarting) or why it failed. UpdateCheck: 关于's 检查更新, which always ends in an answer: up to date, a newer version,
+// number and notes with 安装 and 以后再说; while installing, where it is (downloading, waiting for the jobs,
+// installing) or why it failed. UpdateCheck: 关于's 检查更新, which always ends in an answer: up to date, a newer version,
 // or why the check failed.
 import { useSyncExternalStore } from "react";
 import { useLabels } from "../labels";
@@ -67,9 +67,10 @@ export function UpdateBar({ updates }: { updates: Updates }) {
               <span className="bar" aria-hidden="true">
                 <span style={{ width: `${pct ?? 0}%` }} />
               </span>
+              <span className="small muted">{tu.asksLater}</span>
             </div>
           )}
-          {i.kind === "restarting" && <p className="small" role="status">{tu.restarting(release.version)}</p>}
+          {i.kind === "installing" && <p className="small" role="status">{tu.installing(release.version)}</p>}
           {i.kind === "failed" && (
             <>
               <p className="small err-text" role="alert">

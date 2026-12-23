@@ -3250,7 +3250,7 @@
   "setup_status",
   "strategy_list"
  ],
- "updates.spec.ts › 新版本: while a job runs nothing is installed or asked; once it has ended the page asks again, and yes installs with the download's progress": [
+ "updates.spec.ts › 新版本: while a job runs nothing is installed or asked; once it has ended the page asks again, and yes installs": [
   "data_index_bars",
   "data_resolve_list",
   "data_status",
@@ -3271,6 +3271,16 @@
   "strategy_list"
  ],
  "updates.spec.ts › 新版本: 不等了 stops waiting for the job: nothing is asked when it ends": [
+  "data_index_bars",
+  "data_resolve_list",
+  "data_status",
+  "jobs_list",
+  "labels",
+  "runs_list",
+  "setup_status",
+  "strategy_list"
+ ],
+ "updates.spec.ts › 新版本: 安装 downloads first, showing how far it is; it asks once that is done, and yes installs": [
   "data_index_bars",
   "data_resolve_list",
   "data_status",
