@@ -61,6 +61,8 @@ pub struct Context {
     pub protected_dirs: Vec<PathBuf>,
     /// What a write stamps and names.
     pub fresh: Fresh,
+    /// A server on this computer to ask instead of BaoStock's, `127.0.0.1:port` (wq --baostock, for tests).
+    pub baostock: Option<String>,
     /// The queue of background jobs, which the App keeps while it is open; None: this caller runs none (wq op).
     pub jobs: Option<Arc<jobs::Queue>>,
     /// The job this call runs as; the default is none.

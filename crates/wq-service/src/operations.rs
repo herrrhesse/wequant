@@ -108,6 +108,7 @@ operations! {
     data_issues: IssuesRequest => Issues = ops::issues::data_issues;
     data_delistings: DelistingsRequest => Delistings = ops::delistings::data_delistings;
     data_index_bars: IndexBarsRequest => IndexBars = ops::index_bars::data_index_bars;
+    data_update: UpdateRequest => UpdateResult = ops::update::data_update;
     data_use_home: UseHomeRequest => HomeSwitched = ops::homes::data_use_home;
     setup_status: SetupStatusRequest => SetupStatus = ops::homes::setup_status;
     setup_save: SetupSaveRequest => SetupStatus = ops::homes::setup_save;
@@ -197,7 +198,6 @@ pub const UNTYPED: &[&str] = &[
     "data_check",
     "data_index_check",
     "data_names",
-    "data_update",
     "data_use_version",
     "data_pin_version",
     "data_export",

@@ -5,6 +5,8 @@
 //! whichever version is asked for; the App says where that
 //! file is not the one the current version was made with (overrides_pending).
 
+use std::path::Path;
+
 use indexmap::IndexMap;
 use serde::de::DeserializeOwned;
 use wq_core::account::{Execution, Treatment, treatment};
@@ -129,20 +131,24 @@ fn pending(store: &Store) -> Option<OverridesPending> {
     if store.id() != store.manifest().current {
         return None;
     }
-    let (code, hint) = match delistings::overrides_bytes(store.root()) {
-        Ok(bytes) if delistings::digest(bytes.as_deref()) == delistings::recorded(store.doc()) => return None,
-        Ok(bytes) => match overrides::parse(bytes.as_deref()) {
-            // TODO (update driver): an update without a new trading day must rederive and commit when this file has
-            // changed, or it never takes effect and this hint is not true.
-            Ok(_) => (
-                "changed".to_string(),
-                format!("退市类型的覆盖文件 {OVERRIDES} 改过，这里还没有用上：下次更新数据时生效"),
-            ),
-            Err(mistake) => ("bad_file".to_string(), mistake.to_string()),
-        },
-        Err(error) => unread(error),
-    };
+    let used = |bytes: Option<Vec<u8>>| delistings::digest(bytes.as_deref()) == delistings::recorded(store.doc());
+    if delistings::overrides_bytes(store.root()).is_ok_and(used) {
+        return None;
+    }
+    let (code, hint) = unusable_overrides(store.root()).unwrap_or_else(|| {
+        let hint = format!("退市类型的覆盖文件 {OVERRIDES} 改过，这里还没有用上：下次更新数据时生效");
+        ("changed".to_string(), hint)
+    });
     Some(OverridesPending { code, hint })
+}
+
+/// Why no update can use the overrides file, a code and a hint; None where one can.
+pub(super) fn unusable_overrides(root: &Path) -> Option<(String, String)> {
+    match delistings::overrides_bytes(root).map(|bytes| overrides::parse(bytes.as_deref())) {
+        Ok(Ok(_)) => None,
+        Ok(Err(mistake)) => Some(("bad_file".to_string(), mistake.to_string())),
+        Err(error) => Some(unread(error)),
+    }
 }
 
 /// The code and hint of a file the system does not let be read, as every such file has them.

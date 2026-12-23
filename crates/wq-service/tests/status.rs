@@ -52,14 +52,13 @@ fn refusal(answer: &Value) -> (&Value, &Value, &Value, &str) {
 }
 
 #[test]
-fn a_version_says_what_it_was_made_from_and_no_table_or_update() {
+fn a_version_says_what_it_was_made_from_and_no_table() {
     let found = status(&copy("demo", "status-own-fields"), json!({}));
     let meta = found["meta"].as_object().unwrap();
     assert_eq!(meta.keys().collect::<Vec<_>>(), ["derived", "source"]);
     assert_eq!(found["meta"]["source"]["kind"], "wequant");
     assert_eq!(found["meta"]["derived"]["limits_format"], 1);
     assert_eq!(found["tables"], json!([]));
-    assert_eq!(found["update_due"], Value::Null);
     assert_eq!(found["limit_check_current"], true);
     assert!(found.get("unreadable_versions").is_none());
 }

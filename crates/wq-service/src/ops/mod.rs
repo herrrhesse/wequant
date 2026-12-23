@@ -39,6 +39,7 @@ pub mod strategy_export;
 pub mod strategy_files;
 pub mod templates;
 pub mod trial;
+pub mod update;
 
 use crate::Context;
 use crate::models::{ExecutionSpec, SchemaRequest, ServiceSchema, StrategySchema, StrategySchemaRequest, StrategySpec};
