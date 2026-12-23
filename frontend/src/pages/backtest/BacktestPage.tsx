@@ -7,13 +7,14 @@ import { commandOf, modelDefaults, useCall, useCallMutation } from "../../api/cl
 import { INDEX_CHOICES, indexName } from "../../components/IndexSeg";
 import { NEWEST_RUNS, noRunOf } from "../../runs/latest";
 import { NO_BENCHMARK, PRICE_NAMES, runName, SETTING_NAMES } from "../../runs/compare";
-import { cancelJob, finished, useJob } from "../../api/jobs";
+import { finished, useJobs, useOwnJob } from "../../api/jobs";
 import { jobView } from "../../api/jobstate";
 import type { BacktestRequest, DataSpec, ErrorBody, ExecutionSpec, JobInfo, RunRow } from "../../api/types.gen";
 import { Choice } from "../../components/Choice";
 import { NumInput } from "../../components/NumInput";
 import { Problem, ReadFailed } from "../../components/Problem";
 import { StatusBar } from "../../components/StatusBar";
+import { StopJob } from "../../components/StopJob";
 import { useElapsed } from "../../hooks";
 import { t } from "../../i18n";
 import { useLabels, type LabelBook } from "../../labels";
@@ -258,18 +259,18 @@ function failure(L: LabelBook, job: JobInfo): string {
   return (e && L.help("exits", e.name)) || L.stage(job.stage, job.params) || "回测没有完成";
 }
 
-/** The backtest job in progress (or just ended): progress, time used and cancel; when it succeeds, its result opens. */
+/** The backtest job in progress (or just ended): progress, time used and cancel; when it succeeds, its result opens, or
+ * its strategy's latest run when what the job answered does not read. */
 function Running({ started, names }: { started: number | null; names: Map<string, string> }) {
   const L = useLabels();
-  const jobs = useCall("jobs_list", {}, { staleTime: 0 });
-  const live = jobs.data?.jobs.find((j) => j.kind === "backtest" && !finished(j)) ?? null;
+  const { here, mine } = useJobs();
+  const live = mine.find((j) => j.kind === "backtest" && !finished(j)) ?? null;
   // Keep following the job seen running here, so its end (cancelled, failed) stays on the card.
   const [followed, setFollowed] = useState<number | null>(null);
   useEffect(() => {
     if (live) setFollowed(live.id);
   }, [live]);
-  const id = live?.id ?? started ?? followed;
-  const job = useJob(id);
+  const job = useOwnJob(live?.id ?? started ?? followed, null, here);
   const view = jobView(job);
   const since = job?.started_at ? Date.parse(job.started_at) : job?.created_at ? Date.parse(job.created_at) : null;
   const seconds = useElapsed(view.active ? since : null);
@@ -277,13 +278,20 @@ function Running({ started, names }: { started: number | null; names: Map<string
   const opened = useRef<number | null>(null);
   useEffect(() => {
     const out = result.data;
-    if (!out || !("run_id" in out) || !job || opened.current === job.id) return;
+    if (!job || opened.current === job.id || !(result.isError || (out && "run_id" in out))) return;
     opened.current = job.id;
-    const saved = (job.request as { saved?: { id?: string } }).saved?.id;
-    location.hash = href.backtest({ run: out.run_id, use: saved ?? "draft" });
-  }, [result.data, job]);
-  if (!job || job.kind !== "backtest" || job.state === "succeeded") return null;
+    const use = (job.request as { saved?: { id?: string } }).saved?.id ?? "draft";
+    location.hash = href.backtest(out && "run_id" in out ? { run: out.run_id, use } : { use });
+  }, [result.data, result.isError, job]);
+  if (!job || job.kind !== "backtest") return null;
   const name = jobName(job, names);
+  if (job.state === "succeeded")
+    return result.isError ? (
+      <section className="card" aria-label="回测做完了">
+        <Problem error={result.error} />
+        <span className="small sub">{name}：下面是它最近一次的回测，其他的在回测记录里。</span>
+      </section>
+    ) : null;
   return (
     <section className={`card running ${job.state}`} aria-label="正在回测">
       {view.active ? (
@@ -292,9 +300,7 @@ function Running({ started, names }: { started: number | null; names: Map<string
             <span className="b big">正在回测：{name}</span>
             <span className="small sub">{L.stage(job.stage, job.params)}</span>
             <span className="push small muted num">已用 {seconds} 秒</span>
-            <button type="button" className="btn sm ghost" onClick={() => void cancelJob(job.id)}>
-              取消
-            </button>
+            <StopJob key={job.id} job={job} label="取消" className="btn sm ghost" />
           </div>
           <div className="progress">
             <span style={{ width: `${Math.round(job.fraction * 100)}%` }} />

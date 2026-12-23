@@ -69,7 +69,9 @@ export function SourceStep(props: {
           ? { path: folder }
           : { path: folder, empty_ok: true },
       );
-      void client.invalidateQueries();
+      // Which folder is in use is read first: the job started next is that one's.
+      await client.invalidateQueries({ queryKey: ["setup_status"] });
+      void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "setup_status" });
     }
     if (source === "existing") ctx.go("ready", { source, home: folder });
     else if (source === "baostock")
@@ -222,10 +224,13 @@ export function BuildStep({
   ctx,
   back,
   result,
+  lost,
 }: {
   ctx: Ctx;
   back: () => void;
   result: BuildResult | null;
+  /** The build is done and what it did does not read. */
+  lost: boolean;
 }) {
   const L = useLabels();
   const { job, years } = ctx;
@@ -283,7 +288,7 @@ export function BuildStep({
               job.state === "cancelled" ||
               job.state === "failed" ||
               (job.state === "succeeded" &&
-                result?.status === "not_published")) &&
+                (lost || result?.status === "not_published"))) &&
               !ctx.status.has_data && (
                 <button type="button" className="btn acc" onClick={resume}>
                   {job?.state === "cancelled"
@@ -330,7 +335,9 @@ export function HistoryStep({ ctx, back }: { ctx: Ctx; back: () => void }) {
             ? `更早的历史已经补齐到 ${stop ? stop.stop.date : "2000 年"}。`
             : job?.state === "failed"
               ? ""
-              : "补全更早的历史已暂停，已经补上的部分保留。"}
+              : job
+                ? "补全更早的历史已暂停，已经补上的部分保留。"
+                : "更早的历史现在没有在补，已经补上的部分保留。"}
         </span>
       )}
       {job?.state === "failed" && <JobFailure job={job} />}

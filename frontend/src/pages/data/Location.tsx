@@ -7,12 +7,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useCall, useCallMutation } from "../../api/client";
 import { size } from "../../api/files";
-import { cancelJob, finished, useJob } from "../../api/jobs";
+import { finished, useJob, useJobs } from "../../api/jobs";
 import type { JobInfo, Relocated } from "../../api/types.gen";
 import { useFolderCheck } from "../../api/folders";
 import { FolderPicker, FolderProblem } from "../../components/FolderPicker";
 import { join } from "../../components/paths";
 import { Problem, ReadFailed } from "../../components/Problem";
+import { StopJob } from "../../components/StopJob";
 import { useLabels } from "../../labels";
 import { href } from "../../router";
 
@@ -32,8 +33,9 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
   const home = status.data?.home ?? null;
   const here = useFolderCheck(home);
   const usage = useCall("storage_usage", {});
-  const jobs = useCall("jobs_list", {}, { staleTime: 0 });
-  const running = jobs.data?.jobs.find((j) => j.kind === "data_relocate" && !finished(j)) ?? null;
+  const { mine } = useJobs();
+  const running = mine.find((j) => j.kind === "data_relocate" && !finished(j)) ?? null;
+  // The one started here is followed on once done, when the folder in use is another than the one it worked on.
   const [jobId, setJobId] = useState<number | null>(null);
   const job = useJob(jobId ?? running?.id ?? null);
   const result = useCall("jobs_result", job?.state === "succeeded" && job.kind === "data_relocate" ? { id: job.id } : null);
@@ -96,6 +98,7 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
           setMode={setMode}
           busy={busy}
           error={begin.error ?? useHome.error}
+          staying={mine.some((j) => !finished(j) && j.home != null)}
           onBack={() => {
             setChosen(null);
             setPicking(true);
@@ -120,6 +123,14 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
         />
       )}
       {job && <JobLine job={job} moved={moved} home={at} left={old.check?.data_bytes ?? null} />}
+      {result.isError && (
+        <div className="col tight">
+          <span role="status" className="small ok b">
+            所有页面已经换成 <span className="path">{at}</span> 的数据。
+          </span>
+          <Problem error={result.error} />
+        </div>
+      )}
       {done && (
         <span role="status" className="small ok b">
           {done}
@@ -169,6 +180,8 @@ function Confirm(props: {
   setMode: (m: Mode) => void;
   busy: boolean;
   error: unknown;
+  /** The folder in use has jobs not finished, which stay with it (the desktop app's; the Python version refuses). */
+  staying: boolean;
   onBack: () => void;
   onCancel: () => void;
   onGo: (m: Mode, to: string) => Promise<void>;
@@ -214,6 +227,11 @@ function Confirm(props: {
           </label>
         ))}
       </div>
+      {mode === "use" && allowed("use") && props.staying && (
+        <span className="small sub" role="note" aria-label="没做完的任务">
+          没做完的任务会在原来的文件夹里继续。
+        </span>
+      )}
       {props.error !== null && props.error !== undefined && <Problem error={props.error} />}
       <div className="row">
         <button type="button" className="btn soft" onClick={props.onBack}>
@@ -242,9 +260,7 @@ function JobLine({ job, moved, home, left }: { job: JobInfo; moved: Relocated | 
         <span className="small sub">
           {L.stage(job.stage, job.params)} · {Math.round(job.fraction * 100)}%。期间不能更新数据和回测。
         </span>
-        <button type="button" className="btn sm soft push" onClick={() => void cancelJob(job.id)}>
-          取消
-        </button>
+        <StopJob key={job.id} job={job} label="取消" className="btn sm soft push" />
       </div>
     );
   if (job.state === "cancelled")

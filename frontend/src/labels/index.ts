@@ -27,8 +27,6 @@ export interface LabelBook {
   reason: (code: string, params: Record<string, number | string | null>) => string;
   /** A background job's stage as a sentence. */
   stage: (code: string, params: Record<string, number | string | null>) => string;
-  /** A data update's outcome as a sentence. */
-  updateStatus: (code: string, params: Record<string, number | string | null>) => string;
   /** An error detail in Chinese: the backend's hint (the broken rule and how to fix it), else the code's label; an
    * operation the desktop app cannot do yet says only that (its hint is for developers). */
   detail: (d: { code: string; hint?: string | null }) => string;
@@ -53,7 +51,6 @@ export function makeBook(labels: Labels | undefined): LabelBook {
   const scopeNames = new Map((labels?.scopes ?? []).filter((x) => x.kind === "index").map((x) => [x.code, x.label]));
   const reasons = new Map((labels?.version_reasons ?? []).map((r) => [r.code, r]));
   const stages = new Map((labels?.job_stages ?? []).map((r) => [r.code, r]));
-  const updates = new Map((labels?.update_statuses ?? []).map((r) => [r.code, r]));
   const causes = new Map((labels?.order_causes ?? []).map((r) => [r.code, r]));
   const periods = new Map((labels?.periods ?? []).map((r) => [r.code, r]));
   return {
@@ -75,10 +72,6 @@ export function makeBook(labels: Labels | undefined): LabelBook {
     },
     stage: (code, params) => {
       const label = stages.get(code);
-      return label ? fill(label, params) : "";
-    },
-    updateStatus: (code, params) => {
-      const label = updates.get(code);
       return label ? fill(label, params) : "";
     },
     detail: (d) => {
