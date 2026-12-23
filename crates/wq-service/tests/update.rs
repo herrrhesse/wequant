@@ -84,15 +84,30 @@ fn an_update_answers_what_it_added_and_leaves_none_due() {
     assert_eq!(after["update_due"], false);
 }
 
-/// Without a calendar an update is due by the weekdays. One that brings no new day brings a calendar that knows.
+/// Without a calendar an update is due by the weekdays, which are holidays here. It brings no new day, but a calendar
+/// that knows.
 #[test]
 fn an_update_that_was_only_estimated_is_not_due_once_it_was_made() {
     let demo = Demo::after(0, "update-estimate");
     fs::remove_file(demo.home.join("trading_days.json")).unwrap();
     assert_eq!(demo.ask("data_status")["update_due"], true);
     let done = demo.ask("data_update");
-    assert_eq!((&done["status"], &done["days"]), (&json!("up_to_date"), &json!([])));
+    assert_eq!((&done["ok"], &done["status"]), (&json!(true), &json!("up_to_date")));
+    assert_eq!(done["days"], json!([]));
     assert_eq!(done["data_version"], done["previous_version"]);
+    assert!(demo.home.join("trading_days.json").is_file());
+    assert_eq!(demo.ask("data_status")["update_due"], false);
+}
+
+/// Whatever the day: it is five in the afternoon of the data's last day, so no day can have closed since.
+#[test]
+fn an_update_is_due_while_the_calendar_does_not_read_and_mends_it() {
+    let mut demo = Demo::after(0, "update-calendar");
+    demo.context.fresh.now = || "2025-12-31T09:00:00+00:00".into();
+    assert_eq!(demo.ask("data_status")["update_due"], false);
+    fs::write(demo.home.join("trading_days.json"), "{").unwrap();
+    assert_eq!(demo.ask("data_status")["update_due"], true);
+    assert_eq!(demo.ask("data_update")["status"], "up_to_date");
     assert_eq!(demo.ask("data_status")["update_due"], false);
 }
 
@@ -123,6 +138,43 @@ fn a_mistake_in_the_overrides_file_stops_the_update_before_it_connects() {
         assert_eq!(hint, format!("{}。改好后再更新一次", pending["hint"].as_str().unwrap()));
     }
     assert_eq!(demo.server.connections(), 0);
+}
+
+/// The file may be whole: the answer is that of every file the system keeps closed, not of one with a mistake.
+fn stops_at_a_closed_file(demo: &Demo, name: &str, code: &str) {
+    let refused = demo.ask("data_update");
+    assert_eq!(
+        (&refused["name"], detail(&refused).0),
+        (&json!(name), code),
+        "{refused}"
+    );
+    assert_eq!(demo.server.connections(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_overrides_file_without_permission_stops_the_update_as_any_closed_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let demo = Demo::after(2, "update-closed-overrides");
+    demo.put_overrides(b"");
+    let file = demo.home.join(OVERRIDES);
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(
+        fs::read(&file).is_err(),
+        "permissions bind no root user: run the tests as another one"
+    );
+    stops_at_a_closed_file(&demo, "USAGE", "no_access");
+}
+
+#[cfg(windows)]
+#[test]
+fn an_overrides_file_in_use_stops_the_update_as_any_closed_file() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let demo = Demo::after(2, "update-closed-overrides");
+    demo.put_overrides(b"");
+    let file = demo.home.join(OVERRIDES);
+    let _open = fs::File::options().read(true).share_mode(0).open(file).unwrap();
+    stops_at_a_closed_file(&demo, "LOCKED", "file_in_use");
 }
 
 #[test]

@@ -615,6 +615,7 @@ test("存储位置: the trading calendar's span and how many days; a failed stat
 
 test("更新到今天: shown only when the backend says an update is due; one that cannot start is said beside it, and nothing starts", async ({ page }) => {
   const bar = page.getByRole("region", { name: "数据状态" });
+  await changed(page, "data_status", () => ({ update_due: false }));
   await page.goto("#/data");
   await expect(bar).toContainText("本地最新交易日");
   await expect(bar.getByRole("button", { name: "更新到今天" })).toHaveCount(0);

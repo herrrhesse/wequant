@@ -187,8 +187,9 @@ pub const DIFFERENT_FIELDS: &[(&str, &str, &str)] = &[
         "data_status",
         "update_due",
         "estimated by the weekdays where the trading calendar is missing or ends before today: Python answers null \
-         without one and false after its last day. True, too, while the history of new index members is not finished: \
-         the next update goes on with it, Python's never does",
+         without one and false after its last day, but an update is what brings the App a calendar, and the page offers \
+         one only where this is true. True, too, where the calendar does not read, which an update writes anew, and \
+         while the history of new index members is not finished: the next update goes on with it, Python's never does",
     ),
     (
         "data_status",

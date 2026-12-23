@@ -83,9 +83,12 @@ fn next_trading_day(home: &Path, last: i32) -> Option<Date> {
 }
 
 /// Whether an update has something to do, last being the data's last day: a trading day that has closed since, by the
-/// calendar or, where it does not say, the weekdays; or the history of new members that the data still lacks (joining).
+/// calendar or, where it does not say, the weekdays; the history of new members that the data still lacks (joining); or
+/// a calendar that does not read, which an update writes anew.
 fn update_due(home: &Path, last: i32, joining: bool, now: &str) -> bool {
-    let calendar = TradingDays::read(home).ok().flatten();
+    let Ok(calendar) = TradingDays::read(home) else {
+        return true;
+    };
     joining || is_due(calendar.as_ref(), last, parse_timestamp(now).expect("now is a time"))
 }
 
