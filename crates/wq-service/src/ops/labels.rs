@@ -2004,6 +2004,45 @@ mod tests {
         assert!(placeholders("no fields").is_empty());
     }
 
+    /// The sentences are what Python's job_text answers.
+    #[test]
+    fn numbers_have_a_comma_between_each_three_digits_before_the_point() {
+        let params = |numbers: &[(&str, Param)]| {
+            let numbers = numbers.iter().map(|(name, n)| (name.to_string(), Some(n.clone())));
+            numbers.chain([("day".into(), Some("2024-01-02".into()))]).collect()
+        };
+        for (equity, written) in [
+            (-999.999, "-1,000.00"),
+            (-123456.789, "-123,456.79"),
+            (999.5, "999.50"),
+            (1234567.0, "1,234,567.00"),
+        ] {
+            let counts = [
+                ("done", Param::Int(1)),
+                ("total", Param::Int(2)),
+                ("equity", Param::Float(equity)),
+            ];
+            assert_eq!(
+                job_text("backtest", &params(&counts)),
+                format!("正在回测 2024-01-02：第 1/2 个交易日，总资产 {written} 元")
+            );
+        }
+        for (rows, total, written) in [
+            (0, 999, "已下载 0 / 约 999 条"),
+            (1000, -1234567, "已下载 1,000 / 约 -1,234,567 条"),
+            (-999, 100000, "已下载 -999 / 约 100,000 条"),
+        ] {
+            let counts = [("day_n", 1), ("days", 2), ("rows", rows), ("rows_total", total)];
+            assert_eq!(
+                job_text(
+                    "update_snapshot",
+                    &params(&counts.map(|(name, n)| (name, Param::Int(n))))
+                ),
+                format!("正在下载行情：第 1/2 天（2024-01-02），{written}")
+            );
+        }
+    }
+
     #[test]
     fn a_version_s_reason_is_its_sentence_filled_from_the_params() {
         let text = |code: &str, params: Value| {

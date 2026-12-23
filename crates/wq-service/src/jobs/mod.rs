@@ -383,11 +383,12 @@ impl Queue {
             end => end,
         });
         live.news.push(job_info(&job));
-        // what the disk does not take is known as long as WeQuant is open
-        let saved = result
-            .iter()
-            .try_for_each(|result| self.records.save_result(id, result));
-        let _ = saved.and_then(|()| self.records.save(&job));
+        // What the disk does not take is known as long as WeQuant is open. The record says how the job ended even where
+        // its result was not taken: reopened, WeQuant answers that this does not read, not that the job was cut short.
+        if let Some(result) = &result {
+            let _ = self.records.save_result(id, result);
+        }
+        let _ = self.records.save(&job);
         live.finished.push(Finished { job, result });
         let beyond = live.finished.len().saturating_sub(KEPT);
         live.finished.drain(..beyond);

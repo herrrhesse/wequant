@@ -257,6 +257,18 @@ fn a_queued_job_that_is_cancelled_never_starts() {
 }
 
 #[test]
+fn only_a_job_that_succeeds_ends_with_all_of_it_done() {
+    let (_, app) = fresh("jobs-fraction");
+    let cancelled = start(&app, "data_build");
+    at(&app, cancelled, "build_stocks");
+    cancel(&app, cancelled);
+    let (failed, succeeded) = (start(&app, "backtest"), start(&app, "data_update"));
+    for (id, fraction) in [(cancelled, 0.25), (failed, 0.0), (succeeded, 1.0)] {
+        assert_eq!(ended(&app, id)["fraction"], fraction, "{id}");
+    }
+}
+
+#[test]
 fn a_failed_job_answers_as_its_operation_does_and_says_why() {
     let (_, app) = fresh("jobs-failed");
     let id = start(&app, "backtest");
@@ -510,6 +522,16 @@ fn a_job_that_a_crash_cut_short_is_interrupted() {
 }
 
 #[test]
+fn a_job_that_a_crash_cut_short_is_interrupted_also_while_a_new_one_runs() {
+    let (base, app) = fresh("jobs-crash-running");
+    left_running(&base, 1);
+    let id = start(&app, "data_build");
+    at(&app, id, "build_stocks");
+    assert_eq!(outcome(&show(&app, 1)), ("cancelled", "interrupted"));
+    queue(&app).stop_all();
+}
+
+#[test]
 fn a_number_is_never_given_twice() {
     let (base, app) = fresh("jobs-numbers");
     fs::create_dir(base.join("jobs")).unwrap();
@@ -582,6 +604,24 @@ fn a_job_the_disk_does_not_take_is_known_as_long_as_the_app_is_open() {
         assert!(call_in(&app, "jobs_result", json!({"id": id})).is_ok(), "{id}");
     }
     assert_eq!(listed(&app).len(), 3);
+}
+
+#[test]
+fn a_job_whose_result_the_disk_did_not_take_is_still_done_when_the_app_opens_again() {
+    let (base, app) = fresh("jobs-disk-reopened");
+    let blocker = start(&app, "data_build");
+    let id = start(&app, "data_update");
+    fs::create_dir(base.join(format!("jobs/{id}.result.json"))).unwrap();
+    cancel(&app, blocker);
+    let done = ended(&app, id);
+
+    let reopened = self::app(&base, (0, 0));
+    assert_eq!(outcome(&done), ("succeeded", "done"));
+    assert_eq!(show(&reopened, id), done);
+    assert_eq!(
+        code(call_in(&reopened, "jobs_result", json!({"id": id}))),
+        "job_result_unreadable"
+    );
 }
 
 /// A result is asked for right after its job: a page goes on with it.
