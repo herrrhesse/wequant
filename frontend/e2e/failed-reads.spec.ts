@@ -80,7 +80,9 @@ test("选股: while the strategies are read, and when that fails, the selector d
   await expect(chosen).toHaveText("（策略没有读出来）");
   await page.unroute("**/api/strategy_list");
   await page.reload();
-  await expect(chosen).not.toHaveText(/没有读出来|正在读取|草稿/);
+  // Once they are read, one of them. By its id: a saved strategy's name can hold any words, 草稿 too.
+  const { rows } = (await (await page.request.post("api/strategy_list", { data: {} })).json()) as { rows: { id: string }[] };
+  await expect.poll(async () => rows.map((r) => r.id).includes(await chosen.evaluate((x: HTMLOptionElement) => x.value))).toBe(true);
 });
 
 test("回测: while the strategies are read, and when that fails, the selector does not show the draft for the strategy 开始回测 sends", async ({ page }) => {
