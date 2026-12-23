@@ -14,8 +14,9 @@ use market::*;
 use serde_json::Value;
 use wq_data::merge::{MergeError, Stop, joining_since};
 use wq_data::update::{Failure, is_due};
-use wq_source::fake::{Action, Fault};
-use wq_store::{Store, TRADING_DAYS, TradingDays, WriteLock, read_check, read_manifest};
+use wq_source::fake::{Action, Fault, Received};
+use wq_store::date::iso;
+use wq_store::{Store, TRADING_DAYS, TradingDays, WriteLock, read_check, read_manifest, read_version};
 
 const SNAPSHOTS: &str = "query_daily_history_k_AStock";
 const HISTORIES: &str = "query_history_k_data_plus";
@@ -301,6 +302,85 @@ fn factor_tables_are_asked_for_of_the_stocks_the_data_keeps_alone() {
     assert_eq!(asked(&others), 0);
 }
 
+/// The index's bars of day 9, an update's last, of day 7 in the middle of it, or of both came later than the stocks'.
+#[test]
+fn index_bars_that_come_late_are_filled_in_by_the_next_update() {
+    let right = Exchange::of(monthly());
+    let whole = Home::built(&right.market, &index(), 0..12).holds();
+    for missing in [vec![9], vec![7], vec![7, 9]] {
+        let late = Exchange::of(Market {
+            unindexed: missing.clone(),
+            ..monthly()
+        });
+        let home = Home::built(&right.market, &index(), 0..5);
+        let done = late.update(&home, 9);
+        assert_eq!(done.indexes[CSI300], 5 - missing.len(), "{missing:?}");
+        assert_eq!(done.indexes_behind.is_empty(), !missing.contains(&9), "{missing:?}");
+        let before = right.server.requests().len();
+        let done = right.update(&home, 11);
+        assert_eq!(done.indexes[CSI300], 2 + missing.len(), "{missing:?}");
+        assert!(done.indexes_behind.is_empty(), "{missing:?}");
+        let sent = right.server.requests().split_off(before);
+        let of_index = |request: &&Received| request.fields.contains(&theirs(CSI300));
+        let asked: Vec<_> = sent.iter().filter(of_index).collect();
+        assert_eq!(asked.len(), 1, "{missing:?}");
+        let first = iso(right.market.days[missing[0]]);
+        assert!(asked[0].fields.contains(&first), "{missing:?}: {:?}", asked[0].fields);
+        assert_same(&home, &whole, &format!("{missing:?} late"));
+    }
+}
+
+/// The index's bars of the version's own days came with none of them.
+#[test]
+fn an_index_without_a_bar_is_given_all_of_its_bars() {
+    let right = Exchange::of(monthly());
+    let without = Market {
+        unindexed: (0..5).collect(),
+        ..monthly()
+    };
+    let home = Home::built(&without, &index(), 0..5);
+    assert_eq!(right.update(&home, 11).indexes[CSI300], 12);
+    let whole = Home::built(&right.market, &index(), 0..12).holds();
+    assert_same(&home, &whole, "no index bar");
+}
+
+/// BaoStock's row of day 7 is no bar, and is put right by the next update.
+#[test]
+fn an_index_row_that_could_not_be_used_is_noted_until_there_is_a_bar() {
+    let (wrong, right) = (
+        Exchange::of(Market {
+            misquoted: vec![7],
+            ..monthly()
+        }),
+        Exchange::of(monthly()),
+    );
+    let home = Home::built(&right.market, &index(), 0..5);
+    let noted = || -> Vec<String> {
+        let issues = home.store().issues().unwrap();
+        let of_index = issues.into_iter().filter(|issue| issue.table == "index_bars");
+        of_index.map(|issue| issue.date).collect()
+    };
+    wrong.update(&home, 9);
+    assert_eq!(noted(), [iso(right.market.days[7])]);
+    wrong.update(&home, 10);
+    assert_eq!(noted(), [iso(right.market.days[7])]);
+    right.update(&home, 11);
+    assert_eq!(noted(), [""; 0]);
+}
+
+#[test]
+fn a_day_the_index_never_has_a_bar_of_makes_no_version() {
+    let exchange = Exchange::of(Market {
+        unindexed: vec![7, 9],
+        ..monthly()
+    });
+    let home = Home::built(&exchange.market, &index(), 0..5);
+    exchange.update(&home, 9);
+    assert_eq!(exchange.update(&home, 9).version, None);
+    let done = exchange.update(&home, 10);
+    assert_eq!((done.days.len(), done.indexes[CSI300], home.store().id()), (1, 1, 3));
+}
+
 const OVERRIDES: &str = "[\"600040.SH\"]\nkind = \"merger\"\nevidence = \"公告\"\nsource = \"交易所\"\n";
 
 fn override_with(home: &Home, text: &str) {
@@ -354,6 +434,42 @@ fn a_new_version_is_checked_and_becomes_the_candidate() {
     assert!(record.unwrap().passed());
     let manifest = read_manifest(&home.root).unwrap().unwrap();
     assert_eq!(manifest.candidate(), done.version);
+}
+
+/// Stopped once the days are a version, before its check was done.
+#[test]
+fn a_version_left_unchecked_is_checked_by_the_next_update() {
+    let exchange = Exchange::of(monthly());
+    let home = Home::built(&exchange.market, &index(), 0..5);
+    let done = exchange.update(&home, 9);
+    let record = home.root.join("checks/2.json");
+    fs::remove_file(&record).unwrap();
+    assert_eq!((done.version, exchange.update(&home, 9).version), (Some(2), None));
+    assert!(read_check(&home.root, 2).unwrap().unwrap().passed());
+    let written = fs::metadata(&record).unwrap().modified().unwrap();
+    exchange.update(&home, 9);
+    assert_eq!(
+        fs::metadata(&record).unwrap().modified().unwrap(),
+        written,
+        "checked once"
+    );
+}
+
+/// The version is damaged where the update does not read it.
+#[test]
+fn a_check_that_finds_errors_or_cannot_be_recorded_fails_no_update() {
+    let exchange = Exchange::of(monthly());
+    let home = Home::built(&exchange.market, &index(), 0..5);
+    let version = read_version(&home.root, 1).unwrap();
+    let files = version.all_files();
+    let turn = files.iter().find(|file| file.0.starts_with("grid/turn")).unwrap();
+    fs::write(home.root.join(turn.0), b"").unwrap();
+    assert_eq!(exchange.update(&home, 4).version, None);
+    assert!(!read_check(&home.root, 1).unwrap().unwrap().passed());
+
+    fs::remove_dir_all(home.root.join("checks")).unwrap();
+    fs::write(home.root.join("checks"), b"no folder").unwrap();
+    assert_eq!(exchange.update(&home, 4).version, None);
 }
 
 #[test]

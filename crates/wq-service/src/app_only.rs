@@ -549,10 +549,12 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          history also when an earlier update was cut short before it. Checks mark rows, they hold none back: status is \
          never conflicts. Without a new day the App still makes a version where the rules or the overrides file \
          changed, and its text says so. A kept older version whose record does not read fails Python (INTERNAL): the \
-         App updates and cleans nothing up. Once the days are a version nothing fails the update: where the new \
-         members' history did not come, or the job was stopped, it has succeeded and its text says that the days are \
-         saved, what is left, why, and that the next update goes on with it; Python fails (UNREACHABLE, INTERRUPTED, \
-         INTERNAL)",
+         App updates and cleans nothing up. An index's bars are asked for from the first day it lacks, not from the \
+         update's first, so that a day that came late is filled in; the text says when the last day has none yet. A \
+         version an earlier update left without a check is checked. Once the days are a version nothing fails the \
+         update: where the new members' history did not come, or the job was stopped, it has succeeded and its text \
+         says that the days are saved, what is left, why, and that the next update goes on with it; Python fails \
+         (UNREACHABLE, INTERRUPTED, INTERNAL)",
     ),
     (
         "unknown_pool",
