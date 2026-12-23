@@ -29,7 +29,8 @@ The homes (synthetic data only, tools/demo_home):
 
 Each case: its home, the operation and body, the answer the App must give ({home}: the data root's path), and differs:
 the DIFFERENT_ANSWERS code of a case whose answer is not Python's own (but where only a field of DIFFERENT_FIELDS is:
-an anchor beyond strategy_schedule's days).
+an anchor beyond strategy_schedule's days). A formula_trial before a holiday has Python's answer, and as estimated the
+App's.
 """
 
 from __future__ import annotations
@@ -47,7 +48,7 @@ import polars as pl
 from tools import demo_home
 from tools.app_export.export import export
 from tools.app_export.fixture import STAMP, STAMPED, keep
-from tools.diff import code_fixtures, library_writes, pool_fixtures, read_fixtures, storage_fixtures
+from tools.diff import code_fixtures, library_writes, pool_fixtures, read_fixtures, storage_fixtures, trial_fixtures
 from tools.diff.service_types import Case, python_answer
 from wequant import service
 from wequant.canonical import digest, document
@@ -111,6 +112,8 @@ BACKFILLED = {
     "first-list-day": (dt.date(2006, 1, 4), ("000300.SH",)),  # the first day of the CSI 300's member lists
     "between-lists": (dt.date(2006, 6, 1), ("000300.SH", "000905.SH")),  # the CSI 500's start on 2007-01-15
 }
+NEW_YEAR = (dt.date(2026, 1, 1), dt.date(2026, 1, 2))
+"""The Thursday and Friday after demo's last day: its week has ended."""
 
 
 def write(out: Path) -> None:
@@ -122,15 +125,18 @@ def write(out: Path) -> None:
         _demo_library(demo)
         _raw_calendar(demo)
         asked = _demo_requests() + _library_requests(demo) + _status_requests() + _schedule_requests()
-        asked += _asked(read_fixtures.of_any(LISTED))
+        asked += _asked(read_fixtures.of_any(LISTED) + trial_fixtures.of_any(LISTED))
         cases += _cases("demo", demo, asked)  # with a calendar beyond the data, which the App has not
+        cases += _mended("demo", demo, trial_fixtures.failing_of_any(LISTED))
+        cases += _before_a_holiday("demo", demo, trial_fixtures.before_a_holiday(LISTED))
         app = _app(demo, scratch / "demo-app")
         _install(app, demo, out / "homes" / "demo")
 
         csi300 = _home(scratch / "csi300", "csi300")
         asked = _scope_requests() + _library_requests(csi300) + _status_requests()  # strategies beyond its data
-        asked += _asked(read_fixtures.of_any(LISTED))
+        asked += _asked(read_fixtures.of_any(LISTED) + trial_fixtures.of_any(LISTED))
         cases += _cases("csi300", csi300, asked + _schedule_requests() + _schedule_refusals())
+        cases += _mended("csi300", csi300, trial_fixtures.failing_of_any(LISTED))
         cases += _beyond_the_days(csi300)
         cases += _cases("csi300", csi300, [_ask("pools_from_index", {"index": "000300.SH", "data_version": 99})])
         pasted, answer = pool_fixtures.unlisted()
@@ -156,13 +162,14 @@ def write(out: Path) -> None:
         shutil.copytree(settings, out / "homes" / "settings")
 
         kinds = read_fixtures.kinds(scratch / "kinds")
-        found = _cases("kinds", kinds, _asked(read_fixtures.of_kinds()))
+        found = _cases("kinds", kinds, _asked(read_fixtures.of_kinds() + trial_fixtures.of_kinds()))
         read_fixtures.covers(kinds, next(row["answer"] for row in found if '"delisting"' in row["body"]))
-        cases += found
+        cases += found + _mended("kinds", kinds, trial_fixtures.failing_of_kinds())
         _install(_app(kinds, scratch / "kinds-app"), kinds, out / "homes" / "kinds")
 
         leavers = read_fixtures.leavers(scratch / "leavers")
-        cases += _cases("leavers", leavers, _asked(read_fixtures.of_leavers()))
+        cases += _cases("leavers", leavers, _asked(read_fixtures.of_leavers() + trial_fixtures.of_leavers()))
+        cases += _mended("leavers", leavers, trial_fixtures.failing_of_leavers())
         _install(_app(leavers, scratch / "leavers-app"), leavers, out / "homes" / "leavers")
 
         for n in (1, 3):
@@ -208,7 +215,7 @@ def write(out: Path) -> None:
         asked = [Case(name, b"{}") for name in ("strategy_list", "jobs_list", "runs_list", "data_calendar")]
         asked += [_ask("data_index_bars", {"codes": ["000300.SH"]}), *_status_requests(), _schedule({})]
         asked += [_ask(f"pools_{name}", {"id": pool_fixtures.SAME}) for name in ("show", "export")]
-        asked += _asked(read_fixtures.of_any(LISTED))
+        asked += _asked(read_fixtures.of_any(LISTED) + trial_fixtures.of_any(LISTED))
         cases += _cases("bare", bare, asked + code_fixtures.without_data())
         for name, broken in (("broken-data", _break_version), ("no-securities", _drop_securities)):
             cases += _cases(name, bare, _data_requests(), differs="no_store")
@@ -293,10 +300,11 @@ def _app(home: Path, app: Path) -> Path:
     return app
 
 
-def _raw_calendar(home: Path) -> None:
+def _raw_calendar(home: Path, holidays: tuple[dt.date, ...] = ()) -> None:
     """The raw layer's trading calendar, a week beyond the data: Python tells the next trading day by it."""
     days = pl.date_range(dt.date(2023, 1, 1), dt.date(2026, 1, 9), eager=True)
-    frame = pl.DataFrame({"calendar_date": days.cast(pl.String), "is_trading_day": days.dt.weekday() <= 5})
+    trading = (days.dt.weekday() <= 5) & ~days.is_in(holidays)
+    frame = pl.DataFrame({"calendar_date": days.cast(pl.String), "is_trading_day": trading})
     path = BaoStockRaw.at(home).trade_dates
     path.parent.mkdir(parents=True, exist_ok=True)
     frame.with_columns(pl.col("is_trading_day").cast(pl.Int8).cast(pl.String)).write_parquet(path)
@@ -554,6 +562,29 @@ def _cases(home: str, root: Path, requests: list[Case], differs: str | None = No
         answer = _python(case, root)
         found.append(_row(case, answer, differs, home))
     return found
+
+
+def _mended(home: str, root: Path, requests: list[tuple[str, dict]]) -> list[dict]:
+    """The answers of Python with its formula_trial mended, where Python itself fails: once it no longer does, the
+    request belongs with those answered as they are."""
+    asked = _asked(requests)
+    for case in asked:
+        assert json.loads(_python(case, root)).get("name") == "INTERNAL", f"Python answers {case.body} in {home} now"
+    with trial_fixtures.mended():
+        return _cases(home, root, asked, differs="no_data")
+
+
+def _before_a_holiday(home: str, root: Path, requests: list[tuple[str, dict]]) -> list[dict]:
+    """Python's answer where its calendar has a holiday after the data's last day, and as estimated its answer without a
+    calendar: the App's, which has none either (app_only::DIFFERENT_FIELDS)."""
+    asked = _asked(requests)
+    _raw_calendar(root, holidays=NEW_YEAR)
+    known = _cases(home, root, asked)
+    BaoStockRaw.at(root).trade_dates.unlink()
+    estimated = [_python(case, root) for case in asked]
+    _raw_calendar(root)
+    assert all(row["answer"] != answer for row, answer in zip(known, estimated, strict=True))
+    return [row | {"estimated": answer} for row, answer in zip(known, estimated, strict=True)]
 
 
 # The damaged home: each strategy id or pool id, what the App finds, and what its twin holds instead.

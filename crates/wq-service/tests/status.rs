@@ -216,20 +216,28 @@ fn what_a_version_s_stocks_have_is_refused_where_it_does_not_read_for_the_versio
     let current = "这里的数据版本记录读不出来，打不开：请选别的文件夹，或者选一个空文件夹重新建库";
     let close = json!({"codes": ["600000.SH"], "fields": ["close"]});
     let open = json!({"codes": ["600000.SH"], "fields": ["open"]});
+    let value = |form: &str| json!({"codes": ["600000.SH"], "form": form});
     let asks = [
         ("search", "data_securities", json!({"query": "6"})),
         ("close", "data_bars", close),
         ("open", "data_bars", open),
+        ("value", "expr_eval", value("\"close\"")),
+        ("member", "expr_eval", value("\"member@000300.SH\"")),
+        ("trial", "formula_trial", json!({"code": "600000.SH", "text": "V;"})),
         ("indicators", "expr_indicators", json!({})),
         ("issues", "data_issues", json!({})),
         ("delistings", "data_delistings", json!({})),
     ];
     for (id, name, refused) in [
-        (1, "close", &["close", "indicators", "delistings"][..]),
-        (2, "close", &["close", "indicators", "delistings"]),
-        (2, "status", &["close", "open", "delistings"]),
+        (1, "close", &["close", "value", "trial", "indicators", "delistings"][..]),
+        (2, "close", &["close", "value", "trial", "indicators", "delistings"]),
+        (
+            2,
+            "status",
+            &["close", "open", "value", "member", "trial", "delistings"],
+        ),
         (2, "tradestatus", &["indicators"]),
-        (2, "meta/members", &["indicators"]),
+        (2, "meta/members", &["member", "indicators"]),
         (1, "issues", &["issues"]),
         (2, "issues", &["issues"]),
     ] {
@@ -266,13 +274,21 @@ fn what_a_version_s_stocks_have_is_refused_where_it_does_not_read_for_the_versio
 fn an_older_version_s_bars_need_the_names_of_the_current_one() {
     let home = copy("kinds", "reads-names");
     fs::remove_file(home.join("versions/2.json")).unwrap();
-    let body = json!({"codes": ["600000.SH"], "data_version": 1});
-    let found = ask(&home, "data_bars", &body);
-    let (name, code, loc, _) = refusal(&found);
-    assert_eq!(
-        (name, code, loc),
-        (&json!("USAGE"), &json!("data_root_incomplete"), &json!([]))
-    );
+    for (operation, body) in [
+        ("data_bars", json!({"codes": ["600000.SH"], "data_version": 1})),
+        (
+            "formula_trial",
+            json!({"code": "600000.SH", "text": "C;", "data_version": 1}),
+        ),
+    ] {
+        let found = ask(&home, operation, &body);
+        let (name, code, loc, _) = refusal(&found);
+        assert_eq!(
+            (name, code, loc),
+            (&json!("USAGE"), &json!("data_root_incomplete"), &json!([])),
+            "{operation}"
+        );
+    }
 }
 
 /// Python opens the overrides file with every panel and fails where it is not UTF-8.
@@ -354,6 +370,8 @@ fn data_without_its_manifest_is_refused_with_what_to_restore() {
         ("data_bars", json!({"codes": ["600000.SH"]})),
         ("data_issues", json!({})),
         ("data_delistings", json!({})),
+        ("expr_eval", json!({"codes": ["600000.SH"], "form": "\"close\""})),
+        ("formula_trial", json!({"code": "600000.SH", "text": "C;"})),
         ("expr_indicators", json!({})),
         ("expr_indicators", json!({"data_version": 2})),
         ("expr_indicators", json!({"data_version": 9})),

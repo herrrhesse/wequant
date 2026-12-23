@@ -31,6 +31,11 @@ pub const ERROR_CODES: &[(&str, &str)] = &[
         "settings_update with keep_versions, which Python sets: the App keeps versions by their roles, not a number of \
          them, and changes nothing",
     ),
+    (
+        "trial_ranks_market",
+        "formula_trial of a formula with a variable or an output that ranks among every stock (CS_RANK and its like, \
+         also one nothing reads), which Python computes: the App cannot yet",
+    ),
 ];
 
 /// Warnings only the App gives.
@@ -170,6 +175,18 @@ pub const DIFFERENT_FIELDS: &[(&str, &str, &str)] = &[
         "strategy_schedule",
         "calendar_until",
         "null: the App keeps no trading calendar beyond the data's own yet",
+    ),
+    (
+        "formula_trial",
+        "rows",
+        "the App keeps no trading calendar beyond the data's own yet, so the day after it is a weekday, estimated: where \
+         a holiday follows the data and ends the last week or month, Python shows its bar, the last, and the App does not. \
+         The other rows are the same, but max_bars counts from another one",
+    ),
+    (
+        "formula_trial",
+        "open_period",
+        "as rows: the data's last day before such a holiday, where Python answers null",
     ),
     (
         "settings_show",
@@ -460,6 +477,12 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
         "a stock pool's id that is not p- and eight lowercase hexadecimal digits, as every id Python gives, is none: \
          Python puts it into the path, so that ../x names a file of another folder. A pool's id is its file's name: \
          where the file says another id, Python answers with that one, which names no pool or another one",
+    ),
+    (
+        "no_data",
+        "formula trial of days with a start or an end, and of weeks or months where the data from the anchor on holds \
+         none that has ended, fail Python (INTERNAL): the App answers with the bars from start to end, or with no rows \
+         and the last day as open_period (null with an end, as in every trial)",
     ),
     (
         "no_store",
