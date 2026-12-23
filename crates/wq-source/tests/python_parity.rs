@@ -11,12 +11,13 @@ mod common;
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use common::{Outcome, python_run};
 use wq_source::fake::{Action, FakeServer, Fault, Received};
 use wq_source::protocol::msg_type;
 use wq_source::query::{HISTORY_FIELDS, INDEX_FIELDS};
-use wq_source::{Query, Session};
+use wq_source::{Config, Query, Session};
 
 /// Every query WeQuant sends, every paging case, empty answers, and server-side failures both clients recover from
 /// (or give up on) the same way. Transport faults (stalls, closed connections, broken zlib) are left out: there the
@@ -81,7 +82,11 @@ fn server() -> FakeServer {
 
 fn rust_run() -> (Vec<Outcome>, Vec<Received>) {
     let server = server();
-    let mut session = Session::open(server.config()).unwrap();
+    let config = Config {
+        truce: Duration::ZERO, // Python logs in again however often another login takes the session over
+        ..server.config()
+    };
+    let mut session = Session::open(config).unwrap();
     let outcomes = scenario()
         .iter()
         .map(|query| Outcome::of(session.query(query)))

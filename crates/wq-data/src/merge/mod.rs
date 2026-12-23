@@ -3,27 +3,29 @@
 //! it to, byte for byte. Where Python stops for a decision the App goes on: a row's or a stock's problem is skipped
 //! or flagged with a data_issues row (flags); only an input unusable as a whole stops it (Stop).
 
+mod ahead;
 mod audit;
-mod codes;
+pub(crate) mod codes;
 mod days;
 mod detect;
 mod error;
-mod factors;
+pub(crate) mod factors;
 mod flags;
 mod grid;
 mod histories;
 mod history;
-mod indexes;
+pub(crate) mod indexes;
 mod issues;
+mod joining;
 mod limit;
-mod members;
-mod names;
+pub(crate) mod members;
+pub(crate) mod names;
 mod preclose;
 mod rederive;
 mod refill;
 mod scope;
 mod securities;
-mod snapshot;
+pub(crate) mod snapshot;
 #[cfg(test)]
 mod tests;
 
@@ -40,7 +42,7 @@ use wq_store::delistings;
 use wq_store::fields::{self, NA_I32, UNKNOWN};
 use wq_store::pytext::{Json, dumps};
 use wq_store::roles::Issue;
-use wq_store::scope::DataScope;
+use wq_store::scope::{DataScope, Layer, held};
 use wq_store::version::Reason;
 use wq_store::{Matrix, Security, Store, TableData, VersionMeta, Writer, sha256_hex};
 
@@ -55,10 +57,16 @@ use scope::Kept;
 use securities::Spans;
 use snapshot::Day;
 
+pub use ahead::{Ahead, ahead};
+pub(crate) use codes::to_baostock;
 pub use error::{MergeError, Result, Stop};
 pub use flags::{CHECKS, CONFLICTS, Check, KINDS};
 pub use histories::{Histories, HistoryInput};
-pub use rederive::rederive;
+pub(crate) use history::FIELDS as HISTORY_FIELDS;
+pub(crate) use indexes::FIELDS as INDEX_FIELDS;
+pub use joining::joining_since;
+pub use members::days_to_ask;
+pub use rederive::{is_current, rederive};
 pub use refill::Refill;
 pub use scope::Wanted;
 
@@ -69,6 +77,9 @@ pub struct RawInput {
     pub client: String,
     /// query_daily_history_k_AStock of each day to merge.
     pub snapshots: BTreeMap<i32, Table>,
+    /// Instead of the snapshots, query_history_k_data_plus of every stock of a scope that is a list, by its code. No
+    /// stock may have a row on some day then.
+    pub histories: BTreeMap<String, Table>,
     /// query_daily_adjust_factor of each day fetched.
     pub daily_factors: BTreeMap<i32, Table>,
     /// query_adjust_factor of each factor code, by its code (600000.SH).
@@ -77,8 +88,8 @@ pub struct RawInput {
     pub stock_basic: Option<Table>,
     /// query_history_k_data_plus of each index over the days, by its code (000300.SH).
     pub index_bars: BTreeMap<String, Table>,
-    /// Each index's member list as of the last day, by its code.
-    pub members: BTreeMap<String, Table>,
+    /// Each index's member lists, by its code and the day each is as of ([`days_to_ask`]).
+    pub members: BTreeMap<String, BTreeMap<i32, Table>>,
 }
 
 /// What to merge: the days, and the codes whose factors are rebuilt from BaoStock's.
@@ -117,15 +128,8 @@ pub fn plan(store: &Store, raw: &RawInput, params: &Params) -> Result<Plan> {
     let source = format!("baostock@{}", raw.client);
     let overrides = Loaded::read(store.root()).map_err(|e| Stop::Overrides { problem: e.0 })?;
     let days = days::check(store.calendar(), &params.days)?;
-    let mut snapshots: Vec<Day> = days
-        .iter()
-        .map(|&d| snapshot::read(d, raw.snapshots.get(&d), &source))
-        .collect::<std::result::Result<_, Stop>>()?;
-    check_fields(
-        raw.stock_basic.as_ref(),
-        &raw.index_bars,
-        raw.members.iter().map(|(i, t)| (i.as_str(), t)),
-    )?;
+    let mut snapshots = rows_of(raw, &days, &source)?;
+    check_fields(raw.stock_basic.as_ref(), &raw.index_bars, lists(&raw.members))?;
     let (members, member_issues) = member_spans(store, raw, &days, &source)?;
     let last_day = *days.last().expect("days to merge");
     let kept = Kept::of(store, &members, last_day)?;
@@ -199,7 +203,17 @@ pub fn plan(store: &Store, raw: &RawInput, params: &Params) -> Result<Plan> {
         code: "daily_update".into(),
         params: json!({ "days": days.len() }),
     };
-    let meta = json!({ "kind": "baostock", "source": source, "base_version": store.id(), "days": iso_days });
+    let mut meta = json!({ "kind": "baostock", "source": source, "base_version": store.id(), "days": iso_days });
+    let before = *store.calendar().last().expect("a version has days");
+    let held = joining::Held {
+        layers: &layers_of(store)?,
+        members: &members,
+        basic: raw.stock_basic.as_ref(),
+        axis: &axis,
+        bar_rows: &bar_rows,
+        calendar: &calendar,
+    };
+    joining::mark(&mut meta, joining_since(store.doc()).unwrap_or(before), &held);
     let merged = Merged {
         calendar,
         axis,
@@ -358,7 +372,17 @@ pub(crate) fn conclude(
 
 /// Commit the plan as a new version of root; Stop::StalePlan when root's current version is no longer the plan's base.
 pub fn commit(root: &Path, plan: Plan, created_at: Option<String>) -> Result<u64> {
-    let mut writer = Writer::begin(root)?;
+    write(Writer::begin(root)?, plan, created_at, || Some(()))
+}
+
+/// [`commit`] with a writer begun: ready is asked once every data file is written, and what it gives is kept until the
+/// version is committed; None stops the write (Error::Stopped).
+pub(crate) fn write<T>(
+    mut writer: Writer,
+    plan: Plan,
+    created_at: Option<String>,
+    ready: impl FnOnce() -> Option<T>,
+) -> Result<u64> {
     let current = writer.base().map_or(0, |doc| doc.id);
     if current != plan.base {
         return Err(Stop::StalePlan {
@@ -399,16 +423,48 @@ pub fn commit(root: &Path, plan: Plan, created_at: Option<String>) -> Result<u64
     let meta = VersionMeta {
         reason: plan.reason,
         source: plan.record,
-        derived: json!({
-            "rules": sha256_hex(RULES_TOML.as_bytes()),
-            "limits_format": LIMITS_FORMAT,
-            "delisting_toml": sha256_hex(DELISTING_TOML.as_bytes()),
-            delistings::DIGEST_KEY: plan.overrides,
-        }),
+        derived: derived_with(plan.overrides.as_deref()),
         scope: plan.scope,
         created_at,
     };
+    let _ready = ready().ok_or(wq_store::Error::Stopped)?;
     Ok(writer.commit(meta)?)
+}
+
+/// Whether a day's rows can be merged, by their fields and dates.
+pub(crate) fn check_snapshot(day: i32, table: &Table) -> std::result::Result<(), Stop> {
+    snapshot::read(day, Some(table), "").map(drop)
+}
+
+/// What this program's derived fields are computed with; overrides is the digest of the overrides file.
+fn derived_with(overrides: Option<&str>) -> serde_json::Value {
+    json!({
+        "rules": sha256_hex(RULES_TOML.as_bytes()),
+        "limits_format": LIMITS_FORMAT,
+        "delisting_toml": sha256_hex(DELISTING_TOML.as_bytes()),
+        delistings::DIGEST_KEY: overrides,
+    })
+}
+
+/// The rows of each day.
+fn rows_of(raw: &RawInput, days: &[i32], source: &str) -> std::result::Result<Vec<Day>, Stop> {
+    if raw.histories.is_empty() {
+        let read = |&day: &i32| snapshot::read(day, raw.snapshots.get(&day), source);
+        return days.iter().map(read).collect();
+    }
+    let mut found: Vec<Day> = days.iter().map(|_| Day::default()).collect();
+    for (code, table) in &raw.histories {
+        let history = history::read(code, days, table, source)?;
+        for (at, row) in history.days {
+            found[at].rows.extend(row);
+        }
+        found[0].issues.extend(history.issues);
+    }
+    Ok(found)
+}
+
+fn layers_of(store: &Store) -> wq_store::Result<Vec<Layer>> {
+    held(store.doc()).map_err(wq_store::Error::Invalid)
 }
 
 /// The code axis after the merge: the version's, then each new stock with a bar, by its first day and code.
@@ -600,6 +656,12 @@ fn flags(
     detect::flags(&merged, &previous, source)
 }
 
+/// Every member list with its index's code.
+fn lists(members: &BTreeMap<String, BTreeMap<i32, Table>>) -> impl Iterator<Item = (&str, &Table)> {
+    let lists = members.iter();
+    lists.flat_map(|(index, asked)| asked.values().map(|list| (index.as_str(), list)))
+}
+
 /// A Stop when stock_basic, an index's bars or an index's member list do not have their query's fields.
 fn check_fields<'a>(
     stock_basic: Option<&'a Table>,
@@ -636,12 +698,12 @@ fn index_bars(store: &Store, raw: &RawInput, days: &[i32], source: &str) -> Resu
     Ok((bars, issues))
 }
 
-/// meta/members after the merge, each index's list applied in turn; the list's issues.
+/// meta/members after the merge, each index's lists applied in turn; the lists' issues.
 fn member_spans(store: &Store, raw: &RawInput, days: &[i32], source: &str) -> Result<(Vec<members::Span>, Vec<Issue>)> {
     let before = *store.calendar().last().expect("a version has days");
     let (mut spans, mut issues, mut seen) = (members::stored(store)?, Vec::new(), HashSet::new());
-    for (index, list) in &raw.members {
-        let (merged, found) = members::merge(spans, index, list, (before, days), &mut seen, source);
+    for (index, asked) in &raw.members {
+        let (merged, found) = members::merge(spans, (index, asked), (before, days), &mut seen, source);
         spans = merged;
         issues.extend(found);
     }

@@ -1,7 +1,7 @@
 //! The rederive: the current version's derived fields again, from its own data, the program's rules and the overrides
 //! file as it is now, as a new version (reason rederive). The next merge does the same; this is for not waiting.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::json;
 use wq_store::delistings::Delisting;
@@ -12,7 +12,16 @@ use crate::derive::overrides::Loaded;
 
 use super::error::{Result, Stop};
 use super::grid::Grids;
-use super::{Base, Merged, Plan, Written, conclude, indexes, members, stored_factors};
+use super::{Base, Merged, Plan, Written, conclude, derived_with, indexes, joining, members, stored_factors};
+
+/// Whether store's derived fields were computed with the program's rules and the overrides file as they are now. An
+/// export names more than those.
+pub fn is_current(store: &Store) -> Result<bool> {
+    let overrides = Loaded::read(store.root()).map_err(|e| Stop::Overrides { problem: e.0 })?;
+    let today = derived_with(overrides.digest.as_deref());
+    let today = today.as_object().expect("an object");
+    Ok(today.iter().all(|(key, value)| store.doc().derived[key] == *value))
+}
 
 /// The plan of store's version rederived; Stop::Overrides when the overrides file cannot be used.
 pub fn rederive(store: &Store) -> Result<Plan> {
@@ -35,7 +44,8 @@ pub fn rederive(store: &Store) -> Result<Plan> {
         code: "rederive".into(),
         params: json!({}),
     };
-    let meta = json!({ "kind": "rederive", "base_version": store.id() });
+    let mut meta = json!({ "kind": "rederive", "base_version": store.id() });
+    joining::carry(&mut meta, joining::joining_since(store.doc()));
     let written = Written {
         rows: &[],
         ranges: None,
@@ -48,6 +58,20 @@ impl Plan {
     /// The version the plan was made from: the new version's parent.
     pub fn base(&self) -> u64 {
         self.base
+    }
+
+    /// Why the version is made.
+    pub fn reason(&self) -> &Reason {
+        &self.reason
+    }
+
+    /// How many bars the version has of each index on some days.
+    pub fn index_rows(&self, days: &[i32]) -> BTreeMap<String, usize> {
+        let mut found = BTreeMap::new();
+        for (index, _) in self.index_bars.keys().filter(|(_, day)| days.contains(day)) {
+            *found.entry(index.clone()).or_default() += 1;
+        }
+        found
     }
 
     /// How many codes the plan gives another delisting than base does (a code new to the axis counts when it has one).

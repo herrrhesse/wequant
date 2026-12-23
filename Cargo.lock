@@ -5251,6 +5251,7 @@ dependencies = [
  "wq-core",
  "wq-data",
  "wq-rules",
+ "wq-source",
  "wq-store",
 ]
 

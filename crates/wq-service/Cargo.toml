@@ -22,7 +22,12 @@ strum = { version = "0.28.0", default-features = false }
 wq-core = { path = "../wq-core" }
 wq-data = { path = "../wq-data" }
 wq-rules = { path = "../wq-rules" }
+wq-source = { path = "../wq-source" }
 wq-store = { path = "../wq-store" }
+
+[dev-dependencies]
+wq-data = { path = "../wq-data", features = ["fake"] }
+wq-source = { path = "../wq-source", features = ["fake"] }
 
 # The free space of a disk (folder_check): std has no call for it.
 [target.'cfg(unix)'.dependencies]

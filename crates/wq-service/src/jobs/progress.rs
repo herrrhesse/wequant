@@ -62,6 +62,6 @@ impl Drop for Committing {
     }
 }
 
-fn interrupted() -> ErrorBody {
+pub(crate) fn interrupted() -> ErrorBody {
     ErrorBody::new(Exit::Interrupted, "the job was stopped", vec![], true)
 }

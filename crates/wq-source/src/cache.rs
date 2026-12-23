@@ -13,13 +13,14 @@
 //! <reply 1><reply 2>...
 //! ```
 //!
-//! Files are written to a temporary name, synced and renamed, so a file that exists is complete; a cancelled or
-//! failed query leaves nothing behind.
+//! Files are written in `tmp/`, synced and renamed, so a file that exists is complete; a cancelled or failed query
+//! leaves nothing behind, a process that dies a file in `tmp/` for [`RawCache::sweep`].
 
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -32,6 +33,9 @@ use crate::reply::table_from_frames;
 use crate::table::Table;
 
 const MAGIC: &str = "wq-source raw 1";
+const TMP: &str = "tmp";
+/// The age of a temporary file that nobody writes any more.
+const LEFT: Duration = Duration::from_secs(3600);
 
 /// What a fetch through the cache does.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -276,19 +280,46 @@ impl RawCache {
     pub fn put(&self, query: &Query, frames: &[Vec<u8>]) -> Result<PathBuf> {
         query.check()?;
         let path = self.path(query);
-        write_atomic(&path, &RawEntry::new(query, frames.to_vec(), "ok").to_bytes())?;
+        let bytes = RawEntry::new(query, frames.to_vec(), "ok").to_bytes();
+        write_atomic(&self.root.join(TMP), &path, &bytes)?;
         Ok(path)
     }
 
-    /// A query's answer from its file, or from BaoStock (then written to the file) when there is none or when
-    /// `options.refresh`.
-    pub fn fetch(&self, session: &mut Session, query: &Query, options: FetchOptions) -> Result<Table> {
+    /// Deletes a query's file, if there is one: its answer is asked for again.
+    pub fn forget(&self, query: &Query) -> Result<()> {
+        let path = self.path(query);
+        match fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(Error::file(&path, &e)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Deletes the files processes that died were writing: a live one has its own there for a moment only.
+    pub fn sweep(&self) {
+        let entries = fs::read_dir(self.root.join(TMP)).into_iter().flatten().flatten();
+        for entry in entries {
+            let written = entry.metadata().and_then(|found| found.modified());
+            if written.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > LEFT)) {
+                let _ = fs::remove_file(entry.path()); // one the system keeps harms nothing
+            }
+        }
+    }
+
+    /// A query's answer from its file, or from BaoStock (then written to the file, and `on_page` told of the rows so
+    /// far) when there is none that reads or when `options.refresh`.
+    pub fn fetch(
+        &self,
+        session: &mut Session,
+        query: &Query,
+        options: FetchOptions,
+        on_page: &mut dyn FnMut(usize),
+    ) -> Result<Table> {
         if !options.refresh
-            && let Some(table) = self.get(query)?
+            && let Ok(Some(table)) = self.get(query)
         {
             return Ok(table);
         }
-        let fetched = session.fetch(query, &mut |_| {})?;
+        let fetched = session.fetch(query, on_page)?;
         if options.keep_empty || !fetched.table.is_empty() {
             self.put(query, &fetched.frames)?;
         }
@@ -302,20 +333,22 @@ impl RawCache {
                 .map(Some)
                 .map_err(|e| Error::cache(path, e)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(Error::cache(path, e)),
+            Err(e) => Err(Error::file(path, &e)),
         }
     }
 }
 
 static TEMP: AtomicU64 = AtomicU64::new(0);
 
-/// Writes `bytes` to a temporary file beside `path`, syncs it and renames it over `path`.
-pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+/// Writes `bytes` to a file in the folder `tmp`, syncs it and renames it over `path`.
+pub fn write_atomic(tmp: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
     let dir = path.parent().ok_or_else(|| Error::cache(path, "no parent directory"))?;
-    fs::create_dir_all(dir).map_err(|e| Error::cache(dir, e))?;
+    for folder in [dir, tmp] {
+        fs::create_dir_all(folder).map_err(|e| Error::file(folder, &e))?;
+    }
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("raw");
-    let temp = dir.join(format!(
-        ".{name}.{}.{}.tmp",
+    let temp = tmp.join(format!(
+        "{name}.{}.{}.tmp",
         std::process::id(),
         TEMP.fetch_add(1, Ordering::Relaxed)
     ));
@@ -324,14 +357,14 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&temp, path)?;
-        #[cfg(unix)]
-        fs::File::open(dir)?.sync_all()?;
-        Ok::<(), std::io::Error>(())
+        fs::rename(&temp, path)
     })();
+    // some network drives cannot sync a folder: the file is there all the same
+    #[cfg(unix)]
+    let _ = fs::File::open(dir).and_then(|dir| dir.sync_all());
     written.map_err(|e| {
         let _ = fs::remove_file(&temp);
-        Error::cache(path, e)
+        Error::file(path, &e)
     })
 }
 
@@ -350,6 +383,27 @@ mod tests {
         longer.push(b'x');
         assert!(RawEntry::from_bytes(&longer).is_err());
         assert!(RawEntry::from_bytes(b"something else\n{}\n").is_err());
+    }
+
+    #[test]
+    fn a_file_forgotten_and_what_a_dead_process_left_are_gone() {
+        let root = std::env::temp_dir().join(format!("wq-raw-sweep-{}", std::process::id()));
+        let (cache, query) = (RawCache::new(&root), Query::daily_snapshot("2024-03-01"));
+        cache.forget(&query).unwrap(); // there is none
+        let path = cache.put(&query, &[b"abc".to_vec()]).unwrap();
+        let [left, written] = ["1.0", "2.0"].map(|name| root.join(TMP).join(format!("2024-03-01.bsr.{name}.tmp")));
+        for file in [&left, &written] {
+            fs::write(file, b"half").unwrap();
+        }
+        let before = std::time::SystemTime::now() - 2 * LEFT;
+        let file = fs::File::options().write(true).open(&left).unwrap();
+        file.set_modified(before).unwrap();
+        drop(file);
+        cache.sweep();
+        assert!(path.is_file() && written.exists() && !left.exists());
+        cache.forget(&query).unwrap();
+        assert!(!path.exists());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

@@ -19,7 +19,7 @@ use wq_store::Store;
 use wq_store::date::{iso, parse_iso, year_of};
 use wq_store::fields::{NA_I32, PRECLOSE_SOURCED};
 use wq_store::roles::Issue;
-use wq_store::scope::{DataScope, Layer, Scope, held, reach, widen};
+use wq_store::scope::{DataScope, Layer, Scope, reach, widen};
 use wq_store::version::Reason;
 
 use crate::derive::overrides::Loaded;
@@ -30,9 +30,10 @@ use super::grid::{Grids, Pieces, Place};
 use super::members::Span;
 use super::scope::{Wanted, due, owed};
 use super::{
-    Base, Merged, Plan, Written, before_first_bar, check_fields, clear_early, conclude, spans, stored_factors,
+    Base, Merged, Plan, Written, before_first_bar, check_fields, clear_early, conclude, layers_of, lists, spans,
+    stored_factors,
 };
-use super::{detect, factors, history, indexes, issues, members, names, preclose, securities};
+use super::{detect, factors, history, indexes, issues, joining, members, names, preclose, securities};
 
 /// The raw answers over some days besides the stocks' histories and factors, as wq-source gives them.
 #[derive(Debug, Clone, Default)]
@@ -43,8 +44,8 @@ pub struct HistoryInput {
     pub stock_basic: Table,
     /// query_history_k_data_plus of each index over the days, by its code (000300.SH).
     pub index_bars: BTreeMap<String, Table>,
-    /// Each index's member lists, by its code and the day each list was asked for: the first trading day of each month
-    /// and, at the end, the last day of a first build or the version's first day, whose list may date from before it.
+    /// Each index's member lists, by its code and the day each is as of ([`days_to_ask`](super::days_to_ask)): for
+    /// earlier days, the version's first day too, whose list may date from before it.
     pub members: BTreeMap<String, BTreeMap<i32, Table>>,
 }
 
@@ -152,22 +153,23 @@ impl<'a> Histories<'a> {
         Ok(new)
     }
 
-    /// After an update of the days after before: the days up to it of the stocks the layers pick since then alone,
-    /// such as new members. stock_basic, when there is one, spares the histories of stocks not listed then and names
-    /// those the update had no row of. None when no stock lacks a day.
-    pub fn joining(
-        store: &'a Store,
-        before: i32,
-        (stock_basic, client): (Option<Table>, &str),
-    ) -> Result<Option<Histories<'a>>> {
+    /// After updates that picked stocks the version did not have, new members for one: their days before their first
+    /// bar. None when the version says that no stock lacks any ([`joining_since`](super::joining_since)). stock_basic,
+    /// when there is one, spares the histories of stocks not listed then and names those the updates had no row of.
+    ///
+    /// Where no stock is left to feed, or none has a row, the merge is finished all the same: its version says so.
+    pub fn joining(store: &'a Store, (stock_basic, client): (Option<Table>, &str)) -> Result<Option<Histories<'a>>> {
+        let Some(since) = joining::joining_since(store.doc()) else {
+            return Ok(None);
+        };
         check_fields(stock_basic.as_ref(), &BTreeMap::new(), std::iter::empty())?;
         let days = store.calendar().to_vec();
         let mut new = Histories::new((Kind::Joined, Some(store)), store.root(), client, days)?;
         let (layers, spans) = (layers_of(store)?, members::stored(store)?);
         let listed = stock_basic.clone().unwrap_or_default();
-        new.want((&layers, before), &layers, &spans, &listed)?;
+        new.want((&layers, since), &layers, &spans, &listed)?;
         new.stock_basic = stock_basic;
-        Ok((!new.stocks.is_empty()).then_some(new))
+        Ok(Some(new))
     }
 
     /// Without a stock yet; the version's days follow days, the merge's own.
@@ -210,9 +212,7 @@ impl<'a> Histories<'a> {
 
     /// With the other tables of its days, new to the version.
     fn of_days(mut self, layers: Vec<Layer>, input: HistoryInput) -> Result<Histories<'a>> {
-        let lists = input.members.iter();
-        let lists = lists.flat_map(|(index, asked)| asked.values().map(|list| (index.as_str(), list)));
-        check_fields(Some(&input.stock_basic), &input.index_bars, lists)?;
+        check_fields(Some(&input.stock_basic), &input.index_bars, lists(&input.members))?;
         (self.members, self.record) = members::from_lists(&input.members, &self.days[..self.own], &self.source);
         let mut spans = self.store.map(members::stored).transpose()?.unwrap_or_default();
         spans.extend(self.members.iter().cloned());
@@ -314,10 +314,11 @@ impl<'a> Histories<'a> {
 
     /// The plan of the version with the histories in it, with the factor table of each stock that has a row (one
     /// missing is recorded, the stock's factors stay as they are, or 1.0). A Stop when no stock has a row on the
-    /// merge's days, or none a bar in the version; a scope is widened all the same, its stocks not having traded then.
+    /// merge's days, or none a bar in the version; a scope is widened and members join all the same, their stocks not
+    /// having traded then.
     pub fn finish(mut self, factors: &BTreeMap<String, Table>) -> Result<Plan> {
-        let (axis, widened) = (self.axis(), matches!(self.kind, Kind::Widened(_)));
-        if axis.is_empty() || (self.is_empty() && !widened) {
+        let (axis, adds_days) = (self.axis(), matches!(self.kind, Kind::First | Kind::Earlier));
+        if axis.is_empty() || (self.is_empty() && adds_days) {
             return Err(Stop::NoBars.into());
         }
         let own = self.delivered().to_vec();
@@ -365,8 +366,21 @@ impl<'a> Histories<'a> {
         let listed = vec![Vec::new(); axis.len()];
         preclose::derive(&mut grids, &wanted, &bar_rows, &factors, &listed, &calendar);
 
-        let about = (self.kind.reason(&own, codes.len(), self.days()), self.meta(&own));
+        let mut about = (self.kind.reason(&own, codes.len(), self.days()), self.meta(&own));
         let scope = self.scope(&own);
+        if let Some(since) = self.store.and_then(|store| joining::joining_since(store.doc()))
+            && let Some(layers) = &self.layers
+        {
+            let held = joining::Held {
+                layers,
+                members: &members,
+                basic: self.stock_basic.as_ref(),
+                axis: &axis,
+                bar_rows: &bar_rows,
+                calendar: &calendar,
+            };
+            joining::mark(&mut about.1, since, &held);
+        }
         let mut base = self.store.map(Base::of).transpose()?.unwrap_or_else(Base::none);
         base.issues.retain(|i| !put_back(i, &grids, &calendar, &column));
         let written = Written {
@@ -604,10 +618,6 @@ fn on_trading_days(record: &mut Vec<Issue>, calendar: &[i32]) {
         issue.date.clone_from(&calendar[after.saturating_sub(1)]);
         seen.insert((issue.code.clone(), issue.date.clone(), issue.kind.clone()))
     });
-}
-
-fn layers_of(store: &Store) -> wq_store::Result<Vec<Layer>> {
-    held(store.doc()).map_err(wq_store::Error::Invalid)
 }
 
 /// The days in order, each once; a Stop when there is none.

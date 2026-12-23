@@ -2,13 +2,15 @@
 //! writes its result as JSON on stdout, or the ErrorBody of its failure, as `wequant <command> --json` does. The
 //! differential tests (tools/diff) run both and compare. `wq ops` lists the operations with whether each is ported,
 //! for the frontend's end-to-end tests, `wq serve-stdin` answers requests as long as stdin is open, with the background
-//! jobs the App runs, and `wq source-check` says whether this build can reach BaoStock. `wq validate <dir>` checks an
-//! App data directory, `wq rederive <dir>` recomputes its derived fields as a new version.
+//! jobs the App runs, `wq source-check` says whether this build can reach BaoStock, and `wq fake-baostock <dir>` stands
+//! in for it. `wq validate <dir>` checks an App data directory, `wq rederive <dir>` recomputes its derived fields as a
+//! new version.
 
 mod op;
 mod serve;
 
 use std::io::{Read, Write};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -44,6 +46,15 @@ enum Command {
     },
     /// Say whether this program could connect to BaoStock's servers, connecting to none: {"real_server": false}.
     SourceCheck,
+    /// Stand in for BaoStock until stdin ends, for the end-to-end tests: print the address to give --baostock, then
+    /// answer the updates of an App data directory with a made-up market that goes on after its last day.
+    FakeBaostock {
+        /// The App data directory the market goes on from.
+        dir: PathBuf,
+        /// How many days it trades on after the directory's last one, right after it; none after those.
+        #[arg(long, default_value_t = 2)]
+        days: usize,
+    },
     /// List every operation of the contract, the App's own included, by name: a JSON array of {"name", "ported"} on
     /// stdout, ported when the Rust version computes it.
     Ops,
@@ -82,11 +93,17 @@ struct App {
     /// may be given more than once.
     #[arg(long, value_parser = absolute)]
     protected: Vec<PathBuf>,
+    /// A server on this computer to ask instead of BaoStock's (127.0.0.1:port; wq fake-baostock).
+    #[arg(long, value_parser = on_this_computer)]
+    baostock: Option<SocketAddr>,
 }
 
 impl App {
     fn context(self) -> wq_service::Context {
-        op::context(self.home, self.settings, self.protected)
+        wq_service::Context {
+            baostock: self.baostock.map(|address| address.to_string()),
+            ..op::context(self.home, self.settings, self.protected)
+        }
     }
 }
 
@@ -107,6 +124,13 @@ fn main() -> ExitCode {
             );
             ExitCode::SUCCESS
         }
+        Command::FakeBaostock { dir, days } => match fake_baostock(&dir, days) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("wq fake-baostock: {error}");
+                ExitCode::from(1)
+            }
+        },
         Command::Ops => {
             let rows = wq_service::operations::listed()
                 .into_iter()
@@ -148,6 +172,22 @@ fn rederive(dir: &Path) -> wq_data::merge::Result<serde_json::Value> {
     drop(store);
     let version = wq_data::merge::commit(dir, plan, None)?;
     Ok(serde_json::json!({ "version": version, "parent": parent, "delistings_changed": changed }))
+}
+
+fn fake_baostock(dir: &Path, days: usize) -> wq_store::Result<()> {
+    let answers = wq_data::fake::after(&wq_store::Store::open(dir)?, days)?;
+    let server = wq_source::fake::FakeServer::answering(answers);
+    println!("{}", server.address());
+    let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+    Ok(())
+}
+
+fn on_this_computer(text: &str) -> Result<SocketAddr, String> {
+    let address: SocketAddr = text.parse().map_err(|_| "not an address and a port".to_string())?;
+    match address.ip().is_loopback() {
+        true => Ok(address),
+        false => Err("not an address of this computer".into()),
+    }
 }
 
 /// A folder as the operations compare folders: absolute, ~ expanded, . and .. resolved.
