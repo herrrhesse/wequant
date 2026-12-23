@@ -1196,6 +1196,34 @@ def late_build(m: Market) -> list[Step]:
     return [step]
 
 
+def rows_of_no_day(m: Market) -> list[Step]:
+    """A build whose dropped rows are about days that are no trading days of it: nobody has a row on the first day, on
+    the sixth and on the last. Each is recorded on the last trading day before, or on the first; where a stock has two
+    of them on one day then, the first one read. 688010.SH has another stock's row on each of the three days, and one
+    without a date; 688020.SH one on the last day, after a malformed row of its own on the day before; 688030.SH has
+    nothing but one."""
+    days = HISTORY[:12]
+    quiet = (days[0], days[5], days[-1])
+    m.close |= {"688010.SH": 40_000, "688020.SH": 50_000}
+    a = [m.traded("688010.SH", day) for day in days if day not in quiet]
+    b = [m.traded("688020.SH", day) for day in days if day not in quiet]
+    b[-1] |= {"volume": "?"}
+    other = {day: row("600000.SH", day, m.walk(9_000), "1", "0") for day in quiet}
+    history = {
+        "688010.SH": _history([*a, *(other[day] for day in quiet), other[days[5]] | {"date": "2026/11/02"}]),
+        "688020.SH": _history([*b, other[days[-1]]]),
+        "688030.SH": _history([other[days[5]]]),
+    }
+    step = Step(
+        days,
+        adjust_factor={code: factors() for code in history},
+        stock_basic=basic(*((code, f"名{code[:6]}", "2020-01-02", "") for code in history)),
+        build=Scope(stocks=tuple(history)),
+        history=history,
+    )
+    return [step]
+
+
 def whole_build(m: Market) -> list[Step]:
     """A build of every stock: those stock_basic lists at some time in the days, whatever the lists name. Listed before,
     on the last day, delisted on the first day and in between are; delisted before, listed after, without a listing
@@ -1313,6 +1341,7 @@ CASES = {  # name: seed, case
     "build": (47, first_build),
     "build-late": (48, late_build),
     "build-whole": (49, whole_build),
+    "build-no-day": (58, rows_of_no_day),
     "stop-build-no-days": (50, build_stopped("no_days", _build_no_days)),
     "stop-build-suspended": (51, build_stopped("no_bars", _suspended)),
     "stop-build-no-rows": (52, build_stopped("no_bars", _no_rows)),

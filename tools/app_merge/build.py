@@ -82,12 +82,23 @@ def build(store: Store, raw_root: Path, days: Iterable[dt.date], scope: Scope) -
     derived = preclose.derive(plan, store, {}, source)
     other = _other_tables(plan, inputs, fetched, source) + member_issues
     plan.upsert["index_members"] = _through(members, fetched[-1])
-    rows = [row for s in found for row in s.issues] + factor_issues + other + _flagged(plan, source)
+    dropped = _on_trading_days([row for s in found for row in s.issues], fetched)
+    rows = dropped + factor_issues + other + _flagged(plan, source)
     _finish(plan, rows, _cells(s.dropped for s in found), _cells(s.no_status for s in found))
     plan.meta |= as_meta([Layer(scope, fetched[0])])
     apply_merge(store, plan, reason="first_build", params={"days": len(fetched)})
     check_store(store, commit=True)
     return derived
+
+
+def _on_trading_days(rows: list[dict], calendar: list[dt.date]) -> list[dict]:
+    """The issues of the histories' rows, each on a day of the calendar: the last one up to its own, else the first.
+    One per stock, day and kind stays, the first."""
+    placed = {}
+    for row in rows:
+        day = max((day for day in calendar if day <= row["date"]), default=calendar[0])
+        placed.setdefault((row["table"], row["code"], day, row["kind"]), row | {"date": day})
+    return list(placed.values())
 
 
 def _days(days: Iterable[dt.date]) -> list[dt.date]:

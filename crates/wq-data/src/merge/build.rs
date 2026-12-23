@@ -144,6 +144,7 @@ impl Build {
         self.record.extend(early);
         let rows: Vec<usize> = (0..self.days.len()).filter(|&row| self.days_given[row]).collect();
         let calendar: Vec<i32> = rows.iter().map(|&row| self.days[row]).collect();
+        on_trading_days(&mut self.record, &calendar);
         // The axis as every merge makes it: the stocks with a bar, by their first day and code.
         let mut cols: Vec<usize> = (0..self.stocks.len()).filter(|&col| found[col].is_some()).collect();
         let first = |col: usize| found[col].map(|(first, _)| first);
@@ -225,6 +226,21 @@ impl Build {
         });
         Ok(plan)
     }
+}
+
+/// The issues of bars, each on a trading day: a row dropped for its date or its code may be about a day no stock has a
+/// row for. It goes to the last trading day before, else to the first; one per stock, day and kind stays, the first.
+fn on_trading_days(record: &mut Vec<Issue>, calendar: &[i32]) {
+    let calendar: Vec<String> = calendar.iter().map(|&day| iso(day)).collect();
+    let mut seen = HashSet::new();
+    record.retain_mut(|issue| {
+        if issue.table != "bars" {
+            return true;
+        }
+        let after = calendar.partition_point(|day| *day <= issue.date);
+        issue.date.clone_from(&calendar[after.saturating_sub(1)]);
+        seen.insert((issue.code.clone(), issue.date.clone(), issue.kind.clone()))
+    });
 }
 
 fn check(input: &BuildInput) -> std::result::Result<(), Stop> {

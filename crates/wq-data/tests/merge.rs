@@ -420,6 +420,35 @@ fn a_first_build_is_a_sound_version_named_by_its_last_day() {
     assert!(wq_store::validate(&scratch.0).ok());
 }
 
+/// A row dropped for its date or its code is recorded on a trading day of the version, whatever day it is about: the
+/// last one before that day, the first one without any before.
+#[test]
+fn a_first_build_records_a_dropped_row_on_a_trading_day() {
+    let scenario = fixtures().join("build-late"); // rows from 2026-09-23 on, none on the last day yet
+    for (name, date, code, recorded) in [
+        ("no-date", "2026/11/02", "sh.688010", "2026-10-05"),
+        ("unpublished", "2026-10-06", "sh.600000", "2026-10-05"),
+        ("between", "2026-09-29", "sh.600000", "2026-09-28"),
+        ("before", "2026-09-21", "sh.600000", "2026-09-23"),
+    ] {
+        let mut step = steps(&scenario).remove(0);
+        let histories = &mut step.build.as_mut().unwrap().histories;
+        let rows = &mut histories.get_mut("688010.SH").unwrap().rows;
+        rows.retain(|row| row[0] != date); // no stock has a row of its own on that day
+        let mut odd = rows[0].clone();
+        (odd[0], odd[1]) = (date.into(), code.into());
+        rows.push(odd);
+
+        let scratch = Scratch::copy(&scenario.join("base"), &format!("late-{name}"));
+        run(&scratch.0, &step).unwrap();
+        let issues = Store::open(&scratch.0).unwrap().issues().unwrap();
+        let found = issues.iter().filter(|i| i.kind == "row_malformed");
+        let found: Vec<_> = found.map(|i| (i.code.as_str(), i.date.as_str())).collect();
+        assert_eq!(found, [("688010.SH", recorded)], "{name}");
+        assert!(wq_store::validate(&scratch.0).ok(), "{name}");
+    }
+}
+
 /// The days to build are a set: in another order and given twice they make the same version.
 #[test]
 fn a_first_build_takes_its_days_in_any_order() {
