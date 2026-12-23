@@ -1,12 +1,14 @@
-//! Index member spans from BaoStock's member lists (wequant.data.members.member_rows): a list dated L names the
-//! members from L on, so a merge grows the spans current on the version's last day and starts spans for new members.
-//! An empty list leaves the index's spans as they are. A code in the list that is no stock is left out
+//! Index member spans from BaoStock's member lists (wequant.data.members): a list dated L names the members from L on,
+//! until the next one. An update grows the spans current on the version's last day and starts spans for new members; it
+//! has a list of each month it begins, as a first build has, where wequant reads the last day's alone and so misses a
+//! member of some days between. An empty list says nothing. A code in the list that is no stock is left out
 //! (invalid_member_code / span_dropped, once per code); a list with a date that is no date is not used
-//! (members_unusable / spans_kept). A first build has the lists of many days, and the spans they give.
+//! (members_unusable / spans_kept).
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use wq_source::Table;
+use wq_store::date::iso;
 use wq_store::roles::Issue;
 use wq_store::{Code, TableData, code_bytes, code_str};
 
@@ -30,23 +32,46 @@ pub struct Span {
     pub end: i32,
 }
 
-/// The spans after merging days (after the version's last day, before) with one index's member list; the issues of
-/// the list. Spans of other indexes pass through.
+/// The spans after merging days, after the version's last one (before), with the lists of one index, by the day each
+/// was asked for; the lists' issues. The members current on before stay until the first list counts; where none is usable,
+/// the spans stay as they are. Spans of other indexes pass through.
 pub fn merge(
     spans: Vec<Span>,
-    index: &str,
-    list: &Table,
+    (index, lists): (&str, &BTreeMap<i32, Table>),
     (before, days): (i32, &[i32]),
     seen: &mut HashSet<String>,
     source: &str,
 ) -> (Vec<Span>, Vec<Issue>) {
-    let mut issues = Vec::new();
-    let last = *days.last().expect("days to merge");
-    let spans = match read(index, list, last, seen, source, &mut issues) {
-        Some((listed, members)) => grown(spans, stored_as(index), &members, listed, before, days),
-        None => spans,
-    };
+    let (mut dated, issues) = dated(index, lists, seen, source);
+    if dated.is_empty() {
+        return (spans, issues);
+    }
+    let index = stored_as(index);
+    let current = |s: &&mut Span| s.index == index && s.end == before;
+    let mut spans = spans;
+    let members = spans.iter_mut().filter(current).map(|s| s.code.clone()).collect();
+    dated.insert(i32::MIN, members);
+    let (from_first, later): (Vec<Span>, Vec<Span>) =
+        over(index, &dated, days).into_iter().partition(|s| s.start == days[0]);
+    let mut grown: HashMap<String, Span> = from_first.into_iter().map(|s| (s.code.clone(), s)).collect();
+    for span in spans.iter_mut().filter(current) {
+        span.end = grown.remove(&span.code).map_or(before, |s| s.end);
+    }
+    spans.extend(grown.into_values().chain(later));
+    spans.sort();
     (spans, issues)
+}
+
+/// The days of days to ask for each index's member list as of (wequant.data.build._indexes): the first trading day of
+/// each month, before being the trading day before them all (None: there is none), and the last.
+pub fn days_to_ask(before: Option<i32>, days: &[i32]) -> Vec<i32> {
+    let month = |day: i32| iso(day)[..7].to_string();
+    let earlier = std::iter::once(before).chain(days.iter().copied().map(Some));
+    let first = |(day, before): (i32, Option<i32>)| before.is_none_or(|b| month(b) != month(day)).then_some(day);
+    let mut asked: Vec<i32> = days.iter().copied().zip(earlier).filter_map(first).collect();
+    asked.extend(days.last());
+    asked.dedup();
+    asked
 }
 
 /// The spans over days that the member lists of each index give, asked for as of some of the days
@@ -59,16 +84,29 @@ pub fn from_lists(
 ) -> (Vec<Span>, Vec<Issue>) {
     let (mut spans, mut issues, mut seen) = (Vec::new(), Vec::new(), HashSet::new());
     for (index, asked) in lists {
-        let mut dated: BTreeMap<i32, BTreeSet<String>> = BTreeMap::new();
-        for (&day, list) in asked {
-            if let Some((listed, members)) = read(index, list, day, &mut seen, source, &mut issues) {
-                dated.insert(listed.min(day), members);
-            }
-        }
+        let (dated, found) = dated(index, asked, &mut seen, source);
+        issues.extend(found);
         spans.extend(over(stored_as(index), &dated, days));
     }
     spans.sort();
     (spans, issues)
+}
+
+/// The members of each usable list of index, by the day the list counts from: its date, or the day it was asked for as
+/// of, where that is before it.
+fn dated(
+    index: &str,
+    asked: &BTreeMap<i32, Table>,
+    seen: &mut HashSet<String>,
+    source: &str,
+) -> (BTreeMap<i32, BTreeSet<String>>, Vec<Issue>) {
+    let (mut dated, mut issues) = (BTreeMap::new(), Vec::new());
+    for (&day, list) in asked {
+        if let Some((listed, members)) = read(index, list, day, seen, source, &mut issues) {
+            dated.insert(listed.min(day), members);
+        }
+    }
+    (dated, issues)
 }
 
 /// The spans of index over days, dated holding each list by the day it counts from.
@@ -158,37 +196,6 @@ fn read(
     Some((listed, members))
 }
 
-/// member_rows applied: a span of the index current on before grows to the last day while its code stays a member,
-/// and to the last day before listed once it left; a new member's span starts on the first of the days on or after
-/// listed.
-fn grown(
-    mut spans: Vec<Span>,
-    index: &str,
-    members: &BTreeSet<String>,
-    listed: i32,
-    before: i32,
-    days: &[i32],
-) -> Vec<Span> {
-    let listed = listed.min(*days.last().expect("days to merge"));
-    let last = days[days.len() - 1];
-    let first = *days.iter().find(|&&d| d >= listed).expect("a day on or after listed");
-    let left = days.iter().rev().find(|&&d| d < listed).copied().unwrap_or(before);
-    let mut current = HashSet::new();
-    for span in spans.iter_mut().filter(|s| s.index == index && s.end == before) {
-        current.insert(span.code.clone());
-        span.end = if members.contains(&span.code) { last } else { left };
-    }
-    let new = members.iter().filter(|code| !current.contains(*code));
-    spans.extend(new.map(|code| Span {
-        index: index.to_string(),
-        code: code.clone(),
-        start: first,
-        end: last,
-    }));
-    spans.sort();
-    spans
-}
-
 /// The version's spans from its first day on, and those the lists of the days up to before give, the trading day before
 /// it: a member on both days has one span over them.
 ///
@@ -254,6 +261,8 @@ pub fn table(spans: &[Span]) -> wq_store::Result<TableData> {
 
 #[cfg(test)]
 mod tests {
+    use wq_store::date::parse_iso;
+
     use super::*;
 
     /// Trading days 10 to 15 in days since 1970, as the lists' dates name them.
@@ -337,6 +346,91 @@ mod tests {
         let earlier = vec![of("600001.SH", 5, 6), of("600001.SH", 9, 9)];
         let expected = [of("600001.SH", 5, 6), of("600001.SH", 9, 12), of("600003.SH", 10, 10)];
         assert_eq!(with_earlier(stored, earlier, (9, 10)), expected);
+    }
+
+    /// (code, first day, last day) of 中证500's spans after an update of DAYS with lists, each with the day it was asked
+    /// for: 600000.SH and 600001.SH were members up to 9, the day before, 600002.SH up to 7.
+    fn updated(asked: &[(i32, Table)]) -> Vec<(String, i32, i32)> {
+        let of = |(code, start, end): (&str, i32, i32)| Span {
+            index: "000905.SH".into(),
+            code: code.into(),
+            start,
+            end,
+        };
+        let stored = [("600000.SH", 1, 9), ("600001.SH", 5, 9), ("600002.SH", 1, 7)];
+        let lists = asked.iter().cloned().collect();
+        let mut seen = HashSet::new();
+        let (spans, _) = merge(
+            stored.map(of).to_vec(),
+            ("000905.SH", &lists),
+            (9, &DAYS),
+            &mut seen,
+            "",
+        );
+        spans.into_iter().map(|s| (s.code, s.start, s.end)).collect()
+    }
+
+    #[test]
+    fn an_update_has_the_members_of_each_list_until_the_next_one_counts() {
+        let asked = [
+            (12, list(12, &["sh.600000", "sh.600002", "sh.600003"])),
+            (15, list(14, &["sh.600001", "sh.600003"])),
+        ];
+        let expected = [
+            span("600000.SH", 1, 13),
+            span("600001.SH", 5, 11),
+            span("600001.SH", 14, 15),
+            span("600002.SH", 1, 7),
+            span("600002.SH", 12, 13),
+            span("600003.SH", 12, 15),
+        ];
+        assert_eq!(updated(&asked), expected);
+    }
+
+    #[test]
+    fn a_list_that_says_nothing_leaves_its_days_to_the_others() {
+        let mut undated = list(12, &["sh.600004"]);
+        undated.rows[0][0] = "2026/11/09".into();
+        let last = (15, list(2, &["sh.600001"]));
+        let spans = [
+            span("600000.SH", 1, 9),
+            span("600001.SH", 5, 15),
+            span("600002.SH", 1, 7),
+        ];
+        for nothing in [list(12, &[]), undated] {
+            assert_eq!(updated(&[(12, nothing.clone()), last.clone()]), spans);
+            let first = (10, last.1.clone());
+            assert_eq!(updated(&[first, (15, nothing.clone())]), spans);
+            let none = [
+                span("600000.SH", 1, 9),
+                span("600001.SH", 5, 9),
+                span("600002.SH", 1, 7),
+            ];
+            assert_eq!(updated(&[(15, nothing)]), none);
+        }
+    }
+
+    #[test]
+    fn lists_are_asked_for_on_the_first_trading_day_of_each_month_and_on_the_last_day() {
+        let day = |text| parse_iso(text).unwrap();
+        let days = [
+            "2026-01-30",
+            "2026-02-02",
+            "2026-02-03",
+            "2026-03-02",
+            "2026-03-31",
+            "2026-04-01",
+        ]
+        .map(day);
+        let asked = |before, days: &[i32]| days_to_ask(before, days).into_iter().map(iso).collect::<Vec<_>>();
+        let firsts = ["2026-02-02", "2026-03-02", "2026-04-01"];
+        assert_eq!(asked(Some(day("2026-01-29")), &days), firsts);
+        assert_eq!(
+            asked(Some(day("2025-01-30")), &days),
+            [&["2026-01-30"], &firsts[..]].concat()
+        );
+        assert_eq!(asked(None, &days[2..5]), ["2026-02-03", "2026-03-02", "2026-03-31"]);
+        assert_eq!(asked(Some(days[1]), &days[2..3]), ["2026-02-03"]);
     }
 
     #[test]

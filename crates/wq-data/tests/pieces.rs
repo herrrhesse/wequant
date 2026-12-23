@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, json};
-use wq_data::merge::{self, Histories, HistoryInput, MergeError, Params, RawInput, Stop};
+use wq_data::merge::{self, Histories, HistoryInput, MergeError, Params, RawInput, Refill, Stop};
 use wq_source::Table;
 use wq_store::date::{iso, parse_iso};
 use wq_store::scope::Scope;
@@ -171,21 +171,40 @@ impl Market {
         table(&HISTORY, asked.map(|t| stock.row(&HISTORY, &self.days, t)).collect())
     }
 
+    /// Every stock with a row on the day.
+    fn snapshot(&self, t: usize) -> Table {
+        let rows = self.stocks.iter().filter(|stock| stock.has_row(t));
+        table(
+            &SNAPSHOT,
+            rows.map(|stock| stock.row(&SNAPSHOT, &self.days, t)).collect(),
+        )
+    }
+
     /// Every stock's factor table as of the day.
     fn factors(&self, as_of: usize) -> BTreeMap<String, Table> {
-        let one = |stock: &Stock| {
-            let events = stock.events.iter().filter(|&&t| t <= as_of).enumerate();
-            let rows = events.map(|(n, &t)| {
-                let texts = [
-                    ("code", theirs(stock.code)),
-                    ("dividOperateDate", iso(self.days[t])),
-                    ("backAdjustFactor", format!("{}.000000", 2_i32.pow(n as u32 + 1))),
-                ];
-                row(&FACTORS, &texts)
-            });
-            (stock.code.to_string(), table(&FACTORS, rows.collect()))
-        };
+        let one = |stock: &Stock| (stock.code.to_string(), table(&FACTORS, self.events(stock, 0..=as_of)));
         self.stocks.iter().map(one).collect()
+    }
+
+    /// The factor rows of the stocks that go ex on the day.
+    fn daily_factors(&self, t: usize) -> Table {
+        table(
+            &FACTORS,
+            self.stocks.iter().flat_map(|stock| self.events(stock, t..=t)).collect(),
+        )
+    }
+
+    fn events(&self, stock: &Stock, days: std::ops::RangeInclusive<usize>) -> Vec<Vec<String>> {
+        let events = stock.events.iter().enumerate().filter(|(_, t)| days.contains(t));
+        let row_of = |(n, &t): (usize, &usize)| {
+            let texts = [
+                ("code", theirs(stock.code)),
+                ("dividOperateDate", iso(self.days[t])),
+                ("backAdjustFactor", format!("{}.000000", 2_i32.pow(n as u32 + 1))),
+            ];
+            row(&FACTORS, &texts)
+        };
+        events.map(row_of).collect()
     }
 
     fn basic(&self) -> Table {
@@ -214,6 +233,11 @@ impl Market {
         table(&MEMBERS, rows.collect())
     }
 
+    fn lists(&self, asked: impl IntoIterator<Item = i32>) -> BTreeMap<i32, Table> {
+        let list = |day| (day, self.list(self.days.binary_search(&day).unwrap()));
+        asked.into_iter().map(list).collect()
+    }
+
     fn index_bars(&self, days: &[usize]) -> BTreeMap<String, Table> {
         let rows = days.iter().map(|&t| {
             let texts = [("date", iso(self.days[t])), ("code", theirs(CSI300))];
@@ -228,12 +252,12 @@ impl Market {
     /// and on the closing one: a build's last day, or the version's first.
     fn input(&self, days: &[usize], closing: usize) -> HistoryInput {
         let changes = self.lists.iter().map(|(dated, _)| *dated).filter(|t| days.contains(t));
-        let asked = changes.chain([days[0], closing]).map(|t| (self.days[t], self.list(t)));
+        let asked = changes.chain([days[0], closing]).map(|t| self.days[t]);
         HistoryInput {
             client: CLIENT.into(),
             stock_basic: self.basic(),
             index_bars: self.index_bars(days),
-            members: [(CSI300.to_string(), asked.collect())].into(),
+            members: [(CSI300.to_string(), self.lists(asked))].into(),
         }
     }
 
@@ -321,34 +345,92 @@ impl<'a> Home<'a> {
 
     /// The days up to last, then the history of the members they brought.
     fn update(&self, last: usize) {
+        self.update_alone(last);
+        self.join();
+    }
+
+    fn update_alone(&self, last: usize) {
         let (market, (_, before)) = (self.market, self.span());
         let days: Vec<usize> = (before + 1..=last).collect();
-        let snapshot = |&t: &usize| {
-            let rows = market.stocks.iter().filter(|stock| stock.has_row(t));
-            let rows = rows.map(|stock| stock.row(&SNAPSHOT, &market.days, t)).collect();
-            (market.days[t], table(&SNAPSHOT, rows))
-        };
-        let raw = RawInput {
+        let asked = merge::days_to_ask(Some(market.days[before]), &market.dates(&days));
+        self.merge(
+            &days,
+            RawInput {
+                snapshots: days.iter().map(|&t| (market.days[t], market.snapshot(t))).collect(),
+                members: [(CSI300.to_string(), market.lists(asked))].into(),
+                ..RawInput::default()
+            },
+        );
+    }
+
+    /// The days up to last of the stocks of a list, from their histories, with the member list of every day.
+    fn update_by_stock(&self, list: &[&str], last: usize) {
+        let days: Vec<usize> = (self.span().1 + 1..=last).collect();
+        let (from, to) = (self.market.days[days[0]], self.market.days[last]);
+        let histories = list
+            .iter()
+            .map(|code| (code.to_string(), self.market.history(code, from, to)));
+        self.merge(
+            &days,
+            RawInput {
+                histories: histories.collect(),
+                members: [(CSI300.to_string(), self.market.lists(self.market.dates(&days)))].into(),
+                ..RawInput::default()
+            },
+        );
+    }
+
+    /// Merge raw's rows of the days with what they ask for beyond them.
+    fn merge(&self, days: &[usize], raw: RawInput) {
+        let (market, store) = (self.market, self.store());
+        let mut raw = RawInput {
             client: CLIENT.into(),
-            snapshots: days.iter().map(snapshot).collect(),
             daily_factors: days
                 .iter()
-                .map(|&t| (market.days[t], table(&FACTORS, Vec::new())))
+                .map(|&t| (market.days[t], market.daily_factors(t)))
                 .collect(),
-            factors: market.factors(last),
             stock_basic: Some(market.basic()),
-            index_bars: market.index_bars(&days),
-            members: [(CSI300.to_string(), market.list(last))].into(),
+            index_bars: market.index_bars(days),
+            ..raw
         };
+        let days = market.dates(days);
+        let codes = merge::ahead(&store, &raw, &days).unwrap().factors;
+        raw.factors = market.factors(DAYS - 1);
+        raw.factors.retain(|code, _| codes.contains(code));
         let params = Params {
-            days: market.dates(&days),
-            factor_codes: raw.factors.keys().cloned().collect(),
+            days,
+            factor_codes: codes,
         };
-        merge::commit(&self.root, merge::plan(&self.store(), &raw, &params).unwrap(), None).unwrap();
+        let plan = merge::plan(&store, &raw, &params).unwrap();
+        merge::commit(&self.root, plan, None).unwrap();
+    }
+
+    fn rederive(&self) {
+        let plan = merge::rederive(&self.store()).unwrap();
+        merge::commit(&self.root, plan, None).unwrap();
+    }
+
+    /// The last day again, from the same answers.
+    fn refill(&self) {
+        let (store, (_, last)) = (self.store(), self.span());
+        let mut refill = Refill::begin(&store, CLIENT, &[self.market.days[last]]).unwrap();
+        refill.day(Some(&self.market.snapshot(last)), None).unwrap();
+        let plan = refill.finish().unwrap();
+        merge::commit(&self.root, plan, None).unwrap();
+    }
+
+    /// The day since when the version says that members may lack their history.
+    fn lacks_since(&self) -> Option<usize> {
+        let since = merge::joining_since(self.store().doc())?;
+        Some(self.market.days.binary_search(&since).unwrap())
+    }
+
+    /// The history of the members the updates brought, if there are any.
+    fn join(&self) {
         let store = self.store();
-        let new = Histories::joining(&store, market.days[before], (Some(market.basic()), CLIENT)).unwrap();
+        let new = Histories::joining(&store, (Some(self.market.basic()), CLIENT)).unwrap();
         if let Some(new) = new {
-            self.fill(new, last);
+            self.fill(new, self.span().1);
         }
     }
 
@@ -541,6 +623,90 @@ fn updates_and_the_history_of_new_members_make_the_build_of_all_days() {
     let home = Home::built(&market, &index_and_list(), 0..1);
     (1..DAYS).for_each(|day| home.update(day));
     assert_same(&home, &whole, "day by day");
+}
+
+/// A list's updates read its stocks' histories. On the twelfth day neither has a row.
+#[test]
+fn updates_of_a_list_by_stock_make_the_build_of_all_days() {
+    let market = market();
+    let whole = Home::built(&market, &list(), 0..DAYS).holds();
+    for ends in [&[4, DAYS - 1][..], &[10, 12, DAYS - 1]] {
+        let home = Home::built(&market, &list(), 0..2);
+        for &last in ends {
+            home.update_by_stock(&["300010.SZ", "300020.SZ"], last);
+        }
+        assert_same(&home, &whole, &format!("updates up to {ends:?}"));
+    }
+}
+
+/// Updates cut short before the history of the member they brought on day 14: the last one fetches it too, whatever was
+/// done to the data in between. Earlier days are added with every stock's whole history, the new member's among them.
+#[test]
+fn members_whose_history_was_left_out_get_it_with_a_later_update() {
+    let market = market();
+    let whole = Home::built(&market, &index_and_list(), 0..DAYS).holds();
+    type Change = fn(&Home);
+    let between: [(&str, Change, Option<usize>); 5] = [
+        ("nothing", |_| {}, Some(13)),
+        ("derived anew", |home| home.rederive(), Some(13)),
+        ("a day filled again", |home| home.refill(), Some(13)),
+        ("a wider scope", |home| home.extend(&list(), 3), Some(13)),
+        ("earlier days", |home| home.backfill(0), None),
+    ];
+    for (what, change, lacks) in between {
+        let home = Home::built(&market, &index(), 3..5);
+        (5..14).for_each(|day| home.update_alone(day));
+        assert_eq!(home.lacks_since(), None, "{what}");
+        (14..17).for_each(|day| home.update_alone(day));
+        change(&home);
+        assert_eq!(home.lacks_since(), lacks, "{what}");
+        (17..DAYS - 1).for_each(|day| home.update_alone(day));
+        assert_eq!(home.lacks_since(), lacks, "{what}");
+        home.update(DAYS - 1);
+        assert_eq!(home.lacks_since(), None, "{what}");
+        if home.span().0 > 0 {
+            home.backfill(0);
+        }
+        if what != "a wider scope" {
+            home.extend(&list(), 0);
+        }
+        assert_same(&home, &whole, what);
+    }
+}
+
+/// 600060.SH joins on day 14, and BaoStock has no row of it before: the data lacks nothing more once it was asked for.
+#[test]
+fn members_without_a_history_are_asked_for_once() {
+    let mut market = market();
+    let late = market.stocks.iter_mut().find(|stock| stock.code == "600060.SH");
+    late.unwrap().absent = (0..14).collect();
+    let home = Home::built(&market, &index(), 9..14);
+    home.update_alone(14);
+    assert_eq!(home.lacks_since(), Some(13));
+    home.join();
+    assert_eq!(home.lacks_since(), None);
+    assert_eq!(told(&home)[1], json!({ "count": 0 }));
+    let version = home.store().id();
+    home.join();
+    assert_eq!(home.store().id(), version);
+}
+
+/// Members of December alone and of some days of January: one update over both months knows of them from the lists of
+/// the first trading day of January and of its own last day.
+#[test]
+fn an_update_over_the_end_of_a_month_knows_its_members() {
+    let market = Market {
+        lists: vec![
+            (0, vec!["600010.SH", "600040.SH"]),
+            (9, vec!["600010.SH", "600060.SH"]),
+            (18, vec!["600010.SH", "600040.SH", "000030.SZ"]),
+        ],
+        ..market()
+    };
+    let whole = Home::built(&market, &index(), 0..DAYS).holds();
+    let home = Home::built(&market, &index(), 0..5);
+    home.update(DAYS - 1);
+    assert_same(&home, &whole, "one update");
 }
 
 /// Two more ways at once: the index from each day on, its earlier days, the list, then an update.

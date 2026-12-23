@@ -177,14 +177,17 @@ fn step(dir: &Path) -> Step {
     let merge = json(&dir.join("merge.json"));
     let strings = |key: &str| texts(&merge[key]);
     let raw = dir.join("raw");
+    let days: Vec<i32> = strings("days").iter().map(|d| parse_iso(d).unwrap()).collect();
+    let last = days.last().copied().unwrap_or_default(); // the day the reference asks for a member list as of
     Step {
         params: Params {
-            days: strings("days").iter().map(|d| parse_iso(d).unwrap()).collect(),
+            days,
             factor_codes: strings("factor_codes"),
         },
         raw: RawInput {
             client: merge["client"].as_str().unwrap().to_string(),
             snapshots: tables(&raw.join("daily"), |stem| parse_iso(stem).unwrap()),
+            histories: BTreeMap::new(),
             daily_factors: tables(&raw.join("daily_factor"), |stem| parse_iso(stem).unwrap()),
             factors: tables(&raw.join("adjust_factor"), str::to_string),
             stock_basic: raw
@@ -192,7 +195,10 @@ fn step(dir: &Path) -> Step {
                 .exists()
                 .then(|| table(&raw.join("stock_basic.json"))),
             index_bars: tables(&raw.join("index_bars"), str::to_string),
-            members: tables(&raw.join("members"), str::to_string),
+            members: tables(&raw.join("members"), str::to_string)
+                .into_iter()
+                .map(|(index, list)| (index, BTreeMap::from([(last, list)])))
+                .collect(),
         },
         overrides: fs::read_to_string(dir.join("overrides.toml")).ok(),
         stop: merge["stop"].as_str().map(str::to_string),
@@ -261,9 +267,7 @@ fn fed(root: &Path, step: &Step, fed: &Fed) -> Result<merge::Plan, MergeError> {
         Fill::First(scope) => Histories::first_build(root, scope, days, input)?,
         Fill::Backfill => Histories::earlier(store(), days, input)?,
         Fill::Extend(scope, name) => Histories::widening(store(), (scope, name), days[0], (basic, client))?,
-        Fill::Join => {
-            Histories::joining(store(), *days.last().unwrap(), (step.raw.stock_basic.clone(), client))?.unwrap()
-        }
+        Fill::Join => Histories::joining(store(), (step.raw.stock_basic.clone(), client))?.unwrap(),
     };
     assert_eq!(histories.stocks(), fed.stocks, "the stocks and days to read");
     for stock in &fed.stocks {

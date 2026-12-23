@@ -12,7 +12,7 @@ use crate::derive::overrides::Loaded;
 
 use super::error::{Result, Stop};
 use super::grid::Grids;
-use super::{Base, Merged, Plan, Written, conclude, indexes, members, stored_factors};
+use super::{Base, Merged, Plan, Written, conclude, indexes, joining, members, stored_factors};
 
 /// The plan of store's version rederived; Stop::Overrides when the overrides file cannot be used.
 pub fn rederive(store: &Store) -> Result<Plan> {
@@ -35,7 +35,8 @@ pub fn rederive(store: &Store) -> Result<Plan> {
         code: "rederive".into(),
         params: json!({}),
     };
-    let meta = json!({ "kind": "rederive", "base_version": store.id() });
+    let mut meta = json!({ "kind": "rederive", "base_version": store.id() });
+    joining::carry(&mut meta, joining::joining_since(store.doc()));
     let written = Written {
         rows: &[],
         ranges: None,
