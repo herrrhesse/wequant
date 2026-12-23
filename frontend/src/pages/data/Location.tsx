@@ -4,7 +4,7 @@
 // folder already there. After a switch every page reads the new folder at once: all cached answers are dropped. The
 // old folder of a copy is the user's to delete: no delete button here.
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useCall, useCallMutation } from "../../api/client";
 import { size } from "../../api/files";
 import { finished, useJob, useJobs } from "../../api/jobs";
@@ -33,7 +33,7 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
   const home = status.data?.home ?? null;
   const here = useFolderCheck(home);
   const usage = useCall("storage_usage", {});
-  const { mine } = useJobs();
+  const { mine, elsewhere } = useJobs();
   const running = mine.find((j) => j.kind === "data_relocate" && !finished(j)) ?? null;
   // The one started here is followed on once done, when the folder in use is another than the one it worked on.
   const [jobId, setJobId] = useState<number | null>(null);
@@ -48,12 +48,6 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
   const [chosen, setChosen] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode | null>(null);
   const [done, setDone] = useState("");
-
-  // A finished move or copy switched the folder: every page reads the new one.
-  const switched = job?.state === "succeeded" && job.kind === "data_relocate";
-  useEffect(() => {
-    if (switched) void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "jobs_result" });
-  }, [switched, client]);
 
   const at = here.check?.path ?? home ?? "";
   // What a move or copy takes: the cache is not copied (it is rebuilt when used).
@@ -98,6 +92,7 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
           setMode={setMode}
           busy={busy}
           error={begin.error ?? useHome.error}
+          building={elsewhere.filter((j) => j.kind === "data_build" && !finished(j)).map((j) => j.home!)}
           staying={mine.some((j) => !finished(j) && j.home != null)}
           onBack={() => {
             setChosen(null);
@@ -182,6 +177,8 @@ function Confirm(props: {
   error: unknown;
   /** The folder in use has jobs not finished, which stay with it (the desktop app's; the Python version refuses). */
   staying: boolean;
+  /** The other folders a first build runs in, or waits to. */
+  building: string[];
   onBack: () => void;
   onCancel: () => void;
   onGo: (m: Mode, to: string) => Promise<void>;
@@ -206,6 +203,34 @@ function Confirm(props: {
       : isHome
         ? `这个文件夹里已经有一份 WeQuant 数据${check.data_bytes !== null ? `（${size(check.data_bytes)}）` : ""}，可以直接改用它。`
         : `需要约 ${size(total)}（缓存不复制，用到时会重算）${free}。${dest !== chosen ? `这个文件夹里已有别的文件夹，数据会放进里面新建的 ${SUB} 文件夹。` : ""}${check.why ? check.why : ""}`;
+  // A first build that was cut short there, or that still runs in its folder: nothing to use yet, and no place for
+  // other data. The setup goes on with it; it changes nothing before the user goes on there (router.ts).
+  if (check?.kind === "unfinished_build")
+    return (
+      <div className="inner loc-confirm">
+        <span className="b path" translate="no">
+          {check.path}
+        </span>
+        <span className="small sub" role="note" aria-label="没有建完">
+          {props.building.includes(check.path)
+            ? "这里正在首次建库，还没有能用的数据。建好以后再来选它，就能直接改用。"
+            : "这里上次建库没有做完，还没有能用的数据。可以接着建，现在的数据不会动。"}
+        </span>
+        <div className="row">
+          <button type="button" className="btn soft" onClick={props.onBack}>
+            ‹ 重新选位置
+          </button>
+          <button type="button" className="btn soft" onClick={props.onCancel}>
+            取消
+          </button>
+          {!props.building.includes(check.path) && (
+            <a className="btn acc" href={href.setup(check.path)}>
+              接着建
+            </a>
+          )}
+        </div>
+      </div>
+    );
   return (
     <div className="inner loc-confirm">
       <span className="b">

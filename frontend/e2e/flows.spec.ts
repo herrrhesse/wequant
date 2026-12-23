@@ -1161,12 +1161,12 @@ interface FakeJob {
 }
 
 /** Replayed build, backfill and extend jobs: started, followed, cancelled and finished in the browser only. Given the
- * jobs of another page, they go on in this one. */
-async function replayBuilds(page: Page, jobs = new Map<number, FakeJob>()) {
+ * jobs of another page, they go on in this one. home: the data folder they name, as the desktop app's do. */
+async function replayBuilds(page: Page, jobs = new Map<number, FakeJob>(), home: string | null = null) {
   const starts: { kind: string; request: Record<string, unknown> }[] = [];
   let next = Math.max(880000, ...jobs.keys()) + 1;
   const info = (j: FakeJob) => ({
-    ...j, request: j.request ?? {}, data_version: null, data_version_name: null, position: null, text: "", error: null,
+    ...j, home, request: j.request ?? {}, data_version: null, data_version_name: null, position: null, text: "", error: null,
     created_at: "2026-11-14T10:00:00", started_at: "2026-11-14T10:00:01", ended_at: null, seq: 1,
   });
   const idOf = (r: { request: () => { postDataJSON: () => { id?: number } } }) => r.request().postDataJSON()?.id ?? 0;
@@ -1270,18 +1270,27 @@ test.describe("first-run setup", () => {
   });
 
   test("a paused build (replayed) carries on from the first step, in the folder its downloads are in: gone back to, reloaded, and in a browser opened again", async ({ page }) => {
-    test.skip(rust, "TODO: it plays the folder's downloads as fs_list's answer; the Rust version is asked folder_check");
-    const stopped = "上次建库没有做完，会接着下载。当天已经下载的不会重下；隔了交易日，或者改了年数，行情要重新下载。";
-    /** What a build leaves in the folder, which the replayed one does not: from then on it is no empty one. */
-    const withDownloads = (at: Page) =>
-      at.route("**/api/fs_list", async (r) => {
+    const stopped = rust ? "上次建库没有做完，会接着下载，已经下载的不会重下。" : "上次建库没有做完，会接着下载。当天已经下载的不会重下；隔了交易日，或者改了年数，行情要重新下载。";
+    const goesOn = rust ? "继续时会接着下载。" : "当天继续会接着下载；隔了交易日，行情要重新下载。";
+    /** What a build leaves in the folder, which the replayed one does not: from then on it is no empty one. The Rust
+     * version is asked folder_check, which knows an unfinished build. */
+    const withDownloads = async (at: Page) => {
+      await at.route("**/api/folder_check", async (r) => {
+        const res = await r.fetch();
+        const body = await res.json();
+        const unfinished = { kind: "unfinished_build", why: null, has_dirs: true, years: 1, scope: { all: true, indexes: [], stocks: [] } };
+        await r.fulfill({ response: res, json: body.path === EMPTY_HOME ? { ...body, ...unfinished } : body });
+      });
+      await at.route("**/api/fs_list", async (r) => {
         const res = await r.fetch();
         const body = await res.json();
         const dir = (name: string) => ({ name, path: `${EMPTY_HOME}/${name}`, is_wequant_home: false, size_bytes: null });
         await r.fulfill({ response: res, json: body.path === EMPTY_HOME ? { ...body, dirs: [dir("jobs"), dir("raw")] } : body });
       });
+    };
     await page.request.post("api/setup_save", { data: { clear: true } });
-    const { jobs, starts } = await replayBuilds(page);
+    const home = rust ? EMPTY_HOME : null;
+    const { jobs, starts } = await replayBuilds(page, undefined, home);
     await page.goto("#/setup");
     await page.getByRole("group", { name: "建最近几年" }).getByRole("button", { name: "1 年" }).click();
     await page.getByRole("button", { name: /^沪深全部/ }).click();
@@ -1291,8 +1300,9 @@ test.describe("first-run setup", () => {
     await withDownloads(page);
 
     const pauseAndGoBack = async (at: Page) => {
+      await expect(at.getByText(rust ? "可以离开这个页面，但不要关闭 WeQuant，关闭会暂停。" : "可以离开这个页面，建好后回到这里就能看到。")).toBeVisible();
       await at.getByRole("status", { name: "用 BaoStock 建最近 1 年的数据" }).getByRole("button", { name: "暂停" }).click();
-      await expect(at.getByText("已暂停。已下载的部分保留，当天继续会接着下载；隔了交易日，行情要重新下载。")).toBeVisible();
+      await expect(at.getByText(`已暂停。已下载的部分保留，${goesOn}`, { exact: true })).toBeVisible();
       await at.getByRole("button", { name: "‹ 上一步" }).click();
     };
     /** The first step says that the build carries on, and 下一步 starts it, as it was asked for first. */
@@ -1307,7 +1317,7 @@ test.describe("first-run setup", () => {
     await pauseAndGoBack(page);
     // An import does not go in among the downloads.
     await page.getByRole("button", { name: /^导入自己的数据/ }).click();
-    await expect(page.getByRole("note", { name: "不能继续的原因" })).toContainText("这个文件夹里已经有别的文件");
+    await expect(page.getByRole("note", { name: "不能继续的原因" })).toContainText(rust ? "这里上次建库没有做完，不能导入到这里" : "这个文件夹里已经有别的文件");
     await expect(page.getByRole("button", { name: "下一步" })).toBeDisabled();
     await page.getByRole("button", { name: /^用 BaoStock 新建/ }).click();
     await carriesOn(page, starts);
@@ -1319,7 +1329,7 @@ test.describe("first-run setup", () => {
     await pauseAndGoBack(page);
     await page.goto("about:blank"); // the browser closed: no page has anything of the setup left
     const again = await page.context().newPage();
-    const replayed = await replayBuilds(again, jobs);
+    const replayed = await replayBuilds(again, jobs, home);
     await withDownloads(again);
     await again.goto("");
     await carriesOn(again, replayed.starts);
@@ -1382,6 +1392,8 @@ test.describe("first-run setup", () => {
         },
       }),
     );
+    const estimates: Record<string, unknown>[] = [];
+    page.on("request", (r) => void (r.url().endsWith("/api/data_build_estimate") && estimates.push(r.postDataJSON() as Record<string, unknown>)));
     await page.goto("#/setup");
     const choices = page.getByRole("group", { name: "下载哪些股票" });
     const total = page.getByRole("status", { name: "预计耗时" });
@@ -1420,6 +1432,9 @@ test.describe("first-run setup", () => {
     await unread.getByRole("button", { name: "加入 招商银行 600036.SH" }).click();
     await expect(page.getByText("名单共 3 只")).toBeVisible();
     await expect(page.getByLabel("自定义名单的股票数和耗时")).toContainText("约 3 只");
+    // Python's estimate takes no folder: it is not told of one.
+    expect(estimates.length).toBeGreaterThan(0);
+    if (!rust) expect(estimates.filter((e) => "home" in e)).toEqual([]);
     await page.getByRole("button", { name: "下一步" }).click();
     const build = page.getByRole("status", { name: "用 BaoStock 建最近 5 年的数据" });
     await expect(build).toBeVisible();

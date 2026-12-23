@@ -26,7 +26,7 @@ function useAppFolderCheck(path: string | null): FolderState {
     staleTime: 0,
     retry: false,
   });
-  return { check: q.data ?? null, error: q.error, ready: q.isSuccess || q.isError };
+  return { check: q.data ?? null, error: q.error, ready: q.isSuccess || q.isError, app: true };
 }
 
 function useWebFolderCheck(path: string | null): FolderState {
@@ -39,7 +39,7 @@ function useWebFolderCheck(path: string | null): FolderState {
   const waiting = !!listing.data && !!parentPath && !parent.data && !parent.isError;
   const check = path === null || waiting ? null : fromListings(path, listing.data, parent.data, listing.error);
   const error = check ? null : listing.error;
-  return { check, error, ready: check !== null || !!error };
+  return { check, error, ready: check !== null || !!error, app: false };
 }
 
 /** The check of the folder at path (null: none yet). The transport is fixed when the page loads, so one of the two

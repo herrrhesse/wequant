@@ -5,14 +5,14 @@
 // reason, where an index's member list ends.
 import { useEffect, useRef, useState } from "react";
 import { useCall, useCallMutation } from "../../api/client";
-import { finished, useJobs, useOwnJob, useReadAgain } from "../../api/jobs";
+import { finished, useJobs, useOwnJob } from "../../api/jobs";
 import type { BackfillFloor, DataScope, ExtendEstimate, JobInfo } from "../../api/types.gen";
 import { historyStop, stopNote, stopYear } from "../../components/history";
 import { useScopes } from "../../components/IndexSeg";
 import { about, fillYears, JobBar } from "../../components/JobBar";
 import { Problem } from "../../components/Problem";
 import { StopJob } from "../../components/StopJob";
-import { show } from "../../format";
+import { localTime, show } from "../../format";
 import { useLabels } from "../../labels";
 import { DEFAULT_PICK, OwnList, type Pick, SCOPE_INDEXES, scopeOf } from "../setup/Scope";
 
@@ -23,12 +23,12 @@ export function fillLabel(job: JobInfo, back = "2000"): string {
   return `后台补齐更早的历史（到 ${back} 年）${years ? ` · 正在补 ${years}` : ""}`;
 }
 
-/** The jobs of a kind to show: the one going, and the newest if it was paused (carrying on is offered in this card, never
- * in the status bar). */
-function goingOrPaused(jobs: JobInfo[], kind: string): number | null {
+/** The jobs of a kind to show: the one going, and the newest if it was paused or failed (why, and carrying on, are in this
+ * card, never in the status bar). */
+function goingOrStopped(jobs: JobInfo[], kind: string): number | null {
   const own = jobs.filter((j) => j.kind === kind);
   const newest = own.reduce<JobInfo | null>((a, j) => (!a || j.id > a.id ? j : a), null);
-  return own.find((j) => !finished(j))?.id ?? (newest?.state === "cancelled" ? newest.id : null);
+  return own.find((j) => !finished(j))?.id ?? (newest?.state === "cancelled" || newest?.state === "failed" ? newest.id : null);
 }
 
 const month = (d: string) => d.slice(0, 7);
@@ -42,8 +42,7 @@ export function ScopeCard({ first, open }: { first: string | null; open?: boolea
   const scope = status.data?.scope ?? null;
   const { here, mine } = useJobs();
   const [jobId, setJobId] = useState<number | null>(null);
-  const job = useOwnJob(jobId, goingOrPaused(mine, "data_extend"), here);
-  useReadAgain(job, jobId);
+  const job = useOwnJob(jobId, goingOrStopped(mine, "data_extend"), here);
   const [choosing, setChoosing] = useState(!!open);
   const begin = useCallMutation("jobs_start", ["jobs_list"]);
   const ref = useRef<HTMLElement>(null);
@@ -62,8 +61,9 @@ export function ScopeCard({ first, open }: { first: string | null; open?: boolea
   const wider = layers.length > 1 && firstDay && layers[0]!.since > firstDay ? layers[0]! : null;
   // Every stock of the market from the first day: nothing left to widen to (a deeper history is the backfill's).
   const whole = !!layers[0]?.all && !wider && !active;
-  const paused = job?.state === "cancelled" ? (job.request.scope as DataScope | undefined) : undefined;
-  const resume: DataScope | null = active ? null : wider ? { all: !!wider.all, indexes: wider.indexes ?? [], stocks: wider.stocks ?? [] } : (paused ?? null);
+  const paused = job?.state === "cancelled";
+  const stopped = paused || job?.state === "failed" ? (job?.request.scope as DataScope | undefined) : undefined;
+  const resume: DataScope | null = active ? null : wider ? { all: !!wider.all, indexes: wider.indexes ?? [], stocks: wider.stocks ?? [] } : (stopped ?? null);
   const start = async (s: DataScope, poolName: string | null) => {
     const j = await begin.mutateAsync({ kind: "data_extend", request: { scope: s, pool_name: poolName } });
     setChoosing(false);
@@ -118,7 +118,7 @@ export function ScopeCard({ first, open }: { first: string | null; open?: boolea
         </div>
       )}
       {job?.state === "succeeded" && job.id === jobId && !wider && <span className="small ok b">数据范围已经扩大，所有页面已经换成新的数据。</span>}
-      {job?.state === "failed" && <JobProblem job={job} />}
+      {job?.state === "failed" && !whole && <JobProblem job={job} />}
       <History first={scope?.first_date ?? first} floor={scope?.backfill_floor ?? null} floors={scope?.member_floors ?? []} />
     </section>
   );
@@ -128,7 +128,7 @@ function JobProblem({ job }: { job: JobInfo }) {
   const L = useLabels();
   return (
     <div className="problem" role="alert">
-      <strong>没有完成，已经补上的部分保留</strong>
+      <strong>{localTime(job.ended_at ?? job.created_at).slice(5)} 没有完成，已经补上的部分保留</strong>
       <ul className="serrors">{job.error?.detail?.length ? job.error.detail.map((d, i) => <li key={i}>{L.detail(d)}</li>) : <li>{L.stage(job.stage, job.params) || job.text}</li>}</ul>
     </div>
   );
@@ -209,8 +209,7 @@ function History({ first, floor, floors }: { first: string | null; floor: Backfi
   const L = useLabels();
   const { here, mine } = useJobs();
   const [jobId, setJobId] = useState<number | null>(null);
-  const job = useOwnJob(jobId, goingOrPaused(mine, "data_backfill"), here);
-  useReadAgain(job, jobId);
+  const job = useOwnJob(jobId, goingOrStopped(mine, "data_backfill"), here);
   const begin = useCallMutation("jobs_start", ["jobs_list"]);
   const active = !!job && !finished(job);
   // Data downloaded by index goes back to its member lists only: said before the button is pressed.
@@ -245,7 +244,7 @@ function History({ first, floor, floors }: { first: string | null; floor: Backfi
                 )
               }
             >
-              {job?.state === "cancelled" ? "继续补齐" : `补齐更早的历史（到 ${back} 年）`}
+              {job?.state === "cancelled" || job?.state === "failed" ? "继续补齐" : `补齐更早的历史（到 ${back} 年）`}
             </button>
           )}
           {missing && stop && (
@@ -255,6 +254,7 @@ function History({ first, floor, floors }: { first: string | null; floor: Backfi
           )}
         </div>
       )}
+      {job?.state === "failed" && missing && <JobProblem job={job} />}
       {begin.isError && <Problem error={begin.error} />}
     </div>
   );

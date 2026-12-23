@@ -14,6 +14,15 @@ export function readText(file: File): Promise<string> {
   });
 }
 
+/** While a list is read: a stock the data does not have is looked up in BaoStock's own list. */
+export function ReadingList() {
+  return (
+    <span role="status" className="small sub">
+      正在识别名单…需要时会先向 BaoStock 读一次证券列表，要几秒钟。
+    </span>
+  );
+}
+
 export function Unparsed({ items, onAdd, onDismiss, what = "名单" }: { items: UnparsedItem[]; onAdd: (s: PoolStock) => void; onDismiss: () => void; what?: string }) {
   const L = useLabels();
   const skipped = items.filter((u) => u.reason === "header");

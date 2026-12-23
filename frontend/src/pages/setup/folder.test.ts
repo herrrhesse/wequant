@@ -106,6 +106,24 @@ test("other files stay refused: in another folder, without a build that stopped,
   for (const kind of ["empty", "missing"] as const) assert.deepEqual([view(check(kind), stopped).blocked, view(check(kind), stopped).resumes], ["", ""]);
 });
 
+test("the desktop app's unfinished build goes on in any folder, in the words of its years; no import goes in, and there is nothing to use yet", () => {
+  const scope = { all: true, indexes: [], stocks: [] };
+  const cut = check("unfinished_build", { years: 3, scope });
+  for (const current of [true, false]) {
+    const v = view(cut, { current });
+    assert.deepEqual([v.blocked, v.resumes], ["", "上次建库没有做完，会接着下载，已经下载的不会重下。"]);
+    assert.match(v.facts, current ? /这是现在的数据文件夹/ : /下一步时改用这个文件夹/);
+    assert.equal(switchFirst(cut, current), !current);
+  }
+  assert.match(view(cut, { years: 5 }).resumes, /建的是最近 3 年。改了年数，行情要重新下载/);
+  for (const known of [{}, { years: 3 as const }, { scope }]) assert.match(view(check("unfinished_build", known)).resumes, /读不出来，请重新选/);
+  assert.match(view(cut, { source: "import" }).blocked, /不能导入到这里/);
+  assert.match(view(cut, { source: "existing" }).blocked, /还没有能用的数据/);
+  for (const source of ["import", "existing"] as const) assert.equal(view(cut, { source }).resumes, "");
+  // The disk may still be too small for the rest of it.
+  assert.match(view({ ...cut, free_bytes: 1 * GB }, { space: build(3) }).warning, /空间可能不够/);
+});
+
 test("no check yet says nothing; unknown free space leaves that sentence out", () => {
   assert.deepEqual(view(null), { facts: "", blocked: "", warning: "", resumes: "" });
   assert.doesNotMatch(view(check("empty", { free_bytes: null })).facts, /可用/);

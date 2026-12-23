@@ -1,0 +1,64 @@
+// An App of a test's own, for the tests that really update or build (WQ_BACKEND=rust only): a bridge to a `wq` with a
+// settings file of its own (the jobs' records are beside it), and `wq fake-baostock` on this computer, which stands in
+// for BaoStock with a made-up market. Everything is in a folder of the test's (WQ_E2E_SCRATCH).
+// These jobs really download, so nothing of theirs may reach BaoStock: scripts/e2e.mjs runs no test with a wq that could
+// (`wq source-check`), an App opens here with an address on this computer or, said so, with none, and a wq given none
+// refuses to connect (build-rust.spec.ts and update-rust.spec.ts each start a job that way).
+import { spawn } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { bridge } from "../scripts/wq-bridge.mjs";
+
+const env = (name: string) => process.env[name] ?? "";
+
+/** A folder for one test. */
+export function ownFolder(name: string): string {
+  const own = join(env("WQ_E2E_SCRATCH"), name);
+  mkdirSync(own, { recursive: true });
+  return own;
+}
+
+/** The stand-in for BaoStock (`wq fake-baostock` with these arguments): its address, and how to end it. */
+export async function standIn(...args: string[]) {
+  const child = spawn(env("WQ_RUST_WQ"), ["fake-baostock", ...args], { stdio: ["pipe", "pipe", "inherit"] });
+  const ended = new Promise((done) => child.once("close", done));
+  const address = await new Promise<string>((ok, fail) => {
+    createInterface({ input: child.stdout }).once("line", ok);
+    child.once("close", (code) => fail(new Error(`wq fake-baostock ended (${code})`)));
+  });
+  return {
+    address,
+    end: () => {
+      child.stdin.end();
+      return ended;
+    },
+  };
+}
+
+/** Opens the App: its address, and how to close it, which stops its jobs first. home: the data folder its settings name,
+ * where they have none yet; source: the stand-in's address, null for a wq that is told of none. */
+export async function openApp(own: string, { home, source }: { home?: string; source: string | null }) {
+  if (source !== null && !/^127\.0\.0\.1:\d+$/.test(source)) throw new Error(`no stand-in for BaoStock on this computer: '${source}'`);
+  process.env.WEQUANT_HOME = ""; // else it comes before the settings
+  const settings = join(own, "settings.json");
+  if (home) writeFileSync(settings, JSON.stringify({ home }));
+  const free = createServer().listen(0, "127.0.0.1");
+  await new Promise((ok) => free.once("listening", ok));
+  const { port } = free.address() as AddressInfo; // the bridge names it in the hosts it answers
+  await new Promise((ok) => free.close(ok));
+  const extra = ["--settings", settings, ...(source === null ? [] : ["--baostock", source])];
+  const server = bridge({ wq: env("WQ_RUST_WQ"), dist: resolve("dist"), port, extra }).listen(port, "127.0.0.1");
+  await new Promise((ok) => server.once("listening", ok));
+  let closed: Promise<unknown> | null = null;
+  const close = () => {
+    closed ??= new Promise((ok) => {
+      server.once("wq-ended", ok);
+      server.close();
+      server.closeAllConnections();
+    });
+    return closed;
+  };
+  return { url: `http://127.0.0.1:${port}/`, close };
+}

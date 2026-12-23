@@ -1,5 +1,5 @@
 // The setup's steps (SetupPage holds the state and the jobs).
-import { useState } from "react";
+import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
 import { useCall, useCallMutation } from "../../api/client";
 import { saveText } from "../../api/files";
 import { finished } from "../../api/jobs";
@@ -21,6 +21,7 @@ import {
   SOURCE_NAMES,
   type Years,
 } from "./SetupPage";
+import { downloaded, leaving, paused } from "./carryOn";
 import { BARS_EXAMPLE, SECURITIES_EXAMPLE } from "./examples";
 import { folderView, switchFirst } from "./folder";
 import { type Pick, ScopeChoice, scopeOf, useEstimate } from "./Scope";
@@ -42,7 +43,7 @@ export function SourceStep(props: {
   setYears: (y: Years) => void;
   setBackfill: (b: boolean) => void;
   setFolder: (f: string) => void;
-  setPick: (p: Pick) => void;
+  setPick: Dispatch<SetStateAction<Pick>>;
   busy: boolean;
 }) {
   const { ctx } = props;
@@ -51,7 +52,9 @@ export function SourceStep(props: {
   const [picking, setPicking] = useState(false);
   const here = useFolderCheck(folder);
   const scope = scopeOf(pick);
-  const estimate = useEstimate(years, scope, source === "baostock");
+  // Of the folder chosen, also before it was looked at: without one it would be of the folder in use.
+  const home = here.app ? folder : undefined;
+  const estimate = useEstimate(years, scope, home, source === "baostock");
   // Data downloaded by index goes back to its member lists only (the backend's days for this scope).
   const buildStop = historyStop(estimate.data?.member_floors);
   const useHome = useCallMutation("data_use_home");
@@ -60,15 +63,21 @@ export function SourceStep(props: {
   // folder with WeQuant data is used as it is (folder.ts).
   const unfinished = ctx.job?.kind === "data_build" && ctx.job.state !== "succeeded";
   const view = folderView({ check: here.check, source, current, hasData: status.has_data, unfinished, space: buildSpace(estimate.data), years, backfill });
+  // What the build cut short there was asked for is chosen again, once for each folder chosen: the user may change it.
+  const { found } = ctx;
+  useEffect(() => {
+    if (here.check) found(here.check);
+  }, [here.check]); // eslint-disable-line react-hooks/exhaustive-deps
   const unnamed = source === "baostock" && pick.choice === "stocks" && !pick.poolName.trim();
   const blocked = !!view.blocked || unnamed;
   const next = async () => {
     if (here.check && switchFirst(here.check, current)) {
-      await useHome.mutateAsync(
+      const { home, previous } = await useHome.mutateAsync(
         source === "existing"
           ? { path: folder }
           : { path: folder, empty_ok: true },
       );
+      ctx.switched(home, previous);
       // Which folder is in use is read first: the job started next is that one's.
       await client.invalidateQueries({ queryKey: ["setup_status"] });
       void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "setup_status" });
@@ -119,6 +128,15 @@ export function SourceStep(props: {
           {view.resumes}
         </span>
       )}
+      {here.check && !view.blocked && !current && status.has_data && source !== "existing" && (
+        <span className="small sub" role="note" aria-label="原来的数据">
+          下一步会改用这个文件夹。原来的数据（
+          <span className="path" translate="no">
+            {status.home}
+          </span>
+          ）不会动，想回去可以在这里选“使用已有的数据”。
+        </span>
+      )}
       {!view.blocked && view.warning && (
         <span className="small warn-text" role="note" aria-label="磁盘空间">
           {view.warning}
@@ -142,7 +160,7 @@ export function SourceStep(props: {
       {source === "baostock" && (
         <div className="inner col">
           <span className="b">下载哪些股票</span>
-          <ScopeChoice years={years} pick={pick} setPick={props.setPick} />
+          <ScopeChoice years={years} home={home} pick={pick} setPick={props.setPick} />
           <div className="row">
             <span className="small">建最近</span>
             <div className="seg" role="group" aria-label="建最近几年">
@@ -161,9 +179,7 @@ export function SourceStep(props: {
               <span className="small sub" role="status" aria-label="预计耗时">
                 合计约 {show(estimate.data.stocks)} 只股票、{show(estimate.data.days)} 个交易日，预计
                 {about(estimate.data.seconds)}
-                {estimate.data.already > 0
-                  ? `；上次已经下载了 ${estimate.data.already} 只股票，当天按同样的年数继续，不用重下`
-                  : ""}
+                {downloaded(estimate.data)}
               </span>
             )}
           </div>
@@ -225,18 +241,24 @@ export function BuildStep({
   back,
   result,
   lost,
+  busy,
 }: {
   ctx: Ctx;
   back: () => void;
   result: BuildResult | null;
   /** The build is done and what it did does not read. */
   lost: boolean;
+  /** The next job is being started. */
+  busy: boolean;
 }) {
-  const L = useLabels();
-  const { job, years } = ctx;
+  const { years } = ctx;
+  const job = ctx.job?.kind === "data_build" ? ctx.job : null; // not the history that fills in after it
   const resume = () =>
     void ctx.start("data_build", ctx.buildRequest(), "build").catch(() => undefined);
   const running = !!job && !finished(job);
+  // The data is there, whatever became of the job: it may have been stopped or have failed once the first version was
+  // saved.
+  const there = ctx.status.has_data;
   return (
     <div className="col setup-body">
       {job && running && (
@@ -251,35 +273,20 @@ export function BuildStep({
       )}
       {running && (
         <span className="small muted">
-          可以离开这个页面，建好后回到这里就能看到。回到上一步会暂停，当天继续会接着下载。
+          {leaving(job)}
         </span>
       )}
       {!running && (
         <>
           <span className="b">用 BaoStock 建最近 {years} 年的数据</span>
-          {job?.state === "cancelled" && (
+          {job?.state === "cancelled" && !there && (
             <span className="small">
-              已暂停。已下载的部分保留，当天继续会接着下载；隔了交易日，行情要重新下载。
+              {paused(job)}
             </span>
           )}
           {job?.state === "failed" && <JobFailure job={job} />}
-          {job?.state === "succeeded" && result && (
-            <span
-              className={
-                result.status === "built" || result.status === "exists"
-                  ? "small ok b"
-                  : "small warn-text"
-              }
-            >
-              {L.of("build_statuses", result.status)}
-              {result.first && result.last
-                ? `：${result.first} 至 ${result.last}，${show(result.days)} 个交易日`
-                : `：${L.help("build_statuses", result.status)}`}
-            </span>
-          )}
-          {!job && ctx.status.has_data && (
-            <span className="small ok b">数据已经建好。</span>
-          )}
+          {job?.state === "succeeded" && result && <Built result={result} />}
+          {there && job?.state !== "succeeded" && <span className="small ok b">数据已经建好。</span>}
           <div className="row">
             <button type="button" className="btn soft" onClick={back}>
               ‹ 上一步
@@ -289,7 +296,7 @@ export function BuildStep({
               job.state === "failed" ||
               (job.state === "succeeded" &&
                 (lost || result?.status === "not_published"))) &&
-              !ctx.status.has_data && (
+              !there && (
                 <button type="button" className="btn acc" onClick={resume}>
                   {job?.state === "cancelled"
                     ? "继续"
@@ -298,6 +305,11 @@ export function BuildStep({
                       : "开始"}
                 </button>
               )}
+            {there && (
+              <button type="button" className="btn acc push" disabled={busy} onClick={ctx.goOn}>
+                下一步
+              </button>
+            )}
           </div>
         </>
       )}
@@ -305,14 +317,35 @@ export function BuildStep({
   );
 }
 
+/** What a build came to: its days, and what else there is to say of it (the desktop app's). */
+function Built({ result }: { result: BuildResult }) {
+  const L = useLabels();
+  const good = result.status === "built" || result.status === "exists";
+  return (
+    <>
+      <span className={good ? "small ok b" : "small warn-text"}>
+        {L.of("build_statuses", result.status)}
+        {result.first && result.last ? `：${result.first} 至 ${result.last}，${show(result.days)} 个交易日` : `：${L.help("build_statuses", result.status)}`}
+      </span>
+      {result.text && (
+        <span className="small sub" role="note" aria-label="这次建库的说明">
+          {result.text}
+        </span>
+      )}
+    </>
+  );
+}
+
 export function HistoryStep({ ctx, back }: { ctx: Ctx; back: () => void }) {
-  const { job, years } = ctx;
-  const running = !!job && job.kind === "data_backfill" && !finished(job);
+  const { years } = ctx;
+  const job = ctx.job?.kind === "data_backfill" ? ctx.job : null; // not the build before it
+  const running = !!job && !finished(job);
   const stop = historyStop(useCall("data_status", ctx.status.has_data ? {} : null).data?.scope?.member_floors);
   const resume = () =>
     void ctx.start("data_backfill", {}, "history").catch(() => undefined);
   return (
     <div className="col setup-body">
+      {ctx.built && <Built result={ctx.built} />}
       <span className="small ok b">
         最近 {years} 年的数据已经可用：现在就能选股和回测。
       </span>
@@ -682,6 +715,7 @@ export function ReadyStep({ ctx, back }: { ctx: Ctx; back: () => void }) {
   };
   return (
     <div className="col setup-body">
+      {ctx.built && <Built result={ctx.built} />}
       <h2 className="setup-h2">准备好了</h2>
       <span className="small sub">
         从一个模板新建策略，改几个数就能看到选股和回测结果。

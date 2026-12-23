@@ -23,7 +23,7 @@ const SMALL = "D:\\WeQuant";
 const PYTHON_WHY = "这是 Python 版 WeQuant 的数据文件夹，桌面版读不了。请选一个空文件夹重新建库，或者选桌面版用过的数据文件夹。";
 const INSIDE_HINT = "这个文件夹在 WeQuant 自己的目录里，卸载时可能被一起删掉，请换一个位置。";
 
-type Check = { kind: string; why?: string | null; free_bytes?: number | null; data_bytes?: number | null; has_dirs?: boolean; unreadable?: { file: string; hint: string }[] };
+type Check = { kind: string; why?: string | null; free_bytes?: number | null; data_bytes?: number | null; has_dirs?: boolean; unreadable?: { file: string; hint: string }[]; years?: number; scope?: object; pool_name?: string };
 type Refusal = { refuse: { code: string; hint: string } };
 interface Setup {
   /** folder_check's answer per path (a missing folder when not listed). */
@@ -36,13 +36,22 @@ interface Setup {
   history?: number;
   /** Stocks downloaded before, as the estimate says; its own number when not given. */
   already?: number;
+  /** The same two of the folders where they are others. */
+  there?: Record<string, { already: number; need: number }>;
+  /** HOME holds data: no first run. */
+  data?: boolean;
+  /** The jobs listed, in place of the backend's. */
+  jobs?: { id: number }[];
 }
 interface Seen {
   checks: string[];
   uses: Record<string, unknown>[];
   saves: Record<string, unknown>[];
+  starts: Record<string, unknown>[];
   dialogs: number;
   http: string[];
+  /** The folder each estimate was asked for. */
+  estimates: unknown[];
 }
 
 /** The fake app, before the page's scripts: a first run whose data folder is HOME, not made yet. */
@@ -50,10 +59,10 @@ async function fakeApp(page: Page, setup: Setup) {
   await page.addInitScript(
     ({ setup, home }) => {
       localStorage.setItem("wequant.transport", "ipc");
-      const seen = { checks: [] as string[], uses: [] as unknown[], saves: [] as unknown[], dialogs: 0, http: [] as string[] };
+      const seen = { checks: [] as string[], uses: [] as unknown[], saves: [] as unknown[], starts: [] as unknown[], dialogs: 0, http: [] as string[], estimates: [] as unknown[] };
       const w = window as unknown as Record<string, unknown>;
       w.__wqFake = { setup, seen };
-      let status = { home, home_source: "default", has_data: false, needs_setup: true, setup: {} as Record<string, unknown> };
+      let status = { home, home_source: "default", has_data: !!setup.data, needs_setup: !setup.data, setup: {} as Record<string, unknown> };
       const refusal = (code: string, hint: string) => ({ exit: 2, name: "USAGE", message: code, detail: [{ code, message: code, hint }], complete: true });
       let token: Promise<string> | null = null;
       /** `wequant serve`'s answer as its text; an error's text is thrown. */
@@ -86,13 +95,23 @@ async function fakeApp(page: Page, setup: Setup) {
         },
         data_use_home: (request) => {
           seen.uses.push(request);
-          return { home: request.path, previous: status.home };
+          const [path, previous] = [request.path as string, status.home];
+          const answer = (w.__wqFake as { setup: Setup }).setup.folders[path];
+          const has_data = !!answer && "kind" in answer && answer.kind === "app_data";
+          status = { ...status, home: path, has_data, needs_setup: !has_data };
+          return { home: path, previous };
         },
         data_build_estimate: async (request) => {
-          const { need, history, already } = (w.__wqFake as { setup: Setup }).setup;
-          return { ...JSON.parse(await http("data_build_estimate", request)), bytes: need, history_bytes: history ?? null, ...(already === undefined ? {} : { already }) };
+          const { home: folder, ...asked } = request; // Python takes no folder
+          seen.estimates.push(folder);
+          const { setup } = w.__wqFake as { setup: Setup };
+          const { need, history, already } = { ...setup, ...setup.there?.[folder as string] };
+          return { ...JSON.parse(await http("data_build_estimate", asked)), bytes: need, history_bytes: history ?? null, ...(already === undefined ? {} : { already }) };
         },
-        jobs_start: () => {
+        ...(setup.data ? { data_status: async (request: object) => ({ ...JSON.parse(await http("data_status", request)), home: status.home }) } : {}),
+        ...(setup.jobs ? { jobs_list: () => ({ jobs: setup.jobs }), jobs_show: ({ id }: { id?: unknown }) => setup.jobs!.find((j) => j.id === id) } : {}),
+        jobs_start: (request) => {
+          seen.starts.push(request);
           throw refusal("refused", "the fake app starts no jobs");
         },
       };
@@ -196,7 +215,7 @@ test("App 首次启动: the Python version's data folder cannot be used: the bac
 test("App 首次启动: stocks downloaded before are said with the estimate, and when they are not downloaded again; none, nothing is said", async ({ page }) => {
   await open(page, { already: 120 });
   const estimate = page.getByRole("status", { name: "预计耗时" });
-  await expect(estimate).toContainText(/，预计.+；上次已经下载了 120 只股票，当天按同样的年数继续，不用重下$/);
+  await expect(estimate).toContainText(/，预计.+；上次已经下载了 120 只股票，不用重下$/);
   // The other years are asked about again, now with none.
   await page.evaluate(() => {
     (window as unknown as { __wqFake: { setup: Setup } }).__wqFake.setup.already = 0;
@@ -204,6 +223,26 @@ test("App 首次启动: stocks downloaded before are said with the estimate, and
   await page.getByRole("button", { name: "1 年", exact: true }).click();
   await expect(estimate).toContainText("预计");
   await expect(estimate).not.toContainText("已经下载");
+});
+
+test("App 首次启动: what a build cut short left counts for the folder chosen alone, not for the one in use", async ({ page }) => {
+  const cutShort: Check = { kind: "unfinished_build", free_bytes: 120 * GB, years: 3, scope: { all: true, indexes: [], stocks: [] } };
+  await open(page, { folders: { ...FOLDERS, [HOME]: cutShort }, already: 0, need: 6 * GB, there: { [HOME]: { already: 120, need: GB } } });
+  const estimate = page.getByRole("status", { name: "预计耗时" });
+  const warning = page.getByRole("note", { name: "磁盘空间" });
+  await expect(estimate).toContainText("；上次已经下载了 120 只股票，不用重下");
+  await choose(page, SMALL);
+  await expect(warning).toContainText("所在磁盘只剩 1.50 GB，这次预计要占约 6.00 GB");
+  await expect(estimate).toContainText("预计");
+  await expect(estimate).not.toContainText("已经下载");
+  // A folder that is refused is asked for all the same, and holds nothing up.
+  await choose(page, INSIDE);
+  await expect(page.getByRole("alert")).toHaveText(INSIDE_HINT);
+  await expect(estimate).toContainText("预计");
+  await choose(page, HOME);
+  await expect(estimate).toContainText("已经下载了 120 只股票");
+  // Every estimate, those beside the choices too, was of the folder shown.
+  expect([...new Set((await seen(page)).estimates)]).toEqual([HOME, SMALL, INSIDE]);
 });
 
 test("App 首次启动: data with a file that does not read is used all the same: 使用已有的数据 says the backend's words for the file and goes on; the other choices, and data without one, say nothing", doesNotNeed("data_build_estimate"), async ({ page }) => {
@@ -293,4 +332,165 @@ test("App 首次启动: should the system's folder dialog fail, it says so with 
   expect(s.dialogs).toBe(2);
   expect(s.http.filter((op) => op.startsWith("fs_"))).toEqual([]);
   await expect(page.getByRole("dialog", { name: "选择数据存放的文件夹" })).toHaveCount(0);
+});
+
+// Folders where a first build was cut short.
+const OLD = "D:\\旧数据";
+const LOST = "D:\\记录坏了";
+const LIST = { all: false, indexes: [], stocks: ["600519.SH", "000001.SZ"] };
+const UNFINISHED: Setup["folders"] = {
+  ...FOLDERS,
+  [OLD]: { kind: "unfinished_build", free_bytes: 120 * GB, has_dirs: true, years: 1, scope: LIST, pool_name: "自选" },
+  [LOST]: { kind: "unfinished_build", free_bytes: 120 * GB, has_dirs: true },
+};
+const resumes = (page: Page) => page.getByRole("note", { name: "上次的建库" });
+const years = (page: Page, n: number) => page.getByRole("group", { name: "建最近几年" }).getByRole("button", { name: `${n} 年`, exact: true });
+const stocks = (page: Page, name: RegExp) => page.getByRole("group", { name: "下载哪些股票" }).getByRole("button", { name });
+
+test("App 首次启动: a folder where a build was cut short goes on as it was asked for; other years are said to download again, and the user's choice stays", doesNotNeed("data_build_estimate"), async ({ page }) => {
+  await open(page, { folders: UNFINISHED });
+  await expect(years(page, 3)).toHaveAttribute("aria-pressed", "true");
+  await choose(page, OLD);
+  await expect(facts(page)).toHaveText("所在磁盘还有 120.00 GB 可用。下一步时改用这个文件夹。");
+  await expect(resumes(page)).toHaveText("上次建库没有做完，会接着下载，已经下载的不会重下。");
+  await expect(blocked(page)).toHaveCount(0);
+  await expect(years(page, 1)).toHaveAttribute("aria-pressed", "true");
+  await expect(stocks(page, /^自定义名单/)).toHaveAttribute("aria-pressed", "true");
+  await shot(page, "8-unfinished-build");
+  await nextButton(page).click();
+  const asked = { kind: "data_build", request: { years: 1, scope: LIST, pool_name: "自选" } };
+  await expect.poll(async () => (await seen(page)).starts).toEqual([asked]);
+  expect((await seen(page)).uses).toEqual([{ path: OLD, empty_ok: true }]);
+  // The user's own choice is not taken back, also when the folder is looked at again.
+  await years(page, 5).click();
+  await expect(resumes(page)).toHaveText("上次建库没有做完，建的是最近 1 年。改了年数，行情要重新下载。");
+  await stocks(page, /^沪深全部/).click();
+  await page.evaluate((path) => {
+    const { folders } = (window as unknown as { __wqFake: { setup: Setup } }).__wqFake.setup;
+    folders[path] = { ...(folders[path] as Check), free_bytes: 119 * 1024 ** 3 };
+    window.dispatchEvent(new Event("visibilitychange")); // the user comes back to the window
+  }, OLD);
+  await expect(facts(page)).toContainText("119.00 GB");
+  await expect(years(page, 5)).toHaveAttribute("aria-pressed", "true");
+  await expect(stocks(page, /^沪深全部/)).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: /^导入自己的数据/ }).click();
+  await expect(blocked(page)).toHaveText("这里上次建库没有做完，不能导入到这里：请选“用 BaoStock 新建”接着建，或者换一个空的文件夹。");
+  await expect(resumes(page)).toHaveCount(0);
+  await expect(nextButton(page)).toBeDisabled();
+  await page.getByRole("button", { name: /^使用已有的数据/ }).click();
+  await expect(blocked(page)).toHaveText("这里上次建库没有做完，还没有能用的数据：请选“用 BaoStock 新建”接着建，或者换一个文件夹。");
+  await expect(page.getByRole("button", { name: "使用这份数据" })).toBeDisabled();
+  await page.getByRole("button", { name: /^用 BaoStock 新建/ }).click();
+  await expect(years(page, 5)).toHaveAttribute("aria-pressed", "true");
+  await expect(stocks(page, /^沪深全部/)).toHaveAttribute("aria-pressed", "true");
+  // Chosen anew after another folder, it is as it was asked for again.
+  await choose(page, HOME);
+  await expect(resumes(page)).toHaveCount(0);
+  await expect(years(page, 5)).toHaveAttribute("aria-pressed", "true");
+  await choose(page, OLD);
+  await expect(years(page, 1)).toHaveAttribute("aria-pressed", "true");
+  await expect(stocks(page, /^自定义名单/)).toHaveAttribute("aria-pressed", "true");
+});
+
+test.describe("App 自定义名单", () => {
+  test.use({ allowConsole: [/status of (409|503)/] });
+
+  test("App 首次启动: a list that cannot be read now stays as it was pasted, with the reason; while it is read the setup says so, and what is chosen meanwhile stays", doesNotNeed("data_build_estimate"), async ({ page }) => {
+    await open(page);
+    await stocks(page, /^自定义名单/).click();
+    const text = page.getByLabel("粘贴股票清单");
+    const add = page.getByRole("button", { name: "加入名单" });
+    const refuse = (status: number, exit: number, name: string, code: string, hint: string) => ({ status, json: { exit, name, message: "x", detail: [{ code, message: "x", loc: [], path: [], position: null, hint }], complete: true } });
+    await text.fill("600519 平安银行");
+    for (const [answer, head] of [
+      [refuse(503, 4, "UNREACHABLE", "source_unreachable", "连不上 BaoStock，请检查网络。〔后端〕"), "外部数据源暂时连不上"],
+      [refuse(409, 5, "LOCKED", "store_busy", "正在下载数据，等它做完，再来加名单。〔后端〕"), "名单没有加入"],
+    ] as const) {
+      await page.route("**/api/pools_parse", (route) => route.fulfill(answer));
+      await add.click();
+      await expect(page.getByRole("alert").locator("strong")).toHaveText(head);
+      await expect(page.getByRole("alert")).toContainText(answer.json.detail[0]!.hint);
+      await expect(text).toHaveValue("600519 平安银行");
+      await expect(page.getByText("名单共 0 只")).toBeVisible();
+      await page.unroute("**/api/pools_parse");
+    }
+    let answer = () => {};
+    const asked = new Promise<void>((go) => (answer = go));
+    await page.route("**/api/pools_parse", async (route) => {
+      await asked;
+      await route.fulfill({ json: { stocks: [{ code: "600519.SH", name: "贵州茅台" }, { code: "000001.SZ", name: "平安银行" }], unparsed: [] } });
+    });
+    await add.click();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(page.getByText("正在识别名单…需要时会先向 BaoStock 读一次证券列表，要几秒钟。")).toBeVisible();
+    await expect(add).toBeDisabled();
+    await page.getByLabel("股票池名称").fill("我的名单");
+    await years(page, 5).click();
+    answer();
+    await expect(page.getByText("名单共 2 只")).toBeVisible();
+    await expect(text).toHaveValue("");
+    await expect(page.getByLabel("股票池名称")).toHaveValue("我的名单");
+    await nextButton(page).click();
+    await expect.poll(async () => (await seen(page)).starts).toEqual([{ kind: "data_build", request: { years: 5, scope: { all: false, indexes: [], stocks: ["600519.SH", "000001.SZ"] }, pool_name: "我的名单" } }]);
+  });
+});
+
+test("App 首次启动: a build cut short whose record does not read: the years and stocks are to be chosen again, and it can go on", doesNotNeed("data_build_estimate"), async ({ page }) => {
+  await open(page, { folders: UNFINISHED });
+  await years(page, 5).click();
+  await choose(page, LOST);
+  await expect(resumes(page)).toHaveText("上次建库没有做完，但是上次选的年数和股票读不出来，请重新选。行情可能要重新下载。");
+  await expect(years(page, 5)).toHaveAttribute("aria-pressed", "true");
+  await expect(nextButton(page)).toBeEnabled();
+});
+
+test.describe("App 更改位置", () => {
+  const location = (page: Page) => page.getByRole("region", { name: "存储位置" });
+  const pick = async (page: Page, path: string) => {
+    await dialogNext(page, { pick: path });
+    await location(page).getByRole("button", { name: "更改位置…" }).click();
+    await expect(location(page).getByRole("note", { name: "没有建完" })).toBeVisible();
+  };
+  const fromData = async (page: Page, setup: Partial<Setup> = {}) => {
+    await fakeApp(page, { folders: { ...UNFINISHED, [HOME]: { kind: "app_data", free_bytes: 120 * GB, data_bytes: GB } }, dialog: { pick: null }, need: 3 * GB, data: true, ...setup });
+    await page.goto("#/data");
+  };
+
+  test("a folder where a build was cut short takes no data and cannot be used yet; 接着建 opens the setup on it, and leaving that changes nothing", async ({ page }) => {
+    await fromData(page, { already: 0, there: { [OLD]: { already: 120, need: GB } } });
+    await pick(page, OLD);
+    const note = location(page).getByRole("note", { name: "没有建完" });
+    await expect(note).toHaveText("这里上次建库没有做完，还没有能用的数据。可以接着建，现在的数据不会动。");
+    await expect(location(page).getByRole("radio")).toHaveCount(0);
+    await note.scrollIntoViewIfNeeded();
+    await shot(page, "9-change-to-unfinished", true);
+    await location(page).getByRole("button", { name: "取消" }).click();
+    await expect(note).toHaveCount(0);
+    await pick(page, OLD);
+    await location(page).getByRole("link", { name: "接着建" }).click();
+    await expect(page.getByLabel("数据文件夹")).toHaveText(OLD);
+    await expect(resumes(page)).toHaveText("上次建库没有做完，会接着下载，已经下载的不会重下。");
+    await expect(years(page, 1)).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("note", { name: "原来的数据" })).toContainText(HOME);
+    await expect(page.getByRole("status", { name: "预计耗时" })).toContainText("；上次已经下载了 120 只股票，不用重下");
+    await page.getByRole("link", { name: "回到数据页 ›" }).click();
+    await expect(location(page).locator(".loc-path")).toHaveText(HOME);
+    const { uses, saves, starts } = await seen(page);
+    expect({ uses, saves, starts }).toEqual({ uses: [], saves: [], starts: [] });
+    // Gone on with, it is the folder in use, and the build is the one asked for there.
+    await pick(page, OLD);
+    await location(page).getByRole("link", { name: "接着建" }).click();
+    await expect(years(page, 1)).toHaveAttribute("aria-pressed", "true");
+    await nextButton(page).click();
+    await expect.poll(async () => (await seen(page)).starts).toEqual([{ kind: "data_build", request: { years: 1, scope: LIST, pool_name: "自选" } }]);
+    expect((await seen(page)).uses).toEqual([{ path: OLD, empty_ok: true }]);
+  });
+
+  test("a folder a build still runs in: it says so, and offers no second one", async ({ page }) => {
+    const job = { id: 71, kind: "data_build", home: OLD, state: "running", request: {}, position: null, fraction: 0.4, stage: "start", params: {}, text: "", error: null, data_version: null, data_version_name: null, created_at: "2026-12-14T10:00:00", started_at: "2026-12-14T10:00:01", ended_at: null, seq: 1 };
+    await fromData(page, { jobs: [job] });
+    await pick(page, OLD);
+    await expect(location(page).getByRole("note", { name: "没有建完" })).toHaveText("这里正在首次建库，还没有能用的数据。建好以后再来选它，就能直接改用。");
+    await expect(location(page).getByRole("link", { name: "接着建" })).toHaveCount(0);
+  });
 });

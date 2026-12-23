@@ -2,10 +2,12 @@
 // (its disk's free space, the data already there, made when missing), why the step cannot go on with it, and a warning
 // that does not stop it (the disk may be too small for the build). The backend decides what a folder is; this only
 // picks the sentence. Building and importing need a new or empty folder; "使用已有的数据" needs one with the desktop
-// app's data. data_use_home refuses the same folders when the step goes on, so the two agree. The folder in use is not
-// switched to, so a first build that stopped there carries on in it, among the files it downloaded.
+// app's data. data_use_home refuses the same folders when the step goes on, so the two agree. A first build that
+// was cut short carries on among the files it downloaded: the desktop app knows such a folder (unfinished_build)
+// whichever is in use; Python only as the one in use, which is not switched to, from the setup's last job.
 import { size } from "../../api/files.ts";
 import type { BuildSpace, FolderCheck, FolderKind } from "../../api/folderCheck.ts";
+import { CUT_SHORT, cutShort } from "./carryOn.ts";
 import type { Source, Years } from "./SetupPage";
 
 /** What the step says when the backend gives no reason of its own (wequant serve gives none). */
@@ -15,8 +17,11 @@ const UNUSABLE: Partial<Record<FolderKind, string>> = {
   other: "这个文件夹里已经有别的文件。新建或导入需要一个空的文件夹，可以用“浏览…”新建一个。",
 };
 const HAS_DATA = "这个文件夹里已经有数据；新建或导入需要一个空的文件夹，可以用“浏览…”新建一个。";
-/** The backend keeps each stock's rows by the first and last day asked for: other days are other files. */
-const UNFINISHED = "上次建库没有做完，会接着下载。当天已经下载的不会重下；隔了交易日，或者改了年数，行情要重新下载。";
+/** Where a first build was cut short, anything but going on with it. */
+const UNFINISHED = {
+  import: "这里上次建库没有做完，不能导入到这里：请选“用 BaoStock 新建”接着建，或者换一个空的文件夹。",
+  existing: "这里上次建库没有做完，还没有能用的数据：请选“用 BaoStock 新建”接着建，或者换一个文件夹。",
+};
 const NO_DATA = "选的文件夹里没有 WeQuant 数据：用上面的“浏览…”选一个有数据的文件夹。";
 
 export interface FolderView {
@@ -64,13 +69,15 @@ export function folderView({ check, source, current, hasData, unfinished, space,
   const facts = [
     check.free_bytes !== null ? `所在磁盘还有 ${size(check.free_bytes)} 可用。` : "",
     kind === "app_data" ? `这里已经有一份 WeQuant 数据${check.data_bytes !== null ? `（${size(check.data_bytes)}）` : ""}。` : "",
-    kind === "missing" ? "这个文件夹还不存在，下一步时会新建。" : current ? "这是现在的数据文件夹。" : kind === "empty" ? "下一步时改用这个文件夹。" : "",
+    kind === "missing" ? "这个文件夹还不存在，下一步时会新建。" : current ? "这是现在的数据文件夹。" : kind === "empty" || kind === "unfinished_build" ? "下一步时改用这个文件夹。" : "",
   ].join("");
   const unusable = UNUSABLE[kind] !== undefined ? (check.why ?? UNUSABLE[kind]!) : "";
   // Only files the backend takes for no data at all: data it cannot open (incomplete) may be worth getting back.
-  const resumes = source === "baostock" && kind === "other" && current && !hasData && unfinished ? UNFINISHED : "";
+  const resumes =
+    source !== "baostock" ? "" : kind === "unfinished_build" ? cutShort(check, years) : kind === "other" && current && !hasData && unfinished ? CUT_SHORT : "";
   let blocked: string;
   if (resumes) blocked = "";
+  else if (kind === "unfinished_build") blocked = source === "import" ? UNFINISHED.import : UNFINISHED.existing;
   else if (source === "existing") blocked = kind === "app_data" ? "" : kind === "python_data" || kind === "incomplete" ? unusable : NO_DATA;
   else blocked = kind === "app_data" || (current && hasData && kind !== "missing") ? HAS_DATA : unusable;
   const free = check.free_bytes;

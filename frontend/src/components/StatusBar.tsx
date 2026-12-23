@@ -5,9 +5,9 @@
 // in use's; one going on in another folder has a line of its own.
 import { CARRIES_ON, DOWNLOADS, jobView } from "../api/jobstate";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { unread, useCall, useCallMutation } from "../api/client";
-import { finished, useJob, useJobs, useOwnJob } from "../api/jobs";
+import { finished, useJob, useJobs, useOwnJob, useReadAgain } from "../api/jobs";
 import { about, fillYears } from "./JobBar";
 import type { JobInfo, UpdateResult } from "../api/types.gen";
 import { localTime } from "../format";
@@ -18,7 +18,8 @@ import { useLabels, type LabelBook } from "../labels";
 import { href } from "../router";
 import { tx, weekday } from "../text";
 
-const FILLS = ["data_backfill", "data_extend"];
+/** Data filling in behind, and what each is called here. */
+const FILLS: Record<string, string> = { data_build: "首次建库", data_backfill: "后台补齐历史", data_extend: "扩大数据范围" };
 
 export function StatusBar({ right }: { right?: ReactNode }) {
   const L = useLabels();
@@ -26,26 +27,21 @@ export function StatusBar({ right }: { right?: ReactNode }) {
   const status = useCall("data_status", {});
   const pending = useCall("data_resolve_list", { status: "proposed", limit: 1 });
   const { list: jobs, here, mine, elsewhere } = useJobs();
+  useReadAgain(jobs.data?.jobs, here);
   const labels = useCall("labels", {});
   const setup = useCall("setup_status", {});
   const running = mine.find((j) => j.kind === "data_update" && !finished(j)) ?? null;
   const [jobId, setJobId] = useState<number | null>(null);
   // Data filling in behind, one at a time on BaoStock: the earlier history (after a first build, or started on the data
-  // page) or more stocks (扩大数据范围); the running one before one waiting its turn.
-  const fills = mine.filter((j) => FILLS.includes(j.kind) && !finished(j));
+  // page), more stocks (扩大数据范围), or what a first build still adds once its data can be used; the running one before
+  // one waiting its turn.
+  const fills = mine.filter((j) => j.kind in FILLS && !finished(j));
   const filling = fills.find((j) => j.state === "running") ?? fills[0] ?? null;
   const fill = useOwnJob(null, filling?.id ?? null, here);
   const job = useOwnJob(jobId, running?.id ?? null, here);
   const result = useCall("jobs_result", job?.state === "succeeded" && job.kind === "data_update" ? { id: job.id } : null);
   const out = result.data && "status" in result.data ? (result.data as UpdateResult) : null;
   const begin = useCallMutation("jobs_start", ["jobs_list"]);
-  const [, rerender] = useState(0);
-  const read = out !== null || result.isError; // done, also when what it did does not read
-  useEffect(() => {
-    if (!read) return;
-    void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "jobs_result" });
-    rerender((n) => n + 1);
-  }, [read, client]);
   const s = status.data;
   const active = jobView(job).active;
   const canUpdate = !!s && !active && s.update_due === true;
@@ -117,9 +113,10 @@ export function StatusBar({ right }: { right?: ReactNode }) {
           </>
         )}
         {fill && !finished(fill) && (
-          <span className="row nowrap" role="status" aria-label={fill.kind === "data_extend" ? "扩大数据范围" : "后台补齐历史"}>
+          <span className="row nowrap" role="status" aria-label={FILLS[fill.kind]}>
             <span className="small sub">
-              {fill.kind === "data_extend" ? `扩大数据范围${fill.params.name ? ` ${fill.params.name}` : ""}` : "后台补齐历史"}
+              {FILLS[fill.kind]}
+              {fill.kind === "data_extend" && fill.params.name ? ` ${fill.params.name}` : ""}
               {fillYears(fill) ? ` ${fillYears(fill)}` : ""} · {fill.state === "queued" ? L.stage("queued", { position: fill.position ?? "" }) : L.stage(fill.stage, fill.params) || fill.text}
             </span>
             <span className="progress status-progress">
@@ -189,7 +186,7 @@ function Elsewhere({ jobs }: { jobs: JobInfo[] }) {
       {paused && (
         <span className="row small sub status-elsewhere" role="status" aria-label="另一个数据文件夹停下的任务">
           <span>
-            {CARRIES_ON.includes(paused.kind) ? "已暂停。要继续，请先在数据页改用 " : `已取消${name(paused)}：`}
+            {paused.kind === "data_build" ? "已暂停。要继续，请在数据页的“更改位置”里选 " : CARRIES_ON.includes(paused.kind) ? "已暂停。要继续，请先在数据页改用 " : `已取消${name(paused)}：`}
             {folder(paused)}
           </span>
         </span>

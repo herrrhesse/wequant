@@ -1520,8 +1520,13 @@
   "strategy_validate"
  ],
  "flows.spec.ts › navigation order: 今日, 策略, 回测, 选股, 数据": [
+  "data_resolve_list",
+  "data_status",
+  "jobs_list",
   "labels",
-  "setup_status"
+  "runs_list",
+  "setup_status",
+  "strategy_list"
  ],
  "flows.spec.ts › new strategy: a template opens as an unsaved draft with its settings; nothing is saved by choosing; with nothing saved the page starts with the choice": [
   "data_resolve_list",
@@ -2366,7 +2371,7 @@
   "strategy_list",
   "strategy_show"
  ],
- "jobs-home.spec.ts › a build in another folder is said too, on every page; a job of the folder in use is not": [
+ "jobs-home.spec.ts › a build in another folder is said too, on every page, and paused it says where it is carried on; what this folder's own build still adds has its place in the bar, and no update starts beside it": [
   "@job_events",
   "data_calendar",
   "data_delistings",
@@ -2375,6 +2380,7 @@
   "data_status",
   "formula_vocab",
   "fs_list",
+  "jobs_cancel",
   "jobs_list",
   "jobs_show",
   "labels",
@@ -2462,6 +2468,36 @@
   "storage_cleanup",
   "storage_usage"
  ],
+ "jobs-home.spec.ts › a job that ends while another page is open: the pages read the data again, once, whether anything there follows it or not; a backtest's end leaves the data as it is": [
+  "@job_events",
+  "data_index_bars",
+  "data_resolve_list",
+  "data_status",
+  "jobs_list",
+  "jobs_show",
+  "labels",
+  "runs_list",
+  "setup_status",
+  "strategy_list"
+ ],
+ "jobs-home.spec.ts › an extension that failed says why on the data page, also when the user comes back later, and goes on as it was asked for; once the data holds every stock it says nothing": [
+  "@job_events",
+  "data_calendar",
+  "data_delistings",
+  "data_issues",
+  "data_resolve_list",
+  "data_status",
+  "formula_vocab",
+  "fs_list",
+  "jobs_list",
+  "jobs_show",
+  "jobs_start",
+  "labels",
+  "settings_show",
+  "setup_status",
+  "storage_cleanup",
+  "storage_usage"
+ ],
  "jobs-home.spec.ts › an update that saved the days but not the new members' history says its whole sentence": [
   "@job_events",
   "data_index_bars",
@@ -2531,6 +2567,26 @@
   "storage_usage",
   "strategy_list",
   "strategy_show"
+ ],
+ "jobs-home.spec.ts › no update starts here while another folder downloads, whatever the job; one that downloads nothing does not hold it": [
+  "@job_events",
+  "data_calendar",
+  "data_delistings",
+  "data_index_bars",
+  "data_issues",
+  "data_resolve_list",
+  "data_status",
+  "formula_vocab",
+  "fs_list",
+  "jobs_list",
+  "jobs_show",
+  "labels",
+  "runs_list",
+  "settings_show",
+  "setup_status",
+  "storage_cleanup",
+  "storage_usage",
+  "strategy_list"
  ],
  "jobs-home.spec.ts › the first-run setup › a build left in another folder is not this folder's: it can be started here, and going back does not stop the other": [
   "@job_events",
@@ -3264,6 +3320,41 @@
   "strategy_show",
   "strategy_validate"
  ],
+ "setup-app.spec.ts › App 更改位置 › a folder a build still runs in: it says so, and offers no second one": [
+  "data_calendar",
+  "data_delistings",
+  "data_issues",
+  "data_resolve_list",
+  "data_status",
+  "formula_vocab",
+  "labels",
+  "settings_show",
+  "storage_cleanup",
+  "storage_usage"
+ ],
+ "setup-app.spec.ts › App 更改位置 › a folder where a build was cut short takes no data and cannot be used yet; 接着建 opens the setup on it, and leaving that changes nothing": [
+  "data_build_estimate",
+  "data_calendar",
+  "data_delistings",
+  "data_issues",
+  "data_resolve_list",
+  "data_status",
+  "formula_vocab",
+  "jobs_list",
+  "labels",
+  "settings_show",
+  "storage_cleanup",
+  "storage_usage"
+ ],
+ "setup-app.spec.ts › App 自定义名单 › App 首次启动: a list that cannot be read now stays as it was pasted, with the reason; while it is read the setup says so, and what is chosen meanwhile stays": [
+  "data_build_estimate",
+  "labels",
+  "pools_parse"
+ ],
+ "setup-app.spec.ts › App 首次启动: a build cut short whose record does not read: the years and stocks are to be chosen again, and it can go on": [
+  "data_build_estimate",
+  "labels"
+ ],
  "setup-app.spec.ts › App 首次启动: a disk smaller than the build's estimate warns but lets the user go on; enough room, or no estimate, says nothing": [
   "data_build_estimate",
   "labels"
@@ -3272,9 +3363,14 @@
   "data_build_estimate",
   "labels"
  ],
- "setup-app.spec.ts › App 首次启动: data with a file that does not read is used all the same: 使用已有的数据 says the backend's words for the file and goes on; the other choices, and data without one, say nothing": [
+ "setup-app.spec.ts › App 首次启动: a folder where a build was cut short goes on as it was asked for; other years are said to download again, and the user's choice stays": [
   "data_build_estimate",
   "labels"
+ ],
+ "setup-app.spec.ts › App 首次启动: data with a file that does not read is used all the same: 使用已有的数据 says the backend's words for the file and goes on; the other choices, and data without one, say nothing": [
+  "data_build_estimate",
+  "labels",
+  "strategy_templates"
  ],
  "setup-app.spec.ts › App 首次启动: should the system's folder dialog fail, it says so with 重试, which opens it again; no folder browser in the app": [
   "data_build_estimate",
@@ -3292,9 +3388,105 @@
   "data_build_estimate",
   "labels"
  ],
+ "setup-app.spec.ts › App 首次启动: what a build cut short left counts for the folder chosen alone, not for the one in use": [
+  "data_build_estimate",
+  "labels"
+ ],
  "setup-app.spec.ts › App 首次启动: with the earlier history filled in after the build, its space counts too; the warning says what helps, and goes when that is done": [
   "data_build_estimate",
   "labels"
+ ],
+ "setup-build.spec.ts › a build that failed once its first version was saved: the data is there, and the setup goes on to the history": [
+  "@job_events",
+  "data_status",
+  "jobs_show",
+  "jobs_start",
+  "labels",
+  "setup_save",
+  "setup_status"
+ ],
+ "setup-build.spec.ts › a build that made no data says why, and stays where it can be tried again": [
+  "@job_events",
+  "jobs_result",
+  "labels",
+  "setup_status"
+ ],
+ "setup-build.spec.ts › a build that was stopped once its first version was saved: the data is there, and the setup goes on to the history": [
+  "@job_events",
+  "data_status",
+  "jobs_show",
+  "jobs_start",
+  "labels",
+  "setup_save",
+  "setup_status"
+ ],
+ "setup-build.spec.ts › back from the history that fills in: the build's step says its data is there, and neither going back nor on touches the history": [
+  "@job_events",
+  "data_build_estimate",
+  "data_status",
+  "fs_list",
+  "jobs_show",
+  "labels",
+  "setup_save",
+  "setup_status"
+ ],
+ "setup-build.spec.ts › from a folder with data › going on uses the new folder and says where the data was, until that is in use again": [
+  "@job_events",
+  "data_build_estimate",
+  "data_use_home",
+  "fs_list",
+  "fs_places",
+  "jobs_cancel",
+  "jobs_show",
+  "jobs_start",
+  "labels",
+  "setup_save",
+  "setup_status",
+  "strategy_templates"
+ ],
+ "setup-build.spec.ts › from a folder with data › the folder a link names is only filled in: one that is not there yet, one that cannot be used and why; nothing is saved, switched or started until the user goes on": [
+  "data_build_estimate",
+  "fs_list",
+  "labels",
+  "setup_status"
+ ],
+ "setup-build.spec.ts › from a folder with data › the folder browser opened from a folder that is not there keeps the folder the user opens in it": [
+  "data_build_estimate",
+  "fs_list",
+  "fs_places",
+  "labels",
+  "setup_status"
+ ],
+ "setup-build.spec.ts › the history cannot start after the build: the setup goes on all the same and says why, and it can be started there or left": [
+  "@job_events",
+  "data_status",
+  "jobs_result",
+  "jobs_show",
+  "jobs_start",
+  "labels",
+  "setup_save",
+  "setup_status",
+  "strategy_templates"
+ ],
+ "setup-build.spec.ts › what a build has to say besides its days is on the step after it, also without the history, until the user goes on": [
+  "@job_events",
+  "jobs_result",
+  "jobs_show",
+  "labels",
+  "setup_save",
+  "setup_status",
+  "strategy_templates"
+ ],
+ "setup-build.spec.ts › what a build has to say besides its days is on the step after it, until the user goes on": [
+  "@job_events",
+  "data_status",
+  "jobs_result",
+  "jobs_show",
+  "jobs_start",
+  "labels",
+  "setup_save",
+  "setup_status",
+  "strategy_templates"
  ],
  "token.spec.ts › a request without the token, with a wrong one, or a write that is not JSON is refused": [
   "@upload",

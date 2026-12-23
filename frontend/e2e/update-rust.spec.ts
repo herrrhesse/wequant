@@ -4,32 +4,10 @@
 // settings file (the jobs' records are beside it) and a bridge. jobs-home.spec.ts replays the answers that this market
 // never brings about: rows that do not pass the checks, new index members whose history is not finished.
 import type { Page } from "@playwright/test";
-import { spawn } from "node:child_process";
-import { cpSync, mkdirSync } from "node:fs";
-import { createServer, type AddressInfo } from "node:net";
-import { join, resolve } from "node:path";
-import { createInterface } from "node:readline";
-import { bridge } from "../scripts/wq-bridge.mjs";
+import { cpSync } from "node:fs";
+import { join } from "node:path";
 import { expect, rust, test as base } from "./fixtures";
-
-const env = (name: string) => process.env[name] ?? "";
-
-/** The stand-in for BaoStock that goes on from a data folder: its address, and how to end it. */
-async function standIn(data: string) {
-  const child = spawn(env("WQ_RUST_WQ"), ["fake-baostock", data, "--days", "2"], { stdio: ["pipe", "pipe", "inherit"] });
-  const ended = new Promise((done) => child.once("close", done));
-  const address = await new Promise<string>((ok, fail) => {
-    createInterface({ input: child.stdout }).once("line", ok);
-    child.once("close", (code) => fail(new Error(`wq fake-baostock ended (${code})`)));
-  });
-  return {
-    address,
-    end: () => {
-      child.stdin.end();
-      return ended;
-    },
-  };
-}
+import { openApp, ownFolder, standIn } from "./ownApp";
 
 interface App {
   url: string;
@@ -42,28 +20,18 @@ interface App {
 const test = base.extend<{ source: boolean; app: App }>({
   source: [true, { option: true }],
   app: async ({ source }, use, info) => {
-    const own = join(env("WQ_E2E_SCRATCH"), `update-${info.testId}`);
+    const own = ownFolder(`update-${info.testId}`);
     const data = join(own, "data");
-    mkdirSync(own, { recursive: true });
-    cpSync(env("WQ_RUST_APP_FRESH"), data, { recursive: true });
-    const market = await standIn(data);
-    const servers: ReturnType<typeof bridge>[] = [];
+    cpSync(process.env.WQ_RUST_APP_FRESH ?? "", data, { recursive: true });
+    const market = await standIn(data, "--days", "2");
+    const opened: Awaited<ReturnType<typeof openApp>>[] = [];
     const open = async () => {
-      const free = createServer().listen(0, "127.0.0.1");
-      await new Promise((ok) => free.once("listening", ok));
-      const { port } = free.address() as AddressInfo; // the bridge names it in the hosts it answers
-      await new Promise((ok) => free.close(ok));
-      const extra = ["--settings", join(own, "settings.json"), ...(source ? ["--baostock", market.address] : [])];
-      const server = bridge({ wq: env("WQ_RUST_WQ"), home: data, dist: resolve("dist"), port, extra }).listen(port, "127.0.0.1");
-      servers.push(server);
-      await new Promise((ok) => server.once("listening", ok));
-      return `http://127.0.0.1:${port}/`;
+      const app = await openApp(own, { home: opened.length ? undefined : data, source: source ? market.address : null });
+      opened.push(app);
+      return app.url;
     };
     await use({ url: await open(), cutOff: market.end, second: open });
-    for (const server of servers) {
-      server.close();
-      server.closeAllConnections();
-    }
+    for (const app of opened) await app.close();
     await market.end();
   },
   baseURL: async ({ app }, use) => use(app.url),

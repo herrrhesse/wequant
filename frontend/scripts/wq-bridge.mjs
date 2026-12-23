@@ -77,7 +77,12 @@ function serveStdin(cfg) {
     waiting.clear();
   };
   child.on("error", (e) => end(`wq did not start: ${e.message}`));
-  child.on("close", (exit, signal) => end(`wq serve-stdin ended (${signal ?? `exit ${exit}`})`));
+  const gone = new Promise((ok) =>
+    child.on("close", (exit, signal) => {
+      end(`wq serve-stdin ended (${signal ?? `exit ${exit}`})`);
+      ok();
+    }),
+  );
   child.stdin.on("error", () => undefined); // it ended: "close" says how
   createInterface({ input: child.stdout }).on("line", (line) => {
     const { id, exit, body } = JSON.parse(line);
@@ -93,6 +98,7 @@ function serveStdin(cfg) {
         child.stdin.write(`${JSON.stringify({ id, name, body: request })}\n`);
       }),
     close: () => child.stdin.end(),
+    gone,
   };
 }
 
@@ -190,6 +196,7 @@ export function bridge(cfg) {
       send(res, status, body, name);
     });
   });
+  void wq.gone.then(() => server.emit("wq-ended"));
   return server.on("close", wq.close);
 }
 
