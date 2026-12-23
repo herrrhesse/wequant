@@ -1957,7 +1957,7 @@ test("公式: a misspelt function is underlined where it is, its line marked, wi
   await expect(row.locator(".fx-gutter .err")).toHaveText("2");
 });
 
-test("公式: the trial lists one row per weekly bar of the stock in the dates, and copies as a table", async ({ page, request, context }) => {
+test("公式: the trial lists one row per weekly bar of the stock in the dates, and copies as a table", doesNotNeed("screen"), async ({ page, request, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const start = "2025-10-01";
   const end = "2025-12-26";
