@@ -195,6 +195,25 @@ test("退市处理: folded at first; open, the backend's counts and every delist
   await expect(fold.getByRole("alert")).toBeVisible();
 });
 
+test("退市处理: a table of overrides used is said, and what the App says of one not taken yet, in its words, with or without one used; with neither, nothing", async ({ page }) => {
+  const used = "退市类型用到了人工覆盖表 overrides/delisting.toml，表里的条目优先于规则。";
+  const hint = "退市类型的覆盖文件 overrides/delisting.toml 改过，这里还没有用上：下次更新数据时生效";
+  const fold = page.locator("details.fold-card", { has: page.locator("summary", { hasText: "退市处理" }) });
+  const card = fold.getByRole("region", { name: "退市处理" });
+  let answer: Record<string, unknown> = {};
+  await changed(page, "data_delistings", () => answer);
+  for (const [overrides, pending] of [[false, false], [true, false], [false, true], [true, true]] as const) {
+    answer = { overrides, ...(pending ? { overrides_pending: { code: "changed", hint } } : {}) };
+    await page.goto("#/data");
+    await page.reload();
+    await fold.locator("summary").click();
+    await expect(card.locator(".stat").first()).toBeVisible();
+    await expect(card.getByText(used, { exact: true })).toHaveCount(overrides ? 1 : 0);
+    await expect(card.getByText(hint, { exact: true })).toHaveCount(pending ? 1 : 0);
+    await expect(card.getByText("overrides/delisting.toml")).toHaveCount(Number(overrides) + Number(pending));
+  }
+});
+
 test("版本历史: each version with its reason; 导出 downloads it; 从文件导入版本 sends the file and says what it imported; a failed 固定, switch or import is said", async ({ page }) => {
   await page.goto("#/data");
   const card = region(page, "版本历史");
