@@ -379,12 +379,20 @@ fn a_list_of_beijing_s_stocks_alone_is_refused_before_anything_is_asked() {
     assert_eq!(loc, &json!(["scope", "stocks"]));
     assert!(hint.contains("北京"), "{hint}");
     assert_eq!((setup.server.connections(), setup.home.exists()), (0, false));
+
+    let with_an_index = json!({"years": 1, "scope": {"indexes": ["000300.SH"], "stocks": ["430017.BJ"]}});
+    assert_eq!(setup.ask("data_build", with_an_index)["status"], "built");
 }
 
 #[test]
 fn stocks_without_a_bar_make_no_version_and_the_text_says_that_it_is_they() {
     let setup = Setup::new("build-no-bars");
     let done = setup.ask("data_build", listed(&["605999.SH"]));
+    let requests = setup.server.requests();
+    assert!(
+        requests.iter().all(|asked| asked.method() != "query_adjust_factor"),
+        "needless"
+    );
     assert_eq!(
         (&done["status"], &done["version"]),
         (&json!("not_published"), &Value::Null)
@@ -418,6 +426,29 @@ fn a_version_completed_for_another_request_is_told_by_its_years_and_stocks() {
         let text = done["text"].as_str().unwrap_or_default();
         assert_eq!(text.contains("最近 1 年") && text.contains("2 只"), told, "{text}");
     }
+}
+
+/// build.json is there still: the process ended right before it was deleted.
+#[test]
+fn a_version_completed_saves_its_stocks_under_the_name_given_then() {
+    let setup = Setup::new("build-completed-pool");
+    setup.build();
+    fs::remove_file(setup.home.join("manifest.json")).unwrap();
+    let elsewhere = setup.home.with_file_name("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    let named = BuildPlan {
+        pool_name: Some("那时的名单".into()),
+        ..plan()
+    };
+    named.write(&elsewhere).unwrap();
+    fs::rename(elsewhere.join(BUILD), setup.home.join(BUILD)).unwrap();
+    assert_eq!(setup.check()["pool_name"], "那时的名单");
+    let mut request = listed(&["600001.SH"]);
+    request["pool_name"] = json!("这次的名单");
+    let done = setup.ask("data_build", request);
+    let pool = setup.ask("pools_show", json!({"id": done["pool_id"]}));
+    assert_eq!(pool["name"], "那时的名单");
+    assert_eq!(pool["stocks"].as_array().unwrap().len(), 2, "{pool}");
 }
 
 /// Nothing says what that build was asked for, and its version is not whole: going on with it would lead here again.

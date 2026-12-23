@@ -19,7 +19,7 @@ use wq_data::merge::{MergeError, Stop};
 use wq_data::update::{Failure, Step, Watch};
 use wq_source::fake::{Action, Fault};
 use wq_store::date::iso;
-use wq_store::{BUILD, BuildPlan, TRADING_DAYS, Unfinished, read_manifest, read_version};
+use wq_store::{BUILD, BuildPlan, TRADING_DAYS, Unfinished, read_check, read_manifest, read_version};
 
 const HISTORIES: &str = "query_history_k_data_plus";
 const FACTOR_TABLES: &str = "query_adjust_factor";
@@ -73,6 +73,10 @@ fn a_build_stopped_anywhere_and_gone_on_with_is_one_never_stopped() {
         &straight,
         &Home::built(&exchange.market, &index_and_list(), 0..T).holds(),
         "never stopped",
+    );
+    assert!(
+        read_check(&straight.root, 1).unwrap().is_some(),
+        "checked, though no day is added"
     );
     let whole = data(&straight.root);
     for patience in 0.. {
@@ -169,16 +173,19 @@ fn a_last_day_published_while_the_stocks_are_downloaded_is_missing_of_none() {
     assert_eq!(ends, BTreeSet::from([day(T - 2), day(T - 1)]));
 }
 
-/// The stocks downloaded before the pause lack the day that was published during it.
+/// The stocks downloaded before the pause lack the day that was published during it, those after it would not.
 #[test]
 fn a_build_that_took_an_earlier_last_day_goes_on_with_that_one() {
     let exchange = Exchange::of(monthly());
     exchange.publish(T - 2);
-    let (home, from) = (Home::empty(&exchange.market), sent(&exchange));
-    let stopped = exchange.build_for(&home, T, &index_and_list(), Listener::stopping(60));
+    let home = Home::empty(&exchange.market);
+    let stopped = exchange.build_for(&home, T, &index_and_list(), Listener::stopping(15));
     assert!(matches!(stopped, Err(Failure::Stopped)), "{stopped:?}");
-    let had = stocks_asked(&exchange, from);
-    assert!(had.len() > 1, "{had:?}");
+    let histories = |from| {
+        let asked = stocks_asked(&exchange, from).into_keys();
+        asked.filter(|key| key.starts_with(HISTORIES)).collect::<BTreeSet<_>>()
+    };
+    let had = histories(0);
     exchange.publish(DAYS - 1);
     let then = sent(&exchange);
     let done = exchange.build_for(&home, T, &index_and_list(), Arc::<Listener>::default());
@@ -186,11 +193,9 @@ fn a_build_that_took_an_earlier_last_day_goes_on_with_that_one() {
         done.unwrap().since.unwrap().unwrap().days,
         [exchange.market.days[T - 1]]
     );
-    let again = stocks_asked(&exchange, then);
-    let twice = again
-        .keys()
-        .find(|key| had.contains_key(*key) && key.starts_with(HISTORIES));
-    assert_eq!(twice, None);
+    let rest = histories(then);
+    assert!(had.len() > 1 && rest.len() > 1, "{had:?}, then {rest:?}");
+    assert!(had.is_disjoint(&rest), "{had:?}, then {rest:?}");
     let whole = Home::built(&exchange.market, &index_and_list(), 0..T).holds();
     assert_same(&home, &whole, "published during the pause");
 }
