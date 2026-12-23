@@ -214,7 +214,8 @@ impl Backfill<'_> {
             stock_basic: self.basic.clone(),
             ..HistoryInput::default()
         };
-        let asked = [merge::days_to_ask(None, days), vec![until]].concat();
+        // as a build of all the days would: never as of the piece's own last day
+        let asked = merge::days_to_ask(None, &[days, &[until]].concat());
         let range = (days[0], days[days.len() - 1]);
         self.downloads.indexes(range, &asked, &mut input)?;
         Ok(input)

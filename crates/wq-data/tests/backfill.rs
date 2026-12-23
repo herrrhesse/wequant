@@ -239,6 +239,56 @@ fn years_without_any_row_do_not_end_a_backfill() {
     );
     let years: Vec<(i32, i32)> = pieces.iter().map(|p| (year_of(p.first), year_of(p.last))).collect();
     assert_eq!(years, [(2020, 2024), (2010, 2019), (2006, 2009)]);
+
+    // stopped after the hole and gone on with, it does not ask about the hole again
+    let home = built(&exchange, &list(), DAYS - 1);
+    let from = so_far(&exchange);
+    let (_, done) = exchange.backfill_for(&home, (0, DAYS - 1), StopsAt::new("build_merge", 2010, 1));
+    assert!(matches!(done, Err(Failure::Stopped)), "{done:?}");
+    exchange.backfill(&home, DAYS - 1);
+    let mut twice = sent(&exchange, from);
+    twice.retain(|key, n| *n > 1 && !key.starts_with(EVENTS));
+    assert!(twice.is_empty(), "{twice:?}");
+}
+
+#[test]
+fn a_mistake_in_the_overrides_file_is_found_before_anything_is_asked() {
+    let exchange = Exchange::of(over_years());
+    let home = built(&exchange, &list(), DAYS - 1);
+    fs::create_dir_all(home.root.join("overrides")).unwrap();
+    fs::write(home.root.join("overrides/delisting.toml"), "no toml").unwrap();
+    let from = so_far(&exchange);
+    let (pieces, refused) = exchange.backfill_for(&home, (0, DAYS - 1), quiet());
+    assert!(matches!(refused, Err(Failure::Merge(_))), "{refused:?}");
+    assert_eq!((pieces.len(), so_far(&exchange)), (0, from));
+}
+
+/// A piece ends on 2014-12-22. The members change the day before that, on it or on the next one, 2015-01-05, once or
+/// again in January; a build of all asks for the lists of the first trading day of December and of January alone.
+#[test]
+fn a_change_of_members_around_the_end_of_a_piece_counts_from_the_day_it_does_in_a_build_of_all() {
+    let list = |more: &[&'static str]| [&["600010.SH", "600020.SH", "600030.SH"][..], more].concat();
+    for (change, again) in [(8, false), (8, true), (9, false), (9, true), (10, false)] {
+        let mut market = over_years();
+        for (t, day) in [
+            (7, "2014-12-01"),
+            (8, "2014-12-19"),
+            (9, "2014-12-22"),
+            (10, "2015-01-05"),
+        ] {
+            market.days[t] = parse_iso(day).unwrap();
+        }
+        market.lists = vec![(0, list(&["600040.SH"])), (change, list(&["000020.SZ"]))];
+        market.lists.extend(again.then(|| (10, list(&["600050.SH"]))));
+        let exchange = Exchange::of(market);
+        let whole = Home::empty(&exchange.market);
+        let evening = exchange.evening(DAYS - 1);
+        let done = exchange.build_at(&whole, evening, &asked(20, &index()), quiet());
+        assert_eq!(done.unwrap().version, Some(1));
+        let home = built(&exchange, &index(), DAYS - 1);
+        exchange.backfill(&home, DAYS - 1);
+        assert_same(&home, &whole.holds(), &format!("on day {change}, again: {again}"));
+    }
 }
 
 /// Of every stock there are earlier years than of the index.
