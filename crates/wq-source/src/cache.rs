@@ -34,6 +34,8 @@ use crate::table::Table;
 
 const MAGIC: &str = "wq-source raw 1";
 const TMP: &str = "tmp";
+/// Of an answer's file.
+const EXTENSION: &str = "bsr";
 /// The age of a temporary file that nobody writes any more.
 const LEFT: Duration = Duration::from_secs(3600);
 
@@ -251,13 +253,31 @@ impl RawCache {
         let (name, dirs) = parts.split_last().expect("every query has a file name");
         dirs.iter()
             .map(String::as_str)
-            .chain([format!("{name}.bsr").as_str()])
+            .chain([format!("{name}.{EXTENSION}").as_str()])
             .collect()
     }
 
     /// The file of a query, under the root.
     pub fn path(&self, query: &Query) -> PathBuf {
         self.root.join(RawCache::relative_path(query))
+    }
+
+    /// Whether a query's file exists, whatever is in it.
+    pub fn has(&self, query: &Query) -> bool {
+        self.path(query).is_file()
+    }
+
+    /// Whether there is any answer's file.
+    pub fn has_answers(&self) -> bool {
+        fn within(folder: &Path) -> bool {
+            fs::read_dir(folder).is_ok_and(|entries| {
+                entries.flatten().any(|entry| {
+                    let path = entry.path();
+                    path.extension().is_some_and(|found| found == EXTENSION) || within(&path)
+                })
+            })
+        }
+        within(&self.root)
     }
 
     /// The cached answer of a query, if its file exists. A file made for another request is an error.
@@ -403,6 +423,20 @@ mod tests {
         assert!(path.is_file() && written.exists() && !left.exists());
         cache.forget(&query).unwrap();
         assert!(!path.exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn answers_are_found_whatever_is_in_them() {
+        let root = std::env::temp_dir().join(format!("wq-raw-has-{}", std::process::id()));
+        let (cache, query) = (RawCache::new(&root), Query::daily_snapshot("2024-03-01"));
+        assert!(!cache.has_answers());
+        fs::create_dir_all(root.join("daily/2024")).unwrap();
+        fs::write(root.join("daily/2024/2024-03-01.parquet"), b"Python's").unwrap();
+        assert!(!cache.has_answers() && !cache.has(&query));
+        fs::write(cache.path(&query), b"half").unwrap();
+        assert!(cache.has_answers() && cache.has(&query));
+        assert!(!cache.has(&Query::daily_snapshot("2024-03-04")));
         fs::remove_dir_all(&root).unwrap();
     }
 

@@ -23,10 +23,16 @@ pub fn latest(now: i64) -> i32 {
 /// Whether a trading day after last has closed by now: one of the calendar's, and after the days it covers, or without
 /// one, any weekday. An estimate that names a holiday does no harm: the update brings a calendar that knows better.
 pub fn is_due(calendar: Option<&TradingDays>, last: i32, now: i64) -> bool {
+    closed_since(calendar, last, now) > 0
+}
+
+/// How many trading days after last have closed by now, estimated as [`is_due`] does.
+pub fn closed_since(calendar: Option<&TradingDays>, last: i32, now: i64) -> usize {
     let latest = latest(now);
-    let known = calendar.and_then(|calendar| calendar.after(last).first());
+    let known = calendar.map_or(&[][..], |calendar| calendar.after(last));
     let covered = calendar.map_or(last, |calendar| calendar.until.max(last));
-    known.is_some_and(|&day| day <= latest) || (covered + 1..=latest).any(is_weekday)
+    let beyond = (covered + 1..=latest).filter(|&day| is_weekday(day)).count();
+    known.partition_point(|&day| day <= latest) + beyond
 }
 
 /// Monday to Friday: 1970-01-01 was a Thursday.

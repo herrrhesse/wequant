@@ -455,6 +455,11 @@ export interface BuildResult {
    * The stock pool a build saved its scope's stocks as; null otherwise.
    */
   pool_id?: string | null;
+  /**
+   * What there is to say of a build besides its status, in Chinese: stocks BaoStock has no data of, days not added
+   * and why, a build before that was completed instead or whose downloads were not used; left out without any.
+   */
+  text?: string;
 }
 /**
  * A strategy (inline or saved) over a date range.
@@ -2876,10 +2881,11 @@ export interface FolderCheck {
    */
   path: string;
   /**
-   * missing and empty: data_use_home takes it with empty_ok; app_data: data_use_home takes it; python_data,
-   * incomplete and other: data_use_home refuses it (python_data_root, data_root_incomplete, not_empty).
+   * missing, empty and unfinished_build (a first build that a data_build goes on with): data_use_home takes it with
+   * empty_ok; app_data: data_use_home takes it; python_data, incomplete and other: data_use_home refuses it
+   * (python_data_root, data_root_incomplete, not_empty).
    */
-  kind: "missing" | "empty" | "app_data" | "python_data" | "incomplete" | "other";
+  kind: "missing" | "empty" | "app_data" | "python_data" | "incomplete" | "unfinished_build" | "other";
   /**
    * Why data_use_home refuses the folder, as its refusal says it: for python_data, incomplete and other; null
    * otherwise.
@@ -2901,6 +2907,18 @@ export interface FolderCheck {
    * For app_data: files beside the versions that do not read, which stop some operations only; left out without any.
    */
   unreadable?: UnreadableFile[];
+  /**
+   * For unfinished_build: the years the build was asked for; left out when that is not known, as the next two.
+   */
+  years?: (1 | 3 | 5) | null;
+  /**
+   * For unfinished_build: the stocks it was asked for.
+   */
+  scope?: DataScope | null;
+  /**
+   * For unfinished_build: what the list of stocks was to be called; left out also when none was given.
+   */
+  pool_name?: string | null;
 }
 /**
  * A file of a data root that does not read, and what that stops.

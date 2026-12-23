@@ -47,13 +47,18 @@ enum Command {
     /// Say whether this program could connect to BaoStock's servers, connecting to none: {"real_server": false}.
     SourceCheck,
     /// Stand in for BaoStock until stdin ends, for the end-to-end tests: print the address to give --baostock, then
-    /// answer the updates of an App data directory with a made-up market that goes on after its last day.
+    /// answer with a made-up market: one that goes on after an App data directory's last day, for its updates, or
+    /// without a directory one with a past, for a first build.
     FakeBaostock {
         /// The App data directory the market goes on from.
-        dir: PathBuf,
+        dir: Option<PathBuf>,
         /// How many days it trades on after the directory's last one, right after it; none after those.
-        #[arg(long, default_value_t = 2)]
+        #[arg(long, default_value_t = 2, requires = "dir")]
         days: usize,
+        /// Without a directory: how many stocks there are. Every weekday is a trading day.
+        #[arg(long, default_value_t = 40, conflicts_with = "dir")]
+        #[arg(value_parser = clap::value_parser!(u16).range(3..=6000))]
+        stocks: u16,
     },
     /// List every operation of the contract, the App's own included, by name: a JSON array of {"name", "ported"} on
     /// stdout, ported when the Rust version computes it.
@@ -124,7 +129,7 @@ fn main() -> ExitCode {
             );
             ExitCode::SUCCESS
         }
-        Command::FakeBaostock { dir, days } => match fake_baostock(&dir, days) {
+        Command::FakeBaostock { dir, days, stocks } => match fake_baostock(dir.as_deref(), days, stocks) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("wq fake-baostock: {error}");
@@ -174,8 +179,11 @@ fn rederive(dir: &Path) -> wq_data::merge::Result<serde_json::Value> {
     Ok(serde_json::json!({ "version": version, "parent": parent, "delistings_changed": changed }))
 }
 
-fn fake_baostock(dir: &Path, days: usize) -> wq_store::Result<()> {
-    let answers = wq_data::fake::after(&wq_store::Store::open(dir)?, days)?;
+fn fake_baostock(dir: Option<&Path>, days: usize, stocks: u16) -> wq_store::Result<()> {
+    let answers = match dir {
+        Some(dir) => wq_data::fake::after(&wq_store::Store::open(dir)?, days)?,
+        None => wq_data::fake::made_up(stocks.into()),
+    };
     let server = wq_source::fake::FakeServer::answering(answers);
     println!("{}", server.address());
     let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());

@@ -101,6 +101,21 @@ impl Places {
     }
 }
 
+/// The stocks a first build of scope over days feeds, in its order, by the answers it begins with. A Stop when a
+/// table's fields are not its query's.
+pub fn first_stocks(scope: &Scope, days: &[i32], input: &HistoryInput) -> Result<Vec<String>> {
+    check_fields(Some(&input.stock_basic), &input.index_bars, lists(&input.members))?;
+    let (first, last) = (days[0], days[days.len() - 1]);
+    let (spans, _) = members::from_lists(&input.members, days, &input.client);
+    let layers = [Layer {
+        scope: scope.clone(),
+        since: first,
+    }];
+    let due = due(&layers, last, &input.stock_basic, &spans);
+    let stocks = owed((&HashMap::new(), &due), &HashMap::new(), days, &input.stock_basic);
+    Ok(stocks.into_iter().map(|stock| stock.code).collect())
+}
+
 impl Histories<'static> {
     /// The first version of root: the stocks scope picks over days, the trading days to look at. A Stop when there is
     /// no day, a table's fields are not its query's or root's overrides file cannot be used.

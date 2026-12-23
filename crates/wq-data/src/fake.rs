@@ -1,9 +1,10 @@
-//! What a BaoStock stand-in answers so that a data directory's update has days to fetch (feature `fake`, for the tests
-//! of the crates above and the frontend's; decision D20: made-up numbers).
+//! What a BaoStock stand-in answers so that a data directory's update has days to fetch, or a first build a market
+//! (feature `fake`, for the tests of the crates above and the frontend's; decision D20: made-up numbers).
 //!
-//! The market goes on where the directory's data ends: some trading days right after its last one, on which every
-//! stock and index moves by about one percent, with the same index members and no adjustment event. After them no day
-//! trades, so an update that has them all is up to date whatever the clock says.
+//! Every stock and index moves by about one percent a day, with the same index members throughout and no adjustment
+//! event. [`after`] goes on where a directory's data ends: some trading days right after its last one; after them no
+//! day trades, so an update that has them all is up to date whatever the clock says. [`made_up`] needs no data: every
+//! weekday trades, past and to come.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -19,24 +20,21 @@ use crate::merge::{factors, indexes, members, names, snapshot};
 
 /// The answers of a market that goes on for some days after the last one of a data directory's current version.
 pub fn after(store: &Store, days: usize) -> Result<Answers> {
-    let market = Market::after(store, days)?;
-    Ok(Box::new(move |query| {
-        let Table { fields, rows } = market.answer(query);
-        Answer {
-            fields,
-            rows,
-            blank_when_empty: false,
-        }
-    }))
+    Ok(Market::after(store, days)?.answers())
+}
+
+/// The answers of a market of so many stocks, at most 6000; one in eight was listed on some day of 2016 to 2025.
+pub fn made_up(stocks: usize) -> Answers {
+    Market::made_up(stocks).answers()
 }
 
 struct Market {
-    /// The trading days of the data, and those after them.
+    /// The trading days of the data, and those the market has rows of.
     known: Vec<i32>,
     days: Vec<i32>,
     stocks: Vec<Quoted>,
     indexes: Vec<Quoted>,
-    /// Each index's members, as the data's last day has them.
+    /// Each index's members.
     members: BTreeMap<String, Vec<String>>,
 }
 
@@ -77,10 +75,63 @@ impl Market {
         })
     }
 
+    fn made_up(stocks: usize) -> Market {
+        let day = |text| parse_iso(text).expect("a day");
+        let numbers = |boards: [usize; 3]| boards.into_iter().flat_map(|board| board * 1000..(board + 1) * 1000);
+        let shanghai = numbers([600, 601, 603]).map(|n| format!("sh.{n:06}"));
+        let shenzhen = numbers([2, 300, 301]).map(|n| format!("sz.{n:06}"));
+        let codes = shanghai.take(stocks.div_ceil(2)).chain(shenzhen.take(stocks / 2));
+        let stock = |(n, code): (usize, String)| Quoted {
+            name: format!("股票{}", n + 1),
+            listed: match n % 8 {
+                7 => iso(day("2016-01-04") + (n * 37 % 3650) as i32),
+                _ => "2001-01-01".into(),
+            },
+            delisted: None,
+            close: 5_000 + (n * 370 % 50_000) as i32,
+            code,
+        };
+        let stocks: Vec<Quoted> = codes.enumerate().map(stock).collect();
+        let (large, small) = (300.min(stocks.len() / 3), 500.min(stocks.len() / 3));
+        let codes = |of: &[Quoted]| of.iter().map(|stock| stock.code.clone()).collect();
+        let index = |(code, close): (&str, i32)| Quoted {
+            code: to_baostock(code),
+            name: code.into(),
+            listed: "2005-01-04".into(),
+            delisted: None,
+            close,
+        };
+        Market {
+            known: Vec::new(),
+            days: weekdays(day("1990-12-19")..=day("2099-12-31")).collect(),
+            members: BTreeMap::from([
+                (CSI300.into(), codes(&stocks[..large])),
+                (CSI500.into(), codes(&stocks[large..large + small])),
+            ]),
+            indexes: [("000300.SH", 4_000_000), ("000905.SH", 6_000_000)].map(index).into(),
+            stocks,
+        }
+    }
+
+    fn answers(self) -> Answers {
+        Box::new(move |query| {
+            let Table { fields, rows } = self.answer(query);
+            Answer {
+                fields,
+                rows,
+                blank_when_empty: false,
+            }
+        })
+    }
+
     fn answer(&self, query: &Query) -> Table {
         match query {
             Query::TradeDates { start_date, end_date } => {
-                let trades = |day: &i32| self.known.binary_search(day).is_ok() || self.days.contains(day);
+                let trades = |day: &i32| {
+                    [&self.known, &self.days]
+                        .iter()
+                        .any(|days| days.binary_search(day).is_ok())
+                };
                 let rows = between(start_date, end_date).map(|day| vec![iso(day), u8::from(trades(&day)).to_string()]);
                 table(&["calendar_date", "is_trading_day"], rows.collect())
             }
@@ -117,8 +168,8 @@ impl Market {
                 let rows = of.map(|of| self.bars(of, &fields, between(start_date, end_date)));
                 table(&fields, rows.unwrap_or_default())
             }
-            Query::Hs300Stocks { date } => self.members_of("399300.SZ", date),
-            Query::Zz500Stocks { date } => self.members_of("000905.SH", date),
+            Query::Hs300Stocks { date } => self.members_of(CSI300, date),
+            Query::Zz500Stocks { date } => self.members_of(CSI500, date),
             Query::AdjustFactor { .. } | Query::DailyAdjustFactor { .. } => table(&factors::FIELDS, Vec::new()),
             query => panic!("an update does not ask for {}", query.label()),
         }
@@ -126,10 +177,14 @@ impl Market {
 
     /// The rows of the market's days among those asked for.
     fn bars(&self, of: &Quoted, fields: &[&str], asked: std::ops::RangeInclusive<i32>) -> Vec<Vec<String>> {
-        let trades = |day: i32| asked.contains(&day) && of.delisted.as_ref().is_none_or(|out| iso(day) < *out);
-        let days = self.days.iter().enumerate().filter(|(_, day)| trades(**day));
+        let first = self.days.partition_point(|day| day < asked.start());
+        let days = (first..).zip(&self.days[first..]);
+        let trades = |day: &str| of.listed.as_str() <= day && of.delisted.as_deref().is_none_or(|out| day < out);
         let row = |(n, day): (usize, &i32)| fields.iter().map(|field| of.cell(field, n, *day)).collect();
-        days.map(row).collect()
+        days.take_while(|(_, day)| *day <= asked.end())
+            .filter(|(_, day)| trades(&iso(**day)))
+            .map(row)
+            .collect()
     }
 
     fn members_of(&self, stored_as: &str, date: &str) -> Table {
@@ -138,6 +193,10 @@ impl Market {
         table(&members::FIELDS, rows.collect())
     }
 }
+
+/// The indexes' names in the data.
+const CSI300: &str = "399300.SZ";
+const CSI500: &str = "000905.SH";
 
 impl Quoted {
     /// The close of the n-th day, from 0: up twice, then down again.
@@ -178,7 +237,11 @@ fn next(root: &Path, last: i32) -> impl Iterator<Item = i32> {
         .as_ref()
         .map_or(Vec::new(), |calendar| calendar.after(last).to_vec());
     let end = calendar.map_or(last, |calendar| calendar.until.max(last));
-    known.into_iter().chain((end + 1..).filter(|day| (day + 3) % 7 < 5))
+    known.into_iter().chain(weekdays(end + 1..=i32::MAX - 7))
+}
+
+fn weekdays(days: std::ops::RangeInclusive<i32>) -> impl Iterator<Item = i32> {
+    days.filter(|day| (day + 3) % 7 < 5)
 }
 
 /// The stocks still listed after the data's last day that have a bar in it.

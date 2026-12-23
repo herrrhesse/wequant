@@ -6,6 +6,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use super::{DataScope, Years};
+
 /// Look at a folder before choosing it as the data root.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -21,8 +23,9 @@ pub struct FolderCheckRequest {
 pub struct FolderCheck {
     /// The folder as every data root is written: ~ expanded, absolute, no "." or "..", no separator at the end.
     pub path: String,
-    /// missing and empty: data_use_home takes it with empty_ok; app_data: data_use_home takes it; python_data,
-    /// incomplete and other: data_use_home refuses it (python_data_root, data_root_incomplete, not_empty).
+    /// missing, empty and unfinished_build (a first build that a data_build goes on with): data_use_home takes it with
+    /// empty_ok; app_data: data_use_home takes it; python_data, incomplete and other: data_use_home refuses it
+    /// (python_data_root, data_root_incomplete, not_empty).
     pub kind: FolderKind,
     /// Why data_use_home refuses the folder, as its refusal says it: for python_data, incomplete and other; null
     /// otherwise.
@@ -37,6 +40,18 @@ pub struct FolderCheck {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-optional" = true))]
     pub unreadable: Vec<UnreadableFile>,
+    /// For unfinished_build: the years the build was asked for; left out when that is not known, as the next two.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub years: Option<Years>,
+    /// For unfinished_build: the stocks it was asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub scope: Option<DataScope>,
+    /// For unfinished_build: what the list of stocks was to be called; left out also when none was given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub pool_name: Option<String>,
 }
 
 /// A file of a data root that does not read, and what that stops.
@@ -59,5 +74,6 @@ pub enum FolderKind {
     AppData,
     PythonData,
     Incomplete,
+    UnfinishedBuild,
     Other,
 }

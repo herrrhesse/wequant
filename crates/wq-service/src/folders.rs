@@ -7,27 +7,30 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
+use wq_data::build::{Before, unfinished};
 use wq_store::version::{MANIFEST_FORMAT, VERSION_FORMAT};
 
 use crate::files::{BadName, bad_on_windows};
 use crate::models::FolderKind;
 use crate::paths::{joined, lexical};
 
-/// What the App says of the Python version's data (python_data_root).
 /// The default data root, in the user's home folder: not in Documents, which OneDrive often syncs.
 pub const DEFAULT_HOME: &str = "WeQuant";
 
+/// What the App says of the Python version's data (python_data_root).
 pub const PYTHON_DATA: &str =
     "这是 Python 版 WeQuant 的数据文件夹，桌面版读不了。请选一个空文件夹重新建库，或者选桌面版用过的数据文件夹";
 
 /// What a folder holds.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Holds {
     Missing,
     Empty,
     AppData,
     PythonData,
     Incomplete(Incomplete),
+    /// A first build cut short, which the next one goes on with.
+    UnfinishedBuild(Before),
     Other,
 }
 
@@ -44,13 +47,7 @@ pub enum Incomplete {
     Unreadable,
     /// Versions, but no manifest.json that says which one is current.
     NoManifest,
-    /// Data files, but neither: the records are lost, or a first build has not ended.
-    // TODO: with the update driver, a first build that was paused or cut short is told from both this and a folder of
-    // other files (it may have only raw/ yet): the folder in use goes on with it instead of downloading it all again,
-    // and why() says so. A first build writes down its first and last day when it starts and goes on with those: the
-    // cached responses (wq-source's cache.rs) are named by them, so a later last day would ask for every stock again.
-    // The trading days since are then added as an update adds them. To test: stopped halfway and gone on with a trading
-    // day later, it asks for no stock it has.
+    /// Data files, but neither, nor what a first build cut short leaves beside them.
     NoRecords,
 }
 
@@ -62,14 +59,15 @@ impl Holds {
             Holds::AppData => FolderKind::AppData,
             Holds::PythonData => FolderKind::PythonData,
             Holds::Incomplete(_) => FolderKind::Incomplete,
+            Holds::UnfinishedBuild(_) => FolderKind::UnfinishedBuild,
             Holds::Other => FolderKind::Other,
         }
     }
 
-    /// Why data_use_home refuses such a folder, in Chinese; None for one it takes.
+    /// Why data_use_home refuses such a folder, in Chinese; None for one it takes, also with empty_ok only.
     pub fn why(&self) -> Option<String> {
         let why = match self {
-            Holds::Missing | Holds::Empty | Holds::AppData => return None,
+            Holds::Missing | Holds::Empty | Holds::AppData | Holds::UnfinishedBuild(_) => return None,
             Holds::PythonData => PYTHON_DATA.to_string(),
             Holds::Incomplete(Incomplete::Older) => {
                 "这里的数据格式旧了，桌面版读不了：请重新导出，或者选一个空文件夹重新建库".to_string()
@@ -87,7 +85,7 @@ impl Holds {
                 "这里有数据，但是 manifest.json 不见了，打不开：请先从备份恢复 manifest.json；确定不要这些数据，就选一个空文件夹重新建库".to_string()
             }
             Holds::Incomplete(Incomplete::NoRecords) => {
-                "这里有数据文件，但没有版本记录：可能是记录丢了，也可能是上次建库没有做完。有备份的话，请先恢复 manifest.json 和 versions 文件夹；没有就选一个空文件夹重新建库".to_string()
+                "这里有数据文件，但没有版本记录，打不开：有备份的话，请先恢复 manifest.json 和 versions 文件夹；没有就选一个空文件夹重新建库".to_string()
             }
             Holds::Other => "这个文件夹里有别的文件，没有 WeQuant 数据：请选一个空文件夹，或者新建一个".to_string(),
         };
@@ -196,7 +194,7 @@ pub fn holds(folder: &Path) -> io::Result<Holds> {
         Ok(found) if !found.is_dir() => return Err(io::ErrorKind::NotADirectory.into()),
         Ok(_) => {}
     }
-    if fs::read_dir(folder)?.next().transpose()?.is_none() {
+    if wq_store::is_blank(folder)? {
         return Ok(Holds::Empty);
     }
     let manifest = folder.join("manifest.json");
@@ -205,6 +203,16 @@ pub fn holds(folder: &Path) -> io::Result<Holds> {
     }
     if python_versions(folder) {
         return Ok(Holds::PythonData);
+    }
+    match unfinished(folder) {
+        Ok(Some(found)) => return Ok(Holds::UnfinishedBuild(Before::of(folder, &found))),
+        Ok(None) => {}
+        Err(wq_store::Error::Io { source, .. }) => return Err(source),
+        Err(wq_store::Error::OtherFormat { found, reads, .. }) => {
+            let why = stale(found, reads).unwrap_or(Incomplete::Unreadable);
+            return Ok(Holds::Incomplete(why));
+        }
+        Err(_) => return Ok(Holds::Incomplete(Incomplete::Unreadable)),
     }
     if wq_store::has_versions(folder) {
         return Ok(Holds::Incomplete(Incomplete::NoManifest));

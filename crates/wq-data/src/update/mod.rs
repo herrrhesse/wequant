@@ -6,9 +6,9 @@
 //! What was downloaded stays in the raw files, so an update cut short goes on from there. A version is written whole
 //! or not at all, and what comes after a committed one no longer fails the update ([`Outcome::unfinished`]).
 
-mod calendar;
-mod pace;
-mod source;
+pub(crate) mod calendar;
+pub(crate) mod pace;
+pub(crate) mod source;
 
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
@@ -95,7 +95,7 @@ impl From<wq_store::Error> for Failure {
     }
 }
 
-type Result<T> = std::result::Result<T, Failure>;
+pub(crate) type Result<T> = std::result::Result<T, Failure>;
 
 /// What an update did.
 #[derive(Debug, Default)]
@@ -130,11 +130,7 @@ pub struct Outcome {
 pub fn update(root: &Path, config: Config, now: i64, watch: Arc<dyn Watch>) -> Result<Outcome> {
     let store = Store::open(root)?;
     usable_overrides(root)?;
-    let waits = Arc::clone(&watch);
-    let config = Config {
-        pause: Pause::new(move |time| waits.wait(time)),
-        ..config
-    };
+    let config = told(config, &watch);
     let mut pace = Pace::new(Arc::clone(&watch));
     pace.at("update_calendar", 0.0, json!({}));
     let mut job = Update {
@@ -162,31 +158,39 @@ pub fn update(root: &Path, config: Config, now: i64, watch: Arc<dyn Watch>) -> R
     Ok(outcome)
 }
 
+/// config for a session that waits as watch says.
+pub(crate) fn told(config: Config, watch: &Arc<dyn Watch>) -> Config {
+    let watch = Arc::clone(watch);
+    Config {
+        pause: Pause::new(move |time| watch.wait(time)),
+        ..config
+    }
+}
+
 /// A mistake in the overrides file would stop the merge, after everything is downloaded.
-fn usable_overrides(root: &Path) -> Result<()> {
+pub(crate) fn usable_overrides(root: &Path) -> Result<()> {
     match Loaded::read(root) {
         Ok(_) => Ok(()),
         Err(invalid) => Err(MergeError::Stop(Stop::Overrides { problem: invalid.0 }).into()),
     }
 }
 
-/// Check the current version, unless its record is there, and move the roles on: this update made it, or one that ended
-/// before the check.
-fn check(root: &Path, now: i64, watch: &dyn Watch) -> Result<()> {
+/// Check the current version, unless its record is there, and move the roles on: this job made it, or one that ended
+/// before the check, or right after it.
+pub(crate) fn check(root: &Path, now: i64, watch: &dyn Watch) -> Result<()> {
     let current = Store::open(root)?.id();
-    if matches!(wq_store::read_check(root, current), Ok(Some(_))) {
-        return Ok(());
+    if !matches!(wq_store::read_check(root, current), Ok(Some(_))) {
+        let stopped = || !watch.wait(Duration::ZERO);
+        patiently(watch, || {
+            wq_store::record_check_until(root, current, Options::default(), stopped)
+        })?;
     }
-    let stopped = || !watch.wait(Duration::ZERO);
-    patiently(watch, || {
-        wq_store::record_check_until(root, current, Options::default(), stopped)
-    })?;
     patiently(watch, || wq_store::advance(root, now))?;
     Ok(())
 }
 
 /// What a write gives, tried again while another writer holds the lock.
-fn patiently<T>(watch: &dyn Watch, mut write: impl FnMut() -> wq_store::Result<T>) -> Result<T> {
+pub(crate) fn patiently<T>(watch: &dyn Watch, mut write: impl FnMut() -> wq_store::Result<T>) -> Result<T> {
     let end = Instant::now() + LOCK_PATIENCE;
     loop {
         match write() {
@@ -197,6 +201,31 @@ fn patiently<T>(watch: &dyn Watch, mut write: impl FnMut() -> wq_store::Result<T
             }
             done => return Ok(done?),
         }
+    }
+}
+
+/// Commit a plan. Stopped between two files it leaves none; from the version's own file on it is not stopped.
+pub(crate) fn commit(
+    root: &Path,
+    plan: Plan,
+    (pace, stage): (&mut Pace, &'static str),
+    watch: &Arc<dyn Watch>,
+) -> Result<u64> {
+    go_on(&**watch)?;
+    pace.at(stage, 0.0, json!({}));
+    let asked = Arc::clone(watch);
+    let writer = patiently(&**watch, || Writer::begin(root))?;
+    let writer = writer.until(move || !asked.wait(Duration::ZERO));
+    let version = merge::write(writer, plan, None, || watch.commit())?;
+    pace.at(stage, 1.0, json!({}));
+    Ok(version)
+}
+
+/// Answers from the raw files come without a wait, where a job hears that it is to stop.
+pub(crate) fn go_on(watch: &dyn Watch) -> Result<()> {
+    match watch.wait(Duration::ZERO) {
+        true => Ok(()),
+        false => Err(Failure::Stopped),
     }
 }
 
@@ -428,16 +457,9 @@ impl Update<'_> {
         Ok(())
     }
 
-    /// Stopped between two files it leaves none; from the version's own file on it is not stopped.
     fn commit(&mut self, plan: Plan) -> Result<()> {
-        self.go_on()?;
-        self.pace.at("update_commit", 0.0, json!({}));
-        let watch = Arc::clone(&self.watch);
-        let writer = patiently(&*self.watch, || Writer::begin(self.root))?;
-        let writer = writer.until(move || !watch.wait(Duration::ZERO));
-        let version = merge::write(writer, plan, None, || self.watch.commit())?;
+        let version = commit(self.root, plan, (&mut self.pace, "update_commit"), &self.watch)?;
         self.outcome.version = Some(version);
-        self.pace.at("update_commit", 1.0, json!({}));
         Ok(())
     }
 
@@ -454,13 +476,8 @@ impl Update<'_> {
         self.source.get(source::factors(code, &iso(as_of)))
     }
 
-    /// Answers from the raw files come without a wait, where a job hears that it is to stop.
     fn go_on(&self) -> Result<()> {
-        if self.watch.wait(Duration::ZERO) {
-            Ok(())
-        } else {
-            Err(Failure::Stopped)
-        }
+        go_on(&*self.watch)
     }
 }
 
@@ -497,7 +514,7 @@ fn joining(stocks: usize) -> [Expected; 3] {
     [("update_join", stocks as f64 * SECONDS_PER_STOCK), MERGE, COMMIT]
 }
 
-fn part(done: usize, total: usize) -> f64 {
+pub(crate) fn part(done: usize, total: usize) -> f64 {
     done as f64 / total.max(1) as f64
 }
 

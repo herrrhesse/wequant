@@ -58,11 +58,11 @@ use securities::Spans;
 use snapshot::Day;
 
 pub use ahead::{Ahead, ahead};
-pub(crate) use codes::to_baostock;
+pub(crate) use codes::{from_baostock, is_beijing, to_baostock};
 pub use error::{MergeError, Result, Stop};
 pub use flags::{CHECKS, CONFLICTS, Check, KINDS};
-pub use histories::{Histories, HistoryInput};
-pub(crate) use history::FIELDS as HISTORY_FIELDS;
+pub use histories::{Histories, HistoryInput, first_stocks};
+pub(crate) use history::{FIELDS as HISTORY_FIELDS, check_history};
 pub(crate) use indexes::FIELDS as INDEX_FIELDS;
 pub use joining::joining_since;
 pub use members::days_to_ask;

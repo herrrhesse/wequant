@@ -1,10 +1,11 @@
-//! The market behind a fake BaoStock server, and who starts an update on it.
+//! The market behind a fake BaoStock server, and who starts an update or a build on it.
 
 use std::any::Any;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use wq_data::build::{self, Asked, build};
 use wq_data::update::{Failure, Outcome, Step, Watch, update};
 use wq_source::fake::{Answer, FakeServer};
 use wq_source::{Query, Table};
@@ -16,7 +17,7 @@ use super::*;
 pub struct Exchange {
     pub market: Arc<Market>,
     pub server: FakeServer,
-    published: Arc<AtomicUsize>,
+    pub published: Arc<AtomicUsize>,
 }
 
 impl Exchange {
@@ -55,9 +56,43 @@ impl Exchange {
         done
     }
 
+    /// A build of the last year in the morning of day t, for someone who hears it.
+    pub fn build_for(
+        &self,
+        home: &Home,
+        t: usize,
+        scope: &Scope,
+        watch: Arc<dyn Watch>,
+    ) -> Result<build::Outcome, Failure> {
+        self.build_at(home, self.morning(t), &asked(1, scope), watch)
+    }
+
+    pub fn build_at(
+        &self,
+        home: &Home,
+        now: i64,
+        asked: &Asked,
+        watch: Arc<dyn Watch>,
+    ) -> Result<build::Outcome, Failure> {
+        build(&home.root, self.server.config(), asked, || now, watch, |_| ())
+    }
+
     /// Seven o'clock in Shanghai on day t.
     pub fn evening(&self, t: usize) -> i64 {
         i64::from(self.market.days[t]) * 86_400 + 11 * 3600
+    }
+
+    /// Nine o'clock in Shanghai on day t.
+    pub fn morning(&self, t: usize) -> i64 {
+        i64::from(self.market.days[t]) * 86_400 + 3600
+    }
+}
+
+pub fn asked(years: u32, scope: &Scope) -> Asked {
+    Asked {
+        years,
+        scope: scope.clone(),
+        pool_name: None,
     }
 }
 
@@ -140,6 +175,10 @@ impl Market {
                     "sh.000905" => table(&INDEX, Vec::new()),
                     _ => self.history(stock(code).code, first, end.min(self.days[last])),
                 };
+                if self.garbled.is_some_and(|garbled| theirs(garbled) == *code) {
+                    found.fields[0] = "day".into();
+                    return found;
+                }
                 assert_eq!(*fields, found.fields.join(","));
                 if self.misnamed && code == "sh.000300" {
                     found.fields[0] = "day".into();

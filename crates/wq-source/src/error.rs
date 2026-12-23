@@ -120,6 +120,21 @@ impl Error {
     pub fn is_version_expired(&self) -> bool {
         self.code() == Some(VERSION_EXPIRED)
     }
+
+    /// The same request may be answered another time.
+    pub fn may_pass(&self) -> bool {
+        match self {
+            Error::Network { .. } | Error::Protocol(_) | Error::NotLoggedIn { .. } => true,
+            Error::Server { .. } => !self.is_version_expired(),
+            Error::Refused { .. }
+            | Error::TakenOver
+            | Error::Stopped
+            | Error::InvalidRequest(_)
+            | Error::InvalidApiKey(_)
+            | Error::Busy
+            | Error::Cache { .. } => false,
+        }
+    }
 }
 
 impl fmt::Display for Error {

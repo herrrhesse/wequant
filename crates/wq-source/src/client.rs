@@ -445,7 +445,7 @@ impl Session {
                 return Err(Error::TakenOver);
             }
         }
-        if !retryable(&error) || *tries >= self.config.retries {
+        if !error.may_pass() || *tries >= self.config.retries {
             return Err(error);
         }
         let backoff = self.config.backoff.saturating_mul(1 << (*tries).min(16));
@@ -579,20 +579,6 @@ fn prepare(config: &Config) -> Result<(String, String)> {
         }
     }
     Ok((config.address()?, config.login_options()?))
-}
-
-fn retryable(error: &Error) -> bool {
-    match error {
-        Error::Network { .. } | Error::Protocol(_) | Error::NotLoggedIn { .. } => true,
-        Error::Server { .. } => !error.is_version_expired(),
-        Error::Refused { .. }
-        | Error::TakenOver
-        | Error::Stopped
-        | Error::InvalidRequest(_)
-        | Error::InvalidApiKey(_)
-        | Error::Busy
-        | Error::Cache { .. } => false,
-    }
 }
 
 #[cfg(test)]

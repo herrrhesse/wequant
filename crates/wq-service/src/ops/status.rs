@@ -17,15 +17,14 @@ use super::data::{day_of, open, reading, trading_range};
 use super::folder_check::shown;
 use super::homes::home;
 use super::labels::reason_text;
-use super::scopes::{member_floors, scope_label};
+use super::scopes::{member_floors, scope_label, scope_out};
 use crate::Context;
 use crate::json::JsonValue;
 use crate::models::{
-    DataStatus, OfferedIndex, ScopeCover, ScopeLayer, ScopeStatus, StatusRequest, StatusVersionInfo,
-    UnreadableDataVersion,
+    DataScope, DataStatus, ScopeCover, ScopeLayer, ScopeStatus, StatusRequest, StatusVersionInfo, UnreadableDataVersion,
 };
 use crate::operations::Answer;
-use crate::types::{Code, Date, Param};
+use crate::types::{Date, Param};
 
 /// Describe one data version, next to every version kept. The App has no version in use but the current one and no pinned
 /// version yet, and its versions hold no tables (app_only::DIFFERENT_FIELDS). A kept version whose
@@ -158,11 +157,11 @@ fn scope_status(store: &Store) -> wq_store::Result<ScopeStatus> {
 }
 
 fn layer_out(layer: &Layer) -> ScopeLayer {
-    let indexes = layer.scope.indexes.iter();
+    let DataScope { all, indexes, stocks } = scope_out(&layer.scope);
     ScopeLayer {
-        all: layer.scope.all,
-        indexes: indexes.filter_map(|index| OfferedIndex::parse(index)).collect(),
-        stocks: layer.scope.stocks.iter().cloned().map(Code).collect(),
+        all,
+        indexes,
+        stocks,
         label: scope_label(&layer.scope),
         since: day_of(layer.since),
     }

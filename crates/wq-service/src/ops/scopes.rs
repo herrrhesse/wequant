@@ -8,12 +8,12 @@ use wq_store::Store;
 use wq_store::scope::{self, LEGACY, Layer, Scope};
 
 use crate::library::warning;
-use crate::models::{BackfillFloor, Warning};
+use crate::models::{BackfillFloor, DataScope, OfferedIndex, Warning};
 use crate::ops::labels::{LEGACY_SCOPES, SCOPES};
-use crate::types::{Date, Param};
+use crate::types::{Code, Date, Param};
 
 /// The codes a stocks_not_in_data warning names before "…".
-const SHOWN_MISSING: usize = 20;
+pub(super) const SHOWN_MISSING: usize = 20;
 
 /// legacy_index for an index no longer offered; stocks_not_in_data for listed codes the data lacks; scope_beyond_data
 /// for a scope the current version's data does not cover (S2.11). A data root whose current version does not read
@@ -70,7 +70,7 @@ pub(crate) struct Data {
     /// Its trading days.
     pub days: usize,
     /// The stocks of its securities list.
-    stocks: HashSet<String>,
+    pub stocks: HashSet<String>,
     /// Its layers, widest first; never empty.
     layers: Vec<Layer>,
 }
@@ -116,6 +116,19 @@ fn beyond_data(strategy: &Strategy, layers: &[Layer]) -> Option<Warning> {
     let text = format!("the data holds only {data}; {name} picks among those stocks alone");
     let params = [("scope", Param::Str(name.into())), ("data", Param::Str(data))];
     Some(warning("scope_beyond_data", text, params))
+}
+
+/// A data scope as requests and answers write it.
+pub(crate) fn scope_out(scope: &Scope) -> DataScope {
+    DataScope {
+        all: scope.all,
+        indexes: scope
+            .indexes
+            .iter()
+            .filter_map(|index| OfferedIndex::parse(index))
+            .collect(),
+        stocks: scope.stocks.iter().cloned().map(Code).collect(),
+    }
 }
 
 /// The Chinese name of a data scope; the same in layers, warnings and job params.

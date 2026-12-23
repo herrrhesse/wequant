@@ -72,8 +72,9 @@ pub(crate) fn names_of(home: &Path, store: &Store, codes: &[String]) -> Answer<I
 
 /// data_root_incomplete for data whose manifest or current version does not read, folder_check's why its hint.
 pub(crate) fn damaged(home: &Path, error: &wq_store::Error) -> ErrorBody {
+    let no_manifest = matches!(error, wq_store::Error::NoManifest { .. });
     match folders::holds(home) {
-        Ok(Holds::AppData) => {
+        Ok(holds) if holds == Holds::AppData || (matches!(holds, Holds::UnfinishedBuild(_)) && !no_manifest) => {
             let hint = Holds::Incomplete(Incomplete::Unreadable).why();
             incomplete(
                 format!("{}: the current version cannot be read: {error}", shown(home)),

@@ -65,6 +65,11 @@ impl Plan {
         &self.reason
     }
 
+    /// Say something more of where the version's data came from (its source).
+    pub(crate) fn note(&mut self, name: &str, value: serde_json::Value) {
+        self.record[name] = value;
+    }
+
     /// How many bars of each index base has not.
     pub fn index_bars_added(&self, base: &Store) -> Result<BTreeMap<String, usize>> {
         let before = indexes::stored(base)?;
