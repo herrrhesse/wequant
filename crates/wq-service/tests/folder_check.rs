@@ -50,6 +50,17 @@ fn an_empty_folder_is_empty() {
     assert_eq!((&answer["kind"], &answer["why"]), (&json!("empty"), &Value::Null));
 }
 
+/// A first build that ended before it wrote anything: the disk was full, or the process was killed.
+#[test]
+fn a_folder_with_a_writer_s_leftovers_alone_is_empty() {
+    let path = folder("leftovers");
+    write(&path.join(".lock"), b"");
+    write(&path.join("tmp/123-0-456.tmp"), b"half a file");
+    assert_eq!(check(&path).unwrap()["kind"], "empty");
+    write(&path.join("tmp/notes.txt"), b"the user's");
+    assert_eq!(check(&path).unwrap()["kind"], "other");
+}
+
 #[test]
 fn a_folder_of_other_files_is_other_and_says_so() {
     let path = folder("other");

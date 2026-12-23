@@ -194,7 +194,7 @@ pub fn holds(folder: &Path) -> io::Result<Holds> {
         Ok(found) if !found.is_dir() => return Err(io::ErrorKind::NotADirectory.into()),
         Ok(_) => {}
     }
-    if fs::read_dir(folder)?.next().transpose()?.is_none() {
+    if wq_store::is_blank(folder)? {
         return Ok(Holds::Empty);
     }
     let manifest = folder.join("manifest.json");

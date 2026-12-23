@@ -174,6 +174,25 @@ pub(crate) fn in_place(root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Whether root holds nothing, or only what a writer that ended before its first file leaves: its lock and tmp/.
+pub fn is_blank(root: &Path) -> std::io::Result<bool> {
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let leftover = if entry.file_name() == TMP && entry.file_type()?.is_dir() {
+            let files = fs::read_dir(entry.path())?.collect::<std::io::Result<Vec<_>>>()?;
+            files
+                .iter()
+                .all(|file| file.file_name().to_str().is_some_and(is_temporary))
+        } else {
+            entry.file_name() == WRITE_LOCK
+        };
+        if !leftover {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Whether root holds version files, with a manifest.json or without.
 pub fn has_versions(root: &Path) -> bool {
     version_ids(root).is_ok_and(|ids| !ids.is_empty())
