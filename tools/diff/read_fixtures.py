@@ -1,5 +1,6 @@
 """The reads of a version's stocks in the library fixture (tools.diff.library_fixtures): the stock search
-(data_securities), a stock's bars (data_bars) and the indicators with their days (expr_indicators).
+(data_securities), a stock's bars (data_bars), the indicators with their days (expr_indicators), the import's issues
+(data_issues) and the delisted stocks (data_delistings).
 
 kinds: a data root of two versions over ten trading days, the first and the last, each in a year of its own, without a
 bar; with every day status, every kind of
@@ -12,11 +13,17 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import get_args
+from unittest import mock
 
 from tests.test_panel import BARS, DAYS, TABLE_ROWS, A, B, C, D, E, bar, commit, issue, security, status_row
 from tools.app_export.fixture import STAMP
+from tools.diff.account_fixtures import DAYS as LEFT_DAYS
+from tools.diff.account_fixtures import LEAVERS, leavers_store
+from wequant.data.delistings import OVERRIDES
 from wequant.data.store import Store
+from wequant.service import delistings
 from wequant.service.bars import BarField
+from wequant.service.specs import ExecutionSpec
 
 FIELDS = list(get_args(BarField))
 BEFORE, AFTER = "2023-12-29", "2025-01-02"  # trading days before the first bar and after the last, in other years
@@ -33,6 +40,11 @@ OTHERS = {  # one bar each: names that hold what a search, a pattern or a change
     "600018.SH": "600000",  # another stock's code
     "300010.SZ": "平安银行",
     "300011.SZ": "平安银行",
+}
+UNTRADED = {  # stocks that never traded, as LEAVERS has them: official dates, none, and still listed officially
+    "600015.SH": LEAVERS["600015.SH"],
+    "600016.SH": (None, LEFT_DAYS[3], None, None, None, 5.0),
+    "600017.SH": (None, LEFT_DAYS[5], "2001-01-02", None, "庚股份", 5.0),
 }
 QUERIES = [
     *("", " ", "\u3000\x1c\n", "6", "600", " 600000 ", "600000.SH", "600000.sh", "600000.Sh", "600000.ſh", "600000sh"),
@@ -106,8 +118,41 @@ def kinds(home: Path) -> Path:
     now.append(security(E, "main", 2, 8) | {"name": "后来的"})
     bars = [row for row in first["bars"] if row["code"] != D] + [bar(E, 2, 7000), bar(E, 8, 7700, 7000)]
     held = [row for row in held if row["code"] != D]
-    commit(store, securities=now, bars=bars, daily_status=held, index_members=[_member("399300.SZ", A, 4, 8)])
+    issues = first["data_issues"][:-1]
+    members = [_member("399300.SZ", A, 4, 8)]
+    commit(store, securities=now, bars=bars, daily_status=held, index_members=members, data_issues=issues)
     return home
+
+
+def leavers(home: Path, untraded: int = 0) -> Path:
+    """The data root leavers: the account fixture's stocks that left the market in every way, some by an override, and
+    the first untraded of UNTRADED; in version 2 one of them has another name, and with it another kind."""
+    traded = {code: row for code, row in LEAVERS.items() if code not in UNTRADED}
+    store = leavers_store(home, traded | dict(list(UNTRADED.items())[:untraded]))
+    given = [("600012.SH", "merger"), ("600013.SH", "merger"), ("600003.SH", "forced"), ("600007.SH", "suspension")]
+    entry = '["{}"]\nkind = "{}"\nevidence = "公告 “{}”"\nsource = "https://example.com/?a=1&b=2"\n'
+    listed = [entry.format("600001.SH", "forced", "still listed: not used")]
+    (home / OVERRIDES).write_text("".join([entry.format(c, k, c) for c, k in given] + listed), "utf-8")
+    rows = store.read_table("securities").to_dicts()
+    renamed = [row | {"name": "退市丙"} if row["code"] == "600004.SH" else row for row in rows]
+    commit(store, securities=renamed)
+    return home
+
+
+def null_last_close():
+    """Python with a stock that never traded answered with no last close: its NaN fails data_delistings (INTERNAL)."""
+    plan = delistings.delisting_plan
+    return mock.patch.object(delistings, "delisting_plan", lambda *args: plan(*args).fill_nan(None))
+
+
+def of_leavers() -> list[tuple[str, dict]]:
+    """The delistings of both versions under every rule, and the executions no delisting can be treated under."""
+    rules = get_args(ExecutionSpec.model_fields["delisting"].annotation)
+    found = [("data_delistings", {"data_version": n, "execution": {"delisting": r}}) for n in (1, 2) for r in rules]
+    found += [("data_delistings", {"execution": {"delisting": r, "failure_recovery": 0.35}}) for r in rules]
+    refused = [{"failure_recovery": 1.5}, {"min_commission": 0.001}, {"commission_rate": 1}, {"delisting": "sell"}]
+    found += [("data_delistings", {"execution": execution}) for execution in refused]
+    return found + of_any(["600002.SH"])
 
 
 def _board(code: str) -> str:
@@ -142,15 +187,33 @@ def of_kinds() -> list[tuple[str, dict]]:
     found += [("data_bars", {"codes": held}) for held in unknown]
     found.append(("data_bars", {"codes": ["600999.SH"], "start": "2030-01-01"}))  # no day comes before no code
     found += [("data_bars", {"codes": [A], "fields": fields}) for fields in ([], ["close", "close"], ["turn"])]
-    return found + of_any([A])
+    return found + _of_issues() + of_any([A])
+
+
+def _of_issues() -> list[tuple[str, dict]]:
+    """Each filter of data_issues by itself and together, and what matches nothing."""
+    tables = ("bars", "daily_status", "securities", "BARS", "")
+    asked = [{"table": table} for table in tables] + [{"kind": kind} for kind in ("off_scale", "limit_breach", "x")]
+    asked += [{"codes": codes} for codes in ([A], [C, A], [A, A], [], ["600000"], ["600999.SH"], [B, "nope"])]
+    asked += [
+        {"start": DAYS[3]},
+        {"end": DAYS[3]},
+        {"start": DAYS[2], "end": DAYS[2]},
+        {"start": DAYS[3], "end": DAYS[2]},
+    ]
+    asked += [{"limit": limit} for limit in (0, 1, 3, 1000, -1)] + [{"data_version": 1, "limit": 2}]
+    asked += [{"table": "bars", "codes": [A, B, C], "start": DAYS[1], "limit": 2}]
+    return [("data_issues", body) for body in asked]
 
 
 def of_any(codes: list[str]) -> list[tuple[str, dict]]:
     """What any home is asked: the indicators' days, a search and codes' bars, of each version and of one not kept."""
     versions = [{}, {"data_version": 1}, {"data_version": 2}, {"data_version": 9}]
-    found = [("expr_indicators", version) for version in versions]
+    found = [("expr_indicators", version) for version in [*versions, {"data_version": 0}, {"data_version": -1}]]
+    found += [("data_securities", {"data_version": -1}), ("data_bars", {"codes": codes, "data_version": -1})]
     found += [("data_securities", {"query": "1"} | version) for version in versions]
-    return found + [("data_bars", {"codes": codes, "start": "2025-12-01"} | version) for version in versions]
+    found += [("data_bars", {"codes": codes, "start": "2025-12-01"} | version) for version in versions]
+    return found + [(name, version) for name in ("data_issues", "data_delistings") for version in versions]
 
 
 def covers(home: Path, answer: str) -> None:

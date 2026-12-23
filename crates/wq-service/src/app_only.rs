@@ -73,6 +73,13 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
          answers for the version asked for and names each such version, which versions and version_list leave out",
     ),
     (
+        "Delistings",
+        "overrides_pending",
+        "Python classifies by overrides/delisting.toml as it is now, whichever version is asked for: the App answers \
+         with the kinds the version was made with, as a backtest on it uses them (overrides: it was made with such a \
+         file), and says when the current version's file has changed since, or does not read",
+    ),
+    (
         "StrategyList",
         "unreadable",
         "a saved strategy that cannot be opened (hash_mismatch, bad_file) fails Python's whole list (INTERNAL): the App \
@@ -360,8 +367,9 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     ),
     (
         "bad_file",
-        "an overrides/delisting.toml that is not UTF-8 fails Python's data bars (INTERNAL), as opening a panel reads \
-         it: the App reads no such file for them, the kinds of the delistings being the version's own, and answers",
+        "an overrides/delisting.toml that is not UTF-8 fails Python's data bars and data delistings (INTERNAL), as \
+         opening a panel reads it, and one with a mistake its data delistings (USAGE): the App answers, the kinds being \
+         the version's own, and data delistings says what is wrong with the file (FIELDS, overrides_pending)",
     ),
     (
         "unknown_pool",
@@ -389,8 +397,9 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          the version asked for does not read, or its index bars, or where it has no trading day (status and schedule), \
          fail Python (INTERNAL): the App refuses with what the folder check says of the folder, or names the version \
          asked for. Another kept version that does not read is no error (FIELDS, unreadable_versions). So are data \
-         securities, data bars (whose names are the current version's), expr indicators and pools parse, import, \
-         from-index and export, where a file they read does not read",
+         securities, data bars (whose names are the current version's), data issues, data delistings, expr indicators \
+         and pools parse, import, from-index and export, where a file they read does not read. Sound data fails Python \
+         too (INTERNAL) where a delisted stock never traded, in data delistings: the App answers, its last close null",
     ),
     (
         "no_job_queue",

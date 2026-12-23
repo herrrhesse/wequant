@@ -5246,6 +5246,7 @@ dependencies = [
  "strum",
  "windows-sys 0.61.2",
  "wq-core",
+ "wq-data",
  "wq-rules",
  "wq-store",
 ]

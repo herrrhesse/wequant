@@ -34,8 +34,25 @@ pub struct Delistings {
     pub data_version_name: String,
     /// An overrides file exists in the data root.
     pub overrides: bool,
+    /// What the overrides file has that the version was not made with; left out when it is the same file, and for a
+    /// version that is not the current one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub overrides_pending: Option<OverridesPending>,
     pub counts: DelistingCounts,
     pub rows: Vec<DelistingRow>,
+}
+
+/// An overrides file that is not the one the version was made with (the App's own model).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct OverridesPending {
+    /// changed: the next update takes it; bad_file: it has a mistake, which stops the next update; no_access and
+    /// file_in_use: the system does not let it be read now; hash_mismatch: its disk fails to give it.
+    pub code: String,
+    /// What it means, in one Chinese sentence for the user.
+    pub hint: String,
 }
 
 /// The rows in total and by kind, treatment and classifier (every key, zeros included), and how many are

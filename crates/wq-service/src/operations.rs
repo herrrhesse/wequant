@@ -92,8 +92,8 @@ operations! {
     data_calendar: CalendarRequest => Calendar = ops::calendar::data_calendar;
     data_securities: SecuritiesRequest => Securities = ops::securities::data_securities;
     data_bars: BarsRequest => Bars = ops::bars::data_bars;
-    data_issues: IssuesRequest => Issues;
-    data_delistings: DelistingsRequest => Delistings;
+    data_issues: IssuesRequest => Issues = ops::issues::data_issues;
+    data_delistings: DelistingsRequest => Delistings = ops::delistings::data_delistings;
     data_index_bars: IndexBarsRequest => IndexBars = ops::index_bars::data_index_bars;
     data_use_home: UseHomeRequest => HomeSwitched = ops::homes::data_use_home;
     setup_status: SetupStatusRequest => SetupStatus = ops::homes::setup_status;

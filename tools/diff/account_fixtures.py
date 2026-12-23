@@ -64,7 +64,7 @@ def write(out: Path) -> None:
         scratch = Path(scratch)
         golden.build_store(scratch / "golden")
         _export(scratch / "golden", scratch, out / "golden")
-        store = _leavers_store(scratch / "delistings")
+        store = leavers_store(scratch / "delistings")
         _save(out / "delistings.json", {"panels": [_panel_case(store, scratch, load) for load in PANELS]})
         _export(scratch / "delistings", scratch, out / "delistings")
         gc.collect()  # Windows keeps a mapped file: drop the panels' arrays before the folder goes
@@ -388,10 +388,10 @@ PANELS = [  # load_panel's arguments; the days of some stocks fall outside the l
 ]
 
 
-def _leavers_store(home: Path) -> Store:
-    """Version 1 of a store at home holding LEAVERS over DAYS."""
+def leavers_store(home: Path, leavers: dict[str, tuple] = LEAVERS) -> Store:
+    """Version 1 of a store at home holding leavers over DAYS."""
     securities, bars = [], []
-    for code, (last, last_date, listed, left, name, price) in LEAVERS.items():
+    for code, (last, last_date, listed, left, name, price) in leavers.items():
         board = "star" if code.startswith("688") else "main"
         found = {"code": code, "exchange": code[-2:], "board": board, "first_date": DAYS[0], "last_date": last_date}
         securities.append(found | {"list_date": listed, "delist_date": left, "name": name})
@@ -399,7 +399,7 @@ def _leavers_store(home: Path) -> Store:
             li = round(price * 1000) + 10 * (row % 3)
             bars.append({"code": code, "date": DAYS[row], **dict.fromkeys(("open", "high", "low", "close"), li)})
             bars[-1]["preclose"] = round(price * 1000) + 10 * ((row - 1) % 3) if row else li
-    factors = [(code, DAYS[0], 1.0) for code in LEAVERS] + FACTORS
+    factors = [(code, DAYS[0], 1.0) for code in leavers] + FACTORS
     overrides = home / OVERRIDES
     overrides.parent.mkdir(parents=True)
     overrides.write_text("".join(OVERRIDE.format(code=code) for code in ("600012.SH", "600013.SH")), "utf-8")

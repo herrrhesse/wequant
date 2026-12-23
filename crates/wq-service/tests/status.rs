@@ -233,7 +233,7 @@ fn part(home: &Path, id: u64, name: &str) -> PathBuf {
 /// Each operation is refused where a file it reads does not read, for the version that has the file, and only there:
 /// never answered as a day without a value, a stock without a name or an indicator without days.
 #[test]
-fn stocks_bars_and_indicators_that_do_not_read_are_refused_for_the_version_that_has_them() {
+fn what_a_version_s_stocks_have_is_refused_where_it_does_not_read_for_the_version_that_has_it() {
     let old = "数据版本 1 读不出来，打不开：请改用当前版本";
     let current = "这里的数据版本记录读不出来，打不开：请选别的文件夹，或者选一个空文件夹重新建库";
     let close = json!({"codes": ["600000.SH"], "fields": ["close"]});
@@ -243,13 +243,17 @@ fn stocks_bars_and_indicators_that_do_not_read_are_refused_for_the_version_that_
         ("close", "data_bars", close),
         ("open", "data_bars", open),
         ("indicators", "expr_indicators", json!({})),
+        ("issues", "data_issues", json!({})),
+        ("delistings", "data_delistings", json!({})),
     ];
     for (id, name, refused) in [
-        (1, "close", &["close", "indicators"][..]),
-        (2, "close", &["close", "indicators"]),
-        (2, "status", &["close", "open"]),
+        (1, "close", &["close", "indicators", "delistings"][..]),
+        (2, "close", &["close", "indicators", "delistings"]),
+        (2, "status", &["close", "open", "delistings"]),
         (2, "tradestatus", &["indicators"]),
         (2, "meta/members", &["indicators"]),
+        (1, "issues", &["issues"]),
+        (2, "issues", &["issues"]),
     ] {
         let home = copy("kinds", &format!("reads-cut-{id}-{}", name.replace('/', "-")));
         let (cut, other) = (part(&home, id, name), part(&home, 3 - id, name));

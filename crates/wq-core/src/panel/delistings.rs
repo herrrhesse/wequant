@@ -16,6 +16,8 @@ pub struct Delisted {
     pub day: Option<i32>,
     /// day follows last_date, as the stock has no official dates.
     pub approximate: bool,
+    /// The calendar's row of its last bar; None for a stock that never traded.
+    pub last_bar: Option<usize>,
     /// One of wq_store::delistings::KINDS.
     pub kind: String,
 }
@@ -37,6 +39,7 @@ impl Panel<'_> {
                 col,
                 day: calendar.get(row(security, calendar, last_bar)?).copied(),
                 approximate: security.list_date.is_none(),
+                last_bar,
                 kind: kind.to_string(),
             })
         });

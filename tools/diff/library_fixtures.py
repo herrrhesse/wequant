@@ -19,7 +19,9 @@ The homes (synthetic data only, tools/demo_home):
   version file or pool file gone, a meta.json of a newer format's strategy gone; where the App says more (bad_file,
   version_unreadable, a list's unreadable), the answer is the twin's with it, built here with Python's models.
 - kinds: every kind of day, of missing value and of name (read_fixtures).
-- indexed: csi300's data with index members that end before its last day (pool_fixtures).
+- leavers: stocks that left the market in every way, some by an override; untraded-1 and untraded-3: and as
+  many that never traded (read_fixtures).
+- indexed: csi300's data with index members that end before its last day, and without its first version (pool_fixtures).
 - broken-data, no-securities: demo's library on the CSI 300 data, its current version unreadable; Python's answers
   are those of the same library without data (no_store).
 
@@ -137,15 +139,31 @@ def write(out: Path) -> None:
         _install(csi300_app, csi300, out / "homes" / "csi300")
 
         indexed = pool_fixtures.indexed(csi300, scratch / "indexed")
+        indexed_app = _app(indexed, scratch / "indexed-app")
+        Store(indexed).cleanup(keep=2, dry_run=False)  # version 1 goes, as in the App
         names = [pool_fixtures.SAME, pool_fixtures.CHANGED, pool_fixtures.REORDERED]
-        cases += _cases("indexed", indexed, _pool_requests(indexed, names) + _asked([("expr_indicators", {})]))
-        _install(_app(indexed, scratch / "indexed-app"), indexed, out / "homes" / "indexed")
+        asked = _pool_requests(indexed, names) + _status_requests()
+        asked += _asked([("expr_indicators", {}), ("expr_indicators", {"data_version": 1})])
+        cases += _cases("indexed", indexed, asked)
+        _install(indexed_app, indexed, out / "homes" / "indexed")
 
         kinds = read_fixtures.kinds(scratch / "kinds")
         found = _cases("kinds", kinds, _asked(read_fixtures.of_kinds()))
         read_fixtures.covers(kinds, next(row["answer"] for row in found if '"delisting"' in row["body"]))
         cases += found
         _install(_app(kinds, scratch / "kinds-app"), kinds, out / "homes" / "kinds")
+
+        leavers = read_fixtures.leavers(scratch / "leavers")
+        cases += _cases("leavers", leavers, _asked(read_fixtures.of_leavers()))
+        _install(_app(leavers, scratch / "leavers-app"), leavers, out / "homes" / "leavers")
+
+        for n in (1, 3):
+            name = f"untraded-{n}"
+            untraded = read_fixtures.leavers(scratch / name, untraded=n)
+            asked = _asked([("data_delistings", {}), ("data_delistings", {"data_version": 1})])
+            with read_fixtures.null_last_close():
+                cases += _cases(name, untraded, asked, differs="data_root_incomplete")
+            _install(_app(untraded, scratch / f"{name}-app"), untraded, out / "homes" / name)
 
         layered = _home(scratch / "layered", "layered")
         cases += _cases("layered", layered, _status_requests())
@@ -284,9 +302,9 @@ def _stamp(home: Path) -> None:
 
 
 def _install(app: Path, library: Path, into: Path) -> None:
-    """An App data root at into: app's data, and library's strategies/ and pools/ as they are."""
+    """An App data root at into: app's data, and library's strategies/, pools/ and overrides/ as they are."""
     keep(app, into)
-    for part in ("strategies", "pools"):
+    for part in ("strategies", "pools", "overrides"):
         if (library / part).is_dir():
             shutil.copytree(library / part, into / part)
 
