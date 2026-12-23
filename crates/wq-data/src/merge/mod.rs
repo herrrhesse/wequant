@@ -4,6 +4,7 @@
 //! or flagged with a data_issues row (flags); only an input unusable as a whole stops it (Stop).
 
 mod audit;
+mod build;
 mod codes;
 mod days;
 mod detect;
@@ -11,6 +12,7 @@ mod error;
 mod factors;
 mod flags;
 mod grid;
+mod history;
 mod indexes;
 mod issues;
 mod limit;
@@ -19,6 +21,7 @@ mod names;
 mod preclose;
 mod rederive;
 mod refill;
+mod scope;
 mod securities;
 mod snapshot;
 #[cfg(test)]
@@ -36,6 +39,7 @@ use wq_store::delistings;
 use wq_store::fields::{self, NA_I32, UNKNOWN};
 use wq_store::pytext::{Json, dumps};
 use wq_store::roles::Issue;
+use wq_store::scope::DataScope;
 use wq_store::version::Reason;
 use wq_store::{Matrix, Security, Store, TableData, VersionMeta, Writer, sha256_hex};
 
@@ -43,12 +47,14 @@ use crate::derive::inputs::{issue_cells, listed};
 use crate::derive::overrides::Loaded;
 use crate::{Derived, Inputs, derive};
 use audit::{STATE, Version};
-use factors::{Around, Factors};
+use factors::{Around, Factors, Published};
 use grid::Grids;
 use issues::{day, issue};
+use scope::Kept;
 use securities::Spans;
 use snapshot::Day;
 
+pub use build::{Build, BuildInput, stocks};
 pub use error::{MergeError, Result, Stop};
 pub use flags::{CHECKS, CONFLICTS, Check, KINDS};
 pub use rederive::rederive;
@@ -82,7 +88,10 @@ pub struct Params {
 
 /// Everything one merge writes, computed from a version and the raw answers.
 pub struct Plan {
+    /// The version merged into; 0 for a first build.
     base: u64,
+    /// The data scope of a first build; None: the base version's, whose stocks a merge into it keeps.
+    scope: Option<DataScope>,
     /// Why the version is made and where its data came from (versions/<id>.json's reason and source).
     reason: Reason,
     record: serde_json::Value,
@@ -101,15 +110,24 @@ pub struct Plan {
     pub added: BTreeMap<String, usize>,
 }
 
-/// The merge of raw into store's version; reads only.
+/// The merge of raw into store's version, of the stocks its data scope holds; reads only.
 pub fn plan(store: &Store, raw: &RawInput, params: &Params) -> Result<Plan> {
     let source = format!("baostock@{}", raw.client);
     let overrides = Loaded::read(store.root()).map_err(|e| Stop::Overrides { problem: e.0 })?;
     let days = days::check(store.calendar(), &params.days)?;
-    let snapshots: Vec<Day> = days
+    let mut snapshots: Vec<Day> = days
         .iter()
         .map(|&d| snapshot::read(d, raw.snapshots.get(&d), &source))
         .collect::<std::result::Result<_, Stop>>()?;
+    check_fields(
+        raw.stock_basic.as_ref(),
+        &raw.index_bars,
+        raw.members.iter().map(|(i, t)| (i.as_str(), t)),
+    )?;
+    let (members, member_issues) = member_spans(store, raw, &days, &source)?;
+    let last_day = *days.last().expect("days to merge");
+    let kept = Kept::of(store, &members, last_day)?;
+    snapshots.iter_mut().for_each(|snapshot| kept.cut(snapshot));
     let (calendar, moved) = days::merged(store.calendar(), &days);
     let rows: Vec<usize> = days
         .iter()
@@ -151,16 +169,17 @@ pub fn plan(store: &Store, raw: &RawInput, params: &Params) -> Result<Plan> {
         bar_rows: &bar_rows,
     };
     let base_factors = stored_factors(store, axis.len())?;
-    let last_day = *days.last().expect("days to merge");
-    let (factors, factor_issues) =
-        factors::merge(&base_factors, raw, &params.factor_codes, &around, last_day, &source)?;
+    let published = Published {
+        own: &raw.factors,
+        daily: &raw.daily_factors,
+    };
+    let factor_codes: Vec<String> = params.factor_codes.iter().filter(|c| kept.has(c)).cloned().collect();
+    let (factors, factor_issues) = factors::merge(&base_factors, published, &factor_codes, &around, last_day, &source)?;
     record.extend(factor_issues);
-    check_fields(raw)?;
     if let Some(basic) = &raw.stock_basic {
         record.extend(names::apply(&mut securities, &axis, basic, last_day, &source));
     }
     let (index_bars, index_issues) = index_bars(store, raw, &days, &source)?;
-    let (members, member_issues) = member_spans(store, raw, &days, &source)?;
     record.extend(index_issues.into_iter().chain(member_issues));
     let merged_row = |row: usize, _: usize| rows.binary_search(&row).is_ok();
     preclose::derive(
@@ -190,7 +209,31 @@ pub fn plan(store: &Store, raw: &RawInput, params: &Params) -> Result<Plan> {
         members,
         overrides,
     };
-    conclude(store, merged, record, (&rows, &dropped), Some(&source), (reason, meta))
+    let base = Base::of(store)?;
+    conclude(base, merged, record, (&rows, &dropped), Some(&source), (reason, meta))
+}
+
+/// What the merge's end reads of the version merged into.
+pub(crate) struct Base {
+    pub id: u64,
+    pub issues: Vec<Issue>,
+}
+
+impl Base {
+    fn of(store: &Store) -> Result<Base> {
+        Ok(Base {
+            id: store.id(),
+            issues: store.issues()?,
+        })
+    }
+
+    /// Nothing: a first build's.
+    fn none() -> Base {
+        Base {
+            id: 0,
+            issues: Vec::new(),
+        }
+    }
 }
 
 /// A merge's version before its checks: what every merge path hands to [`conclude`].
@@ -212,7 +255,7 @@ pub(crate) struct Merged {
 /// and the limit check. Without a source (a rederive: the stored data again) no check runs and the stored adjustment
 /// rows stay.
 pub(crate) fn conclude(
-    store: &Store,
+    base: Base,
     merged: Merged,
     mut record: Vec<Issue>,
     (rows, dropped): (&[usize], &HashSet<(usize, usize)>),
@@ -242,7 +285,7 @@ pub(crate) fn conclude(
         record.extend(audit::status_conflicts(&version, rows, dropped, source));
     }
     let written: HashSet<String> = rows.iter().map(|&r| iso(calendar[r])).collect();
-    let mut issues = assembled(store.issues()?, &record, state.as_deref(), &written);
+    let mut issues = assembled(base.issues, &record, state.as_deref(), &written);
     let (derived, breaches) = derived(&mut grids, (&calendar, &axis), &securities, &issues, &overrides)?;
     let version = Version {
         calendar: &calendar,
@@ -266,7 +309,8 @@ pub(crate) fn conclude(
         }
     }
     Ok(Plan {
-        base: store.id(),
+        base: base.id,
+        scope: None,
         reason,
         record: meta,
         calendar,
@@ -332,7 +376,7 @@ pub fn commit(root: &Path, plan: Plan, created_at: Option<String>) -> Result<u64
             "delisting_toml": sha256_hex(DELISTING_TOML.as_bytes()),
             delistings::DIGEST_KEY: plan.overrides,
         }),
-        scope: None, // the base version's: an update, a refill or a rederive keeps the stocks the data holds
+        scope: plan.scope,
         created_at,
     };
     Ok(writer.commit(meta)?)
@@ -384,14 +428,6 @@ fn statuses(
 ) -> Vec<Issue> {
     let column: HashMap<&str, usize> = axis.iter().enumerate().map(|(c, code)| (code.as_str(), c)).collect();
     let first_day = |col: Option<usize>| col.and_then(|c| spans[c]).map(|(first, _)| first);
-    let early = |code: &str, day: i32, first: Option<usize>, tradestatus: i8| {
-        let detail = dumps(&[
-            ("first_date", day_of(calendar, first)),
-            ("tradestatus", Json::Int(tradestatus.into())),
-        ]);
-        let kind = ("before_first_bar", "status_dropped");
-        issue("daily_status", code, day, kind.0, kind.1, Some(detail), source)
-    };
     let mut issues = Vec::new();
     let (rows, days, snapshots) = merged;
     for ((&row, &day), snapshot) in rows.iter().zip(days).zip(snapshots) {
@@ -401,22 +437,59 @@ fn statuses(
             match (col, first_day(col)) {
                 (Some(col), Some(first)) if row >= first => grids.put_status(row, col, status),
                 (_, first) if !dropped.contains(&(r.code.as_str(), day)) => {
-                    issues.push(early(&r.code, day, first, status.tradestatus));
+                    issues.push(before_first_bar(
+                        &r.code,
+                        day,
+                        day_of(calendar, first),
+                        status.tradestatus,
+                        source,
+                    ));
                 }
                 _ => {}
             }
         }
     }
+    issues.extend(clear_early(grids, axis, calendar, spans, &HashSet::new(), source));
+    issues
+}
+
+/// Drop the grids' status rows before their code's first bar (all of a code without a span), each with a
+/// before_first_bar row unless a merge rule dropped that cell's bar.
+fn clear_early(
+    grids: &mut Grids,
+    axis: &[String],
+    calendar: &[i32],
+    spans: &Spans,
+    dropped: &HashSet<(usize, usize)>,
+    source: &str,
+) -> Vec<Issue> {
+    let mut issues = Vec::new();
     for (col, code) in axis.iter().enumerate() {
-        let first = first_day(Some(col));
+        let first = spans[col].map(|(first, _)| first);
         for (row, &day) in calendar.iter().enumerate().take(first.unwrap_or(calendar.len())) {
-            if let Some(tradestatus) = grids.status(row, col) {
-                grids.clear_status(row, col);
-                issues.push(early(code, day, first, tradestatus));
+            let Some(tradestatus) = grids.status(row, col) else {
+                continue;
+            };
+            grids.clear_status(row, col);
+            if !dropped.contains(&(row, col)) {
+                issues.push(before_first_bar(
+                    code,
+                    day,
+                    day_of(calendar, first),
+                    tradestatus,
+                    source,
+                ));
             }
         }
     }
     issues
+}
+
+/// The row of a status before its code's first bar, first the day of that bar.
+fn before_first_bar(code: &str, day: i32, first: Json, tradestatus: i8, source: &str) -> Issue {
+    let detail = dumps(&[("first_date", first), ("tradestatus", Json::Int(tradestatus.into()))]);
+    let kind = ("before_first_bar", "status_dropped");
+    issue("daily_status", code, day, kind.0, kind.1, Some(detail), source)
 }
 
 fn day_of(calendar: &[i32], row: Option<usize>) -> Json {
@@ -488,19 +561,18 @@ fn flags(
 }
 
 /// A Stop when stock_basic, an index's bars or an index's member list do not have their query's fields.
-fn check_fields(raw: &RawInput) -> std::result::Result<(), Stop> {
-    let basic = raw
-        .stock_basic
-        .iter()
+fn check_fields<'a>(
+    stock_basic: Option<&'a Table>,
+    index_bars: &'a BTreeMap<String, Table>,
+    members: impl Iterator<Item = (&'a str, &'a Table)>,
+) -> std::result::Result<(), Stop> {
+    let basic = stock_basic
+        .into_iter()
         .map(|t| ("股票基本资料（stock_basic）".to_string(), t, &names::FIELDS[..]));
-    let bars = raw
-        .index_bars
+    let bars = index_bars
         .iter()
         .map(|(i, t)| (format!("指数 {i} 的日线"), t, &indexes::FIELDS[..]));
-    let lists = raw
-        .members
-        .iter()
-        .map(|(i, t)| (format!("指数 {i} 的成分名单"), t, &members::FIELDS[..]));
+    let lists = members.map(|(i, t)| (format!("指数 {i} 的成分名单"), t, &members::FIELDS[..]));
     for (table, found, wanted) in basic.chain(bars).chain(lists) {
         if found.fields != wanted || found.rows.iter().any(|row| row.len() != wanted.len()) {
             return Err(Stop::Fields {

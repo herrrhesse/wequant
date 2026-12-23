@@ -114,24 +114,46 @@ pub fn read(day: i32, table: Option<&Table>, source: &str) -> Result<Day, Stop> 
             .push(skipped(check, text, day, "row_dropped", counted(check, rows), source));
     }
     for (code, rows) in by_code {
-        if rows.len() > 1 {
-            let same = rows.iter().all(|row| *row == rows[0]);
-            let action = if same { "duplicate_dropped" } else { "row_dropped" };
-            let detail = counted(&flags::UNIQUE, rows.len());
-            out.issues
-                .push(skipped(&flags::UNIQUE, &code, day, action, detail, source));
-            if !same {
-                continue;
-            }
+        if let Some(row) = unique(&code, &rows, day, source, &mut out.issues) {
+            let text = |field: &str| text_of(&FIELDS, row, field);
+            out.rows.push(stock_row(code, text, day, source, &mut out.issues));
         }
-        out.rows.push(stock_row(code, rows[0], day, source, &mut out.issues));
     }
     Ok(out)
 }
 
-/// One stock's row: its status and its bar, each checked; issues for what it breaks.
-fn stock_row(code: String, row: &[String], day: i32, source: &str, issues: &mut Vec<Issue>) -> Row {
-    let text = |field: &str| row[FIELDS.iter().position(|f| *f == field).expect("a snapshot field")].as_str();
+/// The text of a field in a row of a table with fields.
+pub fn text_of<'a>(fields: &[&str], row: &'a [String], field: &str) -> &'a str {
+    row[fields.iter().position(|f| *f == field).expect("a field of the table")].as_str()
+}
+
+/// The one row of a stock's rows of a day: the first of several that say the same, none of several that differ; a
+/// repeated row is recorded either way.
+pub fn unique<'a>(
+    code: &str,
+    rows: &[&'a Vec<String>],
+    day: i32,
+    source: &str,
+    issues: &mut Vec<Issue>,
+) -> Option<&'a Vec<String>> {
+    if rows.len() == 1 {
+        return Some(rows[0]);
+    }
+    let same = rows.iter().all(|row| *row == rows[0]);
+    let action = if same { "duplicate_dropped" } else { "row_dropped" };
+    let detail = counted(&flags::UNIQUE, rows.len());
+    issues.push(skipped(&flags::UNIQUE, code, day, action, detail, source));
+    same.then_some(rows[0])
+}
+
+/// One stock's row, text giving its fields: its status and its bar, each checked; issues for what it breaks.
+pub fn stock_row<'a>(
+    code: String,
+    text: impl Fn(&str) -> &'a str,
+    day: i32,
+    source: &str,
+    issues: &mut Vec<Issue>,
+) -> Row {
     let mut record = |check: &Check, action: &str, detail: String| {
         issues.push(skipped(check, &code, day, action, detail, source));
     };
@@ -159,7 +181,7 @@ fn stock_row(code: String, row: &[String], day: i32, source: &str, issues: &mut 
     }
     let volume = text("volume").parse::<i64>().ok().filter(|&v| v > 0);
     let Some(volume) = volume else { return out };
-    let prices = ["open", "high", "low", "close"].map(text);
+    let prices = ["open", "high", "low", "close"].map(&text);
     let refused = if !prices.iter().all(|p| price_text(p)) {
         Some((&flags::PRICE, quoted(&flags::PRICE, &prices)))
     } else if !preclose_text(text("preclose")) {
@@ -230,7 +252,7 @@ fn flag(text: &str) -> Option<i8> {
     }
 }
 
-fn skipped(check: &Check, code: &str, day: i32, action: &str, detail: String, source: &str) -> Issue {
+pub(super) fn skipped(check: &Check, code: &str, day: i32, action: &str, detail: String, source: &str) -> Issue {
     let table = flags::table_of(check.kind);
     issue(table, code, day, check.kind, action, Some(detail), source)
 }

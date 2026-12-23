@@ -41,6 +41,8 @@ CHECKS = (  # kind, check, the raw-text fields of the detail (code_malformed and
     ("code_malformed", "stock", ()),
     ("duplicate_row", "unique", ()),
     ("status_malformed", "status", ("tradestatus", "isST")),
+    ("row_malformed", "date", ("date",)),  # a row of a stock's own history (tools.app_merge.build)
+    ("row_malformed", "code", ("code",)),
     ("row_malformed", "volume", ("volume",)),
     ("row_malformed", "price", PRICES),
     ("row_malformed", "preclose", ("preclose",)),

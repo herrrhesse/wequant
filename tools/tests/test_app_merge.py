@@ -4,6 +4,7 @@ import datetime as dt
 
 import polars as pl
 
+from tools.app_merge.build import _screen as screen_history
 from tools.app_merge.factors import unusable
 from tools.app_merge.reference import _finish
 from tools.app_merge.screen import screen
@@ -59,6 +60,11 @@ def test_a_traded_row_missing_a_price_drops_its_bar_and_still_merges_its_status(
     assert [(r["volume"], r["close"], r["tradestatus"]) for r in found.rows] == [("", "", "1")]
 
 
+def test_the_prices_of_a_row_without_trades_are_not_read():
+    found = screen(DAY, [_row(volume="0", open="x", turn="x")], SOURCE)
+    assert (_kinds(found), [(r["open"], r["tradestatus"]) for r in found.rows]) == ([], [("", "1")])
+
+
 def test_a_zero_amount_on_a_traded_row_is_left_to_the_flags():
     found = screen(DAY, [_row(amount="0.0000", tradestatus="0")], SOURCE)
     assert found.issues == [] and found.rows[0]["amount"] == "0.0000"
@@ -99,3 +105,18 @@ def test_a_dropped_bar_gets_no_status_conflict_or_before_first_bar_row():
     dropped = pl.DataFrame({"code": ["600000.SH"], "date": [DAY]})
     _finish(plan, [], dropped, pl.DataFrame(schema={"code": pl.String, "date": pl.Date}))
     assert plan.replace["data_issues"]["code"].to_list() == ["000001.SZ"]
+
+
+def test_a_history_counts_every_day_it_has_a_row_for_and_reads_no_other():
+    days = [DAY - dt.timedelta(days=3), DAY]
+    rows = [_row(date="2026-11-06", close=close) for close in ("10.1000", "10.2000")] + [_row(date="2026-11-07")]
+    found, seen = screen_history("600000.SH", rows, days, SOURCE)
+    assert (seen, found.rows) == ([days[0]], [])
+    assert _kinds(found) == [("600000.SH", "duplicate_row", "row_dropped")]
+
+
+def test_a_history_records_a_kind_once_a_day_with_the_row_that_raised_it_first():
+    rows = [_row("sz.000001"), _row("sz.000002"), _row(date="2026/11/09")]
+    found, seen = screen_history("600000.SH", rows, [DAY], SOURCE)
+    assert (seen, found.rows) == ([], [])
+    assert [i["detail"] for i in found.issues] == ['{"check": "code", "code": "sz.000001"}']

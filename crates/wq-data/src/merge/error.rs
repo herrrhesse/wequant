@@ -14,6 +14,8 @@ pub enum Stop {
     Fields { table: String, found: Vec<String> },
     /// A day's snapshot is missing or has no row.
     SnapshotMissing { day: i32 },
+    /// No stock to build has a bar in the days.
+    NoBars,
     /// A snapshot holds a row of another day.
     SnapshotDate { day: i32, found: String },
     /// The days leave out trading days the version has between them.
@@ -41,6 +43,7 @@ impl Stop {
             Stop::NoDays => "no_days",
             Stop::Fields { .. } => "fields",
             Stop::SnapshotMissing { .. } => "snapshot_missing",
+            Stop::NoBars => "no_bars",
             Stop::SnapshotDate { .. } => "snapshot_date",
             Stop::CalendarHole { .. } => "calendar_hole",
             Stop::DayPresent { .. } => "day_present",
@@ -64,6 +67,10 @@ impl fmt::Display for Stop {
                 found.join(",")
             ),
             Stop::SnapshotMissing { day } => write!(f, "{} 的全市场行情快照缺失或一行都没有", iso(*day)),
+            Stop::NoBars => write!(
+                f,
+                "选中的股票在这段时间里没有一根日线：可能一直停牌或还没有上市，也可能 BaoStock 还没有发布这几天的数据"
+            ),
             Stop::SnapshotDate { day, found } => {
                 write!(
                     f,
@@ -99,7 +106,7 @@ impl fmt::Display for Stop {
                 f,
                 "合并按版本 {planned} 计算，但数据目录已经是版本 {current}，请重新开始这次更新"
             ),
-            Stop::Overrides { problem } => write!(f, "{problem}。改好后再运行一次刚才的更新、补格或重新计算"),
+            Stop::Overrides { problem } => write!(f, "{problem}。改好后再运行一次刚才的建库、更新、补格或重新计算"),
             Stop::OtherFormat { path, found, reads } if *found < u64::from(*reads) => write!(
                 f,
                 "这个数据目录是旧格式（{} 是格式 {found}，这个 WeQuant 读写格式 {reads}），不能在上面更新：请重新导出，或者选一个空文件夹重新建库",
