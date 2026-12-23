@@ -1,15 +1,16 @@
 //! Request bodies the Python version answered (fixtures/service_cases.json): the Rust version answers each with the
 //! same bytes, its static operations included; a request Python accepts for an operation not ported yet gets
 //! not_ported. The cases marked "expected" differ for the reason they give. The labels answer is compared without the
-//! issue kinds, error codes, version reasons and warnings only the App has, a build's estimate without its two fields
-//! only the App has (wq_service::app_only), and Python's has none of them. Both answer in an empty data root. The
-//! fixture is generated, not committed (D20): `uv run python -m tools.fixtures service`.
+//! issue kinds, error codes, version reasons and warnings only the App has and its own words, a build's estimate
+//! without its two fields only the App has (wq_service::app_only), and Python's has none of them. Both answer in an
+//! empty data root. The fixture is generated, not committed (D20): `uv run python -m tools.fixtures service`.
 
 mod common;
 
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
+use wq_service::jobs::Queue;
 use wq_service::{Context, Exit, app_only, call_body};
 
 /// The fixture's text; a missing fixture fails the test (it is never skipped) and names the command that writes it.
@@ -31,11 +32,12 @@ fn hex(text: &str) -> Vec<u8> {
         .collect()
 }
 
-/// A context whose data root is an empty folder, as Python's answers were given.
+/// A context whose data root is an empty folder, with a job queue without jobs, as Python's answers were given.
 fn empty_home() -> Context {
     let home: PathBuf = common::folder("validation-home");
     std::fs::create_dir_all(&home).unwrap();
     Context {
+        jobs: Some(Queue::beside(&home.join("settings.json"))),
         home: Some(home),
         ..Context::default()
     }

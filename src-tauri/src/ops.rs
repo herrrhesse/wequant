@@ -9,10 +9,12 @@
 //! serde_json Value on the way, they would come out sorted.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use serde_json::{Map, Value};
 use tauri::ipc::Response;
 use tauri::{AppHandle, Manager, Runtime};
+use wq_service::jobs::Queue;
 use wq_service::{Context, ErrorBody, Exit, folders};
 
 /// `invoke("op", {name, request})`: the result's JSON text as raw bytes (an ArrayBuffer in the page), or the
@@ -37,7 +39,8 @@ pub async fn op<R: Runtime>(app: AppHandle<R>, name: String, request: Value) -> 
 /// What the operations know of the app: the default data root (WeQuant in the user's home folder, which no sync
 /// service takes over as it may take Documents), its settings file, and its own folders, which an uninstall, an update
 /// or a cleanup may delete, so never a data root (inside_app_folder): data, local data, config, cache, logs, and the
-/// program's own folder. It names no data root, so the settings' choice or the default decides.
+/// program's own folder; and the queue of background jobs, which run() opens (a test's app has none, and writes none
+/// of its jobs into the user's config folder). It names no data root, so the settings' choice or the default decides.
 pub fn context<R: Runtime>(app: &AppHandle<R>) -> Context {
     let paths = app.path();
     let own = [
@@ -52,10 +55,17 @@ pub fn context<R: Runtime>(app: &AppHandle<R>) -> Context {
         .and_then(|exe| exe.parent().map(PathBuf::from));
     Context {
         default_home: paths.home_dir().ok().map(|home| home.join(folders::DEFAULT_HOME)),
-        settings: paths.app_config_dir().ok().map(|config| config.join("settings.json")),
+        settings: settings(app),
         protected_dirs: own.into_iter().filter_map(Result::ok).chain(program).collect(),
+        jobs: app.try_state::<Arc<Queue>>().map(|queue| queue.inner().clone()),
         ..Context::default()
     }
+}
+
+/// The App's settings file; the jobs' records are beside it.
+pub fn settings<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
+    let config = app.path().app_config_dir().ok()?;
+    Some(config.join("settings.json"))
 }
 
 /// One operation's answer: its JSON text, the result's or the ErrorBody's, and its exit. A null request is `{}`, as a
@@ -229,6 +239,19 @@ mod tests {
             assert_ne!(exit, Exit::Ok, "{name}");
             assert_eq!(invoke(&window, name, request), Err(Value::String(text)), "{name}");
         }
+    }
+
+    #[test]
+    fn the_operations_work_with_the_app_s_one_queue() {
+        let (app, _) = app();
+        assert!(context(app.handle()).jobs.is_none());
+        let queue = Queue::beside(&std::env::temp_dir().join("wq-app-queue/settings.json")); // writes nothing yet
+        app.manage(queue.clone());
+        assert!(
+            context(app.handle())
+                .jobs
+                .is_some_and(|given| Arc::ptr_eq(&given, &queue))
+        );
     }
 
     /// Objects whose keys are not in sorted order, as serde_json's Value would write them.

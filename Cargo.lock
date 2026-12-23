@@ -5190,6 +5190,7 @@ dependencies = [
  "serde_json",
  "wq-data",
  "wq-service",
+ "wq-source",
  "wq-store",
 ]
 

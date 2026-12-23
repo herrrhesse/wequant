@@ -7,12 +7,12 @@ use indexmap::IndexMap;
 use serde_json::Value;
 use wq_store::version::Reason;
 
-use crate::Context;
 use crate::hints;
 use crate::models::ScopeKind;
 use crate::models::{IssueKindLabel, Label, Labels, LabelsRequest, ScopeLabel, TemplateLabel, WarningLabel};
 use crate::operations::Answer;
 use crate::types::{Param, Params};
+use crate::{Context, Exit};
 
 /// (code, name, template, optional clauses by param, repeat separator).
 pub type Warning = (
@@ -700,7 +700,7 @@ pub const ERROR_CODES: &[Entry] = &[
     ("needs_series", "需要序列", "这里需要一个随日期变化的序列"),
     ("negative_window", "窗口不能为负", "窗口长度不能是负数"),
     ("no_data", "没有数据", "所选范围内没有数据"),
-    ("no_job_queue", "没有任务队列", "后台任务只在 wequant serve 里运行"),
+    ("no_job_queue", "没有任务队列", crate::jobs::NONE),
     ("no_resolutions", "没有裁决文件", "数据目录里没有裁决文件"),
     (
         "no_route",
@@ -761,6 +761,11 @@ pub const ERROR_CODES: &[Entry] = &[
         "这个文件夹在 WeQuant 自己的目录里，卸载或更新时可能被一起删掉：请换一个位置",
     ),
     ("not_a_setting", "不是可改的设置", "这一项由 App 自己决定，不能改"),
+    (
+        "job_result_unreadable",
+        "任务做完了，结果读不出来",
+        crate::jobs::UNREADABLE,
+    ),
     (
         "trial_ranks_market",
         "试算还不支持全市场排名",
@@ -1044,8 +1049,8 @@ pub const JOB_STAGES: &[Entry] = &[
     ("done", "已完成", "已完成"),
     ("failed", "失败", "失败：{reason}"),
     ("cancelled", "已取消", "已取消，没有留下结果"),
-    ("crashed", "进程退出", "任务进程意外退出（退出码 {exit_code}）"),
-    ("interrupted", "服务停止", "wequant serve 停止时任务还没有完成"),
+    ("crashed", "意外停止", "任务意外停止了，没有做完，请再试一次"),
+    ("interrupted", "已中断", "WeQuant 关闭时任务还没有做完{more}"),
     ("update_calendar", "读取交易日历", "正在读取交易日历"),
     (
         "update_snapshot",
@@ -1760,17 +1765,56 @@ pub fn warning_text(code: &str, params: &Params) -> String {
     fill(template, params)
 }
 
-/// template with its params, a number also as a percent: {x}, {x:.1%} and {x:.0%}.
+/// The Chinese sentence of a job's stage (labels.job_text); its name where params lack one the sentence needs, the code
+/// of a stage the table lacks, which a newer WeQuant's job has.
+pub fn job_text(stage: &str, params: &Params) -> String {
+    match JOB_STAGES.iter().find(|(code, ..)| *code == stage) {
+        Some((_, name, template)) => hints::format(template, &words(params)).unwrap_or_else(|_| name.to_string()),
+        None => stage.to_string(),
+    }
+}
+
+/// The Chinese sentence of an exit.
+pub fn exit_text(exit: Exit) -> &'static str {
+    let found = EXITS.iter().find(|(name, ..)| *name == exit.name());
+    found.expect("every exit has a sentence").2
+}
+
+/// template with its params.
 fn fill(template: &str, params: &Params) -> String {
+    hints::format(template, &words(params)).expect("a sentence is given its params")
+}
+
+/// The params as the templates write them, a number also as a percent, with commas, and with commas and two decimal
+/// places: {x}, {x:.1%}, {x:.0%}, {x:,} and {x:,.2f}.
+fn words(params: &Params) -> Vec<(String, Option<String>)> {
     let mut words: Vec<(String, Option<String>)> = Vec::new();
     for (name, value) in params {
         words.push((name.clone(), value.as_ref().map(Param::to_string)));
         if let Some(x) = value.as_ref().and_then(Param::as_f64) {
             words.push((format!("{name}:.1%"), Some(format!("{:.1}%", x * 100.0))));
             words.push((format!("{name}:.0%"), Some(format!("{:.0}%", x * 100.0))));
+            words.push((format!("{name}:,.2f"), Some(grouped(&format!("{x:.2}")))));
+        }
+        if let Some(Param::Int(n)) = value {
+            words.push((format!("{name}:,"), Some(grouped(&n.to_string()))));
         }
     }
-    hints::format(template, &words).expect("a sentence is given its params")
+    words
+}
+
+/// A number's digits with a comma between each three before the point.
+fn grouped(number: &str) -> String {
+    let whole = number.find('.').unwrap_or(number.len());
+    let mut out = String::new();
+    for (at, c) in number.char_indices() {
+        let left = whole.saturating_sub(at);
+        if at > 0 && left > 0 && left % 3 == 0 && !out.ends_with('-') {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// Every label table; the same for the same code.
@@ -1958,6 +2002,45 @@ mod tests {
     fn placeholders_are_the_format_fields_once_each() {
         assert_eq!(placeholders("{a} {b:.1%} {a} {{c}} {d!r}"), ["a", "b", "d"]);
         assert!(placeholders("no fields").is_empty());
+    }
+
+    /// The sentences are what Python's job_text answers.
+    #[test]
+    fn numbers_have_a_comma_between_each_three_digits_before_the_point() {
+        let params = |numbers: &[(&str, Param)]| {
+            let numbers = numbers.iter().map(|(name, n)| (name.to_string(), Some(n.clone())));
+            numbers.chain([("day".into(), Some("2024-01-02".into()))]).collect()
+        };
+        for (equity, written) in [
+            (-999.999, "-1,000.00"),
+            (-123456.789, "-123,456.79"),
+            (999.5, "999.50"),
+            (1234567.0, "1,234,567.00"),
+        ] {
+            let counts = [
+                ("done", Param::Int(1)),
+                ("total", Param::Int(2)),
+                ("equity", Param::Float(equity)),
+            ];
+            assert_eq!(
+                job_text("backtest", &params(&counts)),
+                format!("正在回测 2024-01-02：第 1/2 个交易日，总资产 {written} 元")
+            );
+        }
+        for (rows, total, written) in [
+            (0, 999, "已下载 0 / 约 999 条"),
+            (1000, -1234567, "已下载 1,000 / 约 -1,234,567 条"),
+            (-999, 100000, "已下载 -999 / 约 100,000 条"),
+        ] {
+            let counts = [("day_n", 1), ("days", 2), ("rows", rows), ("rows_total", total)];
+            assert_eq!(
+                job_text(
+                    "update_snapshot",
+                    &params(&counts.map(|(name, n)| (name, Param::Int(n))))
+                ),
+                format!("正在下载行情：第 1/2 天（2024-01-02），{written}")
+            );
+        }
     }
 
     #[test]

@@ -47,7 +47,7 @@ const region = (page: Page, name: string) => page.getByRole("region", { name, ex
 test.describe("今日", () => {
   test.use({ allowConsole: [/status of 500/] });
   /** The Rust version runs no backtest yet: 最近的回测 has none to show. */
-  const noRuns = rust && !PORTED.has("jobs_start");
+  const noRuns = rust && !PORTED.has("backtest");
   // Else it has one, whichever tests ran before.
   test.beforeAll(async ({ request }) => {
     if (noRuns) return;
