@@ -8,7 +8,8 @@ use wq_data::build::Before;
 use wq_store::{TRADING_DAYS, TradingDays};
 
 use super::scopes::scope_out;
-use crate::folders::{self, Holds, NoFolder};
+use crate::error::{Closed, closed};
+use crate::folders::{self, Holds, NoFolder, Untold};
 use crate::models::{ErrorBody, ErrorDetail, FolderCheck, FolderCheckRequest, UnreadableFile, Years};
 use crate::operations::Answer;
 use crate::{Context, Exit, disk};
@@ -16,11 +17,12 @@ use crate::{Context, Exit, disk};
 const CALENDAR_UNREADABLE: &str = "交易日历（trading_days.json）读不出来：用到周线或月线的选股、解释和公式试算，还有调仓日程，现在都不能用；别的不受影响。更新一次数据会重新写好它，或者从备份恢复这个文件";
 
 /// The folder's kind, why data_use_home would refuse it, its disk's free space, and its size when it holds the App's
-/// data. Refused as data_use_home refuses: a file (no_directory), a folder it cannot read (no_access), one in the
-/// App's own folders (inside_app_folder), a name Windows takes for no folder (bad_name).
+/// data. Refused as data_use_home refuses: a file (no_directory), a folder it cannot read (no_access), one whose
+/// build.json it cannot read now (no_access, file_in_use), one in the App's own folders (inside_app_folder), a name
+/// Windows takes for no folder (bad_name).
 pub fn folder_check(request: FolderCheckRequest, context: &Context) -> Answer<FolderCheck> {
     let path = target(&request.path, context)?;
-    let holds = folders::holds(&path).map_err(|error| unreadable(&path, &error))?;
+    let holds = folders::holds(&path).map_err(|why| unreadable(&path, why))?;
     let before = match &holds {
         Holds::UnfinishedBuild(before) => before.clone(),
         _ => Before::default(),
@@ -76,8 +78,13 @@ pub(crate) fn shown(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-/// The refusal of a folder that folders::holds could not read: no_directory for a file, no_access otherwise.
-pub(crate) fn unreadable(path: &Path, error: &io::Error) -> ErrorBody {
+/// The refusal of a folder that folders::holds could not tell of: no_directory for a file, no_access for a folder that
+/// does not read, a closed file's own where it is one inside.
+pub(crate) fn unreadable(path: &Path, why: Untold) -> ErrorBody {
+    let error = match why {
+        Untold::File(file, error) => return closed(Closed::file(&file, error), vec!["path".into()]),
+        Untold::Folder(error) => error,
+    };
     if error.kind() == io::ErrorKind::NotADirectory {
         return refused(
             Exit::NotFound,

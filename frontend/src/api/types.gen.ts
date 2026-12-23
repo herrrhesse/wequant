@@ -1184,6 +1184,11 @@ export interface DataScope {
 export interface BuildEstimateRequest {
   years?: 1 | 3 | 5;
   scope?: DataScope;
+  /**
+   * The folder to build in, as folder_check takes its path (default, and where empty: the data root in use). The
+   * estimate leaves out what a build cut short there downloaded; one it cannot look into has nothing downloaded.
+   */
+  home?: string | null;
 }
 /**
  * A first build of an empty data root from BaoStock: the last `years` years of a scope.

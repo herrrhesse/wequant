@@ -124,6 +124,21 @@ fn a_plan_that_cannot_be_deleted_fails_no_commit() {
     assert!(!dir.path().join(BUILD).exists());
 }
 
+/// Taken for a damaged one, a build would begin anew with today's dates and download everything again.
+#[test]
+fn a_plan_that_does_not_read_now_is_an_error_and_no_damaged_one() {
+    let dir = TempDir::new("plan-not-now");
+    plan().write(dir.path()).unwrap();
+    let held = NotNow::hold(dir.path().join(BUILD));
+    for downloads in [true, false] {
+        let refused = unfinished(dir.path(), downloads);
+        assert!(matches!(refused, Err(Error::Io { .. })), "{refused:?}");
+    }
+    drop(held);
+    let found = unfinished(dir.path(), true).unwrap();
+    assert_eq!(found, Some(Unfinished::Downloading(Some(plan()))));
+}
+
 /// What happened to one of the version's files.
 type Damage = fn(&Path) -> std::io::Result<()>;
 

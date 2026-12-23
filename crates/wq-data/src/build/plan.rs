@@ -55,6 +55,12 @@ pub fn plan(root: &Path, before: Option<Unfinished>, asked: &Asked, now: i64) ->
     (kept, None)
 }
 
+/// The trading days of the plan among those published.
+pub fn days(plan: &BuildPlan, published: &[i32]) -> Vec<i32> {
+    let within = |day: &i32| (plan.first..=plan.last).contains(day);
+    published.iter().copied().filter(within).collect()
+}
+
 /// The first of the days that are years up to today, today included.
 fn first_day(today: i32, years: u32) -> i32 {
     let (year, month, day) = civil_from_days(today);
