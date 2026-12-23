@@ -103,9 +103,9 @@ def of_any(codes: list[str]) -> list[tuple[str, dict]]:
     return found
 
 
-def of_periods(code: str) -> list[tuple[str, dict]]:
-    """The weeks and months of both versions: the trading day after each version's last ends them, or does not."""
-    return [_trial("C", code, period=period, data_version=n) for period in ("week", "month") for n in (1, 2)]
+def of_periods(code: str, versions: list[int]) -> list[tuple[str, dict]]:
+    """The weeks and months of versions: the trading day after each version's last ends them, or does not."""
+    return [_trial("C", code, period=period, data_version=n) for period in ("week", "month") for n in versions]
 
 
 @contextmanager

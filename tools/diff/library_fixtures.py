@@ -110,9 +110,11 @@ BACKFILLED = {
     "first-list-day": (dt.date(2006, 1, 4), ("000300.SH",)),  # the first day of the CSI 300's member lists
     "between-lists": (dt.date(2006, 6, 1), ("000300.SH", "000905.SH")),  # the CSI 500's start on 2007-01-15
 }
-# Closed days made up: those after demo's last day end its week, and quoted's leave its calendar without a day to come.
+# Closed days made up: those after demo's last day end its week, those after between-lists' its month, and quoted's leave
+# its calendar without a day to come.
 NEW_YEAR = (dt.date(2026, 1, 1), dt.date(2026, 1, 2))
 QUOTED_CLOSED = (dt.date(2025, 1, 1), dt.date(2025, 1, 3))
+LONG_BREAK = tuple(dt.date(2006, 6, day) for day in range(3, 31))
 
 
 def write(out: Path) -> None:
@@ -186,13 +188,17 @@ def write(out: Path) -> None:
 
         for name, (first, indexes) in BACKFILLED.items():
             home = _backfilled(scratch / name, first, indexes)
-            cases += _cases(name, home, [_ask("data_status", {})])
+            asked = [("data_status", {})]
+            if name == "between-lists":
+                _raw_calendar(home, dt.date(2006, 7, 7), LONG_BREAK)
+                asked += trial_fixtures.of_periods(LISTED[0], [1])
+            cases += _cases(name, home, _asked(asked))
             _install(_app(home, scratch / f"{name}-app"), home, out / "homes" / name)
 
         quoted = _quoted(scratch / "quoted")
         _raw_calendar(quoted, dt.date(2025, 1, 5), QUOTED_CLOSED)
         asked = _calendar_requests() + _index_requests() + _short_schedules() + _status_requests()
-        asked += _asked([("expr_indicators", {}), *trial_fixtures.of_periods(LISTED[0])])
+        asked += _asked([("expr_indicators", {}), *trial_fixtures.of_periods(LISTED[0], [1, 2])])
         cases += _cases("quoted", quoted, asked)
         _install(_app(quoted, scratch / "quoted-app"), quoted, out / "homes" / "quoted")
 
@@ -303,8 +309,8 @@ def _app(home: Path, app: Path) -> Path:
 
 
 def _raw_calendar(home: Path, until: dt.date, closed: tuple[dt.date, ...] = ()) -> None:
-    """The raw layer's published calendar up to until: every weekday is a trading day but those closed."""
-    days = pl.date_range(dt.date(2023, 1, 1), until, eager=True)
+    """The raw layer's published calendar, three years up to until: every weekday is a trading day but those closed."""
+    days = pl.date_range(until - dt.timedelta(1100), until, eager=True)
     trading = (days.dt.weekday() <= 5) & ~days.is_in(closed)
     frame = pl.DataFrame({"calendar_date": days.cast(pl.String), "is_trading_day": trading, "_fetched_at": STAMP})
     path = BaoStockRaw.at(home).trade_dates
