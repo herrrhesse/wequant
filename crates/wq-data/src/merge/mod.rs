@@ -58,12 +58,15 @@ use securities::Spans;
 use snapshot::Day;
 
 pub use ahead::{Ahead, ahead};
+pub(crate) use codes::to_baostock;
 pub use error::{MergeError, Result, Stop};
 pub use flags::{CHECKS, CONFLICTS, Check, KINDS};
 pub use histories::{Histories, HistoryInput};
+pub(crate) use history::FIELDS as HISTORY_FIELDS;
+pub(crate) use indexes::FIELDS as INDEX_FIELDS;
 pub use joining::joining_since;
 pub use members::days_to_ask;
-pub use rederive::rederive;
+pub use rederive::{is_current, rederive};
 pub use refill::Refill;
 pub use scope::Wanted;
 
@@ -420,17 +423,27 @@ pub(crate) fn write<T>(
     let meta = VersionMeta {
         reason: plan.reason,
         source: plan.record,
-        derived: json!({
-            "rules": sha256_hex(RULES_TOML.as_bytes()),
-            "limits_format": LIMITS_FORMAT,
-            "delisting_toml": sha256_hex(DELISTING_TOML.as_bytes()),
-            delistings::DIGEST_KEY: plan.overrides,
-        }),
+        derived: derived_with(plan.overrides.as_deref()),
         scope: plan.scope,
         created_at,
     };
     let _ready = ready().ok_or(wq_store::Error::Stopped)?;
     Ok(writer.commit(meta)?)
+}
+
+/// Whether a day's rows can be merged, by their fields and dates.
+pub(crate) fn check_snapshot(day: i32, table: &Table) -> std::result::Result<(), Stop> {
+    snapshot::read(day, Some(table), "").map(drop)
+}
+
+/// What this program's derived fields are computed with; overrides is the digest of the overrides file.
+fn derived_with(overrides: Option<&str>) -> serde_json::Value {
+    json!({
+        "rules": sha256_hex(RULES_TOML.as_bytes()),
+        "limits_format": LIMITS_FORMAT,
+        "delisting_toml": sha256_hex(DELISTING_TOML.as_bytes()),
+        delistings::DIGEST_KEY: overrides,
+    })
 }
 
 /// The rows of each day.

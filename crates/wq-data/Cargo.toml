@@ -20,3 +20,4 @@ wq-store = { path = "../wq-store" }
 
 [dev-dependencies]
 wq-service = { path = "../wq-service" }
+wq-source = { path = "../wq-source", features = ["fake"] }

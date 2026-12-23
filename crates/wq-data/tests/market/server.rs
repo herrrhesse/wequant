@@ -1,0 +1,160 @@
+//! The market behind a fake BaoStock server, and who starts an update on it.
+
+use std::any::Any;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use wq_data::update::{Failure, Outcome, Step, Watch, update};
+use wq_source::fake::{Answer, FakeServer};
+use wq_source::{Query, Table};
+use wq_store::date::{iso, parse_iso};
+
+use super::*;
+
+/// A server that answers for a market, with the rows of its days up to the one published last.
+pub struct Exchange {
+    pub market: Arc<Market>,
+    pub server: FakeServer,
+    published: Arc<AtomicUsize>,
+}
+
+impl Exchange {
+    pub fn of(market: Market) -> Exchange {
+        let (market, published) = (Arc::new(market), Arc::new(AtomicUsize::new(DAYS - 1)));
+        let (behind, last) = (Arc::clone(&market), Arc::clone(&published));
+        let server = FakeServer::answering(Box::new(move |query| {
+            let Table { fields, rows } = behind.answer(query, last.load(Ordering::SeqCst));
+            Answer {
+                fields,
+                rows,
+                blank_when_empty: false,
+            }
+        }));
+        Exchange {
+            market,
+            server,
+            published,
+        }
+    }
+
+    /// From now on the rows of the days after last are not there yet.
+    pub fn publish(&self, last: usize) {
+        self.published.store(last, Ordering::SeqCst);
+    }
+
+    /// An update in the evening of day t, for someone who hears it.
+    pub fn update_for(&self, home: &Home, t: usize, watch: Arc<Listener>) -> Result<Outcome, Failure> {
+        update(&home.root, self.server.config(), self.evening(t), watch)
+    }
+
+    /// One that nobody stops.
+    pub fn update(&self, home: &Home, t: usize) -> Outcome {
+        let done = self.update_for(home, t, Arc::default()).unwrap();
+        assert!(done.unfinished.is_none(), "{done:?}");
+        done
+    }
+
+    /// Seven o'clock in Shanghai on day t.
+    pub fn evening(&self, t: usize) -> i64 {
+        i64::from(self.market.days[t]) * 86_400 + 11 * 3600
+    }
+}
+
+/// Hears an update, and tells it to stop once it has asked so often whether to.
+#[derive(Default)]
+pub struct Listener {
+    pub steps: Mutex<Vec<Step>>,
+    asked: AtomicUsize,
+    patience: Option<usize>,
+}
+
+impl Listener {
+    pub fn stopping(patience: usize) -> Arc<Listener> {
+        Arc::new(Listener {
+            patience: Some(patience),
+            ..Listener::default()
+        })
+    }
+
+    pub fn was_stopped(&self) -> bool {
+        self.patience
+            .is_some_and(|most| self.asked.load(Ordering::SeqCst) > most)
+    }
+}
+
+impl Watch for Listener {
+    fn report(&self, step: Step) {
+        self.steps.lock().unwrap().push(step);
+    }
+
+    /// Only the questions without a wait count: how often a session waits for a reply is up to the clock.
+    fn wait(&self, time: Duration) -> bool {
+        if time.is_zero() {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+        } else {
+            std::thread::sleep(time.min(Duration::from_millis(5)));
+        }
+        !self.was_stopped()
+    }
+
+    fn commit(&self) -> Option<Box<dyn Any>> {
+        (!self.was_stopped()).then(|| Box::new(()) as Box<dyn Any>)
+    }
+}
+
+impl Market {
+    /// What BaoStock answers a query with the days up to last there.
+    fn answer(&self, query: &Query, last: usize) -> Table {
+        let place = |day: &str| self.days[..=last].binary_search(&parse_iso(day).unwrap()).ok();
+        let stock = |code: &str| self.stocks.iter().find(|stock| theirs(stock.code) == code).unwrap();
+        match query {
+            Query::TradeDates { start_date, end_date } => self.calendar(start_date, end_date),
+            Query::StockBasic { .. } => self.basic(),
+            Query::DailyHistoryKAStock { date } => {
+                let given = |t| {
+                    self.mixed
+                        .filter(|(asked, _)| *asked == t)
+                        .map_or(t, |(_, given)| given)
+                };
+                place(date).map_or(table(&SNAPSHOT, Vec::new()), |t| self.snapshot(given(t)))
+            }
+            Query::DailyAdjustFactor { date } => {
+                place(date).map_or(table(&FACTORS, Vec::new()), |t| self.daily_factors(t))
+            }
+            Query::AdjustFactor { code, end_date, .. } => {
+                let known = self.days[..=last].partition_point(|&day| iso(day) <= *end_date);
+                table(&FACTORS, self.events(stock(code), 0..=known.saturating_sub(1)))
+            }
+            Query::HistoryKDataPlus {
+                code,
+                fields,
+                start_date,
+                end_date,
+                ..
+            } => {
+                let (first, end) = (parse_iso(start_date).unwrap(), parse_iso(end_date).unwrap());
+                let days: Vec<usize> = (0..=last).filter(|&t| (first..=end).contains(&self.days[t])).collect();
+                let found = match code.as_str() {
+                    "sh.000300" => self.index_bars(&days).remove(CSI300).unwrap(),
+                    "sh.000905" => table(&INDEX, Vec::new()),
+                    _ => self.history(stock(code).code, first, end.min(self.days[last])),
+                };
+                assert_eq!(*fields, found.fields.join(","));
+                found
+            }
+            Query::Hs300Stocks { date } => self.list(place(date).unwrap()),
+            Query::Zz500Stocks { .. } => table(&MEMBERS, Vec::new()),
+            query => panic!("an update does not ask for {}", query.label()),
+        }
+    }
+
+    /// Every day from one to another; after the market's own days, each weekday is a trading day.
+    fn calendar(&self, first: &str, last: &str) -> Table {
+        let end = self.days[DAYS - 1];
+        let trades = |day: i32| self.days.contains(&day) || (day > end && (day + 3) % 7 < 5);
+        let days = parse_iso(first).unwrap()..=parse_iso(last).unwrap();
+        let rows = days.map(|day| vec![iso(day), i32::from(trades(day)).to_string()]);
+        table(&["calendar_date", "is_trading_day"], rows.collect())
+    }
+}

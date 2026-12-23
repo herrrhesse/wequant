@@ -22,6 +22,8 @@ use flate2::read::ZlibDecoder;
 
 use crate::error::{Error, Result};
 
+/// The Python package this client speaks as: the rows it brings say so (baostock@0.9.4).
+pub const PACKAGE_VERSION: &str = "0.9.4";
 /// `BAOSTOCK_CLIENT_VERSION`: the version every request header carries.
 pub const CLIENT_VERSION: &str = "00.9.40";
 /// `BAOSTOCK_SERVER_IP`: the server without an API key.

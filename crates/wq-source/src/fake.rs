@@ -550,6 +550,11 @@ impl FakeServer {
         self.shared.state().log.clone()
     }
 
+    /// How many connections were made.
+    pub fn connections(&self) -> usize {
+        self.shared.state().connections
+    }
+
     /// How many requests of `method` arrived (pages count one each).
     pub fn count(&self, method: &str) -> usize {
         self.shared.state().log.iter().filter(|r| r.method() == method).count()

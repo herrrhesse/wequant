@@ -4,4 +4,6 @@ pub mod derive;
 
 pub mod merge;
 
+pub mod update;
+
 pub use derive::{Breach, Derived, Inputs, Listed, derive};

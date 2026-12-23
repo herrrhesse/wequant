@@ -20,6 +20,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -33,6 +34,8 @@ use crate::table::Table;
 
 const MAGIC: &str = "wq-source raw 1";
 const TMP: &str = "tmp";
+/// The age of a temporary file that nobody writes any more.
+const LEFT: Duration = Duration::from_secs(3600);
 
 /// What a fetch through the cache does.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -291,9 +294,15 @@ impl RawCache {
         }
     }
 
-    /// Deletes the files a process that died was writing; only while no other process writes here.
+    /// Deletes the files processes that died were writing: a live one has its own there for a moment only.
     pub fn sweep(&self) {
-        let _ = fs::remove_dir_all(self.root.join(TMP)); // one the system keeps harms nothing
+        let entries = fs::read_dir(self.root.join(TMP)).into_iter().flatten().flatten();
+        for entry in entries {
+            let written = entry.metadata().and_then(|found| found.modified());
+            if written.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > LEFT)) {
+                let _ = fs::remove_file(entry.path()); // one the system keeps harms nothing
+            }
+        }
     }
 
     /// A query's answer from its file, or from BaoStock (then written to the file, and `on_page` told of the rows so
@@ -382,10 +391,16 @@ mod tests {
         let (cache, query) = (RawCache::new(&root), Query::daily_snapshot("2024-03-01"));
         cache.forget(&query).unwrap(); // there is none
         let path = cache.put(&query, &[b"abc".to_vec()]).unwrap();
-        let left = root.join(TMP).join("2024-03-01.bsr.1.0.tmp");
-        fs::write(&left, b"half").unwrap();
+        let [left, written] = ["1.0", "2.0"].map(|name| root.join(TMP).join(format!("2024-03-01.bsr.{name}.tmp")));
+        for file in [&left, &written] {
+            fs::write(file, b"half").unwrap();
+        }
+        let before = std::time::SystemTime::now() - 2 * LEFT;
+        let file = fs::File::options().write(true).open(&left).unwrap();
+        file.set_modified(before).unwrap();
+        drop(file);
         cache.sweep();
-        assert!(path.is_file() && !left.exists());
+        assert!(path.is_file() && written.exists() && !left.exists());
         cache.forget(&query).unwrap();
         assert!(!path.exists());
         fs::remove_dir_all(&root).unwrap();
