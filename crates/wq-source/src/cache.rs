@@ -17,7 +17,7 @@
 //! leaves nothing behind, a process that dies a file in `tmp/` for [`RawCache::sweep`].
 
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -36,6 +36,8 @@ const MAGIC: &str = "wq-source raw 1";
 const TMP: &str = "tmp";
 /// Of an answer's file.
 const EXTENSION: &str = "bsr";
+/// Bytes of a header's line that are read before it is taken for none.
+const LONGEST_LINE: u64 = 1 << 20;
 /// The age of a temporary file that nobody writes any more.
 const LEFT: Duration = Duration::from_secs(3600);
 
@@ -107,6 +109,21 @@ impl RawEntry {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> std::result::Result<RawEntry, String> {
+        let (mut entry, lengths, begin) = RawEntry::header(bytes)?;
+        let mut body = &bytes[begin..];
+        for length in lengths {
+            let (frame, more) = body.split_at_checked(length).ok_or("replies are cut short")?;
+            entry.frames.push(frame.to_vec());
+            body = more;
+        }
+        if !body.is_empty() {
+            return Err(format!("{} bytes after the last reply", body.len()));
+        }
+        Ok(entry)
+    }
+
+    /// What a file's first two lines say: the entry without its replies, their lengths, and where they begin.
+    fn header(bytes: &[u8]) -> std::result::Result<(RawEntry, Vec<usize>, usize), String> {
         let magic_end = bytes.iter().position(|&b| b == b'\n').ok_or("no format line")?;
         if &bytes[..magic_end] != MAGIC.as_bytes() {
             return Err(format!("not a {MAGIC} file"));
@@ -131,34 +148,22 @@ impl RawEntry {
                 _ => Err(format!("param {pair}")),
             })
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        let lengths: Vec<usize> = header
+        let lengths = header
             .get("frames")
             .and_then(Value::as_array)
             .ok_or("no frames")?
             .iter()
             .map(|n| n.as_u64().map(|n| n as usize).ok_or(format!("frame length {n}")))
             .collect::<std::result::Result<_, _>>()?;
-        let mut body = &rest[header_end + 1..];
-        let mut frames = Vec::with_capacity(lengths.len());
-        for length in lengths {
-            if body.len() < length {
-                return Err("replies are cut short".into());
-            }
-            let (frame, more) = body.split_at(length);
-            frames.push(frame.to_vec());
-            body = more;
-        }
-        if !body.is_empty() {
-            return Err(format!("{} bytes after the last reply", body.len()));
-        }
-        Ok(RawEntry {
+        let entry = RawEntry {
             method: text("method")?,
             params,
             fetched_at: text("fetched_at")?,
             client_version: text("client_version")?,
             outcome: text("outcome")?,
-            frames,
-        })
+            frames: Vec::new(),
+        };
+        Ok((entry, lengths, magic_end + header_end + 2))
     }
 }
 
@@ -265,6 +270,22 @@ impl RawCache {
     /// Whether a query's file exists, whatever is in it.
     pub fn has(&self, query: &Query) -> bool {
         self.path(query).is_file()
+    }
+
+    /// Whether a query's file is there, made for it and as long as its header says: the replies are not read.
+    pub fn is_whole(&self, query: &Query) -> bool {
+        let check = || -> Option<bool> {
+            let file = fs::File::open(self.path(query)).ok()?;
+            let bytes = file.metadata().ok()?.len();
+            let (mut file, mut head) = (BufReader::new(file), Vec::new());
+            for _ in 0..2 {
+                file.by_ref().take(LONGEST_LINE).read_until(b'\n', &mut head).ok()?;
+            }
+            let (entry, lengths, begin) = RawEntry::header(&head).ok()?;
+            let replies: u64 = lengths.iter().map(|&length| length as u64).sum();
+            Some(entry.query().ok()? == *query && begin as u64 + replies == bytes)
+        };
+        check().unwrap_or(false)
     }
 
     /// Whether there is any answer's file.
@@ -437,6 +458,30 @@ mod tests {
         fs::write(cache.path(&query), b"half").unwrap();
         assert!(cache.has_answers() && cache.has(&query));
         assert!(!cache.has(&Query::daily_snapshot("2024-03-04")));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_file_is_whole_that_is_the_query_s_and_as_long_as_it_says() {
+        let root = std::env::temp_dir().join(format!("wq-raw-whole-{}", std::process::id()));
+        let (cache, query) = (RawCache::new(&root), Query::daily_snapshot("2024-03-01"));
+        assert!(!cache.is_whole(&query));
+        let path = cache.put(&query, &[b"abc\n".to_vec(), b"\n".to_vec()]).unwrap();
+        assert!(cache.is_whole(&query));
+        let whole = fs::read(&path).unwrap();
+        for damaged in [
+            &whole[..whole.len() - 1],
+            &[&whole[..], b"x"].concat(),
+            b"",
+            b"half",
+            b"\n\n",
+        ] {
+            fs::write(&path, damaged).unwrap();
+            assert!(!cache.is_whole(&query), "{damaged:?}");
+        }
+        let other = Query::daily_snapshot("2024-03-04");
+        fs::write(cache.path(&other), &whole).unwrap();
+        assert!(!cache.is_whole(&other), "another day's");
         fs::remove_dir_all(&root).unwrap();
     }
 

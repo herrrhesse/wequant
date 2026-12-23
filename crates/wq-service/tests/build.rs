@@ -109,6 +109,58 @@ fn a_build_answers_what_it_made_with_the_days_since() {
     assert_eq!(setup.ask("setup_status", json!({}))["has_data"], true);
 }
 
+/// A stock's days are 2 s, one request and 243 days of 40 bytes, its factors half a second, one request and 8 KB; the
+/// indexes' 24 lists of members, 3 minutes, are there before the first stock.
+#[test]
+fn an_estimate_leaves_out_what_a_build_cut_short_downloaded() {
+    let codes = ["600000.SH", "600001.SH", "600002.SH", "002000.SZ"];
+    for (at, already, less) in [
+        ("query_history_k_data_plus", 2, [24 + 2, 180 + 2 * 2, 2 * 243 * 40]),
+        (
+            "query_adjust_factor",
+            4,
+            [24 + 4 + 2, 180 + 4 * 2 + 1, 4 * 243 * 40 + 2 * 8192],
+        ),
+    ] {
+        let setup = Setup::new(&format!("build-already-{already}"));
+        let before = setup.ask("data_build_estimate", listed(&codes));
+        assert_eq!((&before["stocks"], &before["already"]), (&json!(4), &json!(0)));
+        setup
+            .server
+            .fault(Fault::new(at, Action::Stall).with_field("sh.600002"));
+        let id = setup.start(listed(&codes));
+        waited(|| {
+            let requests = setup.server.requests();
+            let third = |request: &Received| request.fields.iter().any(|field| field == "sh.600002");
+            requests.iter().any(|request| request.method() == at && third(request))
+        });
+        setup.ask("jobs_cancel", id.clone());
+        waited(|| !setup.ask("jobs_show", id.clone())["ended_at"].is_null());
+        let sent = setup.server.requests().len();
+        let after = setup.ask("data_build_estimate", listed(&codes));
+        assert_eq!(setup.server.requests().len(), sent, "sends no request");
+        assert_eq!((&after["stocks"], &after["already"]), (&json!(4), &json!(already)));
+        let of = |field: &str| before[field].as_i64().unwrap() - after[field].as_i64().unwrap();
+        assert_eq!(["requests", "seconds", "bytes"].map(of), less, "{at}");
+        assert_eq!(["days", "history_bytes"].map(of), [0, 0], "{at}");
+    }
+}
+
+/// Whatever is asked for: only the last step is done. Its 20 MB are what the estimate of any build has over.
+#[test]
+fn an_estimate_of_a_version_written_downloads_nothing() {
+    let setup = Setup::new("build-already-written");
+    let built = setup.build();
+    fs::remove_file(setup.home.join("manifest.json")).unwrap();
+    let estimate = setup.ask("data_build_estimate", json!({"years": 5, "scope": {"all": true}}));
+    let of = |field: &str| estimate[field].as_i64().unwrap();
+    assert_eq!(
+        (&estimate["stocks"], &estimate["already"]),
+        (&built["stocks"], &built["stocks"])
+    );
+    assert_eq!((of("seconds"), of("requests"), of("bytes")), (0, 10, 20_000_000));
+}
+
 #[test]
 fn a_data_root_with_data_is_not_built_again() {
     let setup = Setup::new("build-exists");

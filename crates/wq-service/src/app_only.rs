@@ -175,6 +175,12 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
         "history_bytes",
         "as bytes, for the earlier years a backfill adds: the request does not say whether one follows the build",
     ),
+    (
+        "BuildEstimate",
+        "without_data",
+        "the listed stocks BaoStock has no data of, those of the Beijing exchange: Python's estimate counts them, and \
+         its build of such a list fails",
+    ),
 ];
 
 /// Fields of the Python version's models that are null in the App's answers, and never in Python's, by model and field
@@ -235,19 +241,16 @@ pub const DIFFERENT_FIELDS: &[(&str, &str, &str)] = &[
     (
         "data_build_estimate",
         "already",
-        "0: no build of the App's leaves downloads yet. Python counts the history files of its own stopped builds, which \
-         the App does not read, whatever days they are for: a build of other years or on a later day fetches them again",
+        "the stocks a build asked for now would not download again: of its own days, and files the App reads. Python \
+         counts the history files of its stopped builds whatever days they are for, though a build of other years or \
+         on a later day fetches them again",
     ),
     (
         "data_build_estimate",
         "requests",
-        "as already: every stock's are counted",
+        "as already; the factors and the indexes' lists that are there are left out too",
     ),
-    (
-        "data_build_estimate",
-        "seconds",
-        "as already: every stock's are counted",
-    ),
+    ("data_build_estimate", "seconds", "as requests"),
     (
         "storage_usage",
         "current",

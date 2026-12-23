@@ -1156,6 +1156,10 @@ export interface BuildEstimate {
    * About how much more the earlier years take that a data_backfill after the build adds, estimated as bytes.
    */
   history_bytes?: number | null;
+  /**
+   * The listed stocks BaoStock has no data of, those of the Beijing exchange: the data will not have them.
+   */
+  without_data?: string[] | null;
 }
 /**
  * What a data root holds bars for: every SH/SZ stock (all), or the stocks that were members of some offered

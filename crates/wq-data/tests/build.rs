@@ -14,7 +14,7 @@ use std::time::Duration;
 use market::server::{Exchange, Listener, asked};
 use market::*;
 use serde_json::Value;
-use wq_data::build::{Before, Restarted, unfinished};
+use wq_data::build::{Before, Left, Restarted, left, unfinished};
 use wq_data::merge::{MergeError, Stop};
 use wq_data::update::{Failure, Step, Watch};
 use wq_source::fake::{Action, Fault};
@@ -79,6 +79,11 @@ fn a_build_stopped_anywhere_and_gone_on_with_is_one_never_stopped() {
         "checked, though no day is added"
     );
     let whole = data(&straight.root);
+    let every: Vec<String> = stocks_asked(&exchange, 0)
+        .into_keys()
+        .filter(|key| key.starts_with(HISTORIES))
+        .collect();
+    let mut counted = 0;
     for patience in 0.. {
         let (home, from) = (Home::empty(&exchange.market), sent(&exchange));
         let how = format!("stopped at question {patience}");
@@ -92,7 +97,25 @@ fn a_build_stopped_anywhere_and_gone_on_with_is_one_never_stopped() {
         }
         assert!(read_manifest(&home.root).unwrap().is_none(), "{how}");
         assert!(matches!(unfinished(&home.root), Ok(Some(_))) || patience == 0, "{how}");
+        let (left, then) = (
+            left(&home.root, &asked(1, &index_and_list()), exchange.morning(T)),
+            sent(&exchange),
+        );
         build(&home, Arc::<Listener>::default()).unwrap();
+        let asked = stocks_asked(&exchange, then);
+        let of = |method: &str| asked.keys().filter(|key| key.starts_with(method)).count();
+        match left {
+            None => assert_eq!(of(HISTORIES), every.len(), "{how}"),
+            Some(left) => {
+                assert_eq!((left.stocks, left.written), (every.len(), false), "{how}");
+                assert_eq!(
+                    (left.stocks - left.already, left.factors),
+                    (of(HISTORIES), of(FACTOR_TABLES)),
+                    "{how}"
+                );
+                counted += 1;
+            }
+        }
         assert_eq!(data(&home.root), whole, "{how}");
         assert!(!home.root.join(BUILD).exists(), "{how}");
         let twice: Vec<_> = stocks_asked(&exchange, from)
@@ -101,6 +124,36 @@ fn a_build_stopped_anywhere_and_gone_on_with_is_one_never_stopped() {
             .collect();
         assert!(twice.is_empty(), "{how}: {twice:?}");
     }
+    assert!(counted > every.len(), "counted {counted} times");
+}
+
+/// A full disk or a failing one.
+#[test]
+fn a_history_cut_short_on_the_disk_is_not_there_and_is_asked_for_again() {
+    let exchange = Exchange::of(monthly());
+    let home = Home::empty(&exchange.market);
+    exchange
+        .build_for(&home, T, &index(), Listener::stopping(60))
+        .unwrap_err();
+    let left = || left(&home.root, &asked(1, &index()), exchange.morning(T)).unwrap();
+    let before = left();
+    let code = stocks_asked(&exchange, 0)
+        .into_keys()
+        .find(|key| key.starts_with(HISTORIES))
+        .unwrap();
+    let folder = home
+        .root
+        .join("raw/baostock/history")
+        .join(code.split_once(' ').unwrap().1);
+    let file = fs::read_dir(folder).unwrap().next().unwrap().unwrap().path();
+    let bytes = fs::read(&file).unwrap();
+    fs::write(&file, &bytes[..bytes.len() - 1]).unwrap();
+    assert_eq!(left().already, before.already - 1);
+    let from = sent(&exchange);
+    exchange
+        .build_for(&home, T, &index(), Arc::<Listener>::default())
+        .unwrap();
+    assert_eq!(stocks_asked(&exchange, from).get(&code), Some(&1), "{code}");
 }
 
 /// The days closed since are added as an update adds them.
@@ -206,8 +259,16 @@ fn a_build_asked_for_again_with_another_scope_keeps_its_days_and_downloads() {
     let (home, from) = (Home::empty(&exchange.market), sent(&exchange));
     let stopped = exchange.build_for(&home, T, &index(), Listener::stopping(60));
     assert!(matches!(stopped, Err(Failure::Stopped)), "{stopped:?}");
-    assert!(stocks_asked(&exchange, from).len() > 1);
+    let had = stocks_asked(&exchange, from);
+    let had = had.keys().filter(|key| key.starts_with(HISTORIES)).count();
+    assert!(had > 1);
+    let of = |years| left(&home.root, &asked(years, &index_and_list()), exchange.morning(T + 1));
+    let (found, then) = (of(1).unwrap(), sent(&exchange));
+    assert_eq!((found.already, of(3)), (had, None), "other years are other days");
     let done = exchange.build_for(&home, T + 1, &index_and_list(), Arc::<Listener>::default());
+    let more = stocks_asked(&exchange, then);
+    let more = more.keys().filter(|key| key.starts_with(HISTORIES)).count();
+    assert_eq!(found.stocks, had + more);
     assert_eq!(done.unwrap().since.unwrap().unwrap().days, [exchange.market.days[T]]);
     let twice = stocks_asked(&exchange, from)
         .into_iter()
@@ -239,6 +300,14 @@ fn a_version_that_only_lacks_the_manifest_is_completed_as_it_was_asked_for() {
 
         let from = sent(&exchange);
         let (evening, other) = (exchange.evening(T), asked(3, &list()));
+        let stocks = read_version(&home.root, 1).unwrap().codes as usize;
+        let written = Left {
+            stocks,
+            already: stocks,
+            factors: 0,
+            written: true,
+        };
+        assert_eq!(left(&home.root, &other, evening), Some(written));
         let done = exchange
             .build_at(&home, evening, &other, Arc::<Listener>::default())
             .unwrap();
@@ -297,6 +366,7 @@ fn a_plan_that_is_gone_or_damaged_begins_with_today_and_a_newer_one_is_left_alon
             Some(text) => fs::write(home.root.join(BUILD), text).unwrap(),
         }
         assert_eq!(unfinished(&home.root).unwrap(), Some(Unfinished::Downloading(None)));
+        assert_eq!(left(&home.root, &asked(1, &list()), exchange.morning(T + 1)), None);
         assert_eq!(build(&home, T + 1).unwrap().restarted, Some(Restarted::Lost));
         assert_eq!(home.span(), (0, T), "yesterday is the last day");
     }
