@@ -351,9 +351,9 @@ fn table(fields: &[&str], rows: Vec<Vec<String>>) -> Table {
     }
 }
 
-/// The last n weekdays up to 2026-12-31.
+/// The last n weekdays up to 2025-12-31: `wq fake-baostock` has a year of days after them for `wq op data_update`.
 fn weekdays(n: usize) -> Vec<i32> {
-    let last = parse_iso("2026-12-31").unwrap();
+    let last = parse_iso("2025-12-31").unwrap();
     let mut days: Vec<i32> = (0..).map(|k| last - k).filter(|d| (d + 3) % 7 < 5).take(n).collect();
     days.reverse();
     days
