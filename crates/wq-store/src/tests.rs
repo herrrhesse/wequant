@@ -17,7 +17,7 @@ use crate::read::{Matrix, Security, Store, read_manifest, read_version};
 use crate::roles::{RollbackTo, clear_reliable, rollback, set_reliable};
 use crate::validate::{Level, Options, Report, validate, validate_with};
 use crate::views;
-use crate::write::{Stop, VersionMeta, Writer};
+use crate::write::{Stop, VersionMeta, Writer, year_ranges};
 use crate::{Code, Error, code_bytes};
 
 mod clean;
@@ -274,9 +274,14 @@ impl Sample {
     /// The market as it stood after its first rows trading days: the calendar, every grid and the index's bars end
     /// there, and the factors with it.
     fn first(&self, rows: usize) -> Sample {
-        fn cut<T: Copy>(m: &Matrix<T>, rows: usize) -> Matrix<T> {
-            let columns = (0..m.cols()).flat_map(|c| m.data()[c * m.rows()..c * m.rows() + rows].iter().copied());
-            Matrix::new(rows, m.cols(), columns.collect())
+        self.on(&(0..rows).collect::<Vec<_>>())
+    }
+
+    /// The market with only these rows' trading days.
+    fn on(&self, rows: &[usize]) -> Sample {
+        fn cut<T: Copy>(m: &Matrix<T>, rows: &[usize]) -> Matrix<T> {
+            let columns = (0..m.cols()).flat_map(|c| rows.iter().map(move |&row| m.get(row, c)));
+            Matrix::new(rows.len(), m.cols(), columns.collect())
         }
         let grids = self.grids.iter().map(|(&name, grid)| {
             let grid = match grid {
@@ -288,9 +293,9 @@ impl Sample {
             };
             (name, grid)
         });
-        let last = self.calendar[rows - 1];
+        let last = self.calendar[rows[rows.len() - 1]];
         Sample {
-            calendar: self.calendar[..rows].to_vec(),
+            calendar: rows.iter().map(|&row| self.calendar[row]).collect(),
             codes: self.codes.clone(),
             grids: grids.collect(),
             factors: self.factors.iter().copied().filter(|f| f.1 <= last).collect(),
@@ -606,6 +611,84 @@ fn a_second_version_reuses_unchanged_blocks_and_the_axis_grows() {
     // The axis only grows.
     let mut writer = Writer::begin(dir.path()).unwrap();
     assert!(matches!(writer.put_codes(&first.codes[1..]), Err(Error::Invalid(_))));
+}
+
+/// The sample's "open" put with only its last year's cells, the two before as the base has them.
+fn carry_open(sample: &mut Sample, writer: &mut Writer) -> crate::Result<()> {
+    let (_, last) = year_ranges(&sample.calendar).pop().unwrap();
+    let (open, codes) = (sample.i32("open"), 0..CODES.len());
+    let cells = codes.flat_map(|c| open.column(c)[last.clone()].to_vec()).collect();
+    let cells = Matrix::new(last.len(), CODES.len(), cells);
+    writer.put_years("open", &[None, None, Some(&cells)])
+}
+
+/// Three versions after the first, each with other cells in its last year alone: the first is cleaned up by then, but
+/// not the files of its years before.
+#[test]
+fn years_carried_over_are_the_blocks_a_whole_field_makes_and_stay_with_the_versions_that_use_them() {
+    let dir = TempDir::new("carried");
+    let mut sample = Sample::new(17);
+    sample.commit(dir.path(), "first_build");
+    let last = sample.calendar.len() - 1;
+    for id in 2..=4 {
+        sample.i32("open").set(last, 0, 9_000 + id);
+        let mut writer = Writer::begin(dir.path()).unwrap();
+        sample.put(&mut writer);
+        carry_open(&mut sample, &mut writer).unwrap();
+        writer.commit(meta("daily_update")).unwrap();
+        let whole = TempDir::new("carried-whole");
+        sample.commit(whole.path(), "first_build");
+        let of = |root: &Path, id: u64| read_version(root, id).unwrap().grid["open"].clone();
+        assert_eq!(of(dir.path(), id as u64), of(whole.path(), 1));
+        assert_reads(dir.path(), &sample);
+        clean(&validate(dir.path()));
+    }
+    assert!(!dir.path().join("versions/1.json").exists());
+}
+
+#[test]
+fn a_year_whose_file_is_not_what_was_written_is_not_carried_over() {
+    let flipped = |path: &Path| {
+        let mut bytes = fs::read(path).unwrap();
+        *bytes.last_mut().unwrap() ^= 1;
+        fs::write(path, bytes).unwrap();
+    };
+    let cut = |path: &Path| fs::write(path, &fs::read(path).unwrap()[..100]).unwrap();
+    let gone = |path: &Path| fs::remove_file(path).unwrap();
+    for damage in [&flipped as &dyn Fn(&Path), &cut, &gone] {
+        let dir = fresh("carried-damaged");
+        let path = dir.path().join(block(dir.path(), "open", 2024));
+        let mut writer = Writer::begin(dir.path()).unwrap();
+        let mut sample = Sample::new(29);
+        sample.put(&mut writer);
+        damage(&path);
+        let refused = carry_open(&mut sample, &mut writer).unwrap_err();
+        assert_eq!(refused.path(), Some(&*path), "{refused}");
+    }
+}
+
+/// The base lacks one trading day of 2024. The others lack the one after it, none, or that one and the year's last.
+#[test]
+fn a_year_is_carried_over_only_with_the_base_s_days() {
+    let dir = TempDir::new("carried-days");
+    let whole = Sample::new(23);
+    let (_, year) = year_ranges(&whole.calendar)[1].clone();
+    let without = |gaps: &[usize]| {
+        let rows: Vec<usize> = (0..whole.calendar.len()).filter(|row| !gaps.contains(row)).collect();
+        whole.on(&rows)
+    };
+    let gap = year.start + 5;
+    without(&[gap]).commit(dir.path(), "first_build");
+    let carried = |sample: Sample| {
+        let mut writer = Writer::begin(dir.path()).unwrap();
+        writer.put_calendar(&sample.calendar).unwrap();
+        writer.put_codes(&sample.codes).unwrap();
+        writer.put_years::<i32>("open", &[None, None, None])
+    };
+    carried(without(&[gap])).unwrap();
+    for gaps in [&[gap + 1][..], &[], &[gap, year.end - 1]] {
+        assert!(matches!(carried(without(gaps)), Err(Error::Invalid(_))), "{gaps:?}");
+    }
 }
 
 #[test]
