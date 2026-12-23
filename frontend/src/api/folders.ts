@@ -12,7 +12,7 @@ import { call, notPorted } from "./http";
 import { IPC } from "./transport";
 
 export type { FolderCheck, FolderKind, FolderState } from "./folderCheck";
-export { buildBytes } from "./folderCheck";
+export { buildSpace } from "./folderCheck";
 
 function folderCheck(path: string, signal?: AbortSignal): Promise<FolderCheck> {
   return call("folder_check", { path }, signal);

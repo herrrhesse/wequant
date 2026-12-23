@@ -4,7 +4,7 @@ import { useCall, useCallMutation } from "../../api/client";
 import { saveText } from "../../api/files";
 import { finished } from "../../api/jobs";
 import type { BuildResult, OwnImported } from "../../api/types.gen";
-import { buildBytes, useFolderCheck } from "../../api/folders";
+import { buildSpace, useFolderCheck } from "../../api/folders";
 import { FolderPicker, FolderProblem } from "../../components/FolderPicker";
 import { about, fillYears, JobBar } from "../../components/JobBar";
 import { Problem, ReadFailed } from "../../components/Problem";
@@ -58,7 +58,7 @@ export function SourceStep(props: {
   // Building and importing go into an empty or new folder (the backend switches to it, making it when missing); a
   // folder with WeQuant data is used as it is (folder.ts).
   const unfinished = ctx.job?.kind === "data_build" && ctx.job.state !== "succeeded";
-  const view = folderView({ check: here.check, source, current, hasData: status.has_data, unfinished, need: buildBytes(estimate.data) });
+  const view = folderView({ check: here.check, source, current, hasData: status.has_data, unfinished, space: buildSpace(estimate.data), years, backfill });
   const unnamed = source === "baostock" && pick.choice === "stocks" && !pick.poolName.trim();
   const blocked = !!view.blocked || unnamed;
   const next = async () => {
