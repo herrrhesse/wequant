@@ -561,6 +561,37 @@ fn an_update_after_the_pieces_makes_the_build_of_all_days() {
     }
 }
 
+/// 600040.SH is out of the index on the third day alone. The list's one stock has its first row on the sixth:
+/// a build of the list, or a backfill of it, asks for the days before too, and gets none.
+#[test]
+fn a_member_that_was_out_before_the_version_s_first_day_was_out_in_every_piece() {
+    let late = Stock {
+        listed: Some(5),
+        ..stock("300010.SZ")
+    };
+    let market = Market {
+        stocks: vec![stock("600010.SH"), stock("600040.SH"), late],
+        lists: vec![
+            (0, vec!["600010.SH", "600040.SH"]),
+            (2, vec!["600010.SH"]),
+            (3, vec!["600010.SH", "600040.SH"]),
+        ],
+        ..market()
+    };
+    let whole = Home::built(&market, &scope(&[CSI300], &["300010.SZ"]), 0..DAYS).holds();
+    let list = scope(&[], &["300010.SZ"]);
+    let built = Home::built(&market, &list, 0..DAYS);
+    let filled = Home::built(&market, &list, 7..DAYS);
+    filled.backfill(0);
+    for (home, how) in [(built, "built"), (filled, "backfilled")] {
+        assert_eq!(home.span().0, 5, "{how}");
+        home.extend(&index(), 0);
+        home.backfill(3);
+        home.backfill(0);
+        assert_same(&home, &whole, how);
+    }
+}
+
 /// The merge the last version is from, as the version tells it.
 fn told(home: &Home) -> Value {
     let doc = read_version(&home.root, home.store().id()).unwrap();

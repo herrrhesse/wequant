@@ -1212,14 +1212,19 @@ def late_build(m: Market) -> list[Step]:
     """A build of two listed stocks with rows from the third day and none on the last (not published yet): the calendar,
     the index bars and the member spans end with them, and the scope starts on their first day. The two rows of that
     day differ, so neither is kept, and 688020.SH has no others: the day is in the calendar, the stock's factors are
-    asked for."""
+    asked for. 600020.SH is out of the index on the second day, which is not in the calendar: it has two spans."""
     days = HISTORY[:12]
     m.close |= {"688010.SH": 40_000, "688020.SH": 50_000}
     rows = [m.traded("688010.SH", day) for day in days[3:-1]]
     differing = [m.traded("688020.SH", days[2]), m.traded("688020.SH", days[2])]
     bars = index_table("000300.SH", *(index_row("000300.SH", day, 3_500_000) for day in days))
-    lists = {"000300.SH": {days[0]: member_list(days[0].isoformat(), "600010.SH", "600020.SH")}}
-    lists["000300.SH"][days[-1]] = member_list(days[-1].isoformat(), "600010.SH", "600030.SH")
+    members = {
+        days[0]: ("600010.SH", "600020.SH"),
+        days[1]: ("600010.SH",),
+        days[2]: ("600010.SH", "600020.SH"),
+        days[-1]: ("600010.SH", "600030.SH"),
+    }
+    lists = {"000300.SH": {day: member_list(day.isoformat(), *codes) for day, codes in members.items()}}
     step = Step(
         days,
         adjust_factor={"688010.SH": factors()},

@@ -50,7 +50,7 @@ from wequant.data.indexes import OFFERED, stored_as
 from wequant.data.members import spans_from_lists
 from wequant.data.merge.plan import apply_merge, plan_merge
 from wequant.data.raw import BaoStockRaw
-from wequant.data.schema import TABLES
+from wequant.data.schema import DATA_ISSUES, TABLES
 from wequant.data.scope import Layer, Scope, as_meta, reach, widen
 from wequant.data.sources.baostock import HISTORY_FIELDS, to_baostock
 from wequant.data.store import Store
@@ -131,17 +131,23 @@ def merge(store: Store, raw_root: Path, task: Task) -> pl.DataFrame:
     traded = any(row["volume"] not in ("", "0") for found, _ in screened.values() for row in found.rows)
     if not (fetched or extending) or (first and not traded):
         raise Stop("no_bars", "no stock has a bar in the days")
+    found = [s for s, _ in screened.values()]
+    held = [] if first else store.read_table("calendar")["date"].to_list()
+    calendar = sorted({*held, *fetched})
+    rows = _on_trading_days([row for s in found for row in s.issues], calendar)
     if not seen:  # a scope whose stocks did not trade then
         years = {"first_year": task.days[0].year, "last_year": task.days[-1].year, "days": 0}
-        store.commit(as_meta(task.layers), reason=task.kind, reason_params={"name": task.name} | years)
+        store.commit(
+            as_meta(task.layers),
+            upsert={"data_issues": pl.DataFrame(rows, schema=DATA_ISSUES.schema)},
+            reason=task.kind,
+            reason_params={"name": task.name} | years,
+        )
         return pl.DataFrame(schema=preclose.SOURCES)
     until = (fetched or task.days)[-1]
     codes, bad = sorted(seen), _unusable(inputs, sorted(seen))
     stored = set() if first else set(store.read_table("adj_factor", columns=["code"])["code"])
     rebuilt = [code for code in codes if code not in bad or code not in stored]
-    found = [s for s, _ in screened.values()]
-    calendar = sorted({*([] if first else store.read_table("calendar")["date"]), *fetched})
-    rows = _on_trading_days([row for s in found for row in s.issues], calendar)
     rows += [_factor_issue(code, check, row, calendar[-1], source) for code, (check, row) in bad.items()]
     cells = _cells(s.dropped for s in found), _cells(s.no_status for s in found)
     daily = _daily(found, source, FIELDS).sort("date", "code")
@@ -163,7 +169,8 @@ def merge(store: Store, raw_root: Path, task: Task) -> pl.DataFrame:
                 other = _other_tables(plan, inputs, fetched or task.days, source)
                 other = [row | {"date": calendar[-1]} if row["table"] == "securities" else row for row in other]
                 if task.spans:
-                    plan.replace["index_members"] = _members(store, _through(task.spans[0], until), fetched)
+                    new = _through(task.spans[0], until)
+                    plan.replace["index_members"] = new if first else _members(store, new, held[0])
                     other += task.spans[1]
                     reason, params = _reason(first, fetched)
                 if task.layers:
@@ -200,18 +207,18 @@ def _passes(
     return [*([(new, None)] if new else []), *((list(window), codes) for window, codes in alike.items())]
 
 
-def _members(store: Store, new: pl.DataFrame, fetched: list[dt.date]) -> pl.DataFrame:
-    """The version's index_members with those of the days before it, spans that touch or overlap made one."""
-    calendar = sorted({*store.read_table("calendar")["date"], *fetched})
-    joined: list[dict] = []
-    for span in pl.concat([store.read_table("index_members"), new]).unique().sort(pl.all()).to_dicts():
-        last = joined[-1] if joined else None
-        same = last and (last["index_code"], last["code"]) == (span["index_code"], span["code"])
-        if same and span["start_date"] <= min((day for day in calendar if day > last["end_date"]), default=dt.date.max):
-            last["end_date"] = max(last["end_date"], span["end_date"])
-        else:
-            joined.append(span)
-    return pl.DataFrame(joined, schema=new.schema)
+def _members(store: Store, new: pl.DataFrame, first: dt.date) -> pl.DataFrame:
+    """The index_members of the version whose first day was first, with those new of the days before it: a member on
+    that day and the trading day before it has one span over both. What the version had of days before its first, on
+    which no stock had a row, new tells anew."""
+    member, stored = ["index_code", "code"], store.read_table("index_members")
+    stored = stored.filter(pl.col("end_date") >= first).with_columns(pl.col("start_date").clip(lower_bound=first))
+    before = max(day for day in store.read_table("calendar")["date"] if day < first)
+    on_first = stored.filter(pl.col("start_date") == first).select(*member, until="end_date")
+    on_both = new.filter(pl.col("end_date") == before).join(on_first, on=member)
+    grown = on_both.with_columns(end_date="until").select(new.columns)
+    rest = stored.join(on_both.with_columns(start_date=pl.lit(first)), on=[*member, "start_date"], how="anti")
+    return pl.concat([new.join(on_both, on=[*member, "start_date"], how="anti"), grown, rest]).sort(pl.all())
 
 
 def _forget_factors(store: Store, base: dict[str, pl.DataFrame], codes: set[str]) -> None:

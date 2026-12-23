@@ -358,7 +358,7 @@ impl<'a> Histories<'a> {
         record.extend(found);
         let (index_bars, found) = self.index_bars(&own)?;
         record.extend(found);
-        let members = self.members(&own, &calendar)?;
+        let members = self.members(&own)?;
 
         let after = renewed(&mut grids, &bar_rows, &ranges);
         let wanted = |row, col: usize| ranges[col].contains(&row) || after.contains(&(row, col));
@@ -445,13 +445,16 @@ impl<'a> Histories<'a> {
         Ok((bars, issues))
     }
 
-    /// The version's index members with those of the days.
-    fn members(&mut self, own: &[i32], calendar: &[i32]) -> Result<Vec<Span>> {
-        let stored = self.store.map(members::stored).transpose()?.unwrap_or_default();
+    /// The version's index members with those the lists of the days give, own the ones with a row.
+    fn members(&mut self, own: &[i32]) -> Result<Vec<Span>> {
         let new = std::mem::take(&mut self.members);
-        Ok(match own.last().filter(|_| !new.is_empty()) {
-            Some(&last) => members::with_earlier(stored, members::through(new, last), calendar),
-            None => stored,
+        let Some(store) = self.store else {
+            return Ok(members::through(new, own[own.len() - 1]));
+        };
+        let stored = members::stored(store)?;
+        Ok(match self.kind {
+            Kind::Earlier => members::with_earlier(stored, new, (own[own.len() - 1], store.calendar()[0])),
+            _ => stored,
         })
     }
 
