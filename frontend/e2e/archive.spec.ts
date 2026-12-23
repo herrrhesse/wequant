@@ -60,7 +60,16 @@ test("归档 puts a strategy away at once; 撤销 brings back the last one only;
   await expect(said(page)).toHaveCount(0);
   await expect(fold(page)).toHaveText(/已归档（1）/);
 
+  // Restoring another one leaves what was said of the last one archived, with its 撤销.
   await card(page, c.name).getByRole("button", { name: "归档" }).click();
+  await expect(said(page)).toContainText(`已归档“${c.name}”`);
+  await fold(page).click();
+  await put(page).getByRole("listitem").filter({ hasText: a.name }).getByRole("button", { name: "恢复" }).click();
+  await expect(card(page, a.name)).toBeVisible();
+  await expect(said(page)).toContainText(`已归档“${c.name}”`);
+  await expect(said(page).getByRole("button", { name: "撤销" })).toBeEnabled();
+  await card(page, a.name).getByRole("button", { name: "归档" }).click();
+  await expect(said(page)).toContainText(`已归档“${a.name}”`);
   await said(page).getByRole("button", { name: "知道了" }).click();
   await expect(said(page)).toHaveCount(0);
   await page.reload();

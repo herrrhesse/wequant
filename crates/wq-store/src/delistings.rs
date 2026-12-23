@@ -1,6 +1,7 @@
 //! How meta/securities classifies a code that left the market (wequant.data.delistings), and the user's overrides
 //! file that corrects the rule: where it lives in a data directory and the digest a version records of it.
 
+use std::io::ErrorKind;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -34,13 +35,14 @@ pub struct Delisting {
     pub source: Option<String>,
 }
 
-/// The overrides file's bytes under root, None without one.
+/// The overrides file's bytes under root, None without one; an error where the system does not let it be looked for.
 pub fn overrides_bytes(root: &Path) -> Result<Option<Vec<u8>>> {
     let path = root.join(OVERRIDES);
-    if !path.is_file() {
-        return Ok(None);
+    match std::fs::metadata(&path) {
+        Ok(found) if found.is_file() => std::fs::read(&path).at(&path).map(Some),
+        Err(error) if !matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Err(error).at(&path),
+        _ => Ok(None),
     }
-    std::fs::read(&path).at(&path).map(Some)
 }
 
 /// The digest a version records of the overrides file's bytes: their sha256, None without a file.

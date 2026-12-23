@@ -28,6 +28,10 @@ pub enum Stop {
     Overrides { problem: String },
     /// A file of the data directory has another format number than this WeQuant reads and writes.
     OtherFormat { path: PathBuf, found: u64, reads: u32 },
+    /// The data directory holds versions but no manifest.json.
+    NoManifest { root: PathBuf },
+    /// manifest.json or a folder of the data directory is a link.
+    Linked { path: PathBuf },
 }
 
 impl Stop {
@@ -44,6 +48,8 @@ impl Stop {
             Stop::StalePlan { .. } => "stale_plan",
             Stop::Overrides { .. } => "overrides",
             Stop::OtherFormat { .. } => "other_format",
+            Stop::NoManifest { .. } => "no_manifest",
+            Stop::Linked { .. } => "linked",
         }
     }
 }
@@ -104,6 +110,16 @@ impl fmt::Display for Stop {
                 "这个数据目录是更新的 WeQuant 写的（{} 是格式 {found}，这个 WeQuant 读写格式 {reads}），不能在上面更新：请先更新 WeQuant",
                 path.display()
             ),
+            Stop::NoManifest { root } => write!(
+                f,
+                "数据文件夹 {} 里有数据，但是 manifest.json 不见了，分不出哪些数据要保留：请先从备份恢复 manifest.json；确定不要这些数据，就换一个空文件夹重新建库",
+                root.display()
+            ),
+            Stop::Linked { path } => write!(
+                f,
+                "{} 是指向别处的链接，这样的数据文件夹只能读，不能更新或清理，以免改动或删掉别处的文件：请把链接换成它指向的文件或文件夹本身",
+                path.display()
+            ),
         }?;
         f.write_str("；数据库没有改动")
     }
@@ -137,6 +153,8 @@ impl From<wq_store::Error> for MergeError {
     fn from(error: wq_store::Error) -> MergeError {
         match error {
             wq_store::Error::OtherFormat { path, found, reads, .. } => Stop::OtherFormat { path, found, reads }.into(),
+            wq_store::Error::NoManifest { root } => Stop::NoManifest { root }.into(),
+            wq_store::Error::Linked { path } => Stop::Linked { path }.into(),
             error => MergeError::Store(error),
         }
     }

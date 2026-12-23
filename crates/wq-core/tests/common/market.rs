@@ -89,6 +89,7 @@ impl Grids {
             col,
             day: parse_iso(day),
             approximate,
+            last_bar: None,
             kind: kind.into(),
         });
     }
@@ -147,6 +148,7 @@ fn delisted(found: &Json) -> Delisted {
         col: usize::try_from(found[0].as_u64().unwrap()).unwrap(),
         day: (!found[1].is_null()).then(|| day(&found[1])),
         approximate: found[2].as_bool().unwrap(),
+        last_bar: None,
         kind: found[3].as_str().unwrap().into(),
     }
 }

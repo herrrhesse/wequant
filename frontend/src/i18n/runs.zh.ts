@@ -263,6 +263,8 @@ export const problem = {
     strategy_import: "没有导入",
     strategy_import_preview: "没有导入",
     strategy_list: "策略列表读不出来",
+    storage_usage: "没有统计",
+    storage_cleanup: "没有清理",
   } as Record<string, string>,
   notFound: "找不到",
   locked: "数据库正被另一个任务使用（例如更新数据），稍后再试",
