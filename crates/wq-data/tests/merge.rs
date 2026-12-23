@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::Value;
-use wq_data::merge::{self, Build, BuildInput, CHECKS, CONFLICTS, KINDS, MergeError, Params, RawInput, Refill};
+use wq_data::merge::{
+    self, CHECKS, CONFLICTS, Histories, HistoryInput, KINDS, MergeError, Params, RawInput, Refill, Wanted,
+};
 use wq_source::Table;
 use wq_store::date::parse_iso;
 use wq_store::delistings;
@@ -94,28 +96,58 @@ struct Step {
     stop: Option<String>,
     /// The days are the version's: refill them.
     refill: bool,
-    build: Option<FirstBuild>,
+    fed: Option<Fed>,
 }
 
-/// The first version of an empty home: its scope, the stocks the reference picks for it, each one's history.
-struct FirstBuild {
-    scope: Scope,
-    stocks: Vec<String>,
+/// A merge of histories: which one, the stocks and days the reference reads for it, each stock's rows and the member
+/// lists.
+struct Fed {
+    kind: Fill,
+    stocks: Vec<Wanted>,
     histories: BTreeMap<String, Table>,
     members: BTreeMap<String, BTreeMap<i32, Table>>,
 }
 
-impl FirstBuild {
-    fn read(value: &Value, raw: &Path) -> FirstBuild {
-        let scope = &value["scope"];
-        let all = scope["all"].as_bool().unwrap();
+/// Over the step's days, from its first or up to its last.
+enum Fill {
+    /// The first version of an empty home, of this scope.
+    First(Scope),
+    /// The days before the version's first.
+    Backfill,
+    /// The stocks of a scope of this name, from a day on.
+    Extend(Scope, String),
+    /// New members, after an update of the days after them.
+    Join,
+}
+
+impl Fed {
+    fn read(value: &Value, raw: &Path) -> Fed {
+        let scope = || {
+            let scope = &value["scope"];
+            let all = scope["all"].as_bool().unwrap();
+            Scope::new(all, &texts(&scope["indexes"]), &texts(&scope["stocks"])).unwrap()
+        };
         let asked = fs::read_dir(raw.join("members_on"))
             .into_iter()
             .flatten()
             .map(|e| e.unwrap().path());
-        FirstBuild {
-            scope: Scope::new(all, &texts(&scope["indexes"]), &texts(&scope["stocks"])).unwrap(),
-            stocks: texts(&value["stocks"]),
+        let day = |value: &Value| parse_iso(value.as_str().unwrap()).unwrap();
+        let stocks = value["stocks"].as_array().unwrap().iter();
+        Fed {
+            kind: match value["kind"].as_str().unwrap() {
+                "first_build" => Fill::First(scope()),
+                "backfill" => Fill::Backfill,
+                "extend" => Fill::Extend(scope(), value["name"].as_str().unwrap().to_string()),
+                "join" => Fill::Join,
+                kind => panic!("histories of kind {kind}"),
+            },
+            stocks: stocks
+                .map(|stock| Wanted {
+                    code: stock["code"].as_str().unwrap().to_string(),
+                    first: day(&stock["first"]),
+                    last: day(&stock["last"]),
+                })
+                .collect(),
             histories: tables(&raw.join("history"), str::to_string),
             members: asked
                 .map(|dir| {
@@ -165,7 +197,7 @@ fn step(dir: &Path) -> Step {
         overrides: fs::read_to_string(dir.join("overrides.toml")).ok(),
         stop: merge["stop"].as_str().map(str::to_string),
         refill: merge["refill"].as_bool().unwrap(),
-        build: merge.get("build").map(|build| FirstBuild::read(build, &raw)),
+        fed: merge.get("histories").map(|found| Fed::read(found, &raw)),
     }
 }
 
@@ -196,8 +228,8 @@ fn run(root: &Path, step: &Step) -> Result<u64, MergeError> {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
-    if let Some(first) = &step.build {
-        return merge::commit(root, first_build(root, step, first)?, Some(STAMP.into()));
+    if let Some(found) = &step.fed {
+        return merge::commit(root, fed(root, step, found)?, Some(STAMP.into()));
     }
     let store = Store::open(root).unwrap();
     let plan = if step.refill {
@@ -213,30 +245,42 @@ fn run(root: &Path, step: &Step) -> Result<u64, MergeError> {
     merge::commit(root, plan, Some(STAMP.into()))
 }
 
-/// The plan of a first build, its stocks fed in the order they would be downloaded.
-fn first_build(root: &Path, step: &Step, first: &FirstBuild) -> Result<merge::Plan, MergeError> {
-    let input = BuildInput {
+/// The plan of a merge of histories, its stocks fed in the order they would be downloaded.
+fn fed(root: &Path, step: &Step, fed: &Fed) -> Result<merge::Plan, MergeError> {
+    let basic = step.raw.stock_basic.clone().unwrap_or_default();
+    let input = HistoryInput {
         client: step.raw.client.clone(),
-        stock_basic: step.raw.stock_basic.clone().unwrap(),
+        stock_basic: basic.clone(),
         index_bars: step.raw.index_bars.clone(),
-        members: first.members.clone(),
+        members: fed.members.clone(),
     };
-    let picked = merge::stocks(&first.scope, &step.params.days, &input)?;
-    assert_eq!(picked, first.stocks, "the stocks the scope picks");
-    let mut build = Build::begin(root, &first.scope, &step.params.days, input)?;
-    assert_eq!(build.stocks(), picked);
-    for code in &picked {
-        if let Some(history) = first.histories.get(code) {
-            build.stock(code, history)?;
+    let (days, client) = (&step.params.days, step.raw.client.as_str());
+    let store = (!matches!(fed.kind, Fill::First(_))).then(|| Store::open(root).unwrap());
+    let store = || store.as_ref().unwrap();
+    let mut histories = match &fed.kind {
+        Fill::First(scope) => Histories::first_build(root, scope, days, input)?,
+        Fill::Backfill => Histories::earlier(store(), days, input)?,
+        Fill::Extend(scope, name) => Histories::widening(store(), (scope, name), days[0], (basic, client))?,
+        Fill::Join => {
+            Histories::joining(store(), *days.last().unwrap(), (step.raw.stock_basic.clone(), client))?.unwrap()
+        }
+    };
+    assert_eq!(histories.stocks(), fed.stocks, "the stocks and days to read");
+    for stock in &fed.stocks {
+        if let Some(history) = fed.histories.get(&stock.code) {
+            histories.stock(&stock.code, history)?;
         }
     }
-    build.finish(&step.raw.factors)
+    histories.finish(&step.raw.factors)
 }
 
 /// What a step's version says it was made for.
 fn reason(step: &Step) -> &'static str {
-    match (&step.build, step.refill) {
-        (Some(_), _) => "first_build",
+    match (step.fed.as_ref().map(|fed| &fed.kind), step.refill) {
+        (Some(Fill::First(_)), _) => "first_build",
+        (Some(Fill::Backfill), _) => "history_backfill",
+        (Some(Fill::Extend(..)), _) => "scope_extend",
+        (Some(Fill::Join), _) => "members_joined",
         (None, true) => "refill",
         (None, false) => "daily_update",
     }
@@ -359,7 +403,12 @@ fn scope_of(root: &Path, version: u64) -> Value {
 #[test]
 fn the_export_and_the_reference_keep_the_scope_of_the_home() {
     let mut scoped = 0;
-    for scenario in scenarios().into_iter().filter(|s| s.join("scope.json").is_file()) {
+    let widened = |scenario: &Path| {
+        let fed = steps(scenario).into_iter().filter_map(|step| step.fed);
+        fed.into_iter().any(|fed| matches!(fed.kind, Fill::Extend(..)))
+    };
+    let homes = scenarios().into_iter().filter(|s| s.join("scope.json").is_file());
+    for scenario in homes.filter(|s| !widened(s)) {
         let home = json(&scenario.join("scope.json"));
         assert_eq!(scope_of(&scenario.join("base"), 1), home, "{}", scenario.display());
         let expected = scenario.join("expected");
@@ -420,19 +469,19 @@ fn a_first_build_is_a_sound_version_named_by_its_last_day() {
     assert!(wq_store::validate(&scratch.0).ok());
 }
 
-/// A row dropped for its date or its code is recorded on a trading day of the version, whatever day it is about: the
-/// last one before that day, the first one without any before.
+/// A row dropped for its date or its code is recorded on a trading day of the version, whatever day it is about: its
+/// own, else the last one before it, else the first.
 #[test]
 fn a_first_build_records_a_dropped_row_on_a_trading_day() {
     let scenario = fixtures().join("build-late"); // rows from 2026-09-23 on, none on the last day yet
     for (name, date, code, recorded) in [
         ("no-date", "2026/11/02", "sh.688010", "2026-10-05"),
         ("unpublished", "2026-10-06", "sh.600000", "2026-10-05"),
-        ("between", "2026-09-29", "sh.600000", "2026-09-28"),
+        ("between", "2026-09-29", "sh.600000", "2026-09-29"),
         ("before", "2026-09-21", "sh.600000", "2026-09-23"),
     ] {
         let mut step = steps(&scenario).remove(0);
-        let histories = &mut step.build.as_mut().unwrap().histories;
+        let histories = &mut step.fed.as_mut().unwrap().histories;
         let rows = &mut histories.get_mut("688010.SH").unwrap().rows;
         rows.retain(|row| row[0] != date); // no stock has a row of its own on that day
         let mut odd = rows[0].clone();

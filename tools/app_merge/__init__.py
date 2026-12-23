@@ -4,7 +4,8 @@
     screen.py      one day's snapshot rows checked: skipped and recorded, never a stop
     factors.py     the factor data of the codes to rebuild checked
     reference.py   merge(store, raw_root, days, factor_codes): wequant's plan_merge with the App's rules around it
-    build.py       build(store, raw_root, days, scope): the first version, from each stock's own history
+    scope.py       which days of which stocks the data scope owes
+    histories.py   the first version, earlier years, a wider scope and new members, from stocks' histories
 
 python -m tools.fixtures merge writes the synthetic cases (tools.diff.merge_fixtures).
 """

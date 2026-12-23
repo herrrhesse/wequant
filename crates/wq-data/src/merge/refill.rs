@@ -22,7 +22,10 @@ use super::grid::Grids;
 use super::issues::{self, issue};
 use super::securities::Spans;
 use super::snapshot::{self, Bar, Row, Status};
-use super::{Base, Merged, Plan, codes, conclude, factors, indexes, members, preclose, spans, stored_factors};
+use super::{
+    Base, Merged, Plan, Written, before_first_bar, codes, conclude, factors, indexes, members, preclose, spans,
+    stored_factors,
+};
 
 const VOLUME_RTOL: f64 = 1e-6; // wequant.data.merge.audit: the seed's volumes carry float32 rounding below this
 const VOLUME_ATOL: i64 = 100; // shares: one lot
@@ -162,11 +165,16 @@ impl<'a> Refill<'a> {
             bar_rows,
             overrides: self.overrides,
         };
+        let written = Written {
+            rows: &rows,
+            ranges: None,
+            dropped: &self.dropped,
+        };
         conclude(
             Base::of(self.store)?,
             merged,
             self.record,
-            (&rows, &self.dropped),
+            written,
             Some(&self.source),
             (reason, meta),
         )
@@ -232,19 +240,8 @@ impl<'a> Refill<'a> {
             }
             _ if !r.dropped => {
                 let first = span.map(|(first, _)| self.calendar[first]);
-                let detail = dumps(&[
-                    ("first_date", issues::day(first)),
-                    ("tradestatus", Json::Int(status.tradestatus.into())),
-                ]);
-                let found = issue(
-                    "daily_status",
-                    &r.code,
-                    day,
-                    "before_first_bar",
-                    "status_dropped",
-                    Some(detail),
-                    &self.source,
-                );
+                let first = issues::day(first);
+                let found = before_first_bar(&r.code, day, first, status.tradestatus, &self.source);
                 self.record.push(found);
             }
             _ => {}

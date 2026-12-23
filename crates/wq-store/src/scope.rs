@@ -120,6 +120,20 @@ impl Scope {
         }
     }
 
+    /// The stocks of both.
+    pub fn union(&self, other: &Scope) -> Scope {
+        if self.all || other.all {
+            return Scope::every_stock();
+        }
+        let both = |a: &[String], b: &[String]| [a, b].concat();
+        Scope::new(
+            false,
+            &both(&self.indexes, &other.indexes),
+            &both(&self.stocks, &other.stocks),
+        )
+        .expect("two scopes the App has")
+    }
+
     /// Every stock of self is in other's.
     pub fn within(&self, other: &Scope) -> bool {
         let subset = |a: &[String], b: &[String]| a.iter().all(|x| b.contains(x));
@@ -163,6 +177,28 @@ pub fn held(doc: &VersionDoc) -> Result<Vec<Layer>, String> {
         (None, None) => Err("the version has no trading day".into()),
         (scope, first) => layers(scope.as_ref(), first.unwrap_or(0)),
     }
+}
+
+/// The first day from which the layers hold added's stocks; None when no layer does.
+pub fn reach(found: &[Layer], added: &Scope) -> Option<i32> {
+    let holding = found.iter().filter(|layer| added.within(&layer.scope));
+    holding.map(|layer| layer.since).min()
+}
+
+/// The layers once added's stocks have bars from since on, a day the layers hold: every layer from since on holds them
+/// too (one starts there if none does), and of layers with the same scope only the one reaching back furthest stays.
+pub fn widen(found: &[Layer], added: &Scope, since: i32) -> Vec<Layer> {
+    let mut days: Vec<i32> = found.iter().map(|layer| layer.since).chain([since]).collect();
+    days.sort_unstable_by(|a, b| b.cmp(a)); // widest first
+    let mut layers: Vec<Layer> = Vec::new();
+    for day in days {
+        let held = found.iter().find(|layer| layer.since <= day);
+        let held = &held.expect("a day the layers hold").scope;
+        let scope = if day >= since { held.union(added) } else { held.clone() };
+        layers.pop_if(|last| last.scope == scope);
+        layers.push(Layer { scope, since: day });
+    }
+    layers
 }
 
 /// For each strategy scope code the layers cover (all, the offered indexes, the legacy ones, in that order), the first
@@ -210,4 +246,67 @@ fn is_code(code: &str) -> bool {
         && bytes[..6].iter().all(u8::is_ascii_digit)
         && bytes[6] == b'.'
         && matches!(&bytes[7..], b"SH" | b"SZ" | b"BJ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CSI300: &str = "000300.SH";
+    const CSI500: &str = "000905.SH";
+
+    fn of(indexes: &[&str], stocks: &[&str]) -> Scope {
+        let owned = |codes: &[&str]| codes.iter().map(|code| code.to_string()).collect::<Vec<_>>();
+        Scope::new(false, &owned(indexes), &owned(stocks)).unwrap()
+    }
+
+    fn layer(scope: Scope, since: i32) -> Layer {
+        Layer { scope, since }
+    }
+
+    #[test]
+    fn a_union_holds_each_stock_of_either_once_and_every_stock_with_every_stock() {
+        let (one, other) = (
+            of(&[CSI300], &["600001.SH", "000002.SZ"]),
+            of(&[CSI500], &["600001.SH"]),
+        );
+        assert_eq!(one.union(&other), of(&[CSI300, CSI500], &["600001.SH", "000002.SZ"]));
+        assert_eq!(other.union(&Scope::every_stock()), Scope::every_stock());
+        assert_eq!(Scope::every_stock().union(&one), Scope::every_stock());
+    }
+
+    /// wequant's tests/test_scope.py, with the days 1 to 3.
+    #[test]
+    fn a_wider_layer_reaching_the_next_ones_first_day_becomes_one_with_it() {
+        let (csi300, both) = (of(&[CSI300], &[]), of(&[CSI300, CSI500], &[]));
+        let held = [layer(both.clone(), 3), layer(csi300.clone(), 1)];
+        let wider = [layer(both.clone(), 2), layer(csi300, 1)];
+        assert_eq!(widen(&held, &both, 2), wider);
+        assert_eq!(widen(&wider, &both, 1), [layer(both, 1)]);
+    }
+
+    #[test]
+    fn stocks_added_from_a_day_inside_a_layer_split_it_there_and_join_the_later_layers() {
+        let (csi300, list) = (of(&[CSI300], &[]), of(&[], &["600001.SH"]));
+        let held = [layer(Scope::every_stock(), 9), layer(csi300.clone(), 1)];
+        let widened = [
+            layer(Scope::every_stock(), 9),
+            layer(csi300.union(&list), 5),
+            layer(csi300, 1),
+        ];
+        assert_eq!(widen(&held, &list, 5), widened);
+    }
+
+    #[test]
+    fn a_scope_reaches_back_to_the_oldest_layer_holding_it() {
+        let (csi300, both) = (of(&[CSI300], &[]), of(&[CSI300, CSI500], &[]));
+        let held = [
+            layer(Scope::every_stock(), 9),
+            layer(both.clone(), 5),
+            layer(csi300.clone(), 1),
+        ];
+        let reaches = [&csi300, &both, &of(&[], &["600001.SH"])].map(|scope| reach(&held, scope));
+        assert_eq!(reaches, [Some(1), Some(5), Some(9)]);
+        assert_eq!(reach(&held[1..], &of(&[], &["600001.SH"])), None);
+    }
 }

@@ -7,13 +7,16 @@ null without one), expected/ (version 1 again, then one version per step), steps
 daily_factor/<day>.json, adjust_factor/<code>.json). A step whose stop names a kind is refused with it and has no
 version. flags.json at the root is the reference's flag table.
 
-A case may start with a first build: base/ is then empty and expected/ has no version before it. The step's merge.json
-has "build": {"scope", "stocks"} (the stocks the scope picks, in the order they are downloaded), its raw/ holds
-history/<code>.json and members_on/<index>/<day>.json instead of daily/ and members/.
+A step may merge histories (tools.app_merge.histories): its merge.json then has "histories": {"kind", "scope", "name",
+"stocks"}, the kind first_build, backfill (both of the step's days), extend (from its first day on) or join (after an
+update of the days after its last) and the stocks as {"code", "first", "last"} in the order they are downloaded. Its
+raw/ holds history/<code>.json, with rows of other days too, and members_on/<index>/<day>.json instead of daily/ and
+members/. A case may start with a first build: base/ is then empty and expected/ has no version before it.
 
 Cases: plain days, factors, the adjustment check, limits, flagged rows, skipped rows and stocks, a chain of two
-updates, derived precloses, updates of narrower data scopes, first builds, and one per stop. Every home but a build's
-holds a Beijing stock the merge leaves alone; some have a data scope (SCOPES), which every version after them keeps.
+updates, derived precloses, updates of narrower data scopes, first builds, earlier history, new members' history, and
+one per stop. Every home but a build's holds a Beijing stock the merge leaves alone; some have a data scope (SCOPES),
+which every version after them keeps or widens.
 
 Synthetic data only, fixed seeds; generated, not committed (D20): uv run python -m tools.fixtures merge.
 """
@@ -22,6 +25,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import shutil
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -31,7 +35,7 @@ import numpy as np
 import polars as pl
 
 from tools.app_export.export import export
-from tools.app_merge import build, flags, tables
+from tools.app_merge import flags, histories, tables
 from tools.app_merge.preclose import half_up_fen
 from tools.app_merge.reference import FACTOR_FIELDS, SNAPSHOT_FIELDS, Stop, merge
 from tools.app_merge.refill import refill
@@ -52,6 +56,7 @@ KEY = ["code", "date"]
 BASE = [d for d in pl.date_range(dt.date(2026, 10, 12), dt.date(2026, 11, 6), eager=True).to_list() if d.weekday() < 5]
 NEW = [dt.date(2026, 11, 9), dt.date(2026, 11, 10), dt.date(2026, 11, 11)]
 BJ = "830010.BJ"
+NAME = "我的股票"  # what the user calls a scope added
 
 
 @dataclass
@@ -85,8 +90,9 @@ class Step:
     overrides: str | None = None  # the overrides file's new text, put in both homes before the step
     stop: str | None = None
     refill: bool = False  # the days are the version's: refill them (tools.app_merge.refill)
-    build: Scope | None = None  # the home is empty: its first build, of this scope (tools.app_merge.build)
-    history: dict[str, Table] = field(default_factory=dict)  # each stock's rows, for a build
+    histories: str | None = None  # a merge of histories: first_build, backfill, extend or join
+    scope: Scope | None = None  # that of a first build, or the one an extend adds
+    history: dict[str, Table] = field(default_factory=dict)  # each stock's rows, of any days
     members_on: dict[str, dict[dt.date, Table]] = field(default_factory=dict)  # each index's lists by the day asked for
 
 
@@ -100,27 +106,30 @@ def write(out: Path) -> None:
 
 
 def _case(out: Path, scratch: Path, seed: int, case: Callable[[Market], list[Step]]) -> None:
-    """Build the base home, export it, then run each step and export the version it makes."""
+    """Build the base home, export it, then run each step and export the version it makes. An export keeps the last
+    versions only: expected/ gathers the files of every one."""
     store = Store(scratch / "home", clock=lambda: STAMP)
+    app = scratch / "app"
     market = Market(seed)
     steps = case(market)
-    if steps[0].build is None:
+    if steps[0].histories != "first_build":
         market.commit(store, SCOPES.get(out.name))
         _json(out / "scope.json", store.manifest().get("scope"))
         _export(store, out / "base", scratch)
-        _export(store, out / "expected", scratch)
+        _export(store, app, scratch)
+        shutil.copytree(app, out / "expected")
     else:
         (out / "base").mkdir(parents=True)
     derived = []  # (code, date, preclose_source) of every preclose the reference derived so far
     for k, step in enumerate(steps, start=1):
         raw = scratch / f"raw-{k}"
-        _write_step(step, raw, out / "steps" / str(k))
+        task = _write_step(step, store, raw, out / "steps" / str(k))
         if step.overrides is not None:
-            for home in (store.home, out / "expected"):
+            for home in (store.home, app, out / "expected"):
                 _put_overrides(home, step.overrides)
         try:
-            if step.build is not None:
-                derived.append(build.build(store, raw, step.days, step.build))
+            if step.histories:
+                derived.append(histories.merge(store, raw, task or _task(step, store, raw)))
             elif step.refill:
                 derived.append(refill(store, raw, step.days))
             else:
@@ -131,7 +140,8 @@ def _case(out: Path, scratch: Path, seed: int, case: Callable[[Market], list[Ste
             continue
         if step.stop is not None:
             raise AssertionError(f"{out.name} step {k} should stop with {step.stop}")
-        _export(store, out / "expected", scratch, pl.concat(derived).unique(KEY, keep="last", maintain_order=True))
+        _export(store, app, scratch, pl.concat(derived).unique(KEY, keep="last", maintain_order=True))
+        shutil.copytree(app, out / "expected", dirs_exist_ok=True)
 
 
 def _put_overrides(home: Path, text: str) -> None:
@@ -145,8 +155,9 @@ def _export(store: Store, to: Path, scratch: Path, derived: pl.DataFrame | None 
     export(store.home, to, cache=cache, created_at=STAMP, code_version_as=STAMPED, preclose_sources=derived)
 
 
-def _write_step(step: Step, raw_root: Path, out: Path) -> None:
-    """The step's raw tables as the raw layer's files (for the reference) and as JSON (for Rust), and merge.json."""
+def _write_step(step: Step, store: Store, raw_root: Path, out: Path) -> histories.Task | None:
+    """The step's raw tables as the raw layer's files (for the reference) and as JSON (for Rust), and merge.json. The
+    merge of histories it asks for, if one does not stop before it."""
     raw = BaoStockRaw(raw_root)
     tables = [
         *((raw.daily(d), out / "raw" / "daily" / f"{d}.json", t) for d, t in step.daily.items()),
@@ -162,34 +173,59 @@ def _write_step(step: Step, raw_root: Path, out: Path) -> None:
         ),
         *((raw.members(i, step.days[-1]), out / "raw" / "members" / f"{i}.json", t) for i, t in step.members.items()),
         *(
-            (raw.history(c, step.days[0], step.days[-1]), out / "raw" / "history" / f"{c}.json", t)
-            for c, t in step.history.items()
-        ),
-        *(
             (raw.members(i, day), out / "raw" / "members_on" / i / f"{day}.json", t)
             for i, asked in step.members_on.items()
             for day, t in asked.items()
         ),
     ]
     for parquet, text, table in tables:
-        rows = [[row[f] for f in table.fields] for row in table.rows]
+        _write_table(raw, parquet, text, table)
+    task = None
+    if step.histories:
+        try:
+            task = _task(step, store, raw_root)
+        except Stop:  # the merge stops there too
+            pass
+        for code, table in step.history.items():
+            days = task.wanted.get(code) if task else None
+            asked = raw.history(code, days[0], days[-1]) if days else None
+            _write_table(raw, asked, out / "raw" / "history" / f"{code}.json", table)
+    if step.overrides is not None:
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "overrides.toml").write_text(step.overrides, encoding="utf-8", newline="\n")
+    params = {"days": [d.isoformat() for d in step.days], "factor_codes": step.factor_codes, "client": CLIENT}
+    if step.histories:
+        wanted = task.wanted.items() if task else ()
+        stocks = [{"code": c, "first": d[0].isoformat(), "last": d[-1].isoformat()} for c, d in wanted]
+        scope = step.scope.as_json() if step.scope else None
+        params["histories"] = {"kind": step.histories, "scope": scope, "name": NAME, "stocks": stocks}
+    _json(out / "merge.json", params | {"stop": step.stop, "refill": step.refill})
+    return task
+
+
+def _write_table(raw: BaoStockRaw, parquet: Path | None, text: Path, table: Table) -> None:
+    """A table as a raw file (None: BaoStock is not asked for it) and as JSON."""
+    rows = [[row[f] for f in table.fields] for row in table.rows]
+    if parquet is not None:
         frame = pl.DataFrame(rows, schema=dict.fromkeys(table.fields, pl.String), orient="row")
         raw.write(
             parquet,
             frame.with_columns(_request=pl.lit("fixture"), _fetched_at=pl.lit(STAMP), _baostock_version=pl.lit(CLIENT)),
         )
-        _json(text, {"fields": list(table.fields), "rows": rows})
-    if step.overrides is not None:
-        out.mkdir(parents=True, exist_ok=True)
-        (out / "overrides.toml").write_text(step.overrides, encoding="utf-8", newline="\n")
-    params = {"days": [d.isoformat() for d in step.days], "factor_codes": step.factor_codes, "client": CLIENT}
-    if step.build is not None:
-        try:
-            picked = build.stocks(raw_root, step.days, step.build)
-        except Stop:  # the build stops there too
-            picked = []
-        params["build"] = {"scope": step.build.as_json(), "stocks": picked}
-    _json(out / "merge.json", params | {"stop": step.stop, "refill": step.refill})
+    _json(text, {"fields": list(table.fields), "rows": rows})
+
+
+def _task(step: Step, store: Store, raw_root: Path) -> histories.Task:
+    match step.histories:
+        case "first_build":
+            return histories.first_build(raw_root, step.days, step.scope)
+        case "backfill":
+            return histories.backfill(store, raw_root, step.days)
+        case "extend":
+            return histories.extend(store, raw_root, step.days[0], step.scope, NAME)
+        case "join":
+            return histories.join(store, raw_root, step.days[-1])
+    raise ValueError(step.histories)
 
 
 def _json(path: Path, value: dict | None) -> None:
@@ -1016,23 +1052,24 @@ def _quiet(*days: dt.date) -> dict[dt.date, Table]:
 
 def scoped(m: Market) -> list[Step]:
     """Two updates of a home of 沪深300's members and a list. Kept: the stocks it has (one of which leaves the index),
-    a new member, a member of a stored span the list still names, a listed stock's first bar. Left out without a trace:
-    a stock of no scope, sound, malformed, listed twice, and with factors that are not usable; a new member of 中证500,
-    which the scope does not name; a member without bars that leaves. A row whose code is no stock's stays recorded.
-    In the second the list is empty: a stock that is only a member is no longer kept unless the home has it. 000040.SZ
-    has status rows alone, which the first update drops: its bar in the second is of a stock the home does not have."""
+    a new member, a member of a stored span the list still names, a listed stock's first bar, two members without bars
+    that left: 600040.SH now, 600060.SH before the days the wider layer holds. Left out without a trace: a stock of no
+    scope, sound, malformed, listed twice, and with factors that are not usable; a new member of 中证500, which the
+    scope does not name. A row whose code is no stock's stays recorded. In the second the list is empty. 000040.SZ has
+    status rows alone, which the first update drops: its bar in the second is of a stock the home does not have."""
     for code in ("600010.SH", "600020.SH", "000010.SZ", BJ):
         m.stock(code)
     m.unbarred("000040.SZ", (6, 7))
     end = len(BASE) - 1
     for code in ("600010.SH", "600020.SH", "600030.SH", "600040.SH"):  # the last two without bars
         m.span("399300.SZ", code, 0, end)
+    m.span("399300.SZ", "600060.SH", 0, 1)
     m.span("000905.SH", "000010.SZ", 0, end)
     m.close |= {c: 9_000 for c in ("600030.SH", "600040.SH", "600050.SH", "300010.SZ", "300020.SZ", "300030.SZ")}
-    m.close |= {"000020.SZ": 7_000, "000030.SZ": 8_000, "000040.SZ": 6_000}
+    m.close |= {"600060.SH": 5_000, "000020.SZ": 7_000, "000030.SZ": 8_000, "000040.SZ": 6_000}
     d1, d2, d3 = NEW
     every = ("600010.SH", "600020.SH", "000010.SZ", "600030.SH", "600040.SH", "600050.SH", "300010.SZ", "000020.SZ")
-    day1 = [m.traded(code, d1) for code in every]
+    day1 = [m.traded(code, d1) for code in (*every, "600060.SH")]
     day1 += [m.traded("300020.SZ", d1, close="abc"), m.idle("300030.SZ", d1, isST="x")]
     day1 += [m.traded("000030.SZ", d1), m.traded("000030.SZ", d1)]
     day1 += [row("sh.60001", d1, m.last["600010.SH"], "1", "0"), row("000300.SH", d1, m.last["600010.SH"], "1", "0")]
@@ -1152,7 +1189,8 @@ def first_build(m: Market) -> list[Step]:
         adjust_factor=own,
         stock_basic=stocks,
         index_bars={"000300.SH": bars, "000905.SH": index_table("000905.SH")},
-        build=Scope(indexes=("000300.SH",), stocks=("300020.SZ", "300010.SZ")),
+        histories="first_build",
+        scope=Scope(indexes=("000300.SH",), stocks=("300020.SZ", "300010.SZ")),
         history=history,
         members_on=lists,
     )
@@ -1189,7 +1227,8 @@ def late_build(m: Market) -> list[Step]:
             ("688010.SH", "新股", days[3].isoformat(), ""), ("688020.SH", "两样", days[2].isoformat(), "")
         ),
         index_bars={"000300.SH": bars},
-        build=Scope(stocks=("688010.SH", "688020.SH")),
+        histories="first_build",
+        scope=Scope(stocks=("688010.SH", "688020.SH")),
         history={"688010.SH": _history(rows), "688020.SH": _history(differing)},
         members_on=lists,
     )
@@ -1197,11 +1236,12 @@ def late_build(m: Market) -> list[Step]:
 
 
 def rows_of_no_day(m: Market) -> list[Step]:
-    """A build whose dropped rows are about days that are no trading days of it: nobody has a row on the first day, on
-    the sixth and on the last. Each is recorded on the last trading day before, or on the first; where a stock has two
-    of them on one day then, the first one read. 688010.SH has another stock's row on each of the three days, and one
-    without a date; 688020.SH one on the last day, after a malformed row of its own on the day before; 688030.SH has
-    nothing but one. The member list of the last day, unusable, stays recorded on that day."""
+    """A build with days nobody has a row for: the first, the sixth and the last. The sixth is a trading day all the
+    same; the other two are not, and a row dropped for its date or its code is recorded on the trading day next to
+    them; where a stock has two of them on one day then, the first one read. 688010.SH has another stock's row on each
+    of the three days, and one without a date; 688020.SH one on the last day, after a malformed row of its own on the
+    day before; 688030.SH has nothing but one. The member list of the last day, unusable, stays recorded on that day.
+    """
     days = HISTORY[:12]
     quiet = (days[0], days[5], days[-1])
     m.close |= {"688010.SH": 40_000, "688020.SH": 50_000}
@@ -1218,7 +1258,8 @@ def rows_of_no_day(m: Market) -> list[Step]:
         days,
         adjust_factor={code: factors() for code in history},
         stock_basic=basic(*((code, f"名{code[:6]}", "2020-01-02", "") for code in history)),
-        build=Scope(stocks=tuple(history)),
+        histories="first_build",
+        scope=Scope(stocks=tuple(history)),
         history=history,
         members_on={"000300.SH": {days[-1]: member_list("", "600010.SH")}},
     )
@@ -1255,11 +1296,212 @@ def whole_build(m: Market) -> list[Step]:
         days,
         adjust_factor={code: factors() for code in history},
         stock_basic=stocks,
-        build=ALL,
+        histories="first_build",
+        scope=ALL,
         history=history,
         members_on={"000300.SH": {days[0]: member_list(days[0].isoformat(), "600010.SH", "000020.SZ")}},
     )
     return [step]
+
+
+WINTER = [
+    d for d in pl.date_range(dt.date(2025, 12, 10), dt.date(2026, 1, 22), eager=True).to_list() if d.weekday() < 5
+]
+
+
+def in_pieces(m: Market) -> list[Step]:
+    """A build of 沪深300 and a list from New Year's Day on, two backfills of the days before, then an update.
+
+    Members throughout: 600010.SH with an event in each of the three spans, and one on the build's first day, where it
+    has no preclose: derived once the day before is there; 600020.SH the same without an event; 600040.SH suspended over
+    all of the first backfill and the build's first days; 000020.SZ with the events of 600010.SH and a factor table that
+    is not usable in the first backfill: it keeps its factors until the second. Members of the first span alone:
+    600030.SH; 600080.SH, suspended until the build's days; 600100.SH, suspended on every day until the update but
+    one, whose bar is dropped.
+    600050.SH leaves in the first span and comes back in the last. 600070.SH joins on the first day of the second span
+    and leaves on the last one's. 600060.SH joins on the last day of the second, as the list of the day after says.
+    600090.SH is delisted in the second. 000010.SZ joins once listed. 300010.SZ is in the list, with a dropped bar and a
+    malformed row in the added days."""
+    spans, d = [WINTER[:8], WINTER[8:16], WINTER[16:-1]], WINTER[-1]
+    always = ("600010.SH", "600020.SH", "600040.SH", "000020.SZ")
+    lists = {  # by the day asked for: the day it is dated, its members
+        0: (0, *always, "600030.SH", "600050.SH", "600080.SH", "600090.SH", "600100.SH"),
+        5: (5, *always, "600090.SH"),
+        8: (8, *always, "600090.SH", "600070.SH"),
+        16: (15, *always, "600060.SH"),
+        20: (20, *always, "600060.SH", "600050.SH", "000010.SZ"),
+        30: (20, *always, "600060.SH", "600050.SH", "000010.SZ"),
+    }
+    codes = sorted({code for _, *members in lists.values() for code in members} | {"300010.SZ"})
+    m.close |= {code: 5_000 + 3_000 * n for n, code in enumerate(codes)}
+    idle = {"600040.SH": range(8, 19), "600080.SH": range(16), "600100.SH": range(31)}
+    listed = {"600090.SH": range(11), "000010.SZ": range(20, 31)}
+    events, rows = {4: 1.25, 11: 1.6, 16: 2.0, 25: 2.5}, {code: {} for code in codes}
+    for t, day in enumerate(WINTER[:-1]):
+        step = events[t] / max([1.0, *(f for u, f in events.items() if u < t)]) if t in events else 1.0
+        for code in codes:
+            if t not in listed.get(code, range(31)):
+                continue
+            pre = fen(m.close[code] / step) if t in events and code in ("600010.SH", "000020.SZ") else None
+            rows[code][t] = m.idle(code, day) if t in idle.get(code, ()) else m.traded(code, day, pre=pre)
+    for code in ("600010.SH", "600020.SH"):
+        rows[code][16] |= {"preclose": ""}
+    rows["300010.SZ"][9] |= {"close": ""}
+    rows["600100.SH"][3] = m.traded("600100.SH", WINTER[3]) | {"close": ""}
+    rows["300010.SZ"][13] |= {"isST": "?"}
+    table = [("2020-01-02", 1.0), *((WINTER[t].isoformat(), f) for t, f in events.items())]
+    own = {code: factors() for code in codes}
+    own |= {c: factors(*(factor_row(c, day, f"{f:.6f}") for day, f in table)) for c in ("600010.SH", "000020.SZ")}
+    dates = {"600090.SH": ("2001-01-01", WINTER[11].isoformat()), "000010.SZ": (WINTER[20].isoformat(), "")}
+    stocks = basic(*((code, f"名{code[:6]}", *dates.get(code, ("2001-01-01", ""))) for code in codes))
+    steps = []
+    for k, asked in ((2, (16, 20, 30)), (1, (8, 16)), (0, (0, 5, 8))):
+        bad = {"000020.SZ": factors(factor_row("000020.SZ", spans[1][0], "-1"))} if k == 1 else {}
+        steps.append(
+            Step(
+                list(spans[k]),
+                adjust_factor=own | bad,
+                stock_basic=stocks,
+                index_bars={
+                    "000300.SH": index_table("000300.SH", *(index_row("000300.SH", day, 3_500_000) for day in spans[k]))
+                },
+                histories="first_build" if k == 2 else "backfill",
+                scope=Scope(indexes=("000300.SH",), stocks=("300010.SZ",)) if k == 2 else None,
+                history={code: _history(found.values()) for code, found in rows.items()},
+                members_on={
+                    "000300.SH": {WINTER[t]: member_list(WINTER[lists[t][0]].isoformat(), *lists[t][1:]) for t in asked}
+                },
+            )
+        )
+    traded = _days({d: [m.traded(code, d) for code in codes if code != "600090.SH"]})
+    return [*steps, Step([d], daily=traded, daily_factor=_quiet(d))]
+
+
+def widened(m: Market) -> list[Step]:
+    """A home of 沪深300 given 中证500 and a list from its thirteenth day on, then from its first, then a stock that did
+    not trade; an update that adds a member, and its history.
+
+    Members of 中证500 throughout: 600030.SH, with an event in both parts, and 600020.SH, which the home has, its two
+    spans of 沪深300 next to each other. The stock that did not trade comes with a new name of 600010.SH's. 600040.SH
+    left in the first part, 600050.SH too and came back in the second, 600060.SH joins on the second's first day,
+    suspended on it. 300010.SZ is in the list."""
+    end, day = len(BASE) - 1, NEW[0]
+    for code in ("600010.SH", "600020.SH"):
+        m.stock(code)
+    for code, first, last in (("600010.SH", 0, end), ("600020.SH", 0, 9), ("600020.SH", 10, end)):
+        m.span("399300.SZ", code, first, last)
+    m.span("000905.SH", "600020.SH", 0, end)
+    m.span("000905.SH", "600030.SH", 0, end)
+    m.span("000905.SH", "600040.SH", 0, 5)
+    m.span("000905.SH", "600050.SH", 0, 3)
+    m.span("000905.SH", "600050.SH", 15, end)
+    m.span("000905.SH", "600060.SH", 12, end)
+    codes = ("600030.SH", "600040.SH", "600050.SH", "600060.SH", "600070.SH", "300010.SZ")
+    m.close |= {code: 6_000 + 4_000 * n for n, code in enumerate(codes)}
+    rows = {code: [] for code in codes}
+    for t, x in enumerate(BASE):
+        for code in codes:
+            pre = fen(m.close[code] / 1.25) if code == "600030.SH" and t in (7, 16) else None
+            idle = code == "600060.SH" and t == 12
+            rows[code].append(m.idle(code, x) if idle else m.traded(code, x, pre=pre))
+    own = {code: factors() for code in codes}
+    own["600030.SH"] = factors(
+        factor_row("600030.SH", "2020-01-02", "1.000000"),
+        factor_row("600030.SH", BASE[7], "1.250000"),
+        factor_row("600030.SH", BASE[16], "1.562500"),
+    )
+    every = ("600010.SH", "600020.SH", *codes)
+    given = {
+        "adjust_factor": own,
+        "stock_basic": basic(*((code, f"名{code[:6]}", "2001-01-01", "") for code in (*every, "300020.SZ"))),
+        "history": {code: _history(found) for code, found in rows.items()},
+        "histories": "extend",
+    }
+    renamed = basic(*((code, f"新{code[:6]}", "2001-01-01", "") for code in (*every, "300020.SZ")))
+    both = Scope(indexes=("000905.SH",), stocks=("300010.SZ",))
+    update = Step([day], daily=_days({day: [m.traded(code, day) for code in every]}), daily_factor=_quiet(day))
+    update.members = {
+        "000300.SH": member_list(day.isoformat(), "600010.SH", "600020.SH"),
+        "000905.SH": member_list(day.isoformat(), "600020.SH", "600030.SH", "600050.SH", "600060.SH", "600070.SH"),
+    }
+    return [
+        Step(BASE[12:], scope=both, **given),
+        Step(list(BASE), scope=both, **given),
+        Step(list(BASE), scope=Scope(stocks=("300020.SZ",)), **given | {"stock_basic": renamed}),
+        update,
+        Step(list(BASE), histories="join", history=given["history"], adjust_factor=own),
+    ]
+
+
+def joined(m: Market) -> list[Step]:
+    """An update that brings new members their first bars, or a further layer to owe theirs, their history up to it,
+    then another update. The home holds 沪深300 from its first day on and 中证500 from its third.
+
+    New to 沪深300: 600030.SH, with an event in its history, a suspended day and a bar dropped on a traded status;
+    600040.SH suspended on every day before; 600050.SH, not asked for: listed on the update's day; 600070.SH without a
+    row before; 600080.SH, which has bars before but no row on the update's day, and its name from the join; 600060.SH,
+    which the home has from the third day on as a member of 中证500. New to 中证500 alone: 300010.SZ, a row malformed, one
+    whose amount is not its volume's and one without a price; 300030.SZ, which has no row on the update's day. The
+    home's 600020.SH has stored conflicts on the days, and a bar without a preclose, which stay, as do 600010.SH's first
+    preclose, a derived one, and the suspension of a stock without a bar. The first bar the home has of 600060.SH has a derived preclose."""
+    for code in ("600010.SH", "600020.SH", BJ):
+        m.stock(code)
+    m.stock("600060.SH", first=2)
+    end = len(BASE) - 1
+    for code in ("600010.SH", "600020.SH"):
+        m.span("399300.SZ", code, 0, end)
+    m.span("000905.SH", "600060.SH", 0, end)
+    m.issue("daily_status", "600020.SH", BASE[5], "tradestatus_conflict", "no_bar", {"tradestatus": 1, "volume": None})
+    m.issue("bars", "600020.SH", BASE[6], "price_missing", "row_dropped", {"check": "price"})
+    next(r for r in m.rows["bars"] if r["code"] == "600010.SH")["preclose_derived"] = True
+    never = {"first_date": None, "tradestatus": 0}
+    m.issue("daily_status", "600090.SH", BASE[4], "before_first_bar", "status_dropped", never)
+    next(r for r in m.rows["bars"] if (r["code"], r["date"]) == ("600020.SH", BASE[9]))["preclose"] = None
+    d1, d2, _ = NEW
+    new = ("600030.SH", "600040.SH", "600050.SH", "600070.SH", "300010.SZ")
+    every = ("600010.SH", "600020.SH", "600060.SH", *new)
+    updates = [m.traded(code, d1) for code in every[:3]]
+    m.close |= {"600030.SH": 24_000, "600040.SH": 9_000, "600050.SH": 7_000, "300010.SZ": 6_000}
+    m.close |= {"600070.SH": 12_000, "600080.SH": 13_000, "300030.SZ": 14_000}
+    a = [
+        m.idle("600030.SH", x)
+        if t == 6
+        else m.traded("600030.SH", x, pre=fen(m.close["600030.SH"] / 1.2) if t == 11 else None)
+        for t, x in enumerate(BASE)
+    ]
+    a[8] |= {"high": ""}
+    c = [m.traded("300010.SZ", x) for x in BASE]
+    c[5] |= {"turn": "?"}
+    c[7] |= {"amount": "5.0000"}
+    c[9] |= {"high": ""}
+    first = next(r for r in m.rows["bars"] if r["code"] == "600060.SH")
+    early = [row("600060.SH", x, Bar(*[first["preclose"]] * 5, 1_000, 10_000.0, 1.0), "1", "0") for x in BASE[:2]]
+    first |= {"preclose": first["preclose"] + 100, "preclose_derived": True}
+    history = {
+        "600030.SH": _history(a),
+        "600040.SH": _history(m.idle("600040.SH", x) for x in BASE),
+        "600060.SH": _history(early),
+        "600070.SH": _history([]),
+        "600080.SH": _history(m.traded("600080.SH", x) for x in BASE),
+        "300010.SZ": _history(c),
+        "300030.SZ": _history(m.traded("300030.SZ", x) for x in BASE),
+    }
+    own = {code: factors() for code in history}
+    own["600030.SH"] = factors(
+        factor_row("600030.SH", "2020-01-02", "1.000000"), factor_row("600030.SH", BASE[11], "1.200000")
+    )
+    updates += [m.traded(code, d1) for code in every[3:]]
+    listed = {"600050.SH": d1.isoformat()}
+    stocks = basic(*((c, f"名{c[:6]}", listed.get(c, "2001-01-01"), "") for c in (*every, "600080.SH", "300030.SZ")))
+    update = Step([d1], sorted(own), _days({d1: updates}), _quiet(d1), own)
+    update.members = {
+        "000300.SH": member_list(d1.isoformat(), "600010.SH", "600060.SH", "600080.SH", *new[:-1]),
+        "000905.SH": member_list(d1.isoformat(), "300010.SZ", "300030.SZ"),
+    }
+    join = Step(list(BASE), adjust_factor=own, stock_basic=stocks, histories="join", history=history)
+    traded = [m.traded(code, d2) for code in (*every, "600080.SH")]
+    after = Step([d2], daily=_days({d2: traded}), daily_factor=_quiet(d2))
+    return [update, join, after]
 
 
 def build_stopped(kind: str, change: Callable[[Step], None]) -> Callable[[Market], list[Step]]:
@@ -1288,7 +1530,7 @@ def _no_rows(step: Step) -> None:
 
 
 def _history_fields(step: Step) -> None:
-    step.history["688010.SH"].fields = build.FIELDS[:-1]
+    step.history["688010.SH"].fields = histories.FIELDS[:-1]
 
 
 def _history_basic_fields(step: Step) -> None:
@@ -1305,16 +1547,20 @@ def _build_overrides(step: Step) -> None:
 
 def _history(rows) -> Table:
     """A stock's rows as query_history_k_data_plus gives them: a snapshot's, with fewer fields."""
-    return Table(list(rows), build.FIELDS)
+    return Table(list(rows), histories.FIELDS)
 
 
-SCOPES = {  # the data scope of a case's home: every stock, one index, and layers with since (three with a list)
+CSI300 = Scope(indexes=("000300.SH",))
+
+SCOPES = {  # the data scope of a case's home: every stock, one index, and layers with since (four with a list)
     "factors": [Layer(ALL, BASE[0])],
     "chain": [Layer(Scope(indexes=("000300.SH",), stocks=("300010.SZ", "300020.SZ")), BASE[0])],
     "scoped": [
         Layer(Scope(indexes=("000300.SH",), stocks=("300010.SZ",)), BASE[2]),
-        Layer(Scope(indexes=("000300.SH",)), BASE[0]),
+        Layer(CSI300, BASE[0]),
     ],
+    "join": [Layer(Scope(indexes=OFFERED), BASE[2]), Layer(CSI300, BASE[0])],
+    "widened": [Layer(CSI300, BASE[0])],
     "refill": [Layer(ALL, BASE[5]), Layer(Scope(indexes=OFFERED, stocks=("600010.SH",)), BASE[0])],
     "overrides": [Layer(Scope(indexes=OFFERED), BASE[3]), Layer(Scope(indexes=("000905.SH",)), BASE[0])],
 }
@@ -1342,6 +1588,9 @@ CASES = {  # name: seed, case
     "build": (47, first_build),
     "build-late": (48, late_build),
     "build-whole": (49, whole_build),
+    "in-pieces": (57, in_pieces),
+    "widened": (59, widened),
+    "join": (58, joined),
     "build-no-day": (58, rows_of_no_day),
     "stop-build-no-days": (50, build_stopped("no_days", _build_no_days)),
     "stop-build-suspended": (51, build_stopped("no_bars", _suspended)),

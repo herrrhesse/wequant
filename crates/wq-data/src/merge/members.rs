@@ -189,6 +189,27 @@ fn grown(
     spans
 }
 
+/// The version's spans with those of the days before it, on the calendar with both: a member's spans that overlap, or
+/// follow each other without a trading day between them, are one.
+pub fn with_earlier(mut spans: Vec<Span>, earlier: Vec<Span>, calendar: &[i32]) -> Vec<Span> {
+    let next = |day: i32| calendar.get(calendar.partition_point(|&d| d <= day)).copied();
+    spans.extend(earlier);
+    spans.sort();
+    let mut joined: Vec<Span> = Vec::with_capacity(spans.len());
+    for span in spans {
+        match joined.last_mut() {
+            Some(last)
+                if (&last.index, &last.code) == (&span.index, &span.code)
+                    && next(last.end).is_none_or(|day| span.start <= day) =>
+            {
+                last.end = last.end.max(span.end);
+            }
+            _ => joined.push(span),
+        }
+    }
+    joined
+}
+
 fn stored_as(index: &str) -> &str {
     STORED_AS
         .iter()
@@ -254,6 +275,43 @@ mod tests {
 
     fn span(code: &str, start: i32, end: i32) -> (String, i32, i32) {
         (code.to_string(), start, end)
+    }
+
+    /// Days 6, 9 and 10 to 15 are trading days.
+    #[test]
+    fn earlier_spans_join_those_they_reach_over_a_weekend_and_stay_apart_over_a_trading_day() {
+        let in_index = |index: &str, code: &str, start: i32, end: i32| Span {
+            index: index.to_string(),
+            code: code.to_string(),
+            start,
+            end,
+        };
+        let of = |code: &str, start: i32, end: i32| in_index("000905.SH", code, start, end);
+        let stored = vec![
+            of("600001.SH", 9, 12),
+            of("600002.SH", 10, 12),
+            of("600003.SH", 4, 12),
+            of("600004.SH", 9, 12),
+        ];
+        let earlier = vec![
+            in_index("000300.SH", "600001.SH", 5, 9),
+            of("600001.SH", 5, 6),
+            of("600002.SH", 5, 6),
+            of("600003.SH", 4, 6),
+            of("600004.SH", 5, 15),
+        ];
+        let calendar = [5, 6, 9, 10, 11, 12, 13, 14, 15];
+        assert_eq!(
+            with_earlier(stored, earlier, &calendar),
+            [
+                in_index("000300.SH", "600001.SH", 5, 9),
+                of("600001.SH", 5, 12),
+                of("600002.SH", 5, 6),
+                of("600002.SH", 10, 12),
+                of("600003.SH", 4, 12),
+                of("600004.SH", 5, 15)
+            ]
+        );
     }
 
     #[test]

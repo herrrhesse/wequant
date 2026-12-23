@@ -4,8 +4,8 @@ import datetime as dt
 
 import polars as pl
 
-from tools.app_merge.build import _screen as screen_history
 from tools.app_merge.factors import unusable
+from tools.app_merge.histories import _screen as screen_history
 from tools.app_merge.reference import _finish
 from tools.app_merge.screen import screen
 from wequant.data.merge.plan import MergePlan

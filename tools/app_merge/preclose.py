@@ -2,17 +2,22 @@
 code's bar before it (suspensions skipped), its close over the factor step when the merged factors have an event
 between the two bars (2), else its close (1; 3 when a daily factor table lists an event the factors lack); without a
 bar before it the preclose stays empty. The plan's checks are then recomputed on source values only (preclose_source
-0): a derived or empty preclose is no exchange preclose."""
+0): a derived or empty preclose is no exchange preclose.
+
+A merge of histories puts bars of some stocks before stored ones (tools.app_merge.histories): each one's first bar after
+them gets its preclose derived again when it was derived or empty, now that the bar before it is known. The other stocks'
+bars on the days stay as they are."""
 
 from __future__ import annotations
 
 import datetime as dt
 import math
 import re
+from collections.abc import Collection
 
 import polars as pl
 
-from wequant.data.merge.assemble import BJ, STATE, bars_after
+from wequant.data.merge.assemble import BJ, STATE, bars_after, read_years
 from wequant.data.merge.audit import check_adjustment
 from wequant.data.merge.detect import close_flags
 from wequant.data.merge.plan import EMPTY, MergePlan
@@ -27,26 +32,35 @@ SOURCES = {"code": pl.String, "date": pl.Date, "preclose_source": pl.Int8}
 FROM_CLOSE, FROM_FACTOR, FACTOR_MISSING = 1, 2, 3
 
 
-def derive(plan: MergePlan, store: Store, daily_factors: dict[dt.date, list[dict]], source: str) -> pl.DataFrame:
-    """Fill the plan's merged bars without a preclose, recompute its STATE rows; (code, date, preclose_source) of each
-    bar filled."""
+def derive(
+    plan: MergePlan,
+    store: Store,
+    daily_factors: dict[dt.date, list[dict]],
+    source: str,
+    stocks: Collection[str] | None = None,
+) -> pl.DataFrame:
+    """Fill the plan's merged bars without a preclose, those of a merge of histories the stocks' alone and with the first
+    bar after them; recompute its STATE rows; (code, date, preclose_source) of each bar filled."""
     manifest = store.manifest() or EMPTY  # EMPTY: a first build
     parts = plan.replace_parts["bars"]
     years = set(parts["date"].dt.year().unique().to_list())
     adj = plan.replace.get("adj_factor", store.read_table("adj_factor", manifest=manifest)).filter(~BJ)
     empty = parts.filter(pl.col("date").is_in(plan.days) & pl.col("preclose").is_null())
-    codes = set(empty["code"])
-    after = bars_after(store, manifest, parts, years).filter(pl.col("code").is_in(codes))
+    codes = set(empty["code"] if stocks is None else stocks)
+    bars = bars_after(store, manifest, parts, years).filter(pl.col("code").is_in(codes))
     events = {code: list(zip(g["ex_date"], g["factor"])) for (code,), g in adj.sort("ex_date").group_by("code")}
     listed = _listed(daily_factors)
     filled, prev, days = [], None, set(plan.days)
-    for bar in after.iter_rows(named=True):
+    for bar in bars.iter_rows(named=True):
         before = prev if prev is not None and prev["code"] == bar["code"] else None
-        if bar["date"] in days and bar["preclose"] is None:
-            code = bar["code"]
+        code, merged = bar["code"], bar["date"] in days
+        after = stocks is not None and before is not None and before["date"] in days and not merged
+        if (merged and bar["preclose"] is None) or (after and (bar["preclose"] is None or bar["preclose_derived"])):
             filled.append(_filled(bar, before, events.get(code, []), listed.get(code, [])))
         prev = bar
     found = pl.DataFrame(filled, schema={**SOURCES, "preclose": parts.schema["preclose"]}, orient="row")
+    if other := set(found["date"].dt.year()) - years:  # a renewed bar in a year the merge does not touch
+        parts, years = pl.concat([parts, read_years(store, manifest, "bars", other)]), years | other
     plan.replace_parts["bars"] = _put(parts, found)
     _recheck(plan, store, manifest, years, adj, source)
     return found.filter(pl.col("preclose").is_not_null()).select(list(SOURCES))
