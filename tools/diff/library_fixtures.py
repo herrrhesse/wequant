@@ -225,7 +225,9 @@ def write(out: Path) -> None:
         for part in ("strategies", "pools"):
             shutil.copytree(demo / part, bare / part)
             shutil.copytree(demo / part, out / "homes" / "bare" / part)
-        asked = [Case(name, b"{}") for name in ("strategy_list", "jobs_list", "runs_list", "data_calendar")]
+        asked = [
+            Case(name, b"{}") for name in ("strategy_list", "jobs_list", "runs_list", "data_calendar", "data_update")
+        ]
         asked += [_ask("data_index_bars", {"codes": ["000300.SH"]}), *_status_requests(), _schedule({})]
         asked += [_ask(f"pools_{name}", {"id": pool_fixtures.SAME}) for name in ("show", "export")]
         asked += _asked(read_fixtures.of_any(LISTED) + trial_fixtures.of_any(LISTED))

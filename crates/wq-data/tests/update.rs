@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use market::server::{Exchange, Listener};
 use market::*;
+use serde_json::Value;
 use wq_data::merge::{MergeError, Stop, joining_since};
 use wq_data::update::{Failure, is_due};
 use wq_source::fake::{Action, Fault};
@@ -321,4 +322,28 @@ fn the_share_done_never_goes_back_and_ends_at_the_whole() {
         stages.into_iter().eq(all.map(|stage| format!("update_{stage}"))),
         "{all:?}"
     );
+}
+
+/// The page writes a stage's sentence with the params the update reports there.
+#[test]
+fn each_stage_comes_with_what_its_sentence_names() {
+    let (labels, _) = wq_service::call_body(&wq_service::Context::default(), "labels", b"{}");
+    let labels: Value = serde_json::from_str(&labels).unwrap();
+    let sentences = labels["job_stages"].as_array().unwrap();
+    let exchange = Exchange::of(monthly());
+    let mut stages = BTreeSet::new();
+    for scope in [index(), list()] {
+        let home = Home::built(&exchange.market, &scope, 0..13);
+        let listener = Arc::new(Listener::default());
+        exchange.update_for(&home, DAYS - 1, Arc::clone(&listener)).unwrap();
+        for step in listener.steps.lock().unwrap().iter() {
+            let sentence = sentences.iter().find(|entry| entry["code"] == step.stage).unwrap();
+            for name in sentence["params"].as_array().unwrap() {
+                let given = step.params.get(name.as_str().unwrap());
+                assert!(given.is_some_and(|value| !value.is_null()), "{name}: {step:?}");
+            }
+            stages.insert(step.stage);
+        }
+    }
+    assert_eq!(stages.len(), 8, "{stages:?}");
 }
