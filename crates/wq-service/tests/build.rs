@@ -53,6 +53,17 @@ impl Setup {
         json!({"id": started["id"]})
     }
 
+    /// Starts the build and cancels it while it waits for what method answers of the stock.
+    fn cut_short(&self, request: Value, method: &'static str, stock: &'static str) {
+        self.server.fault(Fault::new(method, Action::Stall).with_field(stock));
+        let id = self.start(request);
+        let asked =
+            |request: &Received| request.method() == method && request.fields.iter().any(|field| field == stock);
+        waited(|| self.server.requests().iter().any(asked));
+        self.ask("jobs_cancel", id.clone());
+        waited(|| !self.ask("jobs_show", id.clone())["ended_at"].is_null());
+    }
+
     fn build(&self) -> Value {
         self.ask("data_build", listed(&["600000.SH", "002001.SZ"]))
     }
@@ -107,6 +118,88 @@ fn a_build_answers_what_it_made_with_the_days_since() {
     assert_eq!(status["update_due"], false);
     assert_eq!(setup.check()["kind"], "app_data");
     assert_eq!(setup.ask("setup_status", json!({}))["has_data"], true);
+}
+
+/// A stock's days are 2 s, one request and 243 days of 40 bytes, its factors half a second, one request and 8 KB; the
+/// indexes' 24 lists of members, 3 minutes, are there before the first stock.
+#[test]
+fn an_estimate_leaves_out_what_a_build_cut_short_downloaded() {
+    let codes = ["600000.SH", "600001.SH", "600002.SH", "002000.SZ"];
+    for (at, already, less) in [
+        ("query_history_k_data_plus", 2, [24 + 2, 180 + 2 * 2, 2 * 243 * 40]),
+        (
+            "query_adjust_factor",
+            4,
+            [24 + 4 + 2, 180 + 4 * 2 + 1, 4 * 243 * 40 + 2 * 8192],
+        ),
+    ] {
+        let setup = Setup::new(&format!("build-already-{already}"));
+        let before = setup.ask("data_build_estimate", listed(&codes));
+        assert_eq!((&before["stocks"], &before["already"]), (&json!(4), &json!(0)));
+        setup.cut_short(listed(&codes), at, "sh.600002");
+        let sent = setup.server.requests().len();
+        let after = setup.ask("data_build_estimate", listed(&codes));
+        assert_eq!(setup.server.requests().len(), sent, "sends no request");
+        assert_eq!((&after["stocks"], &after["already"]), (&json!(4), &json!(already)));
+        let of = |field: &str| before[field].as_i64().unwrap() - after[field].as_i64().unwrap();
+        assert_eq!(["requests", "seconds", "bytes"].map(of), less, "{at}");
+        assert_eq!(["days", "history_bytes"].map(of), [0, 0], "{at}");
+    }
+}
+
+/// The setup's first step picks a folder that is the data root only after the second, which shows the estimate.
+#[test]
+fn an_estimate_is_of_the_folder_it_names() {
+    let request = listed(&["600000.SH", "600001.SH"]);
+    let (mut begun, built) = (Setup::new("estimate-begun"), Setup::new("estimate-built"));
+    let nothing = begun.ask("data_build_estimate", request.clone());
+    begun.cut_short(request.clone(), BARS, "sh.600001");
+    built.build();
+    let of = |setup: &Setup, home: &Path| {
+        let mut request = request.clone();
+        request["home"] = json!(home);
+        setup.ask("data_build_estimate", request)
+    };
+
+    let left = begun.ask("data_build_estimate", request.clone());
+    assert_eq!((&nothing["already"], &left["already"]), (&json!(0), &json!(1)));
+    assert_eq!(built.ask("data_build_estimate", request.clone()), nothing);
+    assert_eq!(of(&begun, Path::new("")), left, "the one in use");
+    assert_eq!(of(&built, &begun.home), left);
+    assert_eq!(
+        of(&built, &begun.home.join("missing/..")),
+        left,
+        "written as folder_check takes it"
+    );
+
+    let elsewhere = folder("estimate-elsewhere");
+    fs::create_dir_all(elsewhere.join("empty")).unwrap();
+    write(&elsewhere.join("a file"), b"");
+    for (path, what) in [
+        (elsewhere.join("empty"), "empty"),
+        (elsewhere.join("missing"), "missing"),
+        (elsewhere.join("a file"), "no folder"),
+        (built.home.clone(), "with data"),
+    ] {
+        assert_eq!(of(&begun, &path), nothing, "{what}");
+    }
+    begun.context.protected_dirs = vec![begun.home.clone()];
+    assert_eq!(of(&begun, &begun.home), nothing, "the App's own");
+}
+
+/// Whatever is asked for: only the last step is done. Its 20 MB are what the estimate of any build has over.
+#[test]
+fn an_estimate_of_a_version_written_downloads_nothing() {
+    let setup = Setup::new("build-already-written");
+    let built = setup.build();
+    fs::remove_file(setup.home.join("manifest.json")).unwrap();
+    let estimate = setup.ask("data_build_estimate", json!({"years": 5, "scope": {"all": true}}));
+    let of = |field: &str| estimate[field].as_i64().unwrap();
+    assert_eq!(
+        (&estimate["stocks"], &estimate["already"]),
+        (&built["stocks"], &built["stocks"])
+    );
+    assert_eq!((of("seconds"), of("requests"), of("bytes")), (0, 10, 20_000_000));
 }
 
 #[test]
@@ -343,6 +436,58 @@ fn a_build_cancelled_while_it_waits_leaves_a_folder_that_says_what_it_was_asked_
     assert_eq!(done["status"], "built");
     let pool = setup.ask("pools_show", json!({"id": done["pool_id"]}));
     assert_eq!(pool["name"], "我的股票");
+}
+
+/// What then answers while no program can read the file: it may not or, on Windows, another one has it open.
+fn while_closed<T>(file: &Path, then: impl FnOnce() -> T) -> T {
+    #[cfg(unix)]
+    let with_mode = |mode| fs::set_permissions(file, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    #[cfg(unix)]
+    with_mode(0o000);
+    #[cfg(windows)]
+    let _open = std::os::windows::fs::OpenOptionsExt::share_mode(fs::File::options().read(true), 0)
+        .open(file)
+        .unwrap();
+    assert!(
+        fs::read(file).is_err(),
+        "permissions bind no root user: run the tests as another one"
+    );
+    let answer = then();
+    #[cfg(unix)]
+    with_mode(0o600);
+    answer
+}
+
+/// Its days are not known then, but they are not lost: nothing is downloaded anew.
+#[test]
+fn a_build_whose_plan_does_not_read_now_waits_until_it_does() {
+    let setup = Setup::new("build-plan-closed");
+    let request = listed(&["600000.SH", "600001.SH"]);
+    let histories = |code: &str| {
+        let requests = setup.server.requests();
+        let of = |request: &&Received| request.method() == BARS && request.fields.iter().any(|field| field == code);
+        requests.iter().filter(of).count()
+    };
+    setup.cut_short(request.clone(), BARS, "sh.600001");
+
+    let (before, connections) = (files(&setup.home), setup.server.connections());
+    let (estimate, refused) = while_closed(&setup.home.join(BUILD), || {
+        let refused = [setup.check(), setup.ask("data_build", request.clone())];
+        (setup.ask("data_build_estimate", request.clone()), refused)
+    });
+    for (refused, at) in refused.iter().zip([json!(["path"]), json!([])]) {
+        let (code, loc, hint) = detail(refused);
+        assert_eq!(loc, &at, "{refused}");
+        assert_eq!(code, if cfg!(windows) { "file_in_use" } else { "no_access" });
+        assert!(hint.contains("build.json"), "{hint}");
+    }
+    assert_eq!(estimate["already"], 0);
+    assert_eq!(files(&setup.home), before);
+    assert_eq!(setup.server.connections(), connections);
+
+    assert_eq!(setup.check()["kind"], "unfinished_build");
+    assert_eq!(setup.ask("data_build", request)["status"], "built");
+    assert_eq!(histories("sh.600000"), 1, "not downloaded again");
 }
 
 fn waited(done: impl Fn() -> bool) {

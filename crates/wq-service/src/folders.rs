@@ -186,12 +186,27 @@ fn within(inner: &Path, outer: &Path, fold_case: bool) -> bool {
     parts(inner).starts_with(&parts(outer))
 }
 
-/// What folder holds; NotADirectory for a file, the system's error for a folder it cannot read.
-pub fn holds(folder: &Path) -> io::Result<Holds> {
+/// Why it cannot be told what a folder holds.
+#[derive(Debug)]
+pub enum Untold {
+    /// The system's error for the folder; NotADirectory for a file.
+    Folder(io::Error),
+    /// One of the files that tell does not read now.
+    File(PathBuf, io::Error),
+}
+
+impl From<io::Error> for Untold {
+    fn from(error: io::Error) -> Untold {
+        Untold::Folder(error)
+    }
+}
+
+/// What folder holds.
+pub fn holds(folder: &Path) -> Result<Holds, Untold> {
     match fs::metadata(folder) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Holds::Missing),
-        Err(e) => return Err(e),
-        Ok(found) if !found.is_dir() => return Err(io::ErrorKind::NotADirectory.into()),
+        Err(e) => return Err(e.into()),
+        Ok(found) if !found.is_dir() => return Err(io::Error::from(io::ErrorKind::NotADirectory).into()),
         Ok(_) => {}
     }
     if wq_store::is_blank(folder)? {
@@ -207,7 +222,7 @@ pub fn holds(folder: &Path) -> io::Result<Holds> {
     match unfinished(folder) {
         Ok(Some(found)) => return Ok(Holds::UnfinishedBuild(Before::of(folder, &found))),
         Ok(None) => {}
-        Err(wq_store::Error::Io { source, .. }) => return Err(source),
+        Err(wq_store::Error::Io { path, source }) => return Err(Untold::File(path, source)),
         Err(wq_store::Error::OtherFormat { found, reads, .. }) => {
             let why = stale(found, reads).unwrap_or(Incomplete::Unreadable);
             return Ok(Holds::Incomplete(why));

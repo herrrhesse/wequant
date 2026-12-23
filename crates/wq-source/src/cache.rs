@@ -267,6 +267,12 @@ impl RawCache {
         self.path(query).is_file()
     }
 
+    /// Whether a query's file is there and not empty. It is not opened, for one who asks of thousands: its name says
+    /// what it answers, and it had that name only once it was whole.
+    pub fn is_filled(&self, query: &Query) -> bool {
+        fs::metadata(self.path(query)).is_ok_and(|found| found.is_file() && found.len() > 0)
+    }
+
     /// Whether there is any answer's file.
     pub fn has_answers(&self) -> bool {
         fn within(folder: &Path) -> bool {
@@ -437,6 +443,20 @@ mod tests {
         fs::write(cache.path(&query), b"half").unwrap();
         assert!(cache.has_answers() && cache.has(&query));
         assert!(!cache.has(&Query::daily_snapshot("2024-03-04")));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A file without a byte is what a power failure can leave of one just renamed.
+    #[test]
+    fn a_file_is_filled_with_any_byte() {
+        let root = std::env::temp_dir().join(format!("wq-raw-filled-{}", std::process::id()));
+        let (cache, query) = (RawCache::new(&root), Query::daily_snapshot("2024-03-01"));
+        assert!(!cache.is_filled(&query));
+        let path = cache.put(&query, &[b"abc\n".to_vec()]).unwrap();
+        assert!(cache.is_filled(&query));
+        assert!(!cache.is_filled(&Query::daily_snapshot("2024-03-04")), "another day's");
+        fs::write(&path, b"").unwrap();
+        assert!(!cache.is_filled(&query));
         fs::remove_dir_all(&root).unwrap();
     }
 

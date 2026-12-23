@@ -7,14 +7,14 @@ use std::path::Path;
 use std::time::Instant;
 
 use wq_data::build::{Asked, Before, FACTOR_SECONDS, INDEX_SECONDS, Outcome, Restarted};
-use wq_data::build::{build, history_seconds, without_data};
+use wq_data::build::{build, history_seconds, left, without_data};
 use wq_data::update::Failure;
 use wq_store::date::parse_iso;
 use wq_store::fields::FIELDS;
 use wq_store::scope::Scope;
 
 use super::data::{day_of, open, reading, trading_range};
-use super::folder_check::unreadable;
+use super::folder_check::{target, unreadable};
 use super::homes::{home, refusal};
 use super::pools;
 use super::scopes::{Data, SHOWN_MISSING, member_floors, scope_label};
@@ -51,25 +51,50 @@ const BYTES_PER_STOCK: i64 = 8_192;
 /// What does not grow with the stocks: lists of stocks and members, the indexes' bars, the version's own tables.
 const BYTES_FIXED: i64 = 20_000_000;
 
-/// How long a first build of a scope takes and how much of the disk; sends no request.
-// TODO: already counts the stocks whose downloads the build would use again (those of the
-// same first and last day), and requests, seconds and bytes leave them out; it leaves app_only::DIFFERENT_FIELDS.
+/// How long a first build of a scope takes and how much of the disk, without what one cut short in the same folder left
+/// that this one uses again; sends no request.
 pub fn data_build_estimate(request: BuildEstimateRequest, context: &Context) -> Answer<BuildEstimate> {
-    let BuildEstimateRequest { years, scope } = request;
+    let BuildEstimateRequest {
+        years,
+        scope,
+        home: folder,
+    } = request;
     let picked = scope_of(&scope);
-    let stocks = scope_size(&picked, years);
+    let asked = Asked {
+        years: years.count() as u32,
+        scope: picked.clone(),
+        pool_name: None,
+    };
+    let folder = match folder.filter(|path| !path.is_empty()) {
+        Some(path) => target(&path, context),
+        None => home(context).map(|(home, _)| home),
+    };
+    let found = folder
+        .ok()
+        .and_then(|folder| left(&folder, &asked, update::now(context)));
+    let stocks = found.map_or_else(|| scope_size(&picked, years), |left| left.stocks as i64);
+    let already = found.map_or(0, |left| left.already as i64);
+    let (histories, factors) = (stocks - already, found.map_or(stocks, |left| left.factors as i64));
     let days = years.count() * TRADING_DAYS;
-    let per_history = history_seconds(years.count() as u32);
-    let seconds = stocks as f64 * per_history + stocks as f64 * FACTOR_SECONDS + INDEX_SECONDS;
+    // a build asks for the indexes before the first stock
+    let (index_requests, index_seconds) = match found {
+        None => (2 * 12 * years.count(), INDEX_SECONDS),
+        Some(_) => (0, 0.0),
+    };
+    let seconds = histories as f64 * history_seconds(asked.years) + factors as f64 * FACTOR_SECONDS + index_seconds;
+    let there = match found {
+        Some(left) if left.written => bytes(stocks, days) - BYTES_FIXED,
+        _ => already * days * BYTES_PER_REPLY_ROW + (stocks - factors) * BYTES_PER_STOCK,
+    };
     Ok(BuildEstimate {
         years: years.count(),
         stocks,
         days,
-        requests: 2 * stocks + 2 * 12 * years.count() + 10,
+        requests: histories + factors + index_requests + 10,
         seconds: seconds.round_ties_even() as i64,
-        already: 0,
+        already,
         member_floors: member_floors(&picked),
-        bytes: Some(bytes(stocks, days)),
+        bytes: Some(bytes(stocks, days) - there),
         history_bytes: Some(history_bytes(&picked, years, &(context.fresh.now)())),
         scope,
     })
@@ -102,7 +127,7 @@ pub fn data_build(request: BuildRequest, context: &Context) -> Answer<BuildResul
             let outcome = outcome.map_err(|failure| failed(&home, failure, "建库"))?;
             made(&home, &asked, outcome, pool)?
         }
-        Err(error) => return Err(unlocated(unreadable(&home, &error))),
+        Err(why) => return Err(unlocated(unreadable(&home, why))),
     };
     result.seconds = (started.elapsed().as_secs_f64() * 10.0).round_ties_even() / 10.0;
     Ok(result)

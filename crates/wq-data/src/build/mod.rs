@@ -6,6 +6,7 @@
 //! have made. Its last day is one that every stock has its row of before the first is asked for: a stock asked for
 //! before BaoStock published a day, and never again, would lack that day for good.
 
+mod left;
 mod plan;
 
 use std::collections::BTreeMap;
@@ -27,6 +28,7 @@ use crate::update::pace::{Expected, Pace};
 use crate::update::source::{self, INDEXES, Source};
 use crate::update::{self, Failure, Result, Step, Watch, calendar, part, patiently};
 
+pub use left::{Left, left};
 pub use plan::Restarted;
 
 /// One stock's factor table (measured 2026-11-14).
@@ -361,8 +363,7 @@ impl Build<'_> {
         patiently(&**self.watch, || {
             TradingDays::publish(self.root, published.clone(), &[], "baostock", &at)
         })?;
-        let within = |day: &i32| (self.plan.first..=self.plan.last).contains(day);
-        let mut days: Vec<i32> = published.days.into_iter().filter(within).collect();
+        let mut days = plan::days(&self.plan, &published.days);
         for _ in 0..LATE_DAYS {
             let Some(&last) = days.last() else { break };
             if self.is_published(last)? {

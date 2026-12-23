@@ -98,7 +98,7 @@ pub const LABELS: &[(&str, &str, &str)] = &[
 ];
 
 /// Fields only the App's models have, by model and field with why. An answer leaves out an empty one, so it is
-/// Python's then; a build's estimate always has both of its own.
+/// Python's then; a build's estimate always has both of its own. A request without them is Python's.
 pub const FIELDS: &[(&str, &str, &str)] = &[
     (
         "DataStatus",
@@ -163,6 +163,12 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
          are not added and why, the build before that was completed instead, downloads that were not used, a stock \
          pool that was not saved. Python says nothing of the first, and fails where one is of the Beijing exchange \
          (DIFFERENT_ANSWERS); it has none of the others",
+    ),
+    (
+        "BuildEstimateRequest",
+        "home",
+        "Python estimates for the data root in use: the setup estimates before the folder picked is the data root, and \
+         what one build downloaded is no other's",
     ),
     (
         "BuildEstimate",
@@ -235,19 +241,16 @@ pub const DIFFERENT_FIELDS: &[(&str, &str, &str)] = &[
     (
         "data_build_estimate",
         "already",
-        "0: no build of the App's leaves downloads yet. Python counts the history files of its own stopped builds, which \
-         the App does not read, whatever days they are for: a build of other years or on a later day fetches them again",
+        "the stocks a build asked for now would not download again: of its own days, and files the App reads. Python \
+         counts the history files of its stopped builds whatever days they are for, though a build of other years or \
+         on a later day fetches them again",
     ),
     (
         "data_build_estimate",
         "requests",
-        "as already: every stock's are counted",
+        "as already; the factors and the indexes' lists that are there are left out too",
     ),
-    (
-        "data_build_estimate",
-        "seconds",
-        "as already: every stock's are counted",
-    ),
+    ("data_build_estimate", "seconds", "as requests"),
     (
         "storage_usage",
         "current",

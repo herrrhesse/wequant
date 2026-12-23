@@ -87,7 +87,7 @@ pub(crate) fn damaged(home: &Path, error: &wq_store::Error) -> ErrorBody {
             failure.detail[0].loc.clear();
             failure
         }
-        Err(error) => unreadable(home, &error),
+        Err(why) => unreadable(home, why),
     }
 }
 
