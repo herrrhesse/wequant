@@ -32,6 +32,8 @@ interface Setup {
   dialog: { pick: string | null } | { fail: string };
   /** The build estimate's App-only bytes. */
   need: number | null;
+  /** Its history_bytes: what the earlier history takes more; none when not given. */
+  history?: number;
   /** Stocks downloaded before, as the estimate says; its own number when not given. */
   already?: number;
 }
@@ -87,8 +89,8 @@ async function fakeApp(page: Page, setup: Setup) {
           return { home: request.path, previous: status.home };
         },
         data_build_estimate: async (request) => {
-          const { need, already } = (w.__wqFake as { setup: Setup }).setup;
-          return { ...JSON.parse(await http("data_build_estimate", request)), bytes: need, ...(already === undefined ? {} : { already }) };
+          const { need, history, already } = (w.__wqFake as { setup: Setup }).setup;
+          return { ...JSON.parse(await http("data_build_estimate", request)), bytes: need, history_bytes: history ?? null, ...(already === undefined ? {} : { already }) };
         },
         jobs_start: () => {
           throw refusal("refused", "the fake app starts no jobs");
@@ -252,6 +254,28 @@ test("App 首次启动: a disk smaller than the build's estimate warns but lets 
   await choose(page, HOME);
   await expect(facts(page)).toContainText("120.00 GB");
   await expect(warning).toHaveCount(0);
+});
+
+test("App 首次启动: with the earlier history filled in after the build, its space counts too; the warning says what helps, and goes when that is done", async ({ page }) => {
+  await open(page, { need: GB, history: 9 * GB });
+  await choose(page, SMALL);
+  const warning = page.getByRole("note", { name: "磁盘空间" });
+  const history = page.getByRole("checkbox", { name: /^建好后在后台补齐到/ });
+  const room = "空间可能不够。可以换一个空间更大的磁盘上的文件夹，或者";
+  await expect(history).toBeChecked();
+  await expect(warning).toHaveText(`所在磁盘只剩 1.50 GB，建库加上补齐更早的历史预计要占约 10.00 GB，${room}先不补更早的历史。`);
+  await expect(nextButton(page)).toBeEnabled();
+  await shot(page, "7-no-room-for-the-history");
+  await history.uncheck();
+  await expect(warning).toHaveCount(0);
+  // No room for the build either; with one year chosen there are no fewer.
+  await page.evaluate((need) => {
+    (window as unknown as { __wqFake: { setup: Setup } }).__wqFake.setup.need = need;
+  }, 2 * GB);
+  await page.getByRole("button", { name: "1 年", exact: true }).click();
+  await expect(warning).toHaveText(`所在磁盘只剩 1.50 GB，这次预计要占约 2.00 GB，${room}少选一些股票。`);
+  await history.check();
+  await expect(warning).toHaveText(`所在磁盘只剩 1.50 GB，建库加上补齐更早的历史预计要占约 11.00 GB，${room}不补更早的历史，并且少选一些股票。`);
 });
 
 test("App 首次启动: should the system's folder dialog fail, it says so with 重试, which opens it again; no folder browser in the app", doesNotNeed("data_build_estimate"), async ({ page }) => {
