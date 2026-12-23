@@ -13,8 +13,8 @@
 //! <reply 1><reply 2>...
 //! ```
 //!
-//! Files are written to a temporary name, synced and renamed, so a file that exists is complete; a cancelled or
-//! failed query leaves nothing behind.
+//! Files are written in `tmp/`, synced and renamed, so a file that exists is complete; a cancelled or failed query
+//! leaves nothing behind, a process that dies a file in `tmp/` for [`RawCache::sweep`].
 
 use std::fs;
 use std::io::Write;
@@ -32,6 +32,7 @@ use crate::reply::table_from_frames;
 use crate::table::Table;
 
 const MAGIC: &str = "wq-source raw 1";
+const TMP: &str = "tmp";
 
 /// What a fetch through the cache does.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -276,8 +277,23 @@ impl RawCache {
     pub fn put(&self, query: &Query, frames: &[Vec<u8>]) -> Result<PathBuf> {
         query.check()?;
         let path = self.path(query);
-        write_atomic(&path, &RawEntry::new(query, frames.to_vec(), "ok").to_bytes())?;
+        let bytes = RawEntry::new(query, frames.to_vec(), "ok").to_bytes();
+        write_atomic(&self.root.join(TMP), &path, &bytes)?;
         Ok(path)
+    }
+
+    /// Deletes a query's file, if there is one: its answer is asked for again.
+    pub fn forget(&self, query: &Query) -> Result<()> {
+        let path = self.path(query);
+        match fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(Error::file(&path, &e)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Deletes the files a process that died was writing; only while no other process writes here.
+    pub fn sweep(&self) {
+        let _ = fs::remove_dir_all(self.root.join(TMP)); // one the system keeps harms nothing
     }
 
     /// A query's answer from its file, or from BaoStock (then written to the file, and `on_page` told of the rows so
@@ -315,13 +331,15 @@ impl RawCache {
 
 static TEMP: AtomicU64 = AtomicU64::new(0);
 
-/// Writes `bytes` to a temporary file beside `path`, syncs it and renames it over `path`.
-pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+/// Writes `bytes` to a file in the folder `tmp`, syncs it and renames it over `path`.
+pub fn write_atomic(tmp: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
     let dir = path.parent().ok_or_else(|| Error::cache(path, "no parent directory"))?;
-    fs::create_dir_all(dir).map_err(|e| Error::file(dir, &e))?;
+    for folder in [dir, tmp] {
+        fs::create_dir_all(folder).map_err(|e| Error::file(folder, &e))?;
+    }
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("raw");
-    let temp = dir.join(format!(
-        ".{name}.{}.{}.tmp",
+    let temp = tmp.join(format!(
+        "{name}.{}.{}.tmp",
         std::process::id(),
         TEMP.fetch_add(1, Ordering::Relaxed)
     ));
@@ -330,11 +348,11 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&temp, path)?;
-        #[cfg(unix)]
-        fs::File::open(dir)?.sync_all()?;
-        Ok::<(), std::io::Error>(())
+        fs::rename(&temp, path)
     })();
+    // some network drives cannot sync a folder: the file is there all the same
+    #[cfg(unix)]
+    let _ = fs::File::open(dir).and_then(|dir| dir.sync_all());
     written.map_err(|e| {
         let _ = fs::remove_file(&temp);
         Error::file(path, &e)
@@ -356,6 +374,21 @@ mod tests {
         longer.push(b'x');
         assert!(RawEntry::from_bytes(&longer).is_err());
         assert!(RawEntry::from_bytes(b"something else\n{}\n").is_err());
+    }
+
+    #[test]
+    fn a_file_forgotten_and_what_a_dead_process_left_are_gone() {
+        let root = std::env::temp_dir().join(format!("wq-raw-sweep-{}", std::process::id()));
+        let (cache, query) = (RawCache::new(&root), Query::daily_snapshot("2024-03-01"));
+        cache.forget(&query).unwrap(); // there is none
+        let path = cache.put(&query, &[b"abc".to_vec()]).unwrap();
+        let left = root.join(TMP).join("2024-03-01.bsr.1.0.tmp");
+        fs::write(&left, b"half").unwrap();
+        cache.sweep();
+        assert!(path.is_file() && !left.exists());
+        cache.forget(&query).unwrap();
+        assert!(!path.exists());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

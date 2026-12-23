@@ -1,7 +1,7 @@
 //! The history of new members a version still lacks. An update brings a stock the data scope picks from now on the new
 //! days alone; those before them are a merge of their own ([`Histories::joining`](super::Histories::joining)), fetched
-//! once the update is committed. Until that merge is committed too the version's source says so, and an update cut short
-//! in between leaves no gap: the next one finds the mark.
+//! once the update is committed. Until that merge is committed too the version's source says so, and an update cut
+//! short in between leaves no gap: the next one finds the mark.
 
 use std::collections::HashMap;
 

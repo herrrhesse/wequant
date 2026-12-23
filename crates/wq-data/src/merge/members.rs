@@ -33,8 +33,8 @@ pub struct Span {
 }
 
 /// The spans after merging days, after the version's last one (before), with the lists of one index, by the day each
-/// was asked for; the lists' issues. The members current on before stay until the first list counts; where none is usable,
-/// the spans stay as they are. Spans of other indexes pass through.
+/// was asked for; the lists' issues. The members current on before stay until the first list counts; where none is
+/// usable, the spans stay as they are. Spans of other indexes pass through.
 pub fn merge(
     spans: Vec<Span>,
     (index, lists): (&str, &BTreeMap<i32, Table>),

@@ -97,6 +97,6 @@ pub fn record(config: &Config, dir: &Path, day: &str) -> Result<Recorded> {
 
 fn save(dir: &Path, name: &str, query: &Query, frames: Vec<Vec<u8>>, outcome: &str) -> Result<PathBuf> {
     let path = dir.join(format!("{name}.bsr"));
-    write_atomic(&path, &RawEntry::new(query, frames, outcome).to_bytes())?;
+    write_atomic(dir, &path, &RawEntry::new(query, frames, outcome).to_bytes())?;
     Ok(path)
 }
