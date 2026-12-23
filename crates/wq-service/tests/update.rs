@@ -6,11 +6,14 @@ mod common;
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use common::{call, copy, detail};
 use serde_json::{Value, json};
 use wq_service::Context;
-use wq_source::fake::FakeServer;
+use wq_service::jobs::Queue;
+use wq_source::Query;
+use wq_source::fake::{Answers, FakeServer};
 use wq_store::Store;
 
 const OVERRIDES: &str = "overrides/delisting.toml";
@@ -26,9 +29,13 @@ impl Demo {
     /// On Tuesday 2026-01-06 in the evening, the market having traded on so many days since: Monday first, by the
     /// data's own calendar.
     fn after(days: usize, test: &str) -> Demo {
+        Demo::answered(test, |home| wq_data::fake::after(home, days).unwrap())
+    }
+
+    /// The same evening, with the server's answers made for the data.
+    fn answered(test: &str, answers: impl FnOnce(&Store) -> Answers) -> Demo {
         let home = copy("demo", test);
-        let answers = wq_data::fake::after(&Store::open(&home).unwrap(), days).unwrap();
-        let server = FakeServer::answering(answers);
+        let server = FakeServer::answering(answers(&Store::open(&home).unwrap()));
         let mut context = Context {
             home: Some(home.clone()),
             baostock: Some(server.address()),
@@ -124,6 +131,41 @@ fn an_update_without_a_new_day_takes_the_overrides_file_that_changed() {
     let again = demo.ask("data_update");
     assert_eq!(again["data_version"], again["previous_version"]);
     assert_ne!(again["text"], done["text"], "the text says what was done");
+}
+
+/// Asked for the rows of 2026-01-06, the server gives those of the day before. As in Python, the job has done its work
+/// and it is its result that says no.
+#[test]
+fn an_update_given_rows_of_another_day_ends_with_a_result_that_is_not_ok() {
+    let mut demo = Demo::answered("update-rejected", |home| {
+        let right = wq_data::fake::after(home, 2).unwrap();
+        Box::new(move |query| match *query == Query::daily_snapshot("2026-01-06") {
+            true => right(&Query::daily_snapshot("2026-01-05")),
+            false => right(query),
+        })
+    });
+    demo.context.jobs = Some(Queue::beside(
+        &common::folder("update-rejected-app").join("settings.json"),
+    ));
+    let before = demo.ask("data_status")["current_version"].take();
+    let started = call(&demo.context, "jobs_start", &json!({"kind": "data_update"}));
+    let id = json!({"id": started["id"]});
+    let job = || call(&demo.context, "jobs_show", &id);
+    let running = |job: &Value| job["state"] == "queued" || job["state"] == "running";
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while running(&job()) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(job()["state"], "succeeded");
+    let result = call(&demo.context, "jobs_result", &id);
+    assert_eq!((&result["ok"], &result["status"]), (&json!(false), &json!("rejected")));
+    let problems = result["problems"].as_array().unwrap();
+    assert!(problems.len() == 1 && problems[0] != "", "{result}");
+    assert_eq!(
+        (&result["data_version"], &result["previous_version"]),
+        (&before, &before)
+    );
+    assert_eq!(demo.ask("data_status")["current_version"], before);
 }
 
 /// Before anything is asked of BaoStock, and in the words data_delistings has for it.
