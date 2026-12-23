@@ -1,9 +1,10 @@
 // Files that do not read, as wq-service itself answers for them (WQ_BACKEND=rust only): saved strategies, a strategy's
-// versions, stock pools, the settings and an older data version, damaged in the App data directory scripts/e2e.mjs exports, which every test gets
+// versions, stock pools, the settings, an older data version and the trading calendar, damaged in the App data directory scripts/e2e.mjs exports, which every test gets
 // back as it was. The fields are the App's own, so against Python flows.spec.ts and data.spec.ts give them from a route,
 // with every case; here the real fields and hints are shown.
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
+import type { Locator, Page } from "@playwright/test";
 import { expect, rust, test } from "./fixtures";
 
 test.skip(!rust, "damaged files as wq-service answers for them: against the Rust version only (WQ_BACKEND=rust)");
@@ -22,7 +23,7 @@ function sandboxed(): { app: string; kept: string } {
 }
 /** What the tests change: the versions and what names them, the settings, and the strategies and stock pools, of which each test starts
  * with none. */
-const CHANGED = ["manifest.json", "versions", "settings.json", "strategies", "pools"];
+const CHANGED = ["manifest.json", "versions", "settings.json", "trading_days.json", "strategies", "pools"];
 
 test.beforeEach(() => {
   const { app, kept } = sandboxed();
@@ -50,6 +51,18 @@ const demo = () => {
 };
 /** A file whose end was never written. */
 const cut = (text: string) => text.slice(0, text.length / 2);
+
+/** Read whole, in the App's smallest window and in a narrower one: nothing of it is cut off. */
+async function seenWhole(page: Page, said: Locator) {
+  const size = page.viewportSize()!;
+  for (const width of [1024, 420]) {
+    await page.setViewportSize({ width, height: 800 });
+    await said.scrollIntoViewIfNeeded();
+    await expect(said, `${width}`).toBeInViewport({ ratio: 1 });
+    expect(await said.evaluate((x) => [x, ...x.querySelectorAll("*")].every((y) => y.scrollWidth <= y.clientWidth + 1 || getComputedStyle(y).display === "inline")), `${width}`).toBe(true);
+  }
+  await page.setViewportSize(size);
+}
 
 /** A saved strategy of these files. */
 function put(id: string, files: Record<string, string>) {
@@ -145,4 +158,45 @@ test("存储: what is wrong in settings.json is said in wq-service's words; the 
   await limit.press("Tab");
   await expect(lines).toHaveText([unknown]);
   expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ later: 1, runs_limit_gb: 2 });
+});
+
+test("交易日历: one that does not read is said on the data page; where 调仓日 and a weekly 试算 need it, wq-service's whole reason stands in their place, and a daily one goes on", async ({ page, request }) => {
+  writeFileSync(join(sandboxed().app, "trading_days.json"), '{"days": [');
+  await page.goto("#/data");
+  await expect(page.getByRole("note", { name: "读不出来的文件" }).locator("span")).toHaveText([
+    "交易日历（trading_days.json）读不出来：用到周线或月线的选股、解释和公式试算，还有调仓日程，现在都不能用；别的不受影响。更新一次数据会重新写好它，或者从备份恢复这个文件",
+  ]);
+  const why = "交易日历（trading_days.json）读不出来，不知道数据之后哪天开市：更新一次数据会重新写好它，或者从备份恢复这个文件";
+  const { meta, version } = demo();
+  put("s-good", { "meta.json": JSON.stringify({ ...meta, id: "s-good", name: "读得出来的" }), "1.json": version });
+  await page.goto("#/strategy?id=s-good");
+  const days = page.getByRole("alert").filter({ hasText: "接下来的调仓日" });
+  await expect(days).toHaveText(`接下来的调仓日没有读出来：${why}`);
+  await seenWhole(page, days);
+
+  const { rows } = (await (await request.post("api/data_securities", { data: { query: "60", limit: 1 } })).json()) as { rows: { code: string }[] };
+  await page.goto("#/strategy?new=1");
+  await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();
+  await page.getByRole("button", { name: /自定义公式/ }).click();
+  const row = page.locator(".cond").filter({ has: page.getByLabel("公式", { exact: true }) });
+  await row.getByLabel("公式", { exact: true }).fill("M:=MA(C,5);\nXG:C>M;");
+  await row.getByRole("button", { name: "展开编辑、帮助和试算" }).click();
+  const box = page.getByRole("dialog");
+  const stock = box.getByRole("searchbox", { name: "试算的股票" });
+  await stock.fill(rows[0]!.code);
+  await expect(box.getByRole("option").first()).toContainText(rows[0]!.code);
+  await stock.press("Enter");
+  const table = box.getByRole("table", { name: "试算结果" });
+  const refused = box.getByRole("region", { name: "试算" }).getByRole("alert");
+  for (const period of ["周线", "月线"]) {
+    await box.getByRole("group", { name: "周期" }).getByRole("button", { name: period }).click();
+    await box.getByRole("button", { name: "试算", exact: true }).click();
+    await expect(refused, period).toHaveText(`没有试算${why}`);
+    await expect(table, period).toHaveCount(0);
+    await seenWhole(page, refused);
+  }
+  await box.getByRole("group", { name: "周期" }).getByRole("button", { name: "日线" }).click();
+  await box.getByRole("button", { name: "试算", exact: true }).click();
+  await expect(table).toBeVisible();
+  await expect(refused).toHaveCount(0);
 });
