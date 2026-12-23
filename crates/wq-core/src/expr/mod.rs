@@ -12,7 +12,7 @@ mod value;
 pub mod vocab;
 
 pub use cache::{Cache, MAX_BYTES, panel_key};
-pub use evaluate::{EvalError, evaluate, evaluate_all};
+pub use evaluate::{EvalError, evaluate, evaluate_all, evaluate_periods};
 pub use grid::Grid;
 pub use leaves::field;
 pub use lookback::{fields, lookback, periods};

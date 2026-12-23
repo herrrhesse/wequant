@@ -83,7 +83,7 @@ const PAGES: Read[] = [
     at: () => "#/data",
     act: (page) => page.locator("summary", { hasText: "退市处理" }).click(),
     says: { settings_show: part("版本历史"), storage_usage: part("存储位置"), storage_cleanup: part("存储"), data_issues: part("导入时的改动"), data_calendar: part("存储位置"), data_delistings: "details" },
-    silent: { formula_vocab: "a column is then shown by its code", fs_list: "the disk's free space is left out" },
+    silent: { formula_vocab: "a column is then shown by its code", fs_list: "the disk's free space is left out", folder_check: "the disk's free space is left out" },
   },
   {
     name: "个股",

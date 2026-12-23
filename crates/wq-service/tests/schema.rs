@@ -1,7 +1,7 @@
 //! The contract: without what only the App has (wq_service::app_only), the schema document is
 //! frontend/contract/service-models.schema.json (written by the Python version: uv run wequant schema --json) byte for
 //! byte once serialized; the snapshot has none of the App's items, and frontend/contract/app-models.schema.json is the
-//! schema of the App's own operations, and of the models it adds fields to.
+//! schema of the App's own operations, and of the models it adds fields to or answers a field of with null.
 
 use std::path::Path;
 
@@ -79,7 +79,8 @@ fn the_snapshot_has_none_of_the_app_s_operations_models_and_fields() {
     for (name, _) in app_only::OPERATIONS {
         assert!(!listed.iter().any(|o| *o.get("operation").unwrap() == *name), "{name}");
     }
-    let extended: Vec<&str> = app_only::FIELDS.iter().map(|(model, ..)| *model).collect();
+    let extended = app_only::FIELDS.iter().chain(app_only::NULLABLE);
+    let extended: Vec<&str> = extended.map(|(model, ..)| *model).collect();
     for name in app.defs.keys() {
         assert_eq!(models.contains_key(name), extended.contains(&name.as_str()), "{name}");
     }
@@ -87,6 +88,14 @@ fn the_snapshot_has_none_of_the_app_s_operations_models_and_fields() {
     for (model, field, _) in app_only::FIELDS {
         assert!(!has(&models[*model], field), "{model}.{field}");
         assert!(has(&app.defs[*model], field), "{model}.{field}");
+    }
+    let takes_null = |schema: &JsonValue, field: &str| {
+        let field = schema.get("properties").unwrap().get(field).unwrap();
+        field.to_json().contains(r#"{"type":"null"}"#)
+    };
+    for (model, field, _) in app_only::NULLABLE {
+        assert!(!takes_null(&models[*model], field), "{model}.{field}");
+        assert!(takes_null(&app.defs[*model], field), "{model}.{field}");
     }
 }
 

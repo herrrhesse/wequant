@@ -1,5 +1,5 @@
-"""The sequences of strategy_save, _archive, _export and _import in the library fixture (tools.diff.library_fixtures):
-each a home's files, the requests made in it one after another with their answers, and the files it holds after, byte
+"""The sequences of strategy_save, _archive, _export and _import in the library fixture (tools.diff.library_fixtures),
+and with them those of the stock pools (pool_fixtures) and the settings (storage_fixtures): each a home's files, the requests made in it one after another with their answers, and the files it holds after, byte
 for byte. The clock is fixed and the ids are counted.
 
 Where the App answers otherwise (app_only::DIFFERENT_ANSWERS), the step names the code, and either gives the answer by
@@ -63,7 +63,8 @@ class Sequence:
     steps: list[Step]
     before: Files = field(default_factory=dict)
     twin: Files | None = None  # what Python starts from, where that is not before
-    after: Files = field(default_factory=dict)  # beside what Python leaves and the files twin has otherwise
+    # Beside what Python leaves and the files twin has otherwise; None: a file only Python leaves.
+    after: dict[str, bytes | None] = field(default_factory=dict)
     now: str = STAMP
 
 
@@ -71,9 +72,9 @@ def rows() -> list[dict]:
     """Every sequence with Python's answers, as the fixture holds it."""
     found = [*_saved(), *_archived(), *_exported(), *_imported()]
     found += [*_saved_over_damage(), *_other_damage(), *_not_exported(), *_not_written()]
-    from tools.diff.pool_fixtures import sequences  # it builds on this module
+    from tools.diff import pool_fixtures, storage_fixtures  # they build on this module
 
-    found += sequences()
+    found += [*pool_fixtures.sequences(), *storage_fixtures.sequences()]
     return [_row(sequence) for sequence in found]
 
 
@@ -89,7 +90,8 @@ def _row(sequence: Sequence) -> dict:
         kept = {path: data for path, data in sequence.before.items() if sequence.twin.get(path) != data}
         # a damaged meta.json is not among them: the App writes that one anew
         after |= {path: data for path, data in kept.items() if not path.endswith("/meta.json")}
-    written = {"before": _text(sequence.before), "after": _text(after | sequence.after)}
+    after = {path: data for path, data in (after | sequence.after).items() if data is not None}
+    written = {"before": _text(sequence.before), "after": _text(after)}
     return {"name": sequence.name, "now": sequence.now, "steps": steps} | written
 
 

@@ -26,6 +26,7 @@ mod paths;
 pub mod pools;
 pub mod pyfmt;
 pub mod pyjson;
+mod root_settings;
 pub mod schema;
 pub mod settings;
 mod strategy_file;

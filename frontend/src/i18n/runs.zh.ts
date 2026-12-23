@@ -265,7 +265,11 @@ export const problem = {
     strategy_list: "策略列表读不出来",
     storage_usage: "没有统计",
     storage_cleanup: "没有清理",
+    settings_show: "设置读不出来",
+    settings_update: "没有保存设置",
   } as Record<string, string>,
+  // The data itself does not open (data_root_incomplete), whatever was asked of it.
+  broken: "数据打不开",
   notFound: "找不到",
   locked: "数据库正被另一个任务使用（例如更新数据），稍后再试",
   unavailable: "外部数据源暂时连不上",

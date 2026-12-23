@@ -107,7 +107,7 @@ mod tests {
 
     #[test]
     fn an_operation_not_in_the_rust_version_is_not_ported() {
-        let (error, exit) = read("storage_usage", json!({}));
+        let (error, exit) = read("fs_places", json!({}));
         assert_eq!(exit, Exit::Usage);
         assert_eq!(
             (error["exit"].as_u64(), error["name"].as_str()),

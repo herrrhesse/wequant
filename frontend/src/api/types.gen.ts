@@ -1335,7 +1335,7 @@ export interface StorageUsage {
    */
   runs: number;
   runs_limit: number;
-  keep_versions: number;
+  keep_versions: number | null;
   /**
    * Files and manifests of versions cleanup does not keep.
    */
@@ -5537,7 +5537,7 @@ export interface SettingsOut {
   /**
    * Data versions cleanup keeps, besides the pinned ones, the one in use and those pinned runs read.
    */
-  keep_versions: number;
+  keep_versions: number | null;
   /**
    * What requests without a data_version read; null: the current version.
    */

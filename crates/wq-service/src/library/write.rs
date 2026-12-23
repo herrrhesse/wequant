@@ -5,7 +5,7 @@
 //! meta.json is set aside before a rebuilt one takes its place.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use wq_core::strategy::{STRATEGY_VERSION, SpecError, Strategy};
 
@@ -237,17 +237,15 @@ impl Library {
         files::prepare(&self.meta(&entry.id), document(entry).as_bytes())
     }
 
-    /// Put id's meta.json. A damaged one is set aside first, and gets its name back when that fails.
+    /// Put id's meta.json. A damaged one is kept beside it: its name and notes may still be read by a person.
     fn put_index(&self, id: &str, index: Prepared) -> Result<(), NotWritten> {
         let path = self.meta(id);
         let found = read_meta(&path).map_err(|error| files::not_written(&path, files::failure(error)))?;
         let damaged = path.exists() && found == Meta::None;
-        let aside = damaged.then(|| set_aside(&path)).transpose()?;
-        let put = index.put();
-        if let (Err(_), Some(aside)) = (&put, aside) {
-            let _ = files::rename(&aside, &path);
+        match damaged {
+            true => index.put_beside_damaged(),
+            false => index.put(),
         }
-        put
     }
 }
 
@@ -273,15 +271,6 @@ fn opened(id: &str, folder: Folder, now: &str) -> Entry {
         lost: folder.lost,
         unread: None,
     }
-}
-
-/// Rename a damaged meta.json to the first free meta.damaged-<n>.json beside it: its name and notes may still be read
-/// by a person. The name it has then.
-fn set_aside(path: &Path) -> Result<PathBuf, NotWritten> {
-    let mut names = (1..).map(|n| path.with_file_name(format!("meta.damaged-{n}.json")));
-    let free: PathBuf = names.find(|name| !name.exists()).expect("one of them is free");
-    files::rename(path, &free)?;
-    Ok(free)
 }
 
 /// meta.json as Python writes it (canonical.document): sorted keys, indented by 1, a final newline.

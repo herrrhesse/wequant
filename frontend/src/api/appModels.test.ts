@@ -1,5 +1,5 @@
 // Run with `npm test`. gen-types.mjs takes the models of both contracts: the app's definition of a service model may only
-// add optional fields.
+// add optional fields, and answer null in a field.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -28,6 +28,17 @@ test("a field of another type is refused", () => {
   refused(model({ a: { type: "string" }, b: { type: "string" } }, ["a", "b"]));
 });
 
+test("a field that is null in the app's answers is the app's", () => {
+  const app = { M: model({ a: { type: "string" }, b: { anyOf: [{ type: "integer" }, { type: "null" }] } }, ["a", "b"]) };
+  assert.deepEqual(mergedModels(service, app), app);
+});
+
+test("null beside another type, or another type beside null, is refused", () => {
+  for (const anyOf of [[{ type: "string" }, { type: "null" }], [{ type: "integer" }, { type: "string" }], [{ type: "integer" }, { type: "string" }, { type: "null" }]])
+    refused(model({ a: { type: "string" }, b: { anyOf } }, ["a", "b"]));
+  refused(model({ a: { type: "string" }, b: { anyOf: [{ type: "integer" }, { type: "null" }], description: "another" } }, ["a", "b"]));
+});
+
 test("a field less is refused, required or not", () => {
   refused(model({ a: { type: "string" } }, ["a"]));
   refused(model({ a: { type: "string" } }, ["a", "b"]));
@@ -45,4 +56,5 @@ test("the two contracts in the repository fit", () => {
   const models = (file: string) => JSON.parse(readFileSync(new URL(`../../contract/${file}`, import.meta.url), "utf8")).$defs;
   const merged = mergedModels(models("service-models.schema.json"), models("app-models.schema.json"));
   assert.ok(merged.DataStatus?.properties?.unreadable_versions);
+  assert.ok(JSON.stringify(merged.SettingsOut?.properties?.keep_versions).includes('{"type":"null"}'));
 });

@@ -67,8 +67,12 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
           {at}
         </span>
         <span className="small muted">
-          {usage.data ? `数据、版本和回测存档共 ${size(total)} · 缓存 ${size(usage.data.cache)}` : ""}
-          {here.check?.free_bytes != null ? ` · 所在磁盘还有 ${size(here.check.free_bytes)} 可用` : ""}
+          {[
+            usage.data && `数据、版本和回测存档共 ${size(total)} · 缓存 ${size(usage.data.cache)}`,
+            here.check?.free_bytes != null && `所在磁盘还有 ${size(here.check.free_bytes)} 可用`,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
         </span>
         <button
           type="button"

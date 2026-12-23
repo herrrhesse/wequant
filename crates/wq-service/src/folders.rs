@@ -42,6 +42,8 @@ pub enum Incomplete {
     Missing { files: usize, version: u64 },
     /// The manifest or the current version's file cannot be read.
     Unreadable,
+    /// Versions, but no manifest.json that says which one is current.
+    NoManifest,
 }
 
 impl Holds {
@@ -72,6 +74,9 @@ impl Holds {
             ),
             Holds::Incomplete(Incomplete::Unreadable) => {
                 "这里的数据版本记录读不出来，打不开：请选别的文件夹，或者选一个空文件夹重新建库".to_string()
+            }
+            Holds::Incomplete(Incomplete::NoManifest) => {
+                "这里有数据，但是 manifest.json 不见了，打不开：请先从备份恢复 manifest.json；确定不要这些数据，就选一个空文件夹重新建库".to_string()
             }
             Holds::Other => "这个文件夹里有别的文件，没有 WeQuant 数据：请选一个空文件夹，或者新建一个".to_string(),
         };
@@ -189,6 +194,9 @@ pub fn holds(folder: &Path) -> io::Result<Holds> {
     }
     if python_versions(folder) {
         return Ok(Holds::PythonData);
+    }
+    if wq_store::has_versions(folder) {
+        return Ok(Holds::Incomplete(Incomplete::NoManifest));
     }
     Ok(Holds::Other)
 }

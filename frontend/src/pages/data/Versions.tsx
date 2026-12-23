@@ -21,8 +21,8 @@ export function Versions() {
   const s = status.data;
   const unreadable = s?.unreadable_versions ?? [];
   const pinned = new Set(settings.data?.pinned_versions ?? []);
-  // Not said before it is read: null in the desktop app, which keeps versions by their roles, not a number of them, and
-  // pins none.
+  // Nothing said before it is read, or when it does not read: null in the desktop app, which keeps versions by their
+  // roles, not a number of them, and pins none.
   const keep = settings.data?.keep_versions;
   const kept = keep === undefined ? "" : keep === null ? "自动保留当前版、上一版，以及候选和可靠的版本。" : `自动保留最近 ${keep} 个版本，另外保留固定的版本。`;
   // What an action says when done can depend on its result (the imported version's name).
@@ -69,13 +69,13 @@ export function Versions() {
               <span className="num b big">{v.name}</span>
               {newest && <span className="tag acc">最新</span>}
               {active && <span className="tag">正在使用</span>}
-              {keep !== null && isPinned && <span className="tag">已固定</span>}
+              {keep != null && isPinned && <span className="tag">已固定</span>}
             </div>
             <span className="small sub">
               {L.reason(v.reason_code, v.reason_params) || v.reason} · 生成于 {localTime(v.created_at)}
             </span>
             <div className="row">
-              {keep !== null && (
+              {keep != null && (
                 <button type="button" className="btn sm soft" disabled={pin.isPending} onClick={() => void run(() => pin.mutateAsync({ version: v.id, pinned: !isPinned }), isPinned ? "已取消固定" : "已固定，不会被自动清理")}>
                   {isPinned ? "取消固定" : "固定"}
                 </button>
@@ -125,8 +125,9 @@ export function Versions() {
 export function Storage() {
   const usage = useCall("storage_usage", {}, { staleTime: 0 });
   const settings = useCall("settings_show", {});
-  const update = useCallMutation("settings_update", ["settings_show", "storage_usage"]);
-  const cleanup = useCallMutation("storage_cleanup", ["storage_usage", "runs_list", "data_status"]);
+  // Both change what a cleanup would free: its preview (storage_cleanup) is asked again too.
+  const update = useCallMutation("settings_update", ["settings_show", "storage_usage", "storage_cleanup"]);
+  const cleanup = useCallMutation("storage_cleanup", ["storage_usage", "storage_cleanup", "runs_list", "data_status"]);
   const preview = useCall("storage_cleanup", { dry_run: true }, { staleTime: 0 });
   const u = usage.data;
   const total = u ? u.current + u.versions + u.cache + u.runs : null;
@@ -200,10 +201,11 @@ export function Storage() {
           )}
         </div>
       )}
-      <span className="note">回测存档超过上限时，自动删除最旧的未保留存档；保留的存档{settings.data?.keep_versions === null ? "" : "和固定的版本"}不会被自动删除。</span>
+      <span className="note">回测存档超过上限时，自动删除最旧的未保留存档；保留的存档{settings.data?.keep_versions == null ? "" : "和固定的版本"}不会被自动删除。</span>
       {/* A failed preview of the cleanup is said: its button would otherwise stay greyed without a reason. */}
       <ReadFailed of={[usage, preview]} />
-      {(update.isError || cleanup.isError) && <Problem error={update.error ?? cleanup.error} />}
+      {update.isError && <Problem error={update.error} />}
+      {cleanup.isError && <Problem error={cleanup.error} />}
     </section>
   );
 }

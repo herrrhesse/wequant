@@ -20,6 +20,10 @@ use crate::types::{Date, Loc};
 pub fn open(home: &Path, version: Option<i64>) -> Answer<Store> {
     let manifest = match wq_store::read_manifest(home) {
         Ok(Some(manifest)) => manifest,
+        Ok(None) if wq_store::has_versions(home) => {
+            let root = home.to_path_buf();
+            return Err(damaged(home, &wq_store::Error::NoManifest { root }));
+        }
         Ok(None) => return Err(not_found("no_store", format!("no store at {}", shown(home)), vec![])),
         Err(error) => return Err(damaged(home, &error)),
     };
@@ -42,7 +46,7 @@ pub fn open(home: &Path, version: Option<i64>) -> Answer<Store> {
 /// The version a request names, else the current one, opened; None without data and for a version that is not kept.
 pub(crate) fn kept(home: &Path, version: Option<i64>) -> Answer<Option<Store>> {
     match wq_store::read_manifest(home) {
-        Ok(None) => Ok(None),
+        Ok(None) if !wq_store::has_versions(home) => Ok(None),
         Ok(Some(manifest)) if version.is_some_and(|id| !manifest.kept().contains(&id.unsigned_abs())) => Ok(None),
         _ => open(home, version).map(Some),
     }
@@ -127,7 +131,7 @@ fn damaged_version(home: &Path, id: u64, error: &wq_store::Error) -> ErrorBody {
     )
 }
 
-fn incomplete(message: String, hint: Option<String>, loc: Vec<Loc>) -> ErrorBody {
+pub(crate) fn incomplete(message: String, hint: Option<String>, loc: Vec<Loc>) -> ErrorBody {
     let mut detail = ErrorDetail::new("data_root_incomplete", message.clone(), loc);
     detail.hint = hint;
     ErrorBody::new(Exit::Usage, message, vec![detail], true)

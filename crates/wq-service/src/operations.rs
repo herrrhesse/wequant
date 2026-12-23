@@ -100,10 +100,10 @@ operations! {
     setup_save: SetupSaveRequest => SetupStatus = ops::homes::setup_save;
     data_resolve_list: ResolveListRequest => ResolvePage = ops::resolutions::data_resolve_list;
     expr_check: ExprRequest => ExprCheck = ops::expr::expr_check;
-    expr_eval: EvalRequest => EvalResult;
+    expr_eval: EvalRequest => EvalResult = ops::expr::expr_eval;
     expr_indicators: IndicatorsRequest => Indicators = ops::indicators::expr_indicators;
     formula_check: FormulaRequest => FormulaCheck = ops::formula::formula_check;
-    formula_trial: TrialRequest => Trial;
+    formula_trial: TrialRequest => Trial = ops::trial::formula_trial;
     formula_format: FormatRequest => Formatted = ops::formula::formula_format;
     formula_vocab: VocabRequest => Vocab = ops::formula_vocab::formula_vocab;
     strategy_validate: StrategyRequest => StrategyCheck = ops::strategies::strategy_validate;
@@ -149,10 +149,10 @@ operations! {
     jobs_show: JobRef => JobInfo;
     jobs_cancel: JobRef => JobInfo;
     jobs_result: JobRef => JobOutput;
-    storage_usage: UsageRequest => StorageUsage;
-    storage_cleanup: CleanupRequest => Cleanup;
-    settings_show: SettingsRequest => SettingsOut;
-    settings_update: SettingsUpdate => SettingsOut;
+    storage_usage: UsageRequest => StorageUsage = ops::storage::storage_usage;
+    storage_cleanup: CleanupRequest => Cleanup = ops::storage::storage_cleanup;
+    settings_show: SettingsRequest => SettingsOut = ops::storage::settings_show;
+    settings_update: SettingsUpdate => SettingsOut = ops::storage::settings_update;
     labels: LabelsRequest => Labels = ops::labels::labels;
     schema: SchemaRequest => ServiceSchema = ops::schema;
     folder_check: FolderCheckRequest => FolderCheck = ops::folder_check::folder_check;
