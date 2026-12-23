@@ -35,6 +35,12 @@ impl WriteLock {
     }
 }
 
+/// Whether a writer is at work in root; nothing is made to find out.
+pub(crate) fn is_being_written(root: &Path) -> bool {
+    let lock = File::open(root.join(WRITE_LOCK));
+    lock.is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)))
+}
+
 /// A reader's shared lock on one version: garbage collection leaves the version's files while any is held.
 #[derive(Debug)]
 pub(crate) struct ReaderLock {

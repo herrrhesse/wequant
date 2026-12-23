@@ -260,6 +260,25 @@ fn a_file_missing_from_a_version_that_stays_stops_the_clean_up() {
     refuses(&home, "USAGE", "data_root_incomplete", hint);
 }
 
+/// Nor does anything tell which files are needed without any version: all of them would go. While a first build is at
+/// work, its version is still to come.
+#[test]
+fn data_files_without_any_version_are_never_cleaned_up() {
+    let home = copy("indexed", "storage-no-records");
+    fs::remove_file(home.join("manifest.json")).unwrap();
+    fs::remove_dir_all(home.join("versions")).unwrap();
+    write(&home.join("tmp/123-0-456.tmp"), b"x");
+    let hint = "这里有数据文件，但没有版本记录，看不出哪些还要用，所以没有清理：请先从备份恢复 manifest.json 和 versions 文件夹";
+    refuses(&home, "USAGE", "data_root_incomplete", hint);
+    let usage = call(&context(&home), "storage_usage", &json!({}));
+    for key in ["current", "versions", "free_versions", "free"] {
+        assert_eq!(usage[key], json!(0), "{key}: {usage}");
+    }
+    let _lock = WriteLock::acquire(&home, Duration::ZERO).unwrap();
+    let hint = "正在更新数据，等它结束后再清理；没有删除任何文件";
+    refuses(&home, "LOCKED", "store_busy", hint);
+}
+
 /// The answer is the same whether there would have been something to remove.
 #[test]
 fn a_clean_up_with_nothing_to_remove_is_refused_too_while_the_data_is_being_written() {

@@ -352,7 +352,8 @@ fn without_a_manifest_the_versions_stay_and_nothing_is_written() {
     assert_eq!(files(dir.path()), before);
 }
 
-/// Before the first version there is no manifest either: what an interrupted first build left goes.
+/// Before the first version there is no manifest either: what an interrupted first build left goes with the next one.
+/// Asked for by itself, a clean-up leaves it, as nothing tells it from data whose records are lost.
 #[test]
 fn a_first_build_cut_short_before_its_version_is_cleaned_up() {
     let dir = TempDir::new("first-cut");
@@ -360,8 +361,14 @@ fn a_first_build_cut_short_before_its_version_is_cleaned_up() {
     let sample = Sample::new(35);
     let mut writer = Writer::begin(dir.path()).unwrap();
     sample.put(&mut writer);
+    assert!(matches!(crate::removable(dir.path()), Err(Error::Locked { .. })));
     assert!(writer.commit_until(meta("first_build"), Stop::AfterFiles).is_err());
-    assert!(!files(dir.path()).is_empty());
+    let left = files(dir.path());
+    assert!(!left.is_empty());
+    assert!(matches!(crate::removable(dir.path()), Err(Error::NoRecords { .. })));
+    assert!(matches!(gc(dir.path()), Err(Error::NoRecords { .. })));
+    assert_eq!(crate::usage(dir.path()).unwrap(), crate::Usage::default());
+    assert_eq!(files(dir.path()), left);
     drop(Writer::begin(dir.path()).unwrap());
     assert_eq!(files(dir.path()), BTreeMap::new());
     assert_eq!(sample.commit(dir.path(), "first_build"), 1);

@@ -485,7 +485,8 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          and pools parse, import, from-index and export, where a file they read does not read; and storage usage and \
          storage cleanup where a version that stays does not read, as nothing tells then which files are needed: \
          nothing is deleted. Nor is anything where such a version lacks a file, which Python's storage cleanup does not \
-         look at. A data root with versions but no manifest.json is refused by all of these in the folder check's \
+         look at, or where data files are there but neither manifest.json nor a version, which Python deletes; storage \
+         usage answers there, with nothing free. A data root with versions but no manifest.json is refused by all of these in the folder check's \
          words, to restore the file from a backup, where Python says that no version is kept (version_not_kept) or \
          answers as without a current one (expr indicators, storage usage and cleanup). Sound data fails Python too \
          (INTERNAL) where a delisted stock never traded, in data delistings: the App answers, its last close null",

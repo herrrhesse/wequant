@@ -23,6 +23,8 @@ pub enum Error {
     NoVersion { root: PathBuf, message: String },
     /// The directory holds versions, but not the manifest.json that says which to keep.
     NoManifest { root: PathBuf },
+    /// The directory holds data files, but neither manifest.json nor a version that needs them.
+    NoRecords { root: PathBuf },
     /// manifest.json or a folder of the directory is a link: it can be read, not written or cleaned up.
     Linked { path: PathBuf },
     /// The caller asked for something the format does not allow: an unknown field, a wrong type, a shrinking axis.
@@ -40,7 +42,7 @@ impl Error {
             | Error::OtherFormat { path, .. }
             | Error::Locked { path }
             | Error::Linked { path } => Some(path),
-            Error::NoVersion { .. } | Error::NoManifest { .. } | Error::Invalid(_) => None,
+            Error::NoVersion { .. } | Error::NoManifest { .. } | Error::NoRecords { .. } | Error::Invalid(_) => None,
         }
     }
 }
@@ -73,6 +75,13 @@ impl fmt::Display for Error {
                 write!(
                     f,
                     "{}: it holds versions but no manifest.json to say which to keep",
+                    root.display()
+                )
+            }
+            Error::NoRecords { root } => {
+                write!(
+                    f,
+                    "{}: it holds data files but neither manifest.json nor a version to say which are needed",
                     root.display()
                 )
             }

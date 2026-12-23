@@ -127,6 +127,12 @@ fn not_done(home: &Path, error: Error, undone: &str) -> ErrorBody {
             };
             usage(vec![detail], true)
         }
+        (Error::NoRecords { .. }, _) => {
+            let hint = format!(
+                "这里有数据文件，但没有版本记录，看不出哪些还要用，所以{undone}：请先从备份恢复 manifest.json 和 versions 文件夹"
+            );
+            incomplete(message, Some(hint), vec![])
+        }
         (_, Some(id)) if current_reads() => {
             let hint = format!("数据版本 {id} 的记录读不出来，算不出哪些文件还要用，所以{undone}；当前数据照常能用");
             incomplete(message, Some(hint), vec![])
