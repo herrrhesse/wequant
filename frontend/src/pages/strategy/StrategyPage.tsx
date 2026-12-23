@@ -298,7 +298,10 @@ function Editor({ origin, savedSpec, opened }: { origin: Origin | null; savedSpe
   // or a variable name keeps the hash, yet the user wants to find the text as written next time.
   const textsChanged = !!savedSpec && formulaTexts(spec) !== formulaTexts(savedSpec);
   // saved_as lists every saved version with this content, older ones of this strategy too (修改历史 → 恢复这一版).
-  const dirty = check.data ? !origin || !check.data.saved_as.some((s) => s.id === origin.id && s.n === origin.n) || name !== origin.name || textsChanged : name !== origin?.name || JSON.stringify(spec) !== JSON.stringify(savedSpec);
+  // Only the check of exactly these settings tells it: the one before says 已保存 of settings just changed. Until it is
+  // there they are compared as written.
+  const told = spec === settled && !check.isPlaceholderData ? check.data : undefined;
+  const dirty = told ? !origin || !told.saved_as.some((s) => s.id === origin.id && s.n === origin.n) || name !== origin.name || textsChanged : name !== origin?.name || JSON.stringify(spec) !== JSON.stringify(savedSpec);
   const state = errors.length ? "errors" : !origin ? "never" : dirty ? "dirty" : "saved";
   // A file dropped on the page would start a new strategy in place of these changes: it asks first.
   useUnsavedMark(!!origin && dirty);

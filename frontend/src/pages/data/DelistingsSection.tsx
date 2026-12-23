@@ -43,6 +43,8 @@ export function DelistingsSection() {
       <p className="lead">{d.rules}</p>
       <p className="approx-note">{d.approxNote}</p>
       {data.overrides && <span className="note">{d.overrides}</span>}
+      {/* The desktop app only: its table as it is now is not the one these kinds were made with (or none was). */}
+      {data.overrides_pending && <span className="small warn-text">{data.overrides_pending.hint}</span>}
       <Seg label={d.kind} value={kind} options={KINDS.map((k): [Kind, string] => [k, k === "all" ? d.all : lb().of("delisting_kinds", k)])} onChange={setKind} />
       <div className="tbl-wrap">
         <table className="tbl">
