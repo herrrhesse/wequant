@@ -1201,7 +1201,7 @@ def rows_of_no_day(m: Market) -> list[Step]:
     the sixth and on the last. Each is recorded on the last trading day before, or on the first; where a stock has two
     of them on one day then, the first one read. 688010.SH has another stock's row on each of the three days, and one
     without a date; 688020.SH one on the last day, after a malformed row of its own on the day before; 688030.SH has
-    nothing but one."""
+    nothing but one. The member list of the last day, unusable, stays recorded on that day."""
     days = HISTORY[:12]
     quiet = (days[0], days[5], days[-1])
     m.close |= {"688010.SH": 40_000, "688020.SH": 50_000}
@@ -1220,6 +1220,7 @@ def rows_of_no_day(m: Market) -> list[Step]:
         stock_basic=basic(*((code, f"名{code[:6]}", "2020-01-02", "") for code in history)),
         build=Scope(stocks=tuple(history)),
         history=history,
+        members_on={"000300.SH": {days[-1]: member_list("", "600010.SH")}},
     )
     return [step]
 
