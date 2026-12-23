@@ -119,7 +119,7 @@ pub fn data_build(request: BuildRequest, context: &Context) -> Answer<BuildResul
             let outcome = outcome.map_err(|failure| failed(&home, failure, "建库"))?;
             made(&home, &asked, outcome, pool)?
         }
-        Err(error) => return Err(unlocated(unreadable(&home, &error))),
+        Err(why) => return Err(unlocated(unreadable(&home, why))),
     };
     result.seconds = (started.elapsed().as_secs_f64() * 10.0).round_ties_even() / 10.0;
     Ok(result)

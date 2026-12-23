@@ -73,7 +73,7 @@ pub fn setup_save(request: SetupSaveRequest, context: &Context) -> Answer<SetupS
 /// one with an unfinished first build; refused, with the reason folder_check gives as why, for any other folder.
 pub fn data_use_home(request: UseHomeRequest, context: &Context) -> Answer<HomeSwitched> {
     let target = target(&request.path, context)?;
-    let holds = folders::holds(&target).map_err(|error| unreadable(&target, &error))?;
+    let holds = folders::holds(&target).map_err(|why| unreadable(&target, why))?;
     let fresh = request.empty_ok && matches!(holds, Holds::Missing | Holds::Empty | Holds::UnfinishedBuild(_));
     if !fresh && holds != Holds::AppData {
         return Err(refusal(&target, &holds, request.empty_ok));

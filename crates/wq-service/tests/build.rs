@@ -397,6 +397,64 @@ fn a_build_cancelled_while_it_waits_leaves_a_folder_that_says_what_it_was_asked_
     assert_eq!(pool["name"], "我的股票");
 }
 
+/// What then answers while no program can read the file: it may not or, on Windows, another one has it open.
+fn while_closed<T>(file: &Path, then: impl FnOnce() -> T) -> T {
+    #[cfg(unix)]
+    let with_mode = |mode| fs::set_permissions(file, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    #[cfg(unix)]
+    with_mode(0o000);
+    #[cfg(windows)]
+    let _open = std::os::windows::fs::OpenOptionsExt::share_mode(fs::File::options().read(true), 0)
+        .open(file)
+        .unwrap();
+    assert!(
+        fs::read(file).is_err(),
+        "permissions bind no root user: run the tests as another one"
+    );
+    let answer = then();
+    #[cfg(unix)]
+    with_mode(0o600);
+    answer
+}
+
+/// Its days are not known then, but they are not lost: nothing is downloaded anew.
+#[test]
+fn a_build_whose_plan_does_not_read_now_waits_until_it_does() {
+    let setup = Setup::new("build-plan-closed");
+    let request = listed(&["600000.SH", "600001.SH"]);
+    let histories = |code: &str| {
+        let requests = setup.server.requests();
+        let of = |request: &&Received| request.method() == BARS && request.fields.iter().any(|field| field == code);
+        requests.iter().filter(of).count()
+    };
+    setup
+        .server
+        .fault(Fault::new(BARS, Action::Stall).with_field("sh.600001"));
+    let id = setup.start(request.clone());
+    waited(|| histories("sh.600001") == 1);
+    setup.ask("jobs_cancel", id.clone());
+    waited(|| !setup.ask("jobs_show", id.clone())["ended_at"].is_null());
+
+    let (before, connections) = (files(&setup.home), setup.server.connections());
+    let (estimate, refused) = while_closed(&setup.home.join(BUILD), || {
+        let refused = [setup.check(), setup.ask("data_build", request.clone())];
+        (setup.ask("data_build_estimate", request.clone()), refused)
+    });
+    for (refused, at) in refused.iter().zip([json!(["path"]), json!([])]) {
+        let (code, loc, hint) = detail(refused);
+        assert_eq!(loc, &at, "{refused}");
+        assert_eq!(code, if cfg!(windows) { "file_in_use" } else { "no_access" });
+        assert!(hint.contains("build.json"), "{hint}");
+    }
+    assert_eq!(estimate["already"], 0);
+    assert_eq!(files(&setup.home), before);
+    assert_eq!(setup.server.connections(), connections);
+
+    assert_eq!(setup.check()["kind"], "unfinished_build");
+    assert_eq!(setup.ask("data_build", request)["status"], "built");
+    assert_eq!(histories("sh.600000"), 1, "not downloaded again");
+}
+
 fn waited(done: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(60);
     while !done() {
