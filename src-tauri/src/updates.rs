@@ -12,9 +12,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::Serialize;
-use serde_json::{Value, json};
-use tauri::{AppHandle, Emitter, Runtime, State};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use tauri_plugin_updater::{Error, Update, UpdaterExt};
+use wq_service::jobs::Queue;
+
+use crate::jobs::Jobs;
 
 /// How long a check waits for an endpoint before trying the next one (GitHub may not answer at all where users
 /// are, and the mirror comes after it).
@@ -102,7 +104,7 @@ struct Progress {
     total: Option<u64>,
 }
 
-/// Why the app could not check or install: a code (see [`code`] and the job checks) and the message behind it.
+/// Why the app could not check or install: a code (see [`code`] and [`without_jobs`]) and the message behind it.
 #[derive(Serialize, Debug, PartialEq, Eq)]
 pub struct Failure {
     code: &'static str,
@@ -243,14 +245,13 @@ pub async fn update_install<R: Runtime>(
     found: State<'_, Found>,
     version: String,
 ) -> Result<(), Failure> {
-    install(&found, &version).await?;
+    install(&app, &found, &version)?;
     app.restart()
 }
 
-/// Install the package kept of version. Refused while a job is queued or running (`jobs_running`), since the app
-/// closes to install: looked at last, so that nothing slow comes between the look and the install. `not_found` when
-/// the last check did not find this version, or its package is not kept.
-pub async fn install(found: &Found, version: &str) -> Result<(), Failure> {
+/// Install the package kept of version, while no job is queued or running and none can start ([`without_jobs`]), since
+/// the app closes to install. `not_found` when the last check did not find this version, or its package is not kept.
+pub fn install<R: Runtime>(app: &AppHandle<R>, found: &Found, version: &str) -> Result<(), Failure> {
     let (update, package) = {
         let kept = found.lock();
         let update = kept.update(version)?;
@@ -263,32 +264,28 @@ pub async fn install(found: &Found, version: &str) -> Result<(), Failure> {
             format!("version {version} is not downloaded"),
         ));
     };
-    let jobs = tauri::async_runtime::spawn_blocking(|| wq_service::call("jobs_list", json!({})))
-        .await
-        .map_err(|e| Failure::new("failed", e.to_string()))?;
-    let busy = busy(&jobs)?;
-    if busy > 0 {
-        return Err(Failure::new("jobs_running", format!("{busy} job(s) queued or running")));
-    }
-    update.install(package.bytes.as_slice())?;
-    Ok(())
+    let queue = app.try_state::<Arc<Queue>>();
+    let jobs = queue.as_ref().map(|queue| &***queue as &dyn Jobs);
+    without_jobs(jobs, || Ok(update.install(package.bytes.as_slice())?))
 }
 
-/// How many jobs jobs_list's answer has queued or running, and `jobs_unknown` when it could not say.
-pub fn busy(answer: &Result<Value, Value>) -> Result<usize, Failure> {
-    match answer {
-        Ok(list) => Ok(list["jobs"].as_array().map_or(0, |jobs| {
-            jobs.iter()
-                .filter(|job| matches!(job["state"].as_str(), Some("queued" | "running")))
-                .count()
-        })),
-        Err(body) => Err(Failure::new("jobs_unknown", body.to_string())),
+/// Runs install with the queue closed, so that no job is cut off: refused while one is queued or running
+/// (`jobs_running`). The queue takes jobs again when install failed.
+fn without_jobs(jobs: Option<&dyn Jobs>, install: impl FnOnce() -> Result<(), Failure>) -> Result<(), Failure> {
+    let Some(jobs) = jobs else {
+        return install(); // an app without a settings folder runs no jobs
+    };
+    if !jobs.close_if_idle() {
+        let message = format!("{} job(s) queued or running", jobs.unfinished().len());
+        return Err(Failure::new("jobs_running", message));
     }
+    install().inspect_err(|_| jobs.reopen())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::jobs::fake::Fake;
 
     #[test]
     fn a_package_is_only_of_its_own_version_and_signature() {
@@ -303,26 +300,31 @@ mod tests {
     }
 
     #[test]
-    fn queued_and_running_jobs_hold_an_install_back() {
-        let list = json!({"limit": 1, "jobs": [
-            {"id": 1, "state": "succeeded"}, {"id": 2, "state": "running"}, {"id": 3, "state": "queued"},
-            {"id": 4, "state": "failed"}, {"id": 5, "state": "cancelled"}
-        ]});
-        assert_eq!(busy(&Ok(list)), Ok(2));
-        assert_eq!(busy(&Ok(json!({"limit": 1, "jobs": []}))), Ok(0));
+    fn a_job_holds_an_install_back() {
+        let queue = Fake::of(&["data_backfill", "backtest"]);
+        let refused = without_jobs(Some(&queue), || panic!("installed all the same"));
+        let two = Failure::new("jobs_running", "2 job(s) queued or running");
+        assert_eq!(refused, Err(two));
+        assert_eq!(queue.done(), ["close_if_idle"]);
     }
 
     #[test]
-    fn no_jobs_while_the_app_runs_none() {
-        let answer = wq_service::call("jobs_list", json!({}));
-        assert_eq!(answer.as_ref().unwrap()["jobs"], json!([]));
-        assert_eq!(busy(&answer), Ok(0));
+    fn no_job_starts_while_an_update_is_installed() {
+        let queue = Fake::of(&[]);
+        let installed = without_jobs(Some(&queue), || {
+            queue.done.lock().unwrap().push("install");
+            Ok(())
+        });
+        assert_eq!(installed, Ok(()));
+        assert_eq!(queue.done(), ["close_if_idle", "install"]);
     }
 
     #[test]
-    fn jobs_the_app_cannot_list_hold_an_install_back() {
-        let body = json!({"exit": 70, "name": "INTERNAL", "detail": [{"code": "internal"}]});
-        assert_eq!(busy(&Err(body)).unwrap_err().code, "jobs_unknown");
+    fn jobs_start_again_when_an_update_was_not_installed() {
+        let queue = Fake::of(&[]);
+        let refused = || Failure::new("install_refused", "the password dialog was closed");
+        assert_eq!(without_jobs(Some(&queue), || Err(refused())), Err(refused()));
+        assert_eq!(queue.done(), ["close_if_idle", "reopen"]);
     }
 
     #[test]

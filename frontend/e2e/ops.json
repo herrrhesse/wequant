@@ -111,6 +111,7 @@
  ],
  "archive.spec.ts › 选股 and 回测 name an archived strategy a link opens, as archived, and offer it to nobody else; its backtest keeps its name, on 今日 too": [
   "@job_events",
+  "backtest",
   "data_calendar",
   "data_index_bars",
   "data_resolve_list",
@@ -131,6 +132,7 @@
  "backend-down.spec.ts › without a backend the page says how to start it": [],
  "backend-down.spec.ts › 关于 needs no backend: the foot link opens the version and the third-party licenses, read only then": [],
  "choices.spec.ts › a setting, an order's side and its status without a name (a run of a newer version) show as they are, in the result and in the comparison": [
+  "backtest",
   "data_calendar",
   "data_resolve_list",
   "data_status",
@@ -196,6 +198,7 @@
  ],
  "choices.spec.ts › 新建回测: a draft an earlier version left with a formula beside 等权 is taken, without the formula": [
   "@job_events",
+  "backtest",
   "data_calendar",
   "data_resolve_list",
   "data_status",
@@ -213,6 +216,7 @@
  ],
  "choices.spec.ts › 新建回测: the form offers the settings the backend accepts, a backtest runs with each 退市处理, and the result and the comparison call each by the form's name": [
   "@job_events",
+  "backtest",
   "data_calendar",
   "data_resolve_list",
   "data_status",
@@ -615,6 +619,7 @@
   "strategy_validate"
  ],
  "failed-reads.spec.ts › runs older than those read: a strategy without one among them is not said never to have been run, on 我的策略 and 回测 alike; a run asked for is still its strategy's": [
+  "backtest",
   "data_calendar",
   "data_resolve_list",
   "data_status",
@@ -689,6 +694,7 @@
   "strategy_list"
  ],
  "failed-reads.spec.ts › 回测: while the strategies are read, and when that fails, the selector does not show the draft for the strategy 开始回测 sends": [
+  "backtest",
   "data_calendar",
   "data_resolve_list",
   "data_status",
@@ -731,6 +737,7 @@
   "strategy_validate"
  ],
  "failed-reads.spec.ts › 退市与异常: when the full list of anomalies fails to read, the first few shown are said to be only those": [
+  "backtest",
   "data_calendar",
   "data_resolve_list",
   "data_status",
@@ -778,6 +785,7 @@
  ],
  "flows.spec.ts › a backtest whose benchmark has no value on any day says there is no benchmark line, and names the index": [
   "@job_events",
+  "backtest",
   "data_calendar",
   "data_resolve_list",
   "data_status",
@@ -793,6 +801,7 @@
  ],
  "flows.spec.ts › a backtest whose benchmark starts later than the run says from which day its line is drawn; one starting on day one says nothing": [
   "@job_events",
+  "backtest",
   "data_calendar",
   "data_resolve_list",
   "data_status",
@@ -833,6 +842,7 @@
   "strategy_show"
  ],
  "flows.spec.ts › a run made from content several saved strategies share is named by all of them, the rest counted past two; none is guessed": [
+  "backtest",
   "data_calendar",
   "data_resolve_list",
   "data_status",
@@ -882,6 +892,7 @@
   "strategy_list"
  ],
  "flows.spec.ts › a saved strategy whose files do not read, on the other pages › 今日 says why a followed one is missing, its backtests keep its name, 回测 and 选股 show it as chosen, and 策略 opened on it says why": [
+  "backtest",
   "data_calendar",
   "data_index_bars",
   "data_resolve_list",
@@ -961,6 +972,7 @@
   "strategy_show"
  ],
  "flows.spec.ts › backtest day card: its date moves it to that day; a decision's row opens the judgment chain, named without the command": [
+  "backtest",
   "data_calendar",
   "data_resolve_list",
   "data_status",
@@ -994,6 +1006,7 @@
   "strategy_show"
  ],
  "flows.spec.ts › backtest result: 年度月度 has a row per year of the run, 持仓 draws the holdings, 退市与异常 is marked when the run warns; each range button zooms the curve to its span": [
+  "backtest",
   "data_calendar",
   "data_resolve_list",
   "data_status",
@@ -1024,6 +1037,7 @@
  ],
  "flows.spec.ts › backtest 高级: a number typed key by key stays as typed (0.0005, not 5), an emptied one shows the default again, and the run uses them; 保留 keeps a run from 删除 until taken back": [
   "@job_events",
+  "backtest",
   "data_calendar",
   "data_resolve_list",
   "data_status",
@@ -1053,6 +1067,7 @@
  ],
  "flows.spec.ts › backtest: default settings run; metrics show a value or a reason; a picked day opens; rerun is identical": [
   "@job_events",
+  "backtest",
   "data_calendar",
   "data_resolve_list",
   "data_status",
@@ -1070,6 +1085,7 @@
   "strategy_show"
  ],
  "flows.spec.ts › compare, what else differs: only the settings (the sell rules and the sentences not shown), only the sell rules (by their names, the alike sentences left out), or nothing (no such section)": [
+  "backtest",
   "data_calendar",
   "data_resolve_list",
   "data_status",
@@ -1088,6 +1104,7 @@
   "strategy_summary"
  ],
  "flows.spec.ts › compare: two ticked runs are lettered in the order ticked, the chart names them, the differences use the letters (with each range when they differ); a third is overlaid without differences; unticked to one, no comparison; the run list holds back all but the latest 5 until asked; a row opens its run": [
+  "backtest",
   "data_calendar",
   "data_resolve_list",
   "data_status",
@@ -1143,6 +1160,7 @@
   "data_calendar",
   "data_delistings",
   "data_issues",
+  "data_relocate",
   "data_resolve_list",
   "data_status",
   "data_use_home",
@@ -1185,6 +1203,7 @@
  ],
  "flows.spec.ts › data scope, layered data › a scope complete only from a later day is marked so; a backtest starting before it carries the backend's warning, said on the result, with a way to widen the data": [
   "@job_events",
+  "backtest",
   "data_calendar",
   "data_delistings",
   "data_extend_estimate",
@@ -1408,6 +1427,7 @@
   "data_delistings",
   "data_issues",
   "data_own_check",
+  "data_own_import",
   "data_resolve_list",
   "data_status",
   "data_use_home",
@@ -1434,6 +1454,7 @@
  "flows.spec.ts › first-run setup › own data without stock names: 剔除退市整理期 says on its row that it cannot work here": [
   "@job_events",
   "data_own_check",
+  "data_own_import",
   "data_resolve_list",
   "data_status",
   "data_use_home",
@@ -1628,6 +1649,7 @@
  ],
  "flows.spec.ts › stock pool: built by search, paste, file and index, with unreadable items listed; a strategy previews and backtests on it; a changed pool is taken on request": [
   "@job_events",
+  "backtest",
   "data_calendar",
   "data_resolve_list",
   "data_securities",
@@ -1708,6 +1730,7 @@
  ],
  "flows.spec.ts › strategy to backtest: no run button or last run here; 回测 opens the form with this strategy and filled dates, and the run opens": [
   "@job_events",
+  "backtest",
   "data_calendar",
   "data_resolve_list",
   "data_status",
@@ -1839,6 +1862,7 @@
  ],
  "flows.spec.ts › 代码模式: a code strategy picks and backtests like any other; its run is the run of a form strategy with the same settings": [
   "@job_events",
+  "backtest",
   "data_calendar",
   "data_resolve_list",
   "data_status",
@@ -2175,6 +2199,7 @@
   "strategy_show"
  ],
  "flows.spec.ts › 回测: a run's strategy that is not in 我的策略 any more is chosen as such, not shown as another strategy": [
+  "backtest",
   "data_calendar",
   "data_resolve_list",
   "data_status",
@@ -2274,6 +2299,7 @@
  ],
  "flows.spec.ts › 止损 10%: a backtest has stop-loss sells, said with the drop and the cost on their day": [
   "@job_events",
+  "backtest",
   "data_calendar",
   "data_resolve_list",
   "data_status",
@@ -2327,6 +2353,7 @@
   "strategy_validate"
  ],
  "no-baostock.spec.ts › a build that does reach the backend fails in its worker before any connection to BaoStock": [
+  "data_build",
   "data_use_home",
   "jobs_cancel",
   "jobs_show",
@@ -2502,6 +2529,7 @@
   "strategy_list"
  ],
  "pages.spec.ts › 今日 › 今日 最近的回测: the backend's five latest in its order, each named as the backtest page names it (every saved strategy with its content); a row opens its run, 全部运行记录 the list": [
+  "backtest",
   "data_calendar",
   "data_index_bars",
   "data_resolve_list",
@@ -2627,6 +2655,7 @@
   "strategy_validate"
  ],
  "reads.spec.ts › 个股: each read that fails is said where its result would be, and nothing is said to be missing because of it": [
+  "backtest",
   "data_bars",
   "data_calendar",
   "data_issues",
@@ -2642,6 +2671,7 @@
   "setup_status"
  ],
  "reads.spec.ts › 今日: each read that fails is said where its result would be, and nothing is said to be missing because of it": [
+  "backtest",
   "data_index_bars",
   "data_resolve_list",
   "data_status",
@@ -2656,6 +2686,7 @@
   "strategy_list"
  ],
  "reads.spec.ts › 回测 with two runs compared: each read that fails is said where its result would be, and nothing is said to be missing because of it": [
+  "backtest",
   "data_calendar",
   "data_resolve_list",
   "data_status",
@@ -2674,6 +2705,7 @@
   "strategy_summary"
  ],
  "reads.spec.ts › 我的策略: each read that fails is said where its result would be, and nothing is said to be missing because of it": [
+  "backtest",
   "data_resolve_list",
   "data_status",
   "jobs_list",
@@ -3008,6 +3040,7 @@
  "token.spec.ts › after the server restarts with a new token the page carries on without a reload: data, a job's events, an export and an import": [
   "@job_events",
   "@upload",
+  "backtest",
   "data_calendar",
   "data_delistings",
   "data_issues",
@@ -3033,6 +3066,7 @@
  "token.spec.ts › the page finds the token itself: data loads, a backtest follows its job's events, a run exports and imports": [
   "@job_events",
   "@upload",
+  "backtest",
   "data_calendar",
   "data_delistings",
   "data_issues",

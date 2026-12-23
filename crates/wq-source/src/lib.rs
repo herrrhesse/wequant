@@ -28,6 +28,7 @@ pub use client::{Attempt, Config, Connection, Fetched, Session, SessionLock, Sta
 pub use error::{Error, NetworkKind, Result};
 #[cfg(feature = "real-server")]
 pub use guard::allow_real_server;
+pub use guard::reaches_baostock;
 pub use query::Query;
 pub use reply::table_from_frames;
 pub use table::{Record, Table};

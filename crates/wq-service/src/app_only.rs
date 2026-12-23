@@ -36,6 +36,11 @@ pub const ERROR_CODES: &[(&str, &str)] = &[
         "formula_trial of a formula with a variable or an output that ranks among every stock (CS_RANK and its like, \
          also one nothing reads), which Python computes: the App cannot yet",
     ),
+    (
+        "job_result_unreadable",
+        "jobs_result of a job done before WeQuant was opened, whose result file does not read (DIFFERENT_ANSWERS, \
+         INTERNAL)",
+    ),
 ];
 
 /// Warnings only the App gives.
@@ -70,6 +75,25 @@ pub const VERSION_REASONS: &[(&str, &str)] = &[
     (
         "pipeline_export",
         "only the exporter writes it, for the App's version made from one of the Python version's (tools/app_export)",
+    ),
+];
+
+/// Label entries the App words otherwise: the table, Python's entry in it and why.
+pub const LABELS: &[(&str, &str, &str)] = &[
+    (
+        "error_codes",
+        r#"{"code":"no_job_queue","label":"没有任务队列","help":"后台任务只在 wequant serve 里运行"}"#,
+        "no user of the App knows wequant serve",
+    ),
+    (
+        "job_stages",
+        r#"{"code":"crashed","label":"进程退出","template":"任务进程意外退出（退出码 {exit_code}）","params":["exit_code"]}"#,
+        "the App runs a job on a thread, which has no exit code",
+    ),
+    (
+        "job_stages",
+        r#"{"code":"interrupted","label":"服务停止","template":"wequant serve 停止时任务还没有完成","params":[]}"#,
+        "the App says that WeQuant was closed, and of a kind that goes on when started again that it can (more)",
     ),
 ];
 
@@ -125,6 +149,12 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
         "SettingsOut",
         "problem_hints",
         "Python says what is wrong in settings.json in English only (problems): the App says each in Chinese too",
+    ),
+    (
+        "JobInfo",
+        "home",
+        "the data root a job works on: the App's list has the unfinished jobs of every data root, for a page to tell \
+         apart; Python's queue keeps those of the data root in use alone",
     ),
     (
         "BuildEstimate",
@@ -527,7 +557,25 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     (
         "no_job_queue",
         "jobs list on Python's command line, which has no job queue, is refused; the App answers as wequant serve does \
-         before the first job: none",
+         before the first job: none. Two WeQuants may be open, where one wequant serve has a data root: while one \
+         has jobs that have not finished, the other starts and cancels none (jobs start, jobs cancel). Nor does one \
+         that is closing start any",
+    ),
+    (
+        "INTERRUPTED",
+        "a job that was cut short because WeQuant was closed, or crashed, is cancelled in the App, running or queued; \
+         Python says failed. Its stage is interrupted in both, which tells it from one the user cancelled",
+    ),
+    (
+        "unknown_job",
+        "Python keeps the jobs in the data root: each has a job 1, and those of the one left are unknown. The App \
+         keeps them beside its settings: a number is one job's whichever data root is in use, and jobs show, cancel \
+         and result know them all; jobs list leaves out the finished ones of other data roots",
+    ),
+    (
+        "INTERNAL",
+        "jobs result of a succeeded job whose result file does not read fails Python: the App has the results of the \
+         jobs done since it was opened, and says job_result_unreadable of an earlier one",
     ),
     (
         "INTERNAL",
@@ -741,7 +789,8 @@ fn python_estimate(mut answer: JsonValue) -> JsonValue {
     answer
 }
 
-/// A labels answer without the App's issue kinds, error codes, version reasons and warnings: the Python version's.
+/// A labels answer without the App's issue kinds, error codes, version reasons and warnings, and with Python's words
+/// where the App has its own: the Python version's.
 fn python_labels(mut answer: JsonValue) -> JsonValue {
     if let Some(object) = answer.as_object_mut() {
         let codes = |items: &[(&'static str, &str)]| items.iter().map(|(code, _)| *code).collect::<Vec<_>>();
@@ -749,8 +798,23 @@ fn python_labels(mut answer: JsonValue) -> JsonValue {
         drop_codes(object, "error_codes", &codes(ERROR_CODES));
         drop_codes(object, "version_reasons", &codes(VERSION_REASONS));
         drop_codes(object, "warnings", &codes(WARNINGS));
+        for (table, entry, _) in LABELS {
+            reword(object, table, JsonValue::parse(entry).expect("an entry is JSON"));
+        }
     }
     answer
+}
+
+/// Puts entry in the place of the one of its code.
+fn reword(object: &mut Object, key: &str, entry: JsonValue) {
+    let entries = object.get_mut(key).and_then(|entries| match entries {
+        JsonValue::Array(entries) => Some(entries),
+        _ => None,
+    });
+    let same = |found: &&mut JsonValue| found.get("code") == entry.get("code");
+    if let Some(found) = entries.into_iter().flatten().find(same) {
+        *found = entry;
+    }
 }
 
 fn drop_codes(object: &mut Object, key: &str, codes: &[&str]) {

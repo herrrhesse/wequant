@@ -1,10 +1,11 @@
-//! Job progress for whoever shows it: the job queue (P5) calls [`notify`] with a job's JobInfo each time the job
-//! changes (queued, a new stage or fraction, done), and the one listener registered with [`listen`] receives it, on
-//! the queue's thread. The desktop shell (P6) registers its `emit_job`; the Python version's counterpart is the
-//! server-sent "job" events of GET /api/jobs/{id}/events (api/app.py _follow).
+//! Job progress for whoever shows it: the job queue calls [`notify`] with a job's JobInfo each time the job changes
+//! (queued, a new stage or fraction, done), and the one listener registered with [`listen`] receives it, on the thread
+//! of whoever changed the job. Two changes made at once may come in either order: seq tells which is newer. The
+//! desktop shell registers its `emit_job`; the Python version's counterpart is the server-sent "job" events of
+//! GET /api/jobs/{id}/events (api/app.py _follow).
 //!
-//! wq-service depends on no GUI: a listener is any `Fn(&JobInfo) + Send + Sync`. It must return quickly (the queue
-//! waits for it) and not call back into the queue.
+//! wq-service depends on no GUI: a listener is any `Fn(&JobInfo) + Send + Sync`. It must return quickly: the job's
+//! operation or the caller of jobs_start waits for it.
 
 use std::sync::{PoisonError, RwLock};
 
@@ -25,7 +26,7 @@ pub fn stop_listening() {
     *LISTENER.write().unwrap_or_else(PoisonError::into_inner) = None;
 }
 
-/// A job changed: the listener, if any, receives its JobInfo. The queue (P5) calls it; until then only tests do.
+/// A job changed: the listener, if any, receives its JobInfo.
 pub fn notify(job: &JobInfo) {
     if let Some(listener) = LISTENER.read().unwrap_or_else(PoisonError::into_inner).as_ref() {
         listener(job);

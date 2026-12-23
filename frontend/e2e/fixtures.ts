@@ -3,10 +3,11 @@
 //
 // The operations each test calls (e2e/ops.json): a run against Python (`npm run e2e`) records, for every test that
 // passes, the operations it called, the page's and its own (WQ_OPS_RECORD; scripts/e2e.mjs merges them into the
-// file). A run against the Rust version (WQ_BACKEND=rust) skips a test that calls an operation the Rust version does
-// not compute yet (WQ_PORTED lists those it does), saying which, and logs it for the run's summary (WQ_SKIP_LOG). A
-// test the file does not list yet runs; one that fails after an answer of not_ported is logged as the file being out
-// of date: nothing is skipped quietly. A test that holds without the answer of an operation it calls says so
+// file), and the kind of each job it really started, which is the name of the operation the job runs: not of a job the
+// test answers itself. A run against the Rust version (WQ_BACKEND=rust) skips a test that calls an operation the Rust
+// version does not compute yet (WQ_PORTED lists those it does), saying which, and logs it for the run's summary
+// (WQ_SKIP_LOG). A test the file does not list yet runs; one that fails after an answer of not_ported is logged as the
+// file being out of date: nothing is skipped quietly. A test that holds without the answer of an operation it calls says so
 // (doesNotNeed, notNeeded.ts) and is not skipped for it; nor is one for an operation the page has another way for there
 // (otherwise, notNeeded.ts). A test about failing operations themselves
 // (everythingNotPorted) is never skipped: against Python, every operation the Rust version does not compute answers
@@ -58,7 +59,13 @@ function note(op: string | null, marked: string | undefined): string | undefined
 const allowed = (testInfo: TestInfo): string[] =>
   RUST ? [...notNeeded(testInfo.annotations, PORTED), ...otherwise(manifest[testInfo.titlePath.join(" › ")] ?? [], PORTED)] : [];
 
-type Send = (url: string, options?: { method?: string }) => Promise<APIResponse>;
+/** The operation a jobs_start runs, if a server answered: an answer a test makes up (route.fulfill) has no date. */
+function started(op: string | null, request: unknown, headers: Record<string, string>): string | null {
+  const kind = op === "jobs_start" && "date" in headers ? (request as { kind?: unknown } | null)?.kind : null;
+  return typeof kind === "string" ? kind : null;
+}
+
+type Send = (url: string, options?: { method?: string; data?: unknown }) => Promise<APIResponse>;
 
 /** Calls a test makes itself (request, page.request) fire no browser events: they are seen here. */
 function watch(api: APIRequestContext) {
@@ -69,7 +76,10 @@ function watch(api: APIRequestContext) {
     const original = (api[method] as Send).bind(api);
     (api as unknown as Record<string, Send>)[method] = async (url, options) => {
       const response = await original(url, options);
-      note(operationOf(response.url(), verb || options?.method || "GET"), response.headers()["x-wq-not-ported"]);
+      const op = operationOf(response.url(), verb || options?.method || "GET");
+      const kind = started(op, options?.data, response.headers());
+      if (kind) seen.ops.add(kind);
+      note(op, response.headers()["x-wq-not-ported"]);
       return response;
     };
   }
@@ -77,7 +87,10 @@ function watch(api: APIRequestContext) {
 
 function watchContext(context: BrowserContext) {
   context.on("response", (r: Response) => {
-    const notPorted = note(operationOf(r.url(), r.request().method()), r.headers()["x-wq-not-ported"]);
+    const op = operationOf(r.url(), r.request().method());
+    const kind = op === "jobs_start" ? started(op, r.request().postDataJSON(), r.headers()) : null;
+    if (kind) seen.ops.add(kind);
+    const notPorted = note(op, r.headers()["x-wq-not-ported"]);
     if (notPorted) seen.toPage.set(notPorted, (seen.toPage.get(notPorted) ?? 0) + 1);
   });
   watch(context.request);

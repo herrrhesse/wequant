@@ -237,11 +237,11 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: WebKitGTK, a display, ImageMagick for the captures, and the CJK fonts a Chinese desktop has
+      - name: WebKitGTK, a display, ImageMagick and xdotool to capture and type, and the CJK fonts a Chinese desktop has
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev xvfb imagemagick fonts-noto-cjk
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev xvfb imagemagick xdotool fonts-noto-cjk
       - name: The toolchain rust-toolchain.toml names
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2

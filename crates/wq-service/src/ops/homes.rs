@@ -135,7 +135,7 @@ pub fn home(context: &Context) -> Answer<(PathBuf, HomeSource)> {
 }
 
 /// home, but the folder the settings name as they write it where it is refused: another can be chosen.
-fn in_use(context: &Context) -> Answer<(PathBuf, HomeSource)> {
+pub(crate) fn in_use(context: &Context) -> Answer<(PathBuf, HomeSource)> {
     match (home(context), &context.home, saved_home(context)) {
         (Err(_), None, Some(saved)) => Ok((saved, HomeSource::Config)),
         (found, ..) => found,

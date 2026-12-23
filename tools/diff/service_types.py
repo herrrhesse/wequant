@@ -62,6 +62,9 @@ PORTED = (
     "data_index_bars",
     "data_resolve_list",
     "jobs_list",
+    "jobs_show",
+    "jobs_cancel",
+    "jobs_result",
     "runs_list",
     "pools_list",
     "pools_show",
@@ -118,6 +121,7 @@ BEYOND = "the App refuses an integer beyond 64 bits (wq_service::app_only::DIFFE
 NO_YEARS = (
     "the App lists the choices for a number beyond 64 bits (wq_service::app_only::DIFFERENT_ANSWERS, not_a_choice)"
 )
+OWN_WORDS = {"error_codes": ["no_job_queue"], "job_stages": ["crashed", "interrupted"]}  # wq_service::app_only::LABELS
 TOO_DEEP = "the App refuses a body nesting deeper than 500 levels (wq_service::app_only::DIFFERENT_ANSWERS)"
 
 
@@ -257,6 +261,7 @@ def cases() -> list[Case]:
         ("jobs_start", {"kind": "nothing", "request": 5}),
         ("jobs_start", {"kind": "backtest", "request": {"z": 1, "a": [1, {"b": None}]}}),
         ("jobs_show", {"id": "x"}),
+        *((operation, {"id": 1}) for operation in ("jobs_show", "jobs_cancel", "jobs_result")),
         ("settings_update", {"runs_limit_gb": 0}),
         *(("data_build_estimate", estimate) for estimate in _estimates()),
         ("pools_save", {"name": "p", "codes": ["600000.SH", "600000.SH"]}),
@@ -466,12 +471,16 @@ def _bytes(value) -> str:
 
 
 def _python_labels(rust: dict, python: dict) -> dict:
-    """Rust's labels answer without the issue kinds, error codes and version reasons Python lacks: those only the App
-    has (wq_service::app_only, whose tests hold the rest to Python's answer byte for byte)."""
+    """Rust's labels answer without the issue kinds, error codes and version reasons Python lacks, and with Python's
+    words where the App has its own (wq_service::app_only, whose tests hold the rest to Python's answer byte for
+    byte)."""
     cut = dict(rust)
     for key in ("issue_kinds", "error_codes", "version_reasons"):
         known = {entry["code"] for entry in python[key]}
         cut[key] = [entry for entry in rust.get(key, []) if entry["code"] in known]
+    for key, codes in OWN_WORDS.items():
+        theirs = {entry["code"]: entry for entry in python[key] if entry["code"] in codes}
+        cut[key] = [theirs.get(entry["code"], entry) for entry in cut[key]]
     return cut
 
 

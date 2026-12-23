@@ -21,7 +21,8 @@
 //                                                    first, so a run never takes a wq older than the source; a few
 //                                                    seconds when it is up to date. CI builds it in a step of its own)
 // The rust backend: the demo home is exported to the App's data format (tools.app_export; a failure fails the run,
-// it never falls back to Python) and scripts/wq-bridge.mjs answers the pages from `wq op` on it, release shape only.
+// it never falls back to Python) and scripts/wq-bridge.mjs answers the pages from `wq serve-stdin` on it, release
+// shape only.
 // Each bridge is a fake App: a settings file of its own and two folders of the App's own (--settings, --protected,
 // all in the sandbox). The first-run bridge names no data root, so wq finds it as the App does, in a home folder of
 // the sandbox (HOME, USERPROFILE), never the user's own.
@@ -31,8 +32,9 @@
 // The serve gets its own settings folder (XDG_CONFIG_HOME, APPDATA on Windows) beside the demo home, so the data folder
 // and first-run choices the tests make never reach the user's own settings; the tests' scratch folders sit there too.
 // In the release shape a second serve runs on an empty folder (WQ_EMPTY_URL) for the first-run setup.
-// No run reaches BaoStock: e2e/no-baostock, whose baostock only raises, comes first on the PYTHONPATH of every program
-// the run starts, and so of the workers a serve starts for its jobs. The run stops when Python finds another baostock.
+// No run reaches BaoStock. Python: e2e/no-baostock, whose baostock only raises, comes first on the PYTHONPATH of every
+// program the run starts, and so of the workers a serve starts for its jobs; the run stops when Python finds another
+// baostock. The Rust version: the run stops unless wq says that it cannot connect (`wq source-check`).
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -98,7 +100,7 @@ const reportFile = resolve(logs, "report.json");
 const quote = (path) => `"${path}"`;
 const noBaostock = resolve(root, "e2e/no-baostock");
 env.PYTHONPATH = [noBaostock, env.PYTHONPATH].filter(Boolean).join(delimiter);
-/** The bridge to `wq op`, as WQ_SERVE_CMD is to `wequant serve`: on an App data directory, or (app null) on the one wq
+/** The bridge to wq, as WQ_SERVE_CMD is to `wequant serve`: on an App data directory, or (app null) on the one wq
  * finds as the App does; a fake App's settings file and own folders. */
 const bridgeCmd = (app, port, settings, protectedDirs) =>
   `node ${quote(resolve(root, "scripts/wq-bridge.mjs"))} --wq ${quote(cfg.wq)}${app ? ` --home ${quote(app)}` : ""} --port ${port} --static ${quote(resolve(root, "dist"))} -- --settings ${quote(settings)}${protectedDirs.map((d) => ` --protected ${quote(d)}`).join("")}`;
@@ -136,7 +138,14 @@ function portedOps() {
   }
   if (!Array.isArray(listed)) throw new Error(`${cfg.wq} ops did not list the operations (exit ${r.status}): ${(r.stderr || r.stdout).trim().slice(0, 300)}; rebuild it (cargo build -p wq-cli) or set WQ_WQ`);
   const ported = listed.filter((o) => o.ported).map((o) => o.name);
-  return [...ported, "@download"].sort(); // the bridge serves what the exports write
+  const routes = ["@download", ...(ported.includes("jobs_show") ? ["@job_events"] : [])]; // the bridge's own, over them
+  return [...ported, ...routes].sort();
+}
+
+/** Stops the run unless wq says that it cannot connect to BaoStock: only a released desktop app may. */
+function checkNoRealServer() {
+  const r = spawnSync(cfg.wq, ["source-check"], { encoding: "utf8" });
+  if (r.status !== 0 || !/^\{"real_server":false\}\s*$/.test(r.stdout)) throw new Error(`the tests could reach BaoStock: ${cfg.wq} source-check said ${`${r.stdout}${r.stderr}`.trim().slice(0, 300) || r.error?.message} (exit ${r.status})`);
 }
 
 const readLines = (file) => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
@@ -324,9 +333,11 @@ try {
   else if (rust) log(`wq taken as it is: ${cfg.wq} (${env.WQ_WQ ? "WQ_WQ" : "WQ_BUILD_WQ=0"})`);
   const ported = portedOps();
   let empty = "";
+  let emptyFolder = emptyHome; // the data folder in use there
   const rustEnv = {};
   if (!ported) log(`no wq at ${cfg.wq}: the tests of not-ported operations skip (cargo build -p wq-cli to run them)`);
   if (rust) {
+    checkNoRealServer();
     const app = resolve(sandbox, "app-home");
     run(`${quote(cfg.uv)} run --frozen python -m tools.app_export.export --home ${quote(cfg.home)} --out ${quote(app)}`, repo);
     // The App's own folders (program, settings): refused as data roots with what is inside them.
@@ -334,6 +345,7 @@ try {
     for (const d of own) mkdirSync(d, { recursive: true });
     const userHome = resolve(sandbox, "user-home");
     mkdirSync(userHome, { recursive: true });
+    emptyFolder = resolve(userHome, "WeQuant"); // the App's default one, not made yet
     mkdirSync(emptySettings, { recursive: true });
     const settingsFile = resolve(sandbox, "app-settings.json");
     const emptySettingsFile = resolve(sandbox, "app-settings-empty.json");
@@ -397,7 +409,7 @@ try {
     env: {
       ...env,
       WQ_WEB_URL: web, WQ_API_PORT: cfg.apiPort, WQ_API: cfg.serve ? "1" : "", WQ_NOAPI_URL: noApi, WQ_E2E_MODE: cfg.serve ? cfg.mode : "smoke",
-      WQ_DEMO_HOME: cfg.home, WQ_SERVE_CMD: rust ? cfg.serve : fill(cfg.serve), WQ_E2E_SCRATCH: scratch, WQ_EMPTY_URL: empty, WQ_EMPTY_HOME: empty ? emptyHome : "", ...scopedUrls,
+      WQ_DEMO_HOME: cfg.home, WQ_SERVE_CMD: rust ? cfg.serve : fill(cfg.serve), WQ_E2E_SCRATCH: scratch, WQ_EMPTY_URL: empty, WQ_EMPTY_HOME: empty ? emptyFolder : "", ...scopedUrls,
       // A serve of another command (a packaged one takes no PYTHONPATH) is not known to be kept from BaoStock.
       WQ_NO_BAOSTOCK: !rust && cfg.serve && !env.WQ_SERVE_CMD ? "1" : "",
       WQ_BACKEND: cfg.backend, PLAYWRIGHT_JSON_OUTPUT_NAME: reportFile, ...(ported ? { WQ_PORTED: ported.join(",") } : {}),

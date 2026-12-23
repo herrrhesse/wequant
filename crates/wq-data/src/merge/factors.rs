@@ -4,10 +4,10 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use wq_source::Table;
 use wq_store::pytext::{Json, dumps, round_places};
 use wq_store::roles::Issue;
 
-use super::RawInput;
 use super::codes::{is_beijing, to_baostock};
 use super::error::Stop;
 use super::flags::{self, Check};
@@ -36,10 +36,17 @@ pub struct Around<'a> {
     pub bar_rows: &'a [Vec<usize>],
 }
 
+/// The factor tables a merge reads: each factor code's own, and each merged day's (none in a first build).
+#[derive(Clone, Copy)]
+pub struct Published<'a> {
+    pub own: &'a BTreeMap<String, Table>,
+    pub daily: &'a BTreeMap<i32, Table>,
+}
+
 /// The factors after the merge and their issues (factor_unusable, and the events BaoStock adds, drops or changes).
 pub fn merge(
     base: &Factors,
-    raw: &RawInput,
+    raw: Published,
     factor_codes: &[String],
     around: &Around,
     last_day: i32,
@@ -99,10 +106,10 @@ pub fn merge(
 
 /// A Stop when a factor table's fields are not the query's: the daily tables, then each factor code's own (a
 /// Beijing code's is never read).
-fn check_fields(raw: &RawInput, factor_codes: &[String]) -> Result<(), Stop> {
-    let daily = raw.daily_factors.values().map(|t| ("当日复权因子", t));
+fn check_fields(raw: Published, factor_codes: &[String]) -> Result<(), Stop> {
+    let daily = raw.daily.values().map(|t| ("当日复权因子", t));
     let own = factor_codes.iter().filter(|c| !is_beijing(c));
-    let own = own.filter_map(|c| raw.factors.get(c).map(|t| (c.as_str(), t)));
+    let own = own.filter_map(|c| raw.own.get(c).map(|t| (c.as_str(), t)));
     for (name, table) in daily.chain(own) {
         if table.fields != FIELDS || table.rows.iter().any(|row| row.len() != FIELDS.len()) {
             return Err(Stop::Fields {
@@ -119,14 +126,14 @@ type Problem<'a> = (&'static Check, Vec<&'a str>);
 
 /// One code's (ex_date, factor) rows as published, ex_date ascending: its factor table's rows, then its rows in the
 /// daily factor tables; else the first problem, as the check and the texts its detail quotes.
-fn published<'a>(code: &str, raw: &'a RawInput) -> Result<Vec<(i32, f64)>, Problem<'a>> {
+fn published<'a>(code: &str, raw: Published<'a>) -> Result<Vec<(i32, f64)>, Problem<'a>> {
     if is_beijing(code) {
         return Err((&flags::FACTOR_BEIJING, vec![]));
     }
-    let own = raw.factors.get(code).ok_or((&flags::FACTOR_MISSING, vec![]))?;
+    let own = raw.own.get(code).ok_or((&flags::FACTOR_MISSING, vec![]))?;
     let wanted = to_baostock(code);
     let daily = raw
-        .daily_factors
+        .daily
         .values()
         .flat_map(|t| t.rows.iter().filter(|row| row[0] == wanted));
     let mut rows = Vec::new();

@@ -81,18 +81,27 @@ fn the_history_s_disk_space_is_of_the_years_a_backfill_adds() {
     let near = |found: i64, kept: i64| (kept..kept * 3 / 2).contains(&found);
     let list = history(listed(1_000));
     assert!(near(list, per_day(1_000, 2000.0)), "{list}");
-    let all = history(json!({"all": true}));
-    assert!(near(all, per_day(5_566, 2000.0)), "{all}");
-    assert_eq!(all, history(listed(5_566)), "every stock listed since 2000");
-    // 440 members in 5 years, 331 in one: 27 new ones a year for 16 years more
+    // 440 members in 5 years, 331 in one: 27 new ones a year for 16 years more, each with the build's 5 years too
+    let built = |stocks: i64| stocks * 5 * YEAR * 97;
     let csi300 = history(json!({"indexes": ["000300.SH"]}));
-    assert!(near(csi300, per_day(440 + 16 * 27, 2006.01)), "{csi300}");
+    let expected = per_day(440 + 16 * 27, 2006.01) + built(16 * 27);
+    assert!(near(csi300, expected), "{csi300}");
     let both = history(json!({"indexes": ["000300.SH", "000905.SH"]}));
-    assert!(near(both, per_day(1_176 + 15 * 71, 2007.04)), "{both}");
+    let expected = per_day(1_176 + 15 * 71, 2007.04) + built(15 * 71);
+    assert!(near(both, expected), "{both}");
     let mut with_list = listed(1_000);
     with_list["indexes"] = json!(["000300.SH"]);
     let more = history(with_list) - csi300;
     assert!(near(more, per_day(1_000, 2006.01)), "{more}");
+}
+
+/// Of every stock 5566 were ever listed, 5418 in the last 5 years: the other 148 take a column of the version over the
+/// build's days as well, 61 bytes a day, and no download.
+#[test]
+fn the_history_of_every_stock_has_room_for_the_delisted_ones_in_the_build_s_days() {
+    let history = |scope: Value| size(json!({"years": 5, "scope": scope}), "history_bytes");
+    let every_listed = history(listed(5_566));
+    assert_eq!(history(json!({"all": true})) - every_listed, 148 * 5 * YEAR * 61);
 }
 
 /// A computer whose clock is years behind.

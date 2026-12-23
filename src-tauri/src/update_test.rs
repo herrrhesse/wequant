@@ -38,7 +38,7 @@ async fn update<R: Runtime>(app: &AppHandle<R>, version: &str) -> Result<(), Fai
     };
     say(&format!("{version} installing {}", newer.version));
     updates::update_download(app.clone(), app.state(), newer.version.clone()).await?;
-    updates::install(&found, &newer.version).await?;
+    updates::install(app, &found, &newer.version)?;
     say(&format!("{version} installed {}", newer.version));
     Ok(())
 }

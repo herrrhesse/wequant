@@ -1,6 +1,8 @@
 //! The version's raw grids after the merge: the base's cells laid on the new calendar and code axis, then the merged
 //! days' bars and status rows written in.
 
+use std::ops::Range;
+
 use wq_store::fields::{NA_I32, NA_I64, PRECLOSE_NONE, PRECLOSE_SOURCED};
 use wq_store::{GridElement, Matrix, Store};
 
@@ -40,6 +42,48 @@ impl Grids {
             turn: laid(store, "turn", rows, days, cols)?,
             tradestatus: laid(store, "tradestatus", rows, days, cols)?,
             st: laid(store, "st", rows, days, cols)?,
+        })
+    }
+
+    /// Grids of days rows and cols columns without a cell filled.
+    pub fn empty(days: usize, cols: usize) -> Grids {
+        Grids {
+            open: Matrix::filled(days, cols, NA_I32),
+            high: Matrix::filled(days, cols, NA_I32),
+            low: Matrix::filled(days, cols, NA_I32),
+            close: Matrix::filled(days, cols, NA_I32),
+            preclose: Matrix::filled(days, cols, NA_I32),
+            preclose_source: Matrix::filled(days, cols, PRECLOSE_NONE),
+            volume: Matrix::filled(days, cols, NA_I64),
+            amount: Matrix::filled(days, cols, f64::NAN),
+            turn: Matrix::filled(days, cols, f64::NAN),
+            tradestatus: Matrix::filled(days, cols, NO_ROW),
+            st: Matrix::filled(days, cols, NO_ROW),
+        }
+    }
+
+    /// store's grids (None: empty ones) grown to shape's days and columns, base row r landing on rows[r], with pieces
+    /// put on them; each field of the pieces' cells goes as it is put down.
+    pub fn with(
+        store: Option<&Store>,
+        rows: &[usize],
+        shape: (usize, usize),
+        pieces: Pieces,
+    ) -> wq_store::Result<Grids> {
+        let (on, Pieces { cells, days, places }) = ((store, rows, shape), pieces);
+        let to = (days, &places[..]);
+        Ok(Grids {
+            open: pieced(on, "open", NA_I32, cells.open, to)?,
+            high: pieced(on, "high", NA_I32, cells.high, to)?,
+            low: pieced(on, "low", NA_I32, cells.low, to)?,
+            close: pieced(on, "close", NA_I32, cells.close, to)?,
+            preclose: pieced(on, "preclose", NA_I32, cells.preclose, to)?,
+            preclose_source: pieced(on, "preclose_source", PRECLOSE_NONE, cells.preclose_source, to)?,
+            volume: pieced(on, "volume", NA_I64, cells.volume, to)?,
+            amount: pieced(on, "amount", f64::NAN, cells.amount, to)?,
+            turn: pieced(on, "turn", f64::NAN, cells.turn, to)?,
+            tradestatus: pieced(on, "tradestatus", NO_ROW, cells.tradestatus, to)?,
+            st: pieced(on, "st", NO_ROW, cells.st, to)?,
         })
     }
 
@@ -93,6 +137,44 @@ impl Grids {
         debug_assert_ne!(volume, NA_I64);
         volume
     }
+}
+
+/// Cells to put on a version's grids: in one column, stock by stock, each one's where its place says.
+pub struct Pieces<'a> {
+    pub cells: Grids,
+    /// The version's row of each day a place can name; None: the version does not have the day.
+    pub days: &'a [Option<usize>],
+    pub places: Vec<Place>,
+}
+
+/// One stock's place: its column in the version, the days its cells are of and where these are.
+pub struct Place {
+    pub col: usize,
+    pub days: Range<usize>,
+    pub cells: Range<usize>,
+}
+
+/// One field of the version with the pieces' cells.
+fn pieced<T: GridElement>(
+    (store, rows, (days, cols)): (Option<&Store>, &[usize], (usize, usize)),
+    name: &str,
+    fill: T,
+    cells: Matrix<T>,
+    (to, places): (&[Option<usize>], &[Place]),
+) -> wq_store::Result<Matrix<T>> {
+    let mut out = match store {
+        Some(store) => laid(store, name, rows, days, cols)?,
+        None => Matrix::filled(days, cols, fill),
+    };
+    for place in places {
+        let (from, column) = (&cells.column(0)[place.cells.clone()], out.column_mut(place.col));
+        for (&value, row) in from.iter().zip(&to[place.days.clone()]) {
+            if let Some(row) = *row {
+                column[row] = value;
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// One base field on the new grid: the fill everywhere, the base's cells where they land.

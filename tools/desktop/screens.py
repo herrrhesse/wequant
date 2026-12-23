@@ -8,21 +8,25 @@ backtest there through the API, starts the Vite dev server in front of it on 127
 then runs the app: a plain `cargo build -p wq-app --features screens` (default target/debug/wq-app), which opens
 PAGES one by one (src-tauri/src/screens.rs). Each page it says is ready is captured to DIR/<name>.png, cropped to the
 window's page area; then the app goes on to the next. After the last page the page checks the real IPC: it calls the
-app's operations command and listens to a job event the app sends (IPC_EXPECTED), and checks for updates
-(UPDATE_ANSWERED); then the app says how many CSP violations the page met and whether the CSP is in force
-(CSP_EXPECTED). Linux runs it all on an Xvfb screen (xvfb-run) and
-captures with ImageMagick; Windows makes its screen 1920x1080 if it is smaller and captures with System.Drawing. DIR
-also gets the app's progress lines and the logs of serve, Vite and the app. Everything started here is stopped at the
-end.
+app's operations command and listens to the change of a job (IPC_EXPECTED), and checks for updates (UPDATE_ANSWERED);
+then the app says how many CSP violations the page met and whether the CSP is in force (CSP_EXPECTED). At last the app
+closes its window as the user does and must end by itself. Linux runs it all on an Xvfb screen (xvfb-run), captures
+with ImageMagick and types with xdotool; Windows makes its screen 1920x1080 if it is smaller and captures with
+System.Drawing. DIR also gets the app's progress lines and the logs of serve, Vite and the app. Everything started here
+is stopped at the end.
 
 --bundled: the app was built with the pages embedded, as `cargo tauri build` builds it (`npm run build` in frontend/,
 then `cargo build -p wq-app --features screens,tauri/custom-protocol`). Its window shows them from the app's own origin
 under the CSP of src-tauri/tauri.conf.json, which Tauri does not apply to devUrl, and they talk IPC to wq-service,
-where most operations answer not_ported. No demo home, serve or Vite: just the app, over BUNDLED_PAGES.
+where most operations answer not_ported. No demo home, serve or Vite: just the app, over BUNDLED_PAGES. Its queue
+pretends to run a job when the window is to close, so the app asks first: the dialog is captured to
+DIR/dialog-<key>.png and answered with each of KEYS. Under each open dialog, and while the jobs stop, the app asks its
+window to close once more, which must change nothing.
 
 Exit 1 if a page never said it was ready or was blank (React unmounted the app), the page came from elsewhere than
 expected (OWN_ORIGINS when bundled, else DEV_ORIGIN), the IPC or update check went otherwise, or the CSP check did:
-any violation, or the CSP not in force when bundled.
+any violation, or the CSP not in force when bundled; or if the app had no job queue yet when the page asked for something
+(QUEUE_EXPECTED), an answer to the dialog did something else (closing_expected), or the app did not end by itself.
 
 Run from the repository root with uv and npm on PATH and frontend/node_modules installed.
 """
@@ -30,6 +34,7 @@ Run from the repository root with uv and npm on PATH and frontend/node_modules i
 from __future__ import annotations
 
 import argparse
+import ctypes
 import json
 import os
 import re
@@ -93,6 +98,14 @@ UPDATE_ANSWERED = re.compile(r"update (answered|failed [a-z_]+)")
 # the page is refused where the CSP is in force (the bundled build) and runs where it is not (Tauri leaves devUrl
 # alone), so the count of 0 is not a watch that sees nothing.
 CSP_EXPECTED = {True: ["csp 0", "csp-probe blocked"], False: ["csp 0", "csp-probe allowed"]}
+# The queue check's line: the app has its job queue before the page's first operation, so jobs_list never answers
+# without it.
+QUEUE_EXPECTED = ["queue there"]
+# How the bundled build's dialog before closing is answered, in this order: Enter at once, Esc, closing the dialog, all
+# of which keep the window, then the button 停下并关闭. Linux leaves `x` out: GTK makes Esc close the dialog.
+KEYS = ["enter", "escape", "x", "stop"] if WINDOWS else ["enter", "escape", "stop"]
+DIALOG = "要关闭 WeQuant 吗？"  # TITLE in src-tauri/src/closing.rs
+STOPPING = "WeQuant 正在停下后台任务…"  # the window's title while the jobs stop
 # Windows: the screen at 1920x1080 (the runner's is smaller than the window), then its size, as "<result> <w> <h>".
 SET_SCREEN = r"""
 Add-Type -TypeDefinition @'
@@ -267,6 +280,52 @@ def capture(png: Path, rect: tuple[int, int, int, int] | None, screen: tuple[int
     log(f"{png.name}: {w}x{h} at {x},{y}, {png.stat().st_size:,} bytes")
 
 
+def dialog() -> int:
+    """The open dialog's window, waited for."""
+    if not WINDOWS:
+        find = ["xdotool", "search", "--sync", "--onlyvisible", "--name", DIALOG]
+        return int(subprocess.run(find, capture_output=True, text=True, timeout=30, check=True).stdout.split()[0])
+    find_window = ctypes.WinDLL("user32").FindWindowW
+    find_window.restype = ctypes.c_void_p
+    end = time.monotonic() + 30
+    while not (window := find_window("#32770", DIALOG)):
+        if time.monotonic() > end:
+            raise RuntimeError("the dialog has no window")
+        time.sleep(0.2)
+    return window
+
+
+def press(key: str) -> None:
+    """Answer the open dialog as a user does: Enter, Esc, its close button (`x`), or the second button (`stop`)."""
+    window = dialog()
+    if WINDOWS:
+        press_windows(window, key)
+        return
+    keys = {"enter": ["Return"], "escape": ["Escape"], "stop": ["Tab", "Return"]}[key]
+    # No window manager gives the dialog the keyboard on Xvfb.
+    subprocess.run(
+        ["xdotool", "windowfocus", "--sync", str(window), "key", "--delay", "100", *keys], timeout=30, check=True
+    )
+
+
+def press_windows(window: int, key: str) -> None:
+    user32 = ctypes.WinDLL("user32")
+    user32.GetForegroundWindow.restype = ctypes.c_void_p
+    end = time.monotonic() + 30
+    if key == "x":
+        user32.PostMessageW(ctypes.c_void_p(window), 0x0010, None, None)  # WM_CLOSE, as its close button sends
+        return
+    while user32.GetForegroundWindow() != window:
+        if time.monotonic() > end:
+            raise RuntimeError("the dialog does not get the keyboard")
+        user32.SetForegroundWindow(ctypes.c_void_p(window))
+        time.sleep(0.2)
+    for code in {"enter": [0x0D], "escape": [0x1B], "stop": [0x09, 0x0D]}[key]:  # Tab goes to the second button
+        user32.keybd_event(code, 0, 0, None)
+        user32.keybd_event(code, 0, 2, None)  # KEYEVENTF_KEYUP
+        time.sleep(0.2)
+
+
 def lines(progress: Path) -> list[str]:
     """The app's complete progress lines so far."""
     text = progress.read_text(encoding="utf-8") if progress.exists() else ""
@@ -274,7 +333,7 @@ def lines(progress: Path) -> list[str]:
 
 
 def walk(app: subprocess.Popen, progress: Path, out: Path, screen: tuple[int, int], work: Path) -> list[str]:
-    """Capture each page the app says is ready and tell it so; the pages captured."""
+    """Capture each page the app says is ready and tell it so, and answer its dialogs; the pages captured."""
     shot: list[str] = []
     rect = None
     seen, last = 0, time.monotonic()
@@ -290,6 +349,13 @@ def walk(app: subprocess.Popen, progress: Path, out: Path, screen: tuple[int, in
                 capture(out / f"{rest}.png", rect, screen, work)
                 shot.append(rest)
                 progress.with_name(f"{rest}.done").touch()
+            elif kind == "dialog":
+                dialog()
+                time.sleep(1)  # it is drawn
+                capture(out / f"dialog-{rest}.png", None, screen, work)
+                progress.with_name(f"dialog-{rest}.done").touch()
+            elif kind == "again":
+                press(rest)
         if len(now) > seen:
             seen, last = len(now), time.monotonic()
         if now and (now[-1] == "done" or now[-1].startswith("error")):
@@ -323,6 +389,12 @@ def quoted(lines: list[str]) -> str:
 
 
 CSP_KINDS = ("csp", "csp-probe")
+CLOSING_KINDS = ("kept", "stopping", "held")
+
+
+def closing_expected(bundled: bool) -> list[str]:
+    """What the app says while its window closes: without a job nothing."""
+    return [*(f"kept {key}" for key in KEYS if key != "stop"), f"stopping {STOPPING}", "held"] if bundled else []
 
 
 def summary(pages: list[tuple[str, str]], shot: list[str], said: list[str], bundled: bool) -> str:
@@ -338,12 +410,15 @@ def summary(pages: list[tuple[str, str]], shot: list[str], said: list[str], bund
     facts = [f"- origin: {quoted(about(said, 'origin'))}", f"- IPC check: {quoted(checked(said))}"]
     facts.append(f"- update check: {quoted(checked(said, ('update',)))}")
     facts.append(f"- CSP check: {quoted(checked(said, CSP_KINDS))}")
+    facts.append(f"- closing: {quoted(checked(said, ('queue', *CLOSING_KINDS, 'done')))}")
     facts += [f"  - blocked `{line}`" for line in about(said, "blocked")]
     return "\n".join([title, "", "| page | hash | screen |", "|---|---|---|", *rows, "", *facts])
 
 
-def verdict(pages: list[tuple[str, str]], shot: list[str], said: list[str], bundled: bool) -> list[str]:
-    """What went wrong, if anything."""
+def verdict(
+    pages: list[tuple[str, str]], shot: list[str], said: list[str], bundled: bool, ended: int | None
+) -> list[str]:
+    """What went wrong, if anything; ended is the app's exit code, None if it had to be stopped."""
     wrong = []
     missing = [name for name, _ in pages if name not in shot]
     if missing:
@@ -363,6 +438,12 @@ def verdict(pages: list[tuple[str, str]], shot: list[str], said: list[str], bund
         wrong.append(
             f"CSP check: {checked(said, CSP_KINDS) or 'no outcome'}, expected {CSP_EXPECTED[bundled]}{blocked}"
         )
+    if checked(said, ("queue",)) != QUEUE_EXPECTED:
+        wrong.append(f"job queue: {checked(said, ('queue',)) or 'no outcome'}, expected {QUEUE_EXPECTED}")
+    if checked(said, CLOSING_KINDS) != closing_expected(bundled):
+        wrong.append(f"closing: {checked(said, CLOSING_KINDS) or 'no outcome'}, expected {closing_expected(bundled)}")
+    if said[-1:] != ["done"] or ended != 0:
+        wrong.append(f"the app did not end by itself with its window: exit code {ended}, last line {said[-1:]}")
     return wrong
 
 
@@ -379,13 +460,16 @@ def screens(app_path: Path, out: Path, bundled: bool) -> int:
     settings.mkdir()
     pages: list[tuple[str, str]] = []
     shot: list[str] = []
+    ended: int | None = None
     try:
         pages = BUNDLED_PAGES if bundled else backend(home, settings, logs, uv, npm)
         screen = screen_size(work)
         listed = ";".join(f"{name}={hash}" for name, hash in pages)
         env = os.environ | {"WQ_SCREENS": listed, "WQ_SCREENS_OUT": str(progress), "RUST_BACKTRACE": "1"}
+        env["WQ_SCREENS_CLOSE"] = ",".join(KEYS) if bundled else ""
         app = start("app", [str(app_path)], ROOT, env, logs)
         shot = walk(app, progress, out, screen, work)
+        ended = app.poll()
     finally:
         for child in reversed(children):
             stop(child)
@@ -398,12 +482,12 @@ def screens(app_path: Path, out: Path, bundled: bool) -> int:
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
             f.write(table + "\n")
-    wrong = verdict(pages, shot, said, bundled)
+    wrong = verdict(pages, shot, said, bundled, ended)
     for what in wrong:
         log(what)
     if wrong:
         return 1
-    checks = ", ".join(IPC_EXPECTED + checked(said, ("update",)) + CSP_EXPECTED[bundled])
+    checks = ", ".join(IPC_EXPECTED + checked(said, ("update",)) + CSP_EXPECTED[bundled] + closing_expected(bundled))
     log(f"{len(shot)} screens in {out}, from {about(said, 'origin')[0]}; checks: {checks}")
     return 0
 

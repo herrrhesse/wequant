@@ -1,14 +1,15 @@
 // The e2e tests' HTTP face of the Rust version (`npm run e2e` with WQ_BACKEND=rust): the pages and the tests speak
-// HTTP to `wequant serve`; this answers them the same way from `wq op`, one process per operation. It serves the
-// built pages, answers GET /api/token, refuses what wequant/api/guard.py refuses (wrong Host, wrong or missing token,
-// a write that is not JSON) and turns POST /api/<operation> into `wq op <operation> [--home <home>]`: the result with
-// 200, or the ErrorBody with the status wequant/api/app.py gives its exit (STATUS there). A download is a file an export
-// wrote into <home>/exports/, and needs the token as any other request. The job event stream and uploads are not
-// operations `wq op` runs: they answer not_ported as an operation not ported does.
+// HTTP to `wequant serve`; this answers them the same way from one `wq serve-stdin [--home <home>]`, which runs as long
+// as the bridge, as the App does behind its window: a job goes on from one request to the next. It serves the built
+// pages, answers GET /api/token, refuses what wequant/api/guard.py refuses (wrong Host, wrong or missing token, a write
+// that is not JSON) and hands POST /api/<operation> to wq: the result with 200, or the ErrorBody with the status
+// wequant/api/app.py gives its exit (STATUS there). GET /api/jobs/<id>/events is the job's changes as jobs_show tells
+// them. A download is a file an export wrote into <home>/exports/, and needs the token as any other request. Uploads
+// are no operation of wq's: they answer not_ported as an operation not ported does.
 // An answer of not_ported carries the header x-wq-not-ported (the operation, or the method and path), so the e2e
-// fixtures see it without reading the body. For tests only: no TLS, nothing cached, one process per request.
+// fixtures see it without reading the body. For tests only: no TLS, nothing cached.
 //
-//   node scripts/wq-bridge.mjs --wq <wq binary> [--home <dir>] --port <port> [--static <dist>] [-- <more wq op flags>]
+//   node scripts/wq-bridge.mjs --wq <wq binary> [--home <dir>] --port <port> [--static <dist>] [-- <more wq flags>]
 //   WEQUANT_TOKEN: the token (default: a new random one)
 // Without --home, wq takes the data root as the App does: $WEQUANT_HOME, else the one the settings file names (pass
 // --settings after --), else WeQuant in the home folder; the first-run setup is tested that way.
@@ -17,6 +18,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createReadStream, existsSync, realpathSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { basename, dirname, extname, resolve, sep } from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
 /** HTTP status of each ErrorBody name, as wequant/api/app.py's STATUS. */
@@ -24,20 +26,25 @@ export const STATUS = { USAGE: 422, NOT_FOUND: 404, UNREACHABLE: 503, LOCKED: 40
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8", ".md": "text/markdown; charset=utf-8" };
 const OPERATION = /^\/api\/([a-z][a-z0-9_]*)$/;
 const DOWNLOAD = /^\/api\/exports\/(.*)$/;
+const EVENTS = /^\/api\/jobs\/(\d+)\/events$/;
+const FINAL = ["succeeded", "failed", "cancelled"];
+/** How often a followed job is asked for, in ms. */
+const TICK = 100;
 
 /** An ErrorBody of one detail, as the guard's refusals and wq's own. */
 export function errorBody(name, exit, code, message, hint = null) {
   return { name, exit, message, detail: [{ code, message, loc: [], path: null, position: null, hint }], complete: true };
 }
 
-/** What `wq op` printed and its exit code, as an HTTP answer. */
-export function answerOf(exit, stdout) {
+const broken = (message) => ({ status: 500, body: errorBody("INTERNAL", 70, "bridge", message) });
+
+/** wq's answer, its text and exit, as an HTTP answer. */
+function answerOf(exit, text) {
   let body;
   try {
-    body = JSON.parse(stdout);
+    body = JSON.parse(text);
   } catch {
-    const message = `wq op printed no JSON (exit ${exit}): ${stdout.slice(0, 200)}`;
-    return { status: 500, body: errorBody("INTERNAL", 70, "bridge", message) };
+    return broken(`wq answered no JSON (exit ${exit}): ${text.slice(0, 200)}`);
   }
   if (exit === 0) return { status: 200, body };
   return { status: STATUS[body?.name] ?? 500, body };
@@ -54,22 +61,59 @@ function parseArgs(argv) {
   return { wq: get("--wq"), home: get("--home"), port: Number(get("--port")), dist: get("--static"), extra };
 }
 
-/** Run `wq op name` with the request on stdin. */
-function op(cfg, name, request) {
-  return new Promise((ok) => {
-    const home = cfg.home ? ["--home", cfg.home] : [];
-    const child = spawn(cfg.wq, ["op", name, ...home, ...cfg.extra], { stdio: ["pipe", "pipe", "pipe"] });
-    const out = [];
-    const err = [];
-    child.stdout.on("data", (b) => out.push(b));
-    child.stderr.on("data", (b) => err.push(b));
-    child.on("error", (e) => ok({ status: 500, body: errorBody("INTERNAL", 70, "bridge", `wq did not start: ${e.message}`) }));
-    child.on("close", (exit) => {
-      if (err.length) process.stderr.write(Buffer.concat(err));
-      ok(answerOf(exit ?? 70, Buffer.concat(out).toString("utf8")));
-    });
-    child.stdin.end(request);
+/** `wq serve-stdin`: ask(name, request) resolves to the HTTP answer of an operation, whichever is answered first;
+ * close() is the App's window closing, after which wq stops its jobs and ends. Once wq has ended, every question not
+ * answered, and every later one, is answered 500 with how it ended. */
+function serveStdin(cfg) {
+  const home = cfg.home ? ["--home", cfg.home] : [];
+  const [program, ...first] = [cfg.wq].flat();
+  const child = spawn(program, [...first, "serve-stdin", ...home, ...cfg.extra], { stdio: ["pipe", "pipe", "inherit"] });
+  const waiting = new Map();
+  let asked = 0;
+  let ended = null;
+  const end = (why) => {
+    ended ??= why;
+    for (const answer of waiting.values()) answer(broken(ended));
+    waiting.clear();
+  };
+  child.on("error", (e) => end(`wq did not start: ${e.message}`));
+  child.on("close", (exit, signal) => end(`wq serve-stdin ended (${signal ?? `exit ${exit}`})`));
+  child.stdin.on("error", () => undefined); // it ended: "close" says how
+  createInterface({ input: child.stdout }).on("line", (line) => {
+    const { id, exit, body } = JSON.parse(line);
+    waiting.get(id)?.(answerOf(exit, body));
+    waiting.delete(id);
   });
+  return {
+    ask: (name, request) =>
+      new Promise((ok) => {
+        if (ended !== null) return ok(broken(ended));
+        const id = ++asked;
+        waiting.set(id, ok);
+        child.stdin.write(`${JSON.stringify({ id, name, body: request })}\n`);
+      }),
+    close: () => child.stdin.end(),
+  };
+}
+
+/** A job's changes as server-sent events, as wequant/api/app.py's _follow sends them: its JobInfo now and each time it
+ * changed (seq), until it is finished or the page goes away. */
+async function follow(res, wq, id) {
+  const show = () => wq.ask("jobs_show", JSON.stringify({ id }));
+  let gone = false;
+  res.on("close", () => (gone = true));
+  let { status, body: job } = await show();
+  if (status !== 200) return send(res, status, job, "@job_events");
+  res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+  let last = null;
+  while (!gone && status === 200) {
+    if (job.seq !== last) res.write(`event: job\ndata: ${JSON.stringify(job)}\n\n`);
+    last = job.seq;
+    if (FINAL.includes(job.state)) break;
+    await new Promise((ok) => setTimeout(ok, TICK));
+    ({ status, body: job } = await show());
+  }
+  res.end();
 }
 
 function send(res, status, body, what = "") {
@@ -116,7 +160,8 @@ function serveExport(res, home, name) {
 export function bridge(cfg) {
   const token = process.env.WEQUANT_TOKEN || randomBytes(24).toString("base64url");
   const hosts = new Set(["127.0.0.1", "localhost", "[::1]"].map((h) => `${h}:${cfg.port}`));
-  return createServer((req, res) => {
+  const wq = serveStdin(cfg);
+  const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://bridge");
     const method = req.method ?? "GET";
     const host = req.headers.host ?? "";
@@ -131,6 +176,8 @@ export function bridge(cfg) {
       return send(res, 415, errorBody("USAGE", 2, "wrong_content_type", `Content-Type '${kind}' is not application/json`));
     const download = method === "GET" && cfg.home ? DOWNLOAD.exec(url.pathname) : null;
     if (download) return serveExport(res, cfg.home, download[1]);
+    const followed = method === "GET" ? EVENTS.exec(url.pathname) : null;
+    if (followed) return follow(res, wq, Number(followed[1]));
     const name = OPERATION.exec(url.pathname)?.[1];
     if (method !== "POST" || !name) {
       const what = `${method} ${url.pathname}`;
@@ -139,16 +186,17 @@ export function bridge(cfg) {
     const chunks = [];
     req.on("data", (b) => chunks.push(b));
     req.on("end", async () => {
-      const { status, body } = await op(cfg, name, Buffer.concat(chunks));
+      const { status, body } = await wq.ask(name, Buffer.concat(chunks).toString("utf8"));
       send(res, status, body, name);
     });
   });
+  return server.on("close", wq.close);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const cfg = parseArgs(process.argv.slice(2));
   if (!cfg.wq || !cfg.port) {
-    console.error("usage: node scripts/wq-bridge.mjs --wq <wq> [--home <dir>] --port <port> [--static <dist>] [-- <wq op flags>]");
+    console.error("usage: node scripts/wq-bridge.mjs --wq <wq> [--home <dir>] --port <port> [--static <dist>] [-- <wq flags>]");
     process.exit(2);
   }
   cfg.dist = resolve(cfg.dist ?? resolve(fileURLToPath(import.meta.url), "../../dist"));

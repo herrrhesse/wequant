@@ -33,11 +33,22 @@ pub struct Operation {
 /// The result of a ported operation, or its failure.
 pub type Answer<R> = Result<R, ErrorBody>;
 
+/// An operation on a validated request, its result as JSON.
 fn run<Q: DeserializeOwned, R: Serialize>(
     value: JsonValue,
     context: &Context,
     operation: fn(Q, &Context) -> Answer<R>,
 ) -> Result<String, ErrorBody> {
+    let result = run_text(value, context, operation)?;
+    Ok(serde_json::to_string(&result).expect("a result serializes"))
+}
+
+/// An operation on a validated request that gives its result's JSON itself.
+fn run_text<Q: DeserializeOwned, R>(
+    value: JsonValue,
+    context: &Context,
+    operation: fn(Q, &Context) -> Answer<R>,
+) -> Result<R, ErrorBody> {
     // The validator accepted the value, so it reads; a failure here is a bug of the validator.
     let request = Q::deserialize(value).map_err(|e| {
         ErrorBody::new(
@@ -47,8 +58,7 @@ fn run<Q: DeserializeOwned, R: Serialize>(
             true,
         )
     })?;
-    let result = operation(request, context)?;
-    Ok(serde_json::to_string(&result).expect("a result serializes"))
+    operation(request, context)
 }
 
 /// The failure of an operation the Rust version does not compute yet, as wq op reports it (crates/wq-cli).
@@ -62,7 +72,7 @@ pub fn not_ported(name: &str) -> ErrorBody {
 pub const NOT_PORTED_HINT: &str = "桌面版还没有这个功能，请先用 Python 版（wequant）";
 
 macro_rules! operations {
-    ($($name:ident: $request:ty => $result:ty $(= $operation:path)?;)*) => {
+    ($($name:ident: $request:ty => $result:ty $(= $operation:path $(as $text:ident)?)?;)*) => {
         pub const OPERATIONS: &[Operation] = &[$(
             Operation {
                 name: stringify!($name),
@@ -72,10 +82,13 @@ macro_rules! operations {
                     generator.subschema_for::<$request>();
                     generator.subschema_for::<$result>();
                 },
-                run: operations!(@run $name, $request, $result $(, $operation)?),
+                run: operations!(@run $name, $request, $result $(, $operation $(, $text)?)?),
                 ported: operations!(@ported $($operation)?),
             },
         )*];
+    };
+    (@run $name:ident, $request:ty, $result:ty, $operation:path, text) => {
+        |value, context| run_text::<$request, String>(value, context, $operation)
     };
     (@run $name:ident, $request:ty, $result:ty, $operation:path) => {
         |value, context| run::<$request, $result>(value, context, $operation)
@@ -145,11 +158,11 @@ operations! {
     runs_export: ExportRunRequest => Exported;
     runs_import: ImportRequest => RunImported;
     explain: ExplainRequest => Explain;
-    jobs_start: JobStartRequest => JobInfo;
+    jobs_start: JobStartRequest => JobInfo = ops::jobs::jobs_start;
     jobs_list: JobsListRequest => JobList = ops::jobs::jobs_list;
-    jobs_show: JobRef => JobInfo;
-    jobs_cancel: JobRef => JobInfo;
-    jobs_result: JobRef => JobOutput;
+    jobs_show: JobRef => JobInfo = ops::jobs::jobs_show;
+    jobs_cancel: JobRef => JobInfo = ops::jobs::jobs_cancel;
+    jobs_result: JobRef => JobOutput = ops::jobs::jobs_result as text;
     storage_usage: UsageRequest => StorageUsage = ops::storage::storage_usage;
     storage_cleanup: CleanupRequest => Cleanup = ops::storage::storage_cleanup;
     settings_show: SettingsRequest => SettingsOut = ops::storage::settings_show;
@@ -170,6 +183,11 @@ pub fn listed() -> Vec<(&'static str, bool)> {
 /// The operation called name.
 pub fn find(name: &str) -> Option<&'static Operation> {
     OPERATIONS.iter().find(|o| o.name == name)
+}
+
+/// The operation called name, if the Rust version computes it.
+pub fn ported(name: &str) -> Option<&'static Operation> {
+    find(name).filter(|operation| operation.ported)
 }
 
 /// The contract's other operations, in its order: building and updating the store, data roots, the expert pipeline

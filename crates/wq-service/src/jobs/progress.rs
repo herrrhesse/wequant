@@ -1,0 +1,67 @@
+//! What a running operation tells the queue and hears from it: how far it is, whether to stop, and that it writes a
+//! version now, which is not to be stopped halfway.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use super::Queue;
+use crate::models::ErrorBody;
+use crate::types::{Exit, Params};
+
+/// An operation's link to the job it runs as. The default is no job's, of an operation asked directly: nobody hears
+/// it, and it is never stopped.
+#[derive(Clone, Debug, Default)]
+pub struct Progress(pub(super) Option<(Arc<Queue>, i64)>);
+
+impl Progress {
+    /// The operation is at a stage (a code of labels.job_stages, with the params of its sentence), fraction of the
+    /// whole done. A param eta_seconds is the time left (JobInfo.eta_seconds).
+    pub fn report(&self, stage: &str, fraction: f64, params: Params) {
+        if let Some((queue, id)) = &self.0 {
+            queue.report(*id, stage, fraction, params);
+        }
+    }
+
+    /// INTERRUPTED once the job is to stop: the operation ends with it and leaves nothing half done.
+    pub fn check(&self) -> Result<(), ErrorBody> {
+        self.wait(Duration::ZERO)
+    }
+
+    /// Waits, but no longer than until the job is to stop: INTERRUPTED then.
+    pub fn wait(&self, time: Duration) -> Result<(), ErrorBody> {
+        let stopped = match &self.0 {
+            Some((queue, id)) => queue.wait(*id, time),
+            None => {
+                std::thread::sleep(time);
+                false
+            }
+        };
+        if stopped { Err(interrupted()) } else { Ok(()) }
+    }
+
+    /// The operation writes a version until the answer is dropped: from here on the job is not stopped, and WeQuant
+    /// waits for it before it closes. INTERRUPTED if it is to stop already.
+    pub fn commit(&self) -> Result<Committing, ErrorBody> {
+        match &self.0 {
+            Some((queue, id)) if !queue.commit(*id) => Err(interrupted()),
+            job => Ok(Committing(job.clone())),
+        }
+    }
+}
+
+/// A version is being written, until this is dropped.
+#[must_use]
+#[derive(Debug)]
+pub struct Committing(Option<(Arc<Queue>, i64)>);
+
+impl Drop for Committing {
+    fn drop(&mut self) {
+        if let Some((queue, id)) = &self.0 {
+            queue.committed(*id);
+        }
+    }
+}
+
+fn interrupted() -> ErrorBody {
+    ErrorBody::new(Exit::Interrupted, "the job was stopped", vec![], true)
+}

@@ -15,6 +15,7 @@ pub mod events;
 mod files;
 pub mod folders;
 pub mod hints;
+pub mod jobs;
 pub mod json;
 mod jsontext;
 pub mod library;
@@ -35,6 +36,7 @@ pub mod validate;
 
 use std::hash::{BuildHasher, RandomState};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 pub use error::usage;
 pub use models::{ErrorBody, ErrorDetail};
@@ -59,6 +61,10 @@ pub struct Context {
     pub protected_dirs: Vec<PathBuf>,
     /// What a write stamps and names.
     pub fresh: Fresh,
+    /// The queue of background jobs, which the App keeps while it is open; None: this caller runs none (wq op).
+    pub jobs: Option<Arc<jobs::Queue>>,
+    /// The job this call runs as; the default is none.
+    pub progress: jobs::Progress,
 }
 
 /// The time and the new ids a write takes from outside; a test gives its own.

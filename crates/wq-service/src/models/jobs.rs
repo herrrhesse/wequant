@@ -33,6 +33,10 @@ pub struct JobInfo {
     /// A code of labels.job_kinds.
     pub kind: String,
     pub state: JobState,
+    /// The data root it works on, as setup_status writes it; it stays there when another one is chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub home: Option<String>,
     /// The request as the job runs it, data_version pinned.
     pub request: IndexMap<String, JsonValue>,
     pub data_version: Option<i64>,

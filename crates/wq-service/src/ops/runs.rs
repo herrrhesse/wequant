@@ -18,8 +18,8 @@ pub fn runs_list(request: RunsListRequest, _: &Context) -> Answer<RunsPage> {
 mod tests {
     use crate::operations::listed;
 
-    /// The operations that archive a run: a backtest, called or started as a job, and the import of a run.
-    const ARCHIVERS: [&str; 3] = ["backtest", "jobs_start", "runs_import"];
+    /// The operations that archive a run: a backtest, which jobs_start runs once it is ported, and the import of a run.
+    const ARCHIVERS: [&str; 2] = ["backtest", "runs_import"];
 
     /// Fails once one of them is ported: runs_list must then list the archive, and this test goes.
     #[test]

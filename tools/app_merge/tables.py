@@ -91,22 +91,26 @@ def member_spans(
 ) -> tuple[pl.DataFrame, list[dict]]:
     """index_members rows to upsert from the index's member list; the issues of the list (a code in two lists gives
     the same row twice, and the store keeps one)."""
-    empty = spans.clear()
-    if not rows:
-        return empty, []
+    listed, members, issues = member_list(index, rows, days[-1], source)
+    if listed is None:
+        return spans.clear(), issues
+    return member_rows(spans, stored_as(index), sorted(members), listed, before, days), issues
+
+
+def member_list(index: str, rows: list[dict], day: dt.date, source: str) -> tuple[dt.date | None, set[str], list[dict]]:
+    """A member list's newest date (None: an empty list, or one not used), its stocks and its issues, on day."""
     for row in rows:
         if _day(row["updateDate"]) is None:
             detail = checked("members_unusable", "date", row)
-            return empty, [issue("members_unusable", "spans_kept", index, days[-1], detail, source)]
+            return None, set(), [issue("members_unusable", "spans_kept", index, day, detail, source)]
     issues, members = [], set()
     for row in rows:
         if _code_check(row["code"]) is None:
             members.add(from_baostock(row["code"]))
         else:
             detail = checked("invalid_member_code", "code", row)
-            issues.append(issue("invalid_member_code", "span_dropped", row["code"], days[-1], detail, source))
-    listed = max(_day(row["updateDate"]) for row in rows)
-    return member_rows(spans, stored_as(index), sorted(members), listed, before, days), issues
+            issues.append(issue("invalid_member_code", "span_dropped", row["code"], day, detail, source))
+    return max((_day(row["updateDate"]) for row in rows), default=None), members, issues
 
 
 def _day(text: str) -> dt.date | None:

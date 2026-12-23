@@ -1,41 +1,118 @@
-//! jobs list (wequant/service/jobs.py) while the App runs no background jobs: none, as Python answers before the first.
+//! jobs start | list | show | cancel | result (wequant/service/jobs.py) over the App's queue (crate::jobs).
 
-use crate::Context;
-use crate::models::{JobList, JobsListRequest};
-use crate::operations::Answer;
+use std::sync::Arc;
 
-/// Every job kept: none, since no operation the App has starts one.
-pub fn jobs_list(_: JobsListRequest, _: &Context) -> Answer<JobList> {
+use super::folder_check::shown;
+use super::homes;
+use crate::error::{Closed, closed, usage};
+use crate::jobs::{self, Job, Queue, job_info};
+use crate::json::{JsonValue, Object};
+use crate::models::{ErrorBody, ErrorDetail, JobInfo, JobList, JobRef, JobStartRequest, JobState, JobsListRequest};
+use crate::operations::{self, Answer, Operation, not_ported};
+use crate::types::Exit;
+use crate::{Context, pyjson, validate};
+
+/// Queue a job, its request checked now; it starts once those before it are finished, and works on the data root in
+/// use now.
+pub fn jobs_start(request: JobStartRequest, context: &Context) -> Answer<JobInfo> {
+    let kind = request.kind.as_str();
+    let find = context
+        .jobs
+        .as_ref()
+        .map_or(operations::ported as jobs::Find, |queue| queue.find);
+    let operation = find(kind).ok_or_else(|| not_ported(kind))?;
+    let queue = queue(context)?;
+    let request = checked(operation, request.request)?;
+    let (home, _) = homes::home(context)?;
+    let named = shown(&home);
+    let context = Context {
+        home: Some(home),
+        home_from_environment: false,
+        ..context.clone()
+    };
+    queue.submit(operation, request, context, named)
+}
+
+/// The unfinished jobs first, in queue order, then the finished ones of the data root in use, newest first. Without a
+/// queue there is none.
+pub fn jobs_list(_: JobsListRequest, context: &Context) -> Answer<JobList> {
+    let Some(queue) = &context.jobs else {
+        return Ok(JobList { jobs: vec![], limit: 1 });
+    };
+    let (home, _) = homes::in_use(context)?;
+    let home = shown(&home);
+    let found = queue
+        .list()
+        .map_err(|error| closed(Closed::folder(queue.folder(), error), vec![]))?;
+    let (finished, unfinished): (Vec<Job>, Vec<Job>) = found.into_iter().partition(Job::is_finished);
+    let finished = finished.iter().rev().filter(|job| job.home == home);
     Ok(JobList {
-        jobs: Vec::new(),
+        jobs: unfinished.iter().chain(finished).map(job_info).collect(),
         limit: 1,
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use crate::operations::listed;
+/// Where one job is.
+pub fn jobs_show(request: JobRef, context: &Context) -> Answer<JobInfo> {
+    let found = queue(context)?.find_job(request.id);
+    found.as_ref().map(job_info).ok_or_else(|| unknown(request.id))
+}
 
-    /// The operations that start a job, or do in one call what a job does with the data.
-    const STARTERS: [&str; 7] = [
-        "jobs_start",
-        "data_update",
-        "data_build",
-        "data_backfill",
-        "data_extend",
-        "data_own_import",
-        "data_relocate",
-    ];
+/// Cancel a job: a queued one never starts, a running one stops and leaves nothing half done; a finished one stays as
+/// it is.
+pub fn jobs_cancel(request: JobRef, context: &Context) -> Answer<JobInfo> {
+    let found = queue(context)?.cancel(request.id)?;
+    found.as_ref().map(job_info).ok_or_else(|| unknown(request.id))
+}
 
-    /// Fails once one of them is ported: jobs_list must then list the jobs that run, and this test goes.
-    #[test]
-    fn the_fixed_answer_goes_with_the_first_operation_that_starts_a_job() {
-        for name in STARTERS {
-            let (_, ported) = listed().into_iter().find(|(n, _)| *n == name).expect("an operation");
-            assert!(
-                !ported,
-                "{name} is ported, but jobs_list still answers that no job runs"
-            );
-        }
+/// A succeeded job's result, the JSON its operation gave; a failed or cancelled job's ErrorBody; NOT_FOUND while it has
+/// not finished, and where a result kept from an earlier time WeQuant was open does not read.
+pub fn jobs_result(request: JobRef, context: &Context) -> Answer<String> {
+    let queue = queue(context)?;
+    let job = queue.find_job(request.id).ok_or_else(|| unknown(request.id))?;
+    if job.state == JobState::Succeeded {
+        return queue.result(job.id).ok_or_else(|| unreadable(job.id));
     }
+    Err(job.error.unwrap_or_else(|| {
+        let state = job.state.as_str();
+        let message = format!("job {} is {state}; its result comes when it has finished", job.id);
+        located("job_unfinished", message)
+    }))
+}
+
+fn queue(context: &Context) -> Answer<&Arc<Queue>> {
+    context.jobs.as_ref().ok_or_else(jobs::none)
+}
+
+/// The request as the operation takes it, its errors located under request.
+fn checked(operation: &Operation, request: Object) -> Answer<Object> {
+    let given = pyjson::loads(&JsonValue::Object(request).to_json()).expect("a request's own JSON reads");
+    let checked = validate::validated(&(operation.request)(), &given).map_err(|(mut details, complete)| {
+        for detail in &mut details {
+            detail.loc.insert(0, "request".into());
+        }
+        usage(details, complete)
+    })?;
+    match checked {
+        JsonValue::Object(request) => Ok(request),
+        other => unreachable!("a request model gives an object, not {}", other.to_json()),
+    }
+}
+
+fn unknown(id: i64) -> ErrorBody {
+    located("unknown_job", format!("no job {id} is kept"))
+}
+
+fn unreadable(id: i64) -> ErrorBody {
+    let mut failure = located(
+        "job_result_unreadable",
+        format!("job {id} succeeded; its result does not read"),
+    );
+    failure.detail[0].hint = Some(jobs::UNREADABLE.to_string());
+    failure
+}
+
+fn located(code: &str, message: String) -> ErrorBody {
+    let detail = ErrorDetail::new(code, message.clone(), vec!["id".into()]);
+    ErrorBody::new(Exit::NotFound, message, vec![detail], true)
 }

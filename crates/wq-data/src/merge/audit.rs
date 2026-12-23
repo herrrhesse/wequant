@@ -1,12 +1,13 @@
 //! The checks every merge runs again over all bars (wequant.data.merge.audit.check_adjustment, detect.close_flags),
 //! and the status rows that disagree with the merged days' bars (audit.status_disagreements).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 use wq_store::fields::{NA_I32, PRECLOSE_SOURCED};
 use wq_store::pytext::{Json, dumps, round_places};
 use wq_store::roles::Issue;
 
+use super::Written;
 use super::codes::{exchange, is_beijing};
 use super::factors::Factors;
 use super::grid::Grids;
@@ -197,21 +198,21 @@ fn close_flags(version: &Version, checked: &[Checked], source: &str) -> Vec<Issu
 /// The kind of a status row and a bar that disagree.
 pub const CONFLICT: &str = "tradestatus_conflict";
 
-/// tradestatus_conflict (daily_status) on the merged days: bar_kept where a bar has a suspended status row, no_bar
+/// tradestatus_conflict (daily_status) of the cells written: bar_kept where a bar has a suspended status row, no_bar
 /// where a traded status row has no bar, unless a merge rule dropped that bar (one cause, one issue).
-pub fn status_conflicts(
-    version: &Version,
-    rows: &[usize],
-    dropped: &HashSet<(usize, usize)>,
-    source: &str,
-) -> Vec<Issue> {
+pub fn status_conflicts(version: &Version, written: &Written, source: &str) -> Vec<Issue> {
     let mut issues = Vec::new();
-    for &row in rows {
-        for (col, code) in version.axis.iter().enumerate() {
+    for &row in written.rows {
+        for (col, code) in version
+            .axis
+            .iter()
+            .enumerate()
+            .filter(|(col, _)| written.has(row, *col))
+        {
             let bar = version.grids.bar(row, col);
             let action = match version.grids.status(row, col) {
                 Some(0) if bar => "bar_kept",
-                Some(1) if !bar && !dropped.contains(&(row, col)) => "no_bar",
+                Some(1) if !bar && !written.dropped.contains(&(row, col)) => "no_bar",
                 _ => continue,
             };
             let tradestatus = i64::from(version.grids.status(row, col).unwrap_or_default());

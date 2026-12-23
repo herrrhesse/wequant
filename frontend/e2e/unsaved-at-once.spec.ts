@@ -89,7 +89,7 @@ test("settings written another way but with the same content are saved, once the
   await expect(bar.getByRole("button", { name: "保存", exact: true })).toBeDisabled();
 });
 
-test("回测 pressed right after a change runs the settings as changed, not the strategy as saved", doesNotNeed("expr_indicators", "screen", "jobs_start", "@job_events"), async ({ page, request }) => {
+test("回测 pressed right after a change runs the settings as changed, not the strategy as saved", doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
   const name = `e2e-改完就回测-${Date.now()}`;
   const { id } = await (await request.post("api/strategy_save", { data: { strategy: spec, name } })).json();
   let held = false;
@@ -135,7 +135,7 @@ test("选股页 › pressed right after a change picks by the settings as change
 });
 
 for (const [when, answered] of [["before its check answers", false], ["once its check has answered", true]] as const)
-  test(`a change is still there, unsaved, when the page is left ${when} and opened again; so it is after a reload`, doesNotNeed("expr_indicators", "screen", "data_index_bars", "jobs_list", "runs_list"), async ({ page, request }) => {
+  test(`a change is still there, unsaved, when the page is left ${when} and opened again; so it is after a reload`, doesNotNeed("expr_indicators", "screen", "data_index_bars", "runs_list"), async ({ page, request }) => {
     const { id } = await (await request.post("api/strategy_save", { data: { strategy: spec, name: `e2e-离开再回来-${Date.now()}` } })).json();
     await page.goto(`#/strategy?id=${id}`);
     const state = page.getByRole("region", { name: "策略状态" }).locator(".state");
