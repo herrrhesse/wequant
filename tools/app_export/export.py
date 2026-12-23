@@ -91,6 +91,7 @@ def export(
             last_date=pl.min_horizontal("last_date", pl.lit(day)),
             delist_date=pl.when(pl.col("delist_date") <= day).then("delist_date"),
         )
+    published = trading_days.published(Path(home))  # one that does not read stops the export before it writes
     with appfmt.Writer(out) as writer:
         base = writer.base_codes()
         known = set(base)
@@ -140,7 +141,7 @@ def export(
         source, scope = _source(manifest, code_version_as), manifest.get("scope") or None
         home_name = version_name(manifest)
         made = writer.commit(REASON, params, source, _derived(digest), created_at, scope, home_name)
-        calendar_said = trading_days.put(Path(home), Path(out))
+        calendar_said = trading_days.put(published, Path(out))
     differ = _differences(src, sources)
     named = {"name": appfmt.read_version(out, made)["name"], "home_name": home_name}
     counts = {"days": hi - lo, "codes": len(axis)}

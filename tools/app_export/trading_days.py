@@ -38,11 +38,10 @@ def published(home: Path) -> dict | None:
     }
 
 
-def put(home: Path, app: Path) -> str:
-    """Write home's calendar into app, whose write lock the caller holds; what was done, in one sentence."""
-    found = published(home)
+def put(found: dict | None, app: Path) -> str:
+    """Write a home's published calendar into app, whose write lock the caller holds; what was done, in one sentence."""
     if found is None:
-        return f"{home} has no published calendar: {NAME} is left as it is"
+        return f"the home has no published calendar: {NAME} is left as it is"
     there = _fetched_at(app / NAME)
     if there is not None and there > dt.datetime.fromisoformat(found["fetched_at"]):
         return f"kept the {NAME} there: it was fetched at {there.isoformat()}, the home's at {found['fetched_at']}"
@@ -71,11 +70,12 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"--app is no App data directory this version reads: {error}")
     if manifest is None:
         parser.error(f"--app is no App data directory: {args.app} has no manifest.json")
+    found = published(args.home)
     with appfmt.exclusive(args.app / ".lock") as taken:
         if not taken:
             raise appfmt.Locked(f"{args.app / '.lock'} is held by another writer")
         appfmt.in_place(args.app)
-        print(put(args.home, args.app))
+        print(put(found, args.app))
     return 0
 
 

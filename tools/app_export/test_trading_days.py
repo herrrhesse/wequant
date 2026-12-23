@@ -8,7 +8,9 @@ import json
 import polars as pl
 import pytest
 
+from tools import demo_home
 from tools.app_export import appfmt, trading_days
+from tools.app_export.export import export
 from wequant.data.raw import BaoStockRaw
 
 EARLIER, FETCHED, LATER = (f"2024-01-0{day}T01:00:00+00:00" for day in (1, 2, 3))
@@ -95,3 +97,23 @@ def test_another_writer_s_directory_is_left_as_it_is(home, app):
         with pytest.raises(appfmt.Locked):
             _write(home, app)
     assert not (app / "trading_days.json").exists()
+
+
+def test_an_export_takes_the_calendar_with_it_and_one_that_does_not_read_stops_it_first(tmp_path):
+    root = tmp_path / "demo"
+    demo_home.build(root)
+    path = BaoStockRaw.at(root).trade_dates
+    path.parent.mkdir(parents=True)
+    pl.DataFrame(ROWS, schema=["calendar_date", "is_trading_day", "_fetched_at"], orient="row").write_parquet(path)
+    app = tmp_path / "exported"
+    made = export(root, app, cache=tmp_path / "cache")
+    assert (made["trading_days"], _calendar(app)["until"]) == (
+        "wrote trading_days.json: 2 trading days, up to 2024-01-06",
+        "2024-01-06",
+    )
+
+    path.write_bytes(path.read_bytes()[:20])
+    before = {p: p.read_bytes() for p in app.rglob("*") if p.is_file()}
+    with pytest.raises(pl.exceptions.ComputeError):
+        export(root, app, cache=tmp_path / "cache")
+    assert {p: p.read_bytes() for p in app.rglob("*") if p.is_file()} == before
