@@ -383,6 +383,33 @@ test("版本历史 and 存储 with no number of versions to keep (null, the App)
   await expect(page.getByRole("main")).not.toContainText(/null|最近\s*—?\s*个版本/);
 });
 
+test("存储: what the button offers to free is asked again after a cleanup, and after a new archive limit", async ({ page }) => {
+  let free = 3 * 1024 ** 2;
+  await page.route("**/api/storage_cleanup", async (route) => {
+    const dry = (route.request().postDataJSON() as { dry_run: boolean }).dry_run;
+    const res = await route.fetch({ postData: { dry_run: true } });
+    const real = (await res.json()) as { before: object };
+    await route.fulfill({ response: res, json: { ...real, before: { ...real.before, free }, files_removed: dry ? 0 : 4 } });
+    if (!dry) free = 0;
+  });
+  await page.route("**/api/settings_update", async (route) => {
+    free = 5 * 1024 ** 2;
+    await route.fulfill({ json: { runs_limit_gb: 1, keep_versions: 5, version_in_use: null, pinned_versions: [], pinned_runs: [], problems: [] } });
+  });
+  await page.goto("#/data");
+  const card = region(page, "存储");
+  const clean = card.getByRole("button", { name: /^清理可清理的部分/ });
+  await expect(clean).toHaveText("清理可清理的部分（约 3.0 MB）");
+  await clean.click();
+  await expect(card.getByRole("status")).toHaveText("已清理：删除 4 个文件、0 个回测存档");
+  await expect(clean).toHaveText("清理可清理的部分（约 0 KB）");
+  await expect(clean).toBeDisabled();
+  await card.getByLabel("回测存档上限").fill("1");
+  await card.getByLabel("回测存档上限").press("Enter");
+  await expect(clean).toHaveText("清理可清理的部分（约 5.0 MB）");
+  await expect(clean).toBeEnabled();
+});
+
 test.describe("存储 refused", () => {
   test.use({ allowConsole: [/status of (409|422)/] });
 
@@ -433,7 +460,7 @@ test.describe("存储 refused", () => {
     });
     await page.goto("#/data");
     await clean.click();
-    await expect(said).toContainText(busy);
+    await expect(said).toHaveText(`没有清理${busy}`);
     await expect(card.getByRole("status")).toHaveCount(0);
     await whole(page, said);
     answer = refuse(422, "outside_data_root", linked);
@@ -441,6 +468,61 @@ test.describe("存储 refused", () => {
     await expect(said).toHaveText(`没有清理${linked}`);
     await expect(card.getByRole("status")).toHaveCount(0);
     await whole(page, said);
+  });
+
+  test("settings that do not read or are not saved are said to be so, each beside what else was refused, and no version can then be pinned", async ({ page }) => {
+    const closed = "没有权限打开 /home/用户/数据/settings.json，请检查这个文件的权限";
+    const saving = "另一个程序正在保存设置，请再试一次；设置没有改动";
+    const card = region(page, "存储");
+    const versions = region(page, "版本历史");
+    const limit = card.getByLabel("回测存档上限");
+    await page.route("**/api/settings_show", refuse(422, "no_access", closed));
+    // Said to be pinned, all the same.
+    await changed(page, "data_status", (b) => ({ version_list: (b.version_list as object[]).map((v) => ({ ...v, pinned: true })) }));
+    await page.goto("#/data");
+    await expect(versions.getByRole("alert")).toHaveText(`设置读不出来${closed}`);
+    // How versions are kept is not known then: nothing is said of it, and there is no button for it.
+    await expect(versions.getByRole("button", { name: "导出" }).first()).toBeVisible();
+    await expect(versions).not.toContainText("固定");
+    await expect(card).toContainText("保留的存档不会被自动删除。");
+    await expect(card).not.toContainText("固定");
+    await expect(limit).toHaveCount(0);
+    await page.unroute("**/api/settings_show");
+    await page.route("**/api/settings_update", refuse(409, "store_busy", saving));
+    await page.route("**/api/storage_cleanup", async (route) => {
+      if (!(route.request().postDataJSON() as { dry_run: boolean }).dry_run) return refuse(409, "store_busy", "〔后端〕正在更新数据")(route);
+      const res = await route.fetch();
+      const real = (await res.json()) as { before: object };
+      await route.fulfill({ response: res, json: { ...real, before: { ...real.before, free: 3 * 1024 ** 2 } } });
+    });
+    await page.reload();
+    const was = await limit.inputValue();
+    await limit.fill("7.5");
+    await limit.press("Enter");
+    // Not the data is busy: another program saves the settings.
+    await expect(card.getByRole("alert")).toHaveText(`没有保存设置${saving}`);
+    await expect(limit).toHaveValue(was);
+    await card.getByRole("button", { name: /^清理可清理的部分/ }).click();
+    await expect(card.getByRole("alert")).toHaveText([`没有保存设置${saving}`, "没有清理〔后端〕正在更新数据"]);
+  });
+
+  test("data that does not open: every part of the page says so, none that the request was wrong", async ({ page }) => {
+    const why = "这里有数据，但是 manifest.json 不见了，打不开：请先从备份恢复 manifest.json";
+    for (const op of ["data_status", "data_calendar", "data_issues", "storage_usage", "storage_cleanup"]) await page.route(`**/api/${op}`, refuse(422, "data_root_incomplete", why));
+    await page.goto("#/data");
+    const main = page.getByRole("main");
+    for (const [name, head] of [["数据状态", "数据打不开"], ["版本历史", "数据打不开"], ["存储", "没有统计"], ["导入时的改动", "数据打不开"], ["数据范围", "数据打不开"], ["存储位置", "数据打不开"]] as const)
+      await expect(region(page, name).getByRole("alert").first(), name).toHaveText(`${head}${why}`);
+    await expect(main).not.toContainText("请求不合法");
+  });
+
+  test("存储位置 without the usage: the disk's free space alone, no dot before it", async ({ page }) => {
+    const facts = region(page, "存储位置").locator(".card-head .small.muted");
+    await page.goto("#/data");
+    await expect(facts).toHaveText(/^数据、版本和回测存档共 .+ · 缓存 .+ · 所在磁盘还有 .+ 可用$/);
+    await page.route("**/api/storage_usage", refuse(422, "data_root_incomplete", "〔后端〕读不出来"));
+    await page.reload();
+    await expect(facts).toHaveText(/^所在磁盘还有 .+ 可用$/);
   });
 });
 
