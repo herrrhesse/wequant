@@ -22,10 +22,10 @@ TOO_BIG = "这个数太大了，请改小一些"
 HALF = "{} 只是半个字符：这类转义要两个连着写，例如 \\ud83d\\ude00；请改成字符本身，或者删掉"
 NESTED = "公式里的括号、函数或正负号嵌套超过 500 层：请把里面的一部分拆成变量（名字 := ...）"
 NO_SCREEN = "试跑要按最新一天的数据选一次股，桌面版还不能做这一步"
-ANOTHER = "打不开：请选别的文件夹，或者选一个空文件夹重新建库"
+ANEW = "确定不要这些数据，就选一个空文件夹重新建库"
 UNREADABLE = {  # by the home of library_fixtures: what the folder check says of it
-    "broken-data": f"这里的数据版本记录读不出来，{ANOTHER}",
-    "no-securities": f"这里的数据缺了 1 个文件（版本 2），{ANOTHER}",
+    "broken-data": f"这里的数据版本记录读不出来，打不开：请先从备份恢复数据；{ANEW}",
+    "no-securities": f"这里的数据缺了 1 个文件（版本 2），打不开：请先从备份恢复缺的文件；{ANEW}",
 }
 
 Differing = tuple[Case, str, str]

@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use common::{app_data, folder, write};
+use common::{A_DATA_FILE, app_data, folder, write};
 use serde_json::{Value, json};
 use wq_service::{Context, call_in};
 
@@ -200,6 +200,39 @@ fn incomplete_data_is_refused_as_data_root_incomplete() {
         "data_root_incomplete",
         "data_root_incomplete",
     );
+}
+
+#[test]
+fn data_files_without_any_record_are_refused_as_data_root_incomplete() {
+    let base = folder("homes-no-records");
+    let path = base.join("no-records");
+    write(&path.join(A_DATA_FILE), b"x");
+    refused_as_said(
+        &base,
+        &path,
+        "incomplete",
+        "data_root_incomplete",
+        "data_root_incomplete",
+    );
+}
+
+/// The first build writes its data files before its version: the setup goes on, and no other folder is taken meanwhile.
+#[test]
+fn a_first_build_at_work_still_needs_the_setup_and_keeps_its_folder() {
+    let base = folder("homes-first-build");
+    let context = app(&base);
+    let current = base.join("default");
+    write(&current.join(A_DATA_FILE), b"x");
+    let writer = wq_store::WriteLock::acquire(&current, Duration::ZERO).unwrap();
+    let found = status(&context);
+    assert_eq!(
+        (&found["has_data"], &found["needs_setup"]),
+        (&json!(false), &json!(true))
+    );
+    let error = use_home(&context, &base.join("new"), true).unwrap_err();
+    assert_eq!((&error["name"], code(&error)), (&json!("LOCKED"), "store_busy"));
+    drop(writer);
+    use_home(&context, &base.join("new"), true).unwrap();
 }
 
 #[test]
