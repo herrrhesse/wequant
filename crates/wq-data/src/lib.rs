@@ -7,6 +7,8 @@ pub mod derive;
 #[cfg(feature = "fake")]
 pub mod fake;
 
+pub mod listing;
+
 pub mod merge;
 
 pub mod update;

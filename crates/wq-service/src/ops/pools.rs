@@ -9,11 +9,13 @@ use std::path::Path;
 
 use wq_core::expr::vocab::stored_as;
 use wq_core::strategy::Strategy;
+use wq_data::listing;
 use wq_store::fields::MEMBERS;
 use wq_store::{Code, Store, code_str};
 
 use super::data::{day_of, kept, open, reading, trading_range};
 use super::homes::home;
+use super::listing::listed_today;
 use super::strategies::spec_details;
 use crate::Context;
 use crate::error::{closed, not_deleted, not_written, usage};
@@ -98,7 +100,7 @@ pub fn pools_delete(request: PoolRequest, context: &Context) -> Answer<PoolOut> 
 /// Each item of a pasted list or file resolved to a stock of the data, or the reason it names none.
 pub fn pools_parse(request: ParseRequest, context: &Context) -> Answer<ParsedStocks> {
     let (home, _) = home(context)?;
-    let stocks = market(&home)?;
+    let stocks = market(&home, context)?;
     Ok(parsed_stocks(parse(&request.text, &stocks), &stocks))
 }
 
@@ -167,14 +169,14 @@ pub fn pools_export(request: PoolRequest, context: &Context) -> Answer<PoolCsv> 
 /// A new stock pool of the stocks a CSV or TXT file names, with the items that named none.
 pub fn pools_import(request: PoolImportRequest, context: &Context) -> Answer<PoolImported> {
     let (home, _) = home(context)?;
-    let stocks = market(&home)?;
+    let stocks = market(&home, context)?;
     let parsed = parse(&request.text, &stocks);
     let pool = save(&home, &request.name, parsed.codes.clone(), None, context)?;
     let ParsedStocks {
         unparsed, duplicates, ..
     } = parsed_stocks(parsed, &stocks);
     Ok(PoolImported {
-        pool: pool_out(pool, &stocks),
+        pool: pool_out(pool, &names(&home)),
         unparsed,
         duplicates,
     })
@@ -244,20 +246,19 @@ fn names(home: &Path) -> Stocks {
     stocks_of(home).unwrap_or_default()
 }
 
-/// The stocks a list is read against; refused without any.
-// TODO: once the update driver is ported, BaoStock's securities list in the raw layer too, and on an empty data root
-// that list fetched first, as Python does.
-fn market(home: &Path) -> Answer<Stocks> {
-    let stocks = stocks_of(home)?;
-    if !stocks.is_empty() {
-        return Ok(stocks);
-    }
-    let message = format!("no list of stocks at {}: build the data first", home.display());
-    let detail = ErrorDetail {
-        hint: Some("还没有股票名单，要先建库".into()),
-        ..ErrorDetail::new("no_store", message.clone(), Vec::new())
+/// The stocks a list is read against: the data's, and those BaoStock lists whatever the data's scope, as its downloads
+/// have it; without either, as BaoStock says now.
+fn market(home: &Path, context: &Context) -> Answer<Stocks> {
+    let mut stocks = stocks_of(home)?;
+    let listed = match listing::kept(home) {
+        Some(listed) => listed,
+        None if stocks.is_empty() => listed_today(context)?,
+        None => return Ok(stocks),
     };
-    Err(ErrorBody::new(Exit::NotFound, message, vec![detail], true))
+    let says_more = |(code, name): &(String, Option<String>)| name.is_some() || !stocks.contains_key(code);
+    let more: Vec<_> = listed.into_iter().filter(says_more).collect();
+    stocks.extend(more);
+    Ok(stocks)
 }
 
 fn pool_stock(code: String, names: &Stocks) -> PoolStock {

@@ -603,11 +603,14 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          own checks report the damage. The stock pools are shown, saved and deleted there without their stocks' names",
     ),
     (
-        "no_store",
-        "pools parse and pools import on a data root without a version: Python fetches BaoStock's list of securities, \
-         the App does not connect yet and refuses, saying that the data is built first. With a version, Python takes \
-         the names of that list in the raw layer too: the App reads the version's stocks alone, so one outside its \
-         scope is not_found",
+        "source_unreachable",
+        "pools parse and pools import where neither a version nor the downloads list a stock ask BaoStock for its \
+         list, as in Python. The App tries once, for 20 seconds at most, and keeps the list in memory for the day \
+         alone: the setup asks before the user has said where the data is to be. Python tries for longer, and \
+         writes the list into the raw layer of the data root in use. While a job runs, of any data root, the App \
+         refuses before it connects (store_busy): Python refuses for a job of the same one, after a login of its \
+         own that ends the job's. A list among the downloads that does not read fails Python (INTERNAL): the App \
+         does as without it",
     ),
     (
         "data_root_incomplete",

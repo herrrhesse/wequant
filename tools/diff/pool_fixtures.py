@@ -3,6 +3,7 @@ requests that read pools, those of the damaged home, and the sequences that writ
 
 - pastes.json: texts with Python's reading of each against STOCKS, synthetic: hand-made ones for every rule, and random
   ones, seeded, of the pieces the rules are about.
+- listing.json: BaoStock's list of stocks, and texts with Python's answers to them without data and on csi300's.
 - indexed: a data root whose CSI 300 members end before its last day, with two stocks of one name and one without.
 """
 
@@ -18,10 +19,12 @@ import polars as pl
 from tools.app_export.fixture import STAMP
 from tools.diff.library_writes import Files, Sequence, Step, _json, _refused
 from wequant.canonical import document
+from wequant.data.raw import BaoStockRaw
 from wequant.data.store import Store
 from wequant.pools import parse
 from wequant.pools.book import PoolBook
-from wequant.service.base import not_found
+from wequant.service.base import Context, not_found
+from wequant.service.pools import ParseRequest, pools_parse
 
 SAME, CHANGED, REORDERED = "p-0000aaaa", "p-0000bbbb", "p-0000cccc"
 REPEATED, GONE, MOVED = "p-0000dddd", "p-0000eeee", "p-0000ffff"
@@ -125,7 +128,7 @@ def pool(home: Path, id: str, name: str, codes: list[str], stamp: str = STAMP) -
 
 def indexed(csi300: Path, into: Path) -> Path:
     """csi300's data with a version 3 whose CSI 300 members end three days before its last day, and other names; no raw
-    layer, whose securities list Python reads beside the version's and the App does not (unlisted)."""
+    layer, whose securities list Python reads beside the version's and the App has not."""
     shutil.copytree(csi300, into, ignore=shutil.ignore_patterns("strategies", "pools", "cache", "raw"))
     store = Store(into, clock=lambda: STAMP)
     days = store.read_table("calendar", columns=["date"])["date"].sort()
@@ -183,11 +186,39 @@ def damage(pools: Path, codes: list[str]) -> None:
     moved.write_bytes(moved.read_bytes().replace(MOVED.encode(), GONE.encode()))
 
 
-def unlisted() -> tuple[dict, str]:
-    """A paste of a stock outside csi300's version, which Python finds in the raw securities list, and the App's
-    answer: the version has none."""
-    unparsed = [{"item": item, "reason": "not_found", "candidates": []} for item in ("600070", "演示07")]
-    return {"text": "600070 演示07"}, _json({"stocks": [], "unparsed": unparsed, "duplicates": []})
+def listing(csi300: Path, scratch: Path) -> dict:
+    """BaoStock's list, of stocks of csi300's version and others, with Python's answers where the raw layer has it."""
+    held = Store(csi300).read_table("securities", columns=["code", "name"]).sort("code").rows()
+    (renamed, old_name), (unnamed, kept_name), (unlisted, its_name) = held[:3]
+    others = {
+        "sh.605555": "新上市",
+        "sz.000998": "第二次没有名字",
+        "sz.000999": "",
+        "sz.301999": its_name,
+        "bj.430047": "北交所一",
+    }
+    as_sent = lambda code: f"{code[7:].lower()}.{code[:6]}"  # noqa: E731
+    listed = {as_sent(renamed): "改了名", as_sent(unnamed): ""} | others
+    fields = ["code", "code_name", "ipoDate", "outDate", "type", "status"]
+    rows = [[code, name, "2001-01-01", "", "1", "1"] for code, name in listed.items()]
+    rows += [
+        ["sh.605556", "一只基金", "2001-01-01", "", "5", "1"],
+        ["sh.605555", "又改了名", "2001-01-01", "", "1", "1"],
+        ["sz.000998", "", "2001-01-01", "", "1", "1"],
+    ]
+    names = ["改了名", old_name, kept_name, its_name, "新上市", "又改了名", "北交所一", "一只基金"]
+    codes = ["605555", "000998", "sz000999", "301999.SZ", "605556", "430047", renamed, unnamed, unlisted, "605557"]
+    texts = [" ".join(codes), "\n".join(names), "605555,又改了名", "没有这只"]
+    bare = scratch / "listing"
+    of_data = shutil.copytree(csi300, scratch / "listing-csi300", ignore=shutil.ignore_patterns("raw"))
+    answers = []
+    for name, home in (("", bare), ("csi300", of_data)):
+        path = BaoStockRaw.at(home).stock_basic
+        path.parent.mkdir(parents=True)
+        pl.DataFrame(rows, schema=dict.fromkeys(fields, pl.String), orient="row").write_parquet(path)
+        parsed = [pools_parse(ParseRequest(text=text), Context(home=home)).model_dump(mode="json") for text in texts]
+        answers += [{"home": name, "text": text, "answer": answer} for text, answer in zip(texts, parsed)]
+    return {"fields": fields, "rows": rows, "answers": answers}
 
 
 BROKEN = {
@@ -241,7 +272,7 @@ def _files(*pools: dict) -> Files:
 
 
 def sequences() -> list[Sequence]:
-    """The pools written in a data root without data: a list pasted or imported needs data (no_store)."""
+    """The pools written in a data root without data."""
     codes = ["600519.SH", "000001.SZ", "830001.BJ"]
     save = lambda **body: Step("pools_save", body)  # noqa: E731
     by_id = lambda operation, id: Step(f"pools_{operation}", {"id": id})  # noqa: E731
@@ -251,8 +282,6 @@ def sequences() -> list[Sequence]:
     written = [save(name="自选", codes=codes), by_id("show", "p-00000001"), Step("pools_list", {})]
     refused = [{"name": " \u3000\x1f"}, {"name": ""}, {"name": "a", "codes": ["600519"]}, {"codes": []}]
     refused += [{"name": "a", "codes": codes[:1] * 2}, {"name": "a", "id": GONE}, {"name": " ", "id": GONE}, {}]
-    no_list = "还没有股票名单，要先建库"
-    needs = _refused("no_store", "no list of stocks at {home}: build the data first", [], no_list, not_found)
     damaged = {f"pools/{SAME}.json": b'{"format": 1', "pools/other.txt": b"x"}
     broken = refusal(NOT_JSON).replace(NOT_JSON, SAME)
     ids = [Step(f"pools_{op}", {"id": id}, "unknown_pool", unknown(id)) for id in IDS for op in ("show", "delete")]
@@ -270,13 +299,6 @@ def sequences() -> list[Sequence]:
         Sequence("no index's members without data", [Step("pools_from_index", {"index": "000300.SH"})]),
         Sequence("no pool", [by_id(op, GONE) for op in ("show", "delete", "export")]),
         Sequence("ids WeQuant gives no pool are looked for nowhere", ids, old),
-        Sequence(
-            "a list needs the data's stocks",
-            [
-                Step("pools_parse", {"text": "600519"}, "no_store", needs),
-                Step("pools_import", {"text": "600519", "name": "a"}, "no_store", needs),
-            ],
-        ),
         Sequence(
             "a damaged pool is neither written over nor deleted",
             [
