@@ -240,6 +240,11 @@ pub const DIFFERENT_FIELDS: &[(&str, &str, &str)] = &[
 /// INTERNAL where Python fails and the App has a result.
 pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     (
+        "not_a_choice",
+        "a number of years beyond 64 bits (2**63) in data build-estimate and setup save: Python cannot read \
+         the integer (wrong_type); the App says that the choices are 1, 3 and 5, as for any other wrong number",
+    ),
+    (
         "not_json",
         "a body nesting deeper than 500 levels (wq_service::pyjson::MAX_DEPTH): json.loads reads 9,996 levels and \
          fails past them with a plain-text 500; the App refuses past 500 so that reading, checking and dropping a \

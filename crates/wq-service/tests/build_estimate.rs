@@ -83,6 +83,7 @@ fn the_history_s_disk_space_is_of_the_years_a_backfill_adds() {
     assert!(near(list, per_day(1_000, 2000.0)), "{list}");
     let all = history(json!({"all": true}));
     assert!(near(all, per_day(5_566, 2000.0)), "{all}");
+    assert_eq!(all, history(listed(5_566)), "every stock listed since 2000");
     // 440 members in 5 years, 331 in one: 27 new ones a year for 16 years more
     let csi300 = history(json!({"indexes": ["000300.SH"]}));
     assert!(near(csi300, per_day(440 + 16 * 27, 2006.01)), "{csi300}");

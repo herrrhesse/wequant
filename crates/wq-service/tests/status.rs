@@ -77,7 +77,7 @@ fn an_older_version_that_does_not_read_is_named_and_blocks_nothing_else() {
         .retain(|v| v["id"] == 2);
     expected["unreadable_versions"] = json!([{
         "id": 1,
-        "hint": "数据版本 1 的记录读不出来：当前数据不受影响，但下次更新数据会失败",
+        "hint": "数据版本 1 的记录读不出来：当前数据不受影响，更新数据也照常，但在它不再保留之前，不会清理旧文件",
     }]);
     assert_eq!(status(&home, json!({})), expected);
     assert_eq!(status(&home, json!({"data_version": 2})), expected);

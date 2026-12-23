@@ -519,6 +519,29 @@ mod tests {
         assert!(check_api_key(&String::from_utf8(checksum).unwrap()).is_err());
     }
 
+    /// As of a session whose connection broke: the query connects first.
+    #[test]
+    fn a_refused_server_ends_the_query_at_once() {
+        let address = "192.0.2.1:10030"; // of the block kept for documentation
+        let mut session = Session {
+            config: Config {
+                backoff: Duration::ZERO,
+                ..Config::default()
+            },
+            address: address.into(),
+            options: "0".into(),
+            connection: None,
+            stats: Stats::default(),
+            _lock: SessionLock::acquire(),
+        };
+        let query = Query::trade_dates("2026-12-01", "2026-12-23");
+        let refused = Error::Refused {
+            address: address.into(),
+        };
+        assert_eq!(session.query(&query).unwrap_err(), refused);
+        assert_eq!(session.stats().errors, [refused.to_string()], "tried again");
+    }
+
     #[test]
     fn the_key_picks_the_server_and_the_login_options() {
         let public = Config::default();

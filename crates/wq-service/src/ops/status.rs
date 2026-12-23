@@ -41,7 +41,9 @@ pub fn data_status(request: StatusRequest, context: &Context) -> Answer<DataStat
             Ok(doc) => kept.push(doc),
             Err(_) => unreadable_versions.push(UnreadableDataVersion {
                 id: id as i64,
-                hint: format!("数据版本 {id} 的记录读不出来：当前数据不受影响，但下次更新数据会失败"),
+                hint: format!(
+                    "数据版本 {id} 的记录读不出来：当前数据不受影响，更新数据也照常，但在它不再保留之前，不会清理旧文件"
+                ),
             }),
         }
     }
