@@ -45,8 +45,9 @@ pub struct Published {
 }
 
 impl TradingDays {
-    /// Write root's calendar anew, fetched from source at a time: before the days published, those of the file there (if
-    /// it reads) and known. One fetched later that reaches as far stays. Error::Locked while another writer is at work.
+    /// Write root's calendar anew, fetched from source at a time: before the days published, those of the file there
+    /// (if it reads) and known. One fetched later that reaches as far stays. Error::Locked while another writer is at
+    /// work.
     pub fn publish(root: &Path, published: Published, known: &[i32], source: &str, at: &str) -> Result<TradingDays> {
         let _lock = WriteLock::acquire(root, Duration::ZERO)?;
         in_place(root)?;

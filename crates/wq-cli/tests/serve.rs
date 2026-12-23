@@ -202,8 +202,8 @@ fn the_app_s_jobs_are_there_which_wq_op_has_none_of() {
     assert_eq!(alone["detail"][0]["code"], "no_job_queue");
 }
 
-/// The server never sends the day's rows. The record says so before anyone opens WeQuant again: the job was stopped, not
-/// cut short with the process.
+/// The server never sends the day's rows. The record says so before anyone opens WeQuant again: the job was stopped,
+/// not cut short with the process.
 #[test]
 fn a_job_that_runs_when_stdin_ends_is_interrupted_and_can_be_started_again() {
     let app = App::with_data("close");

@@ -187,9 +187,10 @@ pub const DIFFERENT_FIELDS: &[(&str, &str, &str)] = &[
         "data_status",
         "update_due",
         "estimated by the weekdays where the trading calendar is missing or ends before today: Python answers null \
-         without one and false after its last day, but an update is what brings the App a calendar, and the page offers \
-         one only where this is true. True, too, where the calendar does not read, which an update writes anew, and \
-         while the history of new index members is not finished: the next update goes on with it, Python's never does",
+         without one and false after its last day, but an update is what brings the App a calendar, and the page \
+         offers one only where this is true. True, too, where the calendar does not read, which an update writes anew, \
+         and while the history of new index members is not finished: the next update goes on with it, Python's never \
+         does",
     ),
     (
         "data_status",
@@ -514,15 +515,15 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     ),
     (
         "bad_file",
-        "data update with a mistake in overrides/delisting.toml, which Python updates without reading: the App classifies \
-         the delisted stocks as it writes a version, so it stops before it connects, with the sentence of \
+        "data update with a mistake in overrides/delisting.toml, which Python updates without reading: the App \
+         classifies the delisted stocks as it writes a version, so it stops before it connects, with the sentence of \
          overrides_pending; so it does with no_access or file_in_use where the system does not let the file be read",
     ),
     (
         "source_unreachable",
-        "data update while another program logs in to BaoStock again and again: Python takes the session back each time, \
-         which ends the other's; the App does so once in ten minutes, then stops and says that another program uses \
-         BaoStock. An outdated client is not tried again",
+        "data update while another program logs in to BaoStock again and again: Python takes the session back each \
+         time, which ends the other's; the App does so once in ten minutes, then stops and says that another program \
+         uses BaoStock. An outdated client is not tried again",
     ),
     (
         "source_missing",
@@ -531,26 +532,27 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     ),
     (
         "no_space",
-        "data update on a full disk fails Python (INTERNAL): the App stops with no_space, what was downloaded stays. So it \
-         does with no_access where a file cannot be written",
+        "data update on a full disk fails Python (INTERNAL): the App stops with no_space, what was downloaded stays. \
+         So it does with no_access where a file cannot be written",
     ),
     (
         "outside_data_root",
-        "data update of a data root where manifest.json, raw or a folder of the data is a link: Python writes through it, \
-         or refuses it only where it leads out of the data root; the App refuses it wherever it leads",
+        "data update of a data root where manifest.json, raw or a folder of the data is a link: Python writes through \
+         it, or refuses it only where it leads out of the data root; the App refuses it wherever it leads",
     ),
     (
         "daily_update",
-        "data update makes the version a build of all the days would, where Python's differs from it: a trading day on \
-         which no stock of the data has a row is a day of the calendar; the index members are asked for once a month, on \
-         the first trading day and the last, not only on the update's last day; a stock that was a member on any of the \
-         days, in any layer of the scope, gets its rows; an index's new members are given their earlier history also \
-         when an earlier update was cut short before it. Checks mark rows, they hold none back: status is never conflicts. \
-         Without a new day the App still makes a version where the rules or the overrides file changed, and its text says \
-         so. A kept older version whose record does not read fails Python (INTERNAL): the App updates and cleans nothing \
-         up. Once the days are a version nothing fails the update: where the new members' history did not come, or the \
-         job was stopped, it has succeeded and its text says that the days are saved, what is left, why, and that the \
-         next update goes on with it; Python fails (UNREACHABLE, INTERRUPTED, INTERNAL)",
+        "data update makes the version a build of all the days would, where Python's differs from it: a trading day \
+         on which no stock of the data has a row is a day of the calendar; the index members are asked for once a \
+         month, on the first trading day and the last, not only on the update's last day; a stock that was a member on \
+         any of the days, in any layer of the scope, gets its rows; an index's new members are given their earlier \
+         history also when an earlier update was cut short before it. Checks mark rows, they hold none back: status is \
+         never conflicts. Without a new day the App still makes a version where the rules or the overrides file \
+         changed, and its text says so. A kept older version whose record does not read fails Python (INTERNAL): the \
+         App updates and cleans nothing up. Once the days are a version nothing fails the update: where the new \
+         members' history did not come, or the job was stopped, it has succeeded and its text says that the days are \
+         saved, what is left, why, and that the next update goes on with it; Python fails (UNREACHABLE, INTERRUPTED, \
+         INTERNAL)",
     ),
     (
         "unknown_pool",

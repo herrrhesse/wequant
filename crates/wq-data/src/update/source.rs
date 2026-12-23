@@ -76,8 +76,8 @@ impl Source {
         self.discard();
     }
 
-    /// One of the answers this job read is of no use: the next job asks for all of them again. A version that holds some
-    /// already does not need them.
+    /// One of the answers this job read is of no use: the next job asks for all of them again. A version that holds
+    /// some already does not need them.
     pub fn discard(&mut self) {
         for query in self.read.drain(..) {
             let _ = self.files.forget(&query); // one that stays is refused again
