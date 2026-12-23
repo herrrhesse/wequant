@@ -24,7 +24,7 @@ interface Apps {
 /** source: whether this wq is told of the stand-in; without, it is told of no server at all. */
 const test = base.extend<{ source: boolean; apps: Apps }>({
   source: [true, { option: true }],
-  apps: async ({ source }, use, info) => {
+  apps: async ({ page, source }, use, info) => {
     const own = ownFolder(`build-${info.testId}`);
     const [data, fresh] = [join(own, "data"), join(own, "新的数据")];
     cpSync(process.env.WQ_RUST_APP_FRESH ?? "", data, { recursive: true });
@@ -36,6 +36,7 @@ const test = base.extend<{ source: boolean; apps: Apps }>({
       return app;
     };
     await use({ own, data, fresh, open });
+    await page.goto("about:blank"); // what it still asks for would be refused once the App is closed, and Chrome logs that
     for (const app of opened) await app.close();
     await market.end();
   },
