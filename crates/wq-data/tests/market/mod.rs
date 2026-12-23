@@ -96,6 +96,8 @@ pub struct Market {
     pub misquoted: Vec<usize>,
     /// The server gives the index bars' first field another name.
     pub misnamed: bool,
+    /// The server gives the first field of this stock's history another name.
+    pub garbled: Option<&'static str>,
 }
 
 pub fn stock(code: &'static str) -> Stock {
@@ -290,8 +292,8 @@ impl Drop for Home<'_> {
 }
 
 impl<'a> Home<'a> {
-    /// The first version, of the scope's stocks over the days.
-    pub fn built(market: &'a Market, scope: &Scope, days: std::ops::Range<usize>) -> Home<'a> {
+    /// Without any data.
+    pub fn empty(market: &'a Market) -> Home<'a> {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let name = format!(
             "wq-pieces-{}-{}",
@@ -301,7 +303,12 @@ impl<'a> Home<'a> {
         let root = std::env::temp_dir().join(name);
         let _ = fs::remove_dir_all(&root); // left by a run that crashed under the same pid
         fs::create_dir_all(&root).unwrap();
-        let home = Home { root, market };
+        Home { root, market }
+    }
+
+    /// The first version, of the scope's stocks over the days.
+    pub fn built(market: &'a Market, scope: &Scope, days: std::ops::Range<usize>) -> Home<'a> {
+        let home = Home::empty(market);
         let days: Vec<usize> = days.collect();
         let last = days[days.len() - 1];
         let input = market.input(&days, last);
@@ -586,6 +593,22 @@ pub fn market() -> Market {
         unindexed: Vec::new(),
         misquoted: Vec::new(),
         misnamed: false,
+        garbled: None,
+    }
+}
+
+/// The market with one change of the index's members before each day an update of any length, or a build, asks for its list: the
+/// first of January's and its own last. 000010.SZ and 600060.SH come in new.
+pub fn monthly() -> Market {
+    let always = ["600010.SH", "600020.SH", "600030.SH", "000020.SZ"];
+    let list = |more: &[&'static str]| [&always[..], more].concat();
+    Market {
+        lists: vec![
+            (0, list(&["600040.SH", "600050.SH", "600070.SH"])),
+            (9, list(&["600070.SH", "000010.SZ"])),
+            (18, list(&["000010.SZ", "600050.SH", "600060.SH"])),
+        ],
+        ..market()
     }
 }
 

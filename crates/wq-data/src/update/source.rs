@@ -60,11 +60,34 @@ impl Source {
         self.fetch(query, true, &mut |_| {})
     }
 
+    /// The answer to a query about days BaoStock has published all of: one without rows is kept too.
+    pub fn settled(&mut self, query: Query) -> Result<Table, Failure> {
+        let options = FetchOptions {
+            refresh: false,
+            keep_empty: true,
+        };
+        self.fetch_as(query, options, &mut |_| {})
+    }
+
+    /// Whether a query's answer is there, whatever is in it.
+    pub fn has(&self, query: &Query) -> bool {
+        self.files.has(query)
+    }
+
     fn fetch(&mut self, query: Query, refresh: bool, on_page: &mut dyn FnMut(usize)) -> Result<Table, Failure> {
         let options = FetchOptions {
             refresh,
             keep_empty: false,
         };
+        self.fetch_as(query, options, on_page)
+    }
+
+    fn fetch_as(
+        &mut self,
+        query: Query,
+        options: FetchOptions,
+        on_page: &mut dyn FnMut(usize),
+    ) -> Result<Table, Failure> {
         let table = self.files.fetch(&mut self.session, &query, options, on_page)?;
         self.read.push(query);
         Ok(table)
