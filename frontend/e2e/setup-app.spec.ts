@@ -23,7 +23,7 @@ const SMALL = "D:\\WeQuant";
 const PYTHON_WHY = "这是 Python 版 WeQuant 的数据文件夹，桌面版读不了。请选一个空文件夹重新建库，或者选桌面版用过的数据文件夹。";
 const INSIDE_HINT = "这个文件夹在 WeQuant 自己的目录里，卸载时可能被一起删掉，请换一个位置。";
 
-type Check = { kind: string; why?: string | null; free_bytes?: number | null; data_bytes?: number | null; has_dirs?: boolean };
+type Check = { kind: string; why?: string | null; free_bytes?: number | null; data_bytes?: number | null; has_dirs?: boolean; unreadable?: { file: string; hint: string }[] };
 type Refusal = { refuse: { code: string; hint: string } };
 interface Setup {
   /** folder_check's answer per path (a missing folder when not listed). */
@@ -32,6 +32,8 @@ interface Setup {
   dialog: { pick: string | null } | { fail: string };
   /** The build estimate's App-only bytes. */
   need: number | null;
+  /** Stocks downloaded before, as the estimate says; its own number when not given. */
+  already?: number;
 }
 interface Seen {
   checks: string[];
@@ -84,7 +86,10 @@ async function fakeApp(page: Page, setup: Setup) {
           seen.uses.push(request);
           return { home: request.path, previous: status.home };
         },
-        data_build_estimate: async (request) => ({ ...JSON.parse(await http("data_build_estimate", request)), bytes: (w.__wqFake as { setup: Setup }).setup.need }),
+        data_build_estimate: async (request) => {
+          const { need, already } = (w.__wqFake as { setup: Setup }).setup;
+          return { ...JSON.parse(await http("data_build_estimate", request)), bytes: need, ...(already === undefined ? {} : { already }) };
+        },
         jobs_start: () => {
           throw refusal("refused", "the fake app starts no jobs");
         },
@@ -184,6 +189,45 @@ test("App 首次启动: the Python version's data folder cannot be used: the bac
   await expect(blocked(page)).toHaveText(PYTHON_WHY);
   await expect(page.getByRole("button", { name: "使用这份数据" })).toBeDisabled();
   expect((await seen(page)).uses).toEqual([]);
+});
+
+test("App 首次启动: stocks downloaded before are said with the estimate, and when they are not downloaded again; none, nothing is said", async ({ page }) => {
+  await open(page, { already: 120 });
+  const estimate = page.getByRole("status", { name: "预计耗时" });
+  await expect(estimate).toContainText(/，预计.+；上次已经下载了 120 只股票，当天按同样的年数继续，不用重下$/);
+  // The other years are asked about again, now with none.
+  await page.evaluate(() => {
+    (window as unknown as { __wqFake: { setup: Setup } }).__wqFake.setup.already = 0;
+  });
+  await page.getByRole("button", { name: "1 年", exact: true }).click();
+  await expect(estimate).toContainText("预计");
+  await expect(estimate).not.toContainText("已经下载");
+});
+
+test("App 首次启动: data with a file that does not read is used all the same: 使用已有的数据 says the backend's words for the file and goes on; the other choices, and data without one, say nothing", doesNotNeed("data_build_estimate"), async ({ page }) => {
+  const [damaged, whole] = ["D:\\Data", "D:\\Whole"];
+  const hint = "〔后端〕交易日历读不出来：周线、月线的选股现在不能用。更新一次数据会重新写好它。";
+  const data = { kind: "app_data", free_bytes: 120 * GB, data_bytes: GB, has_dirs: true };
+  await open(page, { folders: { ...FOLDERS, [damaged]: { ...data, unreadable: [{ file: "trading_days.json", hint }] }, [whole]: data } });
+  const files = page.getByRole("note", { name: "读不出来的文件" });
+  const use = page.getByRole("button", { name: "使用这份数据" });
+  await choose(page, damaged);
+  // A new build cannot go there anyway: only that is said.
+  await expect(blocked(page)).toContainText("这个文件夹里已经有数据");
+  await expect(files).toHaveCount(0);
+  await page.getByRole("button", { name: /使用已有的数据/ }).click();
+  await expect(files.locator("span")).toHaveText([hint]);
+  await expect(blocked(page)).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(use).toBeEnabled();
+  await shot(page, "6-unreadable-file");
+  await choose(page, whole);
+  await expect(facts(page)).toContainText("这里已经有一份 WeQuant 数据");
+  await expect(files).toHaveCount(0);
+  await choose(page, damaged);
+  await expect(files).toBeVisible();
+  await use.click();
+  await expect.poll(async () => (await seen(page)).uses).toEqual([{ path: damaged }]);
 });
 
 test("App 首次启动: a folder the uninstaller may delete is refused by the folder check, with what to do; no 下一步", async ({ page }) => {
