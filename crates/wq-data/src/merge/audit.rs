@@ -58,7 +58,7 @@ struct Checked {
 /// factors disagree on the step from the bar before; then close_preclose_off and snapshot_truncated (bars / flagged).
 pub fn adjustment(version: &Version, source: &str) -> Vec<Issue> {
     let mut issues = Vec::new();
-    let mut checked = Vec::new();
+    let mut closes = Closes::default();
     for (col, rows) in version.bar_rows.iter().enumerate() {
         if is_beijing(&version.axis[col]) {
             continue;
@@ -69,13 +69,11 @@ pub fn adjustment(version: &Version, source: &str) -> Vec<Issue> {
                 continue;
             }
             let found = check(version, col, prev, row);
-            if let Some(issue) = flagged(version, &found, source) {
-                issues.push(issue);
-            }
-            checked.push(found);
+            issues.extend(flagged(version, &found, source));
+            closes.add(version, &found, source);
         }
     }
-    issues.extend(close_flags(version, &checked, source));
+    issues.extend(closes.issues(version, source));
     issues
 }
 
@@ -141,16 +139,24 @@ pub fn in_force(factors: &[(i32, f64)], day: i32) -> (f64, Option<i32>) {
         .map_or((1.0, None), |i| (factors[i].1, Some(factors[i].0)))
 }
 
-/// close_preclose_off on each bar whose close the next bar's exchange preclose does not repeat with no factor step
-/// between; snapshot_truncated on every bar of an exchange-day where such closes reach CLOSE_OFF.
-fn close_flags(version: &Version, checked: &[Checked], source: &str) -> Vec<Issue> {
-    let (calendar, axis) = (version.calendar, version.axis);
-    let mut issues = Vec::new();
-    let mut days: BTreeMap<(usize, &str), (u32, u32)> = BTreeMap::new(); // (row, exchange): checked, off
-    for c in checked.iter().filter(|c| c.factor_step == 1.0) {
+/// The checked closes with no factor step to the next bar, one at a time: a version has too many bars to keep them all.
+#[derive(Default)]
+struct Closes<'a> {
+    /// close_preclose_off on each whose next exchange preclose does not repeat it.
+    off: Vec<Issue>,
+    /// (row, exchange): the closes checked, and those off.
+    days: BTreeMap<(usize, &'a str), (u32, u32)>,
+}
+
+impl<'a> Closes<'a> {
+    fn add(&mut self, version: &Version<'a>, c: &Checked, source: &str) {
+        if c.factor_step != 1.0 {
+            return;
+        }
+        let (calendar, axis) = (version.calendar, version.axis);
         let code = &axis[c.col];
         let off = c.preclose.is_some_and(|p| p != c.prev_close);
-        let day_count = days.entry((c.prev, exchange(code))).or_default();
+        let day_count = self.days.entry((c.prev, exchange(code))).or_default();
         *day_count = (day_count.0 + 1, day_count.1 + u32::from(off));
         if off {
             let detail = dumps(&[
@@ -158,7 +164,7 @@ fn close_flags(version: &Version, checked: &[Checked], source: &str) -> Vec<Issu
                 ("next_date", day(Some(calendar[c.row]))),
                 ("next_preclose", int(c.preclose)),
             ]);
-            issues.push(issue(
+            self.off.push(issue(
                 "bars",
                 code,
                 calendar[c.prev],
@@ -169,30 +175,36 @@ fn close_flags(version: &Version, checked: &[Checked], source: &str) -> Vec<Issu
             ));
         }
     }
-    for ((row, exch), (count, off)) in days {
-        if f64::from(off) / f64::from(count) < CLOSE_OFF.0 || off < CLOSE_OFF.1 {
-            continue;
-        }
-        let detail = dumps(&[
-            ("exchange", Json::Str(exch.into())),
-            ("checked", Json::Int(count.into())),
-            ("off", Json::Int(off.into())),
-        ]);
-        for (col, code) in axis.iter().enumerate() {
-            if exchange(code) == exch && version.grids.bar(row, col) {
-                issues.push(issue(
-                    "bars",
-                    code,
-                    calendar[row],
-                    "snapshot_truncated",
-                    "flagged",
-                    Some(detail.clone()),
-                    source,
-                ));
+
+    /// Those off, then snapshot_truncated on every bar of an exchange-day where they reach CLOSE_OFF.
+    fn issues(self, version: &Version, source: &str) -> Vec<Issue> {
+        let (calendar, axis) = (version.calendar, version.axis);
+        let mut issues = self.off;
+        for ((row, exch), (count, off)) in self.days {
+            if f64::from(off) / f64::from(count) < CLOSE_OFF.0 || off < CLOSE_OFF.1 {
+                continue;
+            }
+            let detail = dumps(&[
+                ("exchange", Json::Str(exch.into())),
+                ("checked", Json::Int(count.into())),
+                ("off", Json::Int(off.into())),
+            ]);
+            for (col, code) in axis.iter().enumerate() {
+                if exchange(code) == exch && version.grids.bar(row, col) {
+                    issues.push(issue(
+                        "bars",
+                        code,
+                        calendar[row],
+                        "snapshot_truncated",
+                        "flagged",
+                        Some(detail.clone()),
+                        source,
+                    ));
+                }
             }
         }
+        issues
     }
-    issues
 }
 
 /// The kind of a status row and a bar that disagree.
@@ -227,4 +239,43 @@ pub fn status_conflicts(version: &Version, written: &Written, source: &str) -> V
         }
     }
     issues
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The details of the snapshot_truncated issues where so many Shanghai stocks trade on two days, the closes of off
+    /// of them not repeated on the second.
+    fn truncated(stocks: usize, off: usize) -> Vec<String> {
+        let axis: Vec<String> = (0..stocks).map(|n| format!("{:06}.SH", 600_000 + n)).collect();
+        let mut grids = Grids::empty(2, stocks);
+        for col in 0..stocks {
+            for row in 0..2 {
+                grids.close.set(row, col, 9_990);
+                grids.preclose.set(row, col, if col < off { 10_000 } else { 9_990 });
+                grids.preclose_source.set(row, col, PRECLOSE_SOURCED);
+            }
+        }
+        let version = Version {
+            calendar: &[1, 2],
+            axis: &axis,
+            grids: &grids,
+            factors: &vec![Vec::new(); stocks],
+            bar_rows: &vec![vec![0, 1]; stocks],
+        };
+        let issues = adjustment(&version, "").into_iter();
+        issues
+            .filter(|issue| issue.kind == "snapshot_truncated" && issue.date == "1970-01-02")
+            .filter_map(|issue| issue.detail)
+            .collect()
+    }
+
+    #[test]
+    fn a_day_is_truncated_where_twenty_closes_and_a_twentieth_of_them_are_off() {
+        let detail = r#"{"checked": 400, "exchange": "SH", "off": 20}"#;
+        assert_eq!(truncated(400, 20), vec![detail; 400]);
+        assert!(truncated(401, 20).is_empty(), "less than a twentieth");
+        assert!(truncated(100, 19).is_empty(), "less than twenty");
+    }
 }
