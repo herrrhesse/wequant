@@ -62,7 +62,7 @@ export function App() {
         ) : (
           <Suspense key={shown} fallback={loading}>
             {route.page === "setup" || needsSetup ? (
-              <SetupPage />
+              <SetupPage folder={route.page === "setup" ? route.folder : null} />
             ) : (unknown ? data.isPending && !unread(data) : setup.isPending) ? (
               loading
             ) : route.page === "today" ? (

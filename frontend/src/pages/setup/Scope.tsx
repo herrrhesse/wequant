@@ -2,7 +2,7 @@
 // member in the years built), or the user's own list (pasted or from a file; what cannot be read is listed with the
 // reason). Beside each choice the backend's stock count and time for the years chosen; the build's total under the
 // years. The names are the strategy scope's (labels.scopes).
-import { useState } from "react";
+import { type Dispatch, type SetStateAction, useRef, useState } from "react";
 import { useCall } from "../../api/client";
 import { call } from "../../api/http";
 import type { BuildEstimate, DataScope, PoolStock, UnparsedItem } from "../../api/types.gen";
@@ -10,7 +10,7 @@ import { FileButton } from "../../components/FileButton";
 import { useScopes } from "../../components/IndexSeg";
 import { about } from "../../components/JobBar";
 import { Problem, ReadFailedLine } from "../../components/Problem";
-import { readText, Unparsed } from "../../components/Unparsed";
+import { ReadingList, readText, Unparsed } from "../../components/Unparsed";
 import { show } from "../../format";
 import type { Years } from "./SetupPage";
 
@@ -42,9 +42,10 @@ export function pickOf(scope: DataScope | undefined, poolName: string | null | u
   return { ...DEFAULT_PICK, choice: "indexes", indexes: scope.indexes ?? [] };
 }
 
-/** The backend's estimate of a build of these stocks over these years. */
-export function useEstimate(years: Years, scope: DataScope | null, on = true) {
-  return useCall("data_build_estimate", on && scope ? { years, scope } : null);
+/** The backend's estimate of a build of these stocks over these years, in this folder: what a build cut short there left
+ * is not downloaded again. Without a folder (Python's takes none) it is of the one in use. */
+export function useEstimate(years: Years, scope: DataScope | null, home: string | undefined, on = true) {
+  return useCall("data_build_estimate", on && scope ? { years, scope, ...(home === undefined ? {} : { home }) } : null);
 }
 
 const DESC: Record<string, string> = {
@@ -62,15 +63,15 @@ function Cost({ est, label }: { est: BuildEstimate | undefined; label: string })
   );
 }
 
-export function ScopeChoice({ years, pick, setPick }: { years: Years; pick: Pick; setPick: (p: Pick) => void }) {
+export function ScopeChoice({ years, home, pick, setPick }: { years: Years; home: string | undefined; pick: Pick; setPick: Dispatch<SetStateAction<Pick>> }) {
   const { name } = useScopes();
-  const all = useEstimate(years, { all: true, indexes: [], stocks: [] });
-  const hs300 = useEstimate(years, { all: false, indexes: ["000300.SH"], stocks: [] });
-  const zz500 = useEstimate(years, { all: false, indexes: ["000905.SH"], stocks: [] });
+  const all = useEstimate(years, { all: true, indexes: [], stocks: [] }, home);
+  const hs300 = useEstimate(years, { all: false, indexes: ["000300.SH"], stocks: [] }, home);
+  const zz500 = useEstimate(years, { all: false, indexes: ["000905.SH"], stocks: [] }, home);
   const byIndex: Record<string, BuildEstimate | undefined> = { "000300.SH": hs300.data, "000905.SH": zz500.data };
-  const own = useEstimate(years, pick.list.length ? { all: false, indexes: [], stocks: pick.list.map((s) => s.code) } : null);
+  const own = useEstimate(years, pick.list.length ? { all: false, indexes: [], stocks: pick.list.map((s) => s.code) } : null, home);
   // What is chosen, as the step below adds it up (both indexes together, say).
-  const total = useEstimate(years, scopeOf(pick));
+  const total = useEstimate(years, scopeOf(pick), home);
   const toggle = (ix: ScopeIndex) => {
     const on = pick.choice === "indexes" ? pick.indexes : [];
     setPick({ ...pick, choice: "indexes", indexes: on.includes(ix) ? on.filter((i) => i !== ix) : [...on, ix] });
@@ -109,16 +110,19 @@ export function ScopeChoice({ years, pick, setPick }: { years: Years; pick: Pick
 
 /** The user's own list: pasted or from a file, parsed by the backend (in an empty folder it reads BaoStock's list of
  * securities once, which takes a few seconds), unreadable items listed; saved as a stock pool after the build. */
-export function OwnList({ pick, setPick }: { pick: Pick; setPick: (p: Pick) => void }) {
+export function OwnList({ pick, setPick }: { pick: Pick; setPick: Dispatch<SetStateAction<Pick>> }) {
   const [paste, setPaste] = useState("");
   const [unparsed, setUnparsed] = useState<UnparsedItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<unknown>(null);
   const [note, setNote] = useState("");
+  // Reading a list may take a while: what came of it is added to what is chosen by then.
+  const now = useRef(pick);
+  now.current = pick;
   const add = (more: PoolStock[], what: string) => {
-    const have = new Set(pick.list.map((s) => s.code));
-    const fresh = more.filter((s) => !have.has(s.code));
-    setPick({ ...pick, list: [...pick.list, ...fresh] });
+    const without = (list: PoolStock[]) => more.filter((s) => !list.some((h) => h.code === s.code));
+    const fresh = without(now.current.list);
+    setPick((p) => ({ ...p, list: [...p.list, ...without(p.list)] }));
     setNote(`${what}：加入 ${fresh.length} 只${more.length > fresh.length ? `，${more.length - fresh.length} 只已在名单里` : ""}`);
   };
   const parse = async (text: string, what: string) => {
@@ -144,6 +148,7 @@ export function OwnList({ pick, setPick }: { pick: Pick; setPick: (p: Pick) => v
         rows={3}
         placeholder="每行或用逗号、空格分开都可以，代码和名称混着写也行，例如：600519 招商银行 000001.SZ"
         value={paste}
+        readOnly={busy}
         onChange={(e) => setPaste(e.target.value)}
       />
       <div className="row wrap">
@@ -158,11 +163,7 @@ export function OwnList({ pick, setPick }: { pick: Pick; setPick: (p: Pick) => v
           清空
         </button>
       </div>
-      {busy && (
-        <span role="status" className="small sub">
-          正在识别名单…还没有数据时要先从 BaoStock 读一次证券列表，需要几秒钟。
-        </span>
-      )}
+      {busy && <ReadingList />}
       {note && !busy && (
         <span role="status" className="small ok b">
           {note}

@@ -3,7 +3,7 @@
 // IPC transport follows it instead (transport.ts). A job belongs to a data folder: a page shows those of the folder in
 // use only, but for the status bar's line about another one's.
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useCall } from "./client";
 import { call, withToken } from "./http";
 import { finished, isHere } from "./jobstate";
@@ -122,16 +122,21 @@ export function useOwnJob(started: number | null, found: number | null, here: st
   return started === null || left ? second : first;
 }
 
-/** When a job has ended, in any way, every page reads the data again: each part it committed is a new data version. Not
- * for a job that had ended before the page opened. */
-export function useReadAgain(job: JobInfo | null, started: number | null) {
+/** The jobs known to have ended since the page was loaded; null: none listed yet. */
+let ended: Set<number> | null = null;
+
+/** When a job of the data folder in use has ended, in any way, every page reads the data again: each part it committed is
+ * a new data version. From the list, which is read again whenever a job followed ends and on every page: so it is
+ * noticed on whatever page the user is by then. Not for the jobs that had ended before, nor for a backtest, which
+ * leaves the data as it is. */
+export function useReadAgain(jobs: JobInfo[] | undefined, here: string | null) {
   const client = useQueryClient();
-  const going = useRef<number | null>(null);
-  const id = job?.id ?? null;
-  const ended = finished(job);
   useEffect(() => {
-    if (id === null) return;
-    if (!ended) going.current = id;
-    else if (going.current === id || started === id) void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "jobs_result" });
-  }, [id, ended, started, client]);
+    if (!jobs) return;
+    const before = ended;
+    const now = jobs.filter(finished);
+    ended = new Set([...(before ?? []), ...now.map((j) => j.id)]);
+    if (before && now.some((j) => !before.has(j.id) && isHere(j, here) && j.kind !== "backtest"))
+      void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "jobs_result" });
+  }, [jobs, here, client]);
 }

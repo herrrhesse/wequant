@@ -7,6 +7,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { unread, useCall, useCallMutation } from "../../api/client";
+import type { FolderCheck } from "../../api/folderCheck";
 import { finished, useOwnJob } from "../../api/jobs";
 import type { BuildResult, JobInfo, OwnImported, SetupSaveRequest, SetupStatus } from "../../api/types.gen";
 import { LabelsFailed, Problem } from "../../components/Problem";
@@ -42,7 +43,8 @@ function stepName(step: Step, years: Years): string {
   }[step];
 }
 
-export function SetupPage() {
+/** folder: the one a link here names for a new build (接着建 on the data page). It only fills in the first step. */
+export function SetupPage({ folder }: { folder: string | null }) {
   const status = useCall("setup_status", {});
   return (
     <main className="page">
@@ -64,7 +66,7 @@ export function SetupPage() {
         </section>
       )}
       {status.isError && status.data && <Problem error={status.error} />}
-      {status.data && <Wizard status={status.data} />}
+      {status.data && <Wizard status={status.data} named={folder} />}
     </main>
   );
 }
@@ -85,19 +87,27 @@ export interface Ctx {
   start: (kind: "data_build" | "data_backfill" | "data_own_import", request: Record<string, unknown>, step: Step, patch?: SetupSaveRequest) => Promise<void>;
   /** Pause or stop the job of this step, if it runs. */
   stop: () => void;
+  /** From the data built to the earlier history, or past it when that is turned off. */
+  goOn: () => void;
+  /** Another folder is in use now, and the one before it. */
+  switched: (home: string, previous: string) => void;
+  /** The folder chosen was looked at: the choices of a build cut short there are taken over. */
+  found: (check: FolderCheck) => void;
+  /** What the build just done came to, until the user goes on. */
+  built: BuildResult | null;
 }
 
-function Wizard({ status }: { status: SetupStatus }) {
+function Wizard({ status, named }: { status: SetupStatus; named: string | null }) {
   const client = useQueryClient();
   const saved = status.setup;
-  const savedStep = STEPS.includes(saved.step as Step) ? (saved.step as Step) : "source";
-  const [source, setSource] = useState<Source>(saved.source ?? (status.has_data ? "existing" : "baostock"));
+  const savedStep = !named && STEPS.includes(saved.step as Step) ? (saved.step as Step) : "source";
+  const [source, setSource] = useState<Source>(named ? "baostock" : (saved.source ?? (status.has_data ? "existing" : "baostock")));
   const [years, setYears] = useState<Years>(saved.years ?? 3);
   const [backfill, setBackfill] = useState(saved.backfill ?? true);
-  const [folder, setFolder] = useState(saved.home ?? status.home);
+  const [folder, setFolder] = useState(named ?? saved.home ?? status.home);
   const [importPath, setImportPath] = useState(saved.import_path ?? "");
   const [step, setStep] = useState<Step>(savedStep);
-  const [jobId, setJobId] = useState<number | null>(saved.job_id ?? null);
+  const [jobId, setJobId] = useState<number | null>(named ? null : (saved.job_id ?? null));
   const [pick, setPick] = useState<Pick>(DEFAULT_PICK);
   const flow = flowOf(source, backfill);
   const [reached, setReached] = useState(Math.max(0, flow.indexOf(savedStep)));
@@ -115,9 +125,22 @@ function Wizard({ status }: { status: SetupStatus }) {
     const back = job.kind === "data_build" ? pickOf(job.request.scope as DataScope | undefined, job.request.pool_name as string | null | undefined) : null;
     if (back) setPick(back);
   }, [job]);
+  const looked = useRef<string | null>(null);
+  const found = ({ path, kind, years: asked, scope, pool_name }: FolderCheck) => {
+    if (looked.current === path) return;
+    looked.current = path;
+    if (kind !== "unfinished_build") return;
+    if (asked) setYears(asked);
+    const before = pickOf(scope ?? undefined, pool_name);
+    if (before) setPick(before);
+  };
   const buildRequest = () => ({ years, scope: scopeOf(pick), pool_name: pick.choice === "stocks" ? pick.poolName.trim() : null });
 
+  // The data that was in use when the setup went on with another folder: said while this page is open.
+  const [previous, setPrevious] = useState<string | null>(null);
+
   const go = (next: Step, patch: SetupSaveRequest = {}) => {
+    if (named) location.replace(href.setup()); // from here on the setup comes back where it was
     setStep(next);
     setReached((r) => Math.max(r, flow.indexOf(next)));
     save.mutate({ step: next, ...patch });
@@ -133,37 +156,49 @@ function Wizard({ status }: { status: SetupStatus }) {
   };
   // Leaving a step: a build pauses, an import stops; the history keeps running behind.
   const leave = (to: Step) => {
-    if (step === "build" || step === "import") stop();
+    if (step === "import" || (step === "build" && job?.kind === "data_build")) stop();
     setLost(null);
+    begin.reset();
     go(to);
+  };
+  const goOn = () => {
+    if (!backfill) go("ready");
+    else if (job?.kind === "data_backfill") go("history");
+    else void start("data_backfill", {}, "history").catch(() => go("history")); // which says why, and can start it again
   };
 
   // A finished build or import: everything reads the new data; a build goes on to the history unless turned off. When
-  // what it did does not read (lost), the folder says whether the data is there.
+  // what it did does not read (lost), the folder says whether the data is there. One stopped or failed may have left
+  // data too: a build saves what it has before it adds the last days.
   const handled = useRef<number | null>(null);
   const [lost, setLost] = useState<Error | null>(null);
+  const [built, setBuilt] = useState<BuildResult | null>(null);
   const result = useCall("jobs_result", job?.state === "succeeded" ? { id: job.id } : null);
   useEffect(() => {
-    if (!job || job.state !== "succeeded" || !(result.data || result.error) || handled.current === job.id) return;
+    if (!job || !finished(job) || handled.current === job.id) return;
+    if (job.state === "succeeded" && !(result.data || result.error)) return;
     handled.current = job.id;
     void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "jobs_result" && q.queryKey[0] !== "setup_status" });
     const asked = client.invalidateQueries({ queryKey: ["setup_status"] });
-    const on = () => {
-      if (backfill) void start("data_backfill", {}, "history").catch(() => undefined);
-      else go("ready");
-    };
-    const built = job.kind === "data_build" && step === "build";
+    if (job.state !== "succeeded") return;
+    const here = job.kind === "data_build" && step === "build";
     if (!result.data) {
       setLost(result.error);
-      if (built) void asked.then(() => client.getQueryData<SetupStatus>(["setup_status", {}])?.has_data && on());
-    } else if (built && ["built", "exists"].includes((result.data as BuildResult).status)) on();
+      if (here) void asked.then(() => client.getQueryData<SetupStatus>(["setup_status", {}])?.has_data && goOn());
+    } else if (here && ["built", "exists"].includes((result.data as BuildResult).status)) {
+      setBuilt(result.data as BuildResult);
+      goOn();
+    }
   }, [job, result.data, result.error, step, backfill, client]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // What the user does next takes away what was said of a result that did not read.
   const ctx: Ctx = {
-    status, source, years, backfill, folder, importPath, pick, buildRequest, job, stop,
+    status, source, years, backfill, folder, importPath, pick, buildRequest, job, stop, goOn, found, built,
+    switched: (home, before) => setPrevious((kept) => (status.has_data ? before : home === kept ? null : kept)),
     go: (next, patch) => {
+      setBuilt(null);
       setLost(null);
+      begin.reset();
       go(next, patch);
     },
     start: (...given) => {
@@ -182,6 +217,15 @@ function Wizard({ status }: { status: SetupStatus }) {
         {status.has_data && step !== "ready" && (
           <span className="small note">
             现在的数据文件夹里已经有数据，重新运行向导不会删除它。<a href={href.data()}>回到数据页 ›</a>
+          </span>
+        )}
+        {previous && step !== "ready" && (
+          <span className="small note" role="note" aria-label="原来的数据">
+            原来的数据在{" "}
+            <span className="path" translate="no">
+              {previous}
+            </span>
+            ，没有动。想回去，在第 1 步选“使用已有的数据”，再用“浏览…”选它。
           </span>
         )}
       </div>
@@ -212,7 +256,7 @@ function Wizard({ status }: { status: SetupStatus }) {
           busy={begin.isPending}
         />
       )}
-      {step === "build" && <BuildStep ctx={ctx} back={back} result={(result.data as BuildResult | undefined) ?? null} lost={lost !== null} />}
+      {step === "build" && <BuildStep ctx={ctx} back={back} result={(result.data as BuildResult | undefined) ?? null} lost={lost !== null} busy={begin.isPending} />}
       {step === "history" && <HistoryStep ctx={ctx} back={back} />}
       {step === "import_folder" && <ImportFolderStep ctx={ctx} back={back} setImportPath={setImportPath} />}
       {step === "import_check" && <ImportCheckStep ctx={ctx} back={back} busy={begin.isPending} />}
