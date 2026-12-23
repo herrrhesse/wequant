@@ -1,23 +1,36 @@
-//! data build-estimate (wequant/service/build.py): what a first build of a scope takes in time and on the disk, before
-//! anything is downloaded.
+//! data build-estimate | build (wequant/service/build.py): what a first build of a scope takes in time and on the disk,
+//! before anything is downloaded, and the build itself (wq_data::build), as one background job.
+//!
+//! Once the first version is there, nothing that comes after fails the build: its text says what is still to do.
 
+use std::path::Path;
+use std::time::Instant;
+
+use wq_data::build::{Asked, Before, FACTOR_SECONDS, INDEX_SECONDS, Outcome, Restarted};
+use wq_data::build::{build, history_seconds, without_data};
+use wq_data::update::Failure;
 use wq_store::date::parse_iso;
 use wq_store::fields::FIELDS;
 use wq_store::scope::Scope;
 
-use super::scopes::member_floors;
-use crate::Context;
-use crate::models::{BuildEstimate, BuildEstimateRequest, DataScope, Years};
+use super::data::{day_of, open, reading, trading_range};
+use super::folder_check::unreadable;
+use super::homes::{home, refusal};
+use super::pools;
+use super::scopes::{Data, SHOWN_MISSING, member_floors, scope_label};
+use super::update::{self, Job, failed, more, why};
+use crate::folders::{self, Holds};
+use crate::models::{
+    BuildEstimate, BuildEstimateRequest, BuildRequest, BuildResult, BuildStatus, DataScope, ErrorBody, ErrorDetail,
+    Years,
+};
 use crate::operations::Answer;
+use crate::{Context, Exit};
 
 /// A year's trading days, for an estimate before the calendar is known.
 const TRADING_DAYS: i64 = 243;
-/// One stock's history over 1, 3 and 5 years, in seconds (measured 2026-11-14 for 3 years).
-const SECONDS_PER_HISTORY: [f64; 3] = [2.0, 3.9, 5.8];
-/// One stock's whole factor history (measured 2026-11-14).
-const SECONDS_PER_FACTOR: f64 = 0.51;
-/// The offered indexes' bars and monthly member lists.
-const SECONDS_INDEXES: f64 = 180.0;
+/// What the pool of a scope's stocks is called unless the request says.
+const POOL_NAME: &str = "首次建库名单";
 
 /// SH/SZ stocks listed in the last 1, 3 and 5 years (stock_basic, 2026-11-14).
 const ALL_STOCKS: [i64; 3] = [5_250, 5_330, 5_418];
@@ -39,14 +52,15 @@ const BYTES_PER_STOCK: i64 = 8_192;
 const BYTES_FIXED: i64 = 20_000_000;
 
 /// How long a first build of a scope takes and how much of the disk; sends no request.
-// TODO: once data_build is ported, already counts the stocks whose downloads the build would use again (those of the
+// TODO: already counts the stocks whose downloads the build would use again (those of the
 // same first and last day), and requests, seconds and bytes leave them out; it leaves app_only::DIFFERENT_FIELDS.
 pub fn data_build_estimate(request: BuildEstimateRequest, context: &Context) -> Answer<BuildEstimate> {
     let BuildEstimateRequest { years, scope } = request;
     let picked = scope_of(&scope);
     let stocks = scope_size(&picked, years);
     let days = years.count() * TRADING_DAYS;
-    let seconds = stocks as f64 * of(SECONDS_PER_HISTORY, years) + stocks as f64 * SECONDS_PER_FACTOR + SECONDS_INDEXES;
+    let per_history = history_seconds(years.count() as u32);
+    let seconds = stocks as f64 * per_history + stocks as f64 * FACTOR_SECONDS + INDEX_SECONDS;
     Ok(BuildEstimate {
         years: years.count(),
         stocks,
@@ -58,6 +72,194 @@ pub fn data_build_estimate(request: BuildEstimateRequest, context: &Context) -> 
         bytes: Some(bytes(stocks, days)),
         history_bytes: Some(history_bytes(&picked, years, &(context.fresh.now)())),
         scope,
+    })
+}
+
+/// Build the last years from BaoStock into a data root without data as its first version, or go on with the build cut
+/// short there; then add the days since. A cancel before the version leaves none, and the downloads.
+pub fn data_build(request: BuildRequest, context: &Context) -> Answer<BuildResult> {
+    let started = Instant::now();
+    let (home, _) = home(context)?;
+    let mut result = match folders::holds(&home) {
+        Ok(Holds::AppData) => exists(&home)?,
+        Ok(holds @ (Holds::PythonData | Holds::Incomplete(_))) => return Err(unlocated(refusal(&home, &holds, true))),
+        Ok(Holds::Missing | Holds::Empty | Holds::UnfinishedBuild(_) | Holds::Other) => {
+            let asked = Asked {
+                years: request.years.count() as u32,
+                scope: scope_of(&request.scope),
+                pool_name: request.pool_name,
+            };
+            if !asked.scope.stocks.is_empty()
+                && asked.scope.indexes.is_empty()
+                && without_data(&asked.scope).len() == asked.scope.stocks.len()
+            {
+                return Err(no_data(&asked.scope));
+            }
+            let clock = || update::now(context);
+            let outcome = build(&home, update::source(context), &asked, clock, Job::of(context));
+            let outcome = outcome.map_err(|failure| failed(&home, failure, "建库"))?;
+            made(&home, asked, outcome, context)?
+        }
+        Err(error) => return Err(unlocated(unreadable(&home, &error))),
+    };
+    result.seconds = (started.elapsed().as_secs_f64() * 10.0).round_ties_even() / 10.0;
+    Ok(result)
+}
+
+/// The refusal of a data root that no field of the request names.
+fn unlocated(mut failure: ErrorBody) -> ErrorBody {
+    for detail in &mut failure.detail {
+        detail.loc.clear();
+    }
+    failure
+}
+
+fn no_data(scope: &Scope) -> ErrorBody {
+    let message = format!("BaoStock has no data of the {} stocks listed", scope.stocks.len());
+    let detail = ErrorDetail {
+        hint: Some("名单里都是北京的股票，BaoStock 没有它们的数据，建不了库：请加上沪深的股票，或者选一个指数".into()),
+        ..ErrorDetail::new("no_data", message.clone(), vec!["scope".into(), "stocks".into()])
+    };
+    ErrorBody::new(Exit::NotFound, message, vec![detail], true)
+}
+
+fn exists(home: &Path) -> Answer<BuildResult> {
+    let store = open(home, None)?;
+    Ok(BuildResult {
+        version: Some(store.id() as i64),
+        version_name: Some(store.doc().name.clone()),
+        ..nothing(BuildStatus::Exists)
+    })
+}
+
+/// The result of a build that makes no version.
+fn nothing(status: BuildStatus) -> BuildResult {
+    BuildResult {
+        status,
+        version: None,
+        version_name: None,
+        first: None,
+        last: None,
+        days: 0,
+        requests: 0,
+        seconds: 0.0,
+        stocks: 0,
+        pool_id: None,
+        text: String::new(),
+    }
+}
+
+/// What a build came to: the data as it is now, the days added after it included.
+fn made(home: &Path, asked: Asked, outcome: Outcome, context: &Context) -> Answer<BuildResult> {
+    let mut result = BuildResult {
+        requests: outcome.requests as i64,
+        ..nothing(BuildStatus::NotPublished)
+    };
+    let mut text = Vec::new();
+    text.extend(outcome.restarted.map(|why| restarted(why).to_string()));
+    if outcome.version.is_none() {
+        let no_bars = "选的股票在这段时间里 BaoStock 一根日线都没有：可能一直停牌，也可能代码不对。请换一些股票再建库";
+        text.extend(outcome.no_bars.then(|| no_bars.to_string()));
+        result.text = text.join("。");
+        return Ok(result);
+    }
+    let asked = match outcome.completed {
+        Some(was) => {
+            text.extend(completed(&was, &asked));
+            Asked {
+                scope: was.scope.unwrap_or(asked.scope),
+                pool_name: was.pool_name.or(asked.pool_name),
+                ..asked
+            }
+        }
+        None => asked,
+    };
+    let store = open(home, None)?;
+    let (range, data) = reading(home, &store, |store| Ok((trading_range(store)?, Data::of(store)?)))?;
+    text.extend(missing(&asked.scope, &data));
+    text.extend(later(home, outcome.since));
+    let pool = saved_pool(home, &asked, context);
+    text.extend(pool.as_ref().err().cloned());
+    Ok(BuildResult {
+        status: BuildStatus::Built,
+        version: Some(store.id() as i64),
+        version_name: Some(store.doc().name.clone()),
+        first: Some(day_of(range.0)),
+        last: Some(day_of(range.1)),
+        days: data.days as i64,
+        stocks: data.stocks.len() as i64,
+        pool_id: pool.ok().flatten(),
+        text: text.join("。"),
+        ..result
+    })
+}
+
+fn restarted(why: Restarted) -> &'static str {
+    match why {
+        Restarted::Lost => "上次建库的记录读不出来，不知道已经下载的是哪些日子，所以重新下载了行情",
+        Restarted::Old => "上次建库停下已经很久，所以按今天的日期重新下载了行情",
+    }
+}
+
+/// What the version completed is of, where that is not what was asked for now.
+fn completed(was: &Before, asked: &Asked) -> Option<String> {
+    let other = was.years.is_some_and(|years| years != asked.years)
+        || was.scope.as_ref().is_some_and(|scope| *scope != asked.scope);
+    let years = was.years.map(|years| format!("最近 {years} 年"));
+    let scope = was.scope.as_ref().map(scope_label);
+    let what: Vec<String> = years.into_iter().chain(scope).collect();
+    other.then(|| {
+        format!(
+            "上次建库只差最后一步，已经照上次选的建好：{}；这次选的没有用上",
+            what.join("，")
+        )
+    })
+}
+
+/// The stocks the user listed that the data has no bar of.
+fn missing(scope: &Scope, data: &Data) -> Option<String> {
+    let missing: Vec<&String> = scope
+        .stocks
+        .iter()
+        .filter(|code| !data.stocks.contains(*code))
+        .collect();
+    let shown: Vec<&str> = missing.iter().take(SHOWN_MISSING).map(|code| code.as_str()).collect();
+    let more = if missing.len() > shown.len() { "…" } else { "" };
+    (!missing.is_empty()).then(|| {
+        format!(
+            "名单里有 {} 只股票 BaoStock 没有这段时间的数据：{}{more}",
+            missing.len(),
+            shown.join("、")
+        )
+    })
+}
+
+/// What came of the days since the build's last one, where it is not all of them.
+fn later(home: &Path, since: Option<Result<wq_data::update::Outcome, Failure>>) -> Vec<String> {
+    let left = |why: String| format!("之后几天的数据还没有补上：{why}。下次更新会接着补");
+    match since {
+        None => Vec::new(),
+        Some(Err(failure)) => vec![left(why(home, failure))],
+        Some(Ok(outcome)) => {
+            let rejected = outcome.rejected.clone().map(left);
+            let waiting = outcome
+                .waiting
+                .map(|day| format!("{} 的数据 BaoStock 还没有发布，收盘几小时后更新一次就有", day_of(day)));
+            rejected.or(waiting).into_iter().chain(more(home, outcome)).collect()
+        }
+    }
+}
+
+/// The id of the pool the scope's list is saved as, None without a list; what to say where it is not saved.
+fn saved_pool(home: &Path, asked: &Asked, context: &Context) -> Result<Option<String>, String> {
+    if asked.scope.stocks.is_empty() {
+        return Ok(None);
+    }
+    let name = asked.pool_name.as_deref().unwrap_or(POOL_NAME);
+    let saved = pools::save(home, name, asked.scope.stocks.clone(), None, context);
+    saved.map(|pool| Some(pool.id)).map_err(|refusal| {
+        let hint = refusal.detail.into_iter().next().and_then(|detail| detail.hint);
+        format!("名单没有存成股票池「{name}」：{}", hint.unwrap_or(refusal.message))
     })
 }
 

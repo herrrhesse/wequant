@@ -223,6 +223,9 @@ fn a_first_build_at_work_still_needs_the_setup_and_keeps_its_folder() {
     let context = app(&base);
     let current = base.join("default");
     write(&current.join(A_DATA_FILE), b"x");
+    write(&current.join("raw/baostock/meta/stock_basic/all.bsr"), b"x");
+    write(&current.join(wq_store::BUILD), b"{");
+    assert_eq!(kind(&context, &current)["kind"], "unfinished_build");
     let writer = wq_store::WriteLock::acquire(&current, Duration::ZERO).unwrap();
     let found = status(&context);
     assert_eq!(

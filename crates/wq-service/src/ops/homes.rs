@@ -17,6 +17,9 @@ use crate::models::{
 use crate::operations::Answer;
 use crate::{Context, Exit, settings};
 
+/// Of an unfinished build where data is asked for.
+const UNFINISHED: &str = "这里上次建库没有做完，还没有能用的数据：请选「用 BaoStock 新建」接着建";
+
 /// The data root in use and whether it needs the first-run setup; never fails on an empty or missing folder, nor on one
 /// the settings name in a way Windows takes for no folder: the setup opens, and folder_check says why. One whose
 /// manifest.json is gone holds data, as Python's is_data_root has it: the pages open and say what to restore. Data files
@@ -66,12 +69,12 @@ pub fn setup_save(request: SetupSaveRequest, context: &Context) -> Answer<SetupS
     setup_status(SetupStatusRequest {}, context)
 }
 
-/// Use another folder that holds the App's complete data, or with empty_ok a new or empty one (made when missing);
-/// refused, with the reason folder_check gives as why, for any other folder.
+/// Use another folder that holds the App's complete data, or with empty_ok a new or empty one (made when missing) or
+/// one with an unfinished first build; refused, with the reason folder_check gives as why, for any other folder.
 pub fn data_use_home(request: UseHomeRequest, context: &Context) -> Answer<HomeSwitched> {
     let target = target(&request.path, context)?;
     let holds = folders::holds(&target).map_err(|error| unreadable(&target, &error))?;
-    let fresh = request.empty_ok && matches!(holds, Holds::Missing | Holds::Empty);
+    let fresh = request.empty_ok && matches!(holds, Holds::Missing | Holds::Empty | Holds::UnfinishedBuild(_));
     if !fresh && holds != Holds::AppData {
         return Err(refusal(&target, &holds, request.empty_ok));
     }
@@ -159,6 +162,11 @@ pub(crate) fn refusal(target: &Path, holds: &Holds, empty_ok: bool) -> ErrorBody
             format!("{at} holds the Python version's data"),
         ),
         Holds::Incomplete(why) => (Exit::Usage, "data_root_incomplete", incomplete(&at, why)),
+        Holds::UnfinishedBuild(_) => (
+            Exit::Usage,
+            "data_root_incomplete",
+            format!("{at}: its first build has not ended"),
+        ),
         Holds::Other if empty_ok => (
             Exit::Usage,
             "not_empty",
@@ -167,7 +175,11 @@ pub(crate) fn refusal(target: &Path, holds: &Holds, empty_ok: bool) -> ErrorBody
         _ => (Exit::Usage, "not_a_data_root", format!("{at} holds no WeQuant data")),
     };
     let mut failure = refused(exit, code, message);
-    if let Some(why) = holds.why() {
+    let why = match holds {
+        Holds::UnfinishedBuild(_) => Some(UNFINISHED.to_string()),
+        holds => holds.why(),
+    };
+    if let Some(why) = why {
         failure.detail[0].hint = Some(why);
     }
     failure
@@ -187,7 +199,10 @@ fn incomplete(at: &str, why: &Incomplete) -> String {
 /// The writer lock of the data root in use while it holds the App's data (none to hold for another folder); LOCKED
 /// store_busy while another writer has it.
 fn held(home: &Path) -> Answer<Option<WriteLock>> {
-    if !matches!(folders::holds(home), Ok(Holds::AppData | Holds::Incomplete(_))) {
+    if !matches!(
+        folders::holds(home),
+        Ok(Holds::AppData | Holds::Incomplete(_) | Holds::UnfinishedBuild(_))
+    ) {
         return Ok(None);
     }
     match WriteLock::acquire(home, Duration::ZERO) {

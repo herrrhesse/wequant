@@ -293,6 +293,39 @@ fn the_stand_in_for_baostock_has_days_for_an_update() {
     assert!(stand_in.wait().unwrap().success());
 }
 
+/// Whatever today is: every weekday trades.
+#[test]
+fn the_stand_in_without_data_has_the_past_a_first_build_asks_for() {
+    let app = App::new("stand-in-build");
+    let mut stand_in = Command::new(env!("CARGO_BIN_EXE_wq"))
+        .args(["fake-baostock", "--stocks", "6"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut address = String::new();
+    BufReader::new(stand_in.stdout.take().unwrap())
+        .read_line(&mut address)
+        .unwrap();
+    let mut build = app
+        .wq(&["op", "data_build", "--baostock", address.trim()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let request = br#"{"years": 1, "scope": {"all": true}}"#;
+    build.stdin.take().unwrap().write_all(request).unwrap();
+    let built = build.wait_with_output().unwrap();
+    let built: Value = serde_json::from_slice(&built.stdout).unwrap();
+    assert_eq!(
+        (&built["status"], &built["stocks"]),
+        (&json!("built"), &json!(6)),
+        "{built}"
+    );
+    drop(stand_in.stdin.take());
+    assert!(stand_in.wait().unwrap().success());
+}
+
 /// These addresses are for documentation: nobody has them.
 #[test]
 fn only_a_server_on_this_computer_stands_in_for_baostock() {

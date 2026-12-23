@@ -1504,6 +1504,12 @@ impl Years {
             Years::Five => 5,
         }
     }
+
+    pub fn of(count: i64) -> Option<Years> {
+        [Years::One, Years::Three, Years::Five]
+            .into_iter()
+            .find(|years| years.count() == count)
+    }
 }
 
 impl Serialize for Years {
@@ -1514,12 +1520,8 @@ impl Serialize for Years {
 
 impl<'de> Deserialize<'de> for Years {
     fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
-        match i64::deserialize(from)? {
-            1 => Ok(Years::One),
-            3 => Ok(Years::Three),
-            5 => Ok(Years::Five),
-            other => Err(serde::de::Error::custom(format!("{other} is not 1, 3 or 5"))),
-        }
+        let count = i64::deserialize(from)?;
+        Years::of(count).ok_or_else(|| serde::de::Error::custom(format!("{count} is not 1, 3 or 5")))
     }
 }
 

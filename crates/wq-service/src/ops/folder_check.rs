@@ -4,10 +4,12 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use wq_data::build::Before;
 use wq_store::{TRADING_DAYS, TradingDays};
 
+use super::scopes::scope_out;
 use crate::folders::{self, Holds, NoFolder};
-use crate::models::{ErrorBody, ErrorDetail, FolderCheck, FolderCheckRequest, UnreadableFile};
+use crate::models::{ErrorBody, ErrorDetail, FolderCheck, FolderCheckRequest, UnreadableFile, Years};
 use crate::operations::Answer;
 use crate::{Context, Exit, disk};
 
@@ -19,6 +21,10 @@ const CALENDAR_UNREADABLE: &str = "交易日历（trading_days.json）读不出�
 pub fn folder_check(request: FolderCheckRequest, context: &Context) -> Answer<FolderCheck> {
     let path = target(&request.path, context)?;
     let holds = folders::holds(&path).map_err(|error| unreadable(&path, &error))?;
+    let before = match &holds {
+        Holds::UnfinishedBuild(before) => before.clone(),
+        _ => Before::default(),
+    };
     Ok(FolderCheck {
         path: shown(&path),
         kind: holds.kind(),
@@ -27,6 +33,9 @@ pub fn folder_check(request: FolderCheckRequest, context: &Context) -> Answer<Fo
         data_bytes: data_bytes(&path, &holds),
         has_dirs: folders::has_dirs(&path),
         unreadable: unreadable_files(&path, &holds),
+        years: before.years.and_then(|years| Years::of(years.into())),
+        scope: before.scope.as_ref().map(scope_out),
+        pool_name: before.pool_name,
     })
 }
 

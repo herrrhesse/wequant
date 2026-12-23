@@ -36,18 +36,31 @@ const DISK_FULL: &str = "磁盘满了，已下载的保留，腾出空间后继�
 pub fn data_update(_: UpdateRequest, context: &Context) -> Answer<UpdateResult> {
     let (home, _) = home(context)?;
     open(&home, None)?;
-    let config = wq_source::Config {
-        server: context.baostock.clone(),
-        ..wq_source::Config::default()
-    };
-    let now = parse_timestamp(&(context.fresh.now)()).expect("now is a time");
-    let watch = Arc::new(Job(context.progress.clone()));
-    let outcome = update(&home, config, now, watch).map_err(|failure| failed(&home, failure))?;
-    result(&home, outcome)
+    let outcome = update(&home, source(context), now(context), Job::of(context));
+    result(&home, outcome.map_err(|failure| failed(&home, failure, "更新一次"))?)
 }
 
-/// The job this update runs as.
-struct Job(Progress);
+/// Where BaoStock is asked.
+pub(super) fn source(context: &Context) -> wq_source::Config {
+    wq_source::Config {
+        server: context.baostock.clone(),
+        ..wq_source::Config::default()
+    }
+}
+
+/// In seconds since 1970.
+pub(super) fn now(context: &Context) -> i64 {
+    parse_timestamp(&(context.fresh.now)()).expect("now is a time")
+}
+
+/// The job an update or a build runs as.
+pub(super) struct Job(Progress);
+
+impl Job {
+    pub fn of(context: &Context) -> Arc<Job> {
+        Arc::new(Job(context.progress.clone()))
+    }
+}
 
 impl Watch for Job {
     fn report(&self, step: Step) {
@@ -106,7 +119,7 @@ fn result(home: &Path, outcome: Outcome) -> Answer<UpdateResult> {
 }
 
 /// What the App did or left beside the days, a sentence each.
-fn more(home: &Path, outcome: Outcome) -> Vec<String> {
+pub(super) fn more(home: &Path, outcome: Outcome) -> Vec<String> {
     let mut more = Vec::new();
     if outcome.recomputed {
         more.push("涨跌停规则或退市类型的覆盖文件改过，已经按新的重新计算，存成了新版本".to_string());
@@ -134,11 +147,11 @@ fn more(home: &Path, outcome: Outcome) -> Vec<String> {
 }
 
 /// What stopped the job, in words for the user.
-fn why(home: &Path, failure: Failure) -> String {
+pub(super) fn why(home: &Path, failure: Failure) -> String {
     if matches!(failure, Failure::Stopped) {
         return "任务中途停下了".to_string();
     }
-    let refusal = failed(home, failure);
+    let refusal = failed(home, failure, "更新一次");
     let hint = refusal.detail.into_iter().next().and_then(|detail| detail.hint);
     match refusal.exit {
         Exit::Internal => format!("程序出错了（{}）", refusal.message),
@@ -146,14 +159,14 @@ fn why(home: &Path, failure: Failure) -> String {
     }
 }
 
-/// Why nothing was updated.
-fn failed(home: &Path, failure: Failure) -> ErrorBody {
+/// Why nothing was updated or built; again is what the user does once a mistake is put right.
+pub(super) fn failed(home: &Path, failure: Failure, again: &str) -> ErrorBody {
     match failure {
         Failure::Stopped => interrupted(),
         Failure::Rejected(problem) => ErrorBody::new(Exit::Problems, problem, vec![], true),
         Failure::Source(error) => source_failed(error),
         Failure::Merge(MergeError::Stop(stop)) => match stop {
-            Stop::Overrides { problem } => overrides_refused(home, problem),
+            Stop::Overrides { problem } => overrides_refused(home, problem, again),
             Stop::Linked { .. } => refused(Exit::Usage, "outside_data_root", stop.to_string(), stop.to_string()),
             Stop::StalePlan { .. } => busy(stop.to_string()),
             Stop::OtherFormat { .. } | Stop::NoManifest { .. } => {
@@ -204,12 +217,12 @@ fn disk_failed(path: &Path, error: io::Error) -> ErrorBody {
 
 /// The overrides file: one the system does not let be read as every such file, one with a mistake as data delistings
 /// has it (overrides_pending).
-fn overrides_refused(home: &Path, problem: String) -> ErrorBody {
+fn overrides_refused(home: &Path, problem: String, again: &str) -> ErrorBody {
     if let Err(wq_store::Error::Io { path, source }) = overrides_bytes(home) {
         return closed(Closed::file(&path, source), vec![]);
     }
     let message = format!("{}: {problem}", home.join(OVERRIDES).display());
-    refused(Exit::Usage, "bad_file", message, format!("{problem}。改好后再更新一次"))
+    refused(Exit::Usage, "bad_file", message, format!("{problem}。改好后再{again}"))
 }
 
 /// store_busy: another writer has the data, or a BaoStock session is open.
@@ -280,7 +293,7 @@ mod tests {
             (cache(io::ErrorKind::PermissionDenied), Exit::Usage, "no_access"),
         ];
         let hints = failures.map(|(error, exit, code)| {
-            let refusal = failed(Path::new("/data"), error.into());
+            let refusal = failed(Path::new("/data"), error.into(), "");
             assert_eq!(
                 (refusal.exit, refusal.detail[0].code.as_str()),
                 (exit, code),
@@ -293,7 +306,7 @@ mod tests {
 
     #[test]
     fn a_job_that_was_stopped_is_interrupted_and_another_writer_makes_the_store_busy() {
-        let failed = |failure| failed(Path::new("/data"), failure);
+        let failed = |failure| failed(Path::new("/data"), failure, "");
         assert_eq!(failed(Error::Stopped.into()).exit, Exit::Interrupted);
         for store in [
             Failure::from(wq_store::Error::Locked {

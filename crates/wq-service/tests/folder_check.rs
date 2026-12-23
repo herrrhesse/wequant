@@ -140,9 +140,9 @@ fn a_manifest_that_cannot_be_read_makes_the_data_incomplete() {
     assert!(why(&answer).contains("读不出来"));
 }
 
-/// The records are lost, or a first build was cut short: nothing tells which. A file of another name is the user's own.
+/// A file of another name is the user's own.
 #[test]
-fn data_files_without_any_record_are_incomplete_and_say_both_reasons() {
+fn data_files_without_any_record_are_incomplete() {
     let path = folder("app-no-records");
     write(&path.join("axis/mine.bin"), b"x");
     write(&path.join("trading_days.json"), b"{}");
@@ -152,10 +152,7 @@ fn data_files_without_any_record_are_incomplete_and_say_both_reasons() {
     fs::create_dir_all(path.join("versions")).unwrap();
     let answer = check(&path).unwrap();
     assert_eq!(answer["kind"], "incomplete");
-    assert_eq!(
-        why(&answer),
-        "这里有数据文件，但没有版本记录：可能是记录丢了，也可能是上次建库没有做完。有备份的话，请先恢复 manifest.json 和 versions 文件夹；没有就选一个空文件夹重新建库"
-    );
+    assert!(why(&answer).contains("没有版本记录"), "{}", why(&answer));
 }
 
 #[test]
