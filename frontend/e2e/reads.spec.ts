@@ -3,7 +3,7 @@
 // taken from the page itself, so a read added later has to be named here too, with where its failure is said or why it
 // need not be.
 import type { APIRequestContext, Page, Route } from "@playwright/test";
-import { PORTED, expect, rust, test, withApi } from "./fixtures";
+import { expect, test, withApi } from "./fixtures";
 
 test.skip(!withApi, "needs the API");
 // The failures below are on purpose; Chrome logs each.
@@ -114,7 +114,6 @@ const none = async (page: Page) => (await page.locator("main").innerText()).spli
 
 for (const p of PAGES) {
   test(`${p.name}: each read that fails is said where its result would be, and nothing is said to be missing because of it`, async ({ page, request }) => {
-    test.skip(!!p.runs && rust && !PORTED.has("backtest"), "the Rust version runs no backtest yet");
     // In the test, not before all of them: e2e/ops.json then lists these operations for it (fixtures.ts).
     if (p.runs) ids.run = await backtest(request, ids.own);
     if (p.runs === 2) ids.otherRun = await backtest(request, ids.other);

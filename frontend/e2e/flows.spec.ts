@@ -142,7 +142,7 @@ test("strategy to backtest: no run button or last run here; 回测 opens the for
   await expect(page.locator(".current-tag")).toHaveCount(1);
 });
 
-test("backtest: a running job's card stays across pages and shows 已取消 after cancel", doesNotNeed("@job_events", "jobs_cancel", "jobs_show"), async ({ page }) => {
+test("backtest: a running job's card stays across pages and shows 已取消 after cancel", async ({ page }) => {
   // The job's states come from the backend's job list; here they are played back so the run stays in progress.
   let state = "running";
   const job = () => ({
@@ -2321,7 +2321,7 @@ test("公式: a comment with an emoji before a misspelt name: the place and the 
   await expect(page.getByTestId("formula-underline")).toHaveText("AMOUT");
 });
 
-test("status bar: a failed update says when it failed and why in short; 查看原因 shows the backend's whole explanation", doesNotNeed("@job_events", "jobs_start"), async ({ page }) => {
+test("status bar: a failed update says when it failed and why in short; 查看原因 shows the backend's whole explanation", async ({ page }) => {
   // Replayed in the browser (nothing is downloaded): the backend's failed job when the BaoStock component is missing.
   const hint = "缺少 BaoStock 组件，没法下载数据：请在 wequant 目录里运行 uv sync --extra server 装上它，再重新启动 wequant";
   const job = {
@@ -2343,7 +2343,7 @@ test("status bar: a failed update says when it failed and why in short; 查看�
   await expect(page.getByRole("tooltip", { name: "更新失败的原因" })).toHaveCount(0);
 });
 
-test("status bar: a running update says its stage in the backend's words and how long it has left", doesNotNeed("@job_events", "jobs_show", "jobs_start"), async ({ page }) => {
+test("status bar: a running update says its stage in the backend's words and how long it has left", async ({ page }) => {
   // Replayed in the browser (nothing is downloaded): an update fetching a small by-stock list, about 4 minutes to go.
   const job = {
     id: 990003, kind: "data_update", state: "running", request: {}, data_version: null, data_version_name: null, position: null, fraction: 0.3, stage: "update_stocks",
@@ -2440,7 +2440,7 @@ test("代码模式: 打开文件… loads a UTF-16 file; a file of several strat
   await expect(box).toHaveValue(before);
 });
 
-test("新建策略: a strategy file dropped on the page starts a new code strategy named after the file; unsaved changes it would replace are asked about first, in the page", async ({ page, request }) => {
+test("新建策略: a strategy file dropped on the page starts a new code strategy named after the file; unsaved changes it would replace are asked about first, in the page", doesNotNeed("screen"), async ({ page, request }) => {
   const kdj = await kdjExample(request);
   await page.goto("#/strategy?new=pick");
   await expect(page.locator(".list-grid")).toBeVisible();
