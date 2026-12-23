@@ -13,10 +13,9 @@ use std::time::Duration;
 use wq_data::merge::{MergeError, Stop};
 use wq_data::update::{Failure, Outcome, Step, Watch, update};
 use wq_store::date::parse_timestamp;
-use wq_store::delistings::OVERRIDES;
+use wq_store::delistings::{OVERRIDES, overrides_bytes};
 
 use super::data::{damaged, day_of, open};
-use super::delistings::unusable_overrides;
 use super::homes::home;
 use super::labels::update_text;
 use crate::Context;
@@ -101,33 +100,41 @@ fn result(home: &Path, outcome: Outcome) -> Answer<UpdateResult> {
         requests: outcome.requests as i64,
         joined: outcome.joined as i64,
     };
-    result.text = update_text(&result) + &more(home, outcome);
+    let sentences = [vec![update_text(&result)], more(home, outcome)].concat();
+    result.text = sentences.join("。");
     Ok(result)
 }
 
-/// What the App did or left beside the days, after the status's sentence.
-fn more(home: &Path, outcome: Outcome) -> String {
-    let mut more = String::new();
+/// What the App did or left beside the days, a sentence each.
+fn more(home: &Path, outcome: Outcome) -> Vec<String> {
+    let mut more = Vec::new();
     if outcome.recomputed {
-        more += "；涨跌停规则或退市类型的覆盖文件改过，已经按新的重新计算，存成了新版本";
+        more.push("涨跌停规则或退市类型的覆盖文件改过，已经按新的重新计算，存成了新版本".to_string());
     }
     if outcome.joined > 0 {
-        more += &format!("；另外补上了 {} 只新调入成分股的历史", outcome.joined);
+        more.push(format!("另外补上了 {} 只新调入成分股的历史", outcome.joined));
     }
     if let Some(failure) = outcome.unfinished {
-        let why = match failure {
-            Failure::Stopped => "中途停下了".to_string(),
-            failure => said(&failed(home, failure)),
-        };
-        more += &format!("；新调入成分股的历史还没有补完，下次更新会接着补（{why}）");
+        more.push(format!(
+            "新的交易日已经存好，但新调入成分股的历史还没有补完：{}",
+            why(home, failure)
+        ));
+        more.push("下次更新会接着补".to_string());
     }
     more
 }
 
-/// A failure's sentence for the user.
-fn said(failure: &ErrorBody) -> String {
-    let hint = failure.detail.first().and_then(|detail| detail.hint.clone());
-    hint.unwrap_or_else(|| failure.message.clone())
+/// What stopped the job, in words for the user.
+fn why(home: &Path, failure: Failure) -> String {
+    if matches!(failure, Failure::Stopped) {
+        return "任务中途停下了".to_string();
+    }
+    let refusal = failed(home, failure);
+    let hint = refusal.detail.into_iter().next().and_then(|detail| detail.hint);
+    match refusal.exit {
+        Exit::Internal => format!("程序出错了（{}）", refusal.message),
+        _ => hint.unwrap_or(refusal.message),
+    }
 }
 
 /// Why nothing was updated.
@@ -186,11 +193,14 @@ fn disk_failed(path: &Path, error: io::Error) -> ErrorBody {
     }
 }
 
-/// The overrides file in the words data delistings has for it. One that reads by now had the problem a moment ago.
+/// The overrides file: one the system does not let be read as every such file, one with a mistake as data delistings
+/// has it (overrides_pending).
 fn overrides_refused(home: &Path, problem: String) -> ErrorBody {
-    let (code, hint) = unusable_overrides(home).unwrap_or(("bad_file".into(), problem));
-    let message = format!("{}: {hint}", home.join(OVERRIDES).display());
-    refused(Exit::Usage, &code, message, format!("{hint}。改好后再更新一次"))
+    if let Err(wq_store::Error::Io { path, source }) = overrides_bytes(home) {
+        return closed(Closed::file(&path, source), vec![]);
+    }
+    let message = format!("{}: {problem}", home.join(OVERRIDES).display());
+    refused(Exit::Usage, "bad_file", message, format!("{problem}。改好后再更新一次"))
 }
 
 /// store_busy: another writer has the data, or a BaoStock session is open.
@@ -211,6 +221,8 @@ fn refused(exit: Exit, code: &str, message: String, hint: String) -> ErrorBody {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use wq_source::{Error, NetworkKind};
 
     use super::*;
@@ -258,20 +270,16 @@ mod tests {
             (cache(io::ErrorKind::StorageFull), Exit::Usage, "no_space"),
             (cache(io::ErrorKind::PermissionDenied), Exit::Usage, "no_access"),
         ];
-        let mut hints = Vec::new();
-        for (error, exit, code) in failures {
+        let hints = failures.map(|(error, exit, code)| {
             let refusal = failed(Path::new("/data"), error.into());
             assert_eq!(
                 (refusal.exit, refusal.detail[0].code.as_str()),
                 (exit, code),
                 "{refusal:?}"
             );
-            hints.push(refusal.detail[0].hint.clone().unwrap());
-        }
-        let count = hints.len();
-        hints.sort();
-        hints.dedup();
-        assert_eq!(hints.len(), count);
+            refusal.detail[0].hint.clone().unwrap()
+        });
+        assert_eq!(BTreeSet::from(hints).len(), 7);
     }
 
     #[test]
@@ -292,16 +300,26 @@ mod tests {
         }
     }
 
-    /// The days are there, so the update has succeeded.
+    /// The days are there, so the update has succeeded; the same causes as above, a fault of the program's too.
     #[test]
     fn what_kept_the_update_from_the_new_members_history_is_told_in_its_text() {
         let home = Path::new("/data");
-        let outcome = Outcome {
-            unfinished: Some(network().into()),
-            ..Outcome::default()
-        };
-        let why = failed(home, network().into()).detail[0].hint.clone().unwrap();
-        assert!(more(home, outcome).contains(&why));
-        assert_eq!(more(home, Outcome::default()), "");
+        let failures = [
+            Failure::Stopped,
+            network().into(),
+            Error::TakenOver.into(),
+            Failure::Rejected("BaoStock 给错了日子".into()),
+            Error::InvalidRequest("no such code".into()).into(),
+        ];
+        let texts = failures.map(|failure| {
+            let outcome = Outcome {
+                unfinished: Some(failure),
+                ..Outcome::default()
+            };
+            more(home, outcome).concat()
+        });
+        assert!(texts[4].contains("no such code"), "{texts:?}");
+        assert_eq!(BTreeSet::from(texts).len(), 5);
+        assert!(more(home, Outcome::default()).is_empty());
     }
 }

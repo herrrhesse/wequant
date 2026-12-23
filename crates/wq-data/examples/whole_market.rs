@@ -1,10 +1,11 @@
 //! How much memory and time the merges of a data directory of every stock take, on made-up data: a first build of the
 //! last days, the year before them, a scope made wider from one stock in eight to all, an update of one day.
 //!
-//! Run: cargo run --release -p wq-data --example whole_market -- <new dir> [days] [stocks]
-//! Defaults: 1215 days (5 years) and 5600 stocks (at most 6000), one in eight of them listed on the way. The histories
-//! are made and fed one at a time, as a merge reads them from its downloads. Prints JSON per stage: its seconds
-//! (without those of making the data) and, on Linux, the most memory the process held during it, in MB.
+//! Run: cargo run --release -p wq-data --example whole_market -- <new dir> [days] [stocks] [last day]
+//! Defaults: 1215 days (5 years) and 5600 stocks (at most 6000), one in eight of them listed on the way, up to
+//! 2025-12-31. The histories are made and fed one at a time, as a merge reads them from its downloads. Prints JSON per
+//! stage: its seconds (without those of making the data) and, on Linux, the most memory the process held during it, in
+//! MB. `wq fake-baostock <new dir>/whole` has more days for `wq op data_update` to add.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -66,7 +67,8 @@ fn main() {
     let root = PathBuf::from(args.first().expect("a directory to make"));
     assert!(!root.exists(), "{} is there already", root.display());
     let number = |at: usize, default: usize| args.get(at).map_or(default, |n| n.parse().expect("a number"));
-    let (days, stocks) = (weekdays(number(1, 1215) + 1), number(2, 5600));
+    let last = args.get(3).map_or("2025-12-31", String::as_str);
+    let (days, stocks) = (weekdays(number(1, 1215) + 1, last), number(2, 5600));
     let (&new, days) = days.split_last().unwrap();
     let mut market = Market::new(stocks, days);
     widened(&mut market, &root.join("part"), days);
@@ -351,9 +353,9 @@ fn table(fields: &[&str], rows: Vec<Vec<String>>) -> Table {
     }
 }
 
-/// The last n weekdays up to 2025-12-31: `wq fake-baostock` has a year of days after them for `wq op data_update`.
-fn weekdays(n: usize) -> Vec<i32> {
-    let last = parse_iso("2025-12-31").unwrap();
+/// The last n weekdays up to a day.
+fn weekdays(n: usize, last: &str) -> Vec<i32> {
+    let last = parse_iso(last).expect("a day");
     let mut days: Vec<i32> = (0..).map(|k| last - k).filter(|d| (d + 3) % 7 < 5).take(n).collect();
     days.reverse();
     days

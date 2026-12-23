@@ -515,7 +515,7 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
         "bad_file",
         "data update with a mistake in overrides/delisting.toml, which Python updates without reading: the App classifies \
          the delisted stocks as it writes a version, so it stops before it connects, with the sentence of \
-         overrides_pending; so with no_access and file_in_use for a file the system does not let be read",
+         overrides_pending; so it does with no_access or file_in_use where the system does not let the file be read",
     ),
     (
         "source_unreachable",
@@ -548,7 +548,8 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          Without a new day the App still makes a version where the rules or the overrides file changed, and its text says \
          so. A kept older version whose record does not read fails Python (INTERNAL): the App updates and cleans nothing \
          up. Once the days are a version nothing fails the update: where the new members' history did not come, or the \
-         job was stopped, it has succeeded and its text says what is left, where Python fails (UNREACHABLE, INTERRUPTED)",
+         job was stopped, it has succeeded and its text says that the days are saved, what is left, why, and that the \
+         next update goes on with it; Python fails (UNREACHABLE, INTERRUPTED, INTERNAL)",
     ),
     (
         "unknown_pool",

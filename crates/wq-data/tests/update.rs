@@ -144,6 +144,27 @@ fn a_new_member_s_history_that_does_not_come_leaves_the_days_and_is_asked_for_by
     assert_same(&home, &whole, "two updates");
 }
 
+/// BaoStock has no row of the new member 600060.SH, on any day.
+#[test]
+fn a_new_member_without_a_row_is_done_once_it_was_asked_for() {
+    let mut market = monthly();
+    let member = market.stocks.iter_mut().find(|stock| stock.code == "600060.SH");
+    member.unwrap().absent = (0..DAYS).collect();
+    let exchange = Exchange::of(market);
+    let home = Home::built(&exchange.market, &index(), 0..13);
+    exchange.update(&home, DAYS - 1);
+    let asked = || {
+        let sent = exchange.server.requests();
+        let of_it = sent
+            .iter()
+            .filter(|request| request.fields.iter().any(|f| f == "sh.600060"));
+        of_it.count()
+    };
+    assert_eq!((asked(), joining_since(home.store().doc())), (1, None));
+    exchange.update(&home, DAYS - 1);
+    assert_eq!(asked(), 1);
+}
+
 #[test]
 fn what_was_downloaded_is_not_asked_for_again() {
     let exchange = Exchange::of(monthly());
