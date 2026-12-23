@@ -241,15 +241,16 @@ fn stocks_of(home: &Path) -> Answer<Stocks> {
     })
 }
 
-/// The names to show a pool's stocks with: none where the data does not read.
+/// The stocks as far as the data reads: enough for the names of a pool's, and for a list of the user's.
 fn names(home: &Path) -> Stocks {
     stocks_of(home).unwrap_or_default()
 }
 
 /// The stocks a list is read against: the data's, and those BaoStock lists whatever the data's scope, as its downloads
-/// have it; without either, as BaoStock says now.
+/// have it; without either, as BaoStock says now. Data that does not read is as good as none: the user may be about to
+/// build elsewhere because of it.
 fn market(home: &Path, context: &Context) -> Answer<Stocks> {
-    let mut stocks = stocks_of(home)?;
+    let mut stocks = names(home);
     let listed = match listing::kept(home) {
         Some(listed) => listed,
         None if stocks.is_empty() => listed_today(context)?,

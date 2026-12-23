@@ -9,7 +9,7 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use common::{call, detail, files, folder, write};
+use common::{call, detail, files, folder, while_closed, write};
 use serde_json::{Value, json};
 use wq_service::Context;
 use wq_service::jobs::Queue;
@@ -121,6 +121,55 @@ fn a_stock_outside_the_data_s_scope_is_read_by_the_list_among_the_downloads() {
     assert_eq!(setup.parse("600000 600001"), of_the_data);
     assert_eq!(stocks(&of_the_data), [("600000.SH", Some("股票1"))]);
     assert_eq!(setup.server.connections(), connections);
+}
+
+/// The user builds anew because of them, and the setup reads their list while they are still the ones in use.
+#[test]
+fn a_list_is_read_whatever_is_wrong_with_the_data_in_use() {
+    let setup = Setup::new("listing-damaged");
+    setup.build(&["600000.SH"]);
+    let connections = setup.server.connections();
+    let manifest = setup.home.join("manifest.json");
+    let sound = fs::read(&manifest).unwrap();
+    let mut newer: Value = serde_json::from_slice(&sound).unwrap();
+    newer["format"] = json!(99);
+    let damages = [None, Some(b"{".to_vec()), Some(newer.to_string().into_bytes())];
+    for (n, damage) in damages.iter().enumerate() {
+        match damage {
+            None => fs::remove_file(&manifest).unwrap(),
+            Some(bytes) => fs::write(&manifest, bytes).unwrap(),
+        }
+        assert_eq!(
+            setup.ask("data_status", json!({}))["detail"][0]["code"],
+            "data_root_incomplete"
+        );
+        assert_eq!(stocks(&setup.parse("600001")), [("600001.SH", Some("股票2"))], "{n}");
+        fs::write(&manifest, &sound).unwrap();
+    }
+    let closed = while_closed(&manifest, || setup.parse("600001"));
+    assert_eq!(stocks(&closed), [("600001.SH", Some("股票2"))]);
+    assert_eq!(setup.server.connections(), connections, "the downloads have the list");
+
+    fs::remove_file(setup.list()).unwrap();
+    fs::remove_file(&manifest).unwrap();
+    let imported = setup.ask("pools_import", json!({"name": "自选", "text": "600001"}));
+    assert_eq!(imported["pool"]["stocks"], json!([{"code": "600001.SH", "name": null}]));
+    assert_eq!(setup.server.connections(), connections + 1);
+}
+
+#[test]
+fn a_list_is_read_with_python_s_data_in_use_and_nothing_of_it_changes() {
+    let setup = Setup::new("listing-of-python");
+    let manifest = json!({"version": 3, "schema": 2, "tables": {}});
+    write(&setup.home.join("manifest.json"), manifest.to_string().as_bytes());
+    write(&setup.home.join("raw/baostock/meta/stock_basic.parquet"), b"PAR1");
+    let before = files(&setup.home);
+    assert_eq!(
+        setup.ask("data_status", json!({}))["detail"][0]["code"],
+        "python_data_root"
+    );
+    assert_eq!(stocks(&setup.parse("600001")), [("600001.SH", Some("股票2"))]);
+    assert_eq!((setup.server.connections(), files(&setup.home) == before), (1, true));
 }
 
 /// Python's answers with the same list in its raw layer (tools/diff/pool_fixtures.py, listing): the App reads it among
