@@ -35,6 +35,12 @@ impl WriteLock {
     }
 }
 
+/// Whether a writer is at work in root; nothing is made to find out.
+pub(crate) fn is_being_written(root: &Path) -> bool {
+    let lock = File::open(root.join(WRITE_LOCK));
+    lock.is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)))
+}
+
 /// A reader's shared lock on one version: garbage collection leaves the version's files while any is held.
 #[derive(Debug)]
 pub(crate) struct ReaderLock {
@@ -70,17 +76,37 @@ pub(crate) fn read_lock(root: &Path, id: u64) -> Result<Option<ReaderLock>> {
     Ok(Some(ReaderLock { _file: file }))
 }
 
-/// The exclusive lock of version id's reader file when no reader holds it; None while one does.
-pub(crate) fn try_unread(root: &Path, id: u64) -> Result<Option<File>> {
+/// A version no reader holds.
+pub(crate) struct Unread {
+    pub id: u64,
+    /// Its reader file was there.
+    pub had_file: bool,
+    _lock: Option<File>,
+}
+
+/// Version id while no reader holds it; None while one does. To delete it, its reader file is made when missing and
+/// stays locked while the answer lives, so that a new reader waits; only to look, nothing is made or stays locked.
+pub(crate) fn unread(root: &Path, id: u64, to_delete: bool) -> Result<Option<Unread>> {
     let path = reader_path(root, id);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).at(parent)?;
-    }
-    let file = open_rw(&path)?;
-    match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
-        Err(TryLockError::WouldBlock) => Ok(None),
-        Err(TryLockError::Error(e)) => Err(e).at(&path),
+    let had_file = path.exists();
+    let file = match (to_delete, had_file) {
+        (false, false) => None,
+        (false, true) => Some(File::open(&path).at(&path)?),
+        (true, _) => {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).at(parent)?;
+            }
+            Some(open_rw(&path)?)
+        }
+    };
+    match file.as_ref().map(File::try_lock) {
+        None | Some(Ok(())) => Ok(Some(Unread {
+            id,
+            had_file,
+            _lock: file.filter(|_| to_delete),
+        })),
+        Some(Err(TryLockError::WouldBlock)) => Ok(None),
+        Some(Err(TryLockError::Error(e))) => Err(e).at(&path),
     }
 }
 

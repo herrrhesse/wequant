@@ -294,6 +294,8 @@ test("存储: 清理 offers what it would free and says what it removed; the arc
     updates.push(body);
     await route.fulfill({ json: { runs_limit_gb: 2, keep_versions: 5, version_in_use: null, pinned_versions: [], pinned_runs: [], problems: [], ...Object.fromEntries(Object.entries(body).filter(([, v]) => v !== null)) } });
   });
+  // The App keeps versions by their roles and has no such box: the test "with no number of versions to keep" below.
+  await changed(page, "settings_show", (s) => ({ keep_versions: s.keep_versions ?? 5 }));
   await page.goto("#/data");
   const card = region(page, "存储");
   const clean = card.getByRole("button", { name: /^清理可清理的部分/ });

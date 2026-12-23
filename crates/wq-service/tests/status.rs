@@ -8,6 +8,7 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use common::copy;
 use serde_json::{Value, json};
 use wq_service::{Context, call_body};
 use wq_store::{TableData, fields, sha256_hex};
@@ -23,29 +24,6 @@ fn ask(home: &Path, operation: &str, body: &Value) -> Value {
 
 fn status(home: &Path, body: Value) -> Value {
     ask(home, "data_status", &body)
-}
-
-/// A copy of a home of the library fixture for one test: two versions, 2 the current one.
-fn copy(home: &str, test: &str) -> PathBuf {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/library-fixtures/homes")
-        .join(home);
-    let target = common::folder(test);
-    let mut todo = vec![PathBuf::new()];
-    while let Some(folder) = todo.pop() {
-        fs::create_dir_all(target.join(&folder)).unwrap();
-        let entries = fs::read_dir(source.join(&folder))
-            .unwrap_or_else(|e| panic!("{}: {e}; run uv run python -m tools.fixtures library", source.display()));
-        for entry in entries {
-            let entry = entry.unwrap();
-            let path = folder.join(entry.file_name());
-            match entry.file_type().unwrap().is_dir() {
-                true => todo.push(path),
-                false => drop(fs::copy(entry.path(), target.join(&path)).unwrap()),
-            }
-        }
-    }
-    target
 }
 
 fn cut_short(path: &Path) {
@@ -353,4 +331,100 @@ fn a_version_without_a_trading_day_is_refused_alike_by_data_status_and_strategy_
         schedule["strategy"] = json!({});
         assert_eq!(ask(&home, "strategy_schedule", &schedule), found, "{id} {asked}");
     }
+}
+
+const NO_MANIFEST: &str = "这里有数据，但是 manifest.json 不见了，打不开：请先从备份恢复 manifest.json；确定不要这些数据，就选一个空文件夹重新建库";
+
+/// Versions without the file that says which is current: data to be restored, never an empty folder to be built anew.
+/// Each operation that needs the data is asked, so that none answers as without any.
+#[test]
+fn data_without_its_manifest_is_refused_with_what_to_restore() {
+    let home = copy("indexed", "no-manifest");
+    fs::remove_file(home.join("manifest.json")).unwrap();
+    let before = common::files(&home);
+    let strategy = json!({"filters": [{"name": "上涨", "expr": {"text": "C > O"}}]});
+    let saved = ask(&home, "pools_list", &json!({}))["rows"][0]["id"].clone();
+    for (operation, body) in [
+        ("data_status", json!({})),
+        ("data_status", json!({"data_version": 2})),
+        ("data_status", json!({"data_version": 9})),
+        ("data_calendar", json!({})),
+        ("data_index_bars", json!({"codes": ["000300.SH"]})),
+        ("data_securities", json!({"query": "6"})),
+        ("data_bars", json!({"codes": ["600000.SH"]})),
+        ("data_issues", json!({})),
+        ("data_delistings", json!({})),
+        ("expr_indicators", json!({})),
+        ("expr_indicators", json!({"data_version": 2})),
+        ("expr_indicators", json!({"data_version": 9})),
+        ("strategy_schedule", json!({"strategy": strategy})),
+        ("pools_parse", json!({"text": "600000"})),
+        ("pools_import", json!({"name": "导入的", "text": "600000"})),
+        ("pools_from_index", json!({"index": "000300.SH"})),
+        ("pools_export", json!({"id": saved})),
+        ("storage_usage", json!({})),
+        ("storage_cleanup", json!({})),
+        ("storage_cleanup", json!({"dry_run": true})),
+    ] {
+        let found = ask(&home, operation, &body);
+        let expected = (&json!("USAGE"), &json!("data_root_incomplete"), NO_MANIFEST);
+        let (name, code, _, hint) = refusal(&found);
+        assert_eq!((name, code, hint), expected, "{operation} {body}: {found}");
+    }
+    for (operation, body) in [
+        ("strategy_validate", json!({"strategy": strategy})),
+        ("strategy_list", json!({})),
+        ("pools_list", json!({})),
+        ("pools_show", json!({"id": saved})),
+        ("settings_show", json!({})),
+    ] {
+        let found = ask(&home, operation, &body);
+        assert!(found.get("exit").is_none(), "{operation} needs no data: {found}");
+    }
+    let mut after = common::files(&home);
+    after.remove(".lock");
+    assert_eq!(after, before);
+}
+
+/// Neither the first-run setup nor another folder's choice takes it for a new one.
+#[test]
+fn data_without_its_manifest_never_opens_the_setup_and_is_not_taken() {
+    let base = common::folder("no-manifest-setup");
+    let home = copy("indexed", "no-manifest-setup/data");
+    fs::remove_file(home.join("manifest.json")).unwrap();
+    let app = Context {
+        settings: Some(base.join("settings.json")),
+        default_home: Some(home.clone()),
+        ..Context::default()
+    };
+    let status = common::call(&app, "setup_status", &json!({}));
+    assert_eq!(
+        (&status["has_data"], &status["needs_setup"]),
+        (&json!(true), &json!(false))
+    );
+
+    let elsewhere = Context {
+        default_home: Some(base.join("elsewhere")),
+        ..app.clone()
+    };
+    let status = common::call(&elsewhere, "setup_status", &json!({}));
+    assert_eq!(
+        (&status["has_data"], &status["needs_setup"]),
+        (&json!(false), &json!(true))
+    );
+    let checked = common::call(&elsewhere, "folder_check", &json!({"path": home}));
+    assert_eq!(
+        (&checked["kind"], &checked["why"]),
+        (&json!("incomplete"), &json!(NO_MANIFEST))
+    );
+    for empty_ok in [true, false] {
+        let found = common::call(
+            &elsewhere,
+            "data_use_home",
+            &json!({"path": home, "empty_ok": empty_ok}),
+        );
+        let (_, code, _, hint) = refusal(&found);
+        assert_eq!((code, hint), (&json!("data_root_incomplete"), NO_MANIFEST), "{found}");
+    }
+    assert!(!home.join("manifest.json").exists());
 }

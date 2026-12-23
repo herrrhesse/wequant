@@ -19,6 +19,7 @@ use crate::write::{Stop, VersionMeta, Writer};
 use crate::{Code, Error, code_bytes};
 
 mod clean;
+mod usage;
 
 thread_local! {
     /// Makes every sync_dir of the thread fail, as some network drives do.

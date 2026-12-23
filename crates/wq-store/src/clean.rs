@@ -3,14 +3,14 @@
 //! behind a link, and of a name WeQuant gives are on it.
 
 use std::collections::BTreeSet;
-use std::fs::{self, File};
+use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::check::{CHECKS, check_path};
 use crate::error::{At, Error, Result};
-use crate::lock::{READERS, WriteLock, reader_path, try_unread};
+use crate::lock::{READERS, Unread, WRITE_LOCK, WriteLock, is_being_written, reader_path, unread};
 use crate::read::{MANIFEST, VERSIONS, read_manifest, read_version, version_path};
 use crate::version::Manifest;
 
@@ -22,19 +22,115 @@ pub(crate) const DATA_DIRS: [&str; 4] = ["axis", "grid", "meta", "issues"];
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Collected {
     pub versions: Vec<u64>,
+    /// Data files.
     pub files: Vec<String>,
+    /// Half-written files, and check records and reader files of versions gone.
+    pub others: Vec<String>,
     /// Versions no longer kept that a reader still holds; their files stay until it lets go.
     pub held: Vec<u64>,
     /// Files the system would not delete (Windows: still mapped).
     pub busy: Vec<String>,
 }
 
-/// Remove, under the write lock, what no kept or still-read version needs.
+impl Collected {
+    /// How many files went.
+    pub fn count(&self) -> usize {
+        self.versions.len() + self.files.len() + self.others.len()
+    }
+}
+
+/// The bytes on disk of a data directory's data files, and what a clean-up would remove.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Usage {
+    /// Of the current version.
+    pub current: u64,
+    /// Of the other versions kept, and of those a reader still holds, beside the current one's.
+    pub others: u64,
+    /// The files [`removable`] lists, each with its bytes, also where it refuses as a data file is missing; none behind
+    /// a link or without a version.
+    pub free: Vec<(String, u64)>,
+}
+
+/// The files [`gc`] would remove now, relative to root, from the same list; refused where gc is. It writes nothing and
+/// takes no lock: what a writer at work has not committed yet is on it.
+pub fn removable(root: impl AsRef<Path>) -> Result<Vec<String>> {
+    let root = root.as_ref();
+    looked_again(|| match sound(root) {
+        // a first build at work: its version comes last
+        Err(Error::NoRecords { .. }) if is_being_written(root) => Err(Error::Locked {
+            path: root.join(WRITE_LOCK),
+        }),
+        found => Ok(found?.1.files(root)),
+    })
+}
+
+/// How much root's data takes and what a clean-up would free. It writes nothing and takes no lock.
+pub fn usage(root: impl AsRef<Path>) -> Result<Usage> {
+    looked_again(|| usage_now(root.as_ref()))
+}
+
+/// What look finds, asked again where a commit's clean-up removed a version in between.
+pub(crate) fn looked_again<T>(look: impl Fn() -> Result<T>) -> Result<T> {
+    for _ in 0..5 {
+        match look() {
+            Err(Error::Io { source, .. }) if source.kind() == ErrorKind::NotFound => {}
+            found => return found,
+        }
+    }
+    look()
+}
+
+fn usage_now(root: &Path) -> Result<Usage> {
+    let manifest = read_manifest(root)?;
+    let found = Leftovers::find(root, manifest.as_ref(), false)?;
+    let free = match in_place(root).and_then(|()| found.recorded(root, manifest.as_ref())) {
+        Ok(()) => found.files(root),
+        Err(Error::Linked { .. } | Error::NoRecords { .. }) => Vec::new(),
+        Err(error) => return Err(error),
+    };
+    let current = match &manifest {
+        Some(manifest) => files_of(root, manifest.current)?.into_iter().collect(),
+        None => BTreeSet::new(),
+    };
+    let bytes = |rel: &String| fs::metadata(root.join(rel)).map_or(0, |file| file.len());
+    Ok(Usage {
+        current: current.iter().map(bytes).sum(),
+        others: found.referenced.difference(&current).map(bytes).sum(),
+        free: free.into_iter().map(|rel| (rel.clone(), bytes(&rel))).collect(),
+    })
+}
+
+/// Remove, under the write lock, what no kept or still-read version needs; nothing where the data needs a repair.
 pub fn gc(root: impl AsRef<Path>) -> Result<Collected> {
     let root = root.as_ref();
     let _lock = WriteLock::acquire(root, Duration::ZERO)?;
-    let manifest = read_manifest(root)?;
+    let (manifest, _) = sound(root)?;
     collect(root, manifest.as_ref())
+}
+
+/// The manifest and what a clean-up would remove, of data that needs no repair: whoever repairs it may need just those
+/// files. A commit cleans up without asking, or a damaged old version would stop every update, and what an interrupted
+/// first build left the next one.
+fn sound(root: &Path) -> Result<(Option<Manifest>, Leftovers)> {
+    in_place(root)?;
+    let manifest = read_manifest(root)?;
+    let found = Leftovers::find(root, manifest.as_ref(), false)?;
+    found.recorded(root, manifest.as_ref())?;
+    whole(root, manifest.as_ref())?;
+    Ok((manifest, found))
+}
+
+/// ErrorKind::NotFound where a data file of a version that stays is gone, or no file.
+fn whole(root: &Path, manifest: Option<&Manifest>) -> Result<()> {
+    for id in manifest.map(Manifest::kept).unwrap_or_default() {
+        for rel in files_of(root, id)? {
+            let path = root.join(rel);
+            if !fs::metadata(&path).at(&path)?.is_file() {
+                return Err(ErrorKind::NotFound.into()).at(&path);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Garbage collection; the caller holds the write lock. Versions no role of the manifest keeps (current, previous,
@@ -42,7 +138,7 @@ pub fn gc(root: impl AsRef<Path>) -> Result<Collected> {
 /// references, and leftover temporary files, go.
 pub(crate) fn collect(root: &Path, manifest: Option<&Manifest>) -> Result<Collected> {
     in_place(root)?;
-    Ok(Leftovers::find(root, manifest)?.remove(root))
+    Ok(Leftovers::find(root, manifest, true)?.remove(root))
 }
 
 /// Error::Linked when manifest.json or a folder WeQuant writes to is a link (on Windows a junction too): such a data
@@ -60,11 +156,16 @@ pub(crate) fn in_place(root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Whether root holds version files, with a manifest.json or without.
+pub fn has_versions(root: &Path) -> bool {
+    version_ids(root).is_ok_and(|ids| !ids.is_empty())
+}
+
 /// The error for a data directory without manifest.json: NoManifest when it holds versions, else NoVersion.
 pub(crate) fn uncommitted(root: &Path) -> Error {
-    match version_ids(root) {
-        Ok(ids) if !ids.is_empty() => Error::NoManifest { root: root.into() },
-        _ => Error::NoVersion {
+    match has_versions(root) {
+        true => Error::NoManifest { root: root.into() },
+        false => Error::NoVersion {
             root: root.into(),
             message: "nothing committed".into(),
         },
@@ -83,14 +184,17 @@ struct Leftovers {
     /// Data files no version that stays references.
     data: Vec<String>,
     temporary: Vec<PathBuf>,
-    /// Reader files of versions dropped now or gone before, each locked: no reader holds them.
-    readers: Vec<(u64, File)>,
+    /// Versions dropped now or gone before, for their reader files.
+    readers: Vec<Unread>,
     checks: Vec<u64>,
     held: Vec<u64>,
+    /// The data files of every version that stays.
+    referenced: BTreeSet<String>,
 }
 
 impl Leftovers {
-    fn find(root: &Path, manifest: Option<&Manifest>) -> Result<Leftovers> {
+    /// To delete them, each version dropped stays locked against new readers; only to look, nothing is written.
+    fn find(root: &Path, manifest: Option<&Manifest>, to_delete: bool) -> Result<Leftovers> {
         let on_disk = version_ids(root)?;
         let kept = match manifest {
             Some(manifest) => manifest.kept(),
@@ -104,8 +208,8 @@ impl Leftovers {
         }
         let (mut versions, mut readers, mut held) = (Vec::new(), Vec::new(), Vec::new());
         for id in on_disk.iter().copied().filter(|id| !kept.contains(id)) {
-            if let Some(lock) = try_unread(root, id)? {
-                readers.push((id, lock));
+            if let Some(unread) = unread(root, id, to_delete)? {
+                readers.push(unread);
                 let files = files_of(root, id).unwrap_or_default();
                 versions.push(Dropped { id, files });
             } else {
@@ -116,9 +220,9 @@ impl Leftovers {
         for id in ids(&root.join(READERS), ".lock")? {
             if !kept.contains(&id)
                 && !on_disk.contains(&id)
-                && let Some(lock) = try_unread(root, id)?
+                && let Some(unread) = unread(root, id, to_delete)?
             {
-                readers.push((id, lock));
+                readers.push(unread);
             }
         }
         let checks = ids(&root.join(CHECKS), ".json")?;
@@ -135,7 +239,28 @@ impl Leftovers {
                 .filter(|id| !kept.contains(id) && !held.contains(id))
                 .collect(),
             held,
+            referenced,
         })
+    }
+
+    /// Error::NoRecords where data files are there without a manifest, so without a version: all of them would go.
+    fn recorded(&self, root: &Path, manifest: Option<&Manifest>) -> Result<()> {
+        match manifest.is_none() && !self.data.is_empty() {
+            true => Err(Error::NoRecords { root: root.into() }),
+            false => Ok(()),
+        }
+    }
+
+    /// Every file on the list, relative to root.
+    fn files(&self, root: &Path) -> Vec<String> {
+        let versions = self.versions.iter().map(|version| version_path(root, version.id));
+        let checks = self.checks.iter().map(|&id| check_path(root, id));
+        let readers = self.readers.iter().filter(|unread| unread.had_file);
+        let others = checks.chain(readers.map(|unread| reader_path(root, unread.id)));
+        let rel = |path: PathBuf| relative(root, &path);
+        let mut files: Vec<String> = versions.map(rel).chain(self.data.iter().cloned()).collect();
+        files.extend(self.temporary.iter().cloned().chain(others).map(rel));
+        files
     }
 
     /// The version files go first: a crash after this leaves only files no version references, removed next time. One
@@ -158,16 +283,17 @@ impl Leftovers {
                 out.files.push(rel);
             }
         }
-        for path in self.temporary {
-            remove(root, &path, &mut out);
-        }
-        for id in self.checks {
-            remove(root, &check_path(root, id), &mut out);
+        let checks = self.checks.iter().map(|&id| check_path(root, id));
+        for path in self.temporary.into_iter().chain(checks) {
+            if remove(root, &path, &mut out) {
+                out.others.push(relative(root, &path));
+            }
         }
         // While its version file is there a reader may still come, and must find the file this clean-up locks.
-        for (id, _lock) in self.readers {
-            if !version_path(root, id).exists() {
-                remove(root, &reader_path(root, id), &mut out);
+        for unread in self.readers {
+            let path = reader_path(root, unread.id);
+            if !version_path(root, unread.id).exists() && remove(root, &path, &mut out) && unread.had_file {
+                out.others.push(relative(root, &path));
             }
         }
         out
