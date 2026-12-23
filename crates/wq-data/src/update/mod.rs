@@ -29,7 +29,7 @@ use crate::merge::{self, Histories, MergeError, Params, Plan, RawInput, Stop};
 use pace::{Expected, Pace};
 use source::{INDEXES, Source};
 
-pub use calendar::is_due;
+pub use calendar::{is_due, today};
 pub use pace::Step;
 
 /// One day's rows of every stock (59.8 s, BaoStock's probe of 2026-11-14).

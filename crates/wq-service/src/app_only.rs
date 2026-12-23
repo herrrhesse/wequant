@@ -603,11 +603,14 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          own checks report the damage. The stock pools are shown, saved and deleted there without their stocks' names",
     ),
     (
-        "no_store",
-        "pools parse and pools import on a data root without a version: Python fetches BaoStock's list of securities, \
-         the App does not connect yet and refuses, saying that the data is built first. With a version, Python takes \
-         the names of that list in the raw layer too: the App reads the version's stocks alone, so one outside its \
-         scope is not_found",
+        "source_unreachable",
+        "pools parse and pools import where neither a version nor the downloads list a stock ask BaoStock for its \
+         list, as in Python. The App tries once, for 20 seconds at most, and keeps the list in memory for the day \
+         alone: the setup asks before the user has said where the data is to be. Python tries for longer, and \
+         writes the list into the raw layer of the data root in use. While a job runs, of any data root, the App \
+         refuses before it connects (store_busy): Python refuses for a job of the same one, after a login of its \
+         own that ends the job's. Data that does not read, or such a list among the downloads, fails Python \
+         (INTERNAL): the App does as without it, since the user may be about to build elsewhere for that reason",
     ),
     (
         "data_root_incomplete",
@@ -616,7 +619,7 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          fail Python (INTERNAL): the App refuses with what the folder check says of the folder, or names the version \
          asked for. Another kept version that does not read is no error (FIELDS, unreadable_versions). So are data \
          securities, data bars (whose names are the current version's), data issues, data delistings, expr indicators \
-         and pools parse, import, from-index and export, where a file they read does not read; and storage usage and \
+         and pools from-index and export, where a file they read does not read; and storage usage and \
          storage cleanup where a version that stays does not read, as nothing tells then which files are needed: \
          nothing is deleted. Nor is anything where such a version lacks a file, which Python's storage cleanup does not \
          look at, or where data files are there but neither manifest.json nor a version, which Python deletes; storage \
