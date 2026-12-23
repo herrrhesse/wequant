@@ -1,6 +1,8 @@
 //! The version's raw grids after the merge: the base's cells laid on the new calendar and code axis, then the merged
 //! days' bars and status rows written in.
 
+use std::ops::Range;
+
 use wq_store::fields::{NA_I32, NA_I64, PRECLOSE_NONE, PRECLOSE_SOURCED};
 use wq_store::{GridElement, Matrix, Store};
 
@@ -60,21 +62,29 @@ impl Grids {
         }
     }
 
-    /// The cells of these rows and columns, in the order given; each old grid goes as its new one is made.
-    pub fn picked(self, rows: &[usize], cols: &[usize]) -> Grids {
-        Grids {
-            open: picked(self.open, rows, cols),
-            high: picked(self.high, rows, cols),
-            low: picked(self.low, rows, cols),
-            close: picked(self.close, rows, cols),
-            preclose: picked(self.preclose, rows, cols),
-            preclose_source: picked(self.preclose_source, rows, cols),
-            volume: picked(self.volume, rows, cols),
-            amount: picked(self.amount, rows, cols),
-            turn: picked(self.turn, rows, cols),
-            tradestatus: picked(self.tradestatus, rows, cols),
-            st: picked(self.st, rows, cols),
-        }
+    /// store's grids (None: empty ones) grown to shape's days and columns, base row r landing on rows[r], with pieces
+    /// put on them; each field of the pieces' cells goes as it is put down.
+    pub fn with(
+        store: Option<&Store>,
+        rows: &[usize],
+        shape: (usize, usize),
+        pieces: Pieces,
+    ) -> wq_store::Result<Grids> {
+        let (on, Pieces { cells, days, places }) = ((store, rows, shape), pieces);
+        let to = (days, &places[..]);
+        Ok(Grids {
+            open: pieced(on, "open", NA_I32, cells.open, to)?,
+            high: pieced(on, "high", NA_I32, cells.high, to)?,
+            low: pieced(on, "low", NA_I32, cells.low, to)?,
+            close: pieced(on, "close", NA_I32, cells.close, to)?,
+            preclose: pieced(on, "preclose", NA_I32, cells.preclose, to)?,
+            preclose_source: pieced(on, "preclose_source", PRECLOSE_NONE, cells.preclose_source, to)?,
+            volume: pieced(on, "volume", NA_I64, cells.volume, to)?,
+            amount: pieced(on, "amount", f64::NAN, cells.amount, to)?,
+            turn: pieced(on, "turn", f64::NAN, cells.turn, to)?,
+            tradestatus: pieced(on, "tradestatus", NO_ROW, cells.tradestatus, to)?,
+            st: pieced(on, "st", NO_ROW, cells.st, to)?,
+        })
     }
 
     /// Whether the cell has a bar.
@@ -129,13 +139,42 @@ impl Grids {
     }
 }
 
-fn picked<T: GridElement>(from: Matrix<T>, rows: &[usize], cols: &[usize]) -> Matrix<T> {
-    let mut data = Vec::with_capacity(rows.len() * cols.len());
-    for &col in cols {
-        let column = from.column(col);
-        data.extend(rows.iter().map(|&row| column[row]));
+/// Cells to put on a version's grids: in one column, stock by stock, each one's where its place says.
+pub struct Pieces<'a> {
+    pub cells: Grids,
+    /// The version's row of each day a place can name; None: the version does not have the day.
+    pub days: &'a [Option<usize>],
+    pub places: Vec<Place>,
+}
+
+/// One stock's place: its column in the version, the days its cells are of and where these are.
+pub struct Place {
+    pub col: usize,
+    pub days: Range<usize>,
+    pub cells: Range<usize>,
+}
+
+/// One field of the version with the pieces' cells.
+fn pieced<T: GridElement>(
+    (store, rows, (days, cols)): (Option<&Store>, &[usize], (usize, usize)),
+    name: &str,
+    fill: T,
+    cells: Matrix<T>,
+    (to, places): (&[Option<usize>], &[Place]),
+) -> wq_store::Result<Matrix<T>> {
+    let mut out = match store {
+        Some(store) => laid(store, name, rows, days, cols)?,
+        None => Matrix::filled(days, cols, fill),
+    };
+    for place in places {
+        let (from, column) = (&cells.column(0)[place.cells.clone()], out.column_mut(place.col));
+        for (&value, row) in from.iter().zip(&to[place.days.clone()]) {
+            if let Some(row) = *row {
+                column[row] = value;
+            }
+        }
     }
-    Matrix::new(rows.len(), cols.len(), data)
+    Ok(out)
 }
 
 /// One base field on the new grid: the fill everywhere, the base's cells where they land.

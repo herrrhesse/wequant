@@ -189,6 +189,32 @@ fn grown(
     spans
 }
 
+/// The version's spans from its first day on, and those the lists of the days up to before give, the trading day before
+/// it: a member on both days has one span over them.
+///
+/// The version may have spans of days before its first, asked for when no stock had a row on them: the lists give those
+/// days anew.
+pub fn with_earlier(stored: Vec<Span>, earlier: Vec<Span>, (before, first): (i32, i32)) -> Vec<Span> {
+    let mut spans = earlier;
+    spans.extend(stored.into_iter().filter(|s| s.end >= first).map(|s| Span {
+        start: s.start.max(first),
+        ..s
+    }));
+    spans.sort();
+    let mut joined: Vec<Span> = Vec::with_capacity(spans.len());
+    for span in spans {
+        match joined.last_mut() {
+            Some(last)
+                if (&last.index, &last.code, last.end) == (&span.index, &span.code, before) && span.start == first =>
+            {
+                last.end = span.end;
+            }
+            _ => joined.push(span),
+        }
+    }
+    joined
+}
+
 fn stored_as(index: &str) -> &str {
     STORED_AS
         .iter()
@@ -254,6 +280,63 @@ mod tests {
 
     fn span(code: &str, start: i32, end: i32) -> (String, i32, i32) {
         (code.to_string(), start, end)
+    }
+
+    /// The version's first day is 10, a Monday, 7 the Friday before it.
+    #[test]
+    fn a_member_on_the_day_before_the_version_and_on_its_first_has_one_span() {
+        let in_index = |index: &str, code: &str, start: i32, end: i32| Span {
+            index: index.to_string(),
+            code: code.to_string(),
+            start,
+            end,
+        };
+        let of = |code: &str, start: i32, end: i32| in_index("000905.SH", code, start, end);
+        let stored = vec![
+            of("600000.SH", 10, 11),
+            of("600001.SH", 10, 12),
+            of("600002.SH", 11, 12),
+            of("600004.SH", 10, 11),
+            of("600005.SH", 10, 12),
+        ];
+        let earlier = vec![
+            in_index("000300.SH", "600000.SH", 5, 7),
+            of("600001.SH", 3, 4),
+            of("600001.SH", 6, 7),
+            of("600002.SH", 5, 7),
+            of("600003.SH", 5, 7),
+            of("600005.SH", 5, 6),
+        ];
+        assert_eq!(
+            with_earlier(stored, earlier, (7, 10)),
+            [
+                in_index("000300.SH", "600000.SH", 5, 7),
+                of("600000.SH", 10, 11),
+                of("600001.SH", 3, 4),
+                of("600001.SH", 6, 12),
+                of("600002.SH", 5, 7),
+                of("600002.SH", 11, 12),
+                of("600003.SH", 5, 7),
+                of("600004.SH", 10, 11),
+                of("600005.SH", 5, 6),
+                of("600005.SH", 10, 12),
+            ]
+        );
+    }
+
+    /// The version's first day is 10: what it has of the days before it is not all there was.
+    #[test]
+    fn the_earlier_lists_tell_of_every_day_before_the_version_s_first() {
+        let of = |code: &str, start: i32, end: i32| Span {
+            index: "000905.SH".into(),
+            code: code.into(),
+            start,
+            end,
+        };
+        let stored = vec![of("600001.SH", 5, 12), of("600002.SH", 5, 9), of("600003.SH", 8, 10)];
+        let earlier = vec![of("600001.SH", 5, 6), of("600001.SH", 9, 9)];
+        let expected = [of("600001.SH", 5, 6), of("600001.SH", 9, 12), of("600003.SH", 10, 10)];
+        assert_eq!(with_earlier(stored, earlier, (9, 10)), expected);
     }
 
     #[test]

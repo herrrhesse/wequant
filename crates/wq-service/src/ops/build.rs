@@ -98,8 +98,13 @@ fn members(scope: &Scope) -> Option<[i64; 3]> {
 /// What so many stocks take over so many trading days: the version's grids, which hold every stock on every day, and
 /// the downloads it was made from, which stay.
 fn bytes(stocks: i64, days: i64) -> i64 {
+    stocks * days * (bytes_per_cell() + BYTES_PER_REPLY_ROW) + stocks * BYTES_PER_STOCK + BYTES_FIXED
+}
+
+/// A stock's day in the version's grids.
+fn bytes_per_cell() -> i64 {
     let cell: usize = FIELDS.iter().map(|field| field.dtype.size()).sum();
-    stocks * days * (cell as i64 + BYTES_PER_REPLY_ROW) + stocks * BYTES_PER_STOCK + BYTES_FIXED
+    cell as i64
 }
 
 /// The day a backfill reaches back to: the latest first member list of the scope's indexes, else OLDEST.
@@ -108,7 +113,9 @@ fn oldest_day(scope: &Scope) -> String {
     floors.max().unwrap_or_else(|| OLDEST.into())
 }
 
-/// What the years before the build's take. An index is taken to have gained new members as fast as in the last 5 years.
+/// What the years before the build's take: their own days, and the build's for the stocks they bring, which get their
+/// whole history. Those of a scope of every stock were delisted before the build: BaoStock has no row to send for its
+/// days. An index is taken to have gained new members as fast as in the last 5 years.
 fn history_bytes(scope: &Scope, years: Years, now: &str) -> i64 {
     let day = |iso: &str| i64::from(parse_iso(iso).expect("a date"));
     let earlier = (day(&now[..10]) - day(&oldest_day(scope)) - years.count() * 365).max(0);
@@ -117,7 +124,9 @@ fn history_bytes(scope: &Scope, years: Years, now: &str) -> i64 {
         Some([one, _, five]) => five + (five - one) * earlier / (4 * 365) + scope.stocks.len() as i64,
         None => scope.stocks.len() as i64,
     };
-    bytes(stocks, earlier * TRADING_DAYS / 365)
+    let new = (stocks - scope_size(scope, years)) * years.count() * TRADING_DAYS;
+    let row = if scope.all { 0 } else { BYTES_PER_REPLY_ROW };
+    bytes(stocks, earlier * TRADING_DAYS / 365) + new * (bytes_per_cell() + row)
 }
 
 #[cfg(test)]

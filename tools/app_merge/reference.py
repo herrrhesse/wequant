@@ -6,8 +6,7 @@ wequant.data.merge.plan_merge merges; around it come the App's rules. A whole in
 conflicts Python holds for a resolution are kept as flagged rows. One cause, one row: a cell whose bar the checks
 dropped gets no tradestatus_conflict / no_bar and no before_first_bar. A merged bar without a preclose gets a derived
 one (tools.app_merge.preclose). The limit check follows, committed with it. Of a snapshot only the stocks the data
-scope holds are merged, as wequant's update chooses them (in_scope); a row whose code names no stock may be one of any
-and stays recorded.
+scope holds are merged (tools.app_merge.scope); a row whose code names no stock may be one of any and stays recorded.
 """
 
 from __future__ import annotations
@@ -24,6 +23,7 @@ import polars as pl
 from tools.app_merge import preclose, tables
 from tools.app_merge.factors import unusable
 from tools.app_merge.flags import CONFLICTS, checked, conflict, issue
+from tools.app_merge.scope import NO_STOCKS, due, held
 from tools.app_merge.screen import Screened, screen
 from wequant.data.delistings import overrides_text, parse_overrides
 from wequant.data.indexes import OFFERED
@@ -32,7 +32,6 @@ from wequant.data.raw import META_COLUMNS, BaoStockRaw
 from wequant.data.schema import DATA_ISSUES, TABLES
 from wequant.data.sources.baostock import from_baostock, parse_daily, to_baostock
 from wequant.data.store import Store
-from wequant.data.update import _in_scope
 from wequant.rules.tables import check_store
 
 SNAPSHOT_FIELDS = (  # query_daily_history_k_AStock's
@@ -93,7 +92,7 @@ def merge(store: Store, raw_root: Path, days: Iterable[dt.date], factor_codes: I
     inputs = read(BaoStockRaw(raw_root), days, codes)
     source = f"baostock@{inputs.version}"
     members, member_issues = _members(store, inputs, days, source)
-    kept = _in_scope(store, store.manifest(), members, days[-1])
+    kept = _kept(store, members, days[-1])
     screened = [_cut(screen(day, inputs.snapshots[day], source), kept) for day in days]
     codes = [code for code in codes if kept is None or code in kept]
     bad = _unusable(inputs, codes)
@@ -231,6 +230,19 @@ def _daily(screened: Iterable[Screened], source: str, fields: tuple[str, ...] = 
     """The screened rows as read_daily gives them: parsed, with turn and source."""
     frame = pl.DataFrame([row for s in screened for row in s.rows], schema=dict.fromkeys(fields, pl.String))
     return parse_daily(frame, turn=True).with_columns(source=pl.lit(source))
+
+
+def _kept(store: Store, members: dict[str, pl.DataFrame], last: dt.date) -> set[str] | None:
+    """The stocks an update keeps (None: every one): those the version has and those the data scope owes up to last,
+    the last new day. wequant.data.update._in_scope looks at the members of that day alone, and so leaves out a former
+    member whose first bar comes later."""
+    layers = held(store)
+    if layers[0].scope.all:
+        return None
+    key = ["index_code", "code", "start_date"]
+    new = pl.concat([store.read_table("index_members").clear(), *members.values()])
+    spans = pl.concat([store.read_table("index_members").join(new, on=key, how="anti"), new])
+    return set(store.read_table("securities")["code"]) | set(due(layers, last, NO_STOCKS, spans))
 
 
 def _cut(screened: Screened, kept: set[str] | None) -> Screened:

@@ -4,7 +4,6 @@
 //! or flagged with a data_issues row (flags); only an input unusable as a whole stops it (Stop).
 
 mod audit;
-mod build;
 mod codes;
 mod days;
 mod detect;
@@ -12,6 +11,7 @@ mod error;
 mod factors;
 mod flags;
 mod grid;
+mod histories;
 mod history;
 mod indexes;
 mod issues;
@@ -28,6 +28,7 @@ mod snapshot;
 mod tests;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
 use std::path::Path;
 
 use serde_json::json;
@@ -54,11 +55,12 @@ use scope::Kept;
 use securities::Spans;
 use snapshot::Day;
 
-pub use build::{Build, BuildInput, stocks};
 pub use error::{MergeError, Result, Stop};
 pub use flags::{CHECKS, CONFLICTS, Check, KINDS};
+pub use histories::{Histories, HistoryInput};
 pub use rederive::rederive;
 pub use refill::Refill;
+pub use scope::Wanted;
 
 /// The raw answers a merge reads, as wq-source gives them.
 #[derive(Debug, Clone, Default)]
@@ -210,7 +212,27 @@ pub fn plan(store: &Store, raw: &RawInput, params: &Params) -> Result<Plan> {
         overrides,
     };
     let base = Base::of(store)?;
-    conclude(base, merged, record, (&rows, &dropped), Some(&source), (reason, meta))
+    let written = Written {
+        rows: &rows,
+        ranges: None,
+        dropped: &dropped,
+    };
+    conclude(base, merged, record, written, Some(&source), (reason, meta))
+}
+
+/// The cells a merge wrote: its calendar rows, of each column only those in its range (None: all), and those among
+/// them whose bar a rule dropped.
+pub(crate) struct Written<'a> {
+    pub rows: &'a [usize],
+    pub ranges: Option<&'a [Range<usize>]>,
+    pub dropped: &'a HashSet<(usize, usize)>,
+}
+
+impl Written<'_> {
+    /// Whether the merge wrote column col on row, one of its rows.
+    fn has(&self, row: usize, col: usize) -> bool {
+        self.ranges.is_none_or(|ranges| ranges[col].contains(&row))
+    }
 }
 
 /// What the merge's end reads of the version merged into.
@@ -258,7 +280,7 @@ pub(crate) fn conclude(
     base: Base,
     merged: Merged,
     mut record: Vec<Issue>,
-    (rows, dropped): (&[usize], &HashSet<(usize, usize)>),
+    written: Written,
     source: Option<&str>,
     (reason, meta): (Reason, serde_json::Value),
 ) -> Result<Plan> {
@@ -282,10 +304,17 @@ pub(crate) fn conclude(
     };
     let state = source.map(|source| audit::adjustment(&version, source));
     if let Some(source) = source {
-        record.extend(audit::status_conflicts(&version, rows, dropped, source));
+        record.extend(audit::status_conflicts(&version, &written, source));
     }
-    let written: HashSet<String> = rows.iter().map(|&r| iso(calendar[r])).collect();
-    let mut issues = assembled(base.issues, &record, state.as_deref(), &written);
+    let days: HashMap<String, usize> = written.rows.iter().map(|&r| (iso(calendar[r]), r)).collect();
+    let column: HashMap<&str, usize> = axis.iter().enumerate().map(|(c, code)| (code.as_str(), c)).collect();
+    let rewritten = |i: &Issue| {
+        days.get(&i.date).is_some_and(|&row| {
+            let col = column.get(i.code.as_str());
+            col.is_some_and(|&col| written.has(row, col))
+        })
+    };
+    let mut issues = assembled(base.issues, &record, state.as_deref(), &rewritten);
     let (derived, breaches) = derived(&mut grids, (&calendar, &axis), &securities, &issues, &overrides)?;
     let version = Version {
         calendar: &calendar,
@@ -485,11 +514,22 @@ fn clear_early(
     issues
 }
 
+/// The kind of a status row before its code's first bar.
+const BEFORE_FIRST_BAR: &str = "before_first_bar";
+
 /// The row of a status before its code's first bar, first the day of that bar.
 fn before_first_bar(code: &str, day: i32, first: Json, tradestatus: i8, source: &str) -> Issue {
     let detail = dumps(&[("first_date", first), ("tradestatus", Json::Int(tradestatus.into()))]);
-    let kind = ("before_first_bar", "status_dropped");
-    issue("daily_status", code, day, kind.0, kind.1, Some(detail), source)
+    let action = "status_dropped";
+    issue(
+        "daily_status",
+        code,
+        day,
+        BEFORE_FIRST_BAR,
+        action,
+        Some(detail),
+        source,
+    )
 }
 
 fn day_of(calendar: &[i32], row: Option<usize>) -> Json {
@@ -631,13 +671,18 @@ fn cells(dropped: &HashSet<(&str, i32)>, column: &HashMap<&str, usize>, calendar
 }
 
 /// The version's rows without the limit check's, the adjustment rows when state recomputes them, the status conflicts
-/// of the days written or the keys record has; then record and the recomputed state.
-fn assembled(base: Vec<Issue>, record: &[Issue], state: Option<&[Issue]>, written: &HashSet<String>) -> Vec<Issue> {
+/// of the cells rewritten or the keys record has; then record and the recomputed state.
+fn assembled(
+    base: Vec<Issue>,
+    record: &[Issue],
+    state: Option<&[Issue]>,
+    rewritten: &dyn Fn(&Issue) -> bool,
+) -> Vec<Issue> {
     let keys: HashSet<_> = record.iter().map(Issue::key).collect();
     let recomputed = |i: &Issue| {
         (state.is_some() && STATE.contains(&i.kind.as_str()))
             || i.kind == limit::KIND
-            || (i.kind == audit::CONFLICT && written.contains(&i.date))
+            || (i.kind == audit::CONFLICT && rewritten(i))
     };
     let mut issues: Vec<Issue> = base
         .into_iter()

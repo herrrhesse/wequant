@@ -1,21 +1,23 @@
-//! How much memory and time a first build of every stock takes, and an update of one day on it, on made-up data.
+//! How much memory and time the merges of a data directory of every stock take, on made-up data: a first build of the
+//! last days, the year before them, a scope made wider from one stock in eight to all, an update of one day.
 //!
 //! Run: cargo run --release -p wq-data --example whole_market -- <new dir> [days] [stocks]
 //! Defaults: 1215 days (5 years) and 5600 stocks (at most 6000), one in eight of them listed on the way. The histories
-//! are made and fed one at a time, as a build reads them from its downloads. Prints JSON per stage: its seconds
+//! are made and fed one at a time, as a merge reads them from its downloads. Prints JSON per stage: its seconds
 //! (without those of making the data) and, on Linux, the most memory the process held during it, in MB.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use wq_data::merge::{self, Build, BuildInput, Params, RawInput};
+use wq_data::merge::{self, Histories, HistoryInput, Params, RawInput};
 use wq_source::Table;
 use wq_store::Store;
 use wq_store::date::{iso, parse_iso};
 use wq_store::scope::Scope;
 
+const CLIENT: &str = "0.9.4";
 const HISTORY: [&str; 12] = [
     "date",
     "code",
@@ -67,32 +69,12 @@ fn main() {
     let (days, stocks) = (weekdays(number(1, 1215) + 1), number(2, 5600));
     let (&new, days) = days.split_last().unwrap();
     let mut market = Market::new(stocks, days);
-
-    let input = BuildInput {
-        client: "0.9.4".into(),
-        stock_basic: market.basic(),
-        ..BuildInput::default()
-    };
-    let mut stage = Stage::start("feed");
-    let mut build = Build::begin(&root, &Scope::every_stock(), days, input).unwrap();
-    let codes = build.stocks().to_vec();
-    assert_eq!(codes.len(), stocks);
-    for at in 0..stocks {
-        let history = stage.apart(|| market.history(at, days));
-        build.stock(&market.stocks[at].code, &history).unwrap();
-    }
-    stage.end();
-    let factors: BTreeMap<String, Table> = (0..stocks).map(|at| market.factors(at, days)).collect();
-    let stage = Stage::start("finish");
-    let plan = build.finish(&factors).unwrap();
-    let issues: usize = plan.added.values().sum();
-    stage.end();
-    let stage = Stage::start("commit");
-    merge::commit(&root, plan, None).unwrap();
-    stage.end();
+    widened(&mut market, &root.join("part"), days);
+    let root = root.join("whole");
+    in_two_pieces(&mut market, &root, days);
 
     let raw = RawInput {
-        client: "0.9.4".into(),
+        client: CLIENT.into(),
         snapshots: BTreeMap::from([(new, market.snapshot(new))]),
         ..RawInput::default()
     };
@@ -100,22 +82,65 @@ fn main() {
         days: vec![new],
         factor_codes: Vec::new(),
     };
-    let stage = Stage::start("update");
+    let stage = Stage::start("update".into());
     let plan = merge::plan(&Store::open(&root).unwrap(), &raw, &params).unwrap();
     merge::commit(&root, plan, None).unwrap();
     stage.end();
-    println!("{}", json!({ "days": days.len(), "stocks": stocks, "issues": issues }));
+    println!("{}", json!({ "days": days.len(), "stocks": stocks }));
+}
+
+/// A build of one stock in eight, then the others over all the days.
+fn widened(market: &mut Market, root: &Path, days: &[i32]) {
+    let eighth = market.stocks.iter().step_by(8).map(|stock| stock.code.clone());
+    let eighth = Scope::new(false, &[], &eighth.collect::<Vec<_>>()).unwrap();
+    let build = Histories::first_build(root, &eighth, days, market.input()).unwrap();
+    fill("build of an eighth", build, market, root);
+    let store = Store::open(root).unwrap();
+    let every = (&Scope::every_stock(), "every stock");
+    let wider = Histories::widening(&store, every, days[0], (market.basic(), CLIENT)).unwrap();
+    fill("wider scope", wider, market, root);
+}
+
+/// A build of every stock without its first year (or half), then that.
+fn in_two_pieces(market: &mut Market, root: &Path, days: &[i32]) {
+    let (year, later) = days.split_at(243.min(days.len() / 2));
+    let build = Histories::first_build(root, &Scope::every_stock(), later, market.input()).unwrap();
+    fill("build", build, market, root);
+    let store = Store::open(root).unwrap();
+    let earlier = Histories::earlier(&store, year, market.input()).unwrap();
+    fill("a year before", earlier, market, root);
+}
+
+/// Feed a merge its histories and commit it.
+fn fill(name: &str, mut histories: Histories, market: &mut Market, root: &Path) {
+    let wanted = histories.stocks().to_vec();
+    let place: BTreeMap<String, usize> = (0..).zip(&market.stocks).map(|(at, s)| (s.code.clone(), at)).collect();
+    let mut stage = Stage::start(format!("{name}: feed"));
+    for stock in &wanted {
+        let history = stage.apart(|| market.history(place[&stock.code], (stock.first, stock.last)));
+        histories.stock(&stock.code, &history).unwrap();
+    }
+    stage.end();
+    let factors: BTreeMap<String, Table> = wanted.iter().map(|s| market.factors(place[&s.code])).collect();
+    let stage = Stage::start(format!("{name}: finish"));
+    let plan = histories.finish(&factors).unwrap();
+    let issues: usize = plan.added.values().sum();
+    stage.end();
+    let stage = Stage::start(format!("{name}: commit"));
+    merge::commit(root, plan, None).unwrap();
+    stage.end();
+    println!("{}", json!({ "merge": name, "stocks": wanted.len(), "issues": issues }));
 }
 
 /// A stage's clock and peak: made-up data made in between is timed apart.
 struct Stage {
-    name: &'static str,
+    name: String,
     began: Instant,
     apart: Duration,
 }
 
 impl Stage {
-    fn start(name: &'static str) -> Stage {
+    fn start(name: String) -> Stage {
         let _ = std::fs::write("/proc/self/clear_refs", "5"); // the peak counts from here (Linux)
         Stage {
             name,
@@ -152,6 +177,7 @@ struct Stock {
 }
 
 struct Market {
+    days: Vec<i32>,
     stocks: Vec<Stock>,
     listed: Vec<String>,
     seed: u64,
@@ -173,6 +199,7 @@ impl Market {
         let half = stocks / 2;
         let codes = shanghai.take(half).chain(shenzhen.take(stocks - half));
         let mut market = Market {
+            days: days.to_vec(),
             stocks: Vec::new(),
             listed: Vec::new(),
             seed: 7,
@@ -248,9 +275,26 @@ impl Market {
         ]
     }
 
-    fn history(&mut self, at: usize, days: &[i32]) -> Table {
-        let rows = (self.stocks[at].first..days.len()).map(|t| {
-            let mut row = vec![iso(days[t]), self.stocks[at].text.clone()];
+    /// What a first build or a backfill reads besides the histories.
+    fn input(&self) -> HistoryInput {
+        HistoryInput {
+            client: CLIENT.into(),
+            stock_basic: self.basic(),
+            ..HistoryInput::default()
+        }
+    }
+
+    /// The stock's rows from first to last.
+    fn history(&mut self, at: usize, (first, last): (i32, i32)) -> Table {
+        let listed = self.days[self.stocks[at].first];
+        let days: Vec<i32> = self
+            .days
+            .iter()
+            .copied()
+            .filter(|&d| d >= first.max(listed) && d <= last)
+            .collect();
+        let rows = days.into_iter().map(|day| {
+            let mut row = vec![iso(day), self.stocks[at].text.clone()];
             row.extend(self.bar(at));
             row.push("0".into());
             row
@@ -282,20 +326,20 @@ impl Market {
     }
 
     /// The factor table of a stock with an event a year.
-    fn factors(&self, at: usize, days: &[i32]) -> (String, Table) {
+    fn factors(&self, at: usize) -> (String, Table) {
         let stock = &self.stocks[at];
         let factor = |k: usize| format!("{:.6}", 1.0 + 0.02 * k as f64);
         let row = |(k, t): (usize, usize)| {
             [
                 stock.text.clone(),
-                iso(days[t]),
+                iso(self.days[t]),
                 "1.000000".into(),
                 factor(k),
                 factor(k),
             ]
             .to_vec()
         };
-        let rows = (0..days.len()).step_by(243).enumerate().map(row).collect();
+        let rows = (0..self.days.len()).step_by(243).enumerate().map(row).collect();
         (stock.code.clone(), table(&FACTORS, rows))
     }
 }
