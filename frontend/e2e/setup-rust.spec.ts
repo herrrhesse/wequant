@@ -19,7 +19,7 @@ const settings = () => env("WQ_RUST_SETTINGS_EMPTY");
 const defaultFolder = () => join(env("WQ_RUST_USER_HOME"), "WeQuant");
 const saved = () => JSON.parse(readFileSync(settings(), "utf8")) as { home?: string };
 
-// The estimate and the rest of the setup are not ported yet: Chrome logs their 422.
+// A folder refused, and what the rest of the setup asks that is not ported yet: Chrome logs their 422.
 test.use({ baseURL: env("WQ_EMPTY_URL") || undefined, allowConsole: [/status of 422/] });
 
 test.beforeEach(() => {
@@ -101,8 +101,7 @@ test("App 首次启动 on wq-service: a folder inside one of the App's own (--pr
   mkdirSync(inside, { recursive: true });
   await app(page);
   await choose(page, inside);
-  // The backend's hint when it gives one, else the refusal's code in the labels' words; the estimate, not ported yet,
-  // says so in an alert of its own.
+  // The backend's hint when it gives one, else the refusal's code in the labels' words.
   const why = await page.evaluate(async (path) => {
     const app = (window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
     try {
@@ -147,4 +146,33 @@ test("App 首次启动 on wq-service: the App's own data with a trading calendar
     if (kept) writeFileSync(file, kept);
     else rmSync(file, { force: true });
   }
+});
+
+test("App 首次启动 on wq-service: its estimate of the build and of the earlier history is what the disk's room is compared with", async ({ page }) => {
+  // The disk is as it is, so its free space is given here: room for the build, and none for the history after it.
+  const estimates = new Map<number, { bytes: number; history_bytes: number }>();
+  page.on("response", async (r) => {
+    if (r.url().endsWith("/api/data_build_estimate") && r.ok()) {
+      const e = (await r.json()) as { years: number; scope: { indexes: string[] }; bytes: number; history_bytes: number };
+      if (e.scope.indexes.length === 2) estimates.set(e.years, e);
+    }
+  });
+  const MB = 1024 ** 2;
+  await page.route("**/api/folder_check", async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, json: { ...((await res.json()) as object), free_bytes: 400 * MB } });
+  });
+  await app(page);
+  const warning = page.getByRole("note", { name: "磁盘空间" });
+  await expect(facts(page)).toContainText("400.0 MB 可用");
+  await expect(warning).toContainText("建库加上补齐更早的历史预计要占约");
+  await expect(warning).toContainText("或者先不补更早的历史。");
+  const { bytes, history_bytes } = estimates.get(3)!;
+  expect(bytes).toBeLessThan(400 * MB);
+  expect(bytes + history_bytes).toBeGreaterThan(400 * MB);
+  const said = /预计要占约 ([\d.]+) (MB|GB)，/.exec((await warning.textContent())!)!;
+  const shown = Number(said[1]) * (said[2] === "GB" ? 1024 : 1) * MB;
+  expect(Math.abs(shown / (bytes + history_bytes) - 1)).toBeLessThan(0.01);
+  await page.getByRole("checkbox", { name: /^建好后在后台补齐到/ }).uncheck();
+  await expect(warning).toHaveCount(0);
 });
