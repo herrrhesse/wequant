@@ -62,7 +62,7 @@ fn first_day(today: i32, years: u32) -> i32 {
     days_from_civil(year - years as i32, month, day) + 1
 }
 
-/// Whether any stock's history over the plan's days is downloaded.
+/// Whether any stock's history over the plan's days is downloaded. An index's has other fields, and so another name.
 fn has_a_history(root: &Path, plan: &BuildPlan) -> bool {
     let files = RawCache::in_data_dir(root);
     let (first, last) = (iso(plan.first), iso(plan.last));
@@ -70,17 +70,16 @@ fn has_a_history(root: &Path, plan: &BuildPlan) -> bool {
         .into_iter()
         .flatten()
         .flatten();
-    let codes = folders.filter_map(|folder| from_baostock(folder.file_name().to_str()?));
-    let is_index = |code: &String| source::INDEXES.iter().any(|(index, _)| index == code);
-    codes
-        .filter(|code| !is_index(code))
-        .any(|code| files.has(&source::bars(&code, &HISTORY_FIELDS, &first, &last)))
+    let mut codes = folders.filter_map(|folder| from_baostock(folder.file_name().to_str()?));
+    codes.any(|code| files.has(&source::bars(&code, &HISTORY_FIELDS, &first, &last)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::merge::INDEX_FIELDS;
     use wq_store::date::parse_iso;
+    use wq_store::scope::Scope;
 
     #[test]
     fn a_build_is_of_whole_years_up_to_today() {
@@ -97,5 +96,43 @@ mod tests {
                 "{years} up to {today}"
             );
         }
+    }
+
+    /// No calendar is there: every weekday counts. The build before ended on a Monday; 50 weeks later there are 250.
+    #[test]
+    fn a_build_keeps_its_days_while_an_update_can_add_those_since_and_its_downloads_are_of_the_years() {
+        const DAY: i64 = 86_400;
+        let root = std::env::temp_dir().join(format!("wq-plan-{}", std::process::id()));
+        let monday = parse_iso("2026-01-05").unwrap();
+        let noon = |days: i32| i64::from(monday + days) * DAY + 4 * 3600;
+        let asked = |years| Asked {
+            years,
+            scope: Scope::new(true, &[], &[]).unwrap(),
+            pool_name: None,
+        };
+        let (before, _) = plan(&root, None, &asked(1), noon(1));
+        assert_eq!(before.last, monday);
+        let after = |years, days: i32| {
+            let left = Some(Unfinished::Downloading(Some(before.clone())));
+            let (plan, restarted) = plan(&root, left, &asked(years), noon(days));
+            (plan.last - monday, plan.first == before.first, restarted)
+        };
+        let (first, last) = (iso(before.first), iso(before.last));
+        let download = |code, fields: &[&str]| {
+            let files = RawCache::in_data_dir(&root);
+            files.put(&source::bars(code, fields, &first, &last), &[]).unwrap();
+        };
+        download("000300.SH", &INDEX_FIELDS);
+        assert_eq!(after(1, 2), (1, false, None), "no stock is downloaded yet");
+        download("600000.SH", &HISTORY_FIELDS);
+        assert_eq!(after(1, 2), (0, true, None));
+        assert_eq!(after(3, 2), (1, false, None), "of other years");
+        assert_eq!(
+            after(1, 350),
+            (0, true, None),
+            "249 days have closed: the 350th has not"
+        );
+        assert_eq!(after(1, 351), (350, false, Some(Restarted::Old)));
+        fs::remove_dir_all(&root).unwrap();
     }
 }

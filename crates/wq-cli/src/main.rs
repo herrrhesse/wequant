@@ -56,7 +56,8 @@ enum Command {
         #[arg(long, default_value_t = 2, requires = "dir")]
         days: usize,
         /// Without a directory: how many stocks there are. Every weekday is a trading day.
-        #[arg(long, default_value_t = 40, value_parser = clap::value_parser!(u16).range(3..=6000), conflicts_with = "dir")]
+        #[arg(long, default_value_t = 40, conflicts_with = "dir")]
+        #[arg(value_parser = clap::value_parser!(u16).range(3..=6000))]
         stocks: u16,
     },
     /// List every operation of the contract, the App's own included, by name: a JSON array of {"name", "ported"} on

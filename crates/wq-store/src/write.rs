@@ -565,8 +565,8 @@ pub(crate) fn write_manifest(root: &Path, manifest: &Manifest) -> Result<()> {
     write_atomic(root, &root.join(MANIFEST), &text)
 }
 
-/// A content-addressed data file at rel: written unless it is already there with these bytes. One of that name is not the
-/// writer's, whatever is in it.
+/// A content-addressed data file at rel: written unless it is already there with these bytes. One of that name is not
+/// the writer's, whatever is in it.
 fn store(root: &Path, (until, made): (&Until, &mut Made), rel: &str, bytes: &[u8]) -> Result<()> {
     if (until.0)() {
         return Err(Error::Stopped);

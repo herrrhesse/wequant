@@ -1,5 +1,5 @@
-//! The first build (wequant.data.build): the last years of the stocks a scope picks, from BaoStock into a data directory
-//! without any data, as its first version; then the days since, as an update adds them.
+//! The first build (wequant.data.build): the last years of the stocks a scope picks, from BaoStock into a data
+//! directory without any data, as its first version; then the days since, as an update adds them.
 //!
 //! Each stock costs one request for its days and one for its factors, so a build takes hours. Every answer is kept, and
 //! build.json says which days they are of: one cut short anywhere goes on where it was, and makes the version it would

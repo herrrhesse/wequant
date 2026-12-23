@@ -159,9 +159,9 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
     (
         "BuildResult",
         "text",
-        "what a page says of a build besides its status: listed stocks BaoStock has no data of, the days since that are \
-         not added and why, the build before that was completed instead, downloads that were not used, a stock pool \
-         that was not saved. Python says nothing of the first, and has none of the others",
+        "what a page says of a build besides its status: listed stocks BaoStock has no data of, the days since that \
+         are not added and why, the build before that was completed instead, downloads that were not used, a stock \
+         pool that was not saved. Python says nothing of the first, and has none of the others",
     ),
     (
         "BuildEstimate",
@@ -282,8 +282,8 @@ pub const DIFFERENT_FIELDS: &[(&str, &str, &str)] = &[
 pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     (
         "not_a_choice",
-        "a number of years beyond 64 bits (2**63) in data build, data build-estimate and setup save: Python cannot read \
-         the integer (wrong_type); the App says that the choices are 1, 3 and 5, as for any other wrong number",
+        "a number of years beyond 64 bits (2**63) in data build, data build-estimate and setup save: Python cannot \
+         read the integer (wrong_type); the App says that the choices are 1, 3 and 5, as for any other wrong number",
     ),
     (
         "not_json",
@@ -567,11 +567,11 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
         "first_build",
         "data build makes the version of the years up to yesterday, not up to today's close, and then adds the days \
          since as data update does: a stock asked for before BaoStock published a day would lack that day for good. A \
-         build cut short goes on with its own days while the same years are asked for (docs/app-format.md, build.json), \
-         so that no stock is asked for again on a later day; Python begins anew. One that lacked only manifest.json is \
-         completed as it was asked for, whatever is asked for now. Nothing after the first version fails the build: \
-         the days since that did not come, or a stock pool that was not saved, are in its text, where Python fails or \
-         does not add them. requests counts those of the whole job",
+         build cut short goes on with its own days while the same years are asked for (docs/app-format.md, \
+         build.json), so that no stock is asked for again on a later day; Python begins anew. One that lacked only \
+         manifest.json is completed as it was asked for, whatever is asked for now. Nothing after the first version \
+         fails the build: the days since that did not come, or a stock pool that was not saved, are in its text, \
+         where Python fails or does not add them. requests counts those of the whole job",
     ),
     (
         "unknown_pool",
@@ -581,8 +581,8 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     ),
     (
         "no_data",
-        "data build of a list of stocks of the Beijing exchange alone, of which BaoStock has no data: the App refuses it \
-         before it connects; Python asks BaoStock for each and answers not_published",
+        "data build of a list of stocks of the Beijing exchange alone, of which BaoStock has no data: the App refuses \
+         it before it connects; Python asks BaoStock for each and answers not_published",
     ),
     (
         "no_data",
@@ -615,14 +615,15 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          storage cleanup where a version that stays does not read, as nothing tells then which files are needed: \
          nothing is deleted. Nor is anything where such a version lacks a file, which Python's storage cleanup does not \
          look at, or where data files are there but neither manifest.json nor a version, which Python deletes; storage \
-         usage answers there, with nothing free. Data build in such a folder, or in one whose data does not read, would \
-         write beside what may be restored: it is refused, where Python builds or answers exists. A data root with versions but no manifest.json is refused by all of these in the folder check's \
-         words, to restore the file from a backup, where Python says that no version is kept (version_not_kept) or \
-         answers as without a current one (expr indicators, storage usage and cleanup). Sound data fails Python too \
-         (INTERNAL) where a delisted stock never traded, in data delistings: the App answers, its last close null. A \
-         published trading calendar that does not read fails Python too (INTERNAL): the App refuses strategy schedule \
-         and formula trial of weeks or months, which need the day after the data's last; data status answers, \
-         next_trading_day null, and the folder check names the file",
+         usage answers there, with nothing free. Data build in such a folder, or in one whose data does not read, \
+         would write beside what may be restored: it is refused, where Python builds or answers exists. A data root \
+         with versions but no manifest.json is refused by all of these in the folder check's words, to restore the \
+         file from a backup, where Python says that no version is kept (version_not_kept) or answers as without a \
+         current one (expr indicators, storage usage and cleanup). Sound data fails Python too (INTERNAL) where a \
+         delisted stock never traded, in data delistings: the App answers, its last close null. A published trading \
+         calendar that does not read fails Python too (INTERNAL): the App refuses strategy schedule and formula \
+         trial of weeks or months, which need the day after the data's last; data status answers, next_trading_day \
+         null, and the folder check names the file",
     ),
     (
         "no_job_queue",

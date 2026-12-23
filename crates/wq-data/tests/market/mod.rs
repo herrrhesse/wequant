@@ -597,8 +597,8 @@ pub fn market() -> Market {
     }
 }
 
-/// The market with one change of the index's members before each day an update of any length, or a build, asks for its list: the
-/// first of January's and its own last. 000010.SZ and 600060.SH come in new.
+/// The market with one change of the index's members before each day an update of any length, or a build, asks for its
+/// list: the first of January's and its own last. 000010.SZ and 600060.SH come in new.
 pub fn monthly() -> Market {
     let always = ["600010.SH", "600020.SH", "600030.SH", "000020.SZ"];
     let list = |more: &[&'static str]| [&always[..], more].concat();

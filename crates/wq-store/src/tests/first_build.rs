@@ -86,7 +86,23 @@ fn a_first_build_whose_manifest_is_refused_has_its_plan_back() {
     );
 }
 
-/// As one another program holds open on Windows; the next commit takes it away.
+#[cfg(windows)]
+#[test]
+fn a_plan_another_program_holds_open_fails_no_commit() {
+    use std::os::windows::fs::OpenOptionsExt;
+    const SHARE_READ: u32 = 1;
+    let (dir, sample) = (TempDir::new("plan-open"), Sample::new(17));
+    plan().write(dir.path()).unwrap();
+    let file = dir.path().join(BUILD);
+    let open = fs::OpenOptions::new().read(true).share_mode(SHARE_READ).open(&file);
+    build(dir.path(), &sample, Stop::Never).unwrap();
+    assert!(file.exists());
+    drop(open.unwrap());
+    sample.commit(dir.path(), "daily_update");
+    assert!(!file.exists());
+}
+
+/// Nor read; the next commit takes it away.
 #[test]
 fn a_plan_that_cannot_be_deleted_fails_no_commit() {
     let dir = TempDir::new("plan-stays");
@@ -108,20 +124,22 @@ fn a_plan_that_cannot_be_deleted_fails_no_commit() {
     assert!(!dir.path().join(BUILD).exists());
 }
 
+/// What happened to one of the version's files.
+type Damage = fn(&Path) -> std::io::Result<()>;
+
 /// What is in the folder beside the version's data files, and what that says without a manifest.json: with downloads,
 /// and without.
 #[test]
 fn a_first_build_is_told_from_data_that_lost_its_records() {
     const NEWER: &str = r#"{"format": 2}"#;
     let sample = Sample::new(17);
-    let made = |build_json: Option<&str>, versions: &[u64], reason: &str, whole: bool| {
+    let whole = |_: &Path| Ok(());
+    let made = |build_json: Option<&str>, versions: &[u64], reason: &str, damage: Damage| {
         let dir = TempDir::new("told");
         sample.commit(dir.path(), reason);
         fs::remove_file(dir.path().join("manifest.json")).unwrap();
-        if !whole {
-            let calendar = fs::read_dir(dir.path().join("axis")).unwrap().next().unwrap().unwrap();
-            fs::remove_file(calendar.path()).unwrap();
-        }
+        let mut axes = fs::read_dir(dir.path().join("axis")).unwrap();
+        damage(&axes.next().unwrap().unwrap().path()).unwrap();
         let first = fs::read(dir.path().join("versions/1.json")).unwrap();
         fs::remove_file(dir.path().join("versions/1.json")).unwrap();
         for id in versions {
@@ -154,7 +172,7 @@ fn a_first_build_is_told_from_data_that_lost_its_records() {
         };
         [say(true), say(false)]
     };
-    let first = |build_json, versions: &[u64]| made(build_json, versions, "first_build", true);
+    let first = |build_json, versions: &[u64]| made(build_json, versions, "first_build", whole);
     assert_eq!(first(Some("plan"), &[]), ["its plan"; 2]);
     assert_eq!(first(Some("plan"), &[1]), ["version 1"; 2]);
     assert_eq!(first(None, &[1]), ["version 1"; 2]);
@@ -172,11 +190,15 @@ fn a_first_build_is_told_from_data_that_lost_its_records() {
     assert_eq!(first(Some(NEWER), &[]), ["newer"; 2]);
     assert_eq!(first(Some(NEWER), &[1]), ["newer"; 2]);
 
-    let lacking = |build_json| made(build_json, &[1], "first_build", false);
-    assert_eq!(lacking(Some("plan")), ["its plan"; 2]);
-    assert_eq!(lacking(Some("no json")), ["a build", "none"]);
-    assert_eq!(lacking(None), ["none"; 2]);
-    assert_eq!(made(Some("plan"), &[1], "daily_update", true), ["none"; 2]);
+    let gone: Damage = |file| fs::remove_file(file);
+    let cut_off: Damage = |file| fs::write(file, b"half");
+    for damage in [gone, cut_off] {
+        let lacking = |build_json| made(build_json, &[1], "first_build", damage);
+        assert_eq!(lacking(Some("plan")), ["its plan"; 2]);
+        assert_eq!(lacking(Some("no json")), ["a build", "none"]);
+        assert_eq!(lacking(None), ["none"; 2]);
+    }
+    assert_eq!(made(Some("plan"), &[1], "daily_update", whole), ["none"; 2]);
 }
 
 #[test]

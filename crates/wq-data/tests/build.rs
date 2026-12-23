@@ -169,6 +169,32 @@ fn a_last_day_published_while_the_stocks_are_downloaded_is_missing_of_none() {
     assert_eq!(ends, BTreeSet::from([day(T - 2), day(T - 1)]));
 }
 
+/// The stocks downloaded before the pause lack the day that was published during it.
+#[test]
+fn a_build_that_took_an_earlier_last_day_goes_on_with_that_one() {
+    let exchange = Exchange::of(monthly());
+    exchange.publish(T - 2);
+    let (home, from) = (Home::empty(&exchange.market), sent(&exchange));
+    let stopped = exchange.build_for(&home, T, &index_and_list(), Listener::stopping(60));
+    assert!(matches!(stopped, Err(Failure::Stopped)), "{stopped:?}");
+    let had = stocks_asked(&exchange, from);
+    assert!(had.len() > 1, "{had:?}");
+    exchange.publish(DAYS - 1);
+    let then = sent(&exchange);
+    let done = exchange.build_for(&home, T, &index_and_list(), Arc::<Listener>::default());
+    assert_eq!(
+        done.unwrap().since.unwrap().unwrap().days,
+        [exchange.market.days[T - 1]]
+    );
+    let again = stocks_asked(&exchange, then);
+    let twice = again
+        .keys()
+        .find(|key| had.contains_key(*key) && key.starts_with(HISTORIES));
+    assert_eq!(twice, None);
+    let whole = Home::built(&exchange.market, &index_and_list(), 0..T).holds();
+    assert_same(&home, &whole, "published during the pause");
+}
+
 #[test]
 fn a_build_asked_for_again_with_another_scope_keeps_its_days_and_downloads() {
     let exchange = Exchange::of(monthly());
@@ -316,6 +342,45 @@ fn a_build_waits_for_baostock_as_long_as_it_gets_on() {
     assert_eq!(waits(&listener), [1, 2, 3, 4, 5]);
 }
 
+/// Does not wait a minute.
+struct Impatient;
+
+impl Watch for Impatient {
+    fn report(&self, _: Step) {}
+
+    fn wait(&self, time: Duration) -> bool {
+        time < Duration::from_secs(60)
+    }
+
+    fn commit(&self) -> Option<Box<dyn Any>> {
+        Some(Box::new(()))
+    }
+}
+
+#[test]
+fn a_build_stopped_while_it_waits_for_baostock_asks_no_more() {
+    let exchange = Exchange::of(monthly());
+    let home = Home::empty(&exchange.market);
+    exchange.server.fault(Fault::new(HISTORIES, Action::Close).times(4));
+    let stopped = exchange.build_for(&home, T, &list(), Arc::new(Impatient));
+    assert!(matches!(stopped, Err(Failure::Stopped)), "{stopped:?}");
+    let asked = exchange.server.requests();
+    assert_eq!(asked.iter().filter(|request| request.method() == HISTORIES).count(), 4);
+}
+
+/// Another program goes on using the account: waiting for it would only take the login from each other.
+#[test]
+fn a_login_taken_twice_ends_a_build_without_a_wait() {
+    let exchange = Exchange::of(monthly());
+    let home = Home::empty(&exchange.market);
+    exchange.server.fault(Fault::new(HISTORIES, Action::Kick).times(2));
+    let ended = exchange.build_for(&home, T, &list(), Arc::new(Impatient));
+    assert!(
+        matches!(ended, Err(Failure::Source(wq_source::Error::TakenOver))),
+        "{ended:?}"
+    );
+}
+
 /// Another version of BaoStock's answers: the next build asks for that one alone.
 #[test]
 fn a_history_with_other_fields_is_asked_for_again() {
@@ -334,6 +399,22 @@ fn a_history_with_other_fields_is_asked_for_again() {
     let now = stocks_asked(&exchange, 0);
     let again: Vec<_> = had.keys().filter(|key| now.contains_key(*key)).collect();
     assert_eq!(again, [&format!("{HISTORIES} sh.600030")]);
+}
+
+/// Refused before the first stock.
+#[test]
+fn index_bars_with_other_fields_are_asked_for_again() {
+    let misnamed = Exchange::of(Market {
+        misnamed: true,
+        ..monthly()
+    });
+    let home = Home::empty(&misnamed.market);
+    let refused = misnamed.build_for(&home, T, &index(), Arc::<Listener>::default());
+    assert!(matches!(refused, Err(Failure::Rejected(_))), "{refused:?}");
+    assert!(stocks_asked(&misnamed, 0).is_empty());
+    Exchange::of(monthly())
+        .build_for(&home, T, &index(), Arc::<Listener>::default())
+        .unwrap();
 }
 
 #[test]

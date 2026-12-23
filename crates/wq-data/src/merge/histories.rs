@@ -101,8 +101,8 @@ impl Places {
     }
 }
 
-/// The stocks a first build of scope over days feeds, in its order, by the answers it begins with. A Stop when a table's
-/// fields are not its query's.
+/// The stocks a first build of scope over days feeds, in its order, by the answers it begins with. A Stop when a
+/// table's fields are not its query's.
 pub fn first_stocks(scope: &Scope, days: &[i32], input: &HistoryInput) -> Result<Vec<String>> {
     check_fields(Some(&input.stock_basic), &input.index_bars, lists(&input.members))?;
     let (first, last) = (days[0], days[days.len() - 1]);

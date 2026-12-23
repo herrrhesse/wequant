@@ -5,14 +5,16 @@ mod common;
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use common::{A_DATA_FILE, call, detail, files, folder, write};
 use serde_json::{Value, json};
-use wq_service::Context;
 use wq_service::jobs::Queue;
-use wq_source::fake::{Action, FakeServer, Fault};
-use wq_store::BUILD;
+use wq_service::{Context, events};
+use wq_source::fake::{Action, FakeServer, Fault, Received};
+use wq_store::scope::Scope;
+use wq_store::{BUILD, BuildPlan};
 
 /// The market's stocks are 600000.SH to 600005.SH and 002000.SZ to 002005.SZ, the first four of CSI 300.
 const STOCKS: usize = 12;
@@ -45,6 +47,12 @@ impl Setup {
         call(&self.context, operation, &request)
     }
 
+    /// Starts the build as a job: its id, as the operations take it.
+    fn start(&self, request: Value) -> Value {
+        let started = self.ask("jobs_start", json!({"kind": "data_build", "request": request}));
+        json!({"id": started["id"]})
+    }
+
     fn build(&self) -> Value {
         self.ask("data_build", listed(&["600000.SH", "002001.SZ"]))
     }
@@ -72,7 +80,8 @@ fn listed(stocks: &[&str]) -> Value {
 #[test]
 fn a_build_answers_what_it_made_with_the_days_since() {
     let mut setup = Setup::new("build-days");
-    setup.context.fresh.now = || "2026-01-06T11:00:00+00:00".into(); // Tuesday evening: a day has closed since yesterday
+    // Tuesday evening: a day has closed since yesterday.
+    setup.context.fresh.now = || "2026-01-06T11:00:00+00:00".into();
     let request = json!({"years": 1, "scope": {"indexes": ["000300.SH"], "stocks": ["002001.SZ"]}});
     let done = setup.ask("data_build", request);
     let status = setup.ask("data_status", json!({}));
@@ -114,6 +123,168 @@ fn a_data_root_with_data_is_not_built_again() {
     assert_eq!(setup.server.connections(), connections);
 }
 
+/// The time is Tuesday evening: a day has closed since the build's last one. The answer of that day's bars does not
+/// come.
+fn job_in_its_update(test: &str) -> (Setup, Value) {
+    let mut setup = Setup::new(test);
+    setup.context.fresh.now = || "2026-01-06T11:00:00+00:00".into();
+    const BARS: &str = "query_history_k_data_plus";
+    setup
+        .server
+        .fault(Fault::new(BARS, Action::Stall).with_field("2026-01-06"));
+    let request = listed(&["600000.SH", "002001.SZ"]);
+    let id = setup.start(request);
+    waited(|| {
+        let requests = setup.server.requests();
+        let of_the_day = |request: &&Received| request.fields.iter().any(|field| field == "2026-01-06");
+        requests
+            .iter()
+            .filter(of_the_day)
+            .any(|request| request.method() == BARS)
+    });
+    (setup, id)
+}
+
+/// The job once it has ended, and the text of its result.
+fn built_all_the_same(setup: &Setup, id: &Value) {
+    waited(|| !setup.ask("jobs_show", id.clone())["ended_at"].is_null());
+    let job = setup.ask("jobs_show", id.clone());
+    assert_eq!((&job["state"], &job["fraction"]), (&json!("succeeded"), &json!(1.0)));
+    let result = setup.ask("jobs_result", id.clone());
+    assert_eq!(
+        (&result["status"], &result["last"]),
+        (&json!("built"), &json!("2026-01-05"))
+    );
+    let text = result["text"].as_str().unwrap();
+    assert!(text.contains("没有补上") && text.contains("下次更新"), "{text}");
+    assert!(result["pool_id"].is_string(), "{result}");
+}
+
+#[test]
+fn a_build_cancelled_once_its_version_is_there_has_succeeded() {
+    let (setup, id) = job_in_its_update("build-cancelled-late");
+    setup.ask("jobs_cancel", id.clone());
+    built_all_the_same(&setup, &id);
+}
+
+#[test]
+fn a_build_stopped_with_the_window_once_its_version_is_there_has_succeeded() {
+    let (setup, id) = job_in_its_update("build-closed-late");
+    assert!(setup.context.jobs.as_ref().unwrap().stop_all());
+    built_all_the_same(&setup, &id);
+}
+
+#[test]
+fn a_build_that_loses_baostock_once_its_version_is_there_has_succeeded() {
+    for (test, action, times) in [
+        ("build-lost-late", Action::Close, 4),
+        ("build-kicked-late", Action::Kick, 2),
+    ] {
+        let mut setup = Setup::new(test);
+        setup.context.fresh.now = || "2026-01-06T11:00:00+00:00".into();
+        let fault = Fault::new("query_history_k_data_plus", action).with_field("2026-01-06");
+        setup.server.fault(fault.times(times));
+        let id = setup.start(listed(&["600000.SH", "002001.SZ"]));
+        built_all_the_same(&setup, &id);
+        assert_eq!(setup.ask("data_status", json!({}))["update_due"], true);
+    }
+}
+
+/// A build cancelled at its second stock, then one that goes on with it and adds a day: every progress the page hears.
+#[test]
+fn the_share_done_that_a_page_hears_never_goes_back() {
+    let mut setup = Setup::new("build-progress");
+    setup.context.fresh.now = || "2026-01-06T11:00:00+00:00".into();
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let (hears, home) = (Arc::clone(&heard), setup.home.display().to_string());
+    events::listen(Box::new(move |job| {
+        if job.home.as_ref() == Some(&home) {
+            hears.lock().unwrap().push(serde_json::to_value(job).unwrap());
+        }
+    }));
+    let request = listed(&["600000.SH", "600001.SH", "002001.SZ"]);
+    let stall = Fault::new("query_history_k_data_plus", Action::Stall);
+    setup.server.fault(stall.with_field("sh.600001"));
+    let first = setup.start(request.clone());
+    let at = |job: &Value| job["stage"] == "build_stocks" && job["params"]["code"] == "600001.SH";
+    waited(|| at(&setup.ask("jobs_show", first.clone())));
+    setup.ask("jobs_cancel", first.clone());
+    waited(|| setup.ask("jobs_show", first.clone())["state"] == "cancelled");
+    let second = setup.start(request);
+    waited(|| setup.ask("jobs_show", second.clone())["state"] == "succeeded");
+    events::stop_listening();
+
+    let heard = heard.lock().unwrap();
+    let of = |id: &Value| {
+        heard
+            .iter()
+            .filter(|job| job["id"] == id["id"])
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let share = |job: &Value| job["fraction"].as_f64().unwrap();
+    for id in [&first, &second] {
+        let shares: Vec<f64> = of(id).iter().map(share).collect();
+        assert!(shares.is_sorted(), "{shares:?}");
+    }
+    let (before, after) = (of(&first), of(&second));
+    assert!((share(after.last().unwrap()) - 1.0).abs() < 1e-9);
+    assert!(after.iter().any(|job| job["stage"] == "update_commit"));
+    let there = |jobs: &[Value]| share(jobs.iter().find(|job| at(job)).unwrap());
+    assert!(
+        (there(&before) - there(&after)).abs() < 1e-9,
+        "what is downloaded counts"
+    );
+}
+
+/// The page that sets WeQuant up goes on with a build while another folder with data is in use.
+#[test]
+fn going_on_with_a_build_from_another_folder_leaves_that_folder_alone() {
+    let setup = Setup::new("build-from-elsewhere");
+    let base = setup.home.parent().unwrap();
+    let (other, unfinished) = (base.join("other"), base.join("unfinished"));
+    let mut context = setup.context.clone();
+    let ask = |context: &Context, operation: &str, request: Value| call(context, operation, &request);
+    context.home = Some(other.clone());
+    let built = ask(&context, "data_build", listed(&["600000.SH"]));
+    assert_eq!(built["status"], "built", "{built}");
+    (context.home, context.default_home) = (None, Some(base.join("default")));
+    let used = ask(&context, "data_use_home", json!({"path": other}));
+    assert_eq!(used["home"], json!(other), "{used}");
+    fs::create_dir(&unfinished).unwrap();
+    plan().write(&unfinished).unwrap();
+    assert_eq!(
+        ask(&context, "folder_check", json!({"path": unfinished}))["kind"],
+        "unfinished_build"
+    );
+
+    let before = files(&other);
+    let used = ask(&context, "data_use_home", json!({"path": unfinished, "empty_ok": true}));
+    assert_eq!(used["home"], json!(unfinished), "{used}");
+    let job = ask(
+        &context,
+        "jobs_start",
+        json!({"kind": "data_build", "request": listed(&["600000.SH"])}),
+    );
+    assert_eq!(job["home"], json!(unfinished));
+    let show = || ask(&context, "jobs_show", json!({"id": job["id"]}));
+    waited(|| show()["state"] == "succeeded");
+    assert_eq!(files(&other), before);
+    assert_eq!(ask(&context, "data_status", json!({}))["home"], json!(unfinished));
+}
+
+fn plan() -> BuildPlan {
+    let day = |text| wq_store::date::parse_iso(text).unwrap();
+    BuildPlan {
+        first: day("2025-01-08"),
+        last: day("2026-01-07"),
+        years: 1,
+        scope: Scope::new(false, &[], &["600000.SH".into()]).unwrap(),
+        pool_name: None,
+        started_at: "2026-01-08T01:00:00+00:00".into(),
+    }
+}
+
 /// BaoStock cannot be reached at the second stock; the user cancels while the build waits to ask again.
 #[test]
 fn a_build_cancelled_while_it_waits_leaves_a_folder_that_says_what_it_was_asked_for_and_is_built_on() {
@@ -124,8 +295,7 @@ fn a_build_cancelled_while_it_waits_leaves_a_folder_that_says_what_it_was_asked_
     let fault = Fault::new("query_history_k_data_plus", Action::Close).with_field("sh.600000");
     setup.server.fault(fault.times(4));
 
-    let started = setup.ask("jobs_start", json!({"kind": "data_build", "request": request}));
-    let id = json!({"id": started["id"]});
+    let id = setup.start(request.clone());
     let job = || setup.ask("jobs_show", id.clone());
     waited(|| job()["stage"] == "build_reconnect");
     setup.ask("jobs_cancel", id.clone());
@@ -244,7 +414,7 @@ fn a_version_completed_for_another_request_is_told_by_its_years_and_stocks() {
         for field in ["status", "version", "version_name", "first", "last", "days", "stocks"] {
             assert_eq!(done[field], built[field], "{field}");
         }
-        assert_eq!(done["pool_id"].is_string(), true, "the pool of the stocks built");
+        assert!(done["pool_id"].is_string(), "the pool of the stocks built");
         let text = done["text"].as_str().unwrap_or_default();
         assert_eq!(text.contains("最近 1 年") && text.contains("2 只"), told, "{text}");
     }
@@ -271,8 +441,18 @@ fn a_damaged_version_without_its_plan_is_not_said_to_be_built_on() {
     assert!(hint.contains("空文件夹") && !hint.contains("接着建"), "{hint}");
 }
 
+/// The folder a test makes is of kind, and a build there is refused with code and words.
+fn not_built_in(test: &str, make: impl Fn(&Path), (kind, code, words): (&str, &str, &str)) {
+    let setup = Setup::new(test);
+    make(&setup.home);
+    assert_eq!(setup.check()["kind"], kind);
+    let (name, detail) = setup.refused();
+    assert_eq!((name.as_str(), &detail["code"]), ("USAGE", &json!(code)));
+    assert!(detail["hint"].as_str().unwrap().contains(words), "{detail}");
+}
+
 #[test]
-fn a_folder_whose_data_does_not_open_is_not_built_in() {
+fn data_that_lost_its_manifest_and_its_versions_is_not_built_over() {
     let lost = |home: &Path| {
         let setup = Setup::new("build-lost-source");
         setup.build();
@@ -280,21 +460,21 @@ fn a_folder_whose_data_does_not_open_is_not_built_in() {
         fs::remove_file(home.join("manifest.json")).unwrap();
         fs::remove_dir_all(home.join("versions")).unwrap();
     };
+    let refused = ("incomplete", "data_root_incomplete", "没有版本记录");
+    not_built_in("build-lost", lost, refused);
+}
+
+#[test]
+fn the_python_version_s_data_is_not_built_over() {
     let python = |home: &Path| _ = write(&home.join("manifest.json"), br#"{"version": 1, "tables": {}}"#);
+    not_built_in("build-python", python, ("python_data", "python_data_root", "Python 版"));
+}
+
+#[test]
+fn what_a_newer_wequant_began_to_build_is_left_to_it() {
     let newer = |home: &Path| _ = write(&home.join(BUILD), br#"{"format": 99}"#);
-    let cases: [(&str, &dyn Fn(&Path), &str, &str); 3] = [
-        ("incomplete", &lost, "data_root_incomplete", "没有版本记录"),
-        ("python_data", &python, "python_data_root", "Python 版"),
-        ("incomplete", &newer, "data_root_incomplete", "请先更新桌面版"),
-    ];
-    for (n, (kind, make, code, words)) in cases.into_iter().enumerate() {
-        let setup = Setup::new(&format!("build-refused-{n}"));
-        make(&setup.home);
-        assert_eq!(setup.check()["kind"], kind, "{words}");
-        let (name, detail) = setup.refused();
-        assert_eq!((name.as_str(), &detail["code"]), ("USAGE", &json!(code)), "{words}");
-        assert!(detail["hint"].as_str().unwrap().contains(words), "{detail}");
-    }
+    let refused = ("incomplete", "data_root_incomplete", "请先更新桌面版");
+    not_built_in("build-newer", newer, refused);
 }
 
 /// A strategy or a pool saved before there was any data makes the folder one of other files.

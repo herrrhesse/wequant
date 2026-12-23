@@ -231,6 +231,37 @@ fn a_job_that_runs_when_stdin_ends_is_interrupted_and_can_be_started_again() {
     assert_eq!(again.close(), 0);
 }
 
+/// Only the first version's manifest was missing; the days since are what the job is at. The next WeQuant shows what
+/// came of it.
+#[test]
+fn a_build_whose_version_is_there_has_succeeded_when_stdin_ends() {
+    let app = App::with_data("close-built");
+    let data = app.0.join("data");
+    let days = wq_data::fake::after(&Store::open(&data).unwrap(), 2).unwrap();
+    let file = data.join("versions/1.json");
+    let mut version: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    version["reason"] = json!({"code": "first_build", "params": {}});
+    fs::write(&file, version.to_string()).unwrap();
+    fs::remove_file(data.join("versions/2.json")).unwrap();
+    fs::remove_file(data.join("manifest.json")).unwrap();
+    let server = FakeServer::answering(days);
+    server.fault(Fault::new("query_daily_history_k_AStock", Action::Stall));
+    let mut served = Served::asking(&app, &server);
+    served.call(
+        "jobs_start",
+        r#"{"kind": "data_build", "request": {"scope": {"all": true}}}"#,
+    );
+    served.job_at("update_snapshot");
+    assert_eq!(served.close(), 0);
+
+    let mut again = Served::asking(&app, &server);
+    assert_eq!(again.call("jobs_show", r#"{"id": 1}"#)["state"], "succeeded");
+    let result = again.call("jobs_result", r#"{"id": 1}"#);
+    assert_eq!(result["status"], "built", "{result}");
+    assert!(result["text"].as_str().unwrap().contains("下次更新"), "{result}");
+    assert_eq!(again.close(), 0);
+}
+
 #[test]
 fn a_line_that_is_no_request_ends_it_with_an_error() {
     for line in [
