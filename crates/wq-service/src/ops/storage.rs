@@ -30,13 +30,15 @@ const NOT_CLEANED: &str = "没有清理";
 pub fn settings_show(_: SettingsRequest, context: &Context) -> Answer<SettingsOut> {
     let (home, _) = home(context)?;
     let found = root_settings::load(&home).map_err(|what| closed(what, vec![]))?;
+    let (problems, problem_hints) = found.problems.into_iter().map(|p| (p.text, p.hint)).unzip();
     Ok(SettingsOut {
         runs_limit_gb: found.settings.runs_limit_gb(),
         keep_versions: None,
         version_in_use: None,
         pinned_versions: Vec::new(),
         pinned_runs: found.settings.pinned_runs(),
-        problems: found.problems,
+        problems,
+        problem_hints,
     })
 }
 

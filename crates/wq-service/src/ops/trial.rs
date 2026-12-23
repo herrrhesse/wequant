@@ -43,7 +43,8 @@ pub fn formula_trial(request: TrialRequest, context: &Context) -> Answer<Trial> 
     }
     let code = [request.code.0.clone()];
     // TODO: once the App keeps a trading calendar, `after` is its next trading day (schedule.following): estimated, the
-    // week or month before a holiday has not ended. rows and open_period then leave app_only::DIFFERENT_FIELDS.
+    // week or month before a holiday has not ended. rows and open_period then leave app_only::DIFFERENT_FIELDS. A cache
+    // of such values has that day in its key: the last week of the same version differs with another calendar.
     let load = Load {
         start: request.anchor.map(epoch_days),
         codes: Some(&code),

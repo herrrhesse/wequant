@@ -135,7 +135,7 @@ fn a_current_version_whose_files_are_there_but_do_not_read_is_refused_too() {
         let home = copy("csi300", &format!("status-current-cut-{name}"));
         cut_short(&file(&home, folder, name));
         let found = status(&home, json!({}));
-        let hint = "这里的数据版本记录读不出来，打不开：请选别的文件夹，或者选一个空文件夹重新建库";
+        let hint = "这里的数据版本记录读不出来，打不开：请先从备份恢复数据；确定不要这些数据，就选一个空文件夹重新建库";
         let expected = (&json!("USAGE"), &json!("data_root_incomplete"), &json!([]), hint);
         assert_eq!(refusal(&found), expected, "{name}: {found}");
     }
@@ -160,7 +160,7 @@ fn the_python_version_s_data_is_refused_as_such() {
 #[test]
 fn index_bars_that_do_not_read_are_refused_for_the_version_that_has_them() {
     let old = "数据版本 1 读不出来，打不开：请改用当前版本";
-    let current = "这里的数据版本记录读不出来，打不开：请选别的文件夹，或者选一个空文件夹重新建库";
+    let current = "这里的数据版本记录读不出来，打不开：请先从备份恢复数据；确定不要这些数据，就选一个空文件夹重新建库";
     let none: [&str; 0] = [];
     for (name, cut, refused) in [
         ("old", &[1][..], vec![(1, json!(["data_version"]), old)]),
@@ -213,7 +213,7 @@ fn part(home: &Path, id: u64, name: &str) -> PathBuf {
 #[test]
 fn what_a_version_s_stocks_have_is_refused_where_it_does_not_read_for_the_version_that_has_it() {
     let old = "数据版本 1 读不出来，打不开：请改用当前版本";
-    let current = "这里的数据版本记录读不出来，打不开：请选别的文件夹，或者选一个空文件夹重新建库";
+    let current = "这里的数据版本记录读不出来，打不开：请先从备份恢复数据；确定不要这些数据，就选一个空文件夹重新建库";
     let close = json!({"codes": ["600000.SH"], "fields": ["close"]});
     let open = json!({"codes": ["600000.SH"], "fields": ["open"]});
     let value = |form: &str| json!({"codes": ["600000.SH"], "form": form});
@@ -331,7 +331,7 @@ fn without_days(home: &Path, id: u64) {
 #[test]
 fn a_version_without_a_trading_day_is_refused_alike_by_data_status_and_strategy_schedule() {
     let old = "数据版本 1 读不出来，打不开：请改用当前版本";
-    let current = "这里的数据版本记录读不出来，打不开：请选别的文件夹，或者选一个空文件夹重新建库";
+    let current = "这里的数据版本记录读不出来，打不开：请先从备份恢复数据；确定不要这些数据，就选一个空文件夹重新建库";
     for (id, asked, loc, hint) in [
         (1, json!({"data_version": 1}), json!(["data_version"]), old),
         (2, json!({"data_version": 2}), json!([]), current),
