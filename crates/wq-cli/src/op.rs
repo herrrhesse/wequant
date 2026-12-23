@@ -74,7 +74,7 @@ mod tests {
             "the body is not JSON: Expecting value: line 1 column 1 (char 0)"
         );
         assert_eq!(failed("labels", "[1]")["detail"][0]["code"], "wrong_type");
-        assert_eq!(failed("data_backfill", "[1]")["detail"][0]["code"], "wrong_type");
+        assert_eq!(failed("data_extend", "[1]")["detail"][0]["code"], "wrong_type");
         assert_eq!(failed("fs_places", "  ")["detail"][0]["code"], "not_ported");
     }
 

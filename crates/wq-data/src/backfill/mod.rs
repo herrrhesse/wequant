@@ -30,9 +30,10 @@ pub const YEARS: i32 = 5;
 const TRADING_DAYS: usize = 243;
 
 /// A piece that was added.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Added {
     pub version: u64,
+    pub name: String,
     /// The first trading day it brought and the last.
     pub first: i32,
     pub last: i32,
@@ -197,6 +198,7 @@ impl Backfill<'_> {
         let requests = sent - std::mem::replace(&mut self.requests, sent);
         Ok(Added {
             version,
+            name: store.doc().name.clone(),
             first: new[0],
             last: new[new.len() - 1],
             days: new.len(),
@@ -236,27 +238,17 @@ impl Backfill<'_> {
     /// A stock's days. One the version does not have is asked for up to its last day; where an update has moved that
     /// since, for the days from there on alone.
     fn history(&mut self, stock: &Wanted) -> Result<Table> {
-        let of = |first: i32| source::bars(&stock.code, &HISTORY_FIELDS, &iso(first), &iso(stock.last));
-        let whole = of(stock.first);
-        let before = self
-            .downloads
-            .source
-            .asked_until(&whole)
-            .filter(|&day| day < stock.last);
-        let Some((day, there)) = before.and_then(|day| Some((day, whole.until(&iso(day))?))) else {
-            return self.downloads.history(&stock.code, whole);
-        };
-        let mut rows = self.downloads.history(&stock.code, there)?;
-        if !self.is_gone(&stock.code, day) {
-            let since = self.downloads.history(&stock.code, of(day + 1))?;
-            rows = if rows.is_empty() {
-                since
-            } else {
-                Table {
-                    rows: [rows.rows, since.rows].concat(),
-                    ..rows
-                }
-            };
+        let (code, last) = (&stock.code, stock.last);
+        let of = |first: i32, last: i32| source::bars(code, &HISTORY_FIELDS, &iso(first), &iso(last));
+        let asked = self.downloads.source.asked_until(&of(stock.first, last));
+        let until = asked.unwrap_or(last);
+        let mut rows = self.downloads.history(code, of(stock.first, until))?;
+        if until < last && !self.is_gone(code, until) {
+            let since = self.downloads.history(code, of(until + 1, last))?;
+            match rows.is_empty() {
+                true => rows = since,
+                false => rows.rows.extend(since.rows),
+            }
         }
         Ok(rows)
     }

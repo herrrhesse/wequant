@@ -578,6 +578,16 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          where Python fails or does not add them. requests counts those of the whole job",
     ),
     (
+        "history_backfill",
+        "data backfill adds up to five years a version, where Python adds three: the same data from fewer requests. It \
+         ends as a build of all the days would (docs/app-format.md): a stock that only the earlier years have gets its \
+         days up to the data's last one, where Python leaves those between out, and a stock's factor table that had an \
+         event since it was asked for, or a day BaoStock's answer of which is not there, is asked for again, where \
+         Python uses it as it is. Years without a row of any stock go into the version before them, where Python ends \
+         there. An oldest beyond the year 9999 adds nothing, as any other after the data's first day, where Python \
+         fails (INTERNAL)",
+    ),
+    (
         "unknown_pool",
         "a stock pool's id that is not p- and eight lowercase hexadecimal digits, as every id Python gives, is none: \
          Python puts it into the path, so that ../x names a file of another folder. A pool's id is its file's name: \
