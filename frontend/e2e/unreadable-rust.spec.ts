@@ -1,5 +1,5 @@
 // Files that do not read, as wq-service itself answers for them (WQ_BACKEND=rust only): saved strategies, a strategy's
-// versions, stock pools and an older data version, damaged in the App data directory scripts/e2e.mjs exports, which every test gets
+// versions, stock pools, the settings and an older data version, damaged in the App data directory scripts/e2e.mjs exports, which every test gets
 // back as it was. The fields are the App's own, so against Python flows.spec.ts and data.spec.ts give them from a route,
 // with every case; here the real fields and hints are shown.
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -20,9 +20,9 @@ function sandboxed(): { app: string; kept: string } {
   if (!app.startsWith(sandbox + sep)) throw new Error(`${app} is not in the run's sandbox ${sandbox}: nothing was deleted`);
   return { app, kept: join(scratch, "app-home-kept") };
 }
-/** What the tests change: the versions and what names them, and the strategies and stock pools, of which each test starts
+/** What the tests change: the versions and what names them, the settings, and the strategies and stock pools, of which each test starts
  * with none. */
-const CHANGED = ["manifest.json", "versions", "strategies", "pools"];
+const CHANGED = ["manifest.json", "versions", "settings.json", "strategies", "pools"];
 
 test.beforeEach(() => {
   const { app, kept } = sandboxed();
@@ -129,4 +129,20 @@ test("自定义名单: a strategy's pool whose file is damaged has wq-service's 
   const { unreadable } = await post("pools_list", {});
   expect(unreadable).toHaveLength(1);
   await expect(picker.getByRole("list", { name: "打不开的股票池" }).getByRole("listitem")).toHaveText([`${pool.id}.json${unreadable[0].hint}`]);
+});
+
+test("存储: what is wrong in settings.json is said in wq-service's words; the limit typed again puts its line right, and the other stays", async ({ page }) => {
+  const file = join(sandboxed().app, "settings.json");
+  writeFileSync(file, JSON.stringify({ later: 1, runs_limit_gb: 0 }));
+  await page.goto("#/data");
+  const card = page.getByRole("region", { name: "存储", exact: true });
+  const lines = card.getByRole("note", { name: "设置的问题" }).locator("span");
+  const unknown = "settings.json 里的“later”不是设置项，没有用到；保存设置时会原样留着";
+  await expect(lines).toHaveText([unknown, "回测存档上限（runs_limit_gb）不是大于 0 的数，现在按 2 GB 算：请重新设置上限"]);
+  const limit = card.getByLabel("回测存档上限");
+  await expect(limit).toHaveValue("2");
+  await limit.fill("2");
+  await limit.press("Tab");
+  await expect(lines).toHaveText([unknown]);
+  expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ later: 1, runs_limit_gb: 2 });
 });

@@ -314,6 +314,22 @@
   "storage_cleanup",
   "storage_usage"
  ],
+ "data.spec.ts › 存储: what is wrong in the settings is said, a line for each, until a save answers without it; typing the limit it reads as now is saved then, not otherwise": [
+  "data_calendar",
+  "data_delistings",
+  "data_issues",
+  "data_resolve_list",
+  "data_status",
+  "formula_vocab",
+  "fs_list",
+  "jobs_list",
+  "labels",
+  "settings_show",
+  "settings_update",
+  "setup_status",
+  "storage_cleanup",
+  "storage_usage"
+ ],
  "data.spec.ts › 存储: what the button offers to free is asked again after a cleanup, and after a new archive limit": [
   "data_calendar",
   "data_delistings",
