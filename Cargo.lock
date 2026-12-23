@@ -5179,6 +5179,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-updater",
  "wq-service",
+ "wq-source",
 ]
 
 [[package]]

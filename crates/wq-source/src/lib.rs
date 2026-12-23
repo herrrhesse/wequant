@@ -7,6 +7,7 @@
 //!   connection fails at once, failed queries are retried 3 times with exponential backoff, and 10001001 (the session
 //!   was taken over) logs in again.
 //! - [`RawCache`]: every answer kept as received under `raw/baostock/`, so a request is never sent twice.
+//! - A program reaches only servers on this computer, the released desktop app BaoStock's too (guard.rs).
 //! - `fake` (feature `fake`): a stand-in server for tests, speaking the same wire format with synthetic numbers.
 
 pub mod cache;
@@ -15,6 +16,7 @@ mod clock;
 pub mod error;
 #[cfg(feature = "fake")]
 pub mod fake;
+mod guard;
 pub mod protocol;
 pub mod query;
 pub mod record;
@@ -24,6 +26,8 @@ pub mod table;
 pub use cache::{FetchOptions, RawCache, RawEntry};
 pub use client::{Attempt, Config, Connection, Fetched, Session, SessionLock, Stats, check_api_key};
 pub use error::{Error, NetworkKind, Result};
+#[cfg(feature = "real-server")]
+pub use guard::allow_real_server;
 pub use query::Query;
 pub use reply::table_from_frames;
 pub use table::{Record, Table};

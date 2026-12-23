@@ -5,12 +5,16 @@ and what the NSIS installer says when it cannot install WebView2."""
 import base64
 import hashlib
 import json
+import re
+import tomllib
 from pathlib import Path
 
 import pytest
 
 from tools.desktop import ci
 
+REPO = Path(__file__).resolve().parents[2]
+WORKFLOWS = REPO / ".github" / "workflows"
 DEB, EXE = "WeQuant_0.3.0_amd64.deb", "WeQuant_0.3.0_x64-setup.exe"
 OURS, THEIRS = bytes(range(8)), bytes(range(8, 16))
 
@@ -104,6 +108,75 @@ def test_an_update_test_build_never_takes_the_release_key(tmp_path):
         ci.main(
             ["build", "--release", "--update-test", "--version", "0.1.0", "--bundles", "deb", "--out", str(tmp_path)]
         )
+
+
+@pytest.mark.parametrize(
+    ("options", "features"),
+    [
+        (["--release"], ["real-server"]),
+        (["--key", "{key}"], []),
+        (["--key", "{key}", "--real-server"], ["real-server"]),
+        (["--key", "{key}", "--update-test"], ["update-test"]),
+    ],
+)
+def test_only_a_release_or_a_build_asked_for_can_reach_baostock(options, features, tmp_path, monkeypatch):
+    (tmp_path / "test.key.pub").write_text(pubkey(OURS))
+    monkeypatch.setattr(ci, "committed_pubkey", lambda: pubkey(OURS))
+    monkeypatch.setenv("TAURI_SIGNING_PRIVATE_KEY", "secret")
+    monkeypatch.setattr(ci, "BUNDLES", tmp_path / "bundles")
+    commands = []
+
+    def cargo(command, **kwargs):
+        commands.append(command)
+        raise SystemExit
+
+    monkeypatch.setattr(ci.subprocess, "run", cargo)
+    options = [option.format(key=tmp_path) for option in options]
+    with pytest.raises(SystemExit):
+        ci.main(["build", *options, "--version", "0.3.0", "--bundles", "deb", "--out", str(tmp_path / "out")])
+    [command] = commands
+    assert [command[i + 1] for i, word in enumerate(command) if word == "--features"] == features
+
+
+def test_an_update_test_build_which_ci_starts_cannot_be_asked_to_reach_baostock(tmp_path, capsys):
+    options = ["--key", str(tmp_path), "--update-test", "--real-server", "--version", "0.1.0", "--bundles", "deb"]
+    with pytest.raises(SystemExit):
+        ci.main(["build", *options, "--out", str(tmp_path)])
+    assert "not allowed with argument" in capsys.readouterr().err
+
+
+def _steps(workflow: str) -> list[str]:
+    """The steps of a workflow file, as their text."""
+    return re.split(r"\n +- (?=uses:|run:|name:)", (WORKFLOWS / workflow).read_text(encoding="utf-8"))
+
+
+def test_a_workflow_builds_what_reaches_baostock_only_when_a_person_asked():
+    """Compiling, linting and testing the feature is for every run; an app that has it is for release.yml's tags and for
+    a run started by hand with the box ticked."""
+    by_hand = "if: github.event_name == 'workflow_dispatch' && inputs.real_server"
+    checks = re.compile(r"run: cargo (clippy|test) -p wq-(app|source) .*--features real-server")
+    named = [step for f in sorted(WORKFLOWS.glob("*.yml")) for step in _steps(f.name) if "real-server" in step]
+    assert [step for step in named if not checks.match(step) and by_hand not in step] == []
+    assert [f.name for f in sorted(WORKFLOWS.glob("*.yml")) if "--release --version" in f.read_text("utf-8")] == [
+        "release.yml"
+    ]
+
+
+@pytest.mark.parametrize(("workflow", "crate"), [("ci.yml", "wq-source"), ("desktop.yml", "wq-app")])
+def test_the_code_a_release_adds_is_linted_and_tested_before_it(workflow, crate):
+    steps = [step.splitlines()[0] for step in _steps(workflow)]
+    assert f"run: cargo clippy -p {crate} --all-targets --features real-server -- -D warnings" in steps
+    assert f"run: cargo test -p {crate} --features real-server" in steps
+
+
+def test_no_crate_turns_the_feature_on():
+    for manifest in [REPO / "src-tauri" / "Cargo.toml", *sorted((REPO / "crates").glob("*/Cargo.toml"))]:
+        found = tomllib.loads(manifest.read_text(encoding="utf-8"))
+        assert "real-server" not in found.get("features", {}).get("default", []), manifest
+        for table in ("dependencies", "dev-dependencies", "build-dependencies"):
+            for name, spec in found.get(table, {}).items():
+                on = spec.get("features", []) if isinstance(spec, dict) else []
+                assert "real-server" not in on, f"{manifest}: {name}"
 
 
 def test_a_signature_names_its_key_and_its_version():

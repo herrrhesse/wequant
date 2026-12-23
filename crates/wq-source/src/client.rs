@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use crate::clock::shanghai_stamp;
 use crate::error::{Error, NetworkKind, Result};
+use crate::guard;
 use crate::protocol::{
     Cut, PORT, PUBLIC_HOST, SPLIT, SUCCESS, VIP_HOST, encode_request, is_complete, msg_type, reply_body,
 };
@@ -168,8 +169,11 @@ pub struct Connection {
 }
 
 impl Connection {
-    /// Connects to `address` (`host:port`), every connect, read and write limited to `timeout`.
+    /// Connects to `address` (`host:port`), every connect, read and write limited to `timeout`. Error::Refused, before
+    /// anything is sent or looked up, for a server this program may not connect to (guard.rs).
+    #[allow(clippy::disallowed_methods)] // the one place that connects, behind the guard
     pub fn open(address: &str, timeout: Duration) -> Result<Connection> {
+        guard::check(address)?;
         let targets = address
             .to_socket_addrs()
             .map_err(|e| Error::network(NetworkKind::Connect, format!("{address}: {e}")))?;
@@ -482,7 +486,11 @@ fn retryable(error: &Error) -> bool {
     match error {
         Error::Network { .. } | Error::Protocol(_) | Error::NotLoggedIn { .. } => true,
         Error::Server { method, .. } => method != "login",
-        Error::InvalidRequest(_) | Error::InvalidApiKey(_) | Error::Busy | Error::Cache { .. } => false,
+        Error::Refused { .. }
+        | Error::InvalidRequest(_)
+        | Error::InvalidApiKey(_)
+        | Error::Busy
+        | Error::Cache { .. } => false,
     }
 }
 
