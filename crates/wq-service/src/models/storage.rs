@@ -35,7 +35,7 @@ pub struct SettingsOut {
     /// The run archive's size limit; beyond it the oldest unpinned runs go when a run is archived.
     pub runs_limit_gb: f64,
     /// Data versions cleanup keeps, besides the pinned ones, the one in use and those pinned runs read.
-    pub keep_versions: i64,
+    pub keep_versions: Option<i64>,
     /// What requests without a data_version read; null: the current version.
     pub version_in_use: Option<i64>,
     pub pinned_versions: Vec<i64>,
@@ -82,7 +82,7 @@ pub struct StorageUsage {
     /// The run archive.
     pub runs: i64,
     pub runs_limit: i64,
-    pub keep_versions: i64,
+    pub keep_versions: Option<i64>,
     /// Files and manifests of versions cleanup does not keep.
     pub free_versions: i64,
     /// Panels of versions other than the one in use.

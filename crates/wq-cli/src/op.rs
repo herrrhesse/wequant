@@ -46,7 +46,7 @@ mod tests {
 
     #[test]
     fn a_known_operation_is_not_ported_yet() {
-        let (body, exit) = answer("storage_usage", "{}");
+        let (body, exit) = answer("fs_places", "{}");
         assert_eq!(exit.code(), 2);
         assert_eq!(body["detail"][0]["code"], "not_ported");
     }
@@ -75,7 +75,7 @@ mod tests {
         );
         assert_eq!(failed("labels", "[1]")["detail"][0]["code"], "wrong_type");
         assert_eq!(failed("data_build", "[1]")["detail"][0]["code"], "wrong_type");
-        assert_eq!(failed("storage_usage", "  ")["detail"][0]["code"], "not_ported");
+        assert_eq!(failed("fs_places", "  ")["detail"][0]["code"], "not_ported");
     }
 
     #[test]

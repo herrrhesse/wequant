@@ -325,7 +325,7 @@ pub fn decode(body: &[u8]) -> Result<String, String> {
 }
 
 /// UTF-8 as Python decodes it with surrogatepass, and its UnicodeDecodeError's message.
-fn utf8(mut bytes: &[u8]) -> Result<String, String> {
+pub fn utf8(mut bytes: &[u8]) -> Result<String, String> {
     let mut out = String::new();
     let mut offset = 0;
     loop {
@@ -502,6 +502,25 @@ pub fn loads_file(text: &str) -> Option<PyValue> {
         .ok()
         .filter(|(_, lone)| !lone)
         .map(|(value, _)| value)
+}
+
+/// The members of the JSON object text is, in order: each key, and the member as it is written, from the key's quote to
+/// the value's end. None for a text that is no object loads takes.
+pub fn members(text: &str) -> Option<Vec<(String, String)>> {
+    let PyValue::Dict(_) = &loads(text).ok()? else {
+        return None;
+    };
+    let chars: Vec<char> = text.chars().collect();
+    let parser = Parser::new(&chars, text, MAX_DEPTH);
+    let mut found = Vec::new();
+    let mut start = parser.ws(parser.ws(0) + 1); // past the '{'
+    while parser.at(start) == Some('"') {
+        let (key, value) = parser.key(start + 1).ok()?;
+        let (_, end) = parser.scan(value).ok()??;
+        found.push((key, chars[start..end].iter().collect()));
+        start = parser.ws(parser.ws(end) + 1); // past the ',' or the '}'
+    }
+    Some(found)
 }
 
 fn loads_within(text: &str, limit: usize) -> Result<PyValue, DecodeError> {
@@ -900,6 +919,25 @@ mod tests {
             PyValue::List(vec![])
         );
         assert_eq!(decode(b"\xff\xfe{\x00}\x00").unwrap(), "{}");
+    }
+
+    #[test]
+    fn members_are_given_as_they_are_written() {
+        let text = " {\r\n\"a\" : [1.50, {\"b\":\t1E3}] ,\"\\u4e2d\":\"}, \\\"x\"\n,\"a\":null }\n";
+        let found = members(text).unwrap();
+        let expected = [
+            ("a", "\"a\" : [1.50, {\"b\":\t1E3}]"),
+            ("中", "\"\\u4e2d\":\"}, \\\"x\""),
+            ("a", "\"a\":null"),
+        ];
+        assert_eq!(
+            found,
+            expected.map(|(key, member)| (key.to_string(), member.to_string()))
+        );
+        assert_eq!(members("{ }"), Some(vec![]));
+        for other in ["", "[1]", "{\"a\":1", "{\"a\":1} x"] {
+            assert_eq!(members(other), None, "{other}");
+        }
     }
 
     #[test]

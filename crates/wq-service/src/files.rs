@@ -2,6 +2,7 @@
 //! renamed over it, so a write that fails or a power cut leaves the file as it was. Not in <home>/tmp, where the
 //! store writes: a data update empties that folder under a lock of its own.
 
+use std::ffi::OsStr;
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
@@ -210,6 +211,18 @@ impl Prepared {
         Ok(())
     }
 
+    /// The file at its path, where one lies that does not read: it is kept beside it as <stem>.damaged-<n>.<extension>,
+    /// the first name that is free, for a person to look into, and gets its name back when this fails.
+    pub fn put_beside_damaged(self) -> Result<(), NotWritten> {
+        let path = self.path.clone();
+        let aside = set_aside(&path)?;
+        let put = self.put();
+        if put.is_err() {
+            let _ = rename(&aside, &path);
+        }
+        put
+    }
+
     /// The file at its path where none is: one that is there stays as it is.
     pub fn put_new(self) -> Result<(), NotWritten> {
         match is_free(&self.path) {
@@ -223,6 +236,21 @@ impl Drop for Prepared {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.temporary); // once put, there is none
     }
+}
+
+/// Rename the damaged file at path to the first free <stem>.damaged-<n>.<extension>: the name it has then.
+fn set_aside(path: &Path) -> Result<PathBuf, NotWritten> {
+    let part = |part: Option<&OsStr>| part.unwrap_or_default().to_string_lossy().into_owned();
+    let (stem, extension) = (part(path.file_stem()), part(path.extension()));
+    let mut names = (1..).map(|n| path.with_file_name(format!("{stem}.damaged-{n}.{extension}")));
+    let free = names.find_map(|name| match fs::symlink_metadata(&name) {
+        Ok(_) => None, // taken, by a link that leads nowhere too
+        Err(error) if error.kind() == ErrorKind::NotFound => Some(Ok(name)),
+        Err(error) => Some(Err(not_written(path, failure(error)))),
+    });
+    let free = free.expect("one of them is free")?;
+    rename(path, &free)?;
+    Ok(free)
 }
 
 /// Whether nothing is at path; false where the system does not say.
@@ -352,6 +380,36 @@ pub(crate) mod tests {
         assert_eq!(
             (fs::read(&path).unwrap().as_slice(), names(&folder).len()),
             (&b"old"[..], 1)
+        );
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// Renaming over a link would remove it; a name the system refuses to look up ends the search.
+    #[cfg(unix)]
+    #[test]
+    fn a_damaged_file_takes_no_name_a_link_has_or_the_system_refuses() {
+        let folder = folder("aside");
+        let path = folder.join("settings.json");
+        fs::write(&path, b"{").unwrap();
+        std::os::unix::fs::symlink("nowhere", folder.join("settings.damaged-1.json")).unwrap();
+        prepare(&path, b"new").unwrap().put_beside_damaged().unwrap();
+        assert_eq!(
+            names(&folder),
+            ["settings.damaged-1.json", "settings.damaged-2.json", "settings.json"]
+        );
+        assert_eq!(
+            fs::read_link(folder.join("settings.damaged-1.json")).unwrap(),
+            Path::new("nowhere")
+        );
+        assert_eq!(fs::read(folder.join("settings.damaged-2.json")).unwrap(), b"{");
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+
+        let long = folder.join(format!("{}.json", "x".repeat(245))); // with .damaged-1 more than the 255 bytes of a name
+        fs::write(&long, b"{").unwrap();
+        assert!(prepare(&long, b"new").unwrap().put_beside_damaged().is_err());
+        assert_eq!(
+            (fs::read(&long).unwrap().as_slice(), names(&folder).len()),
+            (&b"{"[..], 4)
         );
         fs::remove_dir_all(&folder).unwrap();
     }

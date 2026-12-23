@@ -1,4 +1,4 @@
-//! What the App writes under <home>/strategies and where strategy_export writes: the sequences of requests in
+//! What the App writes under <home>/strategies and <home>/pools, in <home>/settings.json and where strategy_export writes: the sequences of requests in
 //! tests/library-fixtures/writes.json (tools/diff/library_writes.py), each in a fresh home, get Python's answers and
 //! leave Python's files, byte for byte; where a step differs from Python, its code is one
 //! app_only::DIFFERENT_ANSWERS lists. And what a write that fails leaves behind.
@@ -12,7 +12,7 @@ use std::fs::{self, File};
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-use common::{call, files, placed};
+use common::{call, files, placed, shared};
 use serde_json::{Value, json};
 use wq_service::{Context, Fresh, app_only, call_body};
 
@@ -102,6 +102,7 @@ fn every_sequence_gets_its_answers_and_leaves_its_files() {
             let body = placed(text("body"), &home, '/'); // as asked: a path may be typed with `/` on Windows too
             let answer = placed(text("answer"), &home, MAIN_SEPARATOR);
             let (rust, _) = call_body(&context, operation, body.as_bytes());
+            let (rust, answer) = (shared(operation, &rust), shared(operation, &answer));
             if rust != answer {
                 differ.push(format!(
                     "{}: {operation} {body}\n  answer: {answer}\n  rust:   {rust}",
@@ -128,7 +129,8 @@ fn every_sequence_gets_its_answers_and_leaves_its_files() {
 
 #[test]
 fn every_step_that_differs_from_python_is_listed() {
-    let known: Vec<&str> = app_only::DIFFERENT_ANSWERS.iter().map(|(code, _)| *code).collect();
+    let listed = app_only::DIFFERENT_ANSWERS.iter().chain(app_only::ERROR_CODES);
+    let known: Vec<&str> = listed.map(|(code, _)| *code).collect();
     for sequence in sequences() {
         for step in sequence["steps"].as_array().unwrap() {
             if let Some(code) = step.get("differs").and_then(Value::as_str) {

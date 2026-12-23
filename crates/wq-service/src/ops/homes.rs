@@ -18,10 +18,14 @@ use crate::operations::Answer;
 use crate::{Context, Exit, settings};
 
 /// The data root in use and whether it needs the first-run setup; never fails on an empty or missing folder, nor on one
-/// the settings name in a way Windows takes for no folder: the setup opens, and folder_check says why.
+/// the settings name in a way Windows takes for no folder: the setup opens, and folder_check says why. One whose
+/// manifest.json is gone holds data, as Python's is_data_root has it: the pages open and say what to restore.
 pub fn setup_status(_: SetupStatusRequest, context: &Context) -> Answer<SetupStatus> {
     let (home, home_source) = in_use(context)?;
-    let has_data = folders::normalized(&home).is_ok_and(|home| matches!(folders::holds(&home), Ok(Holds::AppData)));
+    let holds = folders::normalized(&home)
+        .ok()
+        .and_then(|home| folders::holds(&home).ok());
+    let has_data = matches!(holds, Some(Holds::AppData | Holds::Incomplete(Incomplete::NoManifest)));
     Ok(SetupStatus {
         home: shown(&home),
         home_source,
@@ -174,6 +178,7 @@ fn incomplete(at: &str, why: &Incomplete) -> String {
         Incomplete::Newer => format!("{at}: the data is of a newer format"),
         Incomplete::Missing { files, version } => format!("{at}: {files} files of version {version} are missing"),
         Incomplete::Unreadable => format!("{at}: the current version's manifest cannot be read"),
+        Incomplete::NoManifest => format!("{at}: it holds versions but no manifest.json"),
     }
 }
 

@@ -76,6 +76,10 @@ PORTED = (
     "expr_indicators",
     "data_issues",
     "data_delistings",
+    "settings_show",
+    "settings_update",
+    "storage_usage",
+    "storage_cleanup",
 )
 # without data; cases in library_fixtures
 NAMING_THE_ROOT = (
@@ -86,6 +90,10 @@ NAMING_THE_ROOT = (
     "data_securities",
     "data_issues",
     "data_delistings",
+    "settings_show",
+    "settings_update",
+    "storage_usage",
+    "storage_cleanup",
 )
 UNTYPED = "the operations outside this track have no request types in Rust yet: any request gets not_ported unchecked"
 SURROGATE = "a lone surrogate has no Rust char: the App reads it as U+FFFD (pyjson), so a message quoting it differs"
