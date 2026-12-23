@@ -36,14 +36,17 @@
 //!   `missing at <operation>`; or `not asked`;
 //!   then the app closes its window as the user does. With WQ_SCREENS_CLOSE, keys joined by `,` (`enter,escape,stop`),
 //!   its queue pretends to run a job, and the app asks before it closes, once for each key:
-//!   `dialog <key>`: the dialog is open; the workflow presses the key there (tools/desktop/screens.py);
-//!   `kept <key>`: the dialog is gone, the window stays and no job was asked to stop;
+//!   `dialog <key>`: the app asks; it goes on once the workflow has seen the dialog and written `dialog-<key>.done`;
+//!   `again <key>`: the window was asked to close once more under the open dialog; the workflow presses the key there
+//!   (tools/desktop/screens.py);
+//!   `kept <key>`: the dialog is gone and none has followed it, the window stays and no job was asked to stop;
 //!   `stopping <title>`: the jobs were asked to stop, under this window title;
+//!   `held`: the window, asked to close once more while they stop, is still there;
 //!   `done`: the app ends because its last window has closed; or `error <what>`, and the app exits with 1.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -77,6 +80,8 @@ const CAPTURE_MAX: Duration = Duration::from_secs(300);
 const IPC_MAX: Duration = Duration::from_secs(20);
 /// How long the dialog may take to open, and the app to end once its window may close.
 const CLOSE_MAX: Duration = Duration::from_secs(30);
+/// How long the window is watched after a request to close that must change nothing.
+const CLOSE_WATCH: Duration = Duration::from_secs(2);
 
 /// The app is on screen: the page has loaded and React has mounted it.
 const LOADED: &str = r#"document.readyState === "complete" && document.querySelector(".app") !== null"#;
@@ -164,8 +169,9 @@ const IPC_UNLISTENED: &str = r#"!!window.__wqIpc && window.__wqIpc.unlistened !=
 /// The page has asked for an operation; the first one that did not get the app's queue.
 static ASKED: AtomicBool = AtomicBool::new(false);
 static WITHOUT_QUEUE: OnceLock<String> = OnceLock::new();
-/// The queue pretends to run a job.
+/// The queue pretends to run a job; how often it was asked for its jobs since, which is how often the user was asked.
 static BUSY: AtomicBool = AtomicBool::new(false);
+static TIMES: AtomicUsize = AtomicUsize::new(0);
 
 /// The plugin whose init script is CSP_WATCH, and which says how the app ends; it has no commands, so no capability
 /// names it.
@@ -204,15 +210,23 @@ struct StandIn<R: Runtime> {
 impl<R: Runtime> Jobs for StandIn<R> {
     fn unfinished(&self) -> Vec<JobInfo> {
         match BUSY.load(Ordering::SeqCst) {
-            true => vec![jobs::sample("data_backfill")],
+            true => {
+                TIMES.fetch_add(1, Ordering::SeqCst);
+                vec![jobs::sample("data_backfill")]
+            }
             false => self.queue.unfinished(),
         }
     }
 
     fn stop_all(&self) -> bool {
-        let title = self.app.get_webview_window("main").map(|window| window.title());
-        if let (Some(Ok(title)), Some(out)) = (title, out()) {
-            say(&out, &format!("stopping {title}"));
+        let window = || self.app.get_webview_window("main");
+        if let (Some(shown), Some(out)) = (window(), out()) {
+            say(&out, &format!("stopping {}", shown.title().unwrap_or_default()));
+            let asked = shown.close();
+            thread::sleep(CLOSE_WATCH);
+            if asked.is_ok() && window().is_some() {
+                say(&out, "held");
+            }
         }
         self.queue.stop_all()
     }
@@ -292,8 +306,8 @@ fn walk<R: Runtime>(app: &AppHandle<R>, pages: &[(String, String)], out: &Path) 
     Ok(window)
 }
 
-/// Close the window as the user does, first once for each key with a job running and the dialog answered with that key;
-/// the app ends within CLOSE_MAX of the last one, this thread with it.
+/// Close the window as the user does, first once for each key with a job running, once more under the open dialog, and
+/// the dialog answered with that key; the app ends within CLOSE_MAX of the last one, this thread with it.
 fn close<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>, keys: &str, out: &Path) -> Result<(), String> {
     let closing = app.state::<Closing>();
     let until = |phase: &dyn Fn(Phase) -> bool, max: Duration| {
@@ -305,17 +319,28 @@ fn close<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>, keys: &str, 
     };
     let keys: Vec<&str> = keys.split(',').filter(|key| !key.is_empty()).collect();
     BUSY.store(!keys.is_empty(), Ordering::SeqCst);
-    for key in &keys {
+    for (asked, key) in (1..).zip(&keys) {
+        let again = || TIMES.load(Ordering::SeqCst) > asked;
         window.close().map_err(|e| e.to_string())?;
         if !until(&|phase| phase == Phase::Asking, CLOSE_MAX) {
             return Err(format!("no dialog in {} s", CLOSE_MAX.as_secs()));
         }
         say(out, &format!("dialog {key}"));
-        if !until(&|phase| phase != Phase::Asking, CAPTURE_MAX) {
+        captured(&out.with_file_name(format!("dialog-{key}.done")))?;
+        window.close().map_err(|e| e.to_string())?;
+        say(out, &format!("again {key}"));
+        if !until(&|phase| phase != Phase::Asking || again(), CAPTURE_MAX) {
             return Err(format!("the dialog did not take {key}"));
         }
         if closing.phase() == Phase::Stopping {
             break;
+        }
+        thread::sleep(CLOSE_WATCH);
+        if again() {
+            return Err(format!("the user was asked once more after {key}"));
+        }
+        if app.get_webview_window("main").is_none() {
+            return Err(format!("the window closed after {key}"));
         }
         say(out, &format!("kept {key}"));
     }

@@ -19,8 +19,9 @@ is stopped at the end.
 then `cargo build -p wq-app --features screens,tauri/custom-protocol`). Its window shows them from the app's own origin
 under the CSP of src-tauri/tauri.conf.json, which Tauri does not apply to devUrl, and they talk IPC to wq-service,
 where most operations answer not_ported. No demo home, serve or Vite: just the app, over BUNDLED_PAGES. Its queue
-pretends to run a job when the window is to close, so the app asks first: the dialog is answered with each of KEYS and
-captured to DIR/dialog-<key>.png.
+pretends to run a job when the window is to close, so the app asks first: the dialog is captured to
+DIR/dialog-<key>.png and answered with each of KEYS. Under each open dialog, and while the jobs stop, the app asks its
+window to close once more, which must change nothing.
 
 Exit 1 if a page never said it was ready or was blank (React unmounted the app), the page came from elsewhere than
 expected (OWN_ORIGINS when bundled, else DEV_ORIGIN), the IPC or update check went otherwise, or the CSP check did:
@@ -279,27 +280,38 @@ def capture(png: Path, rect: tuple[int, int, int, int] | None, screen: tuple[int
     log(f"{png.name}: {w}x{h} at {x},{y}, {png.stat().st_size:,} bytes")
 
 
-def press(key: str) -> None:
-    """Answer the open dialog as a user does: Enter, Esc, its close button (`x`), or the second button (`stop`)."""
-    if WINDOWS:
-        press_windows(key)
-        return
-    find = ["xdotool", "search", "--sync", "--onlyvisible", "--name", DIALOG]
-    window = subprocess.run(find, capture_output=True, text=True, timeout=30, check=True).stdout.split()[0]
-    keys = {"enter": ["Return"], "escape": ["Escape"], "stop": ["Tab", "Return"]}[key]
-    # No window manager gives the dialog the keyboard on Xvfb.
-    subprocess.run(["xdotool", "windowfocus", "--sync", window, "key", "--delay", "100", *keys], timeout=30, check=True)
-
-
-def press_windows(key: str) -> None:
-    user32 = ctypes.WinDLL("user32", use_last_error=True)
-    user32.FindWindowW.restype = ctypes.c_void_p
-    user32.GetForegroundWindow.restype = ctypes.c_void_p
+def dialog() -> int:
+    """The open dialog's window, waited for."""
+    if not WINDOWS:
+        find = ["xdotool", "search", "--sync", "--onlyvisible", "--name", DIALOG]
+        return int(subprocess.run(find, capture_output=True, text=True, timeout=30, check=True).stdout.split()[0])
+    find_window = ctypes.WinDLL("user32").FindWindowW
+    find_window.restype = ctypes.c_void_p
     end = time.monotonic() + 30
-    while not (window := user32.FindWindowW("#32770", DIALOG)):
+    while not (window := find_window("#32770", DIALOG)):
         if time.monotonic() > end:
             raise RuntimeError("the dialog has no window")
         time.sleep(0.2)
+    return window
+
+
+def press(key: str) -> None:
+    """Answer the open dialog as a user does: Enter, Esc, its close button (`x`), or the second button (`stop`)."""
+    window = dialog()
+    if WINDOWS:
+        press_windows(window, key)
+        return
+    keys = {"enter": ["Return"], "escape": ["Escape"], "stop": ["Tab", "Return"]}[key]
+    # No window manager gives the dialog the keyboard on Xvfb.
+    subprocess.run(
+        ["xdotool", "windowfocus", "--sync", str(window), "key", "--delay", "100", *keys], timeout=30, check=True
+    )
+
+
+def press_windows(window: int, key: str) -> None:
+    user32 = ctypes.WinDLL("user32")
+    user32.GetForegroundWindow.restype = ctypes.c_void_p
+    end = time.monotonic() + 30
     if key == "x":
         user32.PostMessageW(ctypes.c_void_p(window), 0x0010, None, None)  # WM_CLOSE, as its close button sends
         return
@@ -338,8 +350,11 @@ def walk(app: subprocess.Popen, progress: Path, out: Path, screen: tuple[int, in
                 shot.append(rest)
                 progress.with_name(f"{rest}.done").touch()
             elif kind == "dialog":
+                dialog()
                 time.sleep(1)  # it is drawn
                 capture(out / f"dialog-{rest}.png", None, screen, work)
+                progress.with_name(f"dialog-{rest}.done").touch()
+            elif kind == "again":
                 press(rest)
         if len(now) > seen:
             seen, last = len(now), time.monotonic()
@@ -374,12 +389,12 @@ def quoted(lines: list[str]) -> str:
 
 
 CSP_KINDS = ("csp", "csp-probe")
-CLOSING_KINDS = ("kept", "stopping")
+CLOSING_KINDS = ("kept", "stopping", "held")
 
 
 def closing_expected(bundled: bool) -> list[str]:
     """What the app says while its window closes: without a job nothing."""
-    return [f"kept {key}" for key in KEYS if key != "stop"] + [f"stopping {STOPPING}"] if bundled else []
+    return [*(f"kept {key}" for key in KEYS if key != "stop"), f"stopping {STOPPING}", "held"] if bundled else []
 
 
 def summary(pages: list[tuple[str, str]], shot: list[str], said: list[str], bundled: bool) -> str:

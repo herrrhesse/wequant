@@ -4,13 +4,14 @@
 //!
 //! After the user's yes the window stays, its title saying why, until the jobs have stopped or the queue has waited
 //! long enough (Queue::stop_all; the next start then finds the job interrupted). A second request to close changes
-//! nothing meanwhile.
+//! nothing meanwhile, nor does one while the user is being asked.
 //!
 //! Nobody is asked when the system shuts down or when the app restarts into an update, which is installed only without
 //! jobs (src/updates.rs).
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
+use std::time::Duration;
 
 use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
 use serde_json::json;
@@ -24,6 +25,9 @@ const KEEP: &str = "先不关闭";
 const STOP: &str = "停下并关闭";
 /// The window's title while the jobs stop.
 const STOPPING: &str = "WeQuant 正在停下后台任务…";
+
+/// How long the event loop may take over what waits in it (Shown::settle).
+const SETTLE_MAX: Duration = Duration::from_secs(5);
 
 /// The kinds of job that go on where they stopped; the others start again.
 const PAUSED: [&str; 3] = ["data_build", "data_backfill", "data_extend"];
@@ -59,6 +63,8 @@ enum Request {
 trait Shown {
     /// Asks the user and waits for the answer: whether to stop the jobs.
     fn ask(&self, words: &str) -> bool;
+    /// Returns once the requests to close made until now have been handled.
+    fn settle(&self);
     fn say_stopping(&self);
     fn close(&self);
 }
@@ -96,6 +102,7 @@ impl Closing {
     /// Asks the user, then does as they say.
     fn go_on(&self, window: &impl Shown, words: &str) {
         if !window.ask(words) {
+            window.settle(); // one made while the dialog was open is no new one: it would ask again at once
             *self.lock() = Phase::Open;
             return;
         }
@@ -141,6 +148,15 @@ impl<R: Runtime> Shown for Window<R> {
             .set_parent(self)
             .show();
         answer == MessageDialogResult::Custom(STOP.into())
+    }
+
+    /// On Linux the event loop stood still while the dialog was open, and a request to close waits in it. It takes its
+    /// events in order, so what is asked of it now comes after that.
+    fn settle(&self) {
+        let (handled, wait) = mpsc::channel::<()>();
+        if self.run_on_main_thread(move || drop(handled)).is_ok() {
+            let _ = wait.recv_timeout(SETTLE_MAX);
+        }
     }
 
     fn say_stopping(&self) {
@@ -215,6 +231,8 @@ mod tests {
             self.yes
         }
 
+        fn settle(&self) {}
+
         fn say_stopping(&self) {
             self.note("title");
         }
@@ -277,8 +295,8 @@ mod tests {
 
     #[test]
     fn one_dialog_at_a_time_and_none_while_the_jobs_stop() {
-        /// Asks to close again at every step.
-        struct Again<'a>(&'a Closing, Mutex<Vec<Request>>);
+        /// Asks to close again at every step; its user answers yes or no.
+        struct Again<'a>(&'a Closing, Mutex<Vec<Request>>, bool);
         impl Again<'_> {
             fn request(&self) {
                 self.1.lock().unwrap().push(self.0.requested());
@@ -287,7 +305,10 @@ mod tests {
         impl Shown for Again<'_> {
             fn ask(&self, _: &str) -> bool {
                 self.request();
-                true
+                self.2
+            }
+            fn settle(&self) {
+                self.request();
             }
             fn say_stopping(&self) {
                 self.request();
@@ -296,15 +317,19 @@ mod tests {
                 self.request();
             }
         }
-        let (closing, _) = desk(true, Fake::of(&["backtest"]));
-        let Request::Ask(words) = closing.requested() else {
-            panic!("the user was not asked");
-        };
-        let window = Again(&closing, Mutex::default());
-        closing.go_on(&window, &words);
-        let seen = window.1.into_inner().unwrap();
-        assert_eq!(seen, [Request::Wait, Request::Wait, Request::Wait]);
-        assert_eq!(closing.phase(), Phase::Stopping);
+        // Yes: while asking, stopping and closing. No: while asking, and until what was asked meanwhile is handled.
+        for (yes, times, left) in [(true, 3, Phase::Stopping), (false, 2, Phase::Open)] {
+            let (closing, _) = desk(yes, Fake::of(&["backtest"]));
+            let Request::Ask(words) = closing.requested() else {
+                panic!("the user was not asked");
+            };
+            let window = Again(&closing, Mutex::default(), yes);
+            closing.go_on(&window, &words);
+            let seen = window.1.into_inner().unwrap();
+            assert_eq!(seen.len(), times);
+            assert!(seen.iter().all(|request| *request == Request::Wait), "{seen:?}");
+            assert_eq!(closing.phase(), left);
+        }
     }
 
     fn said(kinds: &[&str]) -> String {
