@@ -245,13 +245,14 @@ pub fn status_conflicts(version: &Version, written: &Written, source: &str) -> V
 mod tests {
     use super::*;
 
-    /// The details of the snapshot_truncated issues where so many Shanghai stocks trade on two days, the closes of off
-    /// of them not repeated on the second.
-    fn truncated(stocks: usize, off: usize) -> Vec<String> {
+    /// The details of the first day's snapshot_truncated issues where so many Shanghai stocks trade on two days, the
+    /// closes of off of them not repeated on the second, and one more trades on the second alone.
+    fn truncated(trading: usize, off: usize) -> Vec<String> {
+        let stocks = trading + 1;
         let axis: Vec<String> = (0..stocks).map(|n| format!("{:06}.SH", 600_000 + n)).collect();
         let mut grids = Grids::empty(2, stocks);
         for col in 0..stocks {
-            for row in 0..2 {
+            for row in usize::from(col == trading)..2 {
                 grids.close.set(row, col, 9_990);
                 grids.preclose.set(row, col, if col < off { 10_000 } else { 9_990 });
                 grids.preclose_source.set(row, col, PRECLOSE_SOURCED);
@@ -262,17 +263,20 @@ mod tests {
             axis: &axis,
             grids: &grids,
             factors: &vec![Vec::new(); stocks],
-            bar_rows: &vec![vec![0, 1]; stocks],
+            bar_rows: &(0..stocks).map(|col| grids.bar_rows(col).collect()).collect::<Vec<_>>(),
         };
         let issues = adjustment(&version, "").into_iter();
-        issues
-            .filter(|issue| issue.kind == "snapshot_truncated" && issue.date == "1970-01-02")
-            .filter_map(|issue| issue.detail)
-            .collect()
+        let found: Vec<Issue> = issues.filter(|issue| issue.kind == "snapshot_truncated").collect();
+        assert!(
+            found
+                .iter()
+                .all(|issue| issue.date == "1970-01-02" && issue.code != axis[trading])
+        );
+        found.into_iter().filter_map(|issue| issue.detail).collect()
     }
 
     #[test]
-    fn a_day_is_truncated_where_twenty_closes_and_a_twentieth_of_them_are_off() {
+    fn the_bars_of_a_day_are_truncated_where_twenty_closes_and_a_twentieth_of_them_are_off() {
         let detail = r#"{"checked": 400, "exchange": "SH", "off": 20}"#;
         assert_eq!(truncated(400, 20), vec![detail; 400]);
         assert!(truncated(401, 20).is_empty(), "less than a twentieth");
