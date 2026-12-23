@@ -5548,6 +5548,10 @@ export interface SettingsOut {
    * Why a value of settings.json reads as its default.
    */
   problems: string[];
+  /**
+   * Each of problems in Chinese: which setting, and how it reads now. Left out without any.
+   */
+  problem_hints?: string[];
 }
 /**
  * The data root's settings.

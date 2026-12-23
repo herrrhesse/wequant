@@ -210,7 +210,7 @@ fn an_older_version_that_does_not_read_stops_the_clean_up_and_is_named() {
 /// It would be no comfort then that the current data still works.
 #[test]
 fn a_current_version_that_does_not_read_is_what_is_said_whatever_else_does_not() {
-    let hint = "这里的数据版本记录读不出来，打不开：请选别的文件夹，或者选一个空文件夹重新建库";
+    let hint = "这里的数据版本记录读不出来，打不开：请先从备份恢复数据；确定不要这些数据，就选一个空文件夹重新建库";
     for (broken, test) in [
         (&["versions/3.json"][..], "one"),
         (&["versions/2.json", "versions/3.json"], "two"),
@@ -244,7 +244,7 @@ fn a_file_missing_from_a_version_that_stays_stops_the_clean_up() {
             write(&path.join("mine.txt"), b"x");
         }
         let hint = match id {
-            3 => "这里的数据缺了 1 个文件（版本 3），打不开：请选别的文件夹，或者选一个空文件夹重新建库".to_string(),
+            3 => "这里的数据缺了 1 个文件（版本 3），打不开：请先从备份恢复缺的文件；确定不要这些数据，就选一个空文件夹重新建库".to_string(),
             _ => format!(
                 "一个旧的数据版本缺了文件 {}，所以没有清理；当前数据照常能用",
                 path.display()
@@ -363,6 +363,7 @@ fn the_settings_only_python_uses_are_null_or_empty() {
         json!({
             "runs_limit_gb": limit, "keep_versions": null, "version_in_use": null, "pinned_versions": [],
             "pinned_runs": ["0123456789abcdef"], "problems": ["colour is not a setting; it is ignored"],
+            "problem_hints": ["settings.json 里的“colour”不是设置项，没有用到；保存设置时会原样留着"],
         })
     };
     assert_eq!(call(&context(&home), "settings_show", &json!({})), expected(0.5));
@@ -370,6 +371,34 @@ fn the_settings_only_python_uses_are_null_or_empty() {
         call(&context(&home), "settings_update", &json!({"runs_limit_gb": 4})),
         expected(4.0)
     );
+}
+
+/// One Chinese sentence for each problem, in their order; no field where there is none.
+#[test]
+fn every_problem_of_the_settings_is_said_in_chinese_too() {
+    let small = "回测存档上限（runs_limit_gb）不是大于 0 的数，现在按 2 GB 算：请重新设置上限";
+    let large = "回测存档上限（runs_limit_gb）太大了，现在按 2 GB 算：请重新设置上限";
+    let pinned = "保留的回测存档（pinned_runs）写得不对，现在当作一个都没有保留；原来写的内容还在 settings.json 里";
+    let later = "settings.json 里的“later”不是设置项，没有用到；保存设置时会原样留着";
+    let damaged = "settings.json 读不出来，现在每一项都按默认值；下次保存设置时，原来的文件会改名保留，不会被覆盖";
+    let home = common::folder("storage-hints");
+    for (text, expected) in [
+        ("{}", &[][..]),
+        (r#"{"runs_limit_gb": 0}"#, &[small]),
+        (r#"{"runs_limit_gb": 1e999}"#, &[large]),
+        (
+            r#"{"later": 1, "pinned_runs": 5, "keep_versions": 0, "runs_limit_gb": "3"}"#,
+            &[later, pinned, small],
+        ),
+        ("{", &[damaged]),
+        ("[]", &[damaged]),
+    ] {
+        write(&home.join("settings.json"), text.as_bytes());
+        let answer = call(&context(&home), "settings_show", &json!({}));
+        let hints = answer.get("problem_hints").cloned();
+        assert_eq!(hints, (!expected.is_empty()).then(|| json!(expected)), "{text}");
+        assert_eq!(answer["problems"].as_array().unwrap().len(), expected.len(), "{text}");
+    }
 }
 
 #[test]

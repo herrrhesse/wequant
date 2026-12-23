@@ -42,6 +42,10 @@ pub struct SettingsOut {
     pub pinned_runs: Vec<String>,
     /// Why a value of settings.json reads as its default.
     pub problems: Vec<String>,
+    /// Each of problems in Chinese: which setting, and how it reads now. Left out without any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("x-optional" = true))]
+    pub problem_hints: Vec<String>,
 }
 
 /// Remove one archived run.

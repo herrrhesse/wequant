@@ -39,7 +39,7 @@ mod write;
 mod tests;
 
 pub use check::{CHECK_FORMAT, CheckRecord, read_check, record_check};
-pub use clean::{Collected, Usage, gc, has_versions, removable, usage};
+pub use clean::{Collected, Usage, gc, has_data_files, has_versions, removable, usage};
 pub use delistings::Delisting;
 pub use dtype::{Code, DType, Element, Fill, GridElement, code_bytes, code_str};
 pub use encode::{TableData, grid_bytes, sha256_hex};

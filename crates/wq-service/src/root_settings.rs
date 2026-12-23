@@ -21,6 +21,7 @@ const VERSION_IN_USE: &str = "version_in_use";
 /// Every setting, in the order they are written.
 const NAMES: [&str; 5] = [LIMIT, KEEP_VERSIONS, VERSION_IN_USE, "pinned_versions", PINNED_RUNS];
 const DEFAULT_LIMIT: f64 = 2.0;
+const TOO_LARGE: &str = "too large";
 /// How long a change waits for another one to end, and between two looks.
 const PATIENCE: Duration = Duration::from_millis(1500);
 const PAUSE: Duration = Duration::from_millis(50);
@@ -38,10 +39,17 @@ pub struct Settings {
 #[derive(Default)]
 pub struct Loaded {
     pub settings: Settings,
-    /// Why a value reads as its default.
-    pub problems: Vec<String>,
+    pub problems: Vec<Problem>,
     /// The file is no JSON object.
     damaged: bool,
+}
+
+/// Why a value reads as its default, or is not used.
+pub struct Problem {
+    /// As Python says it.
+    pub text: String,
+    /// In Chinese: which setting, and how it reads now.
+    pub hint: String,
 }
 
 /// Why the settings were not changed; the file is as it was.
@@ -115,7 +123,10 @@ pub fn load(home: &Path) -> Result<Loaded, Closed> {
         Err(error) => return Err(Closed::file(&path, error)),
     };
     Ok(object(&bytes).unwrap_or_else(|why| Loaded {
-        problems: vec![format!("{FILE} is not {why}; every setting reads as its default")],
+        problems: vec![Problem {
+            text: format!("{FILE} is not {why}; every setting reads as its default"),
+            hint: format!("{FILE} 读不出来，现在每一项都按默认值；下次保存设置时，原来的文件会改名保留，不会被覆盖"),
+        }],
         damaged: true,
         ..Loaded::default()
     }))
@@ -173,15 +184,38 @@ fn object(bytes: &[u8]) -> Result<Loaded, String> {
 }
 
 /// Why a setting reads as its default, or key is none. What only Python uses is none whatever its value.
-fn problem(key: &str, value: &PyValue) -> Option<String> {
-    let (what, default) = match key {
-        LIMIT => (limit(value).err()?, "2.0"),
-        PINNED_RUNS if run_ids(value).is_none() => ("not a list of run ids", "()"),
+fn problem(key: &str, value: &PyValue) -> Option<Problem> {
+    let (what, default, hint) = match key {
+        LIMIT => match limit(value).err()? {
+            what @ TOO_LARGE => (
+                what,
+                "2.0",
+                "回测存档上限（runs_limit_gb）太大了，现在按 2 GB 算：请重新设置上限",
+            ),
+            what => (
+                what,
+                "2.0",
+                "回测存档上限（runs_limit_gb）不是大于 0 的数，现在按 2 GB 算：请重新设置上限",
+            ),
+        },
+        PINNED_RUNS if run_ids(value).is_none() => (
+            "not a list of run ids",
+            "()",
+            "保留的回测存档（pinned_runs）写得不对，现在当作一个都没有保留；原来写的内容还在 settings.json 里",
+        ),
         _ if NAMES.contains(&key) => return None,
-        _ => return Some(format!("{key} is not a setting; it is ignored")),
+        _ => {
+            return Some(Problem {
+                text: format!("{key} is not a setting; it is ignored"),
+                hint: format!("{FILE} 里的“{key}”不是设置项，没有用到；保存设置时会原样留着"),
+            });
+        }
     };
     let value = pyjson::form(value).repr();
-    Some(format!("{key} = {value} is {what}; it reads as {default}"))
+    Some(Problem {
+        text: format!("{key} = {value} is {what}; it reads as {default}"),
+        hint: hint.to_string(),
+    })
 }
 
 /// A number above 0 that a float holds, else what value is instead. Python takes one too large for a float too, and
@@ -194,7 +228,7 @@ fn limit(value: &PyValue) -> Result<f64, &'static str> {
         _ => f64::NAN,
     };
     match number {
-        f64::INFINITY => Err("too large"),
+        f64::INFINITY => Err(TOO_LARGE),
         _ if number > 0.0 => Ok(number),
         _ => Err("not a number above 0"),
     }

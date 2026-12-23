@@ -6,7 +6,7 @@ mod common;
 use std::fs;
 use std::path::Path;
 
-use common::{app_data, folder, write};
+use common::{A_DATA_FILE, app_data, folder, write};
 use serde_json::{Value, json};
 use wq_service::{Context, call_in};
 use wq_store::version::{MANIFEST_FORMAT, VERSION_FORMAT};
@@ -138,6 +138,22 @@ fn a_manifest_that_cannot_be_read_makes_the_data_incomplete() {
     let answer = check(&path).unwrap();
     assert_eq!(answer["kind"], "incomplete");
     assert!(why(&answer).contains("读不出来"));
+}
+
+/// The records are lost, or a first build was cut short: nothing tells which. A file of another name is the user's own.
+#[test]
+fn data_files_without_any_record_are_incomplete_and_say_both_reasons() {
+    let path = folder("app-no-records");
+    write(&path.join("axis/mine.bin"), b"x");
+    assert_eq!(check(&path).unwrap()["kind"], "other");
+    write(&path.join(A_DATA_FILE), b"x");
+    fs::create_dir_all(path.join("versions")).unwrap();
+    let answer = check(&path).unwrap();
+    assert_eq!(answer["kind"], "incomplete");
+    assert_eq!(
+        why(&answer),
+        "这里有数据文件，但没有版本记录：可能是记录丢了，也可能是上次建库没有做完。有备份的话，请先恢复 manifest.json 和 versions 文件夹；没有就选一个空文件夹重新建库"
+    );
 }
 
 #[test]

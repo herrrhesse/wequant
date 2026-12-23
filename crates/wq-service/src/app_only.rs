@@ -121,6 +121,11 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
         "a meta.json the system does not let be read fails Python (INTERNAL): the App lists the versions from their \
          files and says why their notes and the strategy's name are missing",
     ),
+    (
+        "SettingsOut",
+        "problem_hints",
+        "Python says what is wrong in settings.json in English only (problems): the App says each in Chinese too",
+    ),
 ];
 
 /// Fields of the Python version's models that are null in the App's answers, and never in Python's, by model and field
