@@ -10,6 +10,7 @@ on:
       - "src-tauri/**"
       - "frontend/**"
       - "crates/wq-service/**"
+      - "crates/wq-source/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"
@@ -17,6 +18,11 @@ on:
       - "about.toml"
       - ".github/workflows/desktop.yml"
   workflow_dispatch:
+    inputs:
+      real_server:
+        description: "Also build installers that can download from BaoStock, for a trial by a person"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -47,7 +53,10 @@ jobs:
       - run: cargo clippy -p wq-app --all-targets -- -D warnings
       - run: cargo clippy -p wq-app --all-targets --features update-test -- -D warnings
       - run: cargo clippy -p wq-app --all-targets --features screens -- -D warnings
+      # The app as released, which may reach BaoStock: compiled and tested here, never started.
+      - run: cargo clippy -p wq-app --all-targets --features real-server -- -D warnings
       - run: cargo test -p wq-app
+      - run: cargo test -p wq-app --features real-server
 
   # The third-party license file (frontend/public/THIRD-PARTY-LICENSES.md) must be what the current dependencies give:
   # rebuilt here, it fails on any difference. (Their licenses themselves: cargo deny check in ci.yml, root deny.toml.)
@@ -142,6 +151,16 @@ jobs:
         with:
           name: installers-${{ runner.os }}
           path: ${{ runner.temp }}/installers
+          retention-days: 7
+      # Only a run started by hand can ask for these; nothing here starts them.
+      - name: The installer that can download from BaoStock (v0.1.0, signed with the throwaway key)
+        if: github.event_name == 'workflow_dispatch' && inputs.real_server
+        run: python tools/desktop/ci.py build --real-server --key "${{ runner.temp }}/key" --version 0.1.0 --bundles ${{ matrix.bundle }} --out "${{ runner.temp }}/real-server"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.real_server
+        with:
+          name: real-server-${{ runner.os }}
+          path: ${{ runner.temp }}/real-server
           retention-days: 7
       - name: Update test, old version (0.1.0, updater on 127.0.0.1)
         run: python tools/desktop/ci.py build --key "${{ runner.temp }}/key" --version 0.1.0 --bundles ${{ matrix.bundle }} --update-test --out "${{ runner.temp }}/v1"

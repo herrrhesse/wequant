@@ -88,6 +88,8 @@ jobs:
       # packages of its own, stays out of this job.
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets -- -D warnings
+      # The client as the released app has it: it may reach BaoStock, its tests still do not.
+      - run: cargo clippy -p wq-source --all-targets --features real-server -- -D warnings
       # The test fixtures of tools/fixtures, generated rather than committed (D20), are kept between runs until the
       # Python version or anything a generator may import changes; tools/tests/test_fixtures.py holds these paths and
       # the key to its registry.
@@ -118,6 +120,7 @@ jobs:
         if: steps.fixtures.outputs.cache-hit != 'true'
         run: uv run --frozen python -m tools.fixtures
       - run: cargo test --no-fail-fast -- --show-output  # prints how many LN cells differ from the fixtures here, for the record
+      - run: cargo test -p wq-source --features real-server
       - run: cargo test --release -p wq-service --test depth  # the stack the build that ships takes
       - uses: taiki-e/install-action@v2
         with:

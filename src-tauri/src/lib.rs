@@ -13,8 +13,12 @@ mod screens;
 mod update_test;
 pub mod updates;
 
+#[cfg(all(feature = "real-server", any(feature = "screens", feature = "update-test")))]
+compile_error!("CI starts the builds with screens or update-test: they never connect to BaoStock");
+
 /// Start the app; returns when its last window closes.
 pub fn run() {
+    reach_baostock();
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -39,4 +43,11 @@ pub fn run() {
     builder
         .run(tauri::generate_context!())
         .expect("the app could not start its window");
+}
+
+/// Takes the permit to connect to BaoStock, in a build that may.
+fn reach_baostock() {
+    #[cfg(feature = "real-server")]
+    #[allow(clippy::disallowed_methods)] // the one place that takes it: no test starts the app
+    wq_source::allow_real_server();
 }

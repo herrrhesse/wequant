@@ -1,0 +1,10 @@
+# Every connection goes through wq-source's guard (crates/wq-source/src/guard.rs), which keeps tests and development
+# builds away from BaoStock. Its two exceptions carry an #[allow]: Connection::open and the desktop shell's run().
+disallowed-methods = [
+    { path = "std::net::TcpStream::connect", reason = "connect with wq_source::Connection, which asks the guard" },
+    { path = "std::net::TcpStream::connect_timeout", reason = "connect with wq_source::Connection, which asks the guard" },
+    { path = "std::net::ToSocketAddrs::to_socket_addrs", reason = "it looks names up on the network" },
+    { path = "std::net::UdpSocket::bind", reason = "nothing here sends datagrams" },
+    { path = "wq_source::allow_real_server", reason = "only the desktop shell's run() may", allow-invalid = true },
+    { path = "wq_source::guard::allow_real_server", reason = "only the desktop shell's run() may", allow-invalid = true },
+]
