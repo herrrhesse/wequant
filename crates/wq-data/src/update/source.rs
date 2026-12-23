@@ -18,8 +18,8 @@ pub const INDEXES: [(&str, MembersOn); 2] = [("000300.SH", Query::hs300_stocks),
 pub struct Source {
     session: Session,
     files: RawCache,
-    /// The queries whose answers no version holds yet.
-    open: Vec<Query>,
+    /// The queries whose answers this job read.
+    read: Vec<Query>,
 }
 
 impl Source {
@@ -36,7 +36,7 @@ impl Source {
         Ok(Source {
             session: Session::open(config)?,
             files,
-            open: Vec::new(),
+            read: Vec::new(),
         })
     }
 
@@ -66,24 +66,20 @@ impl Source {
             keep_empty: false,
         };
         let table = self.files.fetch(&mut self.session, &query, options, on_page)?;
-        self.open.push(query);
+        self.read.push(query);
         Ok(table)
     }
 
-    /// The answers read so far are in a version.
-    pub fn settle(&mut self) {
-        self.open.clear();
-    }
-
-    /// Of the answers no version holds, this one is of no use, those before it are.
+    /// Of the answers this job read, this one is of no use, those before it are.
     pub fn refuse(&mut self, query: &Query) {
-        self.open = vec![query.clone()];
+        self.read = vec![query.clone()];
         self.discard();
     }
 
-    /// The answers no version holds are of no use: the next job asks for them again.
+    /// One of the answers this job read is of no use: the next job asks for all of them again. A version that holds some
+    /// already does not need them.
     pub fn discard(&mut self) {
-        for query in self.open.drain(..) {
+        for query in self.read.drain(..) {
             let _ = self.files.forget(&query); // one that stays is refused again
         }
     }

@@ -135,12 +135,15 @@ impl Market {
             } => {
                 let (first, end) = (parse_iso(start_date).unwrap(), parse_iso(end_date).unwrap());
                 let days: Vec<usize> = (0..=last).filter(|&t| (first..=end).contains(&self.days[t])).collect();
-                let found = match code.as_str() {
+                let mut found = match code.as_str() {
                     "sh.000300" => self.index_bars(&days).remove(CSI300).unwrap(),
                     "sh.000905" => table(&INDEX, Vec::new()),
                     _ => self.history(stock(code).code, first, end.min(self.days[last])),
                 };
                 assert_eq!(*fields, found.fields.join(","));
+                if self.misnamed && code == "sh.000300" {
+                    found.fields[0] = "day".into();
+                }
                 found
             }
             Query::Hs300Stocks { date } => self.list(place(date).unwrap()),

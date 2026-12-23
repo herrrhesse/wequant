@@ -15,7 +15,7 @@ use serde_json::Value;
 use wq_data::merge::{MergeError, Stop, joining_since};
 use wq_data::update::{Failure, is_due};
 use wq_source::fake::{Action, Fault};
-use wq_store::{Store, TRADING_DAYS, TradingDays, WriteLock, read_check};
+use wq_store::{Store, TRADING_DAYS, TradingDays, WriteLock, read_check, read_manifest};
 
 const SNAPSHOTS: &str = "query_daily_history_k_AStock";
 const HISTORIES: &str = "query_history_k_data_plus";
@@ -263,6 +263,44 @@ fn rows_of_another_day_are_refused_and_asked_for_again() {
     assert_eq!(right.server.count(SNAPSHOTS), 3, "days 7 to 9: the others were right");
 }
 
+/// Which answer the merge had no use for is not known: every one is asked for again.
+#[test]
+fn answers_the_merge_has_no_use_for_are_asked_for_again() {
+    let mut wrong = monthly();
+    wrong.misnamed = true;
+    let (wrong, right) = (Exchange::of(wrong), Exchange::of(monthly()));
+    let home = Home::built(&right.market, &index(), 0..5);
+    let refused = wrong.update_for(&home, 9, Arc::default()).unwrap();
+    assert!(refused.rejected.is_some() && refused.version.is_none(), "{refused:?}");
+    right.update(&home, 9);
+    assert_eq!(home.span().1, 9);
+    assert_eq!(right.server.count(SNAPSHOTS), 5);
+}
+
+/// Each day's rows are of every stock, the index's members or not.
+#[test]
+fn factor_tables_are_asked_for_of_the_stocks_the_data_keeps_alone() {
+    let exchange = Exchange::of(monthly());
+    let home = Home::built(&exchange.market, &index(), 0..5);
+    exchange.update(&home, 9);
+    let sent = exchange.server.requests();
+    let of_factors = sent.iter().filter(|request| request.method() == "query_adjust_factor");
+    let fields: BTreeSet<&str> = of_factors
+        .flat_map(|request| &request.fields)
+        .map(String::as_str)
+        .collect();
+    let is_member = |stock: &Stock| exchange.market.lists.iter().any(|(_, list)| list.contains(&stock.code));
+    let (members, others): (Vec<_>, Vec<_>) = exchange.market.stocks.iter().partition(|stock| is_member(stock));
+    let asked = |stocks: &[&Stock]| {
+        stocks
+            .iter()
+            .filter(|s| fields.contains(theirs(s.code).as_str()))
+            .count()
+    };
+    assert!(asked(&members) > 0 && !others.is_empty());
+    assert_eq!(asked(&others), 0);
+}
+
 const OVERRIDES: &str = "[\"600040.SH\"]\nkind = \"merger\"\nevidence = \"公告\"\nsource = \"交易所\"\n";
 
 fn override_with(home: &Home, text: &str) {
@@ -293,13 +331,29 @@ fn an_overrides_file_that_changed_is_applied_without_a_new_day() {
     assert_eq!((again.recomputed, again.version), (false, None));
 }
 
+/// The version is of a program with other rules, limits or delisted stocks.
 #[test]
-fn a_new_version_is_checked_and_the_record_says_so() {
+fn a_version_of_another_program_s_rules_is_computed_again_without_a_new_day() {
+    let exchange = Exchange::of(monthly());
+    for key in ["rules", "limits_format", "delisting_toml"] {
+        let home = Home::built(&exchange.market, &index(), 0..9);
+        let path = home.root.join("versions/1.json");
+        let mut version: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        version["derived"][key] = "another".into();
+        fs::write(&path, version.to_string()).unwrap();
+        assert!(exchange.update(&home, 8).recomputed, "{key}");
+    }
+}
+
+#[test]
+fn a_new_version_is_checked_and_becomes_the_candidate() {
     let exchange = Exchange::of(monthly());
     let home = Home::built(&exchange.market, &index(), 0..5);
     let done = exchange.update(&home, 9);
     let record = read_check(&home.root, done.version.unwrap()).unwrap();
     assert!(record.unwrap().passed());
+    let manifest = read_manifest(&home.root).unwrap().unwrap();
+    assert_eq!(manifest.candidate(), done.version);
 }
 
 #[test]
@@ -307,12 +361,16 @@ fn an_update_waits_for_another_writer() {
     let exchange = Exchange::of(monthly());
     let home = Home::built(&exchange.market, &index(), 0..5);
     let lock = WriteLock::acquire(&home.root, Duration::ZERO).unwrap();
-    let other = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(400));
-        drop(lock);
+    std::thread::scope(|threads| {
+        threads.spawn(|| {
+            let asked = || exchange.server.count("query_trade_dates") > 0;
+            let nap = |time| std::thread::sleep(Duration::from_millis(time));
+            (0..1000).take_while(|_| !asked()).for_each(|_| nap(10));
+            nap(300); // the calendar is there: the update writes it, or waits to
+            drop(lock);
+        });
+        assert_eq!(exchange.update(&home, 9).days.len(), 5);
     });
-    assert_eq!(exchange.update(&home, 9).days.len(), 5);
-    other.join().unwrap();
 }
 
 /// One version that is older than the last does not read any more.

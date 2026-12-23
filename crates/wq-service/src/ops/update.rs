@@ -311,15 +311,19 @@ mod tests {
             Failure::Rejected("BaoStock 给错了日子".into()),
             Error::InvalidRequest("no such code".into()).into(),
         ];
-        let texts = failures.map(|failure| {
-            let outcome = Outcome {
-                unfinished: Some(failure),
+        let causes = failures.map(|failure| why(home, failure));
+        assert!(causes.iter().all(|cause| !cause.is_empty()), "{causes:?}");
+        assert!(causes[4].contains("no such code"), "{causes:?}");
+        let told = more(
+            home,
+            Outcome {
+                joined: 7,
+                unfinished: Some(Failure::Stopped),
                 ..Outcome::default()
-            };
-            more(home, outcome).concat()
-        });
-        assert!(texts[4].contains("no such code"), "{texts:?}");
-        assert_eq!(BTreeSet::from(texts).len(), 5);
+            },
+        );
+        assert!(told[0].contains('7') && told[1].contains(&causes[0]), "{told:?}");
+        assert_eq!(BTreeSet::from(causes).len(), 5);
         assert!(more(home, Outcome::default()).is_empty());
     }
 }

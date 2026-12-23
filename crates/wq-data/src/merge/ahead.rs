@@ -48,9 +48,15 @@ pub fn ahead(store: &Store, raw: &RawInput, days: &[i32]) -> Result<Ahead> {
     let before = store.calendar()[store.calendar().len() - 1];
     let since = joining_since(store.doc()).unwrap_or(before);
     let on = |day| due(&layers, day, basic, &spans);
-    let bars = securities
-        .iter()
-        .filter_map(|(&code, &first)| Some((code, first?)))
+    let mut first_rows: HashMap<String, i32> = HashMap::new(); // a scope that is lists alone brings no new stock
+    for (&day, table) in &raw.snapshots {
+        for code in codes(std::iter::once(table), 1) {
+            first_rows.entry(code).or_insert(day);
+        }
+    }
+    let new = first_rows.iter().map(|(code, &day)| (code.as_str(), day));
+    let bars = new
+        .chain(securities.iter().filter_map(|(&code, &first)| Some((code, first?))))
         .collect();
     let (calendar, _) = days::merged(store.calendar(), &days);
     Ok(Ahead {

@@ -90,6 +90,8 @@ pub struct Market {
     pub lists: Vec<(usize, Vec<&'static str>)>,
     /// Asked for the rows of the first day, the server gives those of the second.
     pub mixed: Option<(usize, usize)>,
+    /// The server gives the index bars' first field another name.
+    pub misnamed: bool,
 }
 
 pub fn stock(code: &'static str) -> Stock {
@@ -397,7 +399,8 @@ impl<'a> Home<'a> {
             ..raw
         };
         let days = market.dates(days);
-        let codes = merge::ahead(&store, &raw, &days).unwrap().factors;
+        let ahead = merge::ahead(&store, &raw, &days).unwrap();
+        let codes = ahead.factors;
         raw.factors = market.factors(DAYS - 1);
         raw.factors.retain(|code, _| codes.contains(code));
         let params = Params {
@@ -406,6 +409,10 @@ impl<'a> Home<'a> {
         };
         let plan = merge::plan(&store, &raw, &params).unwrap();
         merge::commit(&self.root, plan, None).unwrap();
+        let store = self.store();
+        let lack = Histories::joining(&store, (raw.stock_basic, CLIENT)).unwrap();
+        let lack = lack.map_or(0, |histories| histories.stocks().len());
+        assert_eq!(ahead.joining, lack, "the stocks said to lack their history");
     }
 
     pub fn rederive(&self) {
@@ -570,6 +577,7 @@ pub fn market() -> Market {
         stocks,
         lists,
         mixed: None,
+        misnamed: false,
     }
 }
 

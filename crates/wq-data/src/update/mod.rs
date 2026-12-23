@@ -427,7 +427,6 @@ impl Update<'_> {
         let writer = writer.until(move || !watch.wait(Duration::ZERO));
         let version = merge::write(writer, plan, None, || self.watch.commit())?;
         self.outcome.version = Some(version);
-        self.source.settle();
         self.pace.at("update_commit", 1.0, json!({}));
         Ok(())
     }

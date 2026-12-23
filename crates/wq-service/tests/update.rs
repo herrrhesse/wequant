@@ -121,6 +121,9 @@ fn an_update_without_a_new_day_takes_the_overrides_file_that_changed() {
     assert_eq!(done["status"], "up_to_date");
     assert_ne!(done["data_version"], done["previous_version"]);
     assert_eq!(demo.pending(), Value::Null);
+    let again = demo.ask("data_update");
+    assert_eq!(again["data_version"], again["previous_version"]);
+    assert_ne!(again["text"], done["text"], "the text says what was done");
 }
 
 /// Before anything is asked of BaoStock, and in the words data_delistings has for it.
@@ -175,6 +178,27 @@ fn an_overrides_file_in_use_stops_the_update_as_any_closed_file() {
     let file = demo.home.join(OVERRIDES);
     let _open = fs::File::options().read(true).share_mode(0).open(file).unwrap();
     stops_at_a_closed_file(&demo, "LOCKED", "file_in_use");
+}
+
+/// Even where it leads back into the data root.
+#[cfg(unix)]
+#[test]
+fn an_update_writes_through_no_link() {
+    for folder in ["raw", "raw/baostock"] {
+        let demo = Demo::after(2, "update-linked");
+        let (real, link) = (demo.home.join("elsewhere"), demo.home.join(folder));
+        fs::create_dir_all(&real).unwrap();
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let refused = demo.ask("data_update");
+        assert_eq!(
+            (&refused["name"], detail(&refused).0),
+            (&json!("USAGE"), "outside_data_root"),
+            "{folder}"
+        );
+        assert_eq!(demo.server.connections(), 0);
+        assert_eq!(fs::read_dir(&real).unwrap().count(), 0);
+    }
 }
 
 #[test]
