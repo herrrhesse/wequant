@@ -135,8 +135,6 @@ fn a_history_cut_short_on_the_disk_is_not_there_and_is_asked_for_again() {
     exchange
         .build_for(&home, T, &index(), Listener::stopping(60))
         .unwrap_err();
-    let left = || left(&home.root, &asked(1, &index()), exchange.morning(T)).unwrap();
-    let before = left();
     let code = stocks_asked(&exchange, 0)
         .into_keys()
         .find(|key| key.starts_with(HISTORIES))
@@ -148,7 +146,6 @@ fn a_history_cut_short_on_the_disk_is_not_there_and_is_asked_for_again() {
     let file = fs::read_dir(folder).unwrap().next().unwrap().unwrap().path();
     let bytes = fs::read(&file).unwrap();
     fs::write(&file, &bytes[..bytes.len() - 1]).unwrap();
-    assert_eq!(left().already, before.already - 1);
     let from = sent(&exchange);
     exchange
         .build_for(&home, T, &index(), Arc::<Listener>::default())

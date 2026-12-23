@@ -1,4 +1,4 @@
-//! What a build asked for now would still download: its own choice of days and stocks, looked up in the raw files.
+//! What a build asked for now would still download: its own choice of days and stocks, looked up among the raw files.
 
 use std::path::Path;
 
@@ -24,7 +24,7 @@ pub struct Left {
 }
 
 /// What a build of root asked for at now, in seconds since 1970, finds of the one before; None where that has no stock
-/// this one can use. Reads only, and of the stocks' files the first lines alone.
+/// this one can use. Reads only, and opens no stock's file.
 pub fn left(root: &Path, asked: &Asked, now: i64) -> Option<Left> {
     let found = match unfinished(root).ok()?? {
         Unfinished::Written(doc) => {
@@ -48,9 +48,9 @@ pub fn left(root: &Path, asked: &Asked, now: i64) -> Option<Left> {
     let input = lists(&files, &days)?;
     let stocks = merge::first_stocks(&plan.scope, &days, &input).ok()?;
     let (first, last) = (iso(plan.first), iso(plan.last));
-    let is_there = |code: &&String| files.is_whole(&source::bars(code, &HISTORY_FIELDS, &first, &last));
+    let is_there = |code: &&String| files.is_filled(&source::bars(code, &HISTORY_FIELDS, &first, &last));
     let there: Vec<&String> = stocks.iter().filter(is_there).collect();
-    let has_factors = |code: &&&String| files.is_whole(&source::factors(code, &last));
+    let has_factors = |code: &&&String| files.is_filled(&source::factors(code, &last));
     let with_factors = there.iter().filter(has_factors).count();
     (!there.is_empty()).then(|| Left {
         stocks: stocks.len(),

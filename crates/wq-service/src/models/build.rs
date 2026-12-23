@@ -20,6 +20,11 @@ pub struct BuildEstimateRequest {
     #[serde(default = "BuildEstimateRequest::default_scope")]
     #[schemars(extend("x-optional" = true))]
     pub scope: DataScope,
+    /// The folder to build in, as folder_check takes its path (default, and where empty: the data root in use). The
+    /// estimate leaves out what a build cut short there downloaded; one it cannot look into has nothing downloaded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub home: Option<String>,
 }
 
 impl BuildEstimateRequest {
@@ -63,10 +68,6 @@ pub struct BuildEstimate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-optional" = true))]
     pub history_bytes: Option<i64>,
-    /// The listed stocks BaoStock has no data of, those of the Beijing exchange: the data will not have them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(extend("x-optional" = true))]
-    pub without_data: Option<Vec<String>>,
 }
 
 /// A first build of an empty data root from BaoStock: the last `years` years of a scope.

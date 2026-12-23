@@ -53,6 +53,17 @@ impl Setup {
         json!({"id": started["id"]})
     }
 
+    /// Starts the build and cancels it while it waits for what method answers of the stock.
+    fn cut_short(&self, request: Value, method: &'static str, stock: &'static str) {
+        self.server.fault(Fault::new(method, Action::Stall).with_field(stock));
+        let id = self.start(request);
+        let asked =
+            |request: &Received| request.method() == method && request.fields.iter().any(|field| field == stock);
+        waited(|| self.server.requests().iter().any(asked));
+        self.ask("jobs_cancel", id.clone());
+        waited(|| !self.ask("jobs_show", id.clone())["ended_at"].is_null());
+    }
+
     fn build(&self) -> Value {
         self.ask("data_build", listed(&["600000.SH", "002001.SZ"]))
     }
@@ -125,17 +136,7 @@ fn an_estimate_leaves_out_what_a_build_cut_short_downloaded() {
         let setup = Setup::new(&format!("build-already-{already}"));
         let before = setup.ask("data_build_estimate", listed(&codes));
         assert_eq!((&before["stocks"], &before["already"]), (&json!(4), &json!(0)));
-        setup
-            .server
-            .fault(Fault::new(at, Action::Stall).with_field("sh.600002"));
-        let id = setup.start(listed(&codes));
-        waited(|| {
-            let requests = setup.server.requests();
-            let third = |request: &Received| request.fields.iter().any(|field| field == "sh.600002");
-            requests.iter().any(|request| request.method() == at && third(request))
-        });
-        setup.ask("jobs_cancel", id.clone());
-        waited(|| !setup.ask("jobs_show", id.clone())["ended_at"].is_null());
+        setup.cut_short(listed(&codes), at, "sh.600002");
         let sent = setup.server.requests().len();
         let after = setup.ask("data_build_estimate", listed(&codes));
         assert_eq!(setup.server.requests().len(), sent, "sends no request");
@@ -144,6 +145,46 @@ fn an_estimate_leaves_out_what_a_build_cut_short_downloaded() {
         assert_eq!(["requests", "seconds", "bytes"].map(of), less, "{at}");
         assert_eq!(["days", "history_bytes"].map(of), [0, 0], "{at}");
     }
+}
+
+/// The setup's first step picks a folder that is the data root only after the second, which shows the estimate.
+#[test]
+fn an_estimate_is_of_the_folder_it_names() {
+    let request = listed(&["600000.SH", "600001.SH"]);
+    let (mut begun, built) = (Setup::new("estimate-begun"), Setup::new("estimate-built"));
+    let nothing = begun.ask("data_build_estimate", request.clone());
+    begun.cut_short(request.clone(), BARS, "sh.600001");
+    built.build();
+    let of = |setup: &Setup, home: &Path| {
+        let mut request = request.clone();
+        request["home"] = json!(home);
+        setup.ask("data_build_estimate", request)
+    };
+
+    let left = begun.ask("data_build_estimate", request.clone());
+    assert_eq!((&nothing["already"], &left["already"]), (&json!(0), &json!(1)));
+    assert_eq!(built.ask("data_build_estimate", request.clone()), nothing);
+    assert_eq!(of(&begun, Path::new("")), left, "the one in use");
+    assert_eq!(of(&built, &begun.home), left);
+    assert_eq!(
+        of(&built, &begun.home.join("missing/..")),
+        left,
+        "written as folder_check takes it"
+    );
+
+    let elsewhere = folder("estimate-elsewhere");
+    fs::create_dir_all(elsewhere.join("empty")).unwrap();
+    write(&elsewhere.join("a file"), b"");
+    for (path, what) in [
+        (elsewhere.join("empty"), "empty"),
+        (elsewhere.join("missing"), "missing"),
+        (elsewhere.join("a file"), "no folder"),
+        (built.home.clone(), "with data"),
+    ] {
+        assert_eq!(of(&begun, &path), nothing, "{what}");
+    }
+    begun.context.protected_dirs = vec![begun.home.clone()];
+    assert_eq!(of(&begun, &begun.home), nothing, "the App's own");
 }
 
 /// Whatever is asked for: only the last step is done. Its 20 MB are what the estimate of any build has over.
@@ -427,13 +468,7 @@ fn a_build_whose_plan_does_not_read_now_waits_until_it_does() {
         let of = |request: &&Received| request.method() == BARS && request.fields.iter().any(|field| field == code);
         requests.iter().filter(of).count()
     };
-    setup
-        .server
-        .fault(Fault::new(BARS, Action::Stall).with_field("sh.600001"));
-    let id = setup.start(request.clone());
-    waited(|| histories("sh.600001") == 1);
-    setup.ask("jobs_cancel", id.clone());
-    waited(|| !setup.ask("jobs_show", id.clone())["ended_at"].is_null());
+    setup.cut_short(request.clone(), BARS, "sh.600001");
 
     let (before, connections) = (files(&setup.home), setup.server.connections());
     let (estimate, refused) = while_closed(&setup.home.join(BUILD), || {

@@ -1156,10 +1156,6 @@ export interface BuildEstimate {
    * About how much more the earlier years take that a data_backfill after the build adds, estimated as bytes.
    */
   history_bytes?: number | null;
-  /**
-   * The listed stocks BaoStock has no data of, those of the Beijing exchange: the data will not have them.
-   */
-  without_data?: string[] | null;
 }
 /**
  * What a data root holds bars for: every SH/SZ stock (all), or the stocks that were members of some offered
@@ -1188,6 +1184,11 @@ export interface DataScope {
 export interface BuildEstimateRequest {
   years?: 1 | 3 | 5;
   scope?: DataScope;
+  /**
+   * The folder to build in, as folder_check takes its path (default, and where empty: the data root in use). The
+   * estimate leaves out what a build cut short there downloaded; one it cannot look into has nothing downloaded.
+   */
+  home?: string | null;
 }
 /**
  * A first build of an empty data root from BaoStock: the last `years` years of a scope.

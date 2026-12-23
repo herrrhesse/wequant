@@ -98,7 +98,7 @@ pub const LABELS: &[(&str, &str, &str)] = &[
 ];
 
 /// Fields only the App's models have, by model and field with why. An answer leaves out an empty one, so it is
-/// Python's then; a build's estimate always has both of its own.
+/// Python's then; a build's estimate always has both of its own. A request without them is Python's.
 pub const FIELDS: &[(&str, &str, &str)] = &[
     (
         "DataStatus",
@@ -165,6 +165,12 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
          (DIFFERENT_ANSWERS); it has none of the others",
     ),
     (
+        "BuildEstimateRequest",
+        "home",
+        "Python estimates for the data root in use: the setup estimates before the folder picked is the data root, and \
+         what one build downloaded is no other's",
+    ),
+    (
         "BuildEstimate",
         "bytes",
         "Python does not say how much of the disk a build takes; the setup warns with it where less is free. In the App's \
@@ -174,12 +180,6 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
         "BuildEstimate",
         "history_bytes",
         "as bytes, for the earlier years a backfill adds: the request does not say whether one follows the build",
-    ),
-    (
-        "BuildEstimate",
-        "without_data",
-        "the listed stocks BaoStock has no data of, those of the Beijing exchange: Python's estimate counts them, and \
-         its build of such a list fails",
     ),
 ];
 

@@ -14,7 +14,7 @@ use wq_store::fields::FIELDS;
 use wq_store::scope::Scope;
 
 use super::data::{day_of, open, reading, trading_range};
-use super::folder_check::unreadable;
+use super::folder_check::{target, unreadable};
 use super::homes::{home, refusal};
 use super::pools;
 use super::scopes::{Data, SHOWN_MISSING, member_floors, scope_label};
@@ -51,18 +51,27 @@ const BYTES_PER_STOCK: i64 = 8_192;
 /// What does not grow with the stocks: lists of stocks and members, the indexes' bars, the version's own tables.
 const BYTES_FIXED: i64 = 20_000_000;
 
-/// How long a first build of a scope takes and how much of the disk, without what one cut short left that this one
-/// uses again; sends no request.
+/// How long a first build of a scope takes and how much of the disk, without what one cut short in the same folder left
+/// that this one uses again; sends no request.
 pub fn data_build_estimate(request: BuildEstimateRequest, context: &Context) -> Answer<BuildEstimate> {
-    let BuildEstimateRequest { years, scope } = request;
+    let BuildEstimateRequest {
+        years,
+        scope,
+        home: folder,
+    } = request;
     let picked = scope_of(&scope);
     let asked = Asked {
         years: years.count() as u32,
         scope: picked.clone(),
         pool_name: None,
     };
-    let found = home(context).ok();
-    let found = found.and_then(|(home, _)| left(&home, &asked, update::now(context)));
+    let folder = match folder.filter(|path| !path.is_empty()) {
+        Some(path) => target(&path, context),
+        None => home(context).map(|(home, _)| home),
+    };
+    let found = folder
+        .ok()
+        .and_then(|folder| left(&folder, &asked, update::now(context)));
     let stocks = found.map_or_else(|| scope_size(&picked, years), |left| left.stocks as i64);
     let already = found.map_or(0, |left| left.already as i64);
     let (histories, factors) = (stocks - already, found.map_or(stocks, |left| left.factors as i64));
@@ -87,7 +96,6 @@ pub fn data_build_estimate(request: BuildEstimateRequest, context: &Context) -> 
         member_floors: member_floors(&picked),
         bytes: Some(bytes(stocks, days) - there),
         history_bytes: Some(history_bytes(&picked, years, &(context.fresh.now)())),
-        without_data: Some(without_data(&picked).into_iter().map(String::from).collect()),
         scope,
     })
 }

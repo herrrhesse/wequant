@@ -460,7 +460,7 @@ def compared(case: Case, python: str, rust: str) -> tuple[list[str], bool]:
         expected = schema_subset(expected, found)[0]
         return differences(expected, found), _bytes(expected) == _bytes(found)
     if case.operation == "data_build_estimate" and "bytes" in found:
-        app_only = ("bytes", "history_bytes", "without_data")  # wq_service::app_only::FIELDS
+        app_only = ("bytes", "history_bytes")  # wq_service::app_only::FIELDS
         found = {key: value for key, value in found.items() if key not in app_only}
         return differences(expected, found), _bytes(found) == python
     if case.operation == "labels" and "error_codes" in expected:

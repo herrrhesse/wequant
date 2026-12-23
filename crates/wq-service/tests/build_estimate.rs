@@ -51,20 +51,6 @@ fn downloads_the_app_would_not_use_shorten_nothing() {
     assert_eq!(found, empty);
 }
 
-#[test]
-fn listed_stocks_of_the_beijing_exchange_are_named_before_a_build() {
-    let without = |scope: Value| {
-        let request = json!({"years": 1, "scope": scope});
-        estimate(&common::folder("estimate-without"), request)["without_data"].clone()
-    };
-    let stocks = ["430047.BJ", "600000.SH", "920001.BJ"];
-    assert_eq!(without(json!({"stocks": stocks})), json!(["430047.BJ", "920001.BJ"]));
-    assert_eq!(
-        without(json!({"indexes": ["000300.SH"], "stocks": ["600000.SH"]})),
-        json!([])
-    );
-}
-
 /// The version: 17 grids of 61 bytes a stock and day together (docs/app-format.md). The downloads: 36 bytes a stock and
 /// day and 1.8 KB a stock's factors, as measured. Neither is estimated short, nor the sum at more than half above both.
 #[test]
