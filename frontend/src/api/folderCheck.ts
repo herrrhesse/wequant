@@ -11,13 +11,16 @@ export type { FolderCheck } from "./types.gen";
  * another format or with files missing; other: other files or folders, no WeQuant data. */
 export type FolderKind = FolderCheck["kind"];
 
-/** BuildEstimate's App-only field: about how much the build takes on the disk (estimated on the high side), null when
- * not known. Python's estimate has none; the desktop app's once data_build_estimate is ported there. */
-export type AppBuildEstimate = BuildEstimate & { bytes?: number | null };
+/** About how much of the disk a build takes, and how much more the earlier history filled in after it; null when not
+ * known. */
+export interface BuildSpace {
+  build: number;
+  history: number | null;
+}
 
-/** What a build of this estimate takes on the disk, when the backend says. */
-export function buildBytes(estimate: BuildEstimate | undefined): number | null {
-  return (estimate as AppBuildEstimate | undefined)?.bytes ?? null;
+/** The space of this estimate, estimated on the high side (the App's fields); null from Python, which gives none. */
+export function buildSpace(estimate: BuildEstimate | undefined): BuildSpace | null {
+  return estimate?.bytes == null ? null : { build: estimate.bytes, history: estimate.history_bytes ?? null };
 }
 
 /** The folder check of path, or why it could not be made (an ApiError: no_access, inside_app_folder, ...). */

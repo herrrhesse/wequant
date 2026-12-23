@@ -8,8 +8,10 @@ const GB = 1024 ** 3;
 const check = (kind: FolderCheck["kind"], more: Partial<FolderCheck> = {}): FolderCheck => ({
   path: "/home/u/WeQuant", kind, why: null, free_bytes: 50 * GB, data_bytes: null, has_dirs: false, ...more,
 });
+/** The space of a build of so many GB, and of the earlier history after it. */
+const build = (gb: number, history: number | null = null) => ({ build: gb * GB, history: history === null ? null : history * GB });
 const view = (c: FolderCheck | null, more: Partial<Parameters<typeof folderView>[0]> = {}) =>
-  folderView({ check: c, source: "baostock", current: false, hasData: false, unfinished: false, need: null, ...more });
+  folderView({ check: c, source: "baostock", current: false, hasData: false, unfinished: false, space: null, years: 3, backfill: false, ...more });
 
 test("a missing folder, the default included, is made on the next step: no block, and the step switches to it first", () => {
   const v = view(check("missing"), { current: true });
@@ -44,13 +46,34 @@ test("using data that is there needs the desktop app's data", () => {
 
 test("a disk smaller than the build's estimate warns without blocking; nothing when either is unknown", () => {
   const small = check("empty", { free_bytes: 1 * GB });
-  assert.match(view(small, { need: 3 * GB }).warning, /只剩 1\.00 GB，这次预计要占约 3\.00 GB/);
-  assert.equal(view(small, { need: 3 * GB }).blocked, "");
-  assert.equal(view(small, { need: null }).warning, "");
-  assert.equal(view(check("empty", { free_bytes: null }), { need: 3 * GB }).warning, "");
-  assert.equal(view(check("empty"), { need: 3 * GB }).warning, "");
-  assert.equal(view(small, { need: 3 * GB, source: "import" }).warning, "");
-  assert.equal(view(check("other", { free_bytes: 1 * GB }), { need: 3 * GB }).warning, "");
+  assert.match(view(small, { space: build(3) }).warning, /只剩 1\.00 GB，这次预计要占约 3\.00 GB/);
+  assert.equal(view(small, { space: build(3) }).blocked, "");
+  assert.equal(view(small, { space: null }).warning, "");
+  assert.equal(view(check("empty", { free_bytes: null }), { space: build(3) }).warning, "");
+  assert.equal(view(check("empty"), { space: build(3) }).warning, "");
+  assert.equal(view(small, { space: build(3), source: "import" }).warning, "");
+  assert.equal(view(check("other", { free_bytes: 1 * GB }), { space: build(3) }).warning, "");
+});
+
+test("with the earlier history filled in, its space counts too, and the advice is what would help", () => {
+  const free = check("empty", { free_bytes: 2 * GB });
+  const said = (more: Parameters<typeof view>[1]) => view(free, more).warning;
+  const room = "空间可能不够。可以换一个空间更大的磁盘上的文件夹，或者";
+  const both = { backfill: true };
+  // Without the history, or with one of unknown size, the build alone is measured.
+  assert.equal(said({ space: build(1, 9) }), "");
+  assert.equal(said({ space: build(1), ...both }), "");
+  assert.equal(said({ space: build(3, 9) }), `所在磁盘只剩 2.00 GB，这次预计要占约 3.00 GB，${room}少建几年。`);
+  assert.equal(said({ space: build(3), ...both }), `所在磁盘只剩 2.00 GB，这次预计要占约 3.00 GB，${room}少建几年。`);
+  assert.equal(said({ space: build(3, 9), years: 1 }), `所在磁盘只剩 2.00 GB，这次预计要占约 3.00 GB，${room}少选一些股票。`);
+  // The build has room and the history has not: fewer years would not help, the backfill brings them.
+  for (const years of [1, 3, 5] as const)
+    assert.equal(said({ space: build(1, 9), years, ...both }), `所在磁盘只剩 2.00 GB，建库加上补齐更早的历史预计要占约 10.00 GB，${room}先不补更早的历史。`);
+  assert.equal(said({ space: build(3, 9), ...both }), `所在磁盘只剩 2.00 GB，建库加上补齐更早的历史预计要占约 12.00 GB，${room}不补更早的历史，并且少建几年。`);
+  assert.equal(said({ space: build(3, 9), years: 1, ...both }), `所在磁盘只剩 2.00 GB，建库加上补齐更早的历史预计要占约 12.00 GB，${room}不补更早的历史，并且少选一些股票。`);
+  // Just enough is enough.
+  assert.equal(said({ space: build(0.5, 1.5), ...both }), "");
+  assert.equal(view(free, { space: build(1, 9), ...both }).blocked, "");
 });
 
 test("a first build that stopped carries on in the folder in use, among its own files, and says what is downloaded again", () => {
@@ -62,7 +85,7 @@ test("a first build that stopped carries on in the folder in use, among its own 
   }
   assert.equal(switchFirst(check("other"), true), false);
   // The disk may still be too small for the rest of it.
-  assert.match(view(check("other", { free_bytes: 1 * GB }), { ...stopped, need: 3 * GB }).warning, /空间可能不够/);
+  assert.match(view(check("other", { free_bytes: 1 * GB }), { ...stopped, space: build(3) }).warning, /空间可能不够/);
 });
 
 test("other files stay refused: in another folder, without a build that stopped, for an import, and data that may be got back", () => {

@@ -2982,6 +2982,10 @@
   "data_build_estimate",
   "labels"
  ],
+ "setup-app.spec.ts › App 首次启动: with the earlier history filled in after the build, its space counts too; the warning says what helps, and goes when that is done": [
+  "data_build_estimate",
+  "labels"
+ ],
  "token.spec.ts › a request without the token, with a wrong one, or a write that is not JSON is refused": [
   "@upload",
   "labels"

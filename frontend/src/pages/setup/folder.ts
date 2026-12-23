@@ -5,8 +5,8 @@
 // app's data. data_use_home refuses the same folders when the step goes on, so the two agree. The folder in use is not
 // switched to, so a first build that stopped there carries on in it, among the files it downloaded.
 import { size } from "../../api/files.ts";
-import type { FolderCheck, FolderKind } from "../../api/folderCheck.ts";
-import type { Source } from "./SetupPage";
+import type { BuildSpace, FolderCheck, FolderKind } from "../../api/folderCheck.ts";
+import type { Source, Years } from "./SetupPage";
 
 /** What the step says when the backend gives no reason of its own (wequant serve gives none). */
 const UNUSABLE: Partial<Record<FolderKind, string>> = {
@@ -40,10 +40,25 @@ export interface FolderFacts {
   /** The setup's last job is a first build that did not finish (paused, failed, or still stopping). */
   unfinished: boolean;
   /** About what the build takes on the disk (the backend's estimate), null when not known. */
-  need: number | null;
+  space: BuildSpace | null;
+  years: Years;
+  /** The earlier history is filled in after the build. */
+  backfill: boolean;
 }
 
-export function folderView({ check, source, current, hasData, unfinished, need }: FolderFacts): FolderView {
+/** That the disk may be too small, and what would help: "" when it is not. With the earlier history filled in, fewer
+ * years alone take no less, since the backfill brings the years left out. */
+function tooSmall(free: number, { build, history }: BuildSpace, years: Years, backfill: boolean): string {
+  const both = backfill && history ? build + history : null;
+  const need = both ?? build;
+  if (free >= need) return "";
+  const less = years === 1 ? "少选一些股票" : "少建几年";
+  const what = both === null ? "这次" : "建库加上补齐更早的历史";
+  const or = both === null ? less : free >= build ? "先不补更早的历史" : `不补更早的历史，并且${less}`;
+  return `所在磁盘只剩 ${size(free)}，${what}预计要占约 ${size(need)}，空间可能不够。可以换一个空间更大的磁盘上的文件夹，或者${or}。`;
+}
+
+export function folderView({ check, source, current, hasData, unfinished, space, years, backfill }: FolderFacts): FolderView {
   if (!check) return { facts: "", blocked: "", warning: "", resumes: "" };
   const { kind } = check;
   const facts = [
@@ -59,8 +74,7 @@ export function folderView({ check, source, current, hasData, unfinished, need }
   else if (source === "existing") blocked = kind === "app_data" ? "" : kind === "python_data" || kind === "incomplete" ? unusable : NO_DATA;
   else blocked = kind === "app_data" || (current && hasData && kind !== "missing") ? HAS_DATA : unusable;
   const free = check.free_bytes;
-  const short = source === "baostock" && !blocked && free !== null && need !== null && free < need;
-  const warning = short ? `所在磁盘只剩 ${size(free)}，这次预计要占约 ${size(need)}，空间可能不够。可以换一个空间更大的磁盘上的文件夹，或者少建几年。` : "";
+  const warning = source === "baostock" && !blocked && free !== null && space ? tooSmall(free, space, years, backfill) : "";
   return { facts, blocked, warning, resumes };
 }
 
