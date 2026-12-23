@@ -420,6 +420,18 @@ fn a_first_build_is_a_sound_version_named_by_its_last_day() {
     assert!(wq_store::validate(&scratch.0).ok());
 }
 
+/// The days to build are a set: in another order and given twice they make the same version.
+#[test]
+fn a_first_build_takes_its_days_in_any_order() {
+    let scenario = fixtures().join("build-whole");
+    let scratch = Scratch::copy(&scenario.join("base"), "build-days");
+    let mut step = steps(&scenario).remove(0);
+    step.params.days.reverse();
+    step.params.days.extend(step.params.days.clone());
+    let version = run(&scratch.0, &step).unwrap();
+    assert_eq!(hashes(&scratch.0, version), hashes(&scenario.join("expected"), version));
+}
+
 /// A day whose snapshot has no stock of the data scope is a trading day all the same. Python's update fails there.
 #[test]
 fn an_update_without_a_row_of_its_stocks_adds_the_day() {

@@ -289,6 +289,23 @@ mod tests {
     }
 
     #[test]
+    fn of_two_lists_that_count_from_one_trading_day_the_later_dated_counts() {
+        let asked = [(10, list(3, &["sh.600000"])), (12, list(5, &["sh.600001"]))]; // both from before the first day
+        assert_eq!(spans(&asked), [span("600001.SH", 10, 15)]);
+    }
+
+    #[test]
+    fn a_list_with_one_date_that_is_no_date_is_not_used() {
+        let mut list = list(10, &["sh.600000", "sh.600001"]);
+        list.rows[1][0] = "2026/11/09".into();
+        let lists = BTreeMap::from([("000905.SH".to_string(), BTreeMap::from([(10, list)]))]);
+        let (spans, issues) = from_lists(&lists, &DAYS, "");
+        assert_eq!(spans.len(), 0);
+        let found: Vec<(&str, &str)> = issues.iter().map(|i| (i.code.as_str(), i.kind.as_str())).collect();
+        assert_eq!(found, [("000905.SH", "members_unusable")]);
+    }
+
+    #[test]
     fn an_empty_list_changes_nothing() {
         assert_eq!(
             spans(&[(10, list(10, &["sh.600000"])), (13, list(13, &[]))]),

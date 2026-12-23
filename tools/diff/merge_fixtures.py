@@ -1019,15 +1019,17 @@ def scoped(m: Market) -> list[Step]:
     a new member, a member of a stored span the list still names, a listed stock's first bar. Left out without a trace:
     a stock of no scope, sound, malformed, listed twice, and with factors that are not usable; a new member of 中证500,
     which the scope does not name; a member without bars that leaves. A row whose code is no stock's stays recorded.
-    In the second the list is empty: a stock that is only a member is no longer kept unless the home has it."""
+    In the second the list is empty: a stock that is only a member is no longer kept unless the home has it. 000040.SZ
+    has status rows alone, which the first update drops: its bar in the second is of a stock the home does not have."""
     for code in ("600010.SH", "600020.SH", "000010.SZ", BJ):
         m.stock(code)
+    m.unbarred("000040.SZ", (6, 7))
     end = len(BASE) - 1
     for code in ("600010.SH", "600020.SH", "600030.SH", "600040.SH"):  # the last two without bars
         m.span("399300.SZ", code, 0, end)
     m.span("000905.SH", "000010.SZ", 0, end)
     m.close |= {c: 9_000 for c in ("600030.SH", "600040.SH", "600050.SH", "300010.SZ", "300020.SZ", "300030.SZ")}
-    m.close |= {"000020.SZ": 7_000, "000030.SZ": 8_000}
+    m.close |= {"000020.SZ": 7_000, "000030.SZ": 8_000, "000040.SZ": 6_000}
     d1, d2, d3 = NEW
     every = ("600010.SH", "600020.SH", "000010.SZ", "600030.SH", "600040.SH", "600050.SH", "300010.SZ", "000020.SZ")
     day1 = [m.traded(code, d1) for code in every]
@@ -1042,7 +1044,7 @@ def scoped(m: Market) -> list[Step]:
     tables = {code: factors() for code in ("600030.SH", "600050.SH", "300010.SZ", "000020.SZ")}
     tables["300020.SZ"] = factors(factor_row("300020.SZ", d1, "-1"))
     first = Step([d1, d2], sorted(tables), _days({d1: day1, d2: day2}), _quiet(d1, d2), tables, members=lists)
-    day3 = [m.traded(code, d3) for code in (*every, "300030.SZ")]
+    day3 = [m.traded(code, d3) for code in (*every, "300030.SZ", "000040.SZ")]
     empty = {"000300.SH": Table([], MEMBER_FIELDS)}
     second = Step([d3], ["300030.SZ"], _days({d3: day3}), _quiet(d3), {"300030.SZ": factors()}, members=empty)
     return [first, second]
@@ -1169,21 +1171,26 @@ def first_build(m: Market) -> list[Step]:
 
 
 def late_build(m: Market) -> list[Step]:
-    """A build of one listed stock that has rows from the fourth day and none on the last (not published yet): the
-    calendar, the index bars and the member spans end with it, and the scope starts on its first day."""
+    """A build of two listed stocks with rows from the third day and none on the last (not published yet): the calendar,
+    the index bars and the member spans end with them, and the scope starts on their first day. The two rows of that
+    day differ, so neither is kept, and 688020.SH has no others: the day is in the calendar, the stock's factors are
+    asked for."""
     days = HISTORY[:12]
-    m.close["688010.SH"] = 40_000
+    m.close |= {"688010.SH": 40_000, "688020.SH": 50_000}
     rows = [m.traded("688010.SH", day) for day in days[3:-1]]
+    differing = [m.traded("688020.SH", days[2]), m.traded("688020.SH", days[2])]
     bars = index_table("000300.SH", *(index_row("000300.SH", day, 3_500_000) for day in days))
     lists = {"000300.SH": {days[0]: member_list(days[0].isoformat(), "600010.SH", "600020.SH")}}
     lists["000300.SH"][days[-1]] = member_list(days[-1].isoformat(), "600010.SH", "600030.SH")
     step = Step(
         days,
         adjust_factor={"688010.SH": factors()},
-        stock_basic=basic(("688010.SH", "新股", days[3].isoformat(), "")),
+        stock_basic=basic(
+            ("688010.SH", "新股", days[3].isoformat(), ""), ("688020.SH", "两样", days[2].isoformat(), "")
+        ),
         index_bars={"000300.SH": bars},
-        build=Scope(stocks=("688010.SH",)),
-        history={"688010.SH": _history(rows)},
+        build=Scope(stocks=("688010.SH", "688020.SH")),
+        history={"688010.SH": _history(rows), "688020.SH": _history(differing)},
         members_on=lists,
     )
     return [step]
@@ -1272,10 +1279,13 @@ def _history(rows) -> Table:
     return Table(list(rows), build.FIELDS)
 
 
-SCOPES = {  # the data scope of a case's home: every stock, one index, and layers with since (two with a list)
+SCOPES = {  # the data scope of a case's home: every stock, one index, and layers with since (three with a list)
     "factors": [Layer(ALL, BASE[0])],
     "chain": [Layer(Scope(indexes=("000300.SH",), stocks=("300010.SZ", "300020.SZ")), BASE[0])],
-    "scoped": [Layer(Scope(indexes=("000300.SH",), stocks=("300010.SZ",)), BASE[0])],
+    "scoped": [
+        Layer(Scope(indexes=("000300.SH",), stocks=("300010.SZ",)), BASE[2]),
+        Layer(Scope(indexes=("000300.SH",)), BASE[0]),
+    ],
     "refill": [Layer(ALL, BASE[5]), Layer(Scope(indexes=OFFERED, stocks=("600010.SH",)), BASE[0])],
     "overrides": [Layer(Scope(indexes=OFFERED), BASE[3]), Layer(Scope(indexes=("000905.SH",)), BASE[0])],
 }

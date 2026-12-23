@@ -158,6 +158,26 @@ mod tests {
     }
 
     #[test]
+    fn a_day_keeps_an_issue_of_each_kind() {
+        let rows = [
+            row(DAYS[0], "sz.000001", "10.1000"),
+            row(DAYS[0], "sh.600000", "10.1000"),
+            row(DAYS[0], "sh.600000", "10.2000"),
+        ];
+        let found = read_rows(rows.to_vec());
+        let kinds: Vec<&str> = found.issues.iter().map(|i| i.kind.as_str()).collect();
+        assert_eq!(kinds, ["row_malformed", "duplicate_row"]);
+    }
+
+    #[test]
+    fn a_row_shorter_than_the_fields_stops() {
+        let fields = FIELDS.map(str::to_string).to_vec();
+        let rows = vec![vec![DAYS[0].to_string()]];
+        let stop = read("600000.SH", &[parse_iso(DAYS[0]).unwrap()], &Table { fields, rows }, "").unwrap_err();
+        assert!(matches!(stop, Stop::Fields { .. }), "{stop:?}");
+    }
+
+    #[test]
     fn rows_of_other_days_are_not_read() {
         let found = read_rows(vec![
             row("2026-11-07", "sh.600000", "x"),
