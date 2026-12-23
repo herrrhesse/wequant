@@ -81,6 +81,27 @@ fn every_case_gets_the_python_answer() {
     );
 }
 
+/// Python calls it no integer it can read (app_only::DIFFERENT_ANSWERS).
+#[test]
+fn a_number_of_years_beyond_64_bits_is_told_the_choices() {
+    for operation in ["data_build_estimate", "setup_save"] {
+        for years in ["9223372036854775808", "-9223372036854775809"] {
+            let (answer, exit) = call_body(&empty_home(), operation, format!("{{\"years\": {years}}}").as_bytes());
+            let refused = &serde_json::from_str::<Value>(&answer).unwrap()["detail"][0];
+            assert_eq!(
+                (exit, &refused["code"], &refused["loc"], &refused["message"]),
+                (
+                    Exit::Usage,
+                    &json!("not_a_choice"),
+                    &json!(["years"]),
+                    &json!("Input should be 1, 3 or 5")
+                ),
+                "{operation} {years}"
+            );
+        }
+    }
+}
+
 /// An int no float holds, in a field of free JSON, which would come out as null: refused instead, but in a formula's
 /// tree, which is never read. In a strategy's expression Python's answer is the fixture's (library-fixtures).
 #[test]

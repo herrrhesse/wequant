@@ -141,6 +141,18 @@ pub(crate) fn collect(root: &Path, manifest: Option<&Manifest>) -> Result<Collec
     Ok(Leftovers::find(root, manifest, true)?.remove(root))
 }
 
+/// The clean-up before a commit writes: as [`collect`], but where a version that stays does not read nothing goes and the
+/// commit goes on, or one damaged old version would stop every update.
+pub(crate) fn collect_if_listed(root: &Path, manifest: Option<&Manifest>) -> Result<()> {
+    in_place(root)?;
+    match Leftovers::find(root, manifest, true) {
+        Ok(found) => drop(found.remove(root)),
+        Err(Unsettled::Unlisted(_)) => {}
+        Err(Unsettled::Other(error)) => return Err(error),
+    }
+    Ok(())
+}
+
 /// Error::Linked when manifest.json or a folder WeQuant writes to is a link (on Windows a junction too): such a data
 /// directory can be read, never written or cleaned up, as Python's (Store._guard). The directory itself may be one.
 /// Every writer asks this once it holds the write lock.
@@ -183,6 +195,27 @@ struct Dropped {
     files: Vec<String>,
 }
 
+/// Why what to remove cannot be told.
+enum Unsettled {
+    /// A version that stays does not read: without its file list nothing is safe to delete.
+    Unlisted(Error),
+    Other(Error),
+}
+
+impl From<Error> for Unsettled {
+    fn from(error: Error) -> Unsettled {
+        Unsettled::Other(error)
+    }
+}
+
+impl From<Unsettled> for Error {
+    fn from(why: Unsettled) -> Error {
+        match why {
+            Unsettled::Unlisted(error) | Unsettled::Other(error) => error,
+        }
+    }
+}
+
 /// Everything a clean-up removes.
 struct Leftovers {
     versions: Vec<Dropped>,
@@ -199,17 +232,17 @@ struct Leftovers {
 
 impl Leftovers {
     /// To delete them, each version dropped stays locked against new readers; only to look, nothing is written.
-    fn find(root: &Path, manifest: Option<&Manifest>, to_delete: bool) -> Result<Leftovers> {
+    fn find(root: &Path, manifest: Option<&Manifest>, to_delete: bool) -> std::result::Result<Leftovers, Unsettled> {
         let on_disk = version_ids(root)?;
         let kept = match manifest {
             Some(manifest) => manifest.kept(),
             None if on_disk.is_empty() => BTreeSet::new(),
-            None => return Err(Error::NoManifest { root: root.into() }),
+            None => return Err(Error::NoManifest { root: root.into() }.into()),
         };
-        // A version that stays but does not read stops the clean-up: without its file list nothing is safe to delete.
+        let listed = |id| files_of(root, id).map_err(Unsettled::Unlisted);
         let mut referenced = BTreeSet::new();
         for &id in &kept {
-            referenced.extend(files_of(root, id)?);
+            referenced.extend(listed(id)?);
         }
         let (mut versions, mut readers, mut held) = (Vec::new(), Vec::new(), Vec::new());
         for id in on_disk.iter().copied().filter(|id| !kept.contains(id)) {
@@ -218,7 +251,7 @@ impl Leftovers {
                 let files = files_of(root, id).unwrap_or_default();
                 versions.push(Dropped { id, files });
             } else {
-                referenced.extend(files_of(root, id)?);
+                referenced.extend(listed(id)?);
                 held.push(id);
             }
         }

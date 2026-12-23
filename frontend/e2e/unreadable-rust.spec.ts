@@ -105,7 +105,7 @@ test("版本历史: an older version whose record does not read is named with wq
   const block = page.getByRole("region", { name: "读不出来的旧版本", exact: true });
   await expect(block).toContainText("有 1 个旧版本读不出来");
   await expect(block.getByText("版本 1", { exact: true })).toBeVisible();
-  await expect(block.getByText("数据版本 1 的记录读不出来：当前数据不受影响，但下次更新数据会失败", { exact: true })).toBeVisible();
+  await expect(block.getByText("数据版本 1 的记录读不出来：当前数据不受影响，更新数据也照常，但在它不再保留之前，不会清理旧文件", { exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "版本历史", exact: true }).getByRole("button", { name: "导出" })).toHaveCount(1);
 });
 
