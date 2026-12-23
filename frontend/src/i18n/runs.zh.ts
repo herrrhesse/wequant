@@ -267,6 +267,7 @@ export const problem = {
     storage_cleanup: "没有清理",
     settings_show: "设置读不出来",
     settings_update: "没有保存设置",
+    formula_trial: "没有试算",
   } as Record<string, string>,
   // The data itself does not open (data_root_incomplete), whatever was asked of it.
   broken: "数据打不开",

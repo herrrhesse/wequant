@@ -19,7 +19,8 @@ use crate::{Context, Exit, settings};
 
 /// The data root in use and whether it needs the first-run setup; never fails on an empty or missing folder, nor on one
 /// the settings name in a way Windows takes for no folder: the setup opens, and folder_check says why. One whose
-/// manifest.json is gone holds data, as Python's is_data_root has it: the pages open and say what to restore.
+/// manifest.json is gone holds data, as Python's is_data_root has it: the pages open and say what to restore. Data files
+/// without any version are none yet: a first build may be writing them, and the setup shows it.
 pub fn setup_status(_: SetupStatusRequest, context: &Context) -> Answer<SetupStatus> {
     let (home, home_source) = in_use(context)?;
     let holds = folders::normalized(&home)
@@ -179,6 +180,7 @@ fn incomplete(at: &str, why: &Incomplete) -> String {
         Incomplete::Missing { files, version } => format!("{at}: {files} files of version {version} are missing"),
         Incomplete::Unreadable => format!("{at}: the current version's manifest cannot be read"),
         Incomplete::NoManifest => format!("{at}: it holds versions but no manifest.json"),
+        Incomplete::NoRecords => format!("{at}: it holds data files but no version"),
     }
 }
 

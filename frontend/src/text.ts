@@ -24,11 +24,12 @@ export const tx = {
     later: "以后再说",
     jobs: "正在确认有没有后台任务在运行…",
     waiting: (count: number, kinds: string) =>
-      `有 ${count} 个后台任务在运行${kinds ? `（${kinds}）` : ""}，等它们结束后再安装。结束后会再问你一次。`,
+      `新版本已经下载好。有 ${count} 个后台任务在运行${kinds ? `（${kinds}）` : ""}，等它们结束后再安装，安装前会先问你。`,
     stopWaiting: "不等了",
     asking: "请在弹出的窗口里确认是否安装。",
     downloading: (version: string, pct: number | null) => `正在下载 WeQuant ${version}${pct === null ? "…" : `：${pct}%`}`,
-    restarting: (version: string) => `正在安装 WeQuant ${version}，装好后会自动重新打开。`,
+    asksLater: "下载时可以照常使用；下载好后会先问你，再安装。",
+    installing: (version: string) => `正在安装 WeQuant ${version}，装好后会自动重新打开。`,
     failed: (why: string) => `没有装上：${why}`,
     retry: "重试",
     check: "检查更新",
@@ -39,7 +40,7 @@ export const tx = {
     checkFailed: (why: string) => `检查失败：${why}`,
     detail: (message: string) => `详情：${message}`,
     question: (version: string, os: string, afterJobs: boolean) =>
-      `${afterJobs ? "后台任务已经结束。" : ""}现在安装 WeQuant ${version} 吗？\n\n安装时 WeQuant 会关闭，装好后自动重新打开。${os === "linux" ? "系统可能会要求输入你的登录密码。" : ""}`,
+      `${afterJobs ? "后台任务已经结束。" : `WeQuant ${version} 已经下载好。`}现在安装${afterJobs ? ` WeQuant ${version} ` : ""}吗？\n\n安装时 WeQuant 会关闭，装好后自动重新打开。${os === "linux" ? "系统可能会要求输入你的登录密码。" : ""}`,
     /** Why, by the app's code (src-tauri/src/updates.rs). */
     why: {
       network: "连不上更新服务器，请检查网络后再试。",

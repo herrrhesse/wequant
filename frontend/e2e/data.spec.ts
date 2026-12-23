@@ -356,6 +356,37 @@ test("版本历史 and 存储 with a number of versions to keep: said with the n
   await expect(rows.getByRole("button", { name: "固定", exact: true })).toHaveCount(await rows.getByRole("button", { name: "导出" }).count());
 });
 
+test("存储: what is wrong in the settings is said, a line for each, until a save answers without it; typing the limit it reads as now is saved then, not otherwise", async ({ page }) => {
+  const wrong = ["settings.json 里的“later”不是设置项，没有用到；保存设置时会原样留着", "回测存档上限（runs_limit_gb）不是大于 0 的数，现在按 2 GB 算：请重新设置上限"];
+  let hints: string[] | undefined = wrong;
+  await changed(page, "settings_show", () => ({ runs_limit_gb: 2, ...(hints && { problem_hints: hints }) }));
+  const updates: unknown[] = [];
+  await page.route("**/api/settings_update", async (route) => {
+    updates.push(route.request().postDataJSON());
+    hints = undefined;
+    await route.fulfill({ json: { runs_limit_gb: 2, keep_versions: null, version_in_use: null, pinned_versions: [], pinned_runs: [], problems: [] } });
+  });
+  await page.goto("#/data");
+  const card = region(page, "存储");
+  const said = card.getByRole("note", { name: "设置的问题" });
+  await expect(said.locator("span")).toHaveText(wrong);
+  const limit = card.getByLabel("回测存档上限");
+  // Only looked at: nothing is saved.
+  await limit.click();
+  await limit.press("Tab");
+  await limit.fill("2");
+  await limit.press("Tab");
+  await expect(said).toHaveCount(0);
+  expect(updates).toEqual([{ runs_limit_gb: 2 }]);
+  // Nothing wrong: the same number is no change.
+  await limit.fill("2.0");
+  await limit.press("Tab");
+  await expect(limit).toHaveValue("2");
+  await limit.fill("3");
+  await limit.press("Tab");
+  await expect.poll(() => updates).toEqual([{ runs_limit_gb: 2 }, { runs_limit_gb: 3 }]);
+});
+
 test("版本历史 and 存储 with no number of versions to keep (null, the App): which versions stay is said, no box for a number and no pins; the archive limit stays", async ({ page }) => {
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));

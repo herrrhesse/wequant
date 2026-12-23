@@ -31,6 +31,8 @@
 // The serve gets its own settings folder (XDG_CONFIG_HOME, APPDATA on Windows) beside the demo home, so the data folder
 // and first-run choices the tests make never reach the user's own settings; the tests' scratch folders sit there too.
 // In the release shape a second serve runs on an empty folder (WQ_EMPTY_URL) for the first-run setup.
+// No run reaches BaoStock: e2e/no-baostock, whose baostock only raises, comes first on the PYTHONPATH of every program
+// the run starts, and so of the workers a serve starts for its jobs. The run stops when Python finds another baostock.
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -94,6 +96,8 @@ const recordFile = resolve(logs, "ops-record.jsonl");
 const skipFile = resolve(logs, "rust-skips.jsonl");
 const reportFile = resolve(logs, "report.json");
 const quote = (path) => `"${path}"`;
+const noBaostock = resolve(root, "e2e/no-baostock");
+env.PYTHONPATH = [noBaostock, env.PYTHONPATH].filter(Boolean).join(delimiter);
 /** The bridge to `wq op`, as WQ_SERVE_CMD is to `wequant serve`: on an App data directory, or (app null) on the one wq
  * finds as the App does; a fake App's settings file and own folders. */
 const bridgeCmd = (app, port, settings, protectedDirs) =>
@@ -251,6 +255,12 @@ function run(cmd, cwd) {
   if (r.status !== 0) throw new Error(`failed (${r.status}): ${cmd}`);
 }
 
+/** Stops the run unless importing baostock, as a serve and its workers would, gives the stand-in's error. */
+function checkNoBaostock() {
+  const r = spawnSync(`${quote(cfg.uv)} run --frozen python -c "import baostock"`, { cwd: repo, shell: true, encoding: "utf8", env: { ...env, PYTHONIOENCODING: "utf-8" } });
+  if (r.status === 0 || !r.stderr.includes("测试里不许连接 BaoStock")) throw new Error(`the tests could reach BaoStock: Python does not take baostock from ${noBaostock} (exit ${r.status}): ${r.stderr.trim().slice(-300)}`);
+}
+
 /** Background process; its output goes to e2e-logs/<name>.log, not the test report (Playwright empties test-results
  * when it starts, so the logs live beside it; CI uploads the folder when a run fails).
  * Windows: not detached. A detached shell has no console, so the programs it starts (uv, python, node) get consoles
@@ -338,6 +348,7 @@ try {
     await waitFor(empty);
     log(`rust: ${ported.length} operations ported (wq ops): ${ported.join(", ")}`);
   } else if (cfg.serve) {
+    checkNoBaostock();
     start("serve", fill(cfg.serve), repo, isolated);
     if (cfg.mode !== "dev") {
       mkdirSync(emptyHome, { recursive: true });
@@ -387,6 +398,8 @@ try {
       ...env,
       WQ_WEB_URL: web, WQ_API_PORT: cfg.apiPort, WQ_API: cfg.serve ? "1" : "", WQ_NOAPI_URL: noApi, WQ_E2E_MODE: cfg.serve ? cfg.mode : "smoke",
       WQ_DEMO_HOME: cfg.home, WQ_SERVE_CMD: rust ? cfg.serve : fill(cfg.serve), WQ_E2E_SCRATCH: scratch, WQ_EMPTY_URL: empty, WQ_EMPTY_HOME: empty ? emptyHome : "", ...scopedUrls,
+      // A serve of another command (a packaged one takes no PYTHONPATH) is not known to be kept from BaoStock.
+      WQ_NO_BAOSTOCK: !rust && cfg.serve && !env.WQ_SERVE_CMD ? "1" : "",
       WQ_BACKEND: cfg.backend, PLAYWRIGHT_JSON_OUTPUT_NAME: reportFile, ...(ported ? { WQ_PORTED: ported.join(",") } : {}),
       ...(rust ? { WQ_SKIP_LOG: skipFile, ...rustEnv } : cfg.serve ? { WQ_OPS_RECORD: recordFile } : {}),
     },

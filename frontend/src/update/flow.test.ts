@@ -23,8 +23,12 @@ function app() {
     /** Answers to the next job questions, before `jobs`. */
     nextJobs: [] as Busy[],
     yes: true,
+    downloadFails: null as Failure | null,
     installFails: null as Failure | null,
+    /** What the download waits for before it is done. */
+    slow: null as Promise<void> | null,
     checks: 0,
+    downloads: [] as string[],
     installs: [] as string[],
     questions: [] as string[],
     progress: null as ((p: Progress) => void) | null,
@@ -37,9 +41,14 @@ function app() {
       if ("code" in a) throw a;
       return a;
     },
-    install: (version, progress) => {
-      world.installs.push(version);
+    download: async (version, progress) => {
+      world.downloads.push(version);
       world.progress = progress;
+      await world.slow;
+      if (world.downloadFails) throw world.downloadFails;
+    },
+    install: (version) => {
+      world.installs.push(version);
       return world.installFails ? Promise.reject(world.installFails) : new Promise<void>(() => undefined); // the app restarts
     },
     busy: async () => {
@@ -142,6 +151,67 @@ test("a version put off shows again when 关于 finds it", async () => {
   assert.deepEqual(shown(updates.get()), RELEASE);
 });
 
+/** A download the test ends. */
+function held() {
+  let end: () => void = () => undefined;
+  const slow = new Promise<void>((ok) => (end = ok));
+  return { slow, end: () => end() };
+}
+
+test("安装 downloads first, showing how far it is, and asks only once the package is there", async () => {
+  const { world, updates } = app();
+  updates.start();
+  await settle();
+  const { slow, end } = held();
+  world.slow = slow;
+  void updates.install();
+  await settle();
+  assert.deepEqual(world.downloads, ["0.2.0"]);
+  assert.deepEqual(updates.get().install, { kind: "downloading", progress: null });
+  world.progress!({ downloaded: 512, total: 2048 });
+  assert.deepEqual(updates.get().install, { kind: "downloading", progress: { downloaded: 512, total: 2048 } });
+  assert.deepEqual([world.questions, world.installs], [[], []], "neither asked nor installed while it downloads");
+  end();
+  await settle();
+  assert.deepEqual(world.questions, [tx.update.question("0.2.0", "linux", false)]);
+  assert.match(world.questions[0]!, /^WeQuant 0\.2\.0 已经下载好。现在安装吗？/);
+  assert.deepEqual(world.installs, ["0.2.0"]);
+  assert.deepEqual(updates.get().install, { kind: "installing" });
+});
+
+test("a job started while it downloads holds the install back; it asks once the job has ended", async () => {
+  const { world, updates, pass } = app();
+  updates.start();
+  await settle();
+  const { slow, end } = held();
+  world.slow = slow;
+  void updates.install();
+  await settle();
+  world.jobs = BACKTEST;
+  end();
+  await settle();
+  assert.deepEqual(updates.get().install, { kind: "waiting", busy: BACKTEST });
+  assert.deepEqual([world.questions, world.installs], [[], []]);
+  world.jobs = NONE;
+  await pass(POLL);
+  assert.deepEqual(world.installs, ["0.2.0"]);
+  assert.deepEqual(world.downloads, ["0.2.0"], "not downloaded again");
+});
+
+test("a failed download says why, and nothing is asked or installed; 重试 downloads again", async () => {
+  const { world, updates } = app();
+  updates.start();
+  await settle();
+  world.downloadFails = OFFLINE;
+  await updates.install();
+  assert.deepEqual(updates.get().install, { kind: "failed", failure: OFFLINE });
+  assert.deepEqual([world.questions, world.installs], [[], []]);
+  world.downloadFails = null;
+  void updates.install();
+  await settle();
+  assert.deepEqual([world.downloads, world.installs], [["0.2.0", "0.2.0"], ["0.2.0"]]);
+});
+
 test("installing asks first: no means nothing is installed, yes installs the version found", async () => {
   const { world, updates } = app();
   updates.start();
@@ -155,8 +225,6 @@ test("installing asks first: no means nothing is installed, yes installs the ver
   void updates.install();
   await settle();
   assert.deepEqual(world.installs, ["0.2.0"]);
-  world.progress!({ downloaded: 512, total: 2048 });
-  assert.deepEqual(updates.get().install, { kind: "downloading", progress: { downloaded: 512, total: 2048 } });
 });
 
 test("while a job runs nothing is installed; once the jobs have ended it asks again", async () => {
@@ -166,6 +234,7 @@ test("while a job runs nothing is installed; once the jobs have ended it asks ag
   world.jobs = BACKTEST;
   await updates.install();
   assert.deepEqual(updates.get().install, { kind: "waiting", busy: BACKTEST });
+  assert.deepEqual(world.downloads, ["0.2.0"], "downloaded while the job runs");
   assert.deepEqual(world.questions, [], "not asked while the job runs");
   await pass(POLL * 3);
   assert.deepEqual(updates.get().install, { kind: "waiting", busy: BACKTEST });

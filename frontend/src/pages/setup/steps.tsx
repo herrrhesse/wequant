@@ -57,7 +57,8 @@ export function SourceStep(props: {
   const current = (here.check?.path ?? folder) === status.home;
   // Building and importing go into an empty or new folder (the backend switches to it, making it when missing); a
   // folder with WeQuant data is used as it is (folder.ts).
-  const view = folderView({ check: here.check, source, current, hasData: status.has_data, need: buildBytes(estimate.data) });
+  const unfinished = ctx.job?.kind === "data_build" && ctx.job.state !== "succeeded";
+  const view = folderView({ check: here.check, source, current, hasData: status.has_data, unfinished, need: buildBytes(estimate.data) });
   const unnamed = source === "baostock" && pick.choice === "stocks" && !pick.poolName.trim();
   const blocked = !!view.blocked || unnamed;
   const next = async () => {
@@ -107,6 +108,11 @@ export function SourceStep(props: {
       {view.blocked && (
         <span className="small warn-text" role="note" aria-label="不能继续的原因">
           {view.blocked}
+        </span>
+      )}
+      {view.resumes && (
+        <span className="small sub" role="note" aria-label="上次的建库">
+          {view.resumes}
         </span>
       )}
       {!view.blocked && view.warning && (
@@ -238,7 +244,7 @@ export function BuildStep({
       )}
       {running && (
         <span className="small muted">
-          可以离开这个页面，建好后回到这里就能看到。回到上一步会暂停，已下载的部分保留。
+          可以离开这个页面，建好后回到这里就能看到。回到上一步会暂停，当天继续会接着下载。
         </span>
       )}
       {!running && (
@@ -246,7 +252,7 @@ export function BuildStep({
           <span className="b">用 BaoStock 建最近 {years} 年的数据</span>
           {job?.state === "cancelled" && (
             <span className="small">
-              已暂停。已下载的部分保留，继续时接着下载。
+              已暂停。已下载的部分保留，当天继续会接着下载；隔了交易日，行情要重新下载。
             </span>
           )}
           {job?.state === "failed" && <JobFailure job={job} />}

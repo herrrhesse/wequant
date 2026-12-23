@@ -6,13 +6,14 @@
 //!   installer starts the new version, which writes its own line), `<its version> installed <new version>` (Linux), or
 //!   `<its version> error <what>`.
 //!
-//! It checks and installs with the same functions as the page's update_check and update_install (src/updates.rs).
+//! It runs what the page runs (src/updates.rs): the commands update_check and update_download, then update_install's
+//! install without its restart, since the workflow starts the new version itself.
 
 use std::io::Write;
 
-use tauri::{AppHandle, Runtime};
+use tauri::{AppHandle, Manager, Runtime};
 
-use crate::updates;
+use crate::updates::{self, Failure, Found};
 
 /// Start the check in the background if WQ_UPDATE_TEST asks for it; otherwise the app runs as usual.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
@@ -29,14 +30,16 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
     });
 }
 
-async fn update<R: Runtime>(app: &AppHandle<R>, version: &str) -> Result<(), tauri_plugin_updater::Error> {
-    let Some(mut found) = updates::check(app).await? else {
+async fn update<R: Runtime>(app: &AppHandle<R>, version: &str) -> Result<(), Failure> {
+    let found = app.state::<Found>();
+    let Some(newer) = updates::update_check(app.clone(), app.state()).await?.update else {
         say(&format!("{version} up-to-date"));
         return Ok(());
     };
-    say(&format!("{version} installing {}", found.version));
-    updates::install(&mut found, |_, _| {}).await?;
-    say(&format!("{version} installed {}", found.version));
+    say(&format!("{version} installing {}", newer.version));
+    updates::update_download(app.clone(), app.state(), newer.version.clone()).await?;
+    updates::install(&found, &newer.version).await?;
+    say(&format!("{version} installed {}", newer.version));
     Ok(())
 }
 

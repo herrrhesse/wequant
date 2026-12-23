@@ -9,7 +9,7 @@ const check = (kind: FolderCheck["kind"], more: Partial<FolderCheck> = {}): Fold
   path: "/home/u/WeQuant", kind, why: null, free_bytes: 50 * GB, data_bytes: null, has_dirs: false, ...more,
 });
 const view = (c: FolderCheck | null, more: Partial<Parameters<typeof folderView>[0]> = {}) =>
-  folderView({ check: c, source: "baostock", current: false, hasData: false, need: null, ...more });
+  folderView({ check: c, source: "baostock", current: false, hasData: false, unfinished: false, need: null, ...more });
 
 test("a missing folder, the default included, is made on the next step: no block, and the step switches to it first", () => {
   const v = view(check("missing"), { current: true });
@@ -53,7 +53,37 @@ test("a disk smaller than the build's estimate warns without blocking; nothing w
   assert.equal(view(check("other", { free_bytes: 1 * GB }), { need: 3 * GB }).warning, "");
 });
 
+test("a first build that stopped carries on in the folder in use, among its own files, and says what is downloaded again", () => {
+  const stopped = { current: true, unfinished: true };
+  const why = "这个文件夹里有别的文件，没有 WeQuant 数据。（后端）";
+  for (const v of [view(check("other"), stopped), view(check("other", { why }), stopped)]) {
+    assert.equal(v.blocked, "");
+    assert.match(v.resumes, /^上次建库没有做完，会接着下载。当天已经下载的不会重下；隔了交易日，或者改了年数，行情要重新下载。$/);
+  }
+  assert.equal(switchFirst(check("other"), true), false);
+  // The disk may still be too small for the rest of it.
+  assert.match(view(check("other", { free_bytes: 1 * GB }), { ...stopped, need: 3 * GB }).warning, /空间可能不够/);
+});
+
+test("other files stay refused: in another folder, without a build that stopped, for an import, and data that may be got back", () => {
+  const stopped = { current: true, unfinished: true };
+  const refused = (v: ReturnType<typeof view>, why: RegExp) => {
+    assert.match(v.blocked, why);
+    assert.equal(v.resumes, "");
+  };
+  refused(view(check("other"), { ...stopped, current: false }), /已经有别的文件/);
+  refused(view(check("other"), { ...stopped, unfinished: false }), /已经有别的文件/);
+  refused(view(check("other"), { ...stopped, source: "import" }), /已经有别的文件/);
+  refused(view(check("other"), { ...stopped, source: "existing" }), /没有 WeQuant 数据/);
+  refused(view(check("other"), { ...stopped, hasData: true }), /已经有数据/);
+  refused(view(check("incomplete", { why: "manifest.json 不见了，请先从备份恢复。" }), stopped), /从备份恢复/);
+  refused(view(check("python_data"), stopped), /Python 版/);
+  refused(view(check("app_data"), stopped), /已经有数据/);
+  // An empty or missing folder has nothing to carry on from.
+  for (const kind of ["empty", "missing"] as const) assert.deepEqual([view(check(kind), stopped).blocked, view(check(kind), stopped).resumes], ["", ""]);
+});
+
 test("no check yet says nothing; unknown free space leaves that sentence out", () => {
-  assert.deepEqual(view(null), { facts: "", blocked: "", warning: "" });
+  assert.deepEqual(view(null), { facts: "", blocked: "", warning: "", resumes: "" });
   assert.doesNotMatch(view(check("empty", { free_bytes: null })).facts, /可用/);
 });

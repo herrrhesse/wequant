@@ -52,14 +52,13 @@ fn refusal(answer: &Value) -> (&Value, &Value, &Value, &str) {
 }
 
 #[test]
-fn a_version_says_what_it_was_made_from_and_no_table_or_next_day() {
+fn a_version_says_what_it_was_made_from_and_no_table_or_update() {
     let found = status(&copy("demo", "status-own-fields"), json!({}));
     let meta = found["meta"].as_object().unwrap();
     assert_eq!(meta.keys().collect::<Vec<_>>(), ["derived", "source"]);
     assert_eq!(found["meta"]["source"]["kind"], "wequant");
     assert_eq!(found["meta"]["derived"]["limits_format"], 1);
     assert_eq!(found["tables"], json!([]));
-    assert_eq!(found["next_trading_day"], Value::Null);
     assert_eq!(found["update_due"], Value::Null);
     assert_eq!(found["limit_check_current"], true);
     assert!(found.get("unreadable_versions").is_none());
@@ -135,7 +134,7 @@ fn a_current_version_whose_files_are_there_but_do_not_read_is_refused_too() {
         let home = copy("csi300", &format!("status-current-cut-{name}"));
         cut_short(&file(&home, folder, name));
         let found = status(&home, json!({}));
-        let hint = "这里的数据版本记录读不出来，打不开：请选别的文件夹，或者选一个空文件夹重新建库";
+        let hint = "这里的数据版本记录读不出来，打不开：请先从备份恢复数据；确定不要这些数据，就选一个空文件夹重新建库";
         let expected = (&json!("USAGE"), &json!("data_root_incomplete"), &json!([]), hint);
         assert_eq!(refusal(&found), expected, "{name}: {found}");
     }
@@ -160,7 +159,7 @@ fn the_python_version_s_data_is_refused_as_such() {
 #[test]
 fn index_bars_that_do_not_read_are_refused_for_the_version_that_has_them() {
     let old = "数据版本 1 读不出来，打不开：请改用当前版本";
-    let current = "这里的数据版本记录读不出来，打不开：请选别的文件夹，或者选一个空文件夹重新建库";
+    let current = "这里的数据版本记录读不出来，打不开：请先从备份恢复数据；确定不要这些数据，就选一个空文件夹重新建库";
     let none: [&str; 0] = [];
     for (name, cut, refused) in [
         ("old", &[1][..], vec![(1, json!(["data_version"]), old)]),
@@ -213,7 +212,7 @@ fn part(home: &Path, id: u64, name: &str) -> PathBuf {
 #[test]
 fn what_a_version_s_stocks_have_is_refused_where_it_does_not_read_for_the_version_that_has_it() {
     let old = "数据版本 1 读不出来，打不开：请改用当前版本";
-    let current = "这里的数据版本记录读不出来，打不开：请选别的文件夹，或者选一个空文件夹重新建库";
+    let current = "这里的数据版本记录读不出来，打不开：请先从备份恢复数据；确定不要这些数据，就选一个空文件夹重新建库";
     let close = json!({"codes": ["600000.SH"], "fields": ["close"]});
     let open = json!({"codes": ["600000.SH"], "fields": ["open"]});
     let value = |form: &str| json!({"codes": ["600000.SH"], "form": form});
@@ -331,7 +330,7 @@ fn without_days(home: &Path, id: u64) {
 #[test]
 fn a_version_without_a_trading_day_is_refused_alike_by_data_status_and_strategy_schedule() {
     let old = "数据版本 1 读不出来，打不开：请改用当前版本";
-    let current = "这里的数据版本记录读不出来，打不开：请选别的文件夹，或者选一个空文件夹重新建库";
+    let current = "这里的数据版本记录读不出来，打不开：请先从备份恢复数据；确定不要这些数据，就选一个空文件夹重新建库";
     for (id, asked, loc, hint) in [
         (1, json!({"data_version": 1}), json!(["data_version"]), old),
         (2, json!({"data_version": 2}), json!([]), current),
@@ -445,4 +444,51 @@ fn data_without_its_manifest_never_opens_the_setup_and_is_not_taken() {
         assert_eq!((code, hint), (&json!("data_root_incomplete"), NO_MANIFEST), "{found}");
     }
     assert!(!home.join("manifest.json").exists());
+}
+
+/// Whole weeks and months, and the days to come, need the day after the data's last: they are refused, and the folder
+/// check names the file. Everything else goes on, and the folder can still be chosen.
+#[test]
+fn a_trading_calendar_that_does_not_read_stops_only_what_needs_it() {
+    let home = copy("demo", "calendar-cut");
+    let trial = |period: &str| json!({"code": "600010.SH", "text": "C;", "period": period});
+    let schedule = json!({"strategy": {"period": "week"}});
+    let folder = || ask(&home, "folder_check", &json!({"path": home.to_str().unwrap()}));
+    assert_eq!(status(&home, json!({}))["next_trading_day"], "2026-01-05");
+    assert_eq!(folder().get("unreadable"), None);
+
+    cut_short(&home.join("trading_days.json"));
+    let hint = "交易日历（trading_days.json）读不出来，不知道数据之后哪天开市：更新一次数据会重新写好它，或者从备份恢复这个文件";
+    for (operation, body) in [
+        ("formula_trial", trial("week")),
+        ("formula_trial", trial("month")),
+        ("strategy_schedule", schedule),
+    ] {
+        let found = ask(&home, operation, &body);
+        let expected = (&json!("USAGE"), &json!("data_root_incomplete"), &json!([]), hint);
+        assert_eq!(refusal(&found), expected, "{operation} {body}: {found}");
+    }
+    for (operation, body) in [
+        ("formula_trial", trial("day")),
+        (
+            "expr_eval",
+            json!({"form": "[\"WEEK\",\"close\"]", "codes": ["600010.SH"]}),
+        ),
+        ("data_calendar", json!({})),
+    ] {
+        let found = ask(&home, operation, &body);
+        assert_eq!(found["data_version"], 2, "{operation} {body}: {found}");
+    }
+    let found = status(&home, json!({}));
+    assert_eq!(
+        (&found["data_version"], &found["next_trading_day"]),
+        (&json!(2), &Value::Null)
+    );
+    let found = folder();
+    assert_eq!(found["kind"], "app_data");
+    let effect = "交易日历（trading_days.json）读不出来：用到周线或月线的选股、解释和公式试算，还有调仓日程，现在都不能用；别的不受影响。更新一次数据会重新写好它，或者从备份恢复这个文件";
+    assert_eq!(
+        found["unreadable"],
+        json!([{"file": "trading_days.json", "hint": effect}])
+    );
 }

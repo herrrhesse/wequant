@@ -33,6 +33,21 @@ pub struct FolderCheck {
     pub data_bytes: Option<i64>,
     /// The folder holds folders.
     pub has_dirs: bool,
+    /// For app_data: files beside the versions that do not read, which stop some operations only; left out without any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("x-optional" = true))]
+    pub unreadable: Vec<UnreadableFile>,
+}
+
+/// A file of a data root that does not read, and what that stops.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct UnreadableFile {
+    /// Its path from the folder.
+    pub file: String,
+    /// What it stops and what to do, in Chinese.
+    pub hint: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]

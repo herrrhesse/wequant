@@ -44,6 +44,14 @@ pub enum Incomplete {
     Unreadable,
     /// Versions, but no manifest.json that says which one is current.
     NoManifest,
+    /// Data files, but neither: the records are lost, or a first build has not ended.
+    // TODO: with the update driver, a first build that was paused or cut short is told from both this and a folder of
+    // other files (it may have only raw/ yet): the folder in use goes on with it instead of downloading it all again,
+    // and why() says so. A first build writes down its first and last day when it starts and goes on with those: the
+    // cached responses (wq-source's cache.rs) are named by them, so a later last day would ask for every stock again.
+    // The trading days since are then added as an update adds them. To test: stopped halfway and gone on with a trading
+    // day later, it asks for no stock it has.
+    NoRecords,
 }
 
 impl Holds {
@@ -70,13 +78,16 @@ impl Holds {
                 "这里的数据是更新的桌面版写的，这个版本打不开：请先更新桌面版".to_string()
             }
             Holds::Incomplete(Incomplete::Missing { files, version }) => format!(
-                "这里的数据缺了 {files} 个文件（版本 {version}），打不开：请选别的文件夹，或者选一个空文件夹重新建库"
+                "这里的数据缺了 {files} 个文件（版本 {version}），打不开：请先从备份恢复缺的文件；确定不要这些数据，就选一个空文件夹重新建库"
             ),
             Holds::Incomplete(Incomplete::Unreadable) => {
-                "这里的数据版本记录读不出来，打不开：请选别的文件夹，或者选一个空文件夹重新建库".to_string()
+                "这里的数据版本记录读不出来，打不开：请先从备份恢复数据；确定不要这些数据，就选一个空文件夹重新建库".to_string()
             }
             Holds::Incomplete(Incomplete::NoManifest) => {
                 "这里有数据，但是 manifest.json 不见了，打不开：请先从备份恢复 manifest.json；确定不要这些数据，就选一个空文件夹重新建库".to_string()
+            }
+            Holds::Incomplete(Incomplete::NoRecords) => {
+                "这里有数据文件，但没有版本记录：可能是记录丢了，也可能是上次建库没有做完。有备份的话，请先恢复 manifest.json 和 versions 文件夹；没有就选一个空文件夹重新建库".to_string()
             }
             Holds::Other => "这个文件夹里有别的文件，没有 WeQuant 数据：请选一个空文件夹，或者新建一个".to_string(),
         };
@@ -197,6 +208,9 @@ pub fn holds(folder: &Path) -> io::Result<Holds> {
     }
     if wq_store::has_versions(folder) {
         return Ok(Holds::Incomplete(Incomplete::NoManifest));
+    }
+    if wq_store::has_data_files(folder) {
+        return Ok(Holds::Incomplete(Incomplete::NoRecords));
     }
     Ok(Holds::Other)
 }

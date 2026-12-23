@@ -1,6 +1,6 @@
 // The desktop app's updates (src/update/), in the browser with a fake app in place of the real one: an init script
-// gives the page window.__TAURI_INTERNALS__ as @tauri-apps/api reaches it, answering update_check and update_install
-// as the test says (window.__wqFake) and sending the download's progress as the wq:update event. The operations still
+// gives the page window.__TAURI_INTERNALS__ as @tauri-apps/api reaches it, answering update_check,
+// update_download and update_install as the test says (window.__wqFake) and sending the download's progress as the wq:update event. The operations still
 // go to `wequant serve` over HTTP (the page is on http://127.0.0.1, not the app's own origin); the jobs come from a
 // route where a test needs one running. The real commands are src-tauri/src/updates.rs, whose check and install the
 // desktop workflow's update test runs.
@@ -19,7 +19,10 @@ type Answer = typeof FOUND | typeof LATEST | typeof OFFLINE;
 interface Fake {
   answer: Answer;
   checks: number;
+  downloads: string[];
   installs: string[];
+  /** The download goes on until the test clears this. */
+  slow: boolean;
 }
 
 /** The fake app, before the page's scripts; its first answer to update_check. */
@@ -29,7 +32,7 @@ async function fakeApp(page: Page, answer: Answer) {
     const callbacks = new Map<number, Callback>();
     const listeners: { event: string; handler: number; id: number }[] = [];
     let next = 1;
-    const fake = { answer: first as { ok?: unknown; fail?: unknown }, checks: 0, installs: [] as string[] };
+    const fake = { answer: first as { ok?: unknown; fail?: unknown }, checks: 0, downloads: [] as string[], installs: [] as string[], slow: false };
     const w = window as unknown as Record<string, unknown>;
     w.__wqFake = fake;
     w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => undefined };
@@ -46,12 +49,17 @@ async function fakeApp(page: Page, answer: Answer) {
           if (fake.answer.fail) throw fake.answer.fail;
           return fake.answer.ok;
         }
-        if (command === "update_install") {
+        if (command === "update_download") {
           const version = args.version as string;
-          fake.installs.push(version);
+          fake.downloads.push(version);
           for (const l of listeners.filter((x) => x.event === "wq:update")) {
             callbacks.get(l.handler)?.({ event: l.event, id: l.id, payload: { version, downloaded: 1024, total: 2048 } });
           }
+          while (fake.slow) await new Promise((ok) => setTimeout(ok, 50));
+          return null;
+        }
+        if (command === "update_install") {
+          fake.installs.push(args.version as string);
           return new Promise(() => undefined); // the app restarts once it is installed
         }
         if (command === "plugin:event|listen") {
@@ -71,6 +79,10 @@ const answerNext = (page: Page, answer: Answer) =>
   page.evaluate((a) => {
     (window as unknown as { __wqFake: Fake }).__wqFake.answer = a;
   }, answer);
+const slowDownload = (page: Page, slow: boolean) =>
+  page.evaluate((s) => {
+    (window as unknown as { __wqFake: Fake }).__wqFake.slow = s;
+  }, slow);
 const bar = (page: Page) => page.getByRole("region", { name: "新版本" });
 
 /** The questions the page asked with window.confirm (the app's message box), each answered as `yes` says then. */
@@ -137,23 +149,41 @@ test("新版本: a check of its own that fails says nothing; 检查更新 in 关
   await expect(bar(page)).toContainText("WeQuant 有新版本：0.2.0");
 });
 
+test("新版本: 安装 downloads first, showing how far it is; it asks once that is done, and yes installs", async ({ page }) => {
+  const asked = questions(page);
+  asked.yes = true;
+  await fakeApp(page, FOUND);
+  await page.goto("#/");
+  await expect(bar(page)).toBeVisible();
+  await slowDownload(page, true);
+  await bar(page).getByRole("button", { name: "安装新版本…" }).click();
+  await expect(bar(page).getByRole("status")).toHaveText("正在下载 WeQuant 0.2.0：50%下载时可以照常使用；下载好后会先问你，再安装。");
+  expect(asked.said).toEqual([]);
+  expect((await fake(page)).installs).toEqual([]);
+  await slowDownload(page, false);
+  await expect(bar(page).getByRole("status")).toHaveText("正在安装 WeQuant 0.2.0，装好后会自动重新打开。");
+  expect(asked.said).toHaveLength(1);
+  expect((await fake(page)).downloads).toEqual(["0.2.0"]);
+  expect((await fake(page)).installs).toEqual(["0.2.0"]);
+});
+
 test("新版本: installing asks first; no installs nothing", async ({ page }) => {
   const asked = questions(page);
   await fakeApp(page, FOUND);
   await page.goto("#/");
   await bar(page).getByRole("button", { name: "安装新版本…" }).click();
-  await expect.poll(() => asked.said).toEqual(["现在安装 WeQuant 0.2.0 吗？\n\n安装时 WeQuant 会关闭，装好后自动重新打开。系统可能会要求输入你的登录密码。"]);
+  await expect.poll(() => asked.said).toEqual(["WeQuant 0.2.0 已经下载好。现在安装吗？\n\n安装时 WeQuant 会关闭，装好后自动重新打开。系统可能会要求输入你的登录密码。"]);
   await expect(bar(page).getByRole("button", { name: "安装新版本…" })).toBeVisible();
   expect((await fake(page)).installs).toEqual([]);
 });
 
-test("新版本: while a job runs nothing is installed or asked; once it has ended the page asks again, and yes installs with the download's progress", async ({ page }) => {
+test("新版本: while a job runs nothing is installed or asked; once it has ended the page asks again, and yes installs", async ({ page }) => {
   const asked = questions(page);
   const end = await backtestRunning(page);
   await fakeApp(page, FOUND);
   await page.goto("#/");
   await bar(page).getByRole("button", { name: "安装新版本…" }).click();
-  await expect(bar(page).getByRole("status")).toHaveText("有 1 个后台任务在运行（回测），等它们结束后再安装。结束后会再问你一次。");
+  await expect(bar(page).getByRole("status")).toHaveText("新版本已经下载好。有 1 个后台任务在运行（回测），等它们结束后再安装，安装前会先问你。");
   await expect(bar(page).getByRole("button", { name: "不等了" })).toBeVisible();
   await page.waitForTimeout(6000); // longer than one look at the jobs (every 5 s)
   expect(asked.said).toEqual([]);
@@ -164,7 +194,7 @@ test("新版本: while a job runs nothing is installed or asked; once it has end
     "后台任务已经结束。现在安装 WeQuant 0.2.0 吗？\n\n安装时 WeQuant 会关闭，装好后自动重新打开。系统可能会要求输入你的登录密码。",
   ]);
   await expect.poll(async () => (await fake(page)).installs).toEqual(["0.2.0"]);
-  await expect(bar(page).getByRole("status")).toContainText("正在下载 WeQuant 0.2.0：50%");
+  expect((await fake(page)).downloads).toEqual(["0.2.0"]);
 });
 
 test.describe("jobs that cannot be listed", () => {

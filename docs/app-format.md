@@ -19,6 +19,7 @@ App 的数据目录按计算时的形状存放：每个字段一个“交易日 
   meta/index_bars.<sha256>.bin      指数日线（表文件）
   issues/<sha256>.jsonl             data_issues，一行一条
   checks/<id>.json                  版本的校验记录（可改，不属于版本）；随版本删除
+  trading_days.json                 已公布的交易日历（可选，所有版本共用，不属于任何版本），见“交易日历”
   overrides/delisting.toml          用户写的退市类型覆盖文件（可选，不属于任何版本），见“退市类型和覆盖文件”
   .lock                             写锁
   readers/<id>.lock                 读者锁：打开某个版本的进程对它持共享锁
@@ -166,7 +167,7 @@ strategies/ 和 pools/ 是用户文件，不属于任何版本，清理和校验
 
 - **行**：起止日之间（两端都含）的交易日，哪一端没给就到日历的那一头。一个交易日都没有时报 `not_a_trading_day`。
 - **列**：给了代码就按给的顺序，重复的代码和本版本不持有的代码（`meta/securities` 里为 null，或不在代码轴上）照 Python 的原话报错；没给代码时是本版本持有的全部代码，**按代码排序**（字节序），和 Python 的 panel 按 securities 表排序一样。按列序取值的地方（排序并列时的次序、按列求和的次序）因此和 Python 相同。测试 `crates/wq-core/tests/panel.rs` 在整个演示数据目录的导出上逐个比较 Python 的 panel，其中“全部代码”的 panel 证明它的列序和 Python 的相同而和代码轴的不同。
-- **after**：最后一行之后的交易日：日历里有就用日历的，没有就用调用方给的（已公布的日历），都没有是无。
+- **after**：最后一行之后的交易日：版本的日历里有就用它的，没有就用调用方给的（见“交易日历”），都没有是无。
 - 掩码：traded、listed、suspended、missing 由 status 得出；st 是 st 网格为 1，st_known 是不为 -1；limit_known 是涨停价不是 NaN；limit_up / limit_down 是收盘价等于涨 / 跌停价；limit_locked 是最高价等于最低价且收在涨跌停。`on_bars` 把掩码变成有 bar 的格子上的 1.0/0.0，其余 NaN。
 - **异常日**（`Panel::anomalies`，Python 的 `Panel.anomalies`）：data_issues 里 bars、adj_factor、daily_status 三张表、日期在 panel 首末交易日之间（两端都含）的行，去掉 action 为 `NOT_ANOMALOUS_ACTIONS` 之一的。每行按 `issue_kinds` 的表得到类别和级别，落在它的日期所在的行（不是交易日就算下一个交易日）和它的代码所在的列；不在本 panel 的代码不算。结果按行、列、种类排序。
   - 种类没有类别时：不认识的种类和 wequant 自己的无类别种类照 Python 的原话报错（“data_issues has anomaly rows of kinds ISSUE_KINDS does not classify: [...]”），读异常日和读受排除影响的矩阵时才报，不在 panel 里的代码也算；只有 App 会记的无类别种类（`code_malformed`、`turn_malformed`、`members_unusable`、`basic_malformed`）不碰任何股票会读的格子，不算异常日，也不报错。Python 读不到 App 的数据目录，这些种类只在 App 的数据里出现，所以这不是和 Python 不同的回答。
@@ -190,6 +191,22 @@ strategies/ 和 pools/ 是用户文件，不属于任何版本，清理和校验
 数组与代码轴一一对应，null 表示本版本不持有该代码。字段与 Python 的 securities 表相同，外加提交时算好的 `delisting_days`、`list_days_bound` 和 `delisting`。
 
 每日合并用 stock_basic 更新本版本持有的股票（`wequant.data.names.with_basic`）：名称不为空时换成新名称，上市、退市日期照 stock_basic（空就是无）。某只股票的上市或退市日期不是日期，或者它在 stock_basic 里出现两次而内容不同，它的名称和日期沿用已有的，记一行 `basic_malformed` / `stored_kept`（table 为 securities，日期取合并的最后一天）。
+
+### 交易日历
+
+`trading_days.json` 是 BaoStock 公布的交易日，比数据的最后一天更远，所有版本共用一份。`axis/calendar` 只有数据里的交易日。
+
+```json
+{"format": 1, "source": "baostock", "fetched_at": "2026-01-04T10:00:00+00:00", "until": "2026-01-09",
+ "days": ["2023-01-02", "...", "2026-01-09"]}
+```
+
+- `days` 是全部交易日，从小到大；`until` 是日历覆盖到的最后一天，不一定是交易日；`fetched_at` 是取回的时间。
+- 某个版本最后一天之后的交易日：先用 `days` 里比它晚的，再从 `until` 和版本最后一天中较晚的那天往后，按周一到周五估计 400 天。没有这个文件，或者日历比数据旧，就全靠估计，假日可能估错。和 Python 的 `schedule.known_days` 相同。
+- 用它的有：周线、月线（最后一周、最后一月走完没有，看下一个交易日在不在同一周、同一月）、调仓日程、`data_status` 的 `next_trading_day`。
+- 文件在、却读不出来时，周线和月线的公式试算、调仓日程答 `data_root_incomplete`；`data_status` 照常回答，`next_trading_day` 是 null；`folder_check` 在 `unreadable` 里列出它。
+- 写入方持写锁，原子替换。已有的那份取回时间更晚时不覆盖。`tools/app_export` 导出时写它，`python -m tools.app_export.trading_days` 只写它。
+- 清理不删它，它也不算数据文件：只有它一个文件的文件夹不是数据目录。
 
 ### 退市类型和覆盖文件
 

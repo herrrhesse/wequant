@@ -161,6 +161,11 @@ pub fn has_versions(root: &Path) -> bool {
     version_ids(root).is_ok_and(|ids| !ids.is_empty())
 }
 
+/// Whether root holds data files, whether or not a version lists them.
+pub fn has_data_files(root: &Path) -> bool {
+    data_files(root).is_ok_and(|files| !files.is_empty())
+}
+
 /// The error for a data directory without manifest.json: NoManifest when it holds versions, else NoVersion.
 pub(crate) fn uncommitted(root: &Path) -> Error {
     match has_versions(root) {

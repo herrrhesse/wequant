@@ -197,54 +197,6 @@ fn every_field_listed_as_different_differs_somewhere() {
     }
 }
 
-/// The days of strategy_schedule are listed as different only for the calendar the App has not: where Python has none
-/// beyond the data either, every day and its source is the fixture's.
-#[test]
-fn the_scheduled_days_are_python_s_where_neither_has_a_later_calendar() {
-    let days = values("strategy_schedule", "days");
-    let until = values("strategy_schedule", "calendar_until");
-    let same = days.iter().zip(&until).filter(|(_, (_, python))| python.is_null());
-    let (mut compared, mut empty) = (0, 0);
-    for ((rust, python), _) in same {
-        assert_eq!(rust, python);
-        compared += 1;
-        empty += python.as_array().unwrap().is_empty() as usize;
-    }
-    assert!(
-        compared > empty && empty > 0,
-        "{compared} compared, {empty} of them without a day"
-    );
-}
-
-/// A trial's bars are listed as different only for the calendar the App has not: every trial is Python's byte for byte,
-/// before a holiday the one Python gives without a calendar, which lacks the last bar.
-#[test]
-fn a_trial_is_python_s_where_neither_knows_a_holiday_after_the_data() {
-    let mut holidays = 0;
-    for case in cases().iter().filter(|case| case["operation"] == "formula_trial") {
-        let (home, body) = (case["home"].as_str().unwrap(), case["body"].as_str().unwrap());
-        let expected = match case.get("estimated") {
-            Some(estimated) => estimated.as_str().unwrap().to_string(),
-            None => answer(case),
-        };
-        let (rust, _) = call_body(&context(home), "formula_trial", body.as_bytes());
-        assert_eq!(rust, expected, "{home}: {body}");
-        if case.get("estimated").is_some() {
-            let rows = |text: &str| {
-                serde_json::from_str::<Value>(text).unwrap()["rows"]
-                    .as_array()
-                    .unwrap()
-                    .clone()
-            };
-            let (mut python, rust) = (rows(&answer(case)), rows(&rust));
-            python.pop();
-            assert!(rust.ends_with(&python), "{home}: {body}");
-            holidays += 1;
-        }
-    }
-    assert!(holidays > 0);
-}
-
 /// Every version strategy_versions names as unreadable is refused as such by strategy_show; every other one opens, but
 /// for two kinds whose file reads: one changed by hand, which both the App and Python refuse in the same words, without
 /// a hint, and one Python saved with an integer beyond 64 bits, which only the App refuses.

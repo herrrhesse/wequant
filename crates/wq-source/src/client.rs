@@ -169,6 +169,8 @@ pub struct Connection {
 
 impl Connection {
     /// Connects to `address` (`host:port`), every connect, read and write limited to `timeout`.
+    // TODO: before builds and updates use this client, a guard keeps every test away from the real servers, in the
+    // processes tasks start too, and a test shows that it does. The browser tests' guard knows only Python's baostock.
     pub fn open(address: &str, timeout: Duration) -> Result<Connection> {
         let targets = address
             .to_socket_addrs()

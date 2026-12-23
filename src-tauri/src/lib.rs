@@ -1,8 +1,8 @@
 //! WeQuant's desktop app (plan P6): one window over the React frontend (frontend/dist, or the Vite dev server in
 //! `cargo tauri dev`), one IPC command for the operations (`op`) and one for a text the page saves (`save_text`), one
 //! event for job progress (`wq:job`), the native open and save dialogs (exports, imports, the data folder), and the
-//! updater, which the page drives with `update_check` and `update_install` (progress as `wq:update`). No network port
-//! is opened.
+//! updater, which the page drives with `update_check`, `update_download` (progress as `wq:update`) and
+//! `update_install`. No network port is opened.
 
 pub mod files;
 pub mod jobs;
@@ -23,6 +23,7 @@ pub fn run() {
             ops::op,
             files::save_text,
             updates::update_check,
+            updates::update_download,
             updates::update_install
         ]);
     #[cfg(feature = "screens")]

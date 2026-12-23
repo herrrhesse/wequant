@@ -117,15 +117,21 @@ fn is_lock(name: &str) -> bool {
     matches!(name, ".lock" | ".settings.lock") || of_a_reader.is_some_and(|id| id.parse::<u64>().is_ok())
 }
 
+/// A data file named as WeQuant names one: the days of some version.
+pub const A_DATA_FILE: &str = "axis/calendar.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.bin";
+
 /// An operation's answer without the fields whose value is the App's own (app_only::DIFFERENT_FIELDS), everything else as
-/// it was written; settings_update answers as settings_show.
+/// it was written; settings_update answers as settings_show, whose problem_hints only the App has.
 pub fn shared(operation: &str, answer: &str) -> String {
     let operation = match operation {
         "settings_update" => "settings_show",
         other => other,
     };
     let listed = app_only::DIFFERENT_FIELDS.iter().filter(|(o, ..)| *o == operation);
-    let fields: Vec<&str> = listed.map(|(_, field, _)| *field).collect();
+    let mut fields: Vec<&str> = listed.map(|(_, field, _)| *field).collect();
+    if operation == "settings_show" {
+        fields.push("problem_hints");
+    }
     if fields.is_empty() {
         return answer.to_string();
     }

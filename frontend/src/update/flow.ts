@@ -1,8 +1,10 @@
 // The desktop app's updates (plan P6, decided 2026-12-13). The app checks in the background when it starts and again
 // once a day while it stays open; 关于 checks when asked. A newer version shows at the foot of the page with its notes
-// (UpdateBar). Installing always asks first, and never while a background job (a build, a data update, a backtest) is
-// queued or running: it says so, watches the jobs, and asks again once they have all ended. A check of its own that
-// fails says nothing; only a check the user asked for says why it failed. The app's side: src-tauri/src/updates.rs.
+// (UpdateBar). 安装 downloads first, which may take half an hour and disturbs nothing; only then it asks, so that the app
+// closes right after the user's yes and not at some later moment. It never installs while a background job (a build, a
+// data update, a backtest) is queued or running: it says so, watches the jobs, and asks once they have all ended. A
+// check of its own that fails says nothing; only a check the user asked for says why it failed. The app's side:
+// src-tauri/src/updates.rs.
 //
 // No React and no Tauri here: the app's functions come in as Deps, so that the tests drive it with their own.
 import { tx } from "../text.ts";
@@ -44,9 +46,12 @@ export interface Busy {
 export interface Deps {
   /** invoke("update_check"); rejects with a Failure. */
   check(): Promise<Checked>;
-  /** invoke("update_install", {version}), giving the download's progress; the app restarts once it is installed, so it
-   * resolves only if the app did not. Rejects with a Failure. */
-  install(version: string, progress: (p: Progress) => void): Promise<void>;
+  /** invoke("update_download", {version}), giving its progress; the app keeps the package, so that a second call
+   * resolves at once. Rejects with a Failure. */
+  download(version: string, progress: (p: Progress) => void): Promise<void>;
+  /** invoke("update_install", {version}): the package downloaded; the app restarts once it is installed, so it resolves
+   * only if the app did not. Rejects with a Failure. */
+  install(version: string): Promise<void>;
   /** The jobs queued or running now (jobs_list); rejects when they cannot be listed. */
   busy(): Promise<Busy>;
   /** Ask the user; whether they said yes. */
@@ -67,11 +72,11 @@ export type Manual =
 /** Where installing the version found is. */
 export type Install =
   | { kind: "idle" }
+  | { kind: "downloading"; progress: Progress | null }
   | { kind: "jobs" } // asking the backend whether jobs are running
   | { kind: "waiting"; busy: Busy }
   | { kind: "asking" }
-  | { kind: "downloading"; progress: Progress | null }
-  | { kind: "restarting" }
+  | { kind: "installing" } // the app closes when it is done
   | { kind: "failed"; failure: Failure };
 
 export interface State {
@@ -95,7 +100,7 @@ export interface Updates {
   checkNow(): Promise<void>;
   /** 以后再说 (also after a failed install). */
   putOff(): void;
-  /** 安装: ask (after the jobs have ended, if any are running), then install. */
+  /** 安装: download, ask (after the jobs have ended, if any are running), then install. */
   install(): Promise<void>;
   /** 不等了: stop waiting for the jobs. */
   stopWaiting(): void;
@@ -175,7 +180,7 @@ export function createUpdates(deps: Deps): Updates {
     });
   };
 
-  /** Ask and install, unless jobs are running; afterJobs: the user is asked again after waiting for them. */
+  /** The package is downloaded: ask and install, unless jobs are running; afterJobs: they have ended just now. */
   const proceed = async (release: Release, afterJobs: boolean): Promise<void> => {
     const free = async (): Promise<boolean> => {
       let busy: Busy;
@@ -198,12 +203,9 @@ export function createUpdates(deps: Deps): Updates {
     }
     // A job may have started while the question was open.
     if (!(await free())) return;
-    set({ install: { kind: "downloading", progress: null } });
+    set({ install: { kind: "installing" } });
     try {
-      await deps.install(release.version, (progress) => {
-        if (state.install.kind === "downloading") set({ install: { kind: "downloading", progress } });
-      });
-      set({ install: { kind: "restarting" } });
+      await deps.install(release.version);
     } catch (e) {
       const f = failure(e);
       if (f.code === "jobs_running") wait(release, { count: 1, kinds: [] });
@@ -239,6 +241,15 @@ export function createUpdates(deps: Deps): Updates {
       const release = state.found;
       const k = state.install.kind;
       if (!release || !(k === "idle" || k === "failed")) return;
+      set({ install: { kind: "downloading", progress: null } });
+      try {
+        await deps.download(release.version, (progress) => {
+          if (state.install.kind === "downloading") set({ install: { kind: "downloading", progress } });
+        });
+      } catch (e) {
+        set({ install: { kind: "failed", failure: failure(e) } });
+        return;
+      }
       await proceed(release, false);
     },
     stopWaiting() {
