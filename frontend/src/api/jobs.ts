@@ -2,7 +2,7 @@
 // (GET /api/jobs/{id}/events?token=..., one `job` event per change, closed after the final state). In the desktop app the
 // IPC transport follows it instead (transport.ts). A job belongs to a data folder: a page shows those of the folder in
 // use only, but for the status bar's line about another one's.
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useCall } from "./client";
 import { call, withToken } from "./http";
@@ -122,6 +122,26 @@ export function useOwnJob(started: number | null, found: number | null, here: st
   return started === null || left ? second : first;
 }
 
+/** Every page reads the data again. What a job did (jobs_result) stays as it is. */
+const readAgain = (client: QueryClient) => void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "jobs_result" });
+
+/** The last year each job filling in history was at when it was last seen, on whatever page that was. */
+const pieces = new Map<number, number>();
+
+/** A job that fills in history does so some years at a time, the newest first, and each piece is a new data version: once
+ * it is at the next, every page reads the data again, hours before the job ends. job: the data folder in use's. */
+export function useReadEachPiece(job: JobInfo | null) {
+  const client = useQueryClient();
+  const id = job?.id;
+  const year = job && !finished(job) ? Number(job.params.last_year ?? 0) : 0;
+  useEffect(() => {
+    if (id === undefined || !year) return; // before the first piece, or waiting
+    const before = pieces.get(id);
+    pieces.set(id, year);
+    if (before !== undefined && before !== year) readAgain(client);
+  }, [id, year, client]);
+}
+
 /** The jobs known to have ended since the page was loaded; null: none listed yet. */
 let ended: Set<number> | null = null;
 
@@ -137,6 +157,6 @@ export function useReadAgain(jobs: JobInfo[] | undefined, here: string | null) {
     const now = jobs.filter(finished);
     ended = new Set([...(before ?? []), ...now.map((j) => j.id)]);
     if (before && now.some((j) => !before.has(j.id) && isHere(j, here) && j.kind !== "backtest"))
-      void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "jobs_result" });
+      readAgain(client);
   }, [jobs, here, client]);
 }

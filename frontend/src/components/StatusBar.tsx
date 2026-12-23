@@ -7,7 +7,7 @@ import { CARRIES_ON, DOWNLOADS, jobView } from "../api/jobstate";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { unread, useCall, useCallMutation } from "../api/client";
-import { finished, useJob, useJobs, useOwnJob, useReadAgain } from "../api/jobs";
+import { finished, useJob, useJobs, useOwnJob, useReadAgain, useReadEachPiece } from "../api/jobs";
 import { about, fillYears } from "./JobBar";
 import type { JobInfo, UpdateResult } from "../api/types.gen";
 import { localTime } from "../format";
@@ -38,6 +38,7 @@ export function StatusBar({ right }: { right?: ReactNode }) {
   const fills = mine.filter((j) => j.kind in FILLS && !finished(j));
   const filling = fills.find((j) => j.state === "running") ?? fills[0] ?? null;
   const fill = useOwnJob(null, filling?.id ?? null, here);
+  useReadEachPiece(fill);
   const job = useOwnJob(jobId, running?.id ?? null, here);
   const result = useCall("jobs_result", job?.state === "succeeded" && job.kind === "data_update" ? { id: job.id } : null);
   const out = result.data && "status" in result.data ? (result.data as UpdateResult) : null;
