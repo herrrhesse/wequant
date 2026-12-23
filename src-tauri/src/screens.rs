@@ -19,8 +19,8 @@
 //!   call_text's text (src/ops.rs); `answered numbers` (the bytes as an array of numbers: Tauri wrote them into a
 //!   script), `answered <type>`, or `answered other bytes ...` otherwise; else the ErrorBody's first code or
 //!   `refused <why>`;
-//!   `event <outcome>`: `heard` when the page, listening to `wq:job` through the IPC, got the job event the app sent and
-//!   then stopped listening; else what went wrong;
+//!   `event <outcome>`: `heard` when the page, listening to `wq:job` through the IPC, got the change of a job that
+//!   wq-service told its listener (src/jobs.rs) and then stopped listening; else what went wrong;
 //!   `update <outcome>`: what the page got from `invoke("update_check")`: `answered` (a version, newer or not), `failed
 //!   <code>` (the app's own reason, e.g. `no_release` while GitHub has no release, `network` offline), or
 //!   `refused <why>` (the command or its permission missing);
@@ -31,19 +31,33 @@
 //!   `script-src 'self'` forbids: `blocked` (refused, and the watch saw the violation), `allowed` (no CSP, as on the
 //!   dev server), or `unseen` (refused, but the watch saw nothing). Not an eval: WebView2 lets a script the app runs
 //!   through window.eval evaluate strings under any CSP, so an eval there says nothing about the page's CSP;
-//!   `done` after them, then the app exits; or `error <what>`, and the app exits with 1.
+//!   `queue <outcome>`: whether the operations the page asked for got the app's job queue: `there` when all did, from the
+//!   first one, asked while the page loaded (the dev window's page talks HTTP and asks for one in the IPC check);
+//!   `missing at <operation>`; or `not asked`;
+//!   then the app closes its window as the user does. With WQ_SCREENS_CLOSE, keys joined by `,` (`enter,escape,stop`),
+//!   its queue pretends to run a job, and the app asks before it closes, once for each key:
+//!   `dialog <key>`: the dialog is open; the workflow presses the key there (tools/desktop/screens.py);
+//!   `kept <key>`: the dialog is gone, the window stays and no job was asked to stop;
+//!   `stopping <title>`: the jobs were asked to stop, under this window title;
+//!   `done`: the app ends because its last window has closed; or `error <what>`, and the app exits with 1.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tauri::plugin::TauriPlugin;
-use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, Runtime, WebviewWindow};
+use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, RunEvent, Runtime, WebviewWindow};
+use wq_service::jobs::Queue;
+use wq_service::models::JobInfo;
+use wq_service::{Context, events};
 
-use crate::{jobs, ops};
+use crate::closing::{Closing, Phase};
+use crate::jobs::{self, Jobs};
+use crate::ops;
 
 /// The window's size in every capture: the default config's.
 const SIZE: LogicalSize<f64> = LogicalSize::new(1440.0, 960.0);
@@ -61,6 +75,8 @@ const ANSWER_MAX: Duration = Duration::from_secs(5);
 const CAPTURE_MAX: Duration = Duration::from_secs(300);
 /// How long each step of the IPC check may take.
 const IPC_MAX: Duration = Duration::from_secs(20);
+/// How long the dialog may take to open, and the app to end once its window may close.
+const CLOSE_MAX: Duration = Duration::from_secs(30);
 
 /// The app is on screen: the page has loaded and React has mounted it.
 const LOADED: &str = r#"document.readyState === "complete" && document.querySelector(".app") !== null"#;
@@ -134,7 +150,7 @@ const IPC_START: &str = r#"(() => {
 /// All three have answered (update_check waits at most 10 s for its endpoint).
 const IPC_STARTED: &str = r#"!!window.__wqIpc && window.__wqIpc.op !== null && window.__wqIpc.listening !== null
   && window.__wqIpc.update !== null"#;
-/// The job event the app sends has arrived.
+/// The job's change has arrived.
 const IPC_HEARD: &str = r#"!!window.__wqIpc && window.__wqIpc.heard === true"#;
 /// Stop listening.
 const IPC_UNLISTEN: &str = r#"(() => {
@@ -145,32 +161,90 @@ const IPC_UNLISTEN: &str = r#"(() => {
 })()"#;
 const IPC_UNLISTENED: &str = r#"!!window.__wqIpc && window.__wqIpc.unlistened !== null"#;
 
-/// The plugin whose init script is CSP_WATCH; it has no commands, so no capability names it.
+/// The page has asked for an operation; the first one that did not get the app's queue.
+static ASKED: AtomicBool = AtomicBool::new(false);
+static WITHOUT_QUEUE: OnceLock<String> = OnceLock::new();
+/// The queue pretends to run a job.
+static BUSY: AtomicBool = AtomicBool::new(false);
+
+/// The plugin whose init script is CSP_WATCH, and which says how the app ends; it has no commands, so no capability
+/// names it.
 pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
     tauri::plugin::Builder::new("wq-screens")
         .js_init_script(CSP_WATCH)
+        .on_event(|_, event| {
+            // Without a code nobody called exit(): the last window has closed.
+            if let (RunEvent::ExitRequested { code: None, .. }, Some(out)) = (event, out()) {
+                say(&out, "done");
+            }
+        })
         .build()
 }
 
-/// Start walking the pages in the background if WQ_SCREENS asks for it; otherwise the app runs as usual.
+/// The page asks for an operation, which gets this context.
+pub fn asked(name: &str, context: &Context) {
+    ASKED.store(true, Ordering::SeqCst);
+    if context.jobs.is_none() {
+        WITHOUT_QUEUE.get_or_init(|| name.to_owned());
+    }
+}
+
+/// The app's queue as closing the window sees it.
+pub fn queue<R: Runtime>(app: &AppHandle<R>, queue: Arc<Queue>) -> Arc<dyn Jobs> {
+    let app = app.clone();
+    Arc::new(StandIn { app, queue })
+}
+
+/// The app's own queue, which runs no job here, or while BUSY one that says it does.
+struct StandIn<R: Runtime> {
+    app: AppHandle<R>,
+    queue: Arc<Queue>,
+}
+
+impl<R: Runtime> Jobs for StandIn<R> {
+    fn unfinished(&self) -> Vec<JobInfo> {
+        match BUSY.load(Ordering::SeqCst) {
+            true => vec![jobs::sample("data_backfill")],
+            false => self.queue.unfinished(),
+        }
+    }
+
+    fn stop_all(&self) -> bool {
+        let title = self.app.get_webview_window("main").map(|window| window.title());
+        if let (Some(Ok(title)), Some(out)) = (title, out()) {
+            say(&out, &format!("stopping {title}"));
+        }
+        self.queue.stop_all()
+    }
+
+    fn close_if_idle(&self) -> bool {
+        self.queue.close_if_idle()
+    }
+
+    fn reopen(&self) {
+        self.queue.reopen();
+    }
+}
+
+/// The file WQ_SCREENS_OUT names.
+fn out() -> Option<PathBuf> {
+    std::env::var_os("WQ_SCREENS_OUT").map(PathBuf::from)
+}
+
+/// Start walking the pages in the background if WQ_SCREENS asks for it; otherwise the app runs as usual. The walk ends
+/// with the window closed, and the app with it.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
-    let (Ok(pages), Ok(out)) = (std::env::var("WQ_SCREENS"), std::env::var("WQ_SCREENS_OUT")) else {
+    let (Ok(pages), Some(out)) = (std::env::var("WQ_SCREENS"), out()) else {
         return;
     };
+    let keys = std::env::var("WQ_SCREENS_CLOSE").unwrap_or_default();
     let app = app.clone();
     thread::spawn(move || {
-        let out = PathBuf::from(out);
-        let code = match walk(&app, &parse(&pages), &out) {
-            Ok(()) => {
-                say(&out, "done");
-                0
-            }
-            Err(error) => {
-                say(&out, &format!("error {error}"));
-                1
-            }
-        };
-        app.exit(code);
+        let walked = walk(&app, &parse(&pages), &out).and_then(|window| close(&app, &window, &keys, &out));
+        if let Err(error) = walked {
+            say(&out, &format!("error {error}"));
+            app.exit(1);
+        }
     });
 }
 
@@ -184,7 +258,7 @@ fn parse(pages: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-fn walk<R: Runtime>(app: &AppHandle<R>, pages: &[(String, String)], out: &Path) -> Result<(), String> {
+fn walk<R: Runtime>(app: &AppHandle<R>, pages: &[(String, String)], out: &Path) -> Result<WebviewWindow<R>, String> {
     let window = main_window(app)?;
     fix(&window, out)?;
     if !wait(&window, LOADED, LOAD_MAX, 1) {
@@ -208,12 +282,56 @@ fn walk<R: Runtime>(app: &AppHandle<R>, pages: &[(String, String)], out: &Path) 
         captured(&out.with_file_name(format!("{name}.done")))?;
     }
     ipc(app, &window, out)?;
-    csp(&window, out)
+    csp(&window, out)?;
+    let queue = match WITHOUT_QUEUE.get() {
+        Some(name) => format!("missing at {name}"),
+        None if ASKED.load(Ordering::SeqCst) => "there".to_owned(),
+        None => "not asked".to_owned(),
+    };
+    say(out, &format!("queue {queue}"));
+    Ok(window)
+}
+
+/// Close the window as the user does, first once for each key with a job running and the dialog answered with that key;
+/// the app ends within CLOSE_MAX of the last one, this thread with it.
+fn close<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>, keys: &str, out: &Path) -> Result<(), String> {
+    let closing = app.state::<Closing>();
+    let until = |phase: &dyn Fn(Phase) -> bool, max: Duration| {
+        let end = Instant::now() + max;
+        while !phase(closing.phase()) && Instant::now() < end {
+            thread::sleep(Duration::from_millis(100));
+        }
+        phase(closing.phase())
+    };
+    let keys: Vec<&str> = keys.split(',').filter(|key| !key.is_empty()).collect();
+    BUSY.store(!keys.is_empty(), Ordering::SeqCst);
+    for key in &keys {
+        window.close().map_err(|e| e.to_string())?;
+        if !until(&|phase| phase == Phase::Asking, CLOSE_MAX) {
+            return Err(format!("no dialog in {} s", CLOSE_MAX.as_secs()));
+        }
+        say(out, &format!("dialog {key}"));
+        if !until(&|phase| phase != Phase::Asking, CAPTURE_MAX) {
+            return Err(format!("the dialog did not take {key}"));
+        }
+        if closing.phase() == Phase::Stopping {
+            break;
+        }
+        say(out, &format!("kept {key}"));
+    }
+    if keys.is_empty() {
+        window.close().map_err(|e| e.to_string())?;
+    }
+    thread::sleep(CLOSE_MAX);
+    Err(format!(
+        "the app went on {} s after its window was to close",
+        CLOSE_MAX.as_secs()
+    ))
 }
 
 /// The page calls the app's operations command and update_check and listens to job events through the real IPC, which
-/// proves the commands, the capability and the IPC channel in this webview; the app sends one job event (id 0) and the
-/// page stops listening. The outcomes go to the progress file (`ipc ...`, `update ...`, `event ...`); the workflow
+/// proves the commands, the capability and the IPC channel in this webview; wq-service tells its listener of one change
+/// of a job (id 0), as the queue does, and the page stops listening. The outcomes go to the progress file (`ipc ...`, `update ...`, `event ...`); the workflow
 /// judges them.
 fn ipc<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>, out: &Path) -> Result<(), String> {
     window.eval(IPC_START).map_err(|e| e.to_string())?;
@@ -224,8 +342,7 @@ fn ipc<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>, out: &Path) ->
     say(out, &format!("ipc {}", op_outcome(app, &check)));
     say(out, &format!("update {}", text(&check["update"])));
     let event = if check["listening"].is_u64() {
-        let job = json!({"id": 0, "kind": "screens", "state": "running", "seq": 0});
-        jobs::emit_job(app, &job).map_err(|e| e.to_string())?;
+        events::notify(&jobs::sample("data_backfill"));
         let heard = wait(window, IPC_HEARD, IPC_MAX, 1);
         window.eval(IPC_UNLISTEN).map_err(|e| e.to_string())?;
         let unlistened = if wait(window, IPC_UNLISTENED, IPC_MAX, 1) {

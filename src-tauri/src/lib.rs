@@ -1,9 +1,10 @@
 //! WeQuant's desktop app (plan P6): one window over the React frontend (frontend/dist, or the Vite dev server in
 //! `cargo tauri dev`), one IPC command for the operations (`op`) and one for a text the page saves (`save_text`), one
-//! event for job progress (`wq:job`), the native open and save dialogs (exports, imports, the data folder), and the
+//! event for job progress (`wq:job`), the native open and save dialogs (exports, imports, the data folder), the
 //! updater, which the page drives with `update_check`, `update_download` (progress as `wq:update`) and
-//! `update_install`. No network port is opened.
+//! `update_install`, and a question before the window closes on background jobs. No network port is opened.
 
+pub mod closing;
 pub mod files;
 pub mod jobs;
 pub mod ops;
@@ -32,12 +33,18 @@ pub fn run() {
             updates::update_check,
             updates::update_download,
             updates::update_install
-        ]);
+        ])
+        .on_window_event(closing::on_window_event);
     #[cfg(feature = "screens")]
     let builder = builder.plugin(screens::plugin());
     let builder = builder.setup(|app| {
+        jobs::listen(app.handle());
         if let Some(settings) = ops::settings(app.handle()) {
-            app.manage(Queue::beside(&settings));
+            let queue = Queue::beside(&settings);
+            app.manage(queue.clone());
+            #[cfg(feature = "screens")]
+            let queue = screens::queue(app.handle(), queue);
+            app.manage(closing::Closing::of(queue));
         }
         #[cfg(feature = "update-test")]
         update_test::start(app.handle());
