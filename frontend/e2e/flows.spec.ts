@@ -481,7 +481,9 @@ test("empty pages say what to do next, and their buttons go there", async ({ pag
   await page.unroute("**/api/runs_list");
   await page.route("**/api/strategy_list", (r) => r.fulfill({ json: { rows: [] } }));
   await page.goto("#/strategy?view=list");
-  await page.getByRole("region", { name: "我的策略" }).getByRole("link", { name: /新建策略/ }).click();
+  await page.reload(); // the list was read on the first page: a new address alone does not read it again
+  // The one the empty list offers; the page's head has one too.
+  await page.getByRole("region", { name: "我的策略" }).locator(".empty").getByRole("link", { name: /新建策略/ }).click();
   await expect(page).toHaveURL(/#\/strategy\?new=pick/);
   await page.getByRole("button", { name: /^空白策略/ }).click();
   await expect(page).toHaveURL(/#\/strategy\?new=1/);

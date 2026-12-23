@@ -2,7 +2,7 @@
 // reads.spec.ts checks of every read (最近回测, the decision day, the stock pools, the stock searches, the setup). With no
 // strategy, the pages do not read what they would not show.
 import type { Locator, Page, Route } from "@playwright/test";
-import { expect, test, withApi } from "./fixtures";
+import { expect, rust, test, withApi } from "./fixtures";
 import { doesNotNeed } from "./notNeeded";
 
 test.skip(!withApi, "needs the API");
@@ -61,6 +61,28 @@ test("选股: a trading calendar that fails to read is said beside the decision 
   await expect(card.getByRole("alert")).toHaveCount(0);
 });
 
+test("选股: while the strategies are read, and when that fails, the selector does not show the draft for the strategy picked from", doesNotNeed("screen"), async ({ page }) => {
+  const own = await save(page, "e2e-picks-list-unread");
+  await page.addInitScript((s) => localStorage.setItem("wequant.strategy.draft", JSON.stringify({ id: null, name: "草稿", spec: s })), spec);
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  await page.route("**/api/strategy_list", async (route) => {
+    await gate;
+    await fail(route);
+  });
+  const chosen = page.getByRole("region", { name: "选股设置" }).getByLabel("策略", { exact: true }).locator("option:checked");
+  await page.goto(`#/picks?id=${own.id}`);
+  await expect(chosen).toHaveText("正在读取…");
+  release();
+  await expect(chosen).toHaveText(own.name);
+  // With none asked for, none is chosen: the draft is not either.
+  await page.goto("#/picks");
+  await expect(chosen).toHaveText("（策略没有读出来）");
+  await page.unroute("**/api/strategy_list");
+  await page.reload();
+  await expect(chosen).not.toHaveText(/没有读出来|正在读取|草稿/);
+});
+
 test("回测: while the strategies are read, and when that fails, the selector does not show the draft for the strategy 开始回测 sends", async ({ page }) => {
   // Content of its own: a run belongs to every strategy with its content.
   const own = await save(page, "e2e-list-unread", { top_n: 11, backups: 4 });
@@ -106,14 +128,15 @@ test("stock pools that fail to read are not 还没有股票池, and a pool that 
   const pool = await (await page.request.post("api/pools_save", { data: { name: `e2e-pool-unread-${STAMP}`, codes: ["600030.SH", "600036.SH"] } })).json();
   const own = await save(page, "e2e-pools-unread", { pool: { stocks: { codes: ["600030.SH", "600036.SH"], pool_id: pool.id, pool_name: pool.name } } });
   const picker: Locator = page.locator(".pool-picker");
-  const choice = picker.getByLabel("股票池");
+  const choice = picker.getByLabel("股票池", { exact: true });
   await page.route("**/api/pools_list", fail);
   await page.goto(`#/strategy?id=${own.id}`);
-  await expect(choice.locator("option").first()).toHaveText("股票池没有读出来");
+  await expect(choice.locator("option:checked")).toHaveText("股票池没有读出来");
   await expect(picker.getByRole("alert")).toBeVisible();
   await page.unroute("**/api/pools_list");
   await page.reload();
   await expect(choice.locator("option").first()).toHaveText("选一个股票池");
+  await expect(choice.locator("option:checked")).toHaveText(`${pool.name}（2 只）`);
   await expect(picker.getByRole("alert")).toHaveCount(0);
   // The pool itself: not read, it is no empty list that 保存 would put in its place.
   await page.route("**/api/pools_show", fail);
@@ -342,5 +365,31 @@ test.describe("the first-run setup", () => {
     await expect(page.getByRole("heading", { name: "准备好了" })).toBeVisible();
     await expect(page.getByRole("alert")).toBeVisible();
     await page.request.post("api/setup_save", { data: { clear: true } });
+  });
+});
+
+test.describe("首次启动", () => {
+  test.skip(rust, "the backend has no fs_list: folder_check answers in its place (not-ported.spec.ts)");
+  test.use({ allowConsole: [/status of (404|500)/] });
+
+  test("a folder fs_list does not find is one to make, and one it fails to read is said: folder_check is not asked where there is fs_list", async ({ page }) => {
+    const path = `/tmp/e2e-还没有的文件夹-${STAMP}`;
+    const asked: string[] = [];
+    page.on("request", (r) => asked.push(new URL(r.url()).pathname.split("/").at(-1)!));
+    await page.route("**/api/setup_status", async (route) => {
+      const res = await route.fetch();
+      const real = (await res.json()) as { setup: object };
+      await route.fulfill({ response: res, json: { ...real, home: path, setup: { ...real.setup, home: null, step: "source" } } });
+    });
+    await page.goto("#/setup");
+    await expect(page.getByLabel("数据文件夹")).toHaveText(path);
+    await expect(page.getByLabel("文件夹情况")).toContainText("这个文件夹还不存在");
+    await page.route("**/api/fs_list", fail);
+    await page.reload();
+    await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+    await expect(page.getByText("这个文件夹还不存在")).toHaveCount(0);
+    await page.waitForLoadState("networkidle");
+    expect(asked).toContain("fs_list");
+    expect(asked).not.toContain("folder_check");
   });
 });
