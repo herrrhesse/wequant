@@ -21,21 +21,6 @@ use wq_store::{Store, TRADING_DAYS, TradingDays, WriteLock, read_check, read_man
 const SNAPSHOTS: &str = "query_daily_history_k_AStock";
 const HISTORIES: &str = "query_history_k_data_plus";
 
-/// The market with one change of the index's members before each day an update of any length asks for its list: the
-/// first of January's and its own last. 000010.SZ and 600060.SH come in new.
-fn monthly() -> Market {
-    let always = ["600010.SH", "600020.SH", "600030.SH", "000020.SZ"];
-    let list = |more: &[&'static str]| [&always[..], more].concat();
-    Market {
-        lists: vec![
-            (0, list(&["600040.SH", "600050.SH", "600070.SH"])),
-            (9, list(&["600070.SH", "000010.SZ"])),
-            (18, list(&["000010.SZ", "600050.SH", "600060.SH"])),
-        ],
-        ..market()
-    }
-}
-
 /// Every file of a data directory but the raw answers and the readers' locks.
 fn files(root: &Path) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
@@ -453,6 +438,26 @@ fn a_version_left_unchecked_is_checked_by_the_next_update() {
         written,
         "checked once"
     );
+}
+
+/// The update that made the version ended after its check, before the roles moved on, with a file half written.
+#[test]
+fn a_checked_version_that_is_no_candidate_yet_becomes_one_without_a_new_day() {
+    let exchange = Exchange::of(monthly());
+    let home = Home::built(&exchange.market, &index(), 0..5);
+    exchange.update(&home, 9);
+    let (path, before) = (
+        home.root.join("manifest.json"),
+        read_manifest(&home.root).unwrap().unwrap(),
+    );
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest["marks"].as_object_mut().unwrap().remove("candidate").unwrap();
+    fs::write(&path, manifest.to_string()).unwrap();
+    let half = home.root.join("tmp/1234-5-6789.tmp");
+    fs::write(&half, b"{").unwrap();
+    assert_eq!(exchange.update(&home, 9).version, None);
+    assert_eq!(read_manifest(&home.root).unwrap().unwrap(), before);
+    assert!(!half.exists());
 }
 
 /// The version is damaged where the update does not read it.

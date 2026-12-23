@@ -39,16 +39,21 @@ pub struct History {
     pub issues: Vec<Issue>,
 }
 
+/// A Stop when the fields of code's history are not the query's. An answer without rows may come without fields.
+pub fn check_history(code: &str, table: &Table) -> Result<(), Stop> {
+    let fits = table.fields == FIELDS && table.rows.iter().all(|row| row.len() == FIELDS.len());
+    if fits || table.is_empty() {
+        return Ok(());
+    }
+    Err(Stop::Fields {
+        table: format!("{code} 的历史日线"),
+        found: table.fields.clone(),
+    })
+}
+
 /// The history of code read; a Stop when its fields are not the query's.
 pub fn read(code: &str, days: &[i32], table: &Table, source: &str) -> Result<History, Stop> {
-    // An answer without rows may come without fields.
-    let fits = table.fields == FIELDS && table.rows.iter().all(|row| row.len() == FIELDS.len());
-    if !fits && !table.is_empty() {
-        return Err(Stop::Fields {
-            table: format!("{code} 的历史日线"),
-            found: table.fields.clone(),
-        });
-    }
+    check_history(code, table)?;
     let (wanted, last) = (to_baostock(code), *days.last().expect("days to build"));
     let mut out = History::default();
     let mut dropped = |check: &Check, day: i32, text: &str| {

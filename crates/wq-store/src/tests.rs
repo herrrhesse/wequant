@@ -21,6 +21,7 @@ use crate::write::{Stop, VersionMeta, Writer};
 use crate::{Code, Error, code_bytes};
 
 mod clean;
+mod first_build;
 mod usage;
 
 thread_local! {
@@ -1514,6 +1515,21 @@ fn a_candidate_that_only_does_not_read_now_keeps_its_place_and_its_files() {
         sim.days(3); // days 12 to 14: the candidate is 7 days old
         assert_eq!(sim.manifest().reliable(), Some(8), "{file}");
     }
+}
+
+/// Windows refuses to replace such a file; elsewhere a new one would read.
+#[test]
+fn a_data_file_that_does_not_read_now_is_not_written_again() {
+    let mut sim = Sim::new("data-file-not-now");
+    sim.commit(&[]);
+    let root = sim.root().to_path_buf();
+    let issues = |id| read_version(&root, id).unwrap().files["issues"].path.clone();
+    let path = root.join(issues(1));
+    let held = NotNow::hold(path.clone());
+    sim.commit(&[]);
+    assert_eq!(issues(2), issues(1));
+    assert!(fs::read(&path).is_err());
+    drop(held);
 }
 
 /// Written by a newer WeQuant, which reads it: not damaged.

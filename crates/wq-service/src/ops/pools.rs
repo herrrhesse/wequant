@@ -75,7 +75,13 @@ pub fn pools_save(request: PoolSaveRequest, context: &Context) -> Answer<PoolOut
     Ok(pool_out(pool, &names(&home)))
 }
 
-fn save(home: &Path, name: &str, codes: Vec<String>, id: Option<&str>, context: &Context) -> Answer<StockPool> {
+pub(super) fn save(
+    home: &Path,
+    name: &str,
+    codes: Vec<String>,
+    id: Option<&str>,
+    context: &Context,
+) -> Answer<StockPool> {
     let (now, token) = ((context.fresh.now)(), context.fresh.token);
     let saved = PoolBook::new(home).save(name, codes, id, &now, token);
     saved.map_err(|why| not_saved(why, |error| not_written(error, Vec::new())))

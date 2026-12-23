@@ -170,7 +170,7 @@ def cases() -> list[Case]:
     found.append(Case("data_update", b'{"days": 1}'))
     for years in (2**63, -(2**63) - 1):
         body = json.dumps({"years": years}).encode()
-        found += [Case(name, body, NO_YEARS) for name in ("data_build_estimate", "setup_save")]
+        found += [Case(name, body, NO_YEARS) for name in ("data_build", "data_build_estimate", "setup_save")]
     strategy = [
         {"factors": [{"name": "f", "expr": {"text": 5}}]},
         {"universe": {"text": "x", "bad": 1}},
@@ -275,12 +275,13 @@ def cases() -> list[Case]:
     found += [Case(op, json.dumps(r).encode()) for op, r in requests]
     found += _deep_cases()
     found += _formula_cases()
-    found += [Case("nothing", b"{}"), Case("data_build", b'{"anything": 1}', UNTYPED)]
-    found += [  # refused only: an accepted body would run the operation, which writes the user's settings
+    found += [Case("nothing", b"{}"), Case("data_backfill", b'{"anything": 1}', UNTYPED)]
+    found += [  # refused only: an accepted body would run the operation, which writes the user's settings or data
         Case("setup_status", b'{"x": 1}'),
         Case("setup_save", b'{"years": 2}'),
         Case("setup_save", b'{"source": "web", "job_id": "x"}'),
         Case("setup_save", b'{"clear": 2}'),
+        *(Case("data_build", body) for body in (b'{"years": 2}', b'{"scope": {}}', b'{"pool_name": ""}', b'{"x": 1}')),
         Case("data_use_home", b"{}"),
         Case("data_use_home", b'{"path": 5}'),
         Case("data_use_home", b'{"path": "/x", "empty_ok": "maybe"}'),

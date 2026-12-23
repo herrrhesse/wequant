@@ -142,11 +142,17 @@ pub(crate) fn collect(root: &Path, manifest: Option<&Manifest>) -> Result<Collec
 }
 
 /// The clean-up before a commit writes: as [`collect`], but where a version that stays does not read nothing goes and
-/// the commit goes on, or one damaged old version would stop every update.
+/// the commit goes on, or one damaged old version would stop every update. Before the first version no data file goes:
+/// its records may be lost, and those a first build left are used again.
 pub(crate) fn collect_if_listed(root: &Path, manifest: Option<&Manifest>) -> Result<()> {
     in_place(root)?;
     match Leftovers::find(root, manifest, true) {
-        Ok(found) => drop(found.remove(root)),
+        Ok(mut found) => {
+            if manifest.is_none() {
+                found.data.clear();
+            }
+            found.remove(root);
+        }
         Err(Unsettled::Unlisted(_)) => {}
         Err(Unsettled::Other(error)) => return Err(error),
     }
@@ -166,6 +172,25 @@ pub(crate) fn in_place(root: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Whether root holds nothing, or only what a writer that ended before its first file leaves: its lock and tmp/.
+pub fn is_blank(root: &Path) -> std::io::Result<bool> {
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let leftover = if entry.file_name() == TMP && entry.file_type()?.is_dir() {
+            let files = fs::read_dir(entry.path())?.collect::<std::io::Result<Vec<_>>>()?;
+            files
+                .iter()
+                .all(|file| file.file_name().to_str().is_some_and(is_temporary))
+        } else {
+            entry.file_name() == WRITE_LOCK
+        };
+        if !leftover {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Whether root holds version files, with a manifest.json or without.

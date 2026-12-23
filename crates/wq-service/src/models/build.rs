@@ -65,6 +65,22 @@ pub struct BuildEstimate {
     pub history_bytes: Option<i64>,
 }
 
+/// A first build of an empty data root from BaoStock: the last `years` years of a scope.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct BuildRequest {
+    #[serde(default = "BuildEstimateRequest::default_years")]
+    pub years: Years,
+    #[serde(default = "BuildEstimateRequest::default_scope")]
+    #[schemars(extend("x-optional" = true))]
+    pub scope: DataScope,
+    /// The stock pool a scope's stocks are saved as once built (default 首次建库名单); unused without stocks.
+    #[serde(default)]
+    #[schemars(length(min = 1))]
+    pub pool_name: Option<String>,
+}
+
 /// What a build or one backfill segment did.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -86,6 +102,11 @@ pub struct BuildResult {
     /// The stock pool a build saved its scope's stocks as; null otherwise.
     #[serde(default)]
     pub pool_id: Option<String>,
+    /// What there is to say of a build besides its status, in Chinese: stocks BaoStock has no data of, days not added
+    /// and why, a build before that was completed instead or whose downloads were not used; left out without any.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[schemars(extend("x-optional" = true))]
+    pub text: String,
 }
 
 /// The segments added, newest first, until no history was left.

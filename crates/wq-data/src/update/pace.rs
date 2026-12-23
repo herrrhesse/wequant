@@ -30,6 +30,9 @@ pub struct Pace {
     began: Instant,
     /// The share done never goes back.
     done: f64,
+    /// The share of it that took no request, and so no time to speak of.
+    kept: f64,
+    costs: bool,
     /// Each stage ahead with where it starts and its width, of the whole.
     parts: Vec<(&'static str, f64, f64)>,
 }
@@ -40,6 +43,8 @@ impl Pace {
             watch,
             began: Instant::now(),
             done: 0.0,
+            kept: 0.0,
+            costs: true,
             parts: Vec::new(),
         }
     }
@@ -49,15 +54,29 @@ impl Pace {
         self.parts = shares(ahead, self.done);
     }
 
+    /// Whether what is done from here on takes a request each time; the answers downloaded before say nothing of the
+    /// pace.
+    pub fn costs(&mut self, costs: bool) {
+        self.costs = costs;
+    }
+
+    pub fn done(&self) -> f64 {
+        self.done
+    }
+
     /// The job is at a stage, part of it done; params is the object its sentence is filled from.
     pub fn at(&mut self, stage: &'static str, part: f64, params: Value) {
         let found = self.parts.iter().find(|(name, ..)| *name == stage);
         let reached = found.map_or(0.0, |(_, start, width)| start + width * part.clamp(0.0, 1.0));
-        self.done = self.done.max(reached).min(1.0);
+        let done = self.done.max(reached).min(1.0);
+        if !self.costs {
+            self.kept += done - self.done;
+        }
+        self.done = done;
         let Value::Object(mut params) = params else {
             panic!("a stage's params are an object")
         };
-        let left = seconds_left(self.done, self.began.elapsed().as_secs_f64());
+        let left = seconds_left(self.done, self.kept, self.began.elapsed().as_secs_f64());
         params.insert("eta_seconds".into(), json!(left));
         self.watch.report(Step {
             stage,
@@ -83,9 +102,11 @@ fn shares(ahead: &[Expected], start: f64) -> Vec<(&'static str, f64, f64)> {
     ahead.iter().map(part).collect()
 }
 
-/// None while too little is done or has passed to tell.
-fn seconds_left(done: f64, elapsed: f64) -> Option<u64> {
-    (elapsed >= MIN_ELAPSED && done >= MIN_DONE).then(|| (elapsed * (1.0 - done) / done).round() as u64)
+/// At the pace of the share done less the one kept from before; None while that is too little, or too little time has
+/// passed, to tell.
+fn seconds_left(done: f64, kept: f64, elapsed: f64) -> Option<u64> {
+    let now = done - kept;
+    (elapsed >= MIN_ELAPSED && now >= MIN_DONE).then(|| (elapsed * (1.0 - done) / now).round() as u64)
 }
 
 #[cfg(test)]
@@ -108,9 +129,11 @@ mod tests {
 
     #[test]
     fn the_time_left_is_told_at_the_pace_so_far_once_there_is_one() {
-        assert_eq!(seconds_left(0.25, 60.0), Some(180));
-        assert_eq!(seconds_left(1.0, 60.0), Some(0));
-        assert_eq!(seconds_left(0.25, 14.0), None);
-        assert_eq!(seconds_left(0.01, 60.0), None);
+        assert_eq!(seconds_left(0.25, 0.0, 60.0), Some(180));
+        assert_eq!(seconds_left(1.0, 0.0, 60.0), Some(0));
+        assert_eq!(seconds_left(0.25, 0.0, 14.0), None);
+        assert_eq!(seconds_left(0.01, 0.0, 60.0), None);
+        assert_eq!(seconds_left(0.75, 0.5, 60.0), Some(60), "half was there before");
+        assert_eq!(seconds_left(0.75, 0.74, 60.0), None);
     }
 }

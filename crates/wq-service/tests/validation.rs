@@ -86,7 +86,7 @@ fn every_case_gets_the_python_answer() {
 /// Python calls it no integer it can read (app_only::DIFFERENT_ANSWERS).
 #[test]
 fn a_number_of_years_beyond_64_bits_is_told_the_choices() {
-    for operation in ["data_build_estimate", "setup_save"] {
+    for operation in ["data_build", "data_build_estimate", "setup_save"] {
         for years in ["9223372036854775808", "-9223372036854775809"] {
             let (answer, exit) = call_body(&empty_home(), operation, format!("{{\"years\": {years}}}").as_bytes());
             let refused = &serde_json::from_str::<Value>(&answer).unwrap()["detail"][0];
