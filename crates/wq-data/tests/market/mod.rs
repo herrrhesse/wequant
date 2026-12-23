@@ -90,6 +90,10 @@ pub struct Market {
     pub lists: Vec<(usize, Vec<&'static str>)>,
     /// Asked for the rows of the first day, the server gives those of the second.
     pub mixed: Option<(usize, usize)>,
+    /// The days the server has no index bar of.
+    pub unindexed: Vec<usize>,
+    /// The days the server's index bar has a volume of that is no number.
+    pub misquoted: Vec<usize>,
     /// The server gives the index bars' first field another name.
     pub misnamed: bool,
 }
@@ -244,10 +248,12 @@ impl Market {
     }
 
     pub fn index_bars(&self, days: &[usize]) -> BTreeMap<String, Table> {
-        let rows = days.iter().map(|&t| {
+        let days = days.iter().filter(|t| !self.unindexed.contains(t));
+        let rows = days.map(|&t| {
             let texts = [("date", iso(self.days[t])), ("code", theirs(CSI300))];
             let points = ["open", "high", "low", "close"].map(|field| (field, format!("35{t:02}.0000")));
-            let sums = [("volume", "1000".to_string()), ("amount", "1000.0000".to_string())];
+            let volume = if self.misquoted.contains(&t) { "none" } else { "1000" };
+            let sums = [("volume", volume.to_string()), ("amount", "1000.0000".to_string())];
             row(&INDEX, &[&texts[..], &points, &sums].concat())
         });
         [(CSI300.to_string(), table(&INDEX, rows.collect()))].into()
@@ -577,6 +583,8 @@ pub fn market() -> Market {
         stocks,
         lists,
         mixed: None,
+        unindexed: Vec::new(),
+        misquoted: Vec::new(),
         misnamed: false,
     }
 }

@@ -112,6 +112,8 @@ pub struct Outcome {
     pub issues: BTreeMap<String, usize>,
     /// The index bars added, by index.
     pub indexes: BTreeMap<String, usize>,
+    /// The indexes BaoStock has no bar of on the last of the days yet: the update of the next day asks for it again.
+    pub indexes_behind: Vec<String>,
     /// How many stocks got the history the data owed them.
     pub joined: usize,
     /// The derived fields were computed again, without a new day: the rules or the overrides file had changed.
@@ -156,9 +158,7 @@ pub fn update(root: &Path, config: Config, now: i64, watch: Arc<dyn Watch>) -> R
         Err(Failure::Rejected(problem)) => outcome.rejected = Some(problem),
         Err(failure) => return Err(failure),
     }
-    if let Some(version) = outcome.version {
-        check(root, version, now, &*job.watch);
-    }
+    let _ = check(root, now, &*job.watch); // the update is done whatever comes of it: the next one checks it then
     Ok(outcome)
 }
 
@@ -170,15 +170,19 @@ fn usable_overrides(root: &Path) -> Result<()> {
     }
 }
 
-/// Check a version and move the roles on. The update is done whatever comes of it: the next version is checked too.
-fn check(root: &Path, version: u64, now: i64, watch: &dyn Watch) {
-    let stopped = || !watch.wait(Duration::ZERO);
-    let checked = patiently(watch, || {
-        wq_store::record_check_until(root, version, Options::default(), stopped)
-    });
-    if checked.is_ok() {
-        let _ = patiently(watch, || wq_store::advance(root, now));
+/// Check the current version, unless its record is there, and move the roles on: this update made it, or one that ended
+/// before the check.
+fn check(root: &Path, now: i64, watch: &dyn Watch) -> Result<()> {
+    let current = Store::open(root)?.id();
+    if matches!(wq_store::read_check(root, current), Ok(Some(_))) {
+        return Ok(());
     }
+    let stopped = || !watch.wait(Duration::ZERO);
+    patiently(watch, || {
+        wq_store::record_check_until(root, current, Options::default(), stopped)
+    })?;
+    patiently(watch, || wq_store::advance(root, now))?;
+    Ok(())
 }
 
 /// What a write gives, tried again while another writer holds the lock.
@@ -275,7 +279,8 @@ impl Update<'_> {
         }
         self.pace.at("update_indexes", 0.0, json!({}));
         for (index, _) in INDEXES {
-            let bars = source::bars(index, &merge::INDEX_FIELDS, &iso(days[0]), &iso(last));
+            let first = merge::index_lacks(&store, index)?.first().copied().unwrap_or(days[0]);
+            let bars = source::bars(index, &merge::INDEX_FIELDS, &iso(first), &iso(last));
             raw.index_bars.insert(index.into(), self.source.get(bars)?);
         }
         self.go_on()?;
@@ -285,12 +290,17 @@ impl Update<'_> {
             days,
         };
         let plan = merge::plan(&store, &raw, &params)?;
+        let (issues, indexes, behind) = (
+            plan.added.clone(),
+            plan.index_bars_added(&store)?,
+            plan.indexes_behind(),
+        );
         drop((store, raw));
-        let (issues, indexes) = (plan.added.clone(), plan.index_rows(&params.days));
         self.commit(plan)?;
         self.outcome.days = params.days;
         self.outcome.issues = issues;
         self.outcome.indexes = indexes;
+        self.outcome.indexes_behind = behind;
         Ok(())
     }
 
