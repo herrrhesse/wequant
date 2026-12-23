@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
-use crate::clean::{TMP, collect, version_ids};
+use crate::clean::{TMP, collect, collect_if_listed, version_ids};
 use crate::date;
 use crate::dtype::{Code, GridElement, code_bytes};
 use crate::encode::{TableData, grid_bytes, sha256_hex};
@@ -94,7 +94,7 @@ pub struct Writer {
 
 impl Writer {
     /// Take the write lock of root (created if missing), or Error::Locked at once, and clean up what an interrupted
-    /// commit left.
+    /// commit left (nothing where an old version that stays does not read).
     pub fn begin(root: impl AsRef<Path>) -> Result<Writer> {
         Writer::begin_waiting(root, Duration::ZERO)
     }
@@ -106,7 +106,7 @@ impl Writer {
         let lock = WriteLock::acquire(&root, timeout)?;
         let manifest = read_manifest(&root)?;
         let base = manifest.as_ref().map(|m| read_version(&root, m.current)).transpose()?;
-        collect(&root, manifest.as_ref())?;
+        collect_if_listed(&root, manifest.as_ref())?;
         Ok(Writer {
             root,
             _lock: lock,
@@ -460,8 +460,8 @@ pub fn year_ranges(calendar: &[i32]) -> Vec<(i32, std::ops::Range<usize>)> {
     out
 }
 
-/// The names of the versions on disk: the kept ones and those a reader still holds. One that does not read (only a
-/// version no longer kept can be: the clean-up reads every kept one) has none.
+/// The names of the versions on disk: the kept ones and those a reader still holds. One that does not read has none, so
+/// a new version may take its name.
 fn names(root: &Path) -> Result<Vec<String>> {
     let docs = version_ids(root)?
         .into_iter()

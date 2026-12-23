@@ -32,6 +32,25 @@ pub struct ScopeStatus {
     pub member_floors: Vec<BackfillFloor>,
 }
 
+/// What a data root holds bars for: every SH/SZ stock (all), or the stocks that were members of some offered
+/// indexes at any time in its window, and a list of stocks.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+#[schemars(extend("x-after" = "scope_some"))]
+pub struct DataScope {
+    #[serde(default)]
+    pub all: bool,
+    /// Some of labels.scopes' offered index codes: 000300.SH, 000905.SH.
+    #[serde(default)]
+    #[schemars(extend("x-check" = "distinct"))]
+    pub indexes: Vec<OfferedIndex>,
+    /// Codes such as 600519.SH.
+    #[serde(default)]
+    #[schemars(extend("x-check" = "distinct"))]
+    pub stocks: Vec<Code>,
+}
+
 /// Stocks of a scope that have bars from since on.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

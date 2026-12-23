@@ -441,6 +441,46 @@ test("存储: what the button offers to free is asked again after a cleanup, and
   await expect(clean).toBeEnabled();
 });
 
+test.describe("读不出来的文件", () => {
+  // As wq-service answers over HTTP: it has no fs_list, and folder_check in its place.
+  test.use({ allowConsole: [/status of 422/] });
+
+  test("a file of the data folder that does not read (the App's folder_check) is named above the page's cards in the backend's words, until it reads again", doesNotNeed("fs_list"), async ({ page }) => {
+    const hints = ["〔后端〕交易日历读不出来：周线、月线的选股现在不能用。", "〔后端〕另一个文件读不出来。"];
+    let unreadable: { file: string; hint: string }[] | undefined = hints.map((hint, i) => ({ file: `${i}.json`, hint }));
+    const detail = [{ code: "not_ported", message: "", loc: [], path: null, position: null, hint: null }];
+    await page.route("**/api/fs_list", (route) => route.fulfill({ status: 422, json: { name: "USAGE", exit: 2, message: "not ported", detail, complete: true } }));
+    await page.route("**/api/folder_check", (route) => {
+      const { path } = route.request().postDataJSON() as { path: string };
+      return route.fulfill({ json: { path, kind: "app_data", why: null, free_bytes: 2 ** 34, data_bytes: 2 ** 30, has_dirs: true, unreadable } });
+    });
+    await page.goto("#/data");
+    const files = page.getByRole("note", { name: "读不出来的文件" });
+    await expect(files.locator("span")).toHaveText(hints);
+    await expect(files.locator("a, button")).toHaveCount(0);
+    // A notice under the status bar, seen without scrolling; the rest of the page is as ever.
+    await expect(files).toBeInViewport();
+    expect((await files.boundingBox())!.y).toBeLessThan((await region(page, "数据问题").boundingBox())!.y);
+    await expect(region(page, "存储位置").getByRole("button", { name: "更改位置…" })).toBeEnabled();
+    unreadable = undefined;
+    await page.reload();
+    await expect(region(page, "存储位置")).toContainText("所在磁盘还有 16.00 GB 可用");
+    await expect(files).toHaveCount(0);
+  });
+});
+
+test("the data folder is looked at once, though two parts of the page tell of it; with every file read, nothing is said", async ({ page }) => {
+  const asked: string[] = [];
+  page.on("request", (r) => {
+    if (/\/api\/(fs_list|folder_check)$/.test(r.url())) asked.push(`${r.url().split("/").pop()} ${r.postData()}`);
+  });
+  await page.goto("#/data");
+  await expect(region(page, "存储位置")).toContainText(/所在磁盘还有 [\d.]+ (KB|MB|GB|TB) 可用/);
+  await expect(page.getByRole("note", { name: "读不出来的文件" })).toHaveCount(0);
+  expect(asked.length).toBeGreaterThan(0);
+  expect(asked).toEqual([...new Set(asked)]);
+});
+
 test.describe("存储 refused", () => {
   test.use({ allowConsole: [/status of (409|422)/] });
 

@@ -3,7 +3,8 @@ deb on Linux, an NSIS installer on Windows.
 
   python tools/desktop/ci.py key DIR
       A throwaway updater signing key in DIR (test.key, test.key.pub), for one CI run's installers.
-  python tools/desktop/ci.py build (--key DIR | --release) --version V --bundles B [--update-test] --out DIR
+  python tools/desktop/ci.py build (--key DIR | --release) --version V --bundles B [--real-server | --update-test]
+                                   --out DIR
       cargo tauri build, then the installers and their .sig files copied to --out. The updater looks for updates at
       GitHub's latest.json, then at $WQ_UPDATE_MIRROR when it is set.
       --key: signed with that throwaway key, whose public half goes into the build. --update-test adds the
@@ -11,6 +12,8 @@ deb on Linux, an NSIS installer on Windows.
       --release: the public key committed in src-tauri/tauri.conf.json and the private key in
       TAURI_SIGNING_PRIVATE_KEY (with _PASSWORD). Refuses to build if either is missing, and fails if a signature
       was made by a key other than the committed one.
+      --real-server: the app can download from BaoStock, as every --release build can and no other: for a trial by a
+      person, never for a build CI starts by itself.
       An NSIS build also fails unless the installer's language files (src-tauri/nsis) define every text the
       installer uses and say what to do when WebView2 cannot be installed for want of a network.
   python tools/desktop/ci.py sizes DIR...
@@ -147,6 +150,13 @@ def key(out: Path) -> None:
     print(f"throwaway updater key in {out}")
 
 
+def features(args: argparse.Namespace) -> list[str]:
+    """The app's cargo features (src-tauri/Cargo.toml) of a build."""
+    if args.update_test:
+        return ["update-test"]
+    return ["real-server"] if args.release or args.real_server else []
+
+
 def build(args: argparse.Namespace) -> None:
     updater: dict[str, object] = {"endpoints": endpoints(os.environ)}
     # The pages' own version (关于) is the one built, also in a test build of another version than Cargo.toml's.
@@ -166,8 +176,8 @@ def build(args: argparse.Namespace) -> None:
     patch = Path(tempfile.mkdtemp()) / "tauri.ci.json"
     patch.write_text(json.dumps(config))
     command = ["cargo", "tauri", "build", "--ci", "--bundles", args.bundles, "--config", str(patch)]
-    if args.update_test:
-        command += ["--features", "update-test"]
+    for feature in features(args):
+        command += ["--features", feature]
     shutil.rmtree(BUNDLES, ignore_errors=True)
     subprocess.run(command, cwd=TAURI, env=env, check=True)
     if "nsis" in args.bundles.split(","):
@@ -677,7 +687,9 @@ def main(argv: list[str] | None = None) -> None:
     keys.add_argument("--release", action="store_true")
     p.add_argument("--version", required=True)
     p.add_argument("--bundles", required=True)
-    p.add_argument("--update-test", action="store_true")
+    kinds = p.add_mutually_exclusive_group()
+    kinds.add_argument("--real-server", action="store_true")
+    kinds.add_argument("--update-test", action="store_true")
     p.add_argument("--out", type=Path, required=True)
     p = sub.add_parser("sizes")
     p.add_argument("dirs", type=Path, nargs="+")

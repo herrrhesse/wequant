@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use crate::clock::shanghai_stamp;
 use crate::error::{Error, NetworkKind, Result};
+use crate::guard;
 use crate::protocol::{
     Cut, PORT, PUBLIC_HOST, SPLIT, SUCCESS, VIP_HOST, encode_request, is_complete, msg_type, reply_body,
 };
@@ -168,10 +169,11 @@ pub struct Connection {
 }
 
 impl Connection {
-    /// Connects to `address` (`host:port`), every connect, read and write limited to `timeout`.
-    // TODO: before builds and updates use this client, a guard keeps every test away from the real servers, in the
-    // processes tasks start too, and a test shows that it does. The browser tests' guard knows only Python's baostock.
+    /// Connects to `address` (`host:port`), every connect, read and write limited to `timeout`. Error::Refused, before
+    /// anything is sent or looked up, for a server this program may not connect to (guard.rs).
+    #[allow(clippy::disallowed_methods)] // the one place that connects, behind the guard
     pub fn open(address: &str, timeout: Duration) -> Result<Connection> {
+        guard::check(address)?;
         let targets = address
             .to_socket_addrs()
             .map_err(|e| Error::network(NetworkKind::Connect, format!("{address}: {e}")))?;
@@ -484,7 +486,11 @@ fn retryable(error: &Error) -> bool {
     match error {
         Error::Network { .. } | Error::Protocol(_) | Error::NotLoggedIn { .. } => true,
         Error::Server { method, .. } => method != "login",
-        Error::InvalidRequest(_) | Error::InvalidApiKey(_) | Error::Busy | Error::Cache { .. } => false,
+        Error::Refused { .. }
+        | Error::InvalidRequest(_)
+        | Error::InvalidApiKey(_)
+        | Error::Busy
+        | Error::Cache { .. } => false,
     }
 }
 
@@ -511,6 +517,29 @@ mod tests {
         let mut checksum = key().into_bytes();
         checksum[32] = if checksum[32] == b'0' { b'1' } else { b'0' };
         assert!(check_api_key(&String::from_utf8(checksum).unwrap()).is_err());
+    }
+
+    /// As of a session whose connection broke: the query connects first.
+    #[test]
+    fn a_refused_server_ends_the_query_at_once() {
+        let address = "192.0.2.1:10030"; // of the block kept for documentation
+        let mut session = Session {
+            config: Config {
+                backoff: Duration::ZERO,
+                ..Config::default()
+            },
+            address: address.into(),
+            options: "0".into(),
+            connection: None,
+            stats: Stats::default(),
+            _lock: SessionLock::acquire(),
+        };
+        let query = Query::trade_dates("2026-12-01", "2026-12-23");
+        let refused = Error::Refused {
+            address: address.into(),
+        };
+        assert_eq!(session.query(&query).unwrap_err(), refused);
+        assert_eq!(session.stats().errors, [refused.to_string()], "tried again");
     }
 
     #[test]

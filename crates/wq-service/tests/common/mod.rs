@@ -132,10 +132,11 @@ pub fn shared(operation: &str, answer: &str) -> String {
     if operation == "settings_show" {
         fields.push("problem_hints");
     }
+    let answer = app_only::python_part(operation, answer);
     if fields.is_empty() {
-        return answer.to_string();
+        return answer;
     }
-    let mut value = JsonValue::parse(answer).unwrap();
+    let mut value = JsonValue::parse(&answer).unwrap();
     for field in fields {
         value.as_object_mut().unwrap().shift_remove(field);
     }

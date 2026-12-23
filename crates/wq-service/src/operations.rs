@@ -98,6 +98,7 @@ operations! {
     data_use_home: UseHomeRequest => HomeSwitched = ops::homes::data_use_home;
     setup_status: SetupStatusRequest => SetupStatus = ops::homes::setup_status;
     setup_save: SetupSaveRequest => SetupStatus = ops::homes::setup_save;
+    data_build_estimate: BuildEstimateRequest => BuildEstimate = ops::build::data_build_estimate;
     data_resolve_list: ResolveListRequest => ResolvePage = ops::resolutions::data_resolve_list;
     expr_check: ExprRequest => ExprCheck = ops::expr::expr_check;
     expr_eval: EvalRequest => EvalResult = ops::expr::expr_eval;
@@ -187,7 +188,6 @@ pub const UNTYPED: &[&str] = &[
     "fs_places",
     "fs_list",
     "fs_mkdir",
-    "data_build_estimate",
     "data_build",
     "data_backfill",
     "data_extend_estimate",

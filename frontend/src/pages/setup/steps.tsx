@@ -4,10 +4,11 @@ import { useCall, useCallMutation } from "../../api/client";
 import { saveText } from "../../api/files";
 import { finished } from "../../api/jobs";
 import type { BuildResult, OwnImported } from "../../api/types.gen";
-import { buildBytes, useFolderCheck } from "../../api/folders";
+import { buildSpace, useFolderCheck } from "../../api/folders";
 import { FolderPicker, FolderProblem } from "../../components/FolderPicker";
 import { about, fillYears, JobBar } from "../../components/JobBar";
 import { Problem, ReadFailed } from "../../components/Problem";
+import { UnreadableFiles } from "../../components/UnreadableFiles";
 import { useLabels } from "../../labels";
 import { href } from "../../router";
 import { facts, startDraft } from "../strategy/NewStrategy";
@@ -58,7 +59,7 @@ export function SourceStep(props: {
   // Building and importing go into an empty or new folder (the backend switches to it, making it when missing); a
   // folder with WeQuant data is used as it is (folder.ts).
   const unfinished = ctx.job?.kind === "data_build" && ctx.job.state !== "succeeded";
-  const view = folderView({ check: here.check, source, current, hasData: status.has_data, unfinished, need: buildBytes(estimate.data) });
+  const view = folderView({ check: here.check, source, current, hasData: status.has_data, unfinished, space: buildSpace(estimate.data), years, backfill });
   const unnamed = source === "baostock" && pick.choice === "stocks" && !pick.poolName.trim();
   const blocked = !!view.blocked || unnamed;
   const next = async () => {
@@ -110,6 +111,7 @@ export function SourceStep(props: {
           {view.blocked}
         </span>
       )}
+      {source === "existing" && <UnreadableFiles check={here.check} className="col tight" />}
       {view.resumes && (
         <span className="small sub" role="note" aria-label="上次的建库">
           {view.resumes}
@@ -158,7 +160,7 @@ export function SourceStep(props: {
                 合计约 {show(estimate.data.stocks)} 只股票、{show(estimate.data.days)} 个交易日，预计
                 {about(estimate.data.seconds)}
                 {estimate.data.already > 0
-                  ? `；上次已经下载了 ${estimate.data.already} 只股票，这次不用重下`
+                  ? `；上次已经下载了 ${estimate.data.already} 只股票，当天按同样的年数继续，不用重下`
                   : ""}
               </span>
             )}

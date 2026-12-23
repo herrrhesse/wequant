@@ -1,16 +1,15 @@
 //! Request bodies the Python version answered (fixtures/service_cases.json): the Rust version answers each with the
 //! same bytes, its static operations included; a request Python accepts for an operation not ported yet gets
 //! not_ported. The cases marked "expected" differ for the reason they give. The labels answer is compared without the
-//! issue kinds, error codes, version reasons and warnings only the App has (wq_service::app_only), and Python's has
-//! none of them. Both answer in an empty data root. The fixture is generated, not committed (D20):
-//! `uv run python -m tools.fixtures service`.
+//! issue kinds, error codes, version reasons and warnings only the App has, a build's estimate without its two fields
+//! only the App has (wq_service::app_only), and Python's has none of them. Both answer in an empty data root. The
+//! fixture is generated, not committed (D20): `uv run python -m tools.fixtures service`.
 
 mod common;
 
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use wq_service::json::JsonValue;
 use wq_service::{Context, Exit, app_only, call_body};
 
 /// The fixture's text; a missing fixture fails the test (it is never skipped) and names the command that writes it.
@@ -60,7 +59,7 @@ fn every_case_gets_the_python_answer() {
         };
         let python = common::placed(python, home, '/');
         let (rust, _) = call_body(&context, name, &body);
-        let rust = if name == "labels" { python_part(&rust) } else { rust };
+        let rust = app_only::python_part(name, &rust);
         // parsed only for its code: serde_json's reader stops at 128 levels, short of a formula's tree
         let code = || serde_json::from_str::<Value>(&rust).unwrap()["detail"][0]["code"].clone();
         let same = match python.as_str() {
@@ -80,6 +79,27 @@ fn every_case_gets_the_python_answer() {
         cases.len(),
         differ.join("\n")
     );
+}
+
+/// Python calls it no integer it can read (app_only::DIFFERENT_ANSWERS).
+#[test]
+fn a_number_of_years_beyond_64_bits_is_told_the_choices() {
+    for operation in ["data_build_estimate", "setup_save"] {
+        for years in ["9223372036854775808", "-9223372036854775809"] {
+            let (answer, exit) = call_body(&empty_home(), operation, format!("{{\"years\": {years}}}").as_bytes());
+            let refused = &serde_json::from_str::<Value>(&answer).unwrap()["detail"][0];
+            assert_eq!(
+                (exit, &refused["code"], &refused["loc"], &refused["message"]),
+                (
+                    Exit::Usage,
+                    &json!("not_a_choice"),
+                    &json!(["years"]),
+                    &json!("Input should be 1, 3 or 5")
+                ),
+                "{operation} {years}"
+            );
+        }
+    }
 }
 
 /// An int no float holds, in a field of free JSON, which would come out as null: refused instead, but in a formula's
@@ -109,11 +129,6 @@ fn an_int_beyond_any_float_is_never_read_as_nothing() {
     );
     let (_, exit) = call_body(&empty_home(), "strategy_validate", body.as_bytes());
     assert_eq!(exit, Exit::Ok);
-}
-
-/// The labels answer without what only the App has, in the bytes the service writes.
-fn python_part(answer: &str) -> String {
-    app_only::python_labels(JsonValue::parse(answer).unwrap()).to_json()
 }
 
 /// The codes of a labels answer's issue_kinds, error_codes, exits, version_reasons, warnings and code_issues.

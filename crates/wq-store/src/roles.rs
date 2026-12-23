@@ -6,7 +6,8 @@
 //! [`MIN_AGE_DAYS`] days without trouble it becomes the reliable version, the old reliable version goes, and the
 //! current version is weighed as the next candidate. Trouble rules the candidate out and it goes: a later version
 //! records an error-level data issue on one of its days, the user rolls back to an older version, or the user marks
-//! it bad. The user's own reliable mark holds promotion back until the user clears it.
+//! it bad. One that is damaged goes too, but is not ruled out; one that only does not read now stays, and no role moves
+//! until it does. The user's own reliable mark holds promotion back until the user clears it.
 //!
 //! The roles move on ([`advance`]) at every commit (with the commit's time) and whenever the caller asks: after
 //! [`crate::record_check`] has checked a new version, and when the App opens the data directory. Every function here
@@ -22,11 +23,12 @@ use serde::{Deserialize, Serialize};
 use crate::check::read_check;
 use crate::clean::{collect, in_place, uncommitted};
 use crate::date;
+use crate::encode::sha256_hex;
 use crate::error::{At, Error, Result, format_error};
 use crate::fields;
 use crate::issue_kinds::{IssueLevel, issue_level};
 use crate::lock::WriteLock;
-use crate::read::{Store, read_manifest, read_version};
+use crate::read::{Store, read_manifest, read_version, version_path};
 use crate::version::{CANDIDATE, Manifest, Mark, MarkedBy, RELIABLE, RuledOut, Why};
 use crate::write::write_manifest;
 
@@ -97,7 +99,11 @@ fn issues_of(root: &Path, id: u64) -> Result<Vec<Issue>> {
         .get(fields::ISSUES)
         .ok_or_else(|| format_error(&root.join(format!("versions/{id}.json")), "has no issues file"))?;
     let path = root.join(&entry.path);
-    parse_issues(&path, &std::fs::read(&path).at(&path)?)
+    let bytes = std::fs::read(&path).at(&path)?;
+    if sha256_hex(&bytes) != entry.sha256 {
+        return Err(format_error(&path, "changed since it was written"));
+    }
+    parse_issues(&path, &bytes)
 }
 
 /// The error-level rows of after that before does not have (by table, code, date and kind): the ones recorded since.
@@ -245,6 +251,8 @@ pub fn candidacy(root: impl AsRef<Path>, manifest: &Manifest, id: u64) -> Result
 /// What one move of the roles did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Advanced {
+    /// The candidate that lost its place as its record or its issues file is damaged.
+    pub damaged: Option<u64>,
     /// The candidate ruled out by a later version's error-level data issue.
     pub voided: Option<RuledOut>,
     /// The candidate that became the reliable version.
@@ -262,21 +270,44 @@ pub struct Changed {
     pub advanced: Advanced,
 }
 
-/// Move the roles on at now: rule out a candidate when a later version recorded an error-level data issue new to it
-/// and dated on or before its last trading day (any earlier day counts, not only its own), promote a candidate old
-/// enough (unless the user's reliable mark holds promotion back), and weigh the current version as candidate when
-/// there is none.
+/// What the rules ask of the candidate.
+struct Candidate {
+    last_day: String,
+    born: i64,
+    issues: Vec<Issue>,
+}
+
+fn read_candidate(root: &Path, id: u64) -> Result<Candidate> {
+    let doc = read_version(root, id)?;
+    let born = date::parse_timestamp(&doc.created_at)
+        .ok_or_else(|| format_error(&version_path(root, id), "created_at is not a time"))?;
+    Ok(Candidate {
+        last_day: doc.calendar.last.unwrap_or_default(),
+        born,
+        issues: issues_of(root, id)?,
+    })
+}
+
+/// Move the roles on at now: drop a candidate that is damaged, rule one out when a later version recorded an
+/// error-level data issue new to it and dated on or before its last trading day (any earlier day counts, not only its
+/// own), promote one old enough (unless the user's reliable mark holds promotion back), and weigh the current version
+/// as candidate when there is none. An error, a candidate that does not read now included, leaves m to be dropped.
 pub(crate) fn step(root: &Path, m: &mut Manifest, now: i64) -> Result<Advanced> {
     let at = date::timestamp(now);
     let mut out = Advanced::default();
-    if let Some(c) = m.candidate() {
-        let last = read_version(root, c)?.calendar.last.unwrap_or_default();
-        let base = issues_of(root, c)?;
+    let candidate = match m.candidate().map(|c| read_candidate(root, c)).transpose() {
+        Err(error) if error.is_damage() => {
+            out.damaged = m.marks.remove(CANDIDATE).map(|mark| mark.version);
+            None
+        }
+        found => found?,
+    };
+    if let (Some(c), Some(candidate)) = (m.candidate(), &candidate) {
         for v in m.kept().into_iter().filter(|&v| v > c) {
             let issues = issues_of(root, v)?;
-            let found: Vec<&Issue> = new_errors(&issues, &base)
+            let found: Vec<&Issue> = new_errors(&issues, &candidate.issues)
                 .into_iter()
-                .filter(|i| i.date.as_str() <= last.as_str())
+                .filter(|i| i.date <= candidate.last_day)
                 .collect();
             if !found.is_empty() {
                 let detail = format!(
@@ -290,17 +321,13 @@ pub(crate) fn step(root: &Path, m: &mut Manifest, now: i64) -> Result<Advanced> 
         }
     }
     let held_back = m.marks.get(RELIABLE).is_some_and(|r| r.by == MarkedBy::User);
-    if let Some(c) = m.candidate()
+    if let (Some(c), Some(candidate)) = (m.candidate(), &candidate)
         && !held_back
+        && now - candidate.born >= MIN_AGE_DAYS * 86_400
     {
-        let created = read_version(root, c)?.created_at;
-        let born = date::parse_timestamp(&created)
-            .ok_or_else(|| format_error(&root.join(format!("versions/{c}.json")), "created_at is not a time"))?;
-        if now - born >= MIN_AGE_DAYS * 86_400 {
-            m.marks.remove(CANDIDATE);
-            set(m, RELIABLE, c, MarkedBy::Auto, &at);
-            out.promoted = Some(c);
-        }
+        m.marks.remove(CANDIDATE);
+        set(m, RELIABLE, c, MarkedBy::Auto, &at);
+        out.promoted = Some(c);
     }
     if m.candidate().is_none() {
         let verdict = candidacy(root, m, m.current)?;

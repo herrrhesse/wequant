@@ -411,47 +411,27 @@ fn each_way_to_write_a_version_records_the_rules_and_limit_format_it_was_checked
     }
 }
 
-/// Every file under dir with its bytes, but the locks of writers and readers.
-fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
-    let mut found = BTreeMap::new();
-    let mut todo = vec![dir.to_path_buf()];
-    while let Some(dir) = todo.pop() {
-        for entry in fs::read_dir(&dir).unwrap() {
-            let path = entry.unwrap().path();
-            match path.is_dir() {
-                true if path.ends_with("readers") => {}
-                true => todo.push(path),
-                false if path.ends_with(".lock") => {}
-                false => drop(found.insert(path.clone(), fs::read(&path).unwrap())),
-            }
-        }
-    }
-    found
-}
-
-/// What data_status tells the user of a kept version whose record does not read: the current data is not affected, but
-/// the next update fails. It fails before it writes or deletes anything.
+/// What data_status tells the user of a kept version whose record does not read: the update makes the very version it
+/// makes otherwise.
 #[test]
-fn an_update_over_a_kept_version_that_does_not_read_fails_and_changes_nothing() {
+fn an_update_over_an_old_version_that_does_not_read_gives_the_same_data() {
     let scenario = fixtures().join("chain");
-    let scratch = Scratch::copy(&scenario.join("base"), "damaged-version");
-    let root = &scratch.0;
     let steps = steps(&scenario);
-    let current = run(root, &steps[0]).unwrap();
-    let previous = root.join("versions/1.json");
-    let record = fs::read(&previous).unwrap();
-    fs::write(&previous, &record[..record.len() / 2]).unwrap();
-    let before = files(root);
-
-    match run(root, &steps[1]) {
-        Err(MergeError::Store(error)) => assert!(error.to_string().contains("1.json"), "{error}"),
-        other => panic!("the update gave {:?}", other.map_err(|error| error.to_string())),
-    }
-
-    assert!(files(root) == before, "the update changed a file");
-    assert_eq!(Store::open(root).unwrap().id(), current);
-    fs::write(&previous, &record).unwrap();
-    run(root, &steps[1]).unwrap(); // nothing else stopped it
+    let updated = |name: &str, damage: bool| {
+        let scratch = Scratch::copy(&scenario.join("base"), name);
+        let root = &scratch.0;
+        run(root, &steps[0]).unwrap();
+        if damage {
+            let old = root.join("versions/1.json");
+            let record = fs::read(&old).unwrap();
+            fs::write(&old, &record[..record.len() / 2]).unwrap();
+        }
+        let made = run(root, &steps[1]).unwrap();
+        assert_eq!(Store::open(root).unwrap().id(), made);
+        let doc = read_version(root, made).unwrap();
+        (made, doc.name, doc.files, doc.grid)
+    };
+    assert_eq!(updated("damaged-version", true), updated("sound-version", false));
 }
 
 /// Where a file differs: the first differing line of an issues or securities file, else the sizes.

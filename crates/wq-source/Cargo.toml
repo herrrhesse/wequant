@@ -15,6 +15,9 @@ workspace = true
 # A BaoStock stand-in on 127.0.0.1 that answers in the real wire format with synthetic numbers (decision D20), for the
 # tests of this crate and of the crates above it (wq-data).
 fake = []
+# The program may reach BaoStock's own servers once it takes the permit (src/guard.rs). For the desktop app a person
+# uses; tools/desktop/ci.py is the one place that names it. Tests stay on this computer with it too.
+real-server = []
 
 [dependencies]
 crc32fast = "1.5"

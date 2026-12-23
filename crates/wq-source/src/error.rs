@@ -28,6 +28,9 @@ pub enum NetworkKind {
 pub enum Error {
     /// The connection failed: see `kind`. Retried after a reconnect and a new login.
     Network { kind: NetworkKind, detail: String },
+    /// This program may not connect to the server at `address`: a test or a development build, which never talk to
+    /// BaoStock (guard.rs). Nothing was sent; trying again changes nothing.
+    Refused { address: String },
     /// A reply that does not follow BaoStock's format (bad header, zlib stream, UTF-8, JSON or field count).
     /// Retried after a reconnect, since the stream may be out of step.
     Protocol(String),
@@ -113,6 +116,7 @@ impl fmt::Display for Error {
                 };
                 write!(f, "{what}: {detail}")
             }
+            Error::Refused { address } => write!(f, "this build does not connect to {address}, only to this computer"),
             Error::Protocol(detail) => write!(f, "malformed BaoStock reply: {detail}"),
             // As the Python adapter's BaoStockError: "{method}: {code} {message}".
             Error::Server { method, code, message } => write!(f, "{method}: {code} {message}"),

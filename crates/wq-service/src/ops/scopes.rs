@@ -8,9 +8,9 @@ use wq_store::Store;
 use wq_store::scope::{self, LEGACY, Layer, Scope};
 
 use crate::library::warning;
-use crate::models::Warning;
+use crate::models::{BackfillFloor, Warning};
 use crate::ops::labels::{LEGACY_SCOPES, SCOPES};
-use crate::types::Param;
+use crate::types::{Date, Param};
 
 /// The codes a stocks_not_in_data warning names before "…".
 const SHOWN_MISSING: usize = 20;
@@ -120,15 +120,43 @@ fn beyond_data(strategy: &Strategy, layers: &[Layer]) -> Option<Warning> {
 
 /// The Chinese name of a data scope; the same in layers, warnings and job params.
 pub fn scope_label(scope: &Scope) -> String {
-    let name = |code: &str| SCOPES.iter().find(|(c, ..)| *c == code).expect("an offered scope").1;
     if scope.all {
-        return name("all").to_string();
+        return scope_name("all").to_string();
     }
-    let mut names: Vec<String> = scope.indexes.iter().map(|index| name(index).to_string()).collect();
+    let mut names: Vec<String> = scope
+        .indexes
+        .iter()
+        .map(|index| scope_name(index).to_string())
+        .collect();
     if !scope.stocks.is_empty() {
-        names.push(format!("{} {} 只", name("stocks"), scope.stocks.len()));
+        names.push(format!("{} {} 只", scope_name("stocks"), scope.stocks.len()));
     }
     names.join(" + ")
+}
+
+/// The first day BaoStock lists members of each offered index (indexes.MEMBERS_SINCE).
+const MEMBERS_SINCE: [(&str, &str); 2] = [("000300.SH", "2006-01-04"), ("000905.SH", "2007-01-15")];
+
+/// The first member-list day of each index a scope names.
+pub(crate) fn member_floors(scope: &Scope) -> Vec<BackfillFloor> {
+    let since = |index: &str| {
+        MEMBERS_SINCE
+            .iter()
+            .find(|(code, _)| *code == index)
+            .expect("an offered index")
+            .1
+    };
+    let floor = |index: &String| BackfillFloor {
+        index: index.clone(),
+        name: scope_name(index).into(),
+        date: Date::parse(since(index)).expect("a date"),
+    };
+    scope.indexes.iter().map(floor).collect()
+}
+
+/// The Chinese name of an offered scope (labels.scopes).
+fn scope_name(code: &str) -> &'static str {
+    SCOPES.iter().find(|(c, ..)| *c == code).expect("an offered scope").1
 }
 
 #[cfg(test)]
@@ -151,6 +179,25 @@ mod tests {
         let listed = scope(false, &["000300.SH"], &["600000.SH", "000001.SZ", "600519.SH"]);
         assert_eq!(scope_label(&listed), "沪深300 + 自定义名单 3 只");
         assert_eq!(scope_label(&scope(false, &[], &["600000.SH"])), "自定义名单 1 只");
+    }
+
+    #[test]
+    fn each_index_a_scope_names_has_its_first_member_day() {
+        let floors = |scope: Scope| -> Vec<(String, String, String)> {
+            let found = member_floors(&scope).into_iter();
+            found.map(|f| (f.index, f.name, f.date.to_string())).collect()
+        };
+        let row = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+        let (csi300, csi500) = (
+            row("000300.SH", "沪深300", "2006-01-04"),
+            row("000905.SH", "中证500", "2007-01-15"),
+        );
+        assert_eq!(
+            floors(scope(false, &["000905.SH", "000300.SH"], &["600000.SH"])),
+            [csi300, csi500]
+        );
+        assert_eq!(floors(scope(false, &[], &["600000.SH"])), []);
+        assert_eq!(floors(scope(true, &[], &[])), []);
     }
 
     #[test]

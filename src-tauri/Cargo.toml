@@ -24,12 +24,16 @@ tauri = { version = "2.13.0", features = [] }
 tauri-plugin-dialog = "2.9.0"
 tauri-plugin-updater = "2.14.1"
 wq-service = { path = "../crates/wq-service" }
+wq-source = { path = "../crates/wq-source", optional = true }
 
 [dev-dependencies]
 # Tauri's mock runtime (tauri::test): src/ops.rs's tests call the op command through its IPC.
 tauri = { version = "2.13.0", features = ["test"] }
 
 [features]
+# The app may download from BaoStock (crates/wq-source/src/guard.rs). Off in every build but a release and one asked for
+# by hand (tools/desktop/ci.py build): what CI and development run never connects.
+real-server = ["dep:wq-source", "wq-source/real-server"]
 # CI only: the app updates itself from the endpoint in WQ_UPDATE_TEST and says how it went (src/update_test.rs).
 update-test = []
 # CI only: the app opens the pages in WQ_SCREENS one by one so that the workflow can capture each (src/screens.rs).

@@ -1,8 +1,8 @@
 //! Records BaoStock's real replies for the replay test (tests/replay.rs).
 //!
-//! THIS CONNECTS TO BAOSTOCK AND LOGS IN. BaoStock allows one session per account at a time, so the login ends any
-//! other session, a running data update included. Run it only with the user's permission, while nothing else uses
-//! BaoStock.
+//! It is refused (src/guard.rs): only the released desktop app may connect to BaoStock. BaoStock allows one session per
+//! account at a time, so a login ends any other session, a running data update included. A recording needs the user's
+//! permission, a time when nothing else uses BaoStock, and then the permit taken here.
 //!
 //! ```text
 //! cargo run -p wq-source --example record -- <directory outside any git checkout> <trading day YYYY-MM-DD> --yes

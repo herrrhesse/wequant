@@ -389,6 +389,57 @@ fn a_version_that_stays_but_does_not_read_stops_the_clean_up() {
     }
 }
 
+/// One damaged old version does not stop the updates: only the clean-up waits, until that version goes.
+#[test]
+fn a_commit_goes_on_past_an_old_version_that_does_not_read_and_deletes_nothing_for_it() {
+    let other_format = br#"{"format": 1, "id": 1}"#;
+    for (case, record) in [("cut", &b"{"[..]), ("other format", other_format), ("empty", b"")] {
+        for role in ["reliable", "held"] {
+            let dir = littered("commit-past");
+            let root = dir.path();
+            let (id, reader) = match role {
+                "reliable" => {
+                    set_reliable(root, 2, NOW).unwrap(); // its clean-up takes the litter
+                    put(root, "tmp/123-0-456.tmp", b"half a file");
+                    (2, None)
+                }
+                _ => (1, Some(crate::lock::read_lock(root, 1).unwrap())),
+            };
+            put(root, &format!("versions/{id}.json"), record);
+            let before = files(root);
+            drop(Writer::begin(root).unwrap());
+            assert_eq!(files(root), before, "{case}, {role}: begin");
+
+            assert_eq!(Sample::new(31).commit(root, "daily_update"), 4, "{case}, {role}");
+
+            let after = files(root);
+            let lost: Vec<_> = before.keys().filter(|rel| !after.contains_key(*rel)).collect();
+            assert!(lost.is_empty(), "{case}, {role}: {lost:?}");
+            assert_eq!(Store::open(root).unwrap().id(), 4, "{case}, {role}");
+
+            match role {
+                "reliable" => drop(clear_reliable(root, NOW).unwrap()),
+                _ => {
+                    drop(reader);
+                    gc(root).unwrap();
+                }
+            }
+            clean(&validate(root));
+            assert_eq!(crate::clean::version_ids(root).unwrap(), [3, 4], "{case}, {role}");
+        }
+    }
+}
+
+/// The commit takes its role, so the clean-up that ends it does what it always does.
+#[test]
+fn a_previous_version_that_does_not_read_goes_with_the_next_commit() {
+    let dir = littered("commit-past-previous");
+    put(dir.path(), "versions/2.json", b"{");
+    assert_eq!(Sample::new(31).commit(dir.path(), "daily_update"), 4);
+    assert_eq!(crate::clean::version_ids(dir.path()).unwrap(), [3, 4]);
+    clean(&validate(dir.path()));
+}
+
 /// As Windows refuses while another program has the version file open.
 #[cfg(unix)]
 #[test]

@@ -1,11 +1,14 @@
 // 数据: data problems with their proposed handling (approve or reject, view on the K-line), what the import changed,
 // version history and storage, delisting handling (folded), and where the data is kept (存储位置, with the trading
-// calendar's span). The first-run setup is round 3 phase E.
+// calendar's span). Above them, under 更新到今天, which may put it right: a file of the data folder that does not read.
+// The first-run setup is round 3 phase E.
 import { useMemo, useState } from "react";
 import { commandOf, useCall, useCallMutation } from "../../api/client";
+import { useFolderCheck } from "../../api/folders";
 import type { Resolution } from "../../api/types.gen";
 import { Problem, ReadFailed } from "../../components/Problem";
 import { StatusBar } from "../../components/StatusBar";
+import { UnreadableFiles } from "../../components/UnreadableFiles";
 import { useLabels } from "../../labels";
 import { href, type Route } from "../../router";
 import { useUi } from "../../ui";
@@ -34,9 +37,12 @@ export function DataPage({ route }: { route: DataRoute }) {
   const vocab = useCall("formula_vocab", {});
   const names = useMemo(() => fieldNames(vocab.data?.fields ?? []), [vocab.data]);
   const L = useLabels();
+  // 存储位置's own look at the data folder (one request for both).
+  const folder = useFolderCheck(useCall("data_status", {}).data?.home ?? null);
   return (
     <main className="page">
       <StatusBar />
+      <UnreadableFiles check={folder.check} className="data-notice" />
       <section className="card" aria-label="数据问题">
         <div className="card-head">
           <h2>数据问题</h2>

@@ -1,7 +1,7 @@
 // Run with `npm test`. Synthetic paths only.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildBytes, fromListings } from "./folderCheck.ts";
+import { buildSpace, fromListings } from "./folderCheck.ts";
 import { ApiError } from "./http.ts";
 import type { BuildEstimate, Listing } from "./types.gen";
 
@@ -30,9 +30,11 @@ test("a refused listing is no check (the caller shows the error); a root has no 
   assert.equal(fromListings("/", listing("/", null), undefined, null)?.kind, "empty");
 });
 
-test("the build's size is the App-only bytes, null when the backend gives none", () => {
+test("the build's space is the App-only bytes and history_bytes, null when the backend gives none", () => {
   const est = { stocks: 1, days: 2, seconds: 3, already: 0 } as unknown as BuildEstimate;
-  assert.equal(buildBytes(est), null);
-  assert.equal(buildBytes(undefined), null);
-  assert.equal(buildBytes({ ...est, bytes: 9 } as BuildEstimate), 9);
+  assert.equal(buildSpace(est), null);
+  assert.equal(buildSpace(undefined), null);
+  assert.equal(buildSpace({ ...est, bytes: null, history_bytes: 5 }), null);
+  assert.deepEqual(buildSpace({ ...est, bytes: 9 }), { build: 9, history: null });
+  assert.deepEqual(buildSpace({ ...est, bytes: 9, history_bytes: 90 }), { build: 9, history: 90 });
 });
