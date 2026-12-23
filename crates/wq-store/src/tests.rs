@@ -1952,6 +1952,27 @@ fn a_role_this_writer_does_not_know_still_keeps_its_version() {
 }
 
 #[test]
+fn a_check_told_to_stop_records_nothing() {
+    use crate::check::{read_check, record_check_until};
+    let dir = fresh("check-stop");
+    let asked = std::cell::Cell::new(0);
+    let check = |stop_at: usize| {
+        asked.set(0);
+        record_check_until(dir.path(), 1, Options::default(), || {
+            asked.replace(asked.get() + 1) >= stop_at
+        })
+    };
+    let files = read_version(dir.path(), 1).unwrap().all_files().len();
+    for stop_at in (0..).take_while(|&n| n <= files + FIELDS.len()) {
+        assert!(matches!(check(stop_at), Err(Error::Stopped)), "{stop_at}");
+        assert_eq!(asked.get(), stop_at + 1, "it asked again after it was told to stop");
+        assert!(read_check(dir.path(), 1).unwrap().is_none());
+    }
+    assert!(check(usize::MAX).unwrap().passed());
+    assert!(asked.get() > files + FIELDS.len());
+}
+
+#[test]
 fn a_check_record_says_what_validate_found_and_goes_with_its_version() {
     use crate::check::{read_check, record_check};
     let dir = TempDir::new("check");
