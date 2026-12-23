@@ -129,6 +129,8 @@ export function Storage() {
   const update = useCallMutation("settings_update", ["settings_show", "storage_usage", "storage_cleanup"]);
   const cleanup = useCallMutation("storage_cleanup", ["storage_usage", "storage_cleanup", "runs_list", "data_status"]);
   const preview = useCall("storage_cleanup", { dry_run: true }, { staleTime: 0 });
+  // What settings.json has wrong, in the desktop app's words (Python's settings have no such field).
+  const wrong = settings.data?.problem_hints ?? [];
   const u = usage.data;
   const total = u ? u.current + u.versions + u.cache + u.runs : null;
   const parts = u
@@ -181,6 +183,7 @@ export function Storage() {
               label="回测存档上限"
               width={70}
               saved={settings.data.runs_limit_gb}
+              again={wrong.length > 0}
               refused="上限要大于 0，没有保存"
               accept={(v) => (v > 0 ? v : null)}
               onSave={(v) => update.mutate({ runs_limit_gb: v })}
@@ -201,6 +204,15 @@ export function Storage() {
           )}
         </div>
       )}
+      {wrong.length > 0 && (
+        <div className="col tight" role="note" aria-label="设置的问题">
+          {wrong.map((hint, i) => (
+            <span key={i} className="small warn-text">
+              {hint}
+            </span>
+          ))}
+        </div>
+      )}
       <span className="note">回测存档超过上限时，自动删除最旧的未保留存档；保留的存档{settings.data?.keep_versions == null ? "" : "和固定的版本"}不会被自动删除。</span>
       {/* A failed preview of the cleanup is said: its button would otherwise stay greyed without a reason. */}
       <ReadFailed of={[usage, preview]} />
@@ -212,8 +224,9 @@ export function Storage() {
 
 /** A stored setting's number box: saved when the box is left (or Enter), never key by key (typing 10 would save 1
  * first). A value refused (0, negative, not a number) is said beside it and not saved, and the box goes back to the
- * saved value; an emptied box goes back without a word. */
-function SettingBox(props: { label: string; width: number; saved: number; refused: string; accept: (v: number) => number | null; onSave: (v: number) => void }) {
+ * saved value; an emptied box goes back without a word. The value it shows is not saved again, unless `again`: it may
+ * be the default for one that is wrong in the file, which typing it puts right. */
+function SettingBox(props: { label: string; width: number; saved: number; again?: boolean; refused: string; accept: (v: number) => number | null; onSave: (v: number) => void }) {
   const [text, setText] = useState<string | null>(null);
   const [refused, setRefused] = useState(false);
   const commit = () => {
@@ -223,7 +236,7 @@ function SettingBox(props: { label: string; width: number; saved: number; refuse
     const typed = Number(text);
     const v = Number.isFinite(typed) ? props.accept(typed) : null;
     setRefused(v === null);
-    if (v !== null && v !== props.saved) props.onSave(v);
+    if (v !== null && (v !== props.saved || props.again)) props.onSave(v);
   };
   return (
     <>
@@ -233,7 +246,7 @@ function SettingBox(props: { label: string; width: number; saved: number; refuse
         inputMode="decimal"
         style={{ width: props.width }}
         value={text ?? String(props.saved)}
-        onChange={(e) => setText(e.target.value)}
+        onInput={(e) => setText(e.currentTarget.value)} // unlike onChange, also when the same number is typed over it
         onBlur={commit}
         onKeyDown={(e) => e.key === "Enter" && commit()}
       />

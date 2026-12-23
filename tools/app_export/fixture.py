@@ -42,7 +42,7 @@ CODES = ["000031.SZ", "000071.SZ", "000081.SZ", "600030.SH"]
 START, END = "2023-12-11", "2024-01-19"
 STAMP = "2026-01-01T00:00:00+00:00"  # the version's created_at
 STAMPED = "fixture"  # every code_version the version file records
-KEPT = ("manifest.json", "versions", "axis", "grid", "meta", "issues")  # not .lock, tmp or readers
+KEPT = ("manifest.json", "versions", "axis", "grid", "meta", "issues", "trading_days.json")  # not .lock, tmp, readers
 
 
 def keep(app: Path, into: Path) -> None:

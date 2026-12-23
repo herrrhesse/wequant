@@ -1160,11 +1160,11 @@ interface FakeJob {
   request?: Record<string, unknown>;
 }
 
-/** Replayed build, backfill and extend jobs: started, followed, cancelled and finished in the browser only. */
-async function replayBuilds(page: Page) {
-  const jobs = new Map<number, FakeJob>();
+/** Replayed build, backfill and extend jobs: started, followed, cancelled and finished in the browser only. Given the
+ * jobs of another page, they go on in this one. */
+async function replayBuilds(page: Page, jobs = new Map<number, FakeJob>()) {
   const starts: { kind: string; request: Record<string, unknown> }[] = [];
-  let next = 880001;
+  let next = Math.max(880000, ...jobs.keys()) + 1;
   const info = (j: FakeJob) => ({
     ...j, request: j.request ?? {}, data_version: null, data_version_name: null, position: null, text: "", error: null,
     created_at: "2026-11-14T10:00:00", started_at: "2026-11-14T10:00:01", ended_at: null, seq: 1,
@@ -1267,6 +1267,62 @@ test.describe("first-run setup", () => {
     await build.getByRole("button", { name: "暂停" }).click();
     await expect(page.getByText("已暂停。已下载的部分保留")).toBeVisible();
     await page.request.post("api/setup_save", { data: { clear: true } });
+  });
+
+  test("a paused build (replayed) carries on from the first step, in the folder its downloads are in: gone back to, reloaded, and in a browser opened again", async ({ page }) => {
+    const stopped = "上次建库没有做完，会接着下载。当天已经下载的不会重下；隔了交易日，或者改了年数，行情要重新下载。";
+    /** What a build leaves in the folder, which the replayed one does not: from then on it is no empty one. */
+    const withDownloads = (at: Page) =>
+      at.route("**/api/fs_list", async (r) => {
+        const res = await r.fetch();
+        const body = await res.json();
+        const dir = (name: string) => ({ name, path: `${EMPTY_HOME}/${name}`, is_wequant_home: false, size_bytes: null });
+        await r.fulfill({ response: res, json: body.path === EMPTY_HOME ? { ...body, dirs: [dir("jobs"), dir("raw")] } : body });
+      });
+    await page.request.post("api/setup_save", { data: { clear: true } });
+    const { jobs, starts } = await replayBuilds(page);
+    await page.goto("#/setup");
+    await page.getByRole("group", { name: "建最近几年" }).getByRole("button", { name: "1 年" }).click();
+    await page.getByRole("button", { name: /^沪深全部/ }).click();
+    await page.getByRole("button", { name: "下一步" }).click();
+    const asked = { kind: "data_build", request: { years: 1, scope: { all: true, indexes: [], stocks: [] }, pool_name: null } };
+    expect(starts).toEqual([asked]);
+    await withDownloads(page);
+
+    const pauseAndGoBack = async (at: Page) => {
+      await at.getByRole("status", { name: "用 BaoStock 建最近 1 年的数据" }).getByRole("button", { name: "暂停" }).click();
+      await expect(at.getByText("已暂停。已下载的部分保留，当天继续会接着下载；隔了交易日，行情要重新下载。")).toBeVisible();
+      await at.getByRole("button", { name: "‹ 上一步" }).click();
+    };
+    /** The first step says that the build carries on, and 下一步 starts it, as it was asked for first. */
+    const carriesOn = async (at: Page, started: typeof starts) => {
+      await expect(at.getByRole("note", { name: "上次的建库" })).toHaveText(stopped);
+      await expect(at.getByRole("note", { name: "不能继续的原因" })).toHaveCount(0);
+      const before = started.length;
+      await at.getByRole("button", { name: "下一步" }).click();
+      await expect(at.getByRole("status", { name: "用 BaoStock 建最近 1 年的数据" })).toBeVisible();
+      expect(started.slice(before)).toEqual([asked]);
+    };
+    await pauseAndGoBack(page);
+    // An import does not go in among the downloads.
+    await page.getByRole("button", { name: /^导入自己的数据/ }).click();
+    await expect(page.getByRole("note", { name: "不能继续的原因" })).toContainText("这个文件夹里已经有别的文件");
+    await expect(page.getByRole("button", { name: "下一步" })).toBeDisabled();
+    await page.getByRole("button", { name: /^用 BaoStock 新建/ }).click();
+    await carriesOn(page, starts);
+
+    await pauseAndGoBack(page);
+    await page.reload();
+    await carriesOn(page, starts);
+
+    await pauseAndGoBack(page);
+    await page.goto("about:blank"); // the browser closed: no page has anything of the setup left
+    const again = await page.context().newPage();
+    const replayed = await replayBuilds(again, jobs);
+    await withDownloads(again);
+    await again.goto("");
+    await carriesOn(again, replayed.starts);
+    await again.request.post("api/setup_save", { data: { clear: true } });
   });
 
   test("an empty folder opens the setup; a BaoStock build (replayed) pauses, goes back, carries on, comes back after a reload and finishes into the history", async ({ page }) => {

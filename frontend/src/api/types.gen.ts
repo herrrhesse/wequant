@@ -278,6 +278,7 @@ export interface ServiceModels {
   TrialRow?: TrialRow;
   UnparsedItem?: UnparsedItem;
   UnreadableDataVersion?: UnreadableDataVersion;
+  UnreadableFile?: UnreadableFile;
   UnreadablePool?: UnreadablePool;
   UnreadableStrategy?: UnreadableStrategy;
   UnreadableVersion?: UnreadableVersion;
@@ -2888,6 +2889,26 @@ export interface FolderCheck {
    * The folder holds folders.
    */
   has_dirs: boolean;
+  /**
+   * For app_data: files beside the versions that do not read, which stop some operations only; left out without any.
+   */
+  unreadable?: UnreadableFile[];
+}
+/**
+ * A file of a data root that does not read, and what that stops.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "UnreadableFile".
+ */
+export interface UnreadableFile {
+  /**
+   * Its path from the folder.
+   */
+  file: string;
+  /**
+   * What it stops and what to do, in Chinese.
+   */
+  hint: string;
 }
 /**
  * Look at a folder before choosing it as the data root.
