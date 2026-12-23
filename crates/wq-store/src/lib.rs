@@ -48,6 +48,6 @@ pub use error::{Error, Result};
 pub use lock::WriteLock;
 pub use read::{Block, Field, Matrix, SecuritiesDoc, Security, Store, Table, read_manifest, read_version};
 pub use roles::{Advanced, Changed, RollbackTo, advance, clear_reliable, mark_bad, rollback, set_reliable};
-pub use trading_days::{TRADING_DAYS, TradingDays};
+pub use trading_days::{Published, TRADING_DAYS, TradingDays};
 pub use validate::{Level, Options, Problem, Report, validate, validate_version, validate_with};
 pub use write::{VersionMeta, Writer, issue_lines, year_ranges};
