@@ -115,6 +115,9 @@ DEEP_FORM = (
 )
 BIG_INT = "the App reads a JsonValue field's int beyond u64 as a float: needs_integer, where Python gives out_of_range"
 BEYOND = "the App refuses an integer beyond 64 bits (wq_service::app_only::DIFFERENT_ANSWERS, out_of_range)"
+NO_YEARS = (
+    "the App lists the choices for a number beyond 64 bits (wq_service::app_only::DIFFERENT_ANSWERS, not_a_choice)"
+)
 TOO_DEEP = "the App refuses a body nesting deeper than 500 levels (wq_service::app_only::DIFFERENT_ANSWERS)"
 
 
@@ -158,6 +161,9 @@ def cases() -> list[Case]:
         Case("data_bars", b'{"codes": ["600000.SH"], "data_version": Infinity}'),
         Case("data_bars", b'{"codes": ["600000.SH"], "data_version": 1000000000000000000000000000000}', BEYOND),
     ]
+    for years in (2**63, -(2**63) - 1):
+        body = json.dumps({"years": years}).encode()
+        found += [Case(name, body, NO_YEARS) for name in ("data_build_estimate", "setup_save")]
     strategy = [
         {"factors": [{"name": "f", "expr": {"text": 5}}]},
         {"universe": {"text": "x", "bad": 1}},

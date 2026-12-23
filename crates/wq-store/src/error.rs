@@ -45,6 +45,16 @@ impl Error {
             Error::NoVersion { .. } | Error::NoManifest { .. } | Error::NoRecords { .. } | Error::Invalid(_) => None,
         }
     }
+
+    /// Whether the file is gone or damaged for certain. Any other may read again: without permission, open in another
+    /// program, on a disk that fails now and then, or of another WeQuant's format.
+    pub(crate) fn is_damage(&self) -> bool {
+        match self {
+            Error::Io { source, .. } => source.kind() == std::io::ErrorKind::NotFound,
+            Error::Format { .. } => true,
+            _ => false,
+        }
+    }
 }
 
 impl fmt::Display for Error {

@@ -1161,8 +1161,8 @@ impl Sim {
         read_version(self.root(), id).unwrap().calendar.last.unwrap()
     }
 
-    /// One day's update, recording issues (lines) besides those of earlier days; the version it made.
-    fn update(&mut self, issues: &[String]) -> u64 {
+    /// The commit of one day's update, its version not checked yet.
+    fn commit(&mut self, issues: &[String]) -> u64 {
         let day = self.day;
         self.issues.extend(issues.iter().cloned());
         let mut sample = self.market.first(self.rows(day));
@@ -1180,13 +1180,20 @@ impl Sim {
                 ..VersionMeta::new(reason)
             })
             .unwrap();
+        self.day += 1;
+        made
+    }
+
+    /// One day's update, recording issues (lines) besides those of earlier days; the version it made.
+    fn update(&mut self, issues: &[String]) -> u64 {
+        let day = self.day;
+        let made = self.commit(issues);
         self.settled();
         crate::check::record_check(self.root(), made, Options::default()).unwrap();
         crate::roles::advance(self.root(), self.at(day, 9) + 60).unwrap();
         self.settled();
         crate::roles::advance(self.root(), self.at(day, 21)).unwrap();
         self.settled();
-        self.day += 1;
         made
     }
 
@@ -1265,6 +1272,160 @@ fn with_daily_updates_the_reliable_version_is_7_to_14_days_old() {
         assert!(m.candidate().is_some(), "day {day}: there is always a candidate");
     }
     assert_eq!(first_promotion, Some(7));
+}
+
+/// The candidate of day 7 damaged on day 8, an old version then: the next update drops it, and all goes on.
+#[test]
+fn a_damaged_candidate_loses_its_place_at_the_next_commit_and_the_rules_choose_again() {
+    let issues = |root: &Path| root.join(&read_version(root, 8).unwrap().files["issues"].path);
+    let record = |root: &Path| root.join("versions/8.json");
+    type Damage<'a> = &'a dyn Fn(&Path);
+    let damages: [(&str, Damage); 5] = [
+        ("record cut", &|root| fs::write(record(root), b"{").unwrap()),
+        ("record gone", &|root| fs::remove_file(record(root)).unwrap()),
+        ("no time", &|root| {
+            let text = fs::read_to_string(record(root)).unwrap();
+            let made = read_version(root, 8).unwrap().created_at;
+            fs::write(record(root), text.replace(&made, "yesterday")).unwrap();
+        }),
+        ("issues gone", &|root| fs::remove_file(issues(root)).unwrap()),
+        ("issues changed", &|root| {
+            let lines = fs::read_to_string(issues(root)).unwrap();
+            assert!(lines.contains("2024-01-03"));
+            fs::write(issues(root), lines.replace("2024-01-03", "2024-01-04")).unwrap();
+        }),
+    ];
+    for (name, damage) in damages {
+        let mut sim = Sim::new("damaged-candidate");
+        // An issue of its own on day 7 and on day 8: versions of the same issues share the file.
+        sim.days(7);
+        for date in ["2024-01-04", "2024-01-05"] {
+            sim.update(&[issue_line("bars", "600000.SH", date, "off_scale")]);
+        }
+        assert_eq!(sim.manifest().candidate(), Some(8));
+        damage(sim.root());
+
+        let made = sim.commit(&[]);
+
+        let m = sim.manifest();
+        assert_eq!((m.candidate(), m.ruled_out(8)), (None, None), "{name}");
+        assert!(!on_disk(sim.root()).contains(&8), "{name}");
+        sim.settled();
+        let next = sim.update(&[]);
+        assert_eq!((next, sim.manifest().candidate()), (made + 1, Some(next)), "{name}");
+        sim.days(7);
+        assert_eq!(sim.manifest().reliable(), Some(next), "{name}");
+    }
+}
+
+#[test]
+fn a_move_of_the_roles_says_which_candidate_was_damaged() {
+    let mut sim = Sim::new("damaged-told");
+    candidate_of_day_7(&mut sim);
+    sim.update(&[]);
+    fs::write(sim.root().join("versions/8.json"), b"{").unwrap();
+    let changed = crate::roles::advance(sim.root(), sim.at(8, 22)).unwrap();
+    assert_eq!((changed.advanced.damaged, changed.advanced.chosen), (Some(8), Some(9)));
+    assert_eq!(changed.manifest.candidate(), Some(9));
+    let sound = crate::roles::advance(sim.root(), sim.at(8, 23)).unwrap();
+    assert_eq!(sound.advanced.damaged, None);
+}
+
+/// Keeps a file from being read while it lives, as rights taken away do or, on Windows, another program that has it
+/// open.
+struct NotNow {
+    #[cfg(unix)]
+    path: PathBuf,
+    #[cfg(windows)]
+    _file: fs::File,
+}
+
+impl NotNow {
+    #[cfg(unix)]
+    fn hold(path: PathBuf) -> NotNow {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        NotNow { path }
+    }
+
+    #[cfg(windows)]
+    fn hold(path: PathBuf) -> NotNow {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _file = fs::OpenOptions::new().read(true).share_mode(0).open(path).unwrap();
+        NotNow { _file }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for NotNow {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&self.path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+}
+
+/// The version is sound: a virus scanner that has a file open for a moment must not cost it its place.
+#[test]
+fn a_candidate_that_only_does_not_read_now_keeps_its_place_and_its_files() {
+    for file in ["record", "issues"] {
+        let mut sim = Sim::new("candidate-not-now");
+        candidate_of_day_7(&mut sim);
+        sim.update(&[]);
+        let doc = read_version(sim.root(), 8).unwrap();
+        let path = match file {
+            "record" => "versions/8.json",
+            _ => &doc.files["issues"].path,
+        };
+        let marks = sim.manifest().marks;
+        let held = NotNow::hold(sim.root().join(path));
+        for _ in 9..12 {
+            sim.commit(&[]);
+            assert_eq!(sim.manifest().marks, marks, "{file}");
+        }
+        drop(held);
+        assert_eq!(read_version(sim.root(), 8).unwrap(), doc, "{file}");
+        for (rel, ..) in doc.all_files() {
+            assert!(sim.root().join(rel).exists(), "{file}: {rel}");
+        }
+        sim.days(3); // days 12 to 14: the candidate is 7 days old
+        assert_eq!(sim.manifest().reliable(), Some(8), "{file}");
+    }
+}
+
+/// Written by a newer WeQuant, which reads it: not damaged.
+#[test]
+fn a_candidate_of_another_format_keeps_its_place() {
+    let mut sim = Sim::new("candidate-newer");
+    candidate_of_day_7(&mut sim);
+    sim.update(&[]);
+    let record = sim.root().join("versions/8.json");
+    let mut newer: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+    newer["format"] = Value::from(crate::version::VERSION_FORMAT + 1);
+    fs::write(&record, newer.to_string()).unwrap();
+    let marks = sim.manifest().marks;
+    sim.commit(&[]);
+    sim.commit(&[]);
+    assert_eq!(sim.manifest().marks, marks);
+    assert_eq!(fs::read_to_string(&record).unwrap(), newer.to_string());
+}
+
+/// Until then nothing is cleaned up, as nothing tells which files it needs.
+#[test]
+fn a_reliable_version_that_does_not_read_goes_when_the_candidate_takes_its_place() {
+    let mut sim = Sim::new("damaged-reliable");
+    candidate_of_day_7(&mut sim);
+    fs::write(sim.root().join("versions/1.json"), b"{").unwrap();
+    for day in 8..14 {
+        let made = sim.commit(&[]);
+        assert_eq!(
+            on_disk(sim.root()),
+            [vec![1], (7..=made).collect()].concat(),
+            "day {day}"
+        );
+    }
+    sim.update(&[]); // day 14: the candidate is 7 days old
+    assert_eq!(sim.manifest().reliable(), Some(8));
+    assert!(on_disk(sim.root()).len() <= 4);
 }
 
 #[test]
