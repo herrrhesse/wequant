@@ -10,4 +10,5 @@ pub mod syntax;
 pub use compile::{CONDITION_ROLES, CompileError, Compiled, MAX_TEXT, PERIODS, Term, Variable, compile_formula};
 pub use difflib::close_match;
 pub use format::{EMPTY_ARGUMENT, format_formula};
+pub use names::LOT;
 pub use syntax::{FormulaError, MAX_NESTING, Span};

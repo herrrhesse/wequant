@@ -13,7 +13,7 @@ use super::grid::{Grid, computed, to_matrix};
 use super::leaves::Bars;
 use super::tree::{Arg, Expr, Node};
 use super::vocab::period_of;
-use crate::panel::{Panel, PanelError, Period};
+use crate::panel::{Panel, PanelError, Period, PeriodView};
 
 /// Why an expression could not be evaluated: a panel matrix that did not load, or arguments an operator refused (a
 /// checked tree gives none).
@@ -66,6 +66,26 @@ pub fn evaluate_all<'p>(
     cache: Option<&Cache>,
     seed: &HashMap<String, Grid<'p>>,
 ) -> Result<Vec<(String, Grid<'p>)>, EvalError> {
+    let cache = cache.map(|cache| (cache, panel_key(panel)));
+    evaluate_on(exprs, Bars::Panel(panel), cache, seed)
+}
+
+/// Each named expression's (P, N) grid on a panel's ended weeks or months, one row a bar, in their order: what WEEK or
+/// MONTH of it reads before its values are placed back on the days.
+pub fn evaluate_periods<'a>(
+    exprs: &[(&str, &Expr)],
+    bars: &'a PeriodView<'_, '_>,
+) -> Result<Vec<(String, Grid<'a>)>, EvalError> {
+    evaluate_on(exprs, Bars::Period(bars), None, &HashMap::new())
+}
+
+/// evaluate_all with the leaves read from bars, and the cache with the panel's name in it.
+fn evaluate_on<'a>(
+    exprs: &[(&str, &Expr)],
+    bars: Bars<'a, '_, '_>,
+    cache: Option<(&Cache, String)>,
+    seed: &HashMap<String, Grid<'a>>,
+) -> Result<Vec<(String, Grid<'a>)>, EvalError> {
     let mut keys = Keys::default();
     let mut roots: Vec<(String, &Expr)> = Vec::new();
     for &(_, expr) in exprs {
@@ -74,9 +94,8 @@ pub fn evaluate_all<'p>(
             roots.push((key, expr));
         }
     }
-    let mut memo: HashMap<String, Grid<'p>> = seed.clone();
-    let ident = cache.map(|_| panel_key(panel));
-    if let (Some(cache), Some(ident)) = (cache, &ident) {
+    let mut memo: HashMap<String, Grid<'a>> = seed.clone();
+    if let Some((cache, ident)) = &cache {
         for (key, _) in &roots {
             if !memo.contains_key(key)
                 && let Some(grid) = cache.get(&format!("{ident} {key}"))
@@ -88,15 +107,10 @@ pub fn evaluate_all<'p>(
     let todo: Vec<&(String, &Expr)> = roots.iter().filter(|(key, _)| !memo.contains_key(key)).collect();
     let mut keep = repeated(todo.iter().map(|(_, expr)| *expr), &mut keys);
     keep.extend(todo.iter().map(|(key, _)| key.clone()));
-    let mut run = Run {
-        bars: Bars::Panel(panel),
-        memo,
-        keep,
-        keys,
-    };
+    let mut run = Run { bars, memo, keep, keys };
     for (key, expr) in todo {
         run.value(expr)?;
-        if let (Some(cache), Some(ident)) = (cache, &ident) {
+        if let Some((cache, ident)) = &cache {
             cache.put(&format!("{ident} {key}"), run.memo[key].shared());
         }
     }

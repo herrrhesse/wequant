@@ -22,6 +22,7 @@ pub mod indicators;
 pub mod issues;
 pub mod jobs;
 pub mod labels;
+pub(crate) mod panel;
 pub mod pools;
 pub mod resolutions;
 pub mod runs;
@@ -34,6 +35,7 @@ pub mod strategies;
 pub mod strategy_export;
 pub mod strategy_files;
 pub mod templates;
+pub mod trial;
 
 use crate::Context;
 use crate::models::{ExecutionSpec, SchemaRequest, ServiceSchema, StrategySchema, StrategySchemaRequest, StrategySpec};
