@@ -14,6 +14,8 @@ pub enum Treatment {
 }
 
 impl Treatment {
+    pub const ALL: [Treatment; 3] = [Treatment::WriteDown, Treatment::Exit, Treatment::Hold];
+
     pub fn name(self) -> &'static str {
         match self {
             Treatment::WriteDown => "write_down",

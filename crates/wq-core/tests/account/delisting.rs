@@ -173,6 +173,7 @@ fn each_kind_gets_its_treatment_under_each_rule() {
                 col: 0,
                 day: Some(0),
                 approximate,
+                last_bar: None,
                 kind: kind.into(),
             };
             treatment(&delisted, &execution)
