@@ -5,8 +5,12 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
+use std::thread;
+use std::time::Duration;
 
 use serde_json::{Value, json};
+use wq_source::fake::{Action, FakeServer, Fault};
+use wq_store::Store;
 
 /// An App folder for one test, removed when it ends.
 struct App(PathBuf);
@@ -19,7 +23,17 @@ impl App {
         App(folder)
     }
 
-    /// wq with the arguments, on a data root that does not exist.
+    /// Data that ends on 2025-12-31, the library fixture's.
+    fn with_data(name: &str) -> App {
+        let app = App::new(name);
+        copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(DEMO).as_path(),
+            &app.0.join("data"),
+        );
+        app
+    }
+
+    /// wq with the arguments, on the data root of this app.
     fn wq(&self, args: &[&str]) -> Command {
         let mut wq = Command::new(env!("CARGO_BIN_EXE_wq"));
         wq.args(args)
@@ -40,6 +54,21 @@ impl App {
     }
 }
 
+const DEMO: &str = "../wq-service/tests/library-fixtures/homes/demo";
+
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    let entries =
+        fs::read_dir(from).unwrap_or_else(|e| panic!("{}: {e}; run python -m tools.fixtures", from.display()));
+    for entry in entries.map(Result::unwrap) {
+        let target = to.join(entry.file_name());
+        match entry.file_type().unwrap().is_dir() {
+            true => copy(&entry.path(), &target),
+            false => drop(fs::copy(entry.path(), target).unwrap()),
+        }
+    }
+}
+
 impl Drop for App {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
@@ -55,7 +84,16 @@ struct Served {
 
 impl Served {
     fn start(app: &App) -> Served {
-        let mut process = app.wq(&["serve-stdin"]).spawn().unwrap();
+        Served::running(&mut app.wq(&["serve-stdin"]))
+    }
+
+    /// One that asks a server on this computer instead of BaoStock's.
+    fn asking(app: &App, server: &FakeServer) -> Served {
+        Served::running(&mut app.wq(&["serve-stdin", "--baostock", &server.address()]))
+    }
+
+    fn running(wq: &mut Command) -> Served {
+        let mut process = wq.spawn().unwrap();
         let (input, output) = (process.stdin.take(), process.stdout.take().unwrap());
         Served {
             process,
@@ -70,6 +108,25 @@ impl Served {
 
     fn ask(&mut self, id: Value, name: &str, body: &str) {
         self.send(&json!({ "id": id, "name": name, "body": body }).to_string());
+    }
+
+    /// What an operation answers.
+    fn call(&mut self, name: &str, body: &str) -> Value {
+        self.ask(json!(0), name, body);
+        serde_json::from_str(self.answer()["body"].as_str().unwrap()).unwrap()
+    }
+
+    /// Job 1 once it has come to a stage.
+    fn job_at(&mut self, stage: &str) -> Value {
+        for _ in 0..600 {
+            let job = self.call("jobs_show", r#"{"id": 1}"#);
+            if job["stage"] == stage {
+                return job;
+            }
+            assert!(job["ended_at"].is_null(), "{job}");
+            thread::sleep(Duration::from_millis(50));
+        }
+        panic!("the job does not come to {stage}");
     }
 
     fn answer(&mut self) -> Value {
@@ -145,6 +202,35 @@ fn the_app_s_jobs_are_there_which_wq_op_has_none_of() {
     assert_eq!(alone["detail"][0]["code"], "no_job_queue");
 }
 
+/// The server never sends the day's rows. The record says so before anyone opens WeQuant again: the job was stopped,
+/// not cut short with the process.
+#[test]
+fn a_job_that_runs_when_stdin_ends_is_interrupted_and_can_be_started_again() {
+    let app = App::with_data("close");
+    let days = wq_data::fake::after(&Store::open(app.0.join("data")).unwrap(), 2).unwrap();
+    let server = FakeServer::answering(days);
+    server.fault(Fault::new("query_daily_history_k_AStock", Action::Stall));
+    let mut served = Served::asking(&app, &server);
+    served.call("jobs_start", r#"{"kind": "data_update"}"#);
+    served.job_at("update_snapshot");
+    assert_eq!(served.close(), 0);
+    let record: Value = serde_json::from_slice(&fs::read(app.0.join("jobs/1.json")).unwrap()).unwrap();
+    assert_eq!(
+        (&record["state"], &record["stage"]),
+        (&json!("cancelled"), &json!("interrupted"))
+    );
+
+    let mut again = Served::asking(&app, &server);
+    let left = again.call("jobs_show", r#"{"id": 1}"#);
+    assert_eq!(
+        (&left["state"], &left["stage"]),
+        (&json!("cancelled"), &json!("interrupted"))
+    );
+    let next = again.call("jobs_start", r#"{"kind": "data_update"}"#);
+    assert_eq!(next["id"], 2);
+    assert_eq!(again.close(), 0);
+}
+
 #[test]
 fn a_line_that_is_no_request_ends_it_with_an_error() {
     for line in [
@@ -170,4 +256,49 @@ fn this_program_cannot_reach_baostock() {
         serde_json::from_slice::<Value>(&output.stdout).unwrap(),
         json!({ "real_server": false })
     );
+}
+
+/// Its days are right after the data's, so the update leaves none due whatever today is.
+#[test]
+fn the_stand_in_for_baostock_has_days_for_an_update() {
+    let app = App::with_data("stand-in");
+    let mut stand_in = Command::new(env!("CARGO_BIN_EXE_wq"))
+        .arg("fake-baostock")
+        .arg(app.0.join("data"))
+        .args(["--days", "3"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut address = String::new();
+    BufReader::new(stand_in.stdout.take().unwrap())
+        .read_line(&mut address)
+        .unwrap();
+
+    let update = app
+        .wq(&["op", "data_update", "--baostock", address.trim()])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let update: Value = serde_json::from_slice(&update.stdout).unwrap();
+    assert_eq!(
+        update["days"],
+        json!(["2026-01-05", "2026-01-06", "2026-01-07"]),
+        "{update}"
+    );
+    let status: Value = serde_json::from_slice(&app.op("data_status", "").stdout).unwrap();
+    assert_eq!(status["update_due"], false);
+
+    drop(stand_in.stdin.take());
+    assert!(stand_in.wait().unwrap().success());
+}
+
+/// These addresses are for documentation: nobody has them.
+#[test]
+fn only_a_server_on_this_computer_stands_in_for_baostock() {
+    for address in ["192.0.2.1:10030", "[2001:db8::1]:10030", "localhost:10030", "127.0.0.1"] {
+        let app = App::new("elsewhere");
+        let refused = app.wq(&["op", "labels", "--baostock", address]).output().unwrap();
+        assert_eq!(refused.status.code(), Some(2), "{address}");
+    }
 }

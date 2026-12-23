@@ -8,10 +8,11 @@ use serde_json::Value;
 use wq_store::version::Reason;
 
 use crate::hints;
-use crate::models::ScopeKind;
-use crate::models::{IssueKindLabel, Label, Labels, LabelsRequest, ScopeLabel, TemplateLabel, WarningLabel};
+use crate::models::{
+    IssueKindLabel, Label, Labels, LabelsRequest, ScopeKind, ScopeLabel, TemplateLabel, UpdateResult, WarningLabel,
+};
 use crate::operations::Answer;
-use crate::types::{Param, Params};
+use crate::types::{Date, Param, Params};
 use crate::{Context, Exit};
 
 /// (code, name, template, optional clauses by param, repeat separator).
@@ -1772,6 +1773,24 @@ pub fn job_text(stage: &str, params: &Params) -> String {
         Some((_, name, template)) => hints::format(template, &words(params)).unwrap_or_else(|_| name.to_string()),
         None => stage.to_string(),
     }
+}
+
+/// The Chinese sentence of a data update's status, from the result's fields (labels.update_text).
+pub fn update_text(result: &UpdateResult) -> String {
+    let status = result.status.as_str();
+    let (_, _, template) = UPDATE_STATUSES
+        .iter()
+        .find(|(code, ..)| *code == status)
+        .expect("every status has a sentence");
+    let day = |day: Option<&Date>| day.map(|day| Param::Str(day.to_string()));
+    let params = [
+        ("days", Some(result.days.len().into())),
+        ("last_day", day(result.days.last())),
+        ("waiting", day(result.waiting.as_ref())),
+        ("proposed", Some(Param::Int(result.proposed))),
+        ("unresolved", Some(Param::Int(result.unresolved))),
+    ];
+    fill(template, &params.map(|(name, value)| (name.to_string(), value)).into())
 }
 
 /// The Chinese sentence of an exit.

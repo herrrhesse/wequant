@@ -110,20 +110,29 @@ pub fn validate(root: impl AsRef<Path>) -> Report {
 /// Check one kept version of root alone: its files and values, as [`validate`] checks each version; not the
 /// manifest, the other versions or leftovers. What [`crate::record_check`] records.
 pub fn validate_version(root: impl AsRef<Path>, id: u64, options: Options) -> Report {
+    validate_until(root.as_ref(), id, options, &|| false).expect("nobody stops it")
+}
+
+/// [`validate_version`], stopped asked before each file and each field: None once it says so.
+pub(crate) fn validate_until(root: &Path, id: u64, options: Options, stopped: &dyn Fn() -> bool) -> Option<Report> {
     let mut checker = Checker {
-        root: root.as_ref(),
+        root,
         options,
+        stopped,
+        halted: false,
         report: Report::default(),
     };
     checker.report.versions.push(id);
     checker.version(id);
-    checker.report
+    (!checker.halted).then_some(checker.report)
 }
 
 pub fn validate_with(root: impl AsRef<Path>, options: Options) -> Report {
     let mut checker = Checker {
         root: root.as_ref(),
         options,
+        stopped: &|| false,
+        halted: false,
         report: Report::default(),
     };
     checker.run();
@@ -133,6 +142,9 @@ pub fn validate_with(root: impl AsRef<Path>, options: Options) -> Report {
 struct Checker<'a> {
     root: &'a Path,
     options: Options,
+    /// Whether the caller wants the check to stop, and whether it did.
+    stopped: &'a dyn Fn() -> bool,
+    halted: bool,
     report: Report,
 }
 
@@ -414,6 +426,9 @@ impl Checker<'_> {
         self.issues(&store);
         let mut fields_ok = true;
         for spec in &FIELDS {
+            if self.halts() {
+                return None;
+            }
             fields_ok &= match spec.dtype {
                 DType::I8 => self.grid::<i8>(&store, spec, &absent),
                 DType::I16 => self.grid::<i16>(&store, spec, &absent),
@@ -435,8 +450,16 @@ impl Checker<'_> {
         Some(store.codes().to_vec())
     }
 
+    fn halts(&mut self) -> bool {
+        self.halted = self.halted || (self.stopped)();
+        self.halted
+    }
+
     /// The file exists, has its size and (with hashes) its sha256; false when not.
     fn file(&mut self, rel: &str, sha256: &str, bytes: u64) -> bool {
+        if self.halts() {
+            return false;
+        }
         let path = self.root.join(rel);
         let size = match std::fs::metadata(&path) {
             Ok(m) => m.len(),
@@ -817,6 +840,9 @@ impl Checker<'_> {
         let mut sourced = Tally::new();
         let codes = store.codes();
         for (_, rows) in year_ranges(store.calendar()) {
+            if self.halts() {
+                return;
+            }
             let read = |r: Result<crate::read::Matrix<i32>, _>| r.ok();
             let Some(c) = read(close.matrix(rows.clone())) else {
                 continue;

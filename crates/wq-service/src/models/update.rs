@@ -11,6 +11,12 @@ use super::*;
 #[allow(unused_imports)]
 use crate::types::*;
 
+/// Fetch BaoStock's trading days after the store's last one and merge them as one version.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct UpdateRequest {}
+
 /// What the update did; ok unless conflicts or rejected rows stopped it (the store is then unchanged).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

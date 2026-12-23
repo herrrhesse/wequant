@@ -46,8 +46,8 @@ pub struct DataStatus {
     pub versions: Vec<i64>,
     /// The same versions with their names and reasons, newest first.
     pub version_list: Vec<StatusVersionInfo>,
-    /// Older versions the store keeps whose record does not read, oldest first: versions and version_list leave them out,
-    /// and the next data update fails on them; left out when there is none.
+    /// Older versions the store keeps whose record does not read, oldest first: versions and version_list leave them
+    /// out, and no old file is cleaned up while they are kept; left out when there is none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-optional" = true))]
     pub unreadable_versions: Vec<UnreadableDataVersion>,

@@ -2,6 +2,7 @@
 //! codes and a lost login.
 
 use std::fmt;
+use std::io::{self, ErrorKind};
 use std::path::PathBuf;
 
 use crate::protocol::NOT_LOGGED_IN;
@@ -34,8 +35,8 @@ pub enum Error {
     /// A reply that does not follow BaoStock's format (bad header, zlib stream, UTF-8, JSON or field count).
     /// Retried after a reconnect, since the stream may be out of step.
     Protocol(String),
-    /// The server answered `method` with an error code other than 0 and other than 10001001. A query's error is
-    /// retried as the Python version does; a login's is final.
+    /// The server answered `method` with an error code other than 0 and other than 10001001. Retried, unless it says
+    /// that this client is outdated.
     Server {
         method: String,
         code: String,
@@ -43,14 +44,22 @@ pub enum Error {
     },
     /// The server answered 10001001 (用户未登陆): another login took the session over. Retried after a new login.
     NotLoggedIn { method: String, message: String },
+    /// Another login took the session over again soon after this one logged in anew: another program uses BaoStock.
+    TakenOver,
+    /// The caller wants the session to stop (client::Pause).
+    Stopped,
     /// The request itself is malformed (a code, date or parameter the client refuses to send).
     InvalidRequest(String),
     /// The configured API key is not a well-formed BaoStock key (bs- prefix, 33 characters, Base62, checksum).
     InvalidApiKey(String),
     /// Another BaoStock session is open in this process; BaoStock allows one at a time.
     Busy,
-    /// A raw response file could not be read or written.
-    Cache { path: PathBuf, detail: String },
+    /// A raw response file could not be read or written; kind where the system says why (a full disk).
+    Cache {
+        path: PathBuf,
+        detail: String,
+        kind: Option<ErrorKind>,
+    },
 }
 
 impl Error {
@@ -69,6 +78,15 @@ impl Error {
         Error::Cache {
             path: path.into(),
             detail: detail.to_string(),
+            kind: None,
+        }
+    }
+
+    pub(crate) fn file(path: impl Into<PathBuf>, error: &io::Error) -> Error {
+        Error::Cache {
+            path: path.into(),
+            detail: error.to_string(),
+            kind: Some(error.kind()),
         }
     }
 
@@ -121,10 +139,12 @@ impl fmt::Display for Error {
             // As the Python adapter's BaoStockError: "{method}: {code} {message}".
             Error::Server { method, code, message } => write!(f, "{method}: {code} {message}"),
             Error::NotLoggedIn { method, message } => write!(f, "{method}: {NOT_LOGGED_IN} {message}"),
+            Error::TakenOver => write!(f, "another program logs in to BaoStock again and again"),
+            Error::Stopped => write!(f, "the session was stopped"),
             Error::InvalidRequest(detail) => write!(f, "invalid BaoStock request: {detail}"),
             Error::InvalidApiKey(detail) => write!(f, "invalid BaoStock API key: {detail}"),
             Error::Busy => write!(f, "another BaoStock session is open in this process"),
-            Error::Cache { path, detail } => write!(f, "raw response file {}: {detail}", path.display()),
+            Error::Cache { path, detail, .. } => write!(f, "raw response file {}: {detail}", path.display()),
         }
     }
 }

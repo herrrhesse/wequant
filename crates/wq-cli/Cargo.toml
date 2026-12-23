@@ -18,7 +18,7 @@ path = "src/main.rs"
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
 serde_json = "1.0.157"
-wq-data = { path = "../wq-data" }
+wq-data = { path = "../wq-data", features = ["fake"] }
 wq-service = { path = "../wq-service" }
-wq-source = { path = "../wq-source" }
+wq-source = { path = "../wq-source", features = ["fake"] }
 wq-store = { path = "../wq-store" }

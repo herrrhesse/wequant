@@ -23,8 +23,8 @@ use super::issues::{self, issue};
 use super::securities::Spans;
 use super::snapshot::{self, Bar, Row, Status};
 use super::{
-    Base, Merged, Plan, Written, before_first_bar, codes, conclude, factors, indexes, members, preclose, spans,
-    stored_factors,
+    Base, Merged, Plan, Written, before_first_bar, codes, conclude, factors, indexes, joining, members, preclose,
+    spans, stored_factors,
 };
 
 const VOLUME_RTOL: f64 = 1e-6; // wequant.data.merge.audit: the seed's volumes carry float32 rounding below this
@@ -152,8 +152,9 @@ impl<'a> Refill<'a> {
             params: json!({ "days": self.days.len() }),
         };
         let base = self.store.id();
-        let meta =
+        let mut meta =
             json!({ "kind": "baostock", "source": self.source, "base_version": base, "first": first, "last": last });
+        joining::carry(&mut meta, joining::joining_since(self.store.doc()));
         let merged = Merged {
             securities: self.store.securities()?.to_vec(),
             index_bars: indexes::stored(self.store)?,

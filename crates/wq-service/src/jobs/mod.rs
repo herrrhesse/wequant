@@ -30,6 +30,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub use info::job_info;
+pub(crate) use progress::interrupted;
 pub use progress::{Committing, Progress};
 pub use record::{End, Job};
 use record::{KEPT, Records};

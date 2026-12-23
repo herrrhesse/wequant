@@ -86,6 +86,7 @@ PORTED = (
     "storage_usage",
     "storage_cleanup",
     "data_build_estimate",
+    "data_update",
 )
 # without data; cases in library_fixtures
 NAMING_THE_ROOT = (
@@ -102,6 +103,7 @@ NAMING_THE_ROOT = (
     "settings_update",
     "storage_usage",
     "storage_cleanup",
+    "data_update",
 )
 UNTYPED = "the operations outside this track have no request types in Rust yet: any request gets not_ported unchecked"
 SURROGATE = "a lone surrogate has no Rust char: the App reads it as U+FFFD (pyjson), so a message quoting it differs"
@@ -165,6 +167,7 @@ def cases() -> list[Case]:
         Case("data_bars", b'{"codes": ["600000.SH"], "data_version": Infinity}'),
         Case("data_bars", b'{"codes": ["600000.SH"], "data_version": 1000000000000000000000000000000}', BEYOND),
     ]
+    found.append(Case("data_update", b'{"days": 1}'))
     for years in (2**63, -(2**63) - 1):
         body = json.dumps({"years": years}).encode()
         found += [Case(name, body, NO_YEARS) for name in ("data_build_estimate", "setup_save")]

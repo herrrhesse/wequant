@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::Value;
@@ -11,6 +12,7 @@ use crate::clean::gc;
 use crate::date::{days_from_civil, iso};
 use crate::encode::{TableData, sha256_hex};
 use crate::fields::{self, FIELDS, NA_I32, NA_I64};
+use crate::lock::WRITE_LOCK;
 use crate::read::{Matrix, Security, Store, read_manifest, read_version};
 use crate::roles::{RollbackTo, clear_reliable, rollback, set_reliable};
 use crate::validate::{Level, Options, Report, validate, validate_with};
@@ -24,6 +26,8 @@ mod usage;
 thread_local! {
     /// Makes every sync_dir of the thread fail, as some network drives do.
     pub(crate) static NO_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A path's end whose rename is refused to the thread, after it was done or not at all.
+    pub(crate) static REFUSED: std::cell::Cell<Option<(&'static str, bool)>> = const { std::cell::Cell::new(None) };
     /// How many more files the thread's clean-ups delete before they stop, as if the power went.
     static LIVES: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
@@ -201,12 +205,16 @@ impl Sample {
         }
     }
 
-    /// Put every file of the sample into writer.
     fn put(&self, writer: &mut Writer) {
-        writer.put_calendar(&self.calendar).unwrap();
-        writer.put_codes(&self.codes).unwrap();
+        self.try_put(writer).unwrap();
+    }
+
+    /// Put every file of the sample into writer.
+    fn try_put(&self, writer: &mut Writer) -> crate::Result<()> {
+        writer.put_calendar(&self.calendar)?;
+        writer.put_codes(&self.codes)?;
         let securities: Vec<Option<Security>> = (0..self.codes.len()).map(|c| Some(self.security(c))).collect();
-        writer.put_securities(&securities).unwrap();
+        writer.put_securities(&securities)?;
         for (name, grid) in &self.grids {
             match grid {
                 Grid::I8(m) => writer.put_field(name, m),
@@ -214,8 +222,7 @@ impl Sample {
                 Grid::I32(m) => writer.put_field(name, m),
                 Grid::I64(m) => writer.put_field(name, m),
                 Grid::F64(m) => writer.put_field(name, m),
-            }
-            .unwrap();
+            }?;
         }
         let cols: Vec<u32> = self.factors.iter().map(|f| f.0).collect();
         let days: Vec<i32> = self.factors.iter().map(|f| f.1).collect();
@@ -226,7 +233,7 @@ impl Sample {
             .unwrap()
             .column("factor", &values)
             .unwrap();
-        writer.put_table(fields::FACTORS.role, &table).unwrap();
+        writer.put_table(fields::FACTORS.role, &table)?;
         let code = |s: &str| code_bytes(s).unwrap();
         let index = [code("000300.SH"), code("000300.SH")];
         let members = [code("000001.SZ"), code("600000.SH")];
@@ -238,7 +245,7 @@ impl Sample {
             .column("code", &members)
             .unwrap();
         let table = table.column("start", &starts).unwrap().column("end", &ends).unwrap();
-        writer.put_table(fields::MEMBERS.role, &table).unwrap();
+        writer.put_table(fields::MEMBERS.role, &table)?;
         let t = self.calendar.len();
         let closes: Vec<i32> = (0..t as i32).map(|i| 3_500_000 + i * 10).collect();
         let table = TableData::new(t)
@@ -251,10 +258,10 @@ impl Sample {
             .and_then(|x| x.column("volume", &vec![1_000_000i64; t]))
             .and_then(|x| x.column("amount", &vec![1e9f64; t]))
             .unwrap();
-        writer.put_table(fields::INDEX_BARS.role, &table).unwrap();
+        writer.put_table(fields::INDEX_BARS.role, &table)?;
         let mut issues = self.issues.clone();
         issues.sort();
-        writer.put_json(fields::ISSUES, issues.concat().as_bytes()).unwrap();
+        writer.put_json(fields::ISSUES, issues.concat().as_bytes())
     }
 
     fn commit(&self, root: &Path, reason: &str) -> u64 {
@@ -748,6 +755,123 @@ fn an_interrupted_commit_leaves_the_old_version_and_the_next_writer_cleans_up() 
         assert_eq!(second.commit(dir.path(), "daily_update"), 2);
         assert_reads(dir.path(), &second);
     }
+}
+
+/// Every file under root but the locks, by its path: Windows lets nobody read one that is held.
+fn files_of(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let (mut files, mut folders) = (BTreeMap::new(), vec![root.to_path_buf()]);
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.extend((!path.ends_with("readers")).then_some(path));
+            } else if !path.ends_with(WRITE_LOCK) {
+                files.insert(path.strip_prefix(root).unwrap().to_path_buf(), fs::read(&path).unwrap());
+            }
+        }
+    }
+    files
+}
+
+/// Two samples of the same days, the second with other prices.
+fn two_samples(seed: u64) -> (Sample, Sample) {
+    let first = Sample::new(seed);
+    let mut second = first.clone();
+    second.i32("close").set(0, 0, 77_777);
+    second.i32("open").set(0, 0, 77_777);
+    (first, second)
+}
+
+#[test]
+fn a_write_told_to_stop_takes_back_the_files_it_made() {
+    let dir = TempDir::new("told-to-stop");
+    let (first, second) = two_samples(17);
+    first.commit(dir.path(), "first_build");
+    let before = files_of(dir.path());
+    let files = Arc::new(AtomicU64::new(0));
+    let asked = Arc::clone(&files);
+    let mut writer = Writer::begin(dir.path()).unwrap();
+    writer = writer.until(move || asked.fetch_add(1, Ordering::Relaxed) == 30);
+    assert!(matches!(second.try_put(&mut writer), Err(Error::Stopped)));
+    assert!(
+        files_of(dir.path()).len() > before.len(),
+        "no file was new before the stop"
+    );
+    drop(writer);
+    assert_eq!(files_of(dir.path()), before);
+}
+
+/// A file of that name already there is not the writer's, even one cut short that it writes again: it may be of a
+/// version whose records are lost.
+#[test]
+fn a_write_that_stops_leaves_the_files_that_were_there_before_it() {
+    let (dir, other) = (TempDir::new("not-its-own"), TempDir::new("not-its-own-other"));
+    let (first, second) = two_samples(17);
+    first.commit(dir.path(), "first_build");
+    second.commit(other.path(), "first_build");
+    let mut writer = Writer::begin(dir.path()).unwrap();
+    let before = files_of(dir.path());
+    let mut theirs = files_of(other.path());
+    theirs.retain(|path, _| path.starts_with("grid") && !before.contains_key(path));
+    assert!(theirs.len() > 1);
+    for (path, bytes) in &theirs {
+        let cut = if path.starts_with("grid/close") { 1 } else { 0 };
+        fs::write(dir.path().join(path), &bytes[cut..]).unwrap();
+    }
+    second.put(&mut writer);
+    drop(writer);
+    let mut expected = before;
+    expected.extend(theirs);
+    assert_eq!(files_of(dir.path()), expected);
+}
+
+#[test]
+fn a_commit_whose_last_rename_is_refused_takes_everything_back() {
+    let dir = TempDir::new("refused");
+    let (first, second) = two_samples(17);
+    first.commit(dir.path(), "first_build");
+    let before = files_of(dir.path());
+    let mut writer = Writer::begin(dir.path()).unwrap();
+    second.put(&mut writer);
+    REFUSED.set(Some(("manifest.json", false)));
+    let refused = writer.commit(meta("daily_update"));
+    REFUSED.set(None);
+    assert!(matches!(refused, Err(Error::Io { .. })), "{refused:?}");
+    assert_eq!(files_of(dir.path()), before);
+}
+
+/// As a network drive may do.
+#[test]
+fn a_commit_whose_last_rename_is_refused_though_it_was_done_is_a_commit() {
+    let dir = TempDir::new("refused-done");
+    let (first, second) = two_samples(17);
+    first.commit(dir.path(), "first_build");
+    let mut writer = Writer::begin(dir.path()).unwrap();
+    second.put(&mut writer);
+    REFUSED.set(Some(("manifest.json", true)));
+    let committed = writer.commit(meta("daily_update"));
+    REFUSED.set(None);
+    assert_eq!(committed.unwrap(), 2);
+    assert_reads(dir.path(), &second);
+    clean(&validate(dir.path()));
+}
+
+#[test]
+fn a_commit_that_may_have_been_done_leaves_its_files() {
+    let dir = TempDir::new("refused-unknown");
+    let (first, second) = two_samples(17);
+    first.commit(dir.path(), "first_build");
+    let mut writer = Writer::begin(dir.path()).unwrap();
+    second.put(&mut writer);
+    let (manifest, aside) = (dir.path().join("manifest.json"), dir.path().join("aside.json"));
+    fs::rename(&manifest, &aside).unwrap();
+    fs::create_dir_all(manifest.join("in the way")).unwrap(); // neither replaced nor read
+    assert!(writer.commit(meta("daily_update")).is_err());
+    fs::remove_dir_all(&manifest).unwrap();
+    fs::rename(&aside, &manifest).unwrap();
+    assert!(dir.path().join("versions/2.json").is_file());
+    let doc = read_version(dir.path(), 2).unwrap();
+    assert!(doc.all_files().iter().all(|file| dir.path().join(file.0).is_file()));
 }
 
 #[test]
@@ -1826,6 +1950,27 @@ fn a_role_this_writer_does_not_know_still_keeps_its_version() {
     assert_eq!(m.marks["pinned"].version, 1);
     assert_eq!(on_disk(sim.root()), vec![1, 3, 4]);
     assert!(Store::open_version(sim.root(), 1).is_ok());
+}
+
+#[test]
+fn a_check_told_to_stop_records_nothing() {
+    use crate::check::{read_check, record_check_until};
+    let dir = fresh("check-stop");
+    let asked = std::cell::Cell::new(0);
+    let check = |stop_at: usize| {
+        asked.set(0);
+        record_check_until(dir.path(), 1, Options::default(), || {
+            asked.replace(asked.get() + 1) >= stop_at
+        })
+    };
+    let files = read_version(dir.path(), 1).unwrap().all_files().len();
+    for stop_at in (0..).take_while(|&n| n <= files + FIELDS.len()) {
+        assert!(matches!(check(stop_at), Err(Error::Stopped)), "{stop_at}");
+        assert_eq!(asked.get(), stop_at + 1, "it asked again after it was told to stop");
+        assert!(read_check(dir.path(), 1).unwrap().is_none());
+    }
+    assert!(check(usize::MAX).unwrap().passed());
+    assert!(asked.get() > files + FIELDS.len());
 }
 
 #[test]

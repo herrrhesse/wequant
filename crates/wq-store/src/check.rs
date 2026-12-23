@@ -12,7 +12,7 @@ use crate::date;
 use crate::error::{At, Error, Result};
 use crate::lock::{WriteLock, read_lock};
 use crate::read::{parse_format, read_manifest};
-use crate::validate::{Options, validate_version};
+use crate::validate::{Options, validate_until};
 
 /// The format of a check record.
 pub const CHECK_FORMAT: u32 = 1;
@@ -74,10 +74,21 @@ pub fn read_check(root: impl AsRef<Path>, id: u64) -> Result<Option<CheckRecord>
 /// checks/<id>.json, replacing an earlier record. The version must be kept; a reader lock holds it while it is
 /// checked, and the record is written under the write lock: [`Error::Locked`] while a writer works, so try again.
 pub fn record_check(root: impl AsRef<Path>, id: u64, options: Options) -> Result<CheckRecord> {
+    record_check_until(root, id, options, || false)
+}
+
+/// [`record_check`], stopped asked before each file and each field: Error::Stopped once it says so, and nothing is
+/// recorded.
+pub fn record_check_until(
+    root: impl AsRef<Path>,
+    id: u64,
+    options: Options,
+    stopped: impl Fn() -> bool,
+) -> Result<CheckRecord> {
     let root = root.as_ref();
     kept(root, id)?;
     let _reader = read_lock(root, id)?;
-    let report = validate_version(root, id, options);
+    let report = validate_until(root, id, options, &stopped).ok_or(Error::Stopped)?;
     let errors: Vec<String> = report.errors().map(|p| format!("{}: {}", p.path, p.message)).collect();
     let record = CheckRecord {
         format: CHECK_FORMAT,

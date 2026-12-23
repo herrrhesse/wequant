@@ -91,7 +91,7 @@ pub fn storage_cleanup(request: CleanupRequest, context: &Context) -> Answer<Cle
     })
 }
 
-// TODO: once the update driver is connected, the raw layer's downloads (raw/baostock) are counted and shown too; a
+// TODO: the raw layer's downloads (raw/baostock) are counted and shown too, once a build and a backfill make many; a
 // clean-up leaves them, as they would have to be downloaded again.
 fn used(home: &Path, undone: &str) -> Answer<StorageUsage> {
     let found = root_settings::load(home).map_err(|what| closed(what, vec![]))?;

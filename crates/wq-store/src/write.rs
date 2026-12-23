@@ -1,12 +1,13 @@
 //! Committing versions.
 //!
 //! A commit writes every new file under tmp/, fsyncs it and renames it to its content-addressed name, then writes
-//! versions/<id>.json the same way, and last replaces manifest.json: until that rename, readers see the old version,
-//! and a commit that stops anywhere before it leaves only files no version references, which the next writer removes.
+//! versions/<id>.json the same way, and last replaces manifest.json: until that rename, readers see the old version.
+//! A writer that ends before it (stopped, a full disk) takes back the files it made; one that dies leaves files no
+//! version references, which the next writer removes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
-use std::io::Write as _;
+use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -79,10 +80,42 @@ pub(crate) enum Stop {
     AfterVersion,
 }
 
+/// The files a commit made that were not there before, deleted when dropped unless the commit is done.
+#[derive(Debug, Default)]
+struct Made(Vec<PathBuf>);
+
+impl Made {
+    /// The files stay.
+    fn keep(&mut self) {
+        self.0.clear();
+    }
+}
+
+impl Drop for Made {
+    fn drop(&mut self) {
+        // the version file, made last, goes first: no version is left without its files
+        for path in self.0.iter().rev() {
+            let _ = fs::remove_file(path); // one the system keeps: the next writer removes it
+        }
+    }
+}
+
+/// Whether the caller wants the write to stop.
+struct Until(Box<dyn Fn() -> bool + Send>);
+
+impl std::fmt::Debug for Until {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Until")
+    }
+}
+
 /// The single writer of a data directory: holds the write lock from begin to commit (or drop).
 #[derive(Debug)]
 pub struct Writer {
     root: PathBuf,
+    until: Until,
+    /// Before the lock: what it takes back, it takes back under the lock.
+    made: Made,
     _lock: WriteLock,
     manifest: Option<Manifest>,
     base: Option<VersionDoc>,
@@ -109,6 +142,8 @@ impl Writer {
         collect_if_listed(&root, manifest.as_ref())?;
         Ok(Writer {
             root,
+            until: Until(Box::new(|| false)),
+            made: Made::default(),
             _lock: lock,
             manifest,
             base,
@@ -117,6 +152,12 @@ impl Writer {
             files: BTreeMap::new(),
             grid: BTreeMap::new(),
         })
+    }
+
+    /// Ask stopped before each data file: Error::Stopped once it says so.
+    pub fn until(mut self, stopped: impl Fn() -> bool + Send + 'static) -> Writer {
+        self.until = Until(Box::new(stopped));
+        self
     }
 
     pub fn root(&self) -> &Path {
@@ -218,7 +259,7 @@ impl Writer {
         let bytes = table.bytes();
         let sha = sha256_hex(&bytes);
         let path = fields::file_path(role, &sha);
-        store_file(&self.root, &path, &bytes)?;
+        self.store(&path, &bytes)?;
         let entry = FileEntry {
             path,
             sha256: sha,
@@ -236,7 +277,7 @@ impl Writer {
         }
         let sha = sha256_hex(bytes);
         let path = fields::file_path(role, &sha);
-        store_file(&self.root, &path, bytes)?;
+        self.store(&path, bytes)?;
         self.files.insert(
             role.to_string(),
             FileEntry {
@@ -247,6 +288,10 @@ impl Writer {
             },
         );
         Ok(())
+    }
+
+    fn store(&mut self, rel: &str, bytes: &[u8]) -> Result<()> {
+        store(&self.root, (&self.until, &mut self.made), rel, bytes)
     }
 
     /// issues: the rows as [`issue_lines`] writes them.
@@ -295,7 +340,7 @@ impl Writer {
             let bytes = grid_bytes(calendar[rows.start], rows.len(), width, &data);
             let sha = sha256_hex(&bytes);
             let path = fields::block_path(name, year, &sha);
-            store_file(&self.root, &path, &bytes)?;
+            store(&self.root, (&self.until, &mut self.made), &path, &bytes)?;
             blocks.push(BlockEntry {
                 year,
                 start: date::iso(calendar[rows.start]),
@@ -349,7 +394,7 @@ impl Writer {
         self.commit_until(meta, Stop::Never)
     }
 
-    pub(crate) fn commit_until(self, meta: VersionMeta, stop: Stop) -> Result<u64> {
+    pub(crate) fn commit_until(mut self, meta: VersionMeta, stop: Stop) -> Result<u64> {
         let missing: Vec<&str> = [
             fields::CALENDAR.role,
             fields::CODES.role,
@@ -392,6 +437,7 @@ impl Writer {
                 .ok_or_else(|| Error::Invalid("no calendar".into()))?,
         };
         if stop == Stop::AfterFiles {
+            self.made.keep();
             return Err(Error::Invalid("stopped after the files (test)".into()));
         }
         let id = next_id(&self.root, self.manifest.as_ref())?;
@@ -422,8 +468,10 @@ impl Writer {
         };
         let mut text = serde_json::to_vec_pretty(&doc).map_err(|e| Error::Invalid(e.to_string()))?;
         text.push(b'\n');
+        self.made.0.push(version_path(&self.root, id));
         write_atomic(&self.root, &version_path(&self.root, id), &text)?;
         if stop == Stop::AfterVersion {
+            self.made.keep();
             return Err(Error::Invalid("stopped after the version file (test)".into()));
         }
         // The marks carry over; then the roles move on as the new version and the time of its commit say (a
@@ -439,7 +487,18 @@ impl Writer {
         if crate::roles::step(&self.root, &mut moved, now).is_ok() {
             manifest = moved;
         }
-        write_manifest(&self.root, &manifest)?;
+        if let Err(error) = write_manifest(&self.root, &manifest) {
+            // A network drive may refuse a rename it has done: the files are taken back only where that is ruled out.
+            match read_manifest(&self.root) {
+                Ok(found) if found.as_ref().map(|m| m.current) != Some(id) => return Err(error),
+                Ok(_) => {}
+                Err(_) => {
+                    self.made.keep();
+                    return Err(error);
+                }
+            }
+        }
+        self.made.keep();
         // The version is committed: a clean-up that fails now (a file it cannot read or list) leaves files behind
         // for the next writer, not a failed commit.
         let _ = collect(&self.root, Some(&manifest));
@@ -483,13 +542,22 @@ pub(crate) fn write_manifest(root: &Path, manifest: &Manifest) -> Result<()> {
     write_atomic(root, &root.join(MANIFEST), &text)
 }
 
-/// A content-addressed data file at rel: written unless a file of that name and size is already there.
-fn store_file(root: &Path, rel: &str, bytes: &[u8]) -> Result<()> {
+/// A content-addressed data file at rel: written unless a file of that name and size is already there. One of that name
+/// is not the writer's, whatever is in it.
+fn store(root: &Path, (until, made): (&Until, &mut Made), rel: &str, bytes: &[u8]) -> Result<()> {
+    if (until.0)() {
+        return Err(Error::Stopped);
+    }
     let path = root.join(rel);
     if fs::metadata(&path).is_ok_and(|m| m.len() == bytes.len() as u64) {
         return Ok(());
     }
-    write_atomic(root, &path, bytes)
+    let new = fs::symlink_metadata(&path).is_err_and(|error| error.kind() == ErrorKind::NotFound);
+    write_atomic(root, &path, bytes)?;
+    if new {
+        made.0.push(path);
+    }
+    Ok(())
 }
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -511,13 +579,26 @@ pub(crate) fn write_atomic(root: &Path, path: &Path, bytes: &[u8]) -> Result<()>
         file.write_all(bytes).at(&tmp)?;
         file.sync_all().at(&tmp)?;
         drop(file);
-        fs::rename(&tmp, path).at(path)
+        rename(&tmp, path).at(path)
     })();
     match result {
         Ok(()) => drop(sync_dir(parent)),
         Err(_) => drop(fs::remove_file(&tmp)),
     }
     result
+}
+
+fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    if let Some((name, done)) = crate::tests::REFUSED.get()
+        && to.ends_with(name)
+    {
+        if done {
+            fs::rename(from, to)?;
+        }
+        return Err(std::io::Error::other("a rename that is refused"));
+    }
+    fs::rename(from, to)
 }
 
 /// fsync a folder so a rename in it survives a crash; Windows cannot open folders this way and needs none.

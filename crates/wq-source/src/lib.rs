@@ -5,7 +5,8 @@
 //!
 //! - [`Session`]: a login, one per process at a time ([`SessionLock`]); reads wait at most 60 seconds, a closed
 //!   connection fails at once, failed queries are retried 3 times with exponential backoff, and 10001001 (the session
-//!   was taken over) logs in again.
+//!   was taken over) logs in again, once in ten minutes. Whoever opens it can stop it in the middle of any wait
+//!   ([`Pause`]).
 //! - [`RawCache`]: every answer kept as received under `raw/baostock/`, so a request is never sent twice.
 //! - A program reaches only servers on this computer, the released desktop app BaoStock's too (guard.rs).
 //! - `fake` (feature `fake`): a stand-in server for tests, speaking the same wire format with synthetic numbers.
@@ -24,7 +25,7 @@ pub mod reply;
 pub mod table;
 
 pub use cache::{FetchOptions, RawCache, RawEntry};
-pub use client::{Attempt, Config, Connection, Fetched, Session, SessionLock, Stats, check_api_key};
+pub use client::{Attempt, Config, Connection, Fetched, Pause, Session, SessionLock, Stats, check_api_key};
 pub use error::{Error, NetworkKind, Result};
 #[cfg(feature = "real-server")]
 pub use guard::allow_real_server;

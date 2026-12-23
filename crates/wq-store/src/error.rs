@@ -27,6 +27,8 @@ pub enum Error {
     NoRecords { root: PathBuf },
     /// manifest.json or a folder of the directory is a link: it can be read, not written or cleaned up.
     Linked { path: PathBuf },
+    /// The caller wants a write to stop (Writer::until).
+    Stopped,
     /// The caller asked for something the format does not allow: an unknown field, a wrong type, a shrinking axis.
     Invalid(String),
 }
@@ -42,7 +44,11 @@ impl Error {
             | Error::OtherFormat { path, .. }
             | Error::Locked { path }
             | Error::Linked { path } => Some(path),
-            Error::NoVersion { .. } | Error::NoManifest { .. } | Error::NoRecords { .. } | Error::Invalid(_) => None,
+            Error::NoVersion { .. }
+            | Error::NoManifest { .. }
+            | Error::NoRecords { .. }
+            | Error::Stopped
+            | Error::Invalid(_) => None,
         }
     }
 
@@ -102,6 +108,7 @@ impl fmt::Display for Error {
                     path.display()
                 )
             }
+            Error::Stopped => f.write_str("the write was stopped"),
             Error::Invalid(message) => f.write_str(message),
         }
     }

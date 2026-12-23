@@ -5,7 +5,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use wq_source::fake::FakeServer;
-use wq_source::{Config, Connection, Error, Session};
+use wq_source::{Config, Connection, Error, Pause, Session};
 
 const CHILD: &str = "WQ_GUARD_CHILD";
 
@@ -29,7 +29,7 @@ fn refused(address: &str) -> Error {
 /// The harmless addresses first: were the guard gone, the test would stop there and never ask for BaoStock.
 fn nothing_outside_is_reached() {
     for address in OUTSIDE {
-        let found = Connection::open(address, Duration::from_secs(2)).map(|_| ());
+        let found = Connection::open(address, Duration::from_secs(2), &Pause::default()).map(|_| ());
         assert_eq!(found, Err(refused(address)));
         let config = Config {
             server: Some(address.into()),

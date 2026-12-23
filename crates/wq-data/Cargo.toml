@@ -11,6 +11,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# A BaoStock stand-in's answers that go on where a data directory ends, for the tests of the crates above.
+fake = ["wq-source/fake"]
+
 [dependencies]
 serde_json = "1.0.157"
 toml = "1.2.3"
@@ -20,3 +24,4 @@ wq-store = { path = "../wq-store" }
 
 [dev-dependencies]
 wq-service = { path = "../wq-service" }
+wq-source = { path = "../wq-source", features = ["fake"] }

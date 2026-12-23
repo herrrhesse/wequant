@@ -1777,8 +1777,8 @@ export interface DataStatus {
    */
   version_list: VersionInfo[];
   /**
-   * Older versions the store keeps whose record does not read, oldest first: versions and version_list leave them out,
-   * and the next data update fails on them; left out when there is none.
+   * Older versions the store keeps whose record does not read, oldest first: versions and version_list leave them
+   * out, and no old file is cleaned up while they are kept; left out when there is none.
    */
   unreadable_versions?: UnreadableDataVersion[];
   created_at: string;
