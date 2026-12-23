@@ -74,7 +74,7 @@ pub const VERSION_REASONS: &[(&str, &str)] = &[
 ];
 
 /// Fields only the App's models have, by model and field with why. An answer leaves out an empty one, so it is
-/// Python's then.
+/// Python's then; a build's estimate always has both of its own.
 pub const FIELDS: &[(&str, &str, &str)] = &[
     (
         "DataStatus",
@@ -125,6 +125,17 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
         "SettingsOut",
         "problem_hints",
         "Python says what is wrong in settings.json in English only (problems): the App says each in Chinese too",
+    ),
+    (
+        "BuildEstimate",
+        "bytes",
+        "Python does not say how much of the disk a build takes; the setup warns with it where less is free. In the App's \
+         format, so never in Python's answer",
+    ),
+    (
+        "BuildEstimate",
+        "history_bytes",
+        "as bytes, for the earlier years a backfill adds: the request does not say whether one follows the build",
     ),
 ];
 
@@ -178,6 +189,22 @@ pub const DIFFERENT_FIELDS: &[(&str, &str, &str)] = &[
         "settings_show",
         "pinned_versions",
         "empty: the App has no pinned version yet; the setting stays in settings.json",
+    ),
+    (
+        "data_build_estimate",
+        "already",
+        "0: no build of the App's leaves downloads yet. Python counts the history files of its own stopped builds, which \
+         the App does not read, whatever days they are for: a build of other years or on a later day fetches them again",
+    ),
+    (
+        "data_build_estimate",
+        "requests",
+        "as already: every stock's are counted",
+    ),
+    (
+        "data_build_estimate",
+        "seconds",
+        "as already: every stock's are counted",
     ),
     (
         "storage_usage",
@@ -689,8 +716,28 @@ fn references(value: &JsonValue, into: &mut Vec<String>) {
     }
 }
 
+/// An answer in the bytes of the Python version's, for the two operations whose answers always have more: labels, and
+/// data_build_estimate with its two FIELDS. Any other stays as it is.
+pub fn python_part(operation: &str, answer: &str) -> String {
+    let cut = match operation {
+        "labels" => python_labels,
+        "data_build_estimate" => python_estimate,
+        _ => return answer.to_string(),
+    };
+    cut(JsonValue::parse(answer).expect("an answer is JSON")).to_json()
+}
+
+fn python_estimate(mut answer: JsonValue) -> JsonValue {
+    if let Some(object) = answer.as_object_mut() {
+        for (_, field, _) in FIELDS.iter().filter(|(model, ..)| *model == "BuildEstimate") {
+            object.shift_remove(*field);
+        }
+    }
+    answer
+}
+
 /// A labels answer without the App's issue kinds, error codes, version reasons and warnings: the Python version's.
-pub fn python_labels(mut answer: JsonValue) -> JsonValue {
+fn python_labels(mut answer: JsonValue) -> JsonValue {
     if let Some(object) = answer.as_object_mut() {
         let codes = |items: &[(&'static str, &str)]| items.iter().map(|(code, _)| *code).collect::<Vec<_>>();
         drop_codes(object, "issue_kinds", &issue_kinds().collect::<Vec<_>>());

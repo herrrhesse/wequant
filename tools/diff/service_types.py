@@ -82,6 +82,7 @@ PORTED = (
     "settings_update",
     "storage_usage",
     "storage_cleanup",
+    "data_build_estimate",
 )
 # without data; cases in library_fixtures
 NAMING_THE_ROOT = (
@@ -251,6 +252,7 @@ def cases() -> list[Case]:
         ("jobs_start", {"kind": "backtest", "request": {"z": 1, "a": [1, {"b": None}]}}),
         ("jobs_show", {"id": "x"}),
         ("settings_update", {"runs_limit_gb": 0}),
+        *(("data_build_estimate", estimate) for estimate in _estimates()),
         ("pools_save", {"name": "p", "codes": ["600000.SH", "600000.SH"]}),
         ("expr_check", {"form": 5}),
         ("formula_vocab", {"x": 1}),
@@ -270,6 +272,21 @@ def cases() -> list[Case]:
         Case("data_use_home", b'{"path": "/x", "empty_ok": "maybe"}'),
     ]
     return found
+
+
+def _estimates() -> list[dict]:
+    """Builds of every number of years and kind of scope, and scopes refused."""
+    both, listed = ["000905.SH", "000300.SH"], ["600519.SH", "000001.SZ", "300750.SZ"]
+    scopes = [{"all": True}, {"indexes": both}, {"indexes": both[:1]}, {"indexes": both[1:]}]
+    scopes += [{"stocks": listed}, {"indexes": both, "stocks": listed}]
+    found = [{"years": years, "scope": scope} for years in (1, 3, 5) for scope in scopes]
+    found += [{"years": years} for years in (5, 2, 3.0, 2.5, "3", True, False, None)]
+    found.append(
+        {"years": 1, "scope": {"stocks": [f"{n:06}.SZ" for n in range(1, 151)]}}
+    )  # 556.5 seconds, rounded to even
+    bad = [{}, None, {"all": True, "indexes": both}, {"all": True, "stocks": listed}, {"indexes": ["000852.SH"]}]
+    bad += [{"indexes": both + both}, {"stocks": listed * 2}, {"stocks": ["600519"]}, {"stocks": [1]}, {"x": 1}]
+    return found + [{"scope": scope} for scope in bad]
 
 
 def _formula_cases() -> list[Case]:
@@ -427,6 +444,10 @@ def compared(case: Case, python: str, rust: str) -> tuple[list[str], bool]:
         found = schema_subset(found, expected)[0]  # without the operations only the App has (wq_service::app_only)
         expected = schema_subset(expected, found)[0]
         return differences(expected, found), _bytes(expected) == _bytes(found)
+    if case.operation == "data_build_estimate" and "bytes" in found:
+        app_only = ("bytes", "history_bytes")  # wq_service::app_only::FIELDS
+        found = {key: value for key, value in found.items() if key not in app_only}
+        return differences(expected, found), _bytes(found) == python
     if case.operation == "labels" and "error_codes" in expected:
         found = _python_labels(found, expected)
         return differences(expected, found), _bytes(found) == python

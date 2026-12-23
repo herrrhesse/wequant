@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use serde_json::Value;
-use wq_service::json::JsonValue;
 use wq_service::{Context, app_only, call_body};
 
 fn fixture() -> Vec<Value> {
@@ -73,10 +72,9 @@ fn wq_op_prints_call_body_s_bytes_for_every_fixture_case() {
         let python = &python.replace("{home}", written.trim_matches('"'));
         let printed = String::from_utf8_lossy(&stdout);
         let held_to_python = case.get("expected").is_none() && !matches!(python.as_str(), "valid" | "unknown");
-        let shown = if name == "labels" && held_to_python {
-            app_only::python_labels(JsonValue::parse(&printed).unwrap()).to_json()
-        } else {
-            printed.to_string()
+        let shown = match held_to_python {
+            true => app_only::python_part(name, &printed),
+            false => printed.to_string(),
         };
         if stdout != text.as_bytes() || code != i32::from(exit.code()) || (held_to_python && shown != *python) {
             let body = String::from_utf8_lossy(&body);

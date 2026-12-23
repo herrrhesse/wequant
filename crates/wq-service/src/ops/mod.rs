@@ -2,11 +2,13 @@
 //! folder is the data root (folder_check, data_use_home, setup_status, setup_save), what data it holds (data_status,
 //! data_calendar, data_index_bars, data_securities, data_bars, data_issues, data_delistings), the indicators it has
 //! days for (expr_indicators), what it takes on disk (storage_usage, storage_cleanup) and its settings (settings_*),
+//! what a first build would take (data_build_estimate),
 //! the saved strategies and a strategy's check against them, the stock pools and the data's scope (strategy_*), the
 //! stock pools themselves (pools_*), and the lists that stay empty while the App has nothing to put in them
 //! (jobs_list, runs_list, data_resolve_list).
 
 pub mod bars;
+pub mod build;
 pub mod calendar;
 pub mod code;
 pub mod code_reference;

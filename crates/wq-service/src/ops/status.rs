@@ -13,19 +13,16 @@ use wq_store::{Store, TradingDays, sha256_hex};
 use super::data::{day_of, open, reading, trading_range};
 use super::folder_check::shown;
 use super::homes::home;
-use super::labels::{SCOPES, reason_text};
-use super::scopes::scope_label;
+use super::labels::reason_text;
+use super::scopes::{member_floors, scope_label};
 use crate::Context;
 use crate::json::JsonValue;
 use crate::models::{
-    BackfillFloor, DataStatus, OfferedIndex, ScopeCover, ScopeLayer, ScopeStatus, StatusRequest, StatusVersionInfo,
+    DataStatus, OfferedIndex, ScopeCover, ScopeLayer, ScopeStatus, StatusRequest, StatusVersionInfo,
     UnreadableDataVersion,
 };
 use crate::operations::Answer;
 use crate::types::{Code, Date, Param};
-
-/// The first day BaoStock lists members of each offered index (indexes.MEMBERS_SINCE).
-const MEMBERS_SINCE: [(&str, &str); 2] = [("000300.SH", "2006-01-04"), ("000905.SH", "2007-01-15")];
 
 /// Describe one data version, next to every version kept. The App has no version in use but the current one and no pinned
 /// version yet, updates nothing yet, and its versions hold no tables (app_only::DIFFERENT_FIELDS). A kept version whose
@@ -128,7 +125,7 @@ fn scope_status(store: &Store) -> wq_store::Result<ScopeStatus> {
     let oldest = layers
         .last()
         .ok_or_else(|| unusable("the version has no scope".into()))?;
-    let floors = member_floors(oldest);
+    let floors = member_floors(&oldest.scope);
     let latest = floors.iter().rev().max_by_key(|floor| floor.date);
     Ok(ScopeStatus {
         layers: layers.iter().map(layer_out).collect(),
@@ -157,28 +154,6 @@ fn layer_out(layer: &Layer) -> ScopeLayer {
     }
 }
 
-/// The first member-list day of each index a layer names.
-fn member_floors(layer: &Layer) -> Vec<BackfillFloor> {
-    let named = |index: &&String| MEMBERS_SINCE.iter().find(|(code, _)| code == index);
-    let floor = |&(code, since): &(&str, &str)| BackfillFloor {
-        index: code.into(),
-        name: SCOPES
-            .iter()
-            .find(|(c, ..)| *c == code)
-            .expect("an offered index")
-            .1
-            .into(),
-        date: Date::parse(since).expect("a date"),
-    };
-    layer
-        .scope
-        .indexes
-        .iter()
-        .filter_map(|index| named(&index))
-        .map(floor)
-        .collect()
-}
-
 fn day(iso: Option<&str>) -> Option<Date> {
     iso.and_then(Date::parse)
 }
@@ -187,36 +162,6 @@ fn day(iso: Option<&str>) -> Option<Date> {
 mod tests {
     use super::*;
     use serde_json::json;
-    use wq_store::scope::Scope;
-
-    fn layer(indexes: &[&str]) -> Layer {
-        let indexes: Vec<String> = indexes.iter().map(|i| i.to_string()).collect();
-        Layer {
-            scope: Scope::new(false, &indexes, &[]).unwrap(),
-            since: 0,
-        }
-    }
-
-    #[test]
-    fn each_index_a_layer_names_has_its_first_member_day() {
-        let floors = |indexes: &[&str]| -> Vec<(String, String, String)> {
-            let found = member_floors(&layer(indexes)).into_iter();
-            found.map(|f| (f.index, f.name, f.date.to_string())).collect()
-        };
-        let row = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
-        let (csi300, csi500) = (
-            row("000300.SH", "沪深300", "2006-01-04"),
-            row("000905.SH", "中证500", "2007-01-15"),
-        );
-        assert_eq!(floors(&["000905.SH", "000300.SH"]), [csi300, csi500]);
-        assert!(
-            member_floors(&Layer {
-                scope: Scope::every_stock(),
-                since: 0
-            })
-            .is_empty()
-        );
-    }
 
     #[test]
     fn a_limit_check_is_current_with_today_s_rules_and_limit_format_only() {

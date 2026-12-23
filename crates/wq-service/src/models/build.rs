@@ -10,6 +10,61 @@ use super::*;
 #[allow(unused_imports)]
 use crate::types::*;
 
+/// How long a first build of the last `years` years of a scope will take.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct BuildEstimateRequest {
+    #[serde(default = "BuildEstimateRequest::default_years")]
+    pub years: Years,
+    #[serde(default = "BuildEstimateRequest::default_scope")]
+    #[schemars(extend("x-optional" = true))]
+    pub scope: DataScope,
+}
+
+impl BuildEstimateRequest {
+    pub(crate) fn default_years() -> Years {
+        Years::Three
+    }
+    /// CSI 300 and CSI 500.
+    pub(crate) fn default_scope() -> DataScope {
+        DataScope {
+            all: false,
+            indexes: vec![OfferedIndex::Csi300, OfferedIndex::Csi500],
+            stocks: Vec::new(),
+        }
+    }
+}
+
+/// A first build's size and expected time, from measured BaoStock speeds; BaoStock's own speed varies.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct BuildEstimate {
+    pub years: i64,
+    pub scope: DataScope,
+    /// Stocks to fetch: an index's from member counts measured over the last 1, 3 and 5 years, a list's its codes.
+    pub stocks: i64,
+    /// Trading days, from BaoStock's calendar when the raw layer has it, else 243 a year.
+    pub days: i64,
+    pub requests: i64,
+    /// Expected time; the frontend shows it as 预计约 X 小时.
+    pub seconds: i64,
+    /// Stocks whose history files the raw layer holds from an earlier, stopped build: they cost nothing again.
+    pub already: i64,
+    /// The first member-list day of each index of the scope (empty for every stock or a list alone): a backfill after
+    /// the build stops at the latest of them.
+    pub member_floors: Vec<BackfillFloor>,
+    /// About how much of the disk the build takes, its downloads included, estimated on the high side.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub bytes: Option<i64>,
+    /// About how much more the earlier years take that a data_backfill after the build adds, estimated as bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub history_bytes: Option<i64>,
+}
+
 /// What a build or one backfill segment did.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
