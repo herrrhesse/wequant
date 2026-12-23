@@ -103,12 +103,9 @@ def of_any(codes: list[str]) -> list[tuple[str, dict]]:
     return found
 
 
-def before_a_holiday(codes: list[str]) -> list[tuple[str, dict]]:
-    """Weeks to a last day whose week has ended only for who knows the holiday after it."""
-    found = [_trial(KDJ, codes[0], period="week", **version) for version in ({}, {"data_version": 1})]
-    return found + [
-        _trial(KDJ, codes[0], period="week", start="2025-11-01", **end) for end in ({}, {"end": "2025-12-31"})
-    ]
+def of_periods(code: str) -> list[tuple[str, dict]]:
+    """The weeks and months of both versions: the trading day after each version's last ends them, or does not."""
+    return [_trial("C", code, period=period, data_version=n) for period in ("week", "month") for n in (1, 2)]
 
 
 @contextmanager

@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
-from tools.app_export import appfmt, preclose
+from tools.app_export import appfmt, preclose, trading_days
 from wequant.data.delistings import OVERRIDES, classify, delisted, parse_overrides
 from wequant.data.store import Store, tables_digest, version_name
 from wequant.panel.cache import FORMAT as PANEL_FORMAT
@@ -60,7 +60,7 @@ def export(
     index spans up to then (spans still open end there), index bars and issues up to then. For measuring what keeping
     versions of different days costs (tools.app_export.retention). preclose_sources (code, date, preclose_source)
     gives derived precloses their source codes where the home's own rule cannot tell (tools.app_merge.preclose).
-    Returns what was written."""
+    The home's published trading calendar goes with it (trading_days.put). Returns what was written."""
     if as_of is not None:
         if codes is not None or end is not None:
             raise ValueError("as_of cuts the codes and the days itself")
@@ -140,10 +140,12 @@ def export(
         source, scope = _source(manifest, code_version_as), manifest.get("scope") or None
         home_name = version_name(manifest)
         made = writer.commit(REASON, params, source, _derived(digest), created_at, scope, home_name)
+        calendar_said = trading_days.put(Path(home), Path(out))
     differ = _differences(src, sources)
     named = {"name": appfmt.read_version(out, made)["name"], "home_name": home_name}
     counts = {"days": hi - lo, "codes": len(axis)}
-    return {"version": made, **named, **counts, "seconds": timings, "preclose_differences": differ}
+    said = {"trading_days": calendar_said, "preclose_differences": differ}
+    return {"version": made, **named, **counts, "seconds": timings, **said}
 
 
 def _differences(src: PanelCache, sources: pl.DataFrame, cells: int = 100) -> dict:

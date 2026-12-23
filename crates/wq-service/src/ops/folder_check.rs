@@ -4,10 +4,14 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use wq_store::{TRADING_DAYS, TradingDays};
+
 use crate::folders::{self, Holds, NoFolder};
-use crate::models::{ErrorBody, ErrorDetail, FolderCheck, FolderCheckRequest};
+use crate::models::{ErrorBody, ErrorDetail, FolderCheck, FolderCheckRequest, UnreadableFile};
 use crate::operations::Answer;
 use crate::{Context, Exit, disk};
+
+const CALENDAR_UNREADABLE: &str = "交易日历（trading_days.json）读不出来：用到周线或月线的选股、解释和公式试算，还有调仓日程，现在都不能用；别的不受影响。更新一次数据会重新写好它，或者从备份恢复这个文件";
 
 /// The folder's kind, why data_use_home would refuse it, its disk's free space, and its size when it holds the App's
 /// data. Refused as data_use_home refuses: a file (no_directory), a folder it cannot read (no_access), one in the
@@ -22,7 +26,19 @@ pub fn folder_check(request: FolderCheckRequest, context: &Context) -> Answer<Fo
         free_bytes: disk::free_bytes(&path).map(bytes),
         data_bytes: data_bytes(&path, &holds),
         has_dirs: folders::has_dirs(&path),
+        unreadable: unreadable_files(&path, &holds),
     })
+}
+
+/// The trading calendar beside complete data where it does not read: the data opens without it.
+fn unreadable_files(path: &Path, holds: &Holds) -> Vec<UnreadableFile> {
+    match TradingDays::read(path) {
+        Err(_) if *holds == Holds::AppData => vec![UnreadableFile {
+            file: TRADING_DAYS.into(),
+            hint: CALENDAR_UNREADABLE.into(),
+        }],
+        _ => Vec::new(),
+    }
 }
 
 /// The folder a request names, written as every data root is; refused when it lies in the App's own folders.

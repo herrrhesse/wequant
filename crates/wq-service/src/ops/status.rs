@@ -1,12 +1,14 @@
 //! data status (wequant/service/status.py): a data version, every version kept, and the stocks the data holds.
 
+use std::path::Path;
+
 use indexmap::IndexMap;
 use serde_json::Value;
 use wq_rules::RULES_TOML;
 use wq_rules::limits::LIMITS_FORMAT;
 use wq_store::scope::{self, Layer};
 use wq_store::version::{Reason, VersionDoc};
-use wq_store::{Store, sha256_hex};
+use wq_store::{Store, TradingDays, sha256_hex};
 
 use super::data::{day_of, open, reading, trading_range};
 use super::folder_check::shown;
@@ -25,16 +27,17 @@ use crate::types::{Code, Date, Param};
 /// The first day BaoStock lists members of each offered index (indexes.MEMBERS_SINCE).
 const MEMBERS_SINCE: [(&str, &str); 2] = [("000300.SH", "2006-01-04"), ("000905.SH", "2007-01-15")];
 
-/// Describe one data version, next to every version kept. The App has no raw calendar to tell the next trading day by,
-/// no version in use but the current one and no pinned version yet, and its versions hold no tables
-/// (app_only::DIFFERENT_FIELDS). A kept version whose file does not read is named in unreadable_versions.
+/// Describe one data version, next to every version kept. The App has no version in use but the current one and no pinned
+/// version yet, updates nothing yet, and its versions hold no tables (app_only::DIFFERENT_FIELDS). A kept version whose
+/// file does not read is named in unreadable_versions; a trading calendar that does not, by folder_check.
 pub fn data_status(request: StatusRequest, context: &Context) -> Answer<DataStatus> {
     let (home, _) = home(context)?;
     let store = open(&home, request.data_version)?;
     let current = store.manifest().current;
-    if store.id() != current {
-        open(&home, None)?;
-    }
+    let last = match store.id() == current {
+        true => store.calendar().last().copied(),
+        false => open(&home, None)?.calendar().last().copied(),
+    };
     let (mut kept, mut unreadable_versions) = (Vec::new(), Vec::new());
     for id in store.manifest().kept() {
         match wq_store::read_version(&home, id) {
@@ -52,7 +55,9 @@ pub fn data_status(request: StatusRequest, context: &Context) -> Answer<DataStat
         current_version: current as i64,
         version_in_use: current as i64,
         using_old_version: false,
-        next_trading_day: None,
+        next_trading_day: last.and_then(|last| next_trading_day(&home, last)),
+        // TODO: with the update driver, whether a trading day after the data's last has closed (update.due_days); the
+        // page offers an update where it is true.
         update_due: None,
         versions: kept.iter().map(|doc| doc.id as i64).collect(),
         version_list: kept.iter().rev().map(version_info).collect(),
@@ -68,6 +73,12 @@ pub fn data_status(request: StatusRequest, context: &Context) -> Answer<DataStat
         home: shown(&home),
         scope: reading(&home, &store, scope_status)?,
     })
+}
+
+/// The published trading day after last; None where the calendar has none, is not there or does not read.
+fn next_trading_day(home: &Path, last: i32) -> Option<Date> {
+    let calendar = TradingDays::read(home).ok().flatten()?;
+    calendar.after(last).first().copied().map(day_of)
 }
 
 fn version_info(doc: &VersionDoc) -> StatusVersionInfo {

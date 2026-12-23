@@ -28,13 +28,14 @@ fn edit(path: &Path, change: impl FnOnce(&mut Value)) {
 }
 
 /// Data the user, another program or WeQuant itself keeps in a data root, none of it a clean-up's.
-const KEPT: [&str; 22] = [
+const KEPT: [&str; 23] = [
     "strategies/s1/meta.json",
     "strategies/s1/1.json",
     "pools/p-00000001.json",
     "overrides/delisting.toml",
     "settings.json",
     "settings.damaged-1.json",
+    "trading_days.json",
     "raw/baostock/bars/2024.parquet",
     "cache/panel/1.bin",
     "runs/0123456789abcdef/meta.json",

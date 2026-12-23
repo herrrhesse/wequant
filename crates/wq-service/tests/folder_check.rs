@@ -145,6 +145,7 @@ fn a_manifest_that_cannot_be_read_makes_the_data_incomplete() {
 fn data_files_without_any_record_are_incomplete_and_say_both_reasons() {
     let path = folder("app-no-records");
     write(&path.join("axis/mine.bin"), b"x");
+    write(&path.join("trading_days.json"), b"{}");
     assert_eq!(check(&path).unwrap()["kind"], "other");
     write(&path.join(A_DATA_FILE), b"x");
     fs::create_dir_all(path.join("versions")).unwrap();

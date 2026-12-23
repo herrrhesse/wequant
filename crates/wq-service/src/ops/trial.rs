@@ -12,6 +12,7 @@ use super::data::{day_of, epoch_days, names_of, open};
 use super::expr::kind;
 use super::formula::NESTING_HINT;
 use super::homes::home;
+use super::known_days::{following, published};
 use super::panel::{finite, of_panel};
 use crate::Context;
 use crate::error::usage;
@@ -42,12 +43,14 @@ pub fn formula_trial(request: TrialRequest, context: &Context) -> Answer<Trial> 
         return Err(ranked());
     }
     let code = [request.code.0.clone()];
-    // TODO: once the App keeps a trading calendar, `after` is its next trading day (schedule.following): estimated, the
-    // week or month before a holiday has not ended. rows and open_period then leave app_only::DIFFERENT_FIELDS. A cache
-    // of such values has that day in its key: the last week of the same version differs with another calendar.
+    let after = match (request.period, store.calendar().last()) {
+        (Period::Week | Period::Month, Some(&last)) => Some(following(last, published(&home)?.as_ref()).0),
+        _ => None,
+    };
     let load = Load {
         start: request.anchor.map(epoch_days),
         codes: Some(&code),
+        after,
         ..Load::default()
     };
     let (rows, open_period) = of_panel(&home, &store, [Some("code"), Some("anchor")], |store| {
