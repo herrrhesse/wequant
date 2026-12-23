@@ -20,6 +20,7 @@ use crate::dtype::{Code, GridElement, code_bytes};
 use crate::encode::{TableData, grid_bytes, sha256_hex};
 use crate::error::{At, Error, Result, format_error};
 use crate::fields::{self, FIELDS};
+use crate::first_build::Parked;
 use crate::lock::WriteLock;
 use crate::name;
 use crate::read::{MANIFEST, Matrix, SecuritiesDoc, Security, Store, read_manifest, read_version, version_path};
@@ -78,11 +79,13 @@ pub(crate) enum Stop {
     Never,
     AfterFiles,
     AfterVersion,
+    /// build.json is gone, manifest.json is not there yet.
+    AfterBuildPlan,
 }
 
 /// The files a commit made that were not there before, deleted when dropped unless the commit is done.
 #[derive(Debug, Default)]
-struct Made(Vec<PathBuf>);
+pub(crate) struct Made(Vec<PathBuf>);
 
 impl Made {
     /// The files stay.
@@ -474,36 +477,56 @@ impl Writer {
             self.made.keep();
             return Err(Error::Invalid("stopped after the version file (test)".into()));
         }
-        // The marks carry over; then the roles move on as the new version and the time of its commit say (a
-        // candidate a new error-level issue rules out goes; one old enough becomes the reliable version).
-        let mut manifest = Manifest {
+        if stop == Stop::AfterBuildPlan {
+            Parked::take(&self.root);
+            self.made.keep();
+            return Err(Error::Invalid("stopped after build.json (test)".into()));
+        }
+        // The marks carry over; then the roles move on.
+        let manifest = Manifest {
             marks: self.manifest.as_ref().map(|m| m.marks.clone()).unwrap_or_default(),
             ruled_out: self.manifest.as_ref().map(|m| m.ruled_out.clone()).unwrap_or_default(),
             last_id: id,
             ..Manifest::new(id, current)
         };
-        let now = date::parse_timestamp(&doc.created_at).unwrap_or_else(date::now_seconds);
-        let mut moved = manifest.clone();
-        if crate::roles::step(&self.root, &mut moved, now).is_ok() {
-            manifest = moved;
-        }
-        if let Err(error) = write_manifest(&self.root, &manifest) {
-            // A network drive may refuse a rename it has done: the files are taken back only where that is ruled out.
-            match read_manifest(&self.root) {
-                Ok(found) if found.as_ref().map(|m| m.current) != Some(id) => return Err(error),
-                Ok(_) => {}
-                Err(_) => {
-                    self.made.keep();
-                    return Err(error);
-                }
-            }
-        }
-        self.made.keep();
+        let manifest = make_current(&self.root, manifest, &doc, &mut self.made)?;
         // The version is committed: a clean-up that fails now (a file it cannot read or list) leaves files behind
         // for the next writer, not a failed commit.
         let _ = collect(&self.root, Some(&manifest));
         Ok(id)
     }
+}
+
+/// Replace root's manifest.json, which makes doc's version, whose file is written, the current one: the one moment that
+/// commits it. The roles move on first, as the version and the time of its commit say (a candidate a new error-level
+/// issue rules out goes; one old enough becomes the reliable version). A first build's build.json goes before: a crash
+/// in between leaves a whole version 1, which [`crate::finish_first`] makes current. The manifest written.
+///
+/// On an error made's files are for its owner to take back, unless the version may be current.
+pub(crate) fn make_current(root: &Path, manifest: Manifest, doc: &VersionDoc, made: &mut Made) -> Result<Manifest> {
+    let now = date::parse_timestamp(&doc.created_at).unwrap_or_else(date::now_seconds);
+    let mut moved = manifest.clone();
+    let manifest = match crate::roles::step(root, &mut moved, now) {
+        Ok(_) => moved,
+        Err(_) => manifest,
+    };
+    let plan = Parked::take(root);
+    if let Err(error) = write_manifest(root, &manifest) {
+        // A network drive may refuse a rename it has done: the files are taken back only where that is ruled out.
+        match read_manifest(root) {
+            Ok(found) if found.as_ref().map(|m| m.current) != Some(doc.id) => {
+                plan.put_back(root);
+                return Err(error);
+            }
+            Ok(_) => {}
+            Err(_) => {
+                made.keep();
+                return Err(error);
+            }
+        }
+    }
+    made.keep();
+    Ok(manifest)
 }
 
 /// The rows of each calendar year, in order.
@@ -542,14 +565,15 @@ pub(crate) fn write_manifest(root: &Path, manifest: &Manifest) -> Result<()> {
     write_atomic(root, &root.join(MANIFEST), &text)
 }
 
-/// A content-addressed data file at rel: written unless a file of that name and size is already there. One of that name
-/// is not the writer's, whatever is in it.
+/// A content-addressed data file at rel: written unless it is already there with these bytes. One of that name is not the
+/// writer's, whatever is in it.
 fn store(root: &Path, (until, made): (&Until, &mut Made), rel: &str, bytes: &[u8]) -> Result<()> {
     if (until.0)() {
         return Err(Error::Stopped);
     }
     let path = root.join(rel);
-    if fs::metadata(&path).is_ok_and(|m| m.len() == bytes.len() as u64) {
+    let same_size = fs::metadata(&path).is_ok_and(|m| m.len() == bytes.len() as u64);
+    if same_size && fs::read(&path).is_ok_and(|found| found == bytes) {
         return Ok(());
     }
     let new = fs::symlink_metadata(&path).is_err_and(|error| error.kind() == ErrorKind::NotFound);

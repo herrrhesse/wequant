@@ -21,6 +21,7 @@ use crate::write::{Stop, VersionMeta, Writer};
 use crate::{Code, Error, code_bytes};
 
 mod clean;
+mod first_build;
 mod usage;
 
 thread_local! {
