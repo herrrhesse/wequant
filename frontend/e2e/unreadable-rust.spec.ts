@@ -1,5 +1,5 @@
 // Files that do not read, as wq-service itself answers for them (WQ_BACKEND=rust only): saved strategies, a strategy's
-// versions and an older data version, damaged in the App data directory scripts/e2e.mjs exports, which every test gets
+// versions, stock pools and an older data version, damaged in the App data directory scripts/e2e.mjs exports, which every test gets
 // back as it was. The fields are the App's own, so against Python flows.spec.ts and data.spec.ts give them from a route,
 // with every case; here the real fields and hints are shown.
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -20,15 +20,16 @@ function sandboxed(): { app: string; kept: string } {
   if (!app.startsWith(sandbox + sep)) throw new Error(`${app} is not in the run's sandbox ${sandbox}: nothing was deleted`);
   return { app, kept: join(scratch, "app-home-kept") };
 }
-/** What the tests change: the versions and what names them, and the strategies, of which each test starts with none. */
-const CHANGED = ["manifest.json", "versions", "strategies"];
+/** What the tests change: the versions and what names them, and the strategies and stock pools, of which each test starts
+ * with none. */
+const CHANGED = ["manifest.json", "versions", "strategies", "pools"];
 
 test.beforeEach(() => {
   const { app, kept } = sandboxed();
   rmSync(kept, { recursive: true, force: true });
   mkdirSync(kept, { recursive: true });
   for (const f of CHANGED) if (existsSync(join(app, f))) cpSync(join(app, f), join(kept, f), { recursive: true });
-  rmSync(join(app, "strategies"), { recursive: true, force: true });
+  for (const f of ["strategies", "pools"]) rmSync(join(app, f), { recursive: true, force: true });
 });
 
 test.afterEach(() => {
@@ -106,4 +107,26 @@ test("版本历史: an older version whose record does not read is named with wq
   await expect(block.getByText("版本 1", { exact: true })).toBeVisible();
   await expect(block.getByText("数据版本 1 的记录读不出来：当前数据不受影响，但下次更新数据会失败", { exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "版本历史", exact: true }).getByRole("button", { name: "导出" })).toHaveCount(1);
+});
+
+test("自定义名单: a strategy's pool whose file is damaged has wq-service's note, and its file and hint among those that do not open", async ({ page, request }) => {
+  const post = async (op: string, data: object) => (await request.post(`api/${op}`, { data })).json();
+  const codes = ["600030.SH", "600036.SH"];
+  const pool = await post("pools_save", { name: "坏了的", codes });
+  await post("pools_save", { name: "好的", codes });
+  const strategy = { pool: { stocks: { codes, pool_id: pool.id, pool_name: "坏了的" } }, factors: [{ name: "20 日涨跌幅", expr: { text: "C / REF(C, 20) - 1", period: "day" } }], top_n: 1 };
+  const { id } = await post("strategy_save", { strategy, name: "用坏了的池子" });
+  const file = join(sandboxed().app, "pools", `${pool.id}.json`);
+  writeFileSync(file, cut(readFileSync(file, "utf8")));
+  await page.goto(`#/strategy?id=${id}`);
+  const picker = page.locator(".pool-picker");
+  await expect(page.getByRole("list", { name: "提示" }).getByRole("listitem").filter({ hasText: "股票池" })).toHaveText(
+    "股票池现在读不出来：这个策略引用的股票池「坏了的」现在读不出来（它的文件坏了），没法比较名单有没有变化；策略仍用它自己存的那份名单",
+  );
+  await expect(picker.locator("option:checked")).toHaveText("坏了的（打不开）");
+  await expect(picker).not.toContainText(/股票池已有改动|已经删除|更新为最新名单/);
+  await picker.getByText("有 1 个股票池打不开", { exact: true }).click();
+  const { unreadable } = await post("pools_list", {});
+  expect(unreadable).toHaveLength(1);
+  await expect(picker.getByRole("list", { name: "打不开的股票池" }).getByRole("listitem")).toHaveText([`${pool.id}.json${unreadable[0].hint}`]);
 });

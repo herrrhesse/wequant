@@ -593,6 +593,8 @@ a.line:focus-visible { background: var(--soft2); outline: 2px solid var(--acc); 
 .list-tools { gap: 10px; min-height: 30px; }
 .check-all { gap: 6px; font-size: 13px; cursor: pointer; user-select: none; }
 .unreadable h3 { margin: 0; }
+.unreadable summary { cursor: pointer; }
+details.unreadable[open] ul { margin-top: 8px; }
 .unreadable ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
 .unreadable li { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .fold { align-self: flex-start; }

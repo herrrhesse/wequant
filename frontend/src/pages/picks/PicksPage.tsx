@@ -61,6 +61,16 @@ export function PicksPage({ route }: { route: PicksRoute }) {
   // Only with something to pick from: without it the page shows no decision day.
   const calendar = useCall("data_calendar", id || d ? {} : null);
   const saved = useCall("strategy_show", id ? { id, n: route.n } : null);
+  // What the selector says of a strategy it has no option for.
+  const unlisted = archivedIn
+    ? tx.archivedOption(archivedIn.name)
+    : unreadableIn
+      ? tx.unreadable.option(unreadableName(unreadableIn))
+      : list.isPending
+        ? tx.app.loading
+        : list.isError
+          ? (saved.data?.name ?? "（策略没有读出来）")
+          : "（没有这个策略）";
   const base: StrategySpec | null = d?.spec ?? saved.data?.strategy ?? null;
   const baseName = d?.name ?? saved.data?.name ?? "";
   const [variant, setVariant] = useState<StrategySpec | null>(null);
@@ -117,9 +127,9 @@ export function PicksPage({ route }: { route: PicksRoute }) {
             策略
             <select className="select" aria-label="策略" value={useDraft ? "__draft" : (id ?? "")} onChange={(e) => (e.target.value === "__draft" ? go({ draft: true }) : go({ id: e.target.value }))}>
               {stored && <option value="__draft">策略页的草稿：{stored.name}</option>}
-              {/* A link to a strategy no longer saved (deleted, or from elsewhere) or whose files do not read: the selector
-                  says so rather than show the draft. */}
-              {!useDraft && id && list.isSuccess && !active.some((s) => s.id === id) && <option value={id}>{archivedIn ? tx.archivedOption(archivedIn.name) : unreadableIn ? tx.unreadable.option(unreadableName(unreadableIn)) : "（没有这个策略）"}</option>}
+              {/* A strategy the list does not have (deleted, archived, from elsewhere, its files not read), or a list not
+                  read (yet): the selector says so, or it would show the draft, which is not what is picked from. */}
+              {!useDraft && !active.some((s) => s.id === id) && <option value={id ?? ""}>{unlisted}</option>}
               {active.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}
