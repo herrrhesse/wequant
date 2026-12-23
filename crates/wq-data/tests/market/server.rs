@@ -74,7 +74,7 @@ impl Exchange {
         asked: &Asked,
         watch: Arc<dyn Watch>,
     ) -> Result<build::Outcome, Failure> {
-        build(&home.root, self.server.config(), asked, || now, watch)
+        build(&home.root, self.server.config(), asked, || now, watch, |_| ())
     }
 
     /// Seven o'clock in Shanghai on day t.

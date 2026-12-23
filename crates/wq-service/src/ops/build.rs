@@ -96,9 +96,11 @@ pub fn data_build(request: BuildRequest, context: &Context) -> Answer<BuildResul
                 return Err(no_data(&asked.scope));
             }
             let clock = || update::now(context);
-            let outcome = build(&home, update::source(context), &asked, clock, Job::of(context));
+            let mut pool = Ok(None);
+            let save = |was: Option<&Before>| pool = saved_pool(&home, &built_of(was, &asked), context);
+            let outcome = build(&home, update::source(context), &asked, clock, Job::of(context), save);
             let outcome = outcome.map_err(|failure| failed(&home, failure, "建库"))?;
-            made(&home, asked, outcome, context)?
+            made(&home, &asked, outcome, pool)?
         }
         Err(error) => return Err(unlocated(unreadable(&home, &error))),
     };
@@ -150,7 +152,7 @@ fn nothing(status: BuildStatus) -> BuildResult {
 }
 
 /// What a build came to: the data as it is now, the days added after it included.
-fn made(home: &Path, asked: Asked, outcome: Outcome, context: &Context) -> Answer<BuildResult> {
+fn made(home: &Path, asked: &Asked, outcome: Outcome, pool: Result<Option<String>, String>) -> Answer<BuildResult> {
     let mut result = BuildResult {
         requests: outcome.requests as i64,
         ..nothing(BuildStatus::NotPublished)
@@ -163,22 +165,12 @@ fn made(home: &Path, asked: Asked, outcome: Outcome, context: &Context) -> Answe
         result.text = text.join("。");
         return Ok(result);
     }
-    let asked = match outcome.completed {
-        Some(was) => {
-            text.extend(completed(&was, &asked));
-            Asked {
-                scope: was.scope.unwrap_or(asked.scope),
-                pool_name: was.pool_name.or(asked.pool_name),
-                ..asked
-            }
-        }
-        None => asked,
-    };
+    let was = outcome.completed.as_ref();
+    text.extend(was.and_then(|was| completed(was, asked)));
     let store = open(home, None)?;
     let (range, data) = reading(home, &store, |store| Ok((trading_range(store)?, Data::of(store)?)))?;
-    text.extend(missing(&asked.scope, &data));
+    text.extend(missing(&built_of(was, asked).scope, &data));
     text.extend(later(home, outcome.since));
-    let pool = saved_pool(home, &asked, context);
     text.extend(pool.as_ref().err().cloned());
     Ok(BuildResult {
         status: BuildStatus::Built,
@@ -192,6 +184,16 @@ fn made(home: &Path, asked: Asked, outcome: Outcome, context: &Context) -> Answe
         text: text.join("。"),
         ..result
     })
+}
+
+/// What the version is of: where it was the build's before, what that one was asked for, as far as it can be told.
+fn built_of(was: Option<&Before>, asked: &Asked) -> Asked {
+    let was = was.cloned().unwrap_or_default();
+    Asked {
+        years: was.years.unwrap_or(asked.years),
+        scope: was.scope.unwrap_or_else(|| asked.scope.clone()),
+        pool_name: was.pool_name.or_else(|| asked.pool_name.clone()),
+    }
 }
 
 fn restarted(why: Restarted) -> &'static str {

@@ -128,21 +128,21 @@ fn a_data_root_with_data_is_not_built_again() {
 fn job_in_its_update(test: &str) -> (Setup, Value) {
     let mut setup = Setup::new(test);
     setup.context.fresh.now = || "2026-01-06T11:00:00+00:00".into();
-    const BARS: &str = "query_history_k_data_plus";
     setup
         .server
         .fault(Fault::new(BARS, Action::Stall).with_field("2026-01-06"));
     let request = listed(&["600000.SH", "002001.SZ"]);
     let id = setup.start(request);
-    waited(|| {
-        let requests = setup.server.requests();
-        let of_the_day = |request: &&Received| request.fields.iter().any(|field| field == "2026-01-06");
-        requests
-            .iter()
-            .filter(of_the_day)
-            .any(|request| request.method() == BARS)
-    });
+    waited(|| of_tuesday(&setup.server.requests()));
     (setup, id)
+}
+
+const BARS: &str = "query_history_k_data_plus";
+
+/// Whether that day's bars were asked for.
+fn of_tuesday(requests: &[Received]) -> bool {
+    let day = |request: &&Received| request.fields.iter().any(|field| field == "2026-01-06");
+    requests.iter().filter(day).any(|request| request.method() == BARS)
 }
 
 /// The job once it has ended, and the text of its result.
@@ -158,6 +158,33 @@ fn built_all_the_same(setup: &Setup, id: &Value) {
     let text = result["text"].as_str().unwrap();
     assert!(text.contains("没有补上") && text.contains("下次更新"), "{text}");
     assert!(result["pool_id"].is_string(), "{result}");
+}
+
+/// Closing the window waits seconds for a job, and the days since may take minutes.
+#[test]
+fn the_stocks_listed_are_a_pool_before_the_days_since_are_asked_for() {
+    let pools = |setup: &Setup| setup.ask("pools_list", json!({}))["rows"].clone();
+    let (setup, id) = job_in_its_update("build-pool-early");
+    assert_eq!(pools(&setup)[0]["name"], "首次建库名单");
+    setup.ask("jobs_cancel", id.clone());
+    built_all_the_same(&setup, &id);
+
+    // the same for a version that only lacks its last step
+    for left in ["manifest.json", "pools"] {
+        let path = setup.home.join(left);
+        fs::remove_file(&path).or_else(|_| fs::remove_dir_all(&path)).unwrap();
+    }
+    let sent = setup.server.requests().len();
+    let id = setup.start(listed(&["600000.SH"]));
+    waited(|| of_tuesday(&setup.server.requests()[sent..]));
+    let found = pools(&setup);
+    assert_eq!(
+        (&found[0]["name"], found[0]["count"].as_i64()),
+        (&json!("首次建库名单"), Some(2)),
+        "{found}"
+    );
+    setup.ask("jobs_cancel", id.clone());
+    built_all_the_same(&setup, &id);
 }
 
 #[test]

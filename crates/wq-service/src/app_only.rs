@@ -161,7 +161,8 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
         "text",
         "what a page says of a build besides its status: listed stocks BaoStock has no data of, the days since that \
          are not added and why, the build before that was completed instead, downloads that were not used, a stock \
-         pool that was not saved. Python says nothing of the first, and has none of the others",
+         pool that was not saved. Python says nothing of the first, and fails where one is of the Beijing exchange \
+         (DIFFERENT_ANSWERS); it has none of the others",
     ),
     (
         "BuildEstimate",
@@ -581,8 +582,9 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     ),
     (
         "no_data",
-        "data build of a list of stocks of the Beijing exchange alone, of which BaoStock has no data: the App refuses \
-         it before it connects; Python asks BaoStock for each and answers not_published",
+        "data build of a list with a stock of the Beijing exchange, of which BaoStock has no data, fails Python \
+         (INTERNAL), whatever else is asked for: the App refuses a list of such stocks alone before it connects, and \
+         builds any other without them, its text naming them",
     ),
     (
         "no_data",

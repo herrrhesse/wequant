@@ -123,13 +123,16 @@ pub fn without_data(scope: &Scope) -> Vec<&str> {
 }
 
 /// Build root's first version, or go on with the build cut short before; then add the days since. clock says what time
-/// it is, in seconds since 1970. Root has no manifest.json, and what is there is a first build's or no data.
+/// it is, in seconds since 1970. Root has no manifest.json, and what is there is a first build's or no data. built is
+/// called once, when the version is there and none of the days since: with what it was asked for, where that is not
+/// asked.
 pub fn build(
     root: &Path,
     config: Config,
     asked: &Asked,
     clock: impl Fn() -> i64,
     watch: Arc<dyn Watch>,
+    built: impl FnOnce(Option<&Before>),
 ) -> Result<Outcome> {
     fs::create_dir_all(root).map_err(|source| Error::Io {
         path: root.into(),
@@ -171,6 +174,7 @@ pub fn build(
         };
     }
     if outcome.version.is_some() {
+        built(outcome.completed.as_ref());
         let after = Arc::new(After {
             from: pace.done(),
             watch,
