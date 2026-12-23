@@ -34,10 +34,11 @@
 // In the release shape a second serve runs on an empty folder (WQ_EMPTY_URL) for the first-run setup.
 // No run reaches BaoStock. Python: e2e/no-baostock, whose baostock only raises, comes first on the PYTHONPATH of every
 // program the run starts, and so of the workers a serve starts for its jobs; the run stops when Python finds another
-// baostock. The Rust version: the run stops unless wq says that it cannot connect (`wq source-check`).
+// baostock. The Rust version: the run stops unless wq says that it cannot connect (`wq source-check`); the updates of
+// e2e/update-rust.spec.ts ask `wq fake-baostock`, on this computer.
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, resolve } from "node:path";
@@ -340,6 +341,8 @@ try {
     checkNoRealServer();
     const app = resolve(sandbox, "app-home");
     run(`${quote(cfg.uv)} run --frozen python -m tools.app_export.export --home ${quote(cfg.home)} --out ${quote(app)}`, repo);
+    const fresh = resolve(sandbox, "app-fresh"); // as exported: a test that changes the data takes a copy of its own
+    cpSync(app, fresh, { recursive: true });
     // The App's own folders (program, settings): refused as data roots with what is inside them.
     const own = ["app-program", "app-config"].map((d) => resolve(sandbox, d));
     for (const d of own) mkdirSync(d, { recursive: true });
@@ -355,7 +358,7 @@ try {
     const home = { HOME: userHome, USERPROFILE: userHome, WEQUANT_HOME: "" };
     start("bridge-empty", bridgeCmd(null, emptyPort, emptySettingsFile, own), root, { ...settingsOf(emptySettings), ...home });
     empty = `http://127.0.0.1:${emptyPort}/`;
-    Object.assign(rustEnv, { WQ_RUST_APP_HOME: app, WQ_RUST_USER_HOME: userHome, WQ_RUST_SETTINGS_EMPTY: emptySettingsFile, WQ_RUST_PROTECTED: own.join(delimiter) });
+    Object.assign(rustEnv, { WQ_RUST_WQ: cfg.wq, WQ_RUST_APP_HOME: app, WQ_RUST_APP_FRESH: fresh, WQ_RUST_USER_HOME: userHome, WQ_RUST_SETTINGS_EMPTY: emptySettingsFile, WQ_RUST_PROTECTED: own.join(delimiter) });
     await waitFor(`http://127.0.0.1:${cfg.apiPort}/`);
     await waitFor(empty);
     log(`rust: ${ported.length} operations ported (wq ops): ${ported.join(", ")}`);
