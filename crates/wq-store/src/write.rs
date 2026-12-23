@@ -565,15 +565,16 @@ pub(crate) fn write_manifest(root: &Path, manifest: &Manifest) -> Result<()> {
     write_atomic(root, &root.join(MANIFEST), &text)
 }
 
-/// A content-addressed data file at rel: written unless it is already there with these bytes. One of that name is not
-/// the writer's, whatever is in it.
+/// A content-addressed data file at rel: written unless it is already there with these bytes, or in this size where it
+/// does not read now: Windows replaces no file another program has open. One of that name is not the writer's, whatever
+/// is in it.
 fn store(root: &Path, (until, made): (&Until, &mut Made), rel: &str, bytes: &[u8]) -> Result<()> {
     if (until.0)() {
         return Err(Error::Stopped);
     }
     let path = root.join(rel);
     let same_size = fs::metadata(&path).is_ok_and(|m| m.len() == bytes.len() as u64);
-    if same_size && fs::read(&path).is_ok_and(|found| found == bytes) {
+    if same_size && fs::read(&path).map_or(true, |found| found == bytes) {
         return Ok(());
     }
     let new = fs::symlink_metadata(&path).is_err_and(|error| error.kind() == ErrorKind::NotFound);
