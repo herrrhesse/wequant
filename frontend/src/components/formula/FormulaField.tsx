@@ -95,7 +95,16 @@ function Trial({ text, period }: { text: string; period: FormulaPeriod }) {
   const [asked, setAsked] = useState<{ text: string; period: FormulaPeriod; code: string; start: string | null; end: string | null } | null>(null);
   const trial = useCall("formula_trial", asked ? { ...asked, max_bars: 1000 } : null);
   const r = trial.data;
-  const bar = L.periodName(period) || "";
+  // The answer stays until 试算 is pressed again: it is labelled by its own period, and what was changed since is said.
+  const shown = r?.period ?? period;
+  const changed = asked
+    ? [
+        asked.text !== text && "公式",
+        asked.period !== period && "周期",
+        asked.code !== stock?.code && "股票",
+        (asked.start !== (start || null) || asked.end !== (end || null)) && "日期",
+      ].filter(Boolean)
+    : [];
   const columns: TrialColumn[] = [
     { key: "$close", label: "C（后复权）" },
     ...(r?.rows.some((x) => x.tdx) ? [{ key: "$tdx", label: "收盘（前复权，对通达信）" }] : []),
@@ -127,16 +136,21 @@ function Trial({ text, period }: { text: string; period: FormulaPeriod }) {
           试算
         </button>
       </div>
+      {changed.length > 0 && !trial.isFetching && (
+        <span className="small warn-text" role="note">
+          {changed.join("、")}改过了：下面还是改之前的结果，请重新试算。
+        </span>
+      )}
       {trial.isError && <Problem error={trial.error} />}
       {trial.isFetching && <span className="note">正在试算…</span>}
       {r && !trial.isFetching && (
         <>
           <span className="small">
             {r.name ? `${r.name} ` : ""}
-            {r.code} · {bar} · 数据版本 {r.data_version_name}
-            {r.open_period ? ` · 本${period === "month" ? "月" : "周"}还没结束（目前到 ${r.open_period}），没有列出来` : ""}
+            {r.code} · {L.periodName(shown)} · 数据版本 {r.data_version_name}
+            {r.open_period ? ` · 本${shown === "month" ? "月" : "周"}还没结束（目前到 ${r.open_period}），没有列出来` : ""}
           </span>
-          <TrialTable columns={columns} rows={rows} dateLabel={period === "day" ? "日期" : `${period === "month" ? "月" : "周"}最后交易日`} spanLabel={period === "day" ? undefined : "起止"} />
+          <TrialTable columns={columns} rows={rows} dateLabel={shown === "day" ? "日期" : `${shown === "month" ? "月" : "周"}最后交易日`} spanLabel={shown === "day" ? undefined : "起止"} />
         </>
       )}
     </section>
