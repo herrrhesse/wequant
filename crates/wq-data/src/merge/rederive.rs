@@ -65,13 +65,22 @@ impl Plan {
         &self.reason
     }
 
-    /// How many bars the version has of each index on some days.
-    pub fn index_rows(&self, days: &[i32]) -> BTreeMap<String, usize> {
-        let mut found = BTreeMap::new();
-        for (index, _) in self.index_bars.keys().filter(|(_, day)| days.contains(day)) {
-            *found.entry(index.clone()).or_default() += 1;
+    /// How many bars of each index base has not.
+    pub fn index_bars_added(&self, base: &Store) -> Result<BTreeMap<String, usize>> {
+        let before = indexes::stored(base)?;
+        let mut added = BTreeMap::new();
+        for (index, _) in self.index_bars.keys().filter(|key| !before.contains_key(*key)) {
+            *added.entry(index.clone()).or_default() += 1;
         }
-        found
+        Ok(added)
+    }
+
+    /// The indexes that have bars, but none on the version's last day.
+    pub fn indexes_behind(&self) -> Vec<String> {
+        let mut last: BTreeMap<&str, i32> = BTreeMap::new();
+        last.extend(self.index_bars.keys().map(|(index, day)| (index.as_str(), *day)));
+        let behind = last.into_iter().filter(|(_, day)| Some(day) != self.calendar.last());
+        behind.map(|(index, _)| index.to_string()).collect()
     }
 
     /// How many codes the plan gives another delisting than base does (a code new to the axis counts when it has one).

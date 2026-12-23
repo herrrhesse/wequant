@@ -1,55 +1,55 @@
 // The data status strip under the top bar, on every page: the local latest trading day, the data version's display
 // name, how many data problems wait for a decision and "更新到今天" (a background job with progress and cancel).
 // The button shows only when the backend says an update is due (data status update_due). While an older data
-// version is in use, a notice above the strip says so and goes back to the newest in one click.
-import { jobView } from "../api/jobstate";
+// version is in use, a notice above the strip says so and goes back to the newest in one click. Jobs are the data folder
+// in use's; one going on in another folder has a line of its own.
+import { CARRIES_ON, DOWNLOADS, jobView } from "../api/jobstate";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 import { unread, useCall, useCallMutation } from "../api/client";
-import { cancelJob, finished, useJob } from "../api/jobs";
+import { finished, useJob, useJobs, useOwnJob } from "../api/jobs";
 import { about, fillYears } from "./JobBar";
 import type { JobInfo, UpdateResult } from "../api/types.gen";
 import { localTime } from "../format";
 import { Help } from "./Help";
 import { LabelsFailed, Problem, ReadFailed, ReadFailedLine } from "./Problem";
+import { StopJob } from "./StopJob";
 import { useLabels, type LabelBook } from "../labels";
 import { href } from "../router";
 import { tx, weekday } from "../text";
 
 const FILLS = ["data_backfill", "data_extend"];
 
-function outcome(L: LabelBook, r: UpdateResult): string {
-  return L.updateStatus(r.status, { days: r.days.length, last_day: r.days[r.days.length - 1] ?? null, waiting: r.waiting, proposed: r.proposed, unresolved: r.unresolved });
-}
-
 export function StatusBar({ right }: { right?: ReactNode }) {
   const L = useLabels();
   const client = useQueryClient();
   const status = useCall("data_status", {});
   const pending = useCall("data_resolve_list", { status: "proposed", limit: 1 });
-  const jobs = useCall("jobs_list", {}, { staleTime: 0 });
+  const { list: jobs, here, mine, elsewhere } = useJobs();
   const labels = useCall("labels", {});
   const setup = useCall("setup_status", {});
-  const running = jobs.data?.jobs.find((j) => j.kind === "data_update" && !finished(j)) ?? null;
+  const running = mine.find((j) => j.kind === "data_update" && !finished(j)) ?? null;
   const [jobId, setJobId] = useState<number | null>(null);
   // Data filling in behind, one at a time on BaoStock: the earlier history (after a first build, or started on the data
   // page) or more stocks (扩大数据范围); the running one before one waiting its turn.
-  const fills = jobs.data?.jobs.filter((j) => FILLS.includes(j.kind) && !finished(j)) ?? [];
+  const fills = mine.filter((j) => FILLS.includes(j.kind) && !finished(j));
   const filling = fills.find((j) => j.state === "running") ?? fills[0] ?? null;
-  const fill = useJob(filling?.id ?? null);
-  const job = useJob(jobId ?? running?.id ?? null);
+  const fill = useOwnJob(null, filling?.id ?? null, here);
+  const job = useOwnJob(jobId, running?.id ?? null, here);
   const result = useCall("jobs_result", job?.state === "succeeded" && job.kind === "data_update" ? { id: job.id } : null);
   const out = result.data && "status" in result.data ? (result.data as UpdateResult) : null;
   const begin = useCallMutation("jobs_start", ["jobs_list"]);
   const [, rerender] = useState(0);
+  const read = out !== null || result.isError; // done, also when what it did does not read
   useEffect(() => {
-    if (!out) return;
+    if (!read) return;
     void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "jobs_result" });
     rerender((n) => n + 1);
-  }, [out, client]);
+  }, [read, client]);
   const s = status.data;
   const active = jobView(job).active;
   const canUpdate = !!s && !active && s.update_due === true;
+  const downloading = (!!fill && !finished(fill)) || elsewhere.some((j) => DOWNLOADS.includes(j.kind) && !finished(j));
   const back = useCallMutation("data_use_version", []);
   return (
     <>
@@ -113,9 +113,7 @@ export function StatusBar({ right }: { right?: ReactNode }) {
               <span style={{ width: `${Math.round(job.fraction * 100)}%` }} />
             </span>
             <span className="num small b">{Math.round(job.fraction * 100)}%</span>
-            <button type="button" className="btn sm ghost" onClick={() => void cancelJob(job.id)}>
-              取消
-            </button>
+            <StopJob key={job.id} job={job} label="取消" className="btn sm ghost" />
           </>
         )}
         {fill && !finished(fill) && (
@@ -128,19 +126,18 @@ export function StatusBar({ right }: { right?: ReactNode }) {
               <span style={{ width: `${Math.round(fill.fraction * 100)}%` }} />
             </span>
             <span className="num small b">{Math.round(fill.fraction * 100)}%</span>
-            <button type="button" className="btn sm ghost" onClick={() => void cancelJob(fill.id)}>
-              暂停
-            </button>
+            <StopJob key={fill.id} job={fill} label="暂停" className="btn sm ghost" />
           </span>
         )}
-        {!active && out && <span className={out.ok ? "small ok" : "small warn-text"}>{outcome(L, out)}</span>}
+        {!active && out && (out.status === "rejected" ? <Rejected out={out} /> : <span className={out.ok ? "small ok" : "small warn-text"}>{out.text}</span>)}
+        {!active && result.isError && <Problem error={result.error} />}
         {!active && job && job.kind === "data_update" && job.state === "failed" && <UpdateFailed job={job} L={L} />}
         {canUpdate && (
           <button
             type="button"
             className="btn acc"
-            disabled={begin.isPending || (!!fill && !finished(fill))}
-            title={fill && !finished(fill) ? "后台正在下载数据，BaoStock 一次只允许一个连接；暂停后再更新" : undefined}
+            disabled={begin.isPending || downloading}
+            title={downloading ? "后台正在下载数据，BaoStock 一次只允许一个连接；暂停后再更新" : undefined}
             onClick={() =>
               begin.mutateAsync({ kind: "data_update", request: {} }).then(
                 (j) => setJobId(j.id),
@@ -155,8 +152,63 @@ export function StatusBar({ right }: { right?: ReactNode }) {
         {canUpdate && begin.isError && <Problem error={begin.error} />}
         {right}
       </div>
+      <Elsewhere jobs={elsewhere} />
     </section>
     </>
+  );
+}
+
+/** Jobs of any kind going on in another data folder, one line: the one running (or next to run), its folder, how far it
+ * is and a button that stops it; how many more wait. Paused from here, it is carried on from its own folder. */
+function Elsewhere({ jobs }: { jobs: JobInfo[] }) {
+  const L = useLabels();
+  const left = jobs.filter((j) => !finished(j)).sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+  const at = left[0] ?? null;
+  const live = useJob(at?.id ?? null);
+  const job = live ?? at;
+  const [stopped, setStopped] = useState<number | null>(null);
+  const paused = jobs.find((j) => j.id === stopped && j.state === "cancelled");
+  const name = (j: JobInfo) => L.name("job_kinds", j.kind);
+  const folder = (j: JobInfo) => (
+    <span className="path" translate="no">
+      {j.home}
+    </span>
+  );
+  return (
+    <>
+      {job && !finished(job) && (
+        <span className="row small sub status-elsewhere" role="status" aria-label="另一个数据文件夹的任务">
+          <span>
+            {job.state === "queued" ? `另一个数据文件夹的${name(job)}在排队` : `另一个数据文件夹正在${name(job)} · ${Math.round(job.fraction * 100)}%`}
+          </span>
+          {folder(job)}
+          <StopJob key={job.id} job={job} label={CARRIES_ON.includes(job.kind) ? "暂停" : "取消"} className="btn sm ghost" onStop={() => setStopped(job.id)} />
+          {left.length > 1 && <span>还有 {left.length - 1} 个在等</span>}
+        </span>
+      )}
+      {paused && (
+        <span className="row small sub status-elsewhere" role="status" aria-label="另一个数据文件夹停下的任务">
+          <span>
+            {CARRIES_ON.includes(paused.kind) ? "已暂停。要继续，请先在数据页改用 " : `已取消${name(paused)}：`}
+            {folder(paused)}
+          </span>
+        </span>
+      )}
+    </>
+  );
+}
+
+/** An update that took nothing, as the rows BaoStock sent did not pass the checks: said as a failure, with what is wrong. */
+function Rejected({ out }: { out: UpdateResult }) {
+  return (
+    <div className="problem" role="alert">
+      <strong>{out.text}</strong>
+      <ul className="serrors">
+        {out.problems.map((problem) => (
+          <li key={problem}>{problem}</li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

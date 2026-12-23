@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use wq_source::Table;
+use wq_store::date::parse_iso;
 use wq_store::roles::Issue;
 use wq_store::{Code, TableData, code_bytes, code_str};
 
@@ -29,6 +30,28 @@ pub struct IndexBar {
     pub prices: [i32; 4],
     pub volume: i64,
     pub amount: f64,
+}
+
+/// The days of a calendar an index lacks a bar of, from its first bar on (every day, without one): BaoStock may have
+/// them by now.
+pub fn lacking(bars: &Bars, index: &str, calendar: &[i32]) -> Vec<i32> {
+    let has = |day: &i32| bars.contains_key(&(index.to_string(), *day));
+    let first = calendar.iter().position(has).unwrap_or(0);
+    calendar[first..].iter().filter(|day| !has(day)).copied().collect()
+}
+
+/// The days a merge reads an index's bars on, ascending: its own days and those before them the index lacks.
+pub fn wanted(bars: &Bars, index: &str, calendar: &[i32], days: &[i32]) -> Vec<i32> {
+    let mut wanted = [&lacking(bars, index, calendar), days].concat();
+    wanted.sort_unstable();
+    wanted
+}
+
+/// Whether an issue is of an index bar that is there now and was not before.
+pub fn is_filled(issue: &Issue, before: &Bars, now: &Bars) -> bool {
+    let day = parse_iso(&issue.date).filter(|_| issue.table == "index_bars");
+    let bar = day.map(|day| (issue.code.clone(), day));
+    bar.is_some_and(|bar| now.contains_key(&bar) && !before.contains_key(&bar))
 }
 
 /// The index's bars on days, by date; the issues of the rows dropped.
@@ -131,4 +154,41 @@ pub fn table(bars: &Bars) -> wq_store::Result<TableData> {
         .column("close", &column(3))?
         .column("volume", &bars.values().map(|b| b.volume).collect::<Vec<_>>())?
         .column("amount", &bars.values().map(|b| b.amount).collect::<Vec<_>>())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn on(days: impl IntoIterator<Item = i32>) -> Bars {
+        let bar = |date| IndexBar {
+            date,
+            prices: [1; 4],
+            volume: 1,
+            amount: 1.0,
+        };
+        let keyed = |day| (("000300.SH".to_string(), day), bar(day));
+        days.into_iter().map(keyed).collect()
+    }
+
+    #[test]
+    fn an_index_lacks_no_day_before_its_first_bar() {
+        let bars = on([12, 14]);
+        assert_eq!(lacking(&bars, "000300.SH", &[10, 11, 12, 13, 14, 15]), [13, 15]);
+        assert_eq!(lacking(&bars, "000905.SH", &[10, 11]), [10, 11]); // without a bar: every day
+    }
+
+    #[test]
+    fn a_day_merged_between_others_is_read_with_the_days_lacking_after_it() {
+        assert_eq!(wanted(&on([10, 12]), "000300.SH", &[10, 12, 13], &[11]), [11, 13]);
+    }
+
+    /// A member list's issue has the index's code and a day of it too.
+    #[test]
+    fn a_bar_filled_in_ends_the_issues_of_index_bars_alone() {
+        let of = |table| issue(table, "000300.SH", 11, "kind", "action", None, "source");
+        let (before, now) = (on([10]), on([10, 11]));
+        assert!(is_filled(&of("index_bars"), &before, &now));
+        assert!(!is_filled(&of("index_members"), &before, &now));
+    }
 }

@@ -185,7 +185,8 @@ pub fn plan(store: &Store, raw: &RawInput, params: &Params) -> Result<Plan> {
     if let Some(basic) = &raw.stock_basic {
         record.extend(names::apply(&mut securities, &axis, basic, last_day, &source));
     }
-    let (index_bars, index_issues) = index_bars(store, raw, &days, &source)?;
+    let index_bars_before = indexes::stored(store)?;
+    let (index_bars, index_issues) = index_bars(&index_bars_before, raw, (store.calendar(), &days), &source);
     record.extend(index_issues.into_iter().chain(member_issues));
     let merged_row = |row: usize, _: usize| rows.binary_search(&row).is_ok();
     preclose::derive(
@@ -225,7 +226,9 @@ pub fn plan(store: &Store, raw: &RawInput, params: &Params) -> Result<Plan> {
         members,
         overrides,
     };
-    let base = Base::of(store)?;
+    let mut base = Base::of(store)?;
+    base.issues
+        .retain(|issue| !indexes::is_filled(issue, &index_bars_before, &merged.index_bars));
     let written = Written {
         rows: &rows,
         ranges: None,
@@ -686,16 +689,28 @@ fn check_fields<'a>(
     Ok(())
 }
 
-/// meta/index_bars after the merge: the version's bars and each index's bars on the days; the rows dropped.
-fn index_bars(store: &Store, raw: &RawInput, days: &[i32], source: &str) -> Result<(indexes::Bars, Vec<Issue>)> {
-    let mut bars = indexes::stored(store)?;
-    let mut issues = Vec::new();
+/// The trading days of store's version an index lacks a bar of, from its first bar on: an update asks for its bars from
+/// the first of them on.
+pub(crate) fn index_lacks(store: &Store, index: &str) -> Result<Vec<i32>> {
+    Ok(indexes::lacking(&indexes::stored(store)?, index, store.calendar()))
+}
+
+/// meta/index_bars after the merge: the version's bars (before), each index's bars on the days and on those of the
+/// version's calendar that it lacks; the rows dropped.
+fn index_bars(
+    before: &indexes::Bars,
+    raw: &RawInput,
+    (calendar, days): (&[i32], &[i32]),
+    source: &str,
+) -> (indexes::Bars, Vec<Issue>) {
+    let (mut bars, mut issues) = (before.clone(), Vec::new());
     for (index, table) in &raw.index_bars {
-        let (found, dropped) = indexes::bars(index, table, days, source);
+        let wanted = indexes::wanted(before, index, calendar, days);
+        let (found, dropped) = indexes::bars(index, table, &wanted, source);
         bars.extend(found.into_iter().map(|(day, bar)| ((index.clone(), day), bar)));
         issues.extend(dropped);
     }
-    Ok((bars, issues))
+    (bars, issues)
 }
 
 /// meta/members after the merge, each index's lists applied in turn; the lists' issues.

@@ -17,7 +17,7 @@ use wq_store::delistings::{OVERRIDES, overrides_bytes};
 
 use super::data::{damaged, day_of, open};
 use super::homes::home;
-use super::labels::update_text;
+use super::labels::{SCOPES, update_text};
 use crate::Context;
 use crate::error::{Closed, closed, usage};
 use crate::files::{Why, failure};
@@ -113,6 +113,15 @@ fn more(home: &Path, outcome: Outcome) -> Vec<String> {
     }
     if outcome.joined > 0 {
         more.push(format!("另外补上了 {} 只新调入成分股的历史", outcome.joined));
+    }
+    for index in &outcome.indexes_behind {
+        let name = SCOPES
+            .iter()
+            .find(|(code, ..)| code == index)
+            .map_or(index.as_str(), |scope| scope.1);
+        more.push(format!(
+            "{name}最后一天的日线 BaoStock 还没有给，更新下一个交易日时会再取"
+        ));
     }
     if let Some(failure) = outcome.unfinished {
         more.push(format!(
@@ -318,11 +327,13 @@ mod tests {
             home,
             Outcome {
                 joined: 7,
+                indexes_behind: vec!["000905.SH".into()],
                 unfinished: Some(Failure::Stopped),
                 ..Outcome::default()
             },
         );
-        assert!(told[0].contains('7') && told[1].contains(&causes[0]), "{told:?}");
+        assert!(told[0].contains('7') && told[1].contains("中证500"), "{told:?}");
+        assert!(told[2].contains(&causes[0]), "{told:?}");
         assert_eq!(BTreeSet::from(causes).len(), 5);
         assert!(more(home, Outcome::default()).is_empty());
     }

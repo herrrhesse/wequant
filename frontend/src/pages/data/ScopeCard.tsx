@@ -3,15 +3,15 @@
 // backend's count and time for each choice, and runs in the background (status bar and here; pause and carry on:
 // what was committed stays). Going further back in time is the history backfill, which stops, with the backend's
 // reason, where an index's member list ends.
-import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useCall, useCallMutation } from "../../api/client";
-import { cancelJob, finished, useJob } from "../../api/jobs";
+import { finished, useJobs, useOwnJob, useReadAgain } from "../../api/jobs";
 import type { BackfillFloor, DataScope, ExtendEstimate, JobInfo } from "../../api/types.gen";
 import { historyStop, stopNote, stopYear } from "../../components/history";
 import { useScopes } from "../../components/IndexSeg";
 import { about, fillYears, JobBar } from "../../components/JobBar";
 import { Problem } from "../../components/Problem";
+import { StopJob } from "../../components/StopJob";
 import { show } from "../../format";
 import { useLabels } from "../../labels";
 import { DEFAULT_PICK, OwnList, type Pick, SCOPE_INDEXES, scopeOf } from "../setup/Scope";
@@ -23,6 +23,14 @@ export function fillLabel(job: JobInfo, back = "2000"): string {
   return `后台补齐更早的历史（到 ${back} 年）${years ? ` · 正在补 ${years}` : ""}`;
 }
 
+/** The jobs of a kind to show: the one going, and the newest if it was paused (carrying on is offered in this card, never
+ * in the status bar). */
+function goingOrPaused(jobs: JobInfo[], kind: string): number | null {
+  const own = jobs.filter((j) => j.kind === kind);
+  const newest = own.reduce<JobInfo | null>((a, j) => (!a || j.id > a.id ? j : a), null);
+  return own.find((j) => !finished(j))?.id ?? (newest?.state === "cancelled" ? newest.id : null);
+}
+
 const month = (d: string) => d.slice(0, 7);
 
 function useExtendEstimate(scope: DataScope | null) {
@@ -32,23 +40,14 @@ function useExtendEstimate(scope: DataScope | null) {
 export function ScopeCard({ first, open }: { first: string | null; open?: boolean }) {
   const status = useCall("data_status", {});
   const scope = status.data?.scope ?? null;
-  const jobs = useCall("jobs_list", {}, { staleTime: 0 });
-  // The extension running, else the newest one if it was paused (carrying on is offered here, never in the status bar).
-  const extends_ = jobs.data?.jobs.filter((j) => j.kind === "data_extend") ?? [];
-  const running = extends_.find((j) => !finished(j)) ?? null;
-  const newest = extends_.reduce<JobInfo | null>((a, j) => (!a || j.id > a.id ? j : a), null);
+  const { here, mine } = useJobs();
   const [jobId, setJobId] = useState<number | null>(null);
-  const job = useJob(jobId ?? running?.id ?? (newest?.state === "cancelled" ? newest.id : null));
+  const job = useOwnJob(jobId, goingOrPaused(mine, "data_extend"), here);
+  useReadAgain(job, jobId);
   const [choosing, setChoosing] = useState(!!open);
   const begin = useCallMutation("jobs_start", ["jobs_list"]);
   const ref = useRef<HTMLElement>(null);
-  const client = useQueryClient();
   const active = !!job && !finished(job);
-  // Each committed segment is a new data version: when the job ends, every page reads the newest.
-  const ended = job?.state === "succeeded" || job?.state === "cancelled";
-  useEffect(() => {
-    if (ended) void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "jobs_result" });
-  }, [ended, client]);
   // Opened by a link (去扩大数据范围), also while this page is already showing.
   useEffect(() => {
     if (!open) return;
@@ -103,9 +102,7 @@ export function ScopeCard({ first, open }: { first: string | null; open?: boolea
       {choosing && scope && !whole && <Extend since={scope.first_date} busy={begin.isPending} error={begin.error} onStart={start} onCancel={() => { setChoosing(false); begin.reset(); }} />}
       {job && active && (
         <JobBar job={job} label={fillLabel(job)}>
-          <button type="button" className="btn sm soft" onClick={() => void cancelJob(job.id)}>
-            暂停
-          </button>
+          <StopJob key={job.id} job={job} label="暂停" className="btn sm soft" />
           <span className="small muted">暂停后已补上的部分保留，随时可以接着补。</span>
         </JobBar>
       )}
@@ -210,29 +207,22 @@ function Extend({ since, busy, error, onStart, onCancel }: { since: string | nul
  * an index's member list ends, the backend's reason instead. */
 function History({ first, floor, floors }: { first: string | null; floor: BackfillFloor | null; floors: BackfillFloor[] }) {
   const L = useLabels();
-  const jobs = useCall("jobs_list", {}, { staleTime: 0 });
-  const running = jobs.data?.jobs.find((j) => j.kind === "data_backfill" && !finished(j)) ?? null;
+  const { here, mine } = useJobs();
   const [jobId, setJobId] = useState<number | null>(null);
-  const job = useJob(jobId ?? running?.id ?? null);
+  const job = useOwnJob(jobId, goingOrPaused(mine, "data_backfill"), here);
+  useReadAgain(job, jobId);
   const begin = useCallMutation("jobs_start", ["jobs_list"]);
   const active = !!job && !finished(job);
   // Data downloaded by index goes back to its member lists only: said before the button is pressed.
   const stop = historyStop(floors);
   const back = stopYear(stop);
   const missing = !!first && (stop ? first > stop.stop.date : first.slice(0, 4) > "2000") && !floor;
-  const client = useQueryClient();
-  const done = job?.state === "succeeded" || job?.state === "cancelled";
-  useEffect(() => {
-    if (done) void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "jobs_result" });
-  }, [done, client]);
   if (!active && !missing && !floor && job?.state !== "succeeded") return null;
   return (
     <div className="col tight">
       {job && active ? (
         <JobBar job={job} label={fillLabel(job, back)}>
-          <button type="button" className="btn sm soft" onClick={() => void cancelJob(job.id)}>
-            暂停
-          </button>
+          <StopJob key={job.id} job={job} label="暂停" className="btn sm soft" />
         </JobBar>
       ) : floor ? (
         <span className="small sub" role="note" aria-label="补齐历史停在这里">

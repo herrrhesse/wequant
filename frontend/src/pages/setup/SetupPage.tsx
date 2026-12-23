@@ -7,7 +7,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { unread, useCall, useCallMutation } from "../../api/client";
-import { cancelJob, finished, useJob } from "../../api/jobs";
+import { finished, useOwnJob } from "../../api/jobs";
 import type { BuildResult, JobInfo, OwnImported, SetupSaveRequest, SetupStatus } from "../../api/types.gen";
 import { LabelsFailed, Problem } from "../../components/Problem";
 import { useLabels } from "../../labels";
@@ -103,7 +103,9 @@ function Wizard({ status }: { status: SetupStatus }) {
   const [reached, setReached] = useState(Math.max(0, flow.indexOf(savedStep)));
   const save = useCallMutation("setup_save");
   const begin = useCallMutation("jobs_start", ["jobs_list"]);
-  const job = useJob(jobId);
+  // A job left in another data folder is none of this one's.
+  const job = useOwnJob(jobId, null, status.home);
+  const cancel = useCallMutation("jobs_cancel");
   const at = Math.max(0, flow.indexOf(step));
   // After a reload the stocks chosen come back from the build's own request (the backend remembers the job).
   const restored = useRef(false);
@@ -127,31 +129,48 @@ function Wizard({ status }: { status: SetupStatus }) {
   };
   const running = !!job && !finished(job);
   const stop = () => {
-    if (job && running) void cancelJob(job.id);
+    if (job && running) cancel.mutate({ id: job.id });
   };
   // Leaving a step: a build pauses, an import stops; the history keeps running behind.
   const leave = (to: Step) => {
     if (step === "build" || step === "import") stop();
+    setLost(null);
     go(to);
   };
 
-  // A finished build or import: everything reads the new data; a build goes on to the history unless turned off.
+  // A finished build or import: everything reads the new data; a build goes on to the history unless turned off. When
+  // what it did does not read (lost), the folder says whether the data is there.
   const handled = useRef<number | null>(null);
+  const [lost, setLost] = useState<Error | null>(null);
   const result = useCall("jobs_result", job?.state === "succeeded" ? { id: job.id } : null);
   useEffect(() => {
-    if (!job || job.state !== "succeeded" || !result.data || handled.current === job.id) return;
+    if (!job || job.state !== "succeeded" || !(result.data || result.error) || handled.current === job.id) return;
     handled.current = job.id;
     void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "jobs_result" && q.queryKey[0] !== "setup_status" });
-    void client.invalidateQueries({ queryKey: ["setup_status"] });
-    if (job.kind === "data_build" && step === "build") {
-      const built = result.data as BuildResult;
-      if (built.status !== "built" && built.status !== "exists") return;
+    const asked = client.invalidateQueries({ queryKey: ["setup_status"] });
+    const on = () => {
       if (backfill) void start("data_backfill", {}, "history").catch(() => undefined);
       else go("ready");
-    }
-  }, [job, result.data, step, backfill, client]); // eslint-disable-line react-hooks/exhaustive-deps
+    };
+    const built = job.kind === "data_build" && step === "build";
+    if (!result.data) {
+      setLost(result.error);
+      if (built) void asked.then(() => client.getQueryData<SetupStatus>(["setup_status", {}])?.has_data && on());
+    } else if (built && ["built", "exists"].includes((result.data as BuildResult).status)) on();
+  }, [job, result.data, result.error, step, backfill, client]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const ctx: Ctx = { status, source, years, backfill, folder, importPath, pick, buildRequest, job, go, start, stop };
+  // What the user does next takes away what was said of a result that did not read.
+  const ctx: Ctx = {
+    status, source, years, backfill, folder, importPath, pick, buildRequest, job, stop,
+    go: (next, patch) => {
+      setLost(null);
+      go(next, patch);
+    },
+    start: (...given) => {
+      setLost(null);
+      return start(...given);
+    },
+  };
   const back = () => leave(flow[Math.max(0, at - 1)]!);
 
   return (
@@ -177,6 +196,8 @@ function Wizard({ status }: { status: SetupStatus }) {
         ))}
       </ol>
       {begin.isError && <Problem error={begin.error} />}
+      {cancel.isError && <Problem error={cancel.error} />}
+      {lost && <Problem error={lost} />}
       {step === "source" && (
         <SourceStep
           ctx={ctx}
@@ -191,7 +212,7 @@ function Wizard({ status }: { status: SetupStatus }) {
           busy={begin.isPending}
         />
       )}
-      {step === "build" && <BuildStep ctx={ctx} back={back} result={(result.data as BuildResult | undefined) ?? null} />}
+      {step === "build" && <BuildStep ctx={ctx} back={back} result={(result.data as BuildResult | undefined) ?? null} lost={lost !== null} />}
       {step === "history" && <HistoryStep ctx={ctx} back={back} />}
       {step === "import_folder" && <ImportFolderStep ctx={ctx} back={back} setImportPath={setImportPath} />}
       {step === "import_check" && <ImportCheckStep ctx={ctx} back={back} busy={begin.isPending} />}

@@ -268,6 +268,9 @@ export const problem = {
     settings_show: "设置读不出来",
     settings_update: "没有保存设置",
     formula_trial: "没有试算",
+    jobs_start: "没有开始",
+    jobs_cancel: "没有停下",
+    jobs_result: "任务做完了，结果读不出来",
   } as Record<string, string>,
   // The data itself does not open (data_root_incomplete), whatever was asked of it.
   broken: "数据打不开",
