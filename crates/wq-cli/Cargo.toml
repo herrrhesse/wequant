@@ -20,4 +20,5 @@ clap = { version = "4.6.10", features = ["derive"] }
 serde_json = "1.0.157"
 wq-data = { path = "../wq-data" }
 wq-service = { path = "../wq-service" }
+wq-source = { path = "../wq-source" }
 wq-store = { path = "../wq-store" }

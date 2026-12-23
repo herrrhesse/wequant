@@ -1,16 +1,18 @@
 //! wq, the development command of the Rust rewrite: `wq op <name>` reads an operation's request as JSON on stdin and
 //! writes its result as JSON on stdout, or the ErrorBody of its failure, as `wequant <command> --json` does. The
 //! differential tests (tools/diff) run both and compare. `wq ops` lists the operations with whether each is ported,
-//! for the frontend's end-to-end tests. `wq validate <dir>` checks an App data directory, `wq rederive
-//! <dir>` recomputes its derived fields as a new version.
+//! for the frontend's end-to-end tests, `wq serve-stdin` answers requests as long as stdin is open, with the background
+//! jobs the App runs, and `wq source-check` says whether this build can reach BaoStock. `wq validate <dir>` checks an
+//! App data directory, `wq rederive <dir>` recomputes its derived fields as a new version.
 
 mod op;
+mod serve;
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 
 #[derive(Parser)]
 #[command(
@@ -30,18 +32,18 @@ enum Command {
     Op {
         /// The operation's name, as in the schema snapshot (e.g. data_status).
         name: String,
-        /// Data root (default: $WEQUANT_HOME, else ~/WeQuant, the App's default).
-        #[arg(long)]
-        home: Option<PathBuf>,
-        /// The App's settings file, where setup_save and data_use_home remember the setup and the data root; without
-        /// one they fail, and setup_status finds nothing saved.
-        #[arg(long)]
-        settings: Option<PathBuf>,
-        /// A folder of the App's own (program, settings, cache, log), refused as a data root with what is inside it;
-        /// may be given more than once.
-        #[arg(long, value_parser = absolute)]
-        protected: Vec<PathBuf>,
+        #[command(flatten)]
+        app: App,
     },
+    /// Answer operations until stdin ends, as the App's window does, with background jobs: a line {"id", "name",
+    /// "body"} each, answered by a line {"id", "exit", "body"} in the order they finish. The jobs' records are beside
+    /// the settings file; without one there are no jobs.
+    ServeStdin {
+        #[command(flatten)]
+        app: App,
+    },
+    /// Say whether this program could connect to BaoStock's servers, connecting to none: {"real_server": false}.
+    SourceCheck,
     /// List every operation of the contract, the App's own included, by name: a JSON array of {"name", "ported"} on
     /// stdout, ported when the Rust version computes it.
     Ops,
@@ -66,14 +68,45 @@ enum Command {
     },
 }
 
+/// What the App knows of itself and passes to its operations.
+#[derive(Args)]
+struct App {
+    /// Data root (default: $WEQUANT_HOME, else ~/WeQuant, the App's default).
+    #[arg(long)]
+    home: Option<PathBuf>,
+    /// The App's settings file, where setup_save and data_use_home remember the setup and the data root; without
+    /// one they fail, and setup_status finds nothing saved.
+    #[arg(long)]
+    settings: Option<PathBuf>,
+    /// A folder of the App's own (program, settings, cache, log), refused as a data root with what is inside it;
+    /// may be given more than once.
+    #[arg(long, value_parser = absolute)]
+    protected: Vec<PathBuf>,
+}
+
+impl App {
+    fn context(self) -> wq_service::Context {
+        op::context(self.home, self.settings, self.protected)
+    }
+}
+
 fn main() -> ExitCode {
     match Cli::parse().command {
-        Command::Op {
-            name,
-            home,
-            settings,
-            protected,
-        } => op_main(&name, op::context(home, settings, protected)),
+        Command::Op { name, app } => op_main(&name, app.context()),
+        Command::ServeStdin { app } => match serve::serve(std::io::stdin().lock(), std::io::stdout(), app.context()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("wq serve-stdin: {error}");
+                ExitCode::from(wq_service::Exit::Usage.code())
+            }
+        },
+        Command::SourceCheck => {
+            println!(
+                "{}",
+                serde_json::json!({ "real_server": wq_source::reaches_baostock() })
+            );
+            ExitCode::SUCCESS
+        }
         Command::Ops => {
             let rows = wq_service::operations::listed()
                 .into_iter()

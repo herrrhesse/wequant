@@ -22,6 +22,11 @@ pub fn allow_real_server() {
     PERMIT.store(true, Ordering::Relaxed);
 }
 
+/// Whether this process may connect to BaoStock's servers; it connects to none to find out.
+pub fn reaches_baostock() -> bool {
+    check(&format!("{PUBLIC_HOST}:{PORT}")).is_ok()
+}
+
 /// Error::Refused for an address (`host:port`) this process may not connect to. It looks no name up.
 pub(crate) fn check(address: &str) -> Result<()> {
     allowed(address, PERMIT.load(Ordering::Relaxed))
@@ -74,11 +79,11 @@ mod tests {
     #[cfg(feature = "real-server")]
     #[test]
     fn a_build_that_could_reach_baostock_does_so_only_once_it_took_the_permit() {
-        assert!(BAOSTOCK.iter().all(|address| check(address).is_err()));
+        assert!(BAOSTOCK.iter().all(|address| check(address).is_err()) && !reaches_baostock());
         #[allow(clippy::disallowed_methods)]
         allow_real_server();
-        let taken = BAOSTOCK.map(check);
+        let taken = (BAOSTOCK.map(check), reaches_baostock());
         PERMIT.store(false, Ordering::Relaxed);
-        assert_eq!(taken, [Ok(()), Ok(())]);
+        assert_eq!(taken, ([Ok(()), Ok(())], true));
     }
 }

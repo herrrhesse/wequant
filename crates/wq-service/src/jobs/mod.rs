@@ -1,0 +1,517 @@
+//! The App's job queue (wequant/service/queue.py): a long operation started with jobs start runs here, on a thread of
+//! its own, one at a time in the order they came.
+//!
+//! A job works on the data root that was in use when it was started, also once another one is chosen. Each change goes
+//! to the listener of [`crate::events`], the last one after the result and the record can be read.
+//!
+//! WeQuant may be open twice. The one that has jobs holds jobs/.lock until they are finished: two never run at once,
+//! nor log in to BaoStock together. A record that says its job goes on while no one holds the lock is of a job that was
+//! cut short, by a crash or a power cut: it is interrupted.
+//!
+//! The shell keeps the one [`Queue`], gives it to the operations ([`crate::Context::jobs`]) and closes it: with
+//! [`Queue::unfinished`] and [`Queue::stop_all`] before the window goes, with [`Queue::close_if_idle`] before an update
+//! is installed and [`Queue::reopen`] when that failed.
+// TODO: once data_relocate is ported, the queued jobs of the folder it moves go on in the new place (only data_use_home
+// leaves them behind), and a folder with an unfinished build is refused as its target.
+
+mod info;
+mod progress;
+mod record;
+#[cfg(test)]
+mod tests;
+
+use std::any::Any;
+use std::fmt;
+use std::io;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+pub use info::job_info;
+pub use progress::{Committing, Progress};
+pub use record::{End, Job};
+use record::{KEPT, Records};
+
+use crate::error::not_written;
+use crate::files::{NotWritten, failure};
+use crate::json::{JsonValue, Object};
+use crate::lock::{Lock, NotLocked};
+use crate::models::{ErrorBody, JobInfo, JobState};
+use crate::operations::{self, Answer, Operation};
+use crate::types::{Exit, Params};
+use crate::{Context, events};
+
+/// How long stop_all waits for a job to stop.
+const STOP: Duration = Duration::from_secs(5);
+/// How long it waits for a version that is being written.
+const COMMIT: Duration = Duration::from_secs(60);
+/// How often, and how long apart, the lock is tried: another WeQuant holds it for a moment to mark interrupted jobs.
+const TRIES: usize = 10;
+const PAUSE: Duration = Duration::from_millis(50);
+
+/// The operation a kind of job runs; None for one the App does not do yet.
+pub(crate) type Find = fn(&str) -> Option<&'static Operation>;
+
+/// The jobs of this process, and the records of all.
+pub struct Queue {
+    records: Records,
+    pub(crate) find: Find,
+    /// How long stop_all waits: for a job, and for a version being written.
+    patience: (Duration, Duration),
+    live: Mutex<Live>,
+    changed: Condvar,
+}
+
+/// What the queue holds in memory.
+#[derive(Default)]
+struct Live {
+    /// The jobs not finished, oldest first; the first one runs.
+    jobs: Vec<Entry>,
+    /// Held while there are any.
+    lock: Option<Lock>,
+    /// A thread runs them.
+    working: bool,
+    /// No job is taken any more.
+    closed: bool,
+    /// The jobs finished since WeQuant was opened, oldest first, as many as are kept: a page that follows one gets its
+    /// result whatever the disk does.
+    finished: Vec<Finished>,
+    /// Changes nobody has been told of yet.
+    news: Vec<JobInfo>,
+}
+
+struct Entry {
+    job: Job,
+    operation: &'static Operation,
+    context: Context,
+    stop: Option<Stop>,
+    committing: bool,
+}
+
+struct Finished {
+    job: Job,
+    /// The JSON of one that succeeded.
+    result: Option<String>,
+}
+
+/// Why a job is to stop.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stop {
+    Cancelled,
+    Closing,
+}
+
+impl Queue {
+    /// The queue of the App whose settings file this is; its records are in the folder jobs beside it. Nothing is
+    /// written before the first job.
+    pub fn beside(settings: &Path) -> Arc<Queue> {
+        Arc::new(Queue::new(settings, operations::ported, (STOP, COMMIT)))
+    }
+
+    fn new(settings: &Path, find: Find, patience: (Duration, Duration)) -> Queue {
+        Queue {
+            records: Records(settings.with_file_name("jobs")),
+            find,
+            patience,
+            live: Mutex::default(),
+            changed: Condvar::new(),
+        }
+    }
+
+    /// Queues a job of operation on a checked request; context names the data root it works on.
+    pub(crate) fn submit(
+        self: &Arc<Self>,
+        operation: &'static Operation,
+        request: Object,
+        context: Context,
+        home: String,
+    ) -> Answer<JobInfo> {
+        self.change(|live| {
+            if live.closed {
+                return Err(no_queue("WeQuant is closing", CLOSING));
+            }
+            if live.lock.is_none() {
+                live.lock = Some(self.own()?);
+            }
+            let job = self.first_record(live, operation.name, home, request);
+            if job.is_err() && live.jobs.is_empty() {
+                live.lock = None;
+            }
+            let job = job?;
+            let context = Context {
+                progress: Progress(Some((self.clone(), job.id))),
+                ..context
+            };
+            let info = job_info(&job);
+            live.news.push(info.clone());
+            live.jobs.push(Entry {
+                job,
+                operation,
+                context,
+                stop: None,
+                committing: false,
+            });
+            if !live.working {
+                live.working = true;
+                let queue = self.clone();
+                thread::spawn(move || queue.work());
+            }
+            Ok(info)
+        })
+    }
+
+    /// The jobs this process has not finished, in queue order.
+    pub fn unfinished(&self) -> Vec<JobInfo> {
+        self.live().jobs.iter().map(|entry| job_info(&entry.job)).collect()
+    }
+
+    /// Stops every job of this process and takes no more: true once none is left, false when one goes on after 5
+    /// seconds (60 while it writes a version). The next start then finds that job interrupted.
+    pub fn stop_all(&self) -> bool {
+        self.change(|live| {
+            live.closed = true;
+            for id in live.ids() {
+                self.stop(live, id, Stop::Closing);
+            }
+        });
+        let (stop, commit) = self.patience;
+        let last = Instant::now() + commit;
+        let mut until = Instant::now() + stop;
+        let mut committing = false;
+        let mut live = self.live();
+        while !live.jobs.is_empty() {
+            // a job that has just written its version still has to end
+            let was = std::mem::replace(&mut committing, live.jobs.iter().any(|entry| entry.committing));
+            if was && !committing {
+                until = Instant::now() + stop;
+            }
+            let left = if committing { last } else { until }.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            live = self
+                .changed
+                .wait_timeout(live, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        true
+    }
+
+    /// Takes no more jobs, if this process has none: whether it has none. Before an update is installed.
+    pub fn close_if_idle(&self) -> bool {
+        let mut live = self.live();
+        if live.jobs.is_empty() {
+            live.closed = true;
+        }
+        live.jobs.is_empty()
+    }
+
+    /// Takes jobs again, after an update could not be installed.
+    pub fn reopen(&self) {
+        self.live().closed = false;
+    }
+
+    /// Where the records are.
+    pub(crate) fn folder(&self) -> &Path {
+        &self.records.0
+    }
+
+    /// Every job that is finished or this process's, by number. Another WeQuant's unfinished ones are left out: this
+    /// one does not hear how they go on.
+    pub(crate) fn list(&self) -> io::Result<Vec<Job>> {
+        self.change(|live| {
+            let found: Vec<Job> = self
+                .records
+                .ids()?
+                .iter()
+                .filter_map(|id| self.job(live, *id))
+                .collect();
+            let known = |job: &Job| job.is_finished() || live.entry(job.id).is_some();
+            Ok(found.into_iter().filter(known).collect())
+        })
+    }
+
+    /// The job of a number, another WeQuant's as its record has it.
+    pub(crate) fn find_job(&self, id: i64) -> Option<Job> {
+        self.change(|live| self.job(live, id))
+    }
+
+    /// The result's JSON of a succeeded job; None when it was done before WeQuant was opened, and its file does not
+    /// read.
+    pub(crate) fn result(&self, id: i64) -> Option<String> {
+        let live = self.live();
+        let known = live.finished.iter().find(|finished| finished.job.id == id);
+        known
+            .and_then(|finished| finished.result.clone())
+            .or_else(|| self.records.result(id))
+    }
+
+    /// Stops a job: a queued one never starts, a running one is asked to stop and shows it; a finished one stays as it
+    /// is. None for no job; refused for another WeQuant's.
+    pub(crate) fn cancel(&self, id: i64) -> Answer<Option<Job>> {
+        self.change(|live| {
+            self.stop(live, id, Stop::Cancelled);
+            match self.job(live, id) {
+                Some(job) if !job.is_finished() && live.entry(id).is_none() => Err(another()),
+                found => Ok(found),
+            }
+        })
+    }
+
+    /// The job of a number as it is now: this process's, or its record's. A record that says the job goes on is another
+    /// WeQuant's while that holds the lock; else the job was cut short, and is interrupted.
+    fn job(&self, live: &mut Live, id: i64) -> Option<Job> {
+        if let Some(job) = live.known(id) {
+            return Some(job.clone());
+        }
+        let job = self.records.read(id)?;
+        let lock = match (&live.lock, job.is_finished()) {
+            (_, true) => return Some(job),
+            (Some(_), _) => None,
+            (None, _) => match self.records.lock() {
+                Ok(lock) => Some(lock),
+                Err(_) => return Some(job),
+            },
+        };
+        let mut job = self.records.read(id)?; // again: it may have ended before the lock was free
+        if !job.is_finished() {
+            job.end(End::Interrupted);
+            let _ = self.records.save(&job); // what the disk does not take is marked the next time
+        }
+        drop(lock);
+        Some(job)
+    }
+
+    /// The lock, tried for a moment.
+    fn own(&self) -> Answer<Lock> {
+        for _ in 0..TRIES {
+            match self.records.lock() {
+                Ok(lock) => return Ok(lock),
+                Err(NotLocked::Held(_)) => thread::sleep(PAUSE),
+                Err(NotLocked::Io(error)) => {
+                    let path = self.records.0.clone();
+                    let why = failure(error);
+                    return Err(not_written(&NotWritten { path, why }, vec![]));
+                }
+            }
+        }
+        Err(another())
+    }
+
+    /// The record of a new job, on the disk before the job is known.
+    fn first_record(&self, live: &Live, kind: &str, home: String, request: Object) -> Answer<Job> {
+        let ids = self.records.ids().map_err(|error| {
+            let path = self.records.0.clone();
+            let why = failure(error);
+            not_written(&NotWritten { path, why }, vec![])
+        })?;
+        let job = Job {
+            id: ids.last().copied().max(live.last()).unwrap_or(0) + 1,
+            kind: kind.to_string(),
+            home,
+            request,
+            state: JobState::Queued,
+            position: Some(1 + live.jobs.iter().filter(|entry| entry.job.position.is_some()).count() as i64),
+            stage: "queued".into(),
+            fraction: 0.0,
+            params: Params::new(),
+            error: None,
+            created_at: wq_store::date::utc_now(),
+            started_at: None,
+            ended_at: None,
+            seq: 0,
+        };
+        self.records.save(&job).map_err(|error| not_written(&error, vec![]))?;
+        Ok(job)
+    }
+
+    /// Runs the jobs until none is left.
+    fn work(&self) {
+        while let Some((id, operation, request, context)) = self.change(|live| self.next(live)) {
+            let run = AssertUnwindSafe(|| (operation.run)(JsonValue::Object(request), &context));
+            let (end, result) = match catch_unwind(run) {
+                Ok(Ok(result)) => (End::Done, Some(result)),
+                Ok(Err(error)) if error.exit == Exit::Interrupted => (End::Cancelled, None),
+                Ok(Err(error)) => (End::Failed(error), None),
+                Err(panic) => (End::Crashed(words(&*panic)), None),
+            };
+            self.change(|live| self.end(live, id, end, result));
+        }
+    }
+
+    /// Starts the first job; None when there is none, and the thread ends.
+    fn next(&self, live: &mut Live) -> Option<(i64, &'static Operation, Object, Context)> {
+        let Some(entry) = live.jobs.first_mut() else {
+            live.working = false;
+            return None;
+        };
+        entry.job.start();
+        let _ = self.records.save(&entry.job); // the record still says it is queued: as unfinished as running
+        live.news.push(job_info(&entry.job));
+        let started = (
+            entry.job.id,
+            entry.operation,
+            entry.job.request.clone(),
+            entry.context.clone(),
+        );
+        Some(started)
+    }
+
+    /// Asks job id to stop, if it is one of this process's and nobody has; one that has not started ends at once.
+    fn stop(&self, live: &mut Live, id: i64, why: Stop) {
+        let Some(entry) = live.entry(id).filter(|entry| entry.stop.is_none()) else {
+            return;
+        };
+        entry.stop = Some(why);
+        if entry.job.state == JobState::Queued {
+            return self.end(live, id, End::Cancelled, None);
+        }
+        entry.job.at("cancelling", entry.job.fraction, Params::new());
+        let info = job_info(&entry.job);
+        live.news.push(info);
+    }
+
+    /// Ends job id, on the disk first.
+    fn end(&self, live: &mut Live, id: i64, end: End, result: Option<String>) {
+        let at = live.jobs.iter().position(|entry| entry.job.id == id);
+        let Entry { mut job, stop, .. } = live.jobs.remove(at.expect("a job ends once"));
+        job.end(match end {
+            End::Cancelled if stop == Some(Stop::Closing) => End::Interrupted,
+            end => end,
+        });
+        live.news.push(job_info(&job));
+        // what the disk does not take is known as long as WeQuant is open
+        let saved = result
+            .iter()
+            .try_for_each(|result| self.records.save_result(id, result));
+        let _ = saved.and_then(|()| self.records.save(&job));
+        live.finished.push(Finished { job, result });
+        let beyond = live.finished.len().saturating_sub(KEPT);
+        live.finished.drain(..beyond);
+        if live.jobs.is_empty() {
+            self.records.prune();
+            live.lock = None;
+        }
+    }
+
+    fn report(&self, id: i64, stage: &str, fraction: f64, params: Params) {
+        self.change(|live| {
+            if let Some(entry) = live.entry(id).filter(|entry| entry.stop.is_none()) {
+                entry.job.at(stage, fraction, params);
+                let info = job_info(&entry.job);
+                live.news.push(info);
+            }
+        });
+    }
+
+    /// Waits for time to pass or job id to be stopped: whether it is.
+    fn wait(&self, id: i64, time: Duration) -> bool {
+        let goes_on = |live: &mut Live| live.entry(id).is_some_and(|entry| entry.stop.is_none());
+        let waited = self.changed.wait_timeout_while(self.live(), time, goes_on);
+        let (mut live, _) = waited.unwrap_or_else(PoisonError::into_inner);
+        !goes_on(&mut live)
+    }
+
+    /// Job id writes a version from now on, unless it is to stop: whether it may.
+    fn commit(&self, id: i64) -> bool {
+        self.change(|live| {
+            let entry = live.entry(id).filter(|entry| entry.stop.is_none());
+            entry.map(|entry| entry.committing = true).is_some()
+        })
+    }
+
+    fn committed(&self, id: i64) {
+        self.change(|live| live.entry(id).map(|entry| entry.committing = false));
+    }
+
+    fn live(&self) -> MutexGuard<'_, Live> {
+        self.live.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Changes what the queue holds, then tells the listener, without the lock on it.
+    fn change<T>(&self, change: impl FnOnce(&mut Live) -> T) -> T {
+        let mut live = self.live();
+        let done = change(&mut live);
+        live.renumber();
+        let news = std::mem::take(&mut live.news);
+        drop(live);
+        self.changed.notify_all();
+        news.iter().for_each(events::notify);
+        done
+    }
+}
+
+impl fmt::Debug for Queue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Queue").field(&self.records.0).finish()
+    }
+}
+
+impl Live {
+    fn entry(&mut self, id: i64) -> Option<&mut Entry> {
+        self.jobs.iter_mut().find(|entry| entry.job.id == id)
+    }
+
+    /// The job of a number, where the memory has it rather than its record.
+    fn known(&self, id: i64) -> Option<&Job> {
+        let unfinished = self.jobs.iter().map(|entry| &entry.job);
+        let finished = self.finished.iter().map(|finished| &finished.job);
+        unfinished.chain(finished).find(|job| job.id == id)
+    }
+
+    fn ids(&self) -> Vec<i64> {
+        self.jobs.iter().map(|entry| entry.job.id).collect()
+    }
+
+    /// The highest number of a job of this process, whose record may be gone.
+    fn last(&self) -> Option<i64> {
+        let unfinished = self.jobs.iter().map(|entry| entry.job.id);
+        let finished = self.finished.iter().map(|finished| finished.job.id);
+        unfinished.chain(finished).max()
+    }
+
+    /// Gives the queued jobs their places; one that moved up has changed.
+    fn renumber(&mut self) {
+        let queued = self.jobs.iter_mut().filter(|entry| entry.job.state == JobState::Queued);
+        for (entry, place) in queued.zip(1..) {
+            if entry.job.position != Some(place) {
+                entry.job.position = Some(place);
+                entry.job.seq += 1;
+                self.news.push(job_info(&entry.job));
+            }
+        }
+    }
+}
+
+const CLOSING: &str = "WeQuant 正在关闭，不能开始新任务";
+const ANOTHER: &str = "另一个 WeQuant 正在运行后台任务，请等它做完，或者到那个窗口里操作";
+/// Of a caller without a queue; the code's own sentence in the labels.
+pub(crate) const NONE: &str = "后台任务只在打开着的 WeQuant 里运行";
+/// Of job_result_unreadable, in the labels too.
+pub(crate) const UNREADABLE: &str =
+    "记录结果的文件坏了或读不了。任务本身已经做完，不用重做；更新或建库的数据以数据页为准";
+
+/// The refusal of a caller without a queue (wq op).
+pub(crate) fn none() -> ErrorBody {
+    no_queue("background jobs run while WeQuant is open", NONE)
+}
+
+fn another() -> ErrorBody {
+    no_queue("another WeQuant is running background jobs", ANOTHER)
+}
+
+fn no_queue(message: &str, hint: &str) -> ErrorBody {
+    let mut refused = ErrorBody::one(Exit::Usage, "no_job_queue", message);
+    refused.detail[0].hint = Some(hint.to_string());
+    refused
+}
+
+/// What a panic said.
+fn words(panic: &(dyn Any + Send)) -> String {
+    let said = panic.downcast_ref::<String>().map(String::as_str);
+    let said = said.or_else(|| panic.downcast_ref::<&str>().copied());
+    said.unwrap_or("it panicked").to_string()
+}

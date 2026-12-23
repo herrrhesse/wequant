@@ -3716,6 +3716,10 @@ export interface JobInfo {
   kind: string;
   state: "queued" | "running" | "succeeded" | "failed" | "cancelled";
   /**
+   * The data root it works on, as setup_status writes it; it stays there when another one is chosen.
+   */
+  home?: string | null;
+  /**
    * The request as the job runs it, data_version pinned.
    */
   request: {

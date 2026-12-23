@@ -1,7 +1,8 @@
 //! `wq op` hands out the answer's text as wq-service writes it, nothing rewritten: for every request body of the
 //! service fixture (tools/diff/service_types.py), the wq binary's stdout is call_body's text byte for byte and its
-//! exit call_body's; where wq-service's tests/validation.rs holds call_body to Python's bytes, so is stdout. The
-//! fixture is generated, not committed (D20): `uv run python -m tools.fixtures service`.
+//! exit call_body's; where wq-service's tests/validation.rs holds call_body to Python's bytes, so is stdout, but for
+//! the job queue, which wq op has not. The fixture is generated, not committed (D20): `uv run python -m tools.fixtures
+//! service`.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -71,7 +72,9 @@ fn wq_op_prints_call_body_s_bytes_for_every_fixture_case() {
         };
         let python = &python.replace("{home}", written.trim_matches('"'));
         let printed = String::from_utf8_lossy(&stdout);
-        let held_to_python = case.get("expected").is_none() && !matches!(python.as_str(), "valid" | "unknown");
+        let without_queue = name.starts_with("jobs_") && text.contains("no_job_queue");
+        let held_to_python =
+            case.get("expected").is_none() && !without_queue && !matches!(python.as_str(), "valid" | "unknown");
         let shown = match held_to_python {
             true => app_only::python_part(name, &printed),
             false => printed.to_string(),

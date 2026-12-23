@@ -2,7 +2,7 @@
 //! version's `/api/jobs/{id}/events` stream sends `event: job`. The page listens with `listen("wq:job", ...)` and keeps
 //! the jobs whose ids it follows.
 //!
-//! A stub for now: nothing runs jobs yet. wq-service's job queue will call `emit_job` when it has one.
+//! TODO: run() is to register it with `wq_service::events::listen`, before the first kind of job is ported.
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime};

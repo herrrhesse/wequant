@@ -13,6 +13,9 @@ mod screens;
 mod update_test;
 pub mod updates;
 
+use tauri::Manager;
+use wq_service::jobs::Queue;
+
 #[cfg(all(feature = "real-server", any(feature = "screens", feature = "update-test")))]
 compile_error!("CI starts the builds with screens or update-test: they never connect to BaoStock");
 
@@ -32,8 +35,10 @@ pub fn run() {
         ]);
     #[cfg(feature = "screens")]
     let builder = builder.plugin(screens::plugin());
-    #[cfg(any(feature = "update-test", feature = "screens"))]
     let builder = builder.setup(|app| {
+        if let Some(settings) = ops::settings(app.handle()) {
+            app.manage(Queue::beside(&settings));
+        }
         #[cfg(feature = "update-test")]
         update_test::start(app.handle());
         #[cfg(feature = "screens")]
