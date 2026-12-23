@@ -85,7 +85,8 @@ pub fn copy(home: &str, test: &str) -> PathBuf {
     target
 }
 
-/// Every file under home, each path from it with its bytes.
+/// Every file under home, each path from it with its bytes; of a lock file, which Windows lets nobody read while it is
+/// held, zeros of its size.
 pub fn files(home: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut found = BTreeMap::new();
     let mut todo = vec![home.to_path_buf()];
@@ -97,11 +98,23 @@ pub fn files(home: &Path) -> BTreeMap<String, Vec<u8>> {
                 continue;
             }
             let parts = path.strip_prefix(home).unwrap().components();
-            let name: Vec<&str> = parts.map(|part| part.as_os_str().to_str().unwrap()).collect();
-            found.insert(name.join("/"), fs::read(&path).unwrap());
+            let parts: Vec<&str> = parts.map(|part| part.as_os_str().to_str().unwrap()).collect();
+            let name = parts.join("/");
+            let bytes = match is_lock(&name) {
+                true => vec![0; fs::metadata(&path).unwrap().len() as usize],
+                false => fs::read(&path).unwrap(),
+            };
+            found.insert(name, bytes);
         }
     }
     found
+}
+
+fn is_lock(name: &str) -> bool {
+    let of_a_reader = name
+        .strip_prefix("readers/")
+        .and_then(|name| name.strip_suffix(".lock"));
+    matches!(name, ".lock" | ".settings.lock") || of_a_reader.is_some_and(|id| id.parse::<u64>().is_ok())
 }
 
 /// An operation's answer without the fields whose value is the App's own (app_only::DIFFERENT_FIELDS), everything else as
