@@ -17,7 +17,8 @@ use super::issues::{issue, quoted};
 
 /// query_stock_basic's fields.
 pub const FIELDS: [&str; 6] = ["code", "code_name", "ipoDate", "outDate", "type", "status"];
-const STOCK_TYPE: &str = "1";
+/// The type of a stock; the others are indexes, funds and bonds.
+pub const STOCK_TYPE: &str = "1";
 
 /// Apply stock_basic to the securities of the axis; the issues of the stocks it could not apply to.
 pub fn apply(

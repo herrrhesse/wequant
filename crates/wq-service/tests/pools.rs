@@ -163,8 +163,6 @@ fn pools_outlive_data_that_does_not_read() {
     assert_eq!(saved["stocks"], json!([{"code": "600000.SH", "name": null}]), "{saved}");
     for (operation, body) in [
         ("pools_export", id.clone()),
-        ("pools_parse", json!({"text": "600000"})),
-        ("pools_import", json!({"text": "600000", "name": "a"})),
         ("pools_from_index", json!({"index": "000300.SH"})),
     ] {
         let before = files(&home);

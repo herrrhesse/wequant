@@ -203,6 +203,9 @@ fn absolute(text: &str) -> Result<PathBuf, String> {
     wq_service::folders::normalized(Path::new(text)).map_err(|error| error.to_string())
 }
 
+// TODO: before wq is given to users, an operation run by itself takes jobs/.lock too when it connects to BaoStock:
+// pools_parse and pools_import (for its list of stocks), data_update and data_build take none, and their login ends the
+// one of a job that the App runs.
 fn op_main(name: &str, context: wq_service::Context) -> ExitCode {
     let mut request = Vec::new();
     if let Err(error) = std::io::stdin().read_to_end(&mut request) {

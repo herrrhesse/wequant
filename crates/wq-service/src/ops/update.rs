@@ -26,7 +26,7 @@ use crate::models::{ErrorBody, ErrorDetail, UpdateRequest, UpdateResult, UpdateS
 use crate::operations::Answer;
 use crate::types::{Exit, Param};
 
-const DEVELOPMENT: &str = "这是开发版，不连接 BaoStock，没法下载数据；数据库没有改动";
+pub(super) const DEVELOPMENT: &str = "这是开发版，不连接 BaoStock，没法下载数据；数据库没有改动";
 const TAKEN_OVER: &str = "有别的程序在用 BaoStock，请先停掉它再继续；已下载的保留";
 const OUTDATED: &str = "BaoStock 要求新版本，请更新 WeQuant；已下载的保留";
 const UNREACHABLE: &str = "连不上 BaoStock，已下载的保留，请检查网络后继续";
@@ -230,7 +230,7 @@ fn busy(message: String) -> ErrorBody {
     ErrorBody::one(Exit::Locked, "store_busy", message)
 }
 
-fn refused(exit: Exit, code: &str, message: String, hint: String) -> ErrorBody {
+pub(super) fn refused(exit: Exit, code: &str, message: String, hint: String) -> ErrorBody {
     let detail = ErrorDetail {
         hint: Some(hint),
         ..ErrorDetail::new(code, message.clone(), vec![])

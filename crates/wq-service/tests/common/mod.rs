@@ -181,3 +181,23 @@ pub fn detail(answer: &Value) -> (&str, &Value, &str) {
         detail["hint"].as_str().unwrap(),
     )
 }
+
+/// What then answers while no program can read the file: it may not or, on Windows, another one has it open.
+pub fn while_closed<T>(file: &Path, then: impl FnOnce() -> T) -> T {
+    #[cfg(unix)]
+    let with_mode = |mode| fs::set_permissions(file, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    #[cfg(unix)]
+    with_mode(0o000);
+    #[cfg(windows)]
+    let _open = std::os::windows::fs::OpenOptionsExt::share_mode(fs::File::options().read(true), 0)
+        .open(file)
+        .unwrap();
+    assert!(
+        fs::read(file).is_err(),
+        "permissions bind no root user: run the tests as another one"
+    );
+    let answer = then();
+    #[cfg(unix)]
+    with_mode(0o600);
+    answer
+}

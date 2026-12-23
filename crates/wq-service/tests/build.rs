@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use common::{A_DATA_FILE, call, detail, files, folder, write};
+use common::{A_DATA_FILE, call, detail, files, folder, while_closed, write};
 use serde_json::{Value, json};
 use wq_service::jobs::Queue;
 use wq_service::{Context, events};
@@ -436,26 +436,6 @@ fn a_build_cancelled_while_it_waits_leaves_a_folder_that_says_what_it_was_asked_
     assert_eq!(done["status"], "built");
     let pool = setup.ask("pools_show", json!({"id": done["pool_id"]}));
     assert_eq!(pool["name"], "我的股票");
-}
-
-/// What then answers while no program can read the file: it may not or, on Windows, another one has it open.
-fn while_closed<T>(file: &Path, then: impl FnOnce() -> T) -> T {
-    #[cfg(unix)]
-    let with_mode = |mode| fs::set_permissions(file, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
-    #[cfg(unix)]
-    with_mode(0o000);
-    #[cfg(windows)]
-    let _open = std::os::windows::fs::OpenOptionsExt::share_mode(fs::File::options().read(true), 0)
-        .open(file)
-        .unwrap();
-    assert!(
-        fs::read(file).is_err(),
-        "permissions bind no root user: run the tests as another one"
-    );
-    let answer = then();
-    #[cfg(unix)]
-    with_mode(0o600);
-    answer
 }
 
 /// Its days are not known then, but they are not lost: nothing is downloaded anew.

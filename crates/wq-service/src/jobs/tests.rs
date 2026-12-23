@@ -755,6 +755,86 @@ fn a_start_that_fails_does_not_keep_another_wequant_out() {
     }
 }
 
+fn busy() -> ErrorBody {
+    ErrorBody::one(Exit::Locked, "store_busy", "a job runs")
+}
+
+#[test]
+fn a_job_started_while_an_operation_has_the_queue_runs_after_it() {
+    let (_, app) = fresh("jobs-between");
+    let between = queue(&app).between_jobs(busy).unwrap();
+    let (first, second) = (start(&app, "data_update"), start(&app, "data_update"));
+    thread::sleep(Duration::from_millis(200));
+    let waiting = [
+        (first, "queued".to_string(), Some(1)),
+        (second, "queued".to_string(), Some(2)),
+    ];
+    assert_eq!(listed(&app), waiting);
+    drop(between);
+    for id in [first, second] {
+        assert_eq!(ended(&app, id)["state"], "succeeded");
+    }
+}
+
+/// The other window's start is not kept for later; once the operation is over it succeeds.
+#[test]
+fn another_wequant_starts_no_job_while_an_operation_has_the_queue() {
+    let base = folder("jobs-between-two");
+    let [app, other] = [(); 2].map(|()| self::app(&base, (5_000, 5_000)));
+    let between = queue(&app).between_jobs(busy).unwrap();
+    // a job that comes and goes meanwhile does not let the other one in
+    cancel(&app, start(&app, "data_update"));
+    let started = call_in(&other, "jobs_start", json!({"kind": "data_update"}));
+    assert_eq!(code(started), "no_job_queue");
+    assert_eq!(listed(&other).len(), 1, "no record of the job that was not taken");
+    drop(between);
+    assert_eq!(ended(&other, start(&other, "data_update"))["state"], "succeeded");
+    assert_eq!(listed(&app).len(), 2);
+}
+
+#[test]
+fn an_operation_has_the_queue_only_while_there_is_no_job() {
+    let base = folder("jobs-between-busy");
+    let [app, other] = [(); 2].map(|()| self::app(&base, (5_000, 5_000)));
+    let running = start(&app, "data_build");
+    at(&app, running, "build_stocks");
+    for app in [&app, &other] {
+        assert_eq!(queue(app).between_jobs(busy).unwrap_err(), busy());
+    }
+    assert_eq!(show(&app, running)["state"], "running");
+    cancel(&app, running);
+    ended(&app, running);
+    let between = queue(&other).between_jobs(busy).unwrap();
+    for app in [&app, &other] {
+        assert_eq!(queue(app).between_jobs(busy).unwrap_err(), busy(), "one at a time");
+    }
+    drop(between);
+    drop(queue(&app).between_jobs(busy).unwrap());
+}
+
+/// Before the window goes, and before an update is installed.
+#[test]
+fn closing_waits_for_the_operation_that_has_the_queue_and_that_hears_it() {
+    let ways: [fn(&Queue) -> bool; 2] = [Queue::stop_all, Queue::close_if_idle];
+    for (n, close) in ways.into_iter().enumerate() {
+        let (_, app) = fresh(&format!("jobs-between-closing-{n}"));
+        let between = queue(&app).between_jobs(busy).unwrap();
+        thread::scope(|scope| {
+            let ended = scope.spawn(|| {
+                while !queue(&app).is_closed() {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                thread::sleep(Duration::from_millis(300));
+                drop(between);
+                Instant::now()
+            });
+            assert!(close(queue(&app)));
+            assert!(Instant::now() >= ended.join().unwrap());
+        });
+        assert_eq!(queue(&app).between_jobs(busy).unwrap_err(), closing());
+    }
+}
+
 /// Both start a job at the same moment, time and again.
 #[test]
 fn of_two_wequants_that_start_a_job_at_once_one_does() {

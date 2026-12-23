@@ -25,6 +25,7 @@ pub mod issues;
 pub mod jobs;
 mod known_days;
 pub mod labels;
+pub(crate) mod listing;
 pub(crate) mod panel;
 pub mod pools;
 pub mod resolutions;

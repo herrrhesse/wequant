@@ -118,7 +118,8 @@ LONG_BREAK = tuple(dt.date(2006, 6, day) for day in range(3, 31))
 
 
 def write(out: Path) -> None:
-    """Write the fixture into out: homes/<name>/ (App data roots), cases.json, writes.json, pastes.json and words.json."""
+    """Write the fixture into out: homes/<name>/ (App data roots), cases.json, writes.json, pastes.json, listing.json
+    and words.json."""
     with tempfile.TemporaryDirectory(prefix="wq-library-fixture-", ignore_cleanup_errors=True) as scratch:
         scratch = Path(scratch)
         cases = []
@@ -139,8 +140,7 @@ def write(out: Path) -> None:
         cases += _mended("csi300", csi300, trial_fixtures.failing_of_any(LISTED))
         cases += _beyond_the_days(csi300)
         cases += _cases("csi300", csi300, [_ask("pools_from_index", {"index": "000300.SH", "data_version": 99})])
-        pasted, answer = pool_fixtures.unlisted()
-        cases.append(_row(_ask("pools_parse", pasted), answer, "no_store", "csi300"))
+        listing = pool_fixtures.listing(csi300, scratch)
         cases += _cases("csi300", csi300, code_fixtures.with_data())
         cases += [_row(*found, "csi300") for found in code_fixtures.differing(csi300)]
         csi300_app = _app(csi300, scratch / "csi300-app")
@@ -241,6 +241,7 @@ def write(out: Path) -> None:
     writes = json.dumps(library_writes.rows(), indent=1, ensure_ascii=False)
     (out / "writes.json").write_text(writes + "\n", "utf-8", newline="\n")
     (out / "pastes.json").write_text(pool_fixtures.written() + "\n", "utf-8", newline="\n")
+    (out / "listing.json").write_text(json.dumps(listing, ensure_ascii=False) + "\n", "utf-8", newline="\n")
     words = json.dumps(code_fixtures.word_characters())
     (out / "words.json").write_text(words + "\n", "utf-8", newline="\n")
     text = json.dumps(cases, indent=1, ensure_ascii=False) + "\n"

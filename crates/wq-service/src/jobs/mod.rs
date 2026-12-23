@@ -6,7 +6,8 @@
 //!
 //! WeQuant may be open twice. The one that has jobs holds jobs/.lock until they are finished: two never run at once,
 //! nor log in to BaoStock together. A record that says its job goes on while no one holds the lock is of a job that was
-//! cut short, by a crash or a power cut: it is interrupted.
+//! cut short, by a crash or a power cut: it is interrupted. An operation that logs in to BaoStock itself holds it too
+//! ([`Queue::between_jobs`]): the jobs started meanwhile wait.
 //!
 //! The shell keeps the one [`Queue`], gives it to the operations ([`crate::Context::jobs`]) and closes it: with
 //! [`Queue::unfinished`] and [`Queue::stop_all`] before the window goes, with [`Queue::close_if_idle`] before an update
@@ -41,6 +42,7 @@ use crate::json::{JsonValue, Object};
 use crate::lock::{Lock, NotLocked};
 use crate::models::{ErrorBody, JobInfo, JobState};
 use crate::operations::{self, Answer, Operation};
+use crate::ops::listing::Listing;
 use crate::types::{Exit, Params};
 use crate::{Context, events};
 
@@ -63,6 +65,7 @@ pub struct Queue {
     patience: (Duration, Duration),
     live: Mutex<Live>,
     changed: Condvar,
+    pub(crate) listing: Listing,
 }
 
 /// What the queue holds in memory.
@@ -70,8 +73,10 @@ pub struct Queue {
 struct Live {
     /// The jobs not finished, oldest first; the first one runs.
     jobs: Vec<Entry>,
-    /// Held while there are any.
+    /// Held while there are any, and between them for an operation.
     lock: Option<Lock>,
+    /// An operation has the queue, and no job starts ([`Between`]).
+    between: bool,
     /// A thread runs them.
     working: bool,
     /// No job is taken any more.
@@ -97,6 +102,20 @@ struct Finished {
     result: Option<String>,
 }
 
+/// No job runs while this is kept.
+#[must_use]
+#[derive(Debug)]
+pub(crate) struct Between(Arc<Queue>);
+
+impl Drop for Between {
+    fn drop(&mut self) {
+        self.0.change(|live| {
+            live.between = false;
+            live.unlock();
+        });
+    }
+}
+
 /// Why a job is to stop.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stop {
@@ -118,6 +137,7 @@ impl Queue {
             patience,
             live: Mutex::default(),
             changed: Condvar::new(),
+            listing: Listing::default(),
         }
     }
 
@@ -131,14 +151,12 @@ impl Queue {
     ) -> Answer<JobInfo> {
         self.change(|live| {
             if live.closed {
-                return Err(no_queue("WeQuant is closing", CLOSING));
+                return Err(closing());
             }
-            if live.lock.is_none() {
-                live.lock = Some(self.own()?);
-            }
+            self.own(live, another)?;
             let job = self.first_record(live, operation.name, home, request);
-            if job.is_err() && live.jobs.is_empty() {
-                live.lock = None;
+            if job.is_err() {
+                live.unlock();
             }
             let job = job?;
             let context = Context {
@@ -163,6 +181,27 @@ impl Queue {
         })
     }
 
+    /// Keeps every job from running until the answer is dropped, for an operation that logs in to BaoStock itself; one
+    /// started meanwhile waits in the queue. While there is a job, also another WeQuant's, the refusal is busy's.
+    pub(crate) fn between_jobs(self: &Arc<Self>, busy: fn() -> ErrorBody) -> Answer<Between> {
+        self.change(|live| {
+            if live.closed {
+                return Err(closing());
+            }
+            if live.between || !live.jobs.is_empty() {
+                return Err(busy());
+            }
+            self.own(live, busy)?;
+            live.between = true;
+            Ok(Between(self.clone()))
+        })
+    }
+
+    /// Whether WeQuant is closing, or an update is being installed.
+    pub(crate) fn is_closed(&self) -> bool {
+        self.live().closed
+    }
+
     /// The jobs this process has not finished, in queue order.
     pub fn unfinished(&self) -> Vec<JobInfo> {
         self.live().jobs.iter().map(|entry| job_info(&entry.job)).collect()
@@ -182,7 +221,7 @@ impl Queue {
         let mut until = Instant::now() + stop;
         let mut committing = false;
         let mut live = self.live();
-        while !live.jobs.is_empty() {
+        while live.between || !live.jobs.is_empty() {
             // a job that has just written its version still has to end
             let was = std::mem::replace(&mut committing, live.jobs.iter().any(|entry| entry.committing));
             if was && !committing {
@@ -201,13 +240,19 @@ impl Queue {
         true
     }
 
-    /// Takes no more jobs, if this process has none: whether it has none. Before an update is installed.
+    /// Takes no more jobs, if this process has none: whether it has none. Before an update is installed. An operation
+    /// between jobs hears it, and is waited for.
     pub fn close_if_idle(&self) -> bool {
         let mut live = self.live();
-        if live.jobs.is_empty() {
+        let idle = live.jobs.is_empty();
+        if idle {
             live.closed = true;
+            drop(
+                self.changed
+                    .wait_timeout_while(live, self.patience.0, |live| live.between),
+            );
         }
-        live.jobs.is_empty()
+        idle
     }
 
     /// Takes jobs again, after an update could not be installed.
@@ -286,11 +331,18 @@ impl Queue {
         Some(job)
     }
 
-    /// The lock, tried for a moment.
-    fn own(&self) -> Answer<Lock> {
+    /// Takes the lock unless it is this process's already, tried for a moment; held is the refusal while another
+    /// WeQuant has it.
+    fn own(&self, live: &mut Live, held: fn() -> ErrorBody) -> Answer<()> {
+        if live.lock.is_some() {
+            return Ok(());
+        }
         for _ in 0..TRIES {
             match self.records.lock() {
-                Ok(lock) => return Ok(lock),
+                Ok(lock) => {
+                    live.lock = Some(lock);
+                    return Ok(());
+                }
                 Err(NotLocked::Held(_)) => thread::sleep(PAUSE),
                 Err(NotLocked::Io(error)) => {
                     let path = self.records.0.clone();
@@ -299,7 +351,7 @@ impl Queue {
                 }
             }
         }
-        Err(another())
+        Err(held())
     }
 
     /// The record of a new job, on the disk before the job is known.
@@ -331,7 +383,7 @@ impl Queue {
 
     /// Runs the jobs until none is left.
     fn work(&self) {
-        while let Some((id, operation, request, context)) = self.change(|live| self.next(live)) {
+        while let Some((id, operation, request, context)) = self.started() {
             let run = AssertUnwindSafe(|| (operation.run)(JsonValue::Object(request), &context));
             let (end, result) = match catch_unwind(run) {
                 Ok(Ok(result)) => (End::Done, Some(result)),
@@ -341,6 +393,12 @@ impl Queue {
             };
             self.change(|live| self.end(live, id, end, result));
         }
+    }
+
+    /// The first job, started once no operation has the queue. None can take it from then on: there is a job.
+    fn started(&self) -> Option<(i64, &'static Operation, Object, Context)> {
+        drop(self.changed.wait_while(self.live(), |live| live.between));
+        self.change(|live| self.next(live))
     }
 
     /// Starts the first job; None when there is none, and the thread ends.
@@ -395,7 +453,7 @@ impl Queue {
         live.finished.drain(..beyond);
         if live.jobs.is_empty() {
             self.records.prune();
-            live.lock = None;
+            live.unlock();
         }
     }
 
@@ -453,6 +511,13 @@ impl fmt::Debug for Queue {
 }
 
 impl Live {
+    /// Lets the lock go once nothing needs it.
+    fn unlock(&mut self) {
+        if self.jobs.is_empty() && !self.between {
+            self.lock = None;
+        }
+    }
+
     fn entry(&mut self, id: i64) -> Option<&mut Entry> {
         self.jobs.iter_mut().find(|entry| entry.job.id == id)
     }
@@ -499,6 +564,11 @@ pub(crate) const UNREADABLE: &str =
 /// The refusal of a caller without a queue (wq op).
 pub(crate) fn none() -> ErrorBody {
     no_queue("background jobs run while WeQuant is open", NONE)
+}
+
+/// The refusal once WeQuant takes no more jobs, and of what it stops then.
+pub(crate) fn closing() -> ErrorBody {
+    no_queue("WeQuant is closing", CLOSING)
 }
 
 fn another() -> ErrorBody {
