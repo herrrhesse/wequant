@@ -161,6 +161,11 @@ def write(out: Path) -> None:
         cases += _cases("settings", settings, _asked(storage_fixtures.asked()))
         shutil.copytree(settings, out / "homes" / "settings")
 
+        stopped = _stopped_build(scratch / "stopped-build")
+        asked = _asked([("data_build_estimate", {"years": years}) for years in (1, 3)])
+        cases += _cases("stopped-build", stopped, asked)
+        shutil.copytree(stopped, out / "homes" / "stopped-build")
+
         kinds = read_fixtures.kinds(scratch / "kinds")
         _raw_calendar(kinds, dt.date(2024, 1, 5))  # not fetched again since: it ends before the data does
         asked = _asked(read_fixtures.of_kinds() + trial_fixtures.of_kinds())
@@ -316,6 +321,16 @@ def _raw_calendar(home: Path, until: dt.date, closed: tuple[dt.date, ...] = ()) 
     path = BaoStockRaw.at(home).trade_dates
     path.parent.mkdir(parents=True, exist_ok=True)
     frame.with_columns(pl.col("is_trading_day").cast(pl.Int8).cast(pl.String)).write_parquet(path)
+
+
+def _stopped_build(home: Path) -> Path:
+    """A data root without a version whose raw layer holds two stocks' histories, one of them of two windows: Python
+    counts the files."""
+    for code, first in (("600000.SH", 2023), ("600000.SH", 2025), ("000001.SZ", 2023)):
+        path = BaoStockRaw.at(home).history(code, dt.date(first, 12, 14), dt.date(2026, 12, 11))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    return home
 
 
 def _stamp(home: Path) -> None:

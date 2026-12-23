@@ -1143,6 +1143,14 @@ export interface BuildEstimate {
    * the build stops at the latest of them.
    */
   member_floors: BackfillFloor[];
+  /**
+   * About how much of the disk the build takes, its downloads included, estimated on the high side.
+   */
+  bytes?: number | null;
+  /**
+   * About how much more the earlier years take that a data_backfill after the build adds, estimated as bytes.
+   */
+  history_bytes?: number | null;
 }
 /**
  * What a data root holds bars for: every SH/SZ stock (all), or the stocks that were members of some offered

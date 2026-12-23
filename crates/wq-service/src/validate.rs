@@ -567,16 +567,19 @@ fn distinct(items: &[JsonValue]) -> Check<()> {
     fail("duplicate_value", format!("values repeat: [{}]", shown.join(", ")))
 }
 
-/// A literal: equal to one of the values (literal_error lists them as Python reprs: 'a', 'b' or 'c').
+/// A literal: the one of the values the input equals, as Python compares them (3.0 is 3, true is 1); literal_error lists
+/// them as Python reprs ('a', 'b' or 'c').
 fn literal(choices: &[JsonValue], input: &PyValue) -> Check<JsonValue> {
     let same = |c: &JsonValue| match (c, input) {
         (JsonValue::String(a), PyValue::Str(b)) => a == b,
         (JsonValue::Number(a), PyValue::Int(b)) => a.as_i64() == Some(*b),
+        (JsonValue::Number(a), PyValue::Float(b)) => a.as_f64() == Some(*b),
+        (JsonValue::Number(a), PyValue::Bool(b)) => a.as_i64() == Some(i64::from(*b)),
         (JsonValue::Bool(a), PyValue::Bool(b)) => a == b,
         _ => false,
     };
-    if choices.iter().any(same) {
-        return Ok(to_json(input)); // a scalar: a list or a dict is never a choice, however deep
+    if let Some(found) = choices.iter().find(|c| same(c)) {
+        return Ok(found.clone());
     }
     let shown: Vec<String> = choices.iter().map(repr).collect();
     let expected = match shown.split_last() {
