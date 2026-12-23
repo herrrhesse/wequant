@@ -43,6 +43,40 @@ impl Grids {
         })
     }
 
+    /// Grids of days rows and cols columns without a cell filled.
+    pub fn empty(days: usize, cols: usize) -> Grids {
+        Grids {
+            open: Matrix::filled(days, cols, NA_I32),
+            high: Matrix::filled(days, cols, NA_I32),
+            low: Matrix::filled(days, cols, NA_I32),
+            close: Matrix::filled(days, cols, NA_I32),
+            preclose: Matrix::filled(days, cols, NA_I32),
+            preclose_source: Matrix::filled(days, cols, PRECLOSE_NONE),
+            volume: Matrix::filled(days, cols, NA_I64),
+            amount: Matrix::filled(days, cols, f64::NAN),
+            turn: Matrix::filled(days, cols, f64::NAN),
+            tradestatus: Matrix::filled(days, cols, NO_ROW),
+            st: Matrix::filled(days, cols, NO_ROW),
+        }
+    }
+
+    /// The cells of these rows and columns, in the order given; each old grid goes as its new one is made.
+    pub fn picked(self, rows: &[usize], cols: &[usize]) -> Grids {
+        Grids {
+            open: picked(self.open, rows, cols),
+            high: picked(self.high, rows, cols),
+            low: picked(self.low, rows, cols),
+            close: picked(self.close, rows, cols),
+            preclose: picked(self.preclose, rows, cols),
+            preclose_source: picked(self.preclose_source, rows, cols),
+            volume: picked(self.volume, rows, cols),
+            amount: picked(self.amount, rows, cols),
+            turn: picked(self.turn, rows, cols),
+            tradestatus: picked(self.tradestatus, rows, cols),
+            st: picked(self.st, rows, cols),
+        }
+    }
+
     /// Whether the cell has a bar.
     pub fn bar(&self, row: usize, col: usize) -> bool {
         self.close.get(row, col) != NA_I32
@@ -93,6 +127,15 @@ impl Grids {
         debug_assert_ne!(volume, NA_I64);
         volume
     }
+}
+
+fn picked<T: GridElement>(from: Matrix<T>, rows: &[usize], cols: &[usize]) -> Matrix<T> {
+    let mut data = Vec::with_capacity(rows.len() * cols.len());
+    for &col in cols {
+        let column = from.column(col);
+        data.extend(rows.iter().map(|&row| column[row]));
+    }
+    Matrix::new(rows.len(), cols.len(), data)
 }
 
 /// One base field on the new grid: the fill everywhere, the base's cells where they land.

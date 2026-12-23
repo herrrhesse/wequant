@@ -45,6 +45,8 @@ pub const CODE: Check = check("code_malformed", "code", &[]);
 pub const STOCK: Check = check("code_malformed", "stock", &[]);
 pub const UNIQUE: Check = check("duplicate_row", "unique", &[]);
 pub const STATUS: Check = check("status_malformed", "status", &["tradestatus", "isST"]);
+pub const ROW_DATE: Check = check("row_malformed", "date", &["date"]);
+pub const ROW_CODE: Check = check("row_malformed", "code", &["code"]);
 pub const VOLUME: Check = check("row_malformed", "volume", &["volume"]);
 pub const PRICE: Check = check("row_malformed", "price", &["open", "high", "low", "close"]);
 pub const PRECLOSE: Check = check("row_malformed", "preclose", &["preclose"]);
@@ -76,11 +78,13 @@ pub const MEMBER_CODE: Check = check("invalid_member_code", "code", &["code"]);
 pub const MEMBERS_DATE: Check = check("members_unusable", "date", &["updateDate"]);
 
 /// Every check, in the order flags.json lists them.
-pub const CHECKS: [Check; 25] = [
+pub const CHECKS: [Check; 27] = [
     CODE,
     STOCK,
     UNIQUE,
     STATUS,
+    ROW_DATE,
+    ROW_CODE,
     VOLUME,
     PRICE,
     PRECLOSE,

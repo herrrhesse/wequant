@@ -110,6 +110,16 @@ impl Scope {
         self.all || self.indexes.iter().any(|i| i == code)
     }
 
+    /// The scope as a version file's layer, its stocks held from since on.
+    pub fn layer(&self, since: i32) -> ScopeLayer {
+        ScopeLayer {
+            all: self.all,
+            indexes: self.indexes.clone(),
+            stocks: self.stocks.clone(),
+            since: date::iso(since),
+        }
+    }
+
     /// Every stock of self is in other's.
     pub fn within(&self, other: &Scope) -> bool {
         let subset = |a: &[String], b: &[String]| a.iter().all(|x| b.contains(x));

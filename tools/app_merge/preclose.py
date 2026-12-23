@@ -15,7 +15,7 @@ import polars as pl
 from wequant.data.merge.assemble import BJ, STATE, bars_after
 from wequant.data.merge.audit import check_adjustment
 from wequant.data.merge.detect import close_flags
-from wequant.data.merge.plan import MergePlan
+from wequant.data.merge.plan import EMPTY, MergePlan
 from wequant.data.schema import DATA_ISSUES
 from wequant.data.sources.baostock import from_baostock
 from wequant.data.store import Store
@@ -30,7 +30,7 @@ FROM_CLOSE, FROM_FACTOR, FACTOR_MISSING = 1, 2, 3
 def derive(plan: MergePlan, store: Store, daily_factors: dict[dt.date, list[dict]], source: str) -> pl.DataFrame:
     """Fill the plan's merged bars without a preclose, recompute its STATE rows; (code, date, preclose_source) of each
     bar filled."""
-    manifest = store.manifest()
+    manifest = store.manifest() or EMPTY  # EMPTY: a first build
     parts = plan.replace_parts["bars"]
     years = set(parts["date"].dt.year().unique().to_list())
     adj = plan.replace.get("adj_factor", store.read_table("adj_factor", manifest=manifest)).filter(~BJ)

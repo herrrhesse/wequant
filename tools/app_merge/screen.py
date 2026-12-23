@@ -103,6 +103,8 @@ def _row(day, code, row, source, out) -> None:
     traded = row["volume"] != "" and int(row["volume"]) > 0
     if traded:
         row = _kept(day, code, row, source, out)
+    else:
+        row = row | dict.fromkeys(BAR, "")  # no bar: whatever its prices say is not read
     if status:
         out.rows.append(row)
     elif traded:

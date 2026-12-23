@@ -22,7 +22,7 @@ use super::grid::Grids;
 use super::issues::{self, issue};
 use super::securities::Spans;
 use super::snapshot::{self, Bar, Row, Status};
-use super::{Merged, Plan, codes, conclude, factors, indexes, members, preclose, spans, stored_factors};
+use super::{Base, Merged, Plan, codes, conclude, factors, indexes, members, preclose, spans, stored_factors};
 
 const VOLUME_RTOL: f64 = 1e-6; // wequant.data.merge.audit: the seed's volumes carry float32 rounding below this
 const VOLUME_ATOL: i64 = 100; // shares: one lot
@@ -163,7 +163,7 @@ impl<'a> Refill<'a> {
             overrides: self.overrides,
         };
         conclude(
-            self.store,
+            Base::of(self.store)?,
             merged,
             self.record,
             (&rows, &self.dropped),
