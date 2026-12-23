@@ -86,6 +86,7 @@
   "jobs_list",
   "labels",
   "runs_list",
+  "screen",
   "setup_status",
   "strategy_archive",
   "strategy_list",
@@ -1315,6 +1316,17 @@
   "setup_save",
   "setup_status"
  ],
+ "flows.spec.ts › first-run setup › a paused build (replayed) carries on from the first step, in the folder its downloads are in: gone back to, reloaded, and in a browser opened again": [
+  "@job_events",
+  "data_build_estimate",
+  "fs_list",
+  "jobs_cancel",
+  "jobs_show",
+  "jobs_start",
+  "labels",
+  "setup_save",
+  "setup_status"
+ ],
  "flows.spec.ts › first-run setup › an empty folder opens the setup; a BaoStock build (replayed) pauses, goes back, carries on, comes back after a reload and finishes into the history": [
   "@job_events",
   "data_build_estimate",
@@ -2230,6 +2242,12 @@
   "strategy_list",
   "strategy_save",
   "strategy_show"
+ ],
+ "no-baostock.spec.ts › a build that does reach the backend fails in its worker before any connection to BaoStock": [
+  "data_use_home",
+  "jobs_cancel",
+  "jobs_show",
+  "jobs_start"
  ],
  "pages.spec.ts › search: Enter opens the first stock found for what is typed, also when it is pressed before the results for the last keys came": [
   "data_calendar",
