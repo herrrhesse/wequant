@@ -27,6 +27,8 @@ use wq_service::{Context, ErrorBody, Exit, folders};
 #[tauri::command]
 pub async fn op<R: Runtime>(app: AppHandle<R>, name: String, request: Value) -> Result<Response, String> {
     let context = context(&app);
+    #[cfg(feature = "screens")]
+    crate::screens::asked(&name, &context);
     let (text, exit) = tauri::async_runtime::spawn_blocking(move || answer(&context, &name, request))
         .await
         .unwrap_or_else(|error| stopped(&error.to_string()));
