@@ -156,14 +156,14 @@ fn a_backfill_stopped_anywhere_keeps_its_pieces_and_asks_for_nothing_twice() {
 }
 
 /// The updates bring events of stocks whose factors are there, new members, and a later last day for the stocks that
-/// only the earlier years have. Two of those are 600040.SH, which has an event an update tells of and is delisted after
-/// it, and 600070.SH, delisted long before the updates.
+/// only the earlier years have: 000030.SZ is still listed, 600040.SH has an event on the first day after its table and
+/// is delisted later, 600070.SH was delisted long before the updates.
 #[test]
 fn a_backfill_gone_on_with_after_updates_misses_none_of_their_events_and_days() {
     let mut market = over_years();
     let gone = market.stocks.iter_mut().find(|stock| stock.code == "600040.SH");
     let gone = gone.unwrap();
-    gone.events.push(T + 3);
+    gone.events.push(T + 1);
     gone.delisted = Some(T + 5);
     let exchange = Exchange::of(market);
     let whole = Home::built(&exchange.market, &index_and_list(), 0..DAYS).holds();
@@ -173,6 +173,7 @@ fn a_backfill_gone_on_with_after_updates_misses_none_of_their_events_and_days() 
     for (stage, year, n) in [
         ("build_stocks", 2015, 6),
         ("build_merge", 2015, 3),
+        ("build_merge", 2010, 3),
         ("build_merge", 2006, 3),
     ] {
         let how = format!("stopped at {stage} of {year}");
@@ -184,9 +185,12 @@ fn a_backfill_gone_on_with_after_updates_misses_none_of_their_events_and_days() 
         if stage == "build_stocks" {
             had.pop(); // it was stopped in that one
         }
+        let before = home.store().codes().to_vec();
         for t in T + 1..DAYS {
             exchange.update(&home, t);
         }
+        let mut came = home.store().codes().to_vec();
+        came.retain(|code| !before.contains(code)); // the version has some of their days now
         let files = RawCache::in_data_dir(&home.root);
         let kept = |stock: &Stock| files.ends(&factors(stock)).into_iter().next();
         let stocks = &exchange.market.stocks;
@@ -194,12 +198,18 @@ fn a_backfill_gone_on_with_after_updates_misses_none_of_their_events_and_days() 
         let from = so_far(&exchange);
         exchange.backfill(&home, DAYS - 1);
         assert_same(&home, &whole, &how);
+        let issues = home.store().issues().unwrap();
+        let twice = issues.iter().find(|issue| issue.kind == "duplicate_row");
+        assert!(twice.is_none(), "{how}: {twice:?}");
         for (code, first) in histories(&exchange.server.requests()[from..]) {
             let stock = stocks.iter().find(|stock| theirs(stock.code) == code).unwrap();
             let delisted = stock.delisted.map_or(i32::MAX, |t| days[t]);
             assert!(parse_iso(&first).unwrap() <= delisted, "{how}: {code} from {first}");
-            let days_there = had.contains(&(code.clone(), first.clone()));
-            assert!(!days_there, "{how}: {code} from {first} again");
+            let again = had.contains(&(code.clone(), first.clone()));
+            assert!(
+                !again || came.contains(&stock.code.to_string()),
+                "{how}: {code} from {first}"
+            );
         }
         let asked = sent(&exchange, from);
         for stock in stocks {
