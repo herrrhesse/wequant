@@ -481,6 +481,35 @@ mod tests {
     }
 
     #[test]
+    fn the_ends_of_the_ranges_asked_for_of_a_stock_are_those_of_the_same_first_day_and_fields() {
+        let root = std::env::temp_dir().join(format!("wq-raw-ends-{}", std::process::id()));
+        let cache = RawCache::new(&root);
+        let bars = |code: &str, fields: &str, first: &str, last: &str| Query::daily_bars(code, fields, first, last);
+        let factors = |last: &str| Query::adjust_factor("sh.600000", "1990-12-19", last);
+        for query in [
+            bars("sh.600000", "date,close", "2020-01-01", "2024-03-01"),
+            bars("sh.600000", "date,close", "2020-01-01", "2024-12-31"),
+            bars("sh.600000", "date,open", "2020-01-01", "2024-06-28"),
+            bars("sh.600000", "date,close", "2019-01-01", "2024-06-27"),
+            bars("sh.600001", "date,close", "2020-01-01", "2024-06-26"),
+            factors("2024-05-31"),
+            Query::daily_snapshot("2024-03-04"),
+        ] {
+            cache.put(&query, &[b"abc".to_vec()]).unwrap();
+        }
+        let asked = bars("sh.600000", "date,close", "2020-01-01", "2023-01-01");
+        fs::write(cache.path(&asked).with_file_name("notes.txt"), b"").unwrap();
+        assert_eq!(cache.ends(&asked), ["2024-12-31", "2024-03-01"]);
+        assert_eq!(cache.ends(&factors("2026-01-05")), ["2024-05-31"]);
+        assert_eq!(
+            cache.ends(&bars("sh.600002", "date,close", "2020-01-01", "2023-01-01")),
+            [""; 0]
+        );
+        assert_eq!(cache.ends(&Query::daily_snapshot("2024-03-05")), [""; 0]);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn paths() {
         let fields = "date,code,open";
         let cases = [

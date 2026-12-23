@@ -1,0 +1,321 @@
+//! The earlier years against a fake BaoStock server: however they come, the data ends as a build of all the days makes
+//! it, and no more is asked for than it lacks.
+
+mod market;
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::sync::Arc;
+
+use market::server::{Exchange, Listener, StopsAt, asked};
+use market::*;
+use wq_data::update::Failure;
+use wq_source::fake::Received;
+use wq_source::{Query, RawCache};
+use wq_store::date::{iso, parse_iso, year_of};
+use wq_store::scope::Scope;
+
+const FACTOR_TABLES: &str = "query_adjust_factor";
+const EVENTS: &str = "query_daily_adjust_factor";
+/// The last day of most builds; a year before it are two trading days.
+const T: usize = 17;
+
+fn quiet() -> Arc<Listener> {
+    Arc::default()
+}
+
+/// Built of the last year before the evening of day t.
+fn built<'a>(exchange: &'a Exchange, scope: &Scope, t: usize) -> Home<'a> {
+    let home = Home::empty(&exchange.market);
+    let done = exchange.build_at(&home, exchange.evening(t), &asked(1, scope), quiet());
+    assert_eq!(done.unwrap().version, Some(1));
+    home
+}
+
+fn key(request: &Received) -> String {
+    format!("{} {}", request.method(), request.fields.join(" "))
+}
+
+/// How often each request about one stock or one day's events was sent, of those from the n-th on.
+fn sent(exchange: &Exchange, from: usize) -> BTreeMap<String, usize> {
+    let mut sent = BTreeMap::new();
+    for request in &exchange.server.requests()[from..] {
+        let of_a_stock = |field: &String| field.starts_with("sh.6") || field.starts_with("sz.");
+        if request.method() == EVENTS || request.fields.iter().any(of_a_stock) {
+            *sent.entry(key(request)).or_default() += 1;
+        }
+    }
+    sent
+}
+
+fn about<'a>(sent: &'a BTreeMap<String, usize>, method: &str) -> Vec<&'a str> {
+    let of = |key: &&String| key.split(' ').next() == Some(method);
+    sent.keys().filter(of).map(String::as_str).collect()
+}
+
+fn so_far(exchange: &Exchange) -> usize {
+    exchange.server.requests().len()
+}
+
+#[test]
+fn the_earlier_years_come_five_at_a_time_from_the_newest_back_and_make_the_build_of_all() {
+    let exchange = Exchange::of(over_years());
+    for scope in [index_and_list(), list(), Scope::every_stock()] {
+        let home = built(&exchange, &scope, DAYS - 1);
+        let (from, base) = (so_far(&exchange), home.store().id());
+        let pieces = exchange.backfill(&home, DAYS - 1);
+        assert_same(
+            &home,
+            &Home::built(&exchange.market, &scope, 0..DAYS).holds(),
+            &format!("{scope:?}"),
+        );
+        let years: Vec<(i32, i32)> = pieces.iter().map(|p| (year_of(p.first), year_of(p.last))).collect();
+        assert_eq!(
+            years,
+            [(2020, 2024), (2015, 2019), (2010, 2014), (2006, 2009)],
+            "{scope:?}"
+        );
+        assert_eq!(
+            pieces.iter().map(|p| p.version).collect::<Vec<_>>(),
+            [1, 2, 3, 4].map(|n| base + n)
+        );
+        assert_eq!(pieces.iter().map(|p| p.days).sum::<usize>(), DAYS - 2);
+        assert_eq!(pieces[3].stocks, home.store().codes().len());
+        assert!(
+            wq_store::read_check(&home.root, base + 4).unwrap().is_some(),
+            "the last piece is checked"
+        );
+        // each stock's factors were asked for once in all, by the build or with its first days
+        let factors = about(&sent(&exchange, from), FACTOR_TABLES).len();
+        let new = home.store().codes().len()
+            - Home::built(&exchange.market, &scope, DAYS - 2..DAYS)
+                .store()
+                .codes()
+                .len();
+        assert_eq!(factors, new, "{scope:?}");
+        let requests = so_far(&exchange) - from;
+        assert_eq!(
+            pieces.iter().map(|p| p.requests as usize).sum::<usize>(),
+            requests - 1,
+            "all but the logout"
+        );
+    }
+}
+
+/// Where a backfill is stopped: at a step of each kind, in the first piece and in a later one.
+const STOPS: [(&str, i32, usize); 8] = [
+    ("build_indexes", 2020, 3),
+    ("build_stocks", 2020, 4),
+    ("build_factors", 2020, 4),
+    ("build_merge", 2020, 3),
+    ("build_commit", 2020, 1),
+    ("build_stocks", 2010, 2),
+    ("build_factors", 2010, 6),
+    ("build_commit", 2006, 1),
+];
+
+#[test]
+fn a_backfill_stopped_anywhere_keeps_its_pieces_and_asks_for_nothing_twice() {
+    let exchange = Exchange::of(over_years());
+    let whole = Home::built(&exchange.market, &index_and_list(), 0..DAYS).holds();
+    for (stage, year, n) in STOPS {
+        let home = built(&exchange, &index_and_list(), DAYS - 1);
+        let (from, base) = (so_far(&exchange), home.store().id());
+        let how = format!("stopped at {stage} of {year}");
+        let (pieces, done) = exchange.backfill_for(&home, (0, DAYS - 1), StopsAt::new(stage, year, n));
+        assert!(matches!(done, Err(Failure::Stopped)), "{how}: {done:?}");
+        assert_eq!(pieces.len() as i32, (2020 - year + 4) / 5, "{how}");
+        assert_eq!(home.store().id(), base + pieces.len() as u64, "{how}");
+        let mut before = exchange.server.requests();
+        before.retain(|request| request.method() != "logout");
+        let cut_off = key(before.last().unwrap());
+        exchange.backfill(&home, DAYS - 1);
+        assert_same(&home, &whole, &how);
+        let asked = sent(&exchange, from);
+        // but a day without events, which may still get one, and the request it was stopped in
+        let may_be = |key: &String| key.starts_with(EVENTS) || *key == cut_off;
+        let twice: Vec<_> = asked.iter().filter(|(key, n)| **n > 1 && !may_be(key)).collect();
+        assert!(twice.is_empty(), "{how}: {twice:?}");
+    }
+}
+
+/// The updates bring events of stocks whose factors are there, new members, and a later last day for the stocks that
+/// only the earlier years have. 600040.SH is one of those, and has an event an update tells of and the version does not
+/// need.
+#[test]
+fn a_backfill_gone_on_with_after_updates_misses_none_of_their_events() {
+    let mut market = over_years();
+    let gone = market.stocks.iter_mut().find(|stock| stock.code == "600040.SH");
+    gone.unwrap().events.push(T + 3);
+    let exchange = Exchange::of(market);
+    let whole = Home::built(&exchange.market, &index_and_list(), 0..DAYS).holds();
+    let days = &exchange.market.days;
+    let factors = |stock: &Stock| Query::adjust_factor(&theirs(stock.code), "1990-12-19", &iso(days[DAYS - 1]));
+    let mut again = Vec::new();
+    for (stage, year, n) in [
+        ("build_stocks", 2015, 6),
+        ("build_merge", 2015, 3),
+        ("build_merge", 2006, 3),
+    ] {
+        let how = format!("stopped at {stage} of {year}");
+        let home = built(&exchange, &index_and_list(), T);
+        let (_, done) = exchange.backfill_for(&home, (0, T), StopsAt::new(stage, year, n));
+        assert!(matches!(done, Err(Failure::Stopped)), "{how}: {done:?}");
+        for t in T + 1..DAYS {
+            exchange.update(&home, t);
+        }
+        let files = RawCache::in_data_dir(&home.root);
+        let kept = |stock: &Stock| files.ends(&factors(stock)).into_iter().next();
+        let stocks = &exchange.market.stocks;
+        let kept: BTreeMap<&str, Option<String>> = stocks.iter().map(|stock| (stock.code, kept(stock))).collect();
+        let from = so_far(&exchange);
+        exchange.backfill(&home, DAYS - 1);
+        assert_same(&home, &whole, &how);
+        let asked = sent(&exchange, from);
+        for stock in stocks {
+            let mut tables = about(&asked, FACTOR_TABLES).into_iter();
+            let asked = tables.any(|key| key.contains(&theirs(stock.code)));
+            if let Some(as_of) = kept[stock.code].as_ref().filter(|_| asked) {
+                assert!(
+                    stock.events.iter().any(|&t| iso(days[t]) > *as_of),
+                    "{how}: {}",
+                    stock.code
+                );
+                again.push(stock.code);
+            }
+        }
+    }
+    assert!(again.contains(&"600040.SH"), "{again:?}");
+}
+
+/// 600060.SH has an event on day 18, of which only that day's answer tells.
+#[test]
+fn a_day_whose_events_are_not_known_is_never_one_without_an_event() {
+    let exchange = Exchange::of(over_years());
+    let whole = Home::built(&exchange.market, &index_and_list(), 0..DAYS).holds();
+    type Damage = fn(&std::path::Path);
+    let damages: [(&str, Damage); 2] = [
+        ("gone", |file| fs::remove_file(file).unwrap()),
+        ("cut short", |file| {
+            let bytes = fs::read(file).unwrap();
+            fs::write(file, &bytes[..bytes.len() - 1]).unwrap();
+        }),
+    ];
+    for (how, damage) in damages {
+        let home = built(&exchange, &index_and_list(), T);
+        (T + 1..DAYS).for_each(|t| drop(exchange.update(&home, t)));
+        let files = RawCache::in_data_dir(&home.root);
+        let mut damaged = 0;
+        for day in &exchange.market.days[T + 1..] {
+            let file = files.path(&Query::daily_adjust_factor(&iso(*day)));
+            if file.is_file() {
+                damage(&file);
+                damaged += 1;
+            }
+        }
+        assert!(damaged > 0, "{how}");
+        exchange.backfill(&home, DAYS - 1);
+        assert_same(&home, &whole, how);
+    }
+}
+
+/// The two stocks of the list have no row for the days of 2015 to 2019.
+#[test]
+fn years_without_any_row_do_not_end_a_backfill() {
+    let mut market = over_years();
+    let empty: Vec<usize> = (0..DAYS)
+        .filter(|&t| (2015..2020).contains(&year_of(market.days[t])))
+        .collect();
+    for stock in market.stocks.iter_mut().filter(|stock| stock.code.starts_with("300")) {
+        stock.absent.extend(&empty);
+    }
+    let exchange = Exchange::of(market);
+    let home = built(&exchange, &list(), DAYS - 1);
+    let pieces = exchange.backfill(&home, DAYS - 1);
+    assert_same(
+        &home,
+        &Home::built(&exchange.market, &list(), 0..DAYS).holds(),
+        "with a hole",
+    );
+    let years: Vec<(i32, i32)> = pieces.iter().map(|p| (year_of(p.first), year_of(p.last))).collect();
+    assert_eq!(years, [(2020, 2024), (2010, 2019), (2006, 2009)]);
+}
+
+/// Of every stock there are earlier years than of the index.
+#[test]
+fn an_index_that_begins_within_the_years_is_there_as_a_build_of_all_has_it() {
+    let mut market = over_years();
+    market.lists[0].0 = 7;
+    market.unindexed = (0..5).collect();
+    let exchange = Exchange::of(market);
+    let every = Scope::every_stock();
+    let home = built(&exchange, &every, DAYS - 1);
+    exchange.backfill(&home, DAYS - 1);
+    assert_same(
+        &home,
+        &Home::built(&exchange.market, &every, 0..DAYS).holds(),
+        "begins later",
+    );
+}
+
+/// Refused as the third piece begins.
+#[test]
+fn index_bars_with_other_fields_cost_no_stock_s_answer() {
+    let misnamed = Exchange::of(Market {
+        misnamed: parse_iso("2015-01-01"),
+        ..over_years()
+    });
+    let home = built(&misnamed, &index_and_list(), DAYS - 1);
+    let (pieces, done) = misnamed.backfill_for(&home, (0, DAYS - 1), quiet());
+    assert!(matches!(done, Err(Failure::Rejected(_))), "{done:?}");
+    assert_eq!(pieces.len(), 2);
+    let had = sent(&misnamed, 0);
+    let exchange = Exchange::of(over_years());
+    assert_eq!(exchange.backfill(&home, DAYS - 1).len(), 2);
+    let now = sent(&exchange, 0);
+    let again: Vec<_> = about(&now, FACTOR_TABLES)
+        .into_iter()
+        .filter(|key| had.contains_key(*key))
+        .collect();
+    assert!(again.is_empty(), "{again:?}");
+}
+
+#[test]
+fn a_backfill_goes_back_to_the_day_asked_for_and_then_asks_for_nothing() {
+    let exchange = Exchange::of(over_years());
+    let home = built(&exchange, &index_and_list(), DAYS - 1);
+    let (pieces, done) = exchange.backfill_for(&home, (9, DAYS - 1), quiet());
+    done.unwrap();
+    assert_eq!((pieces.len(), home.span()), (3, (9, DAYS - 1)));
+    let from = so_far(&exchange);
+    let (pieces, done) = exchange.backfill_for(&home, (9, DAYS - 1), quiet());
+    done.unwrap();
+    assert_eq!((pieces.len(), so_far(&exchange)), (0, from));
+}
+
+#[test]
+fn a_backfill_says_which_years_it_is_at_and_its_share_never_goes_back() {
+    let exchange = Exchange::of(over_years());
+    let home = built(&exchange, &index_and_list(), DAYS - 1);
+    let watch = quiet();
+    let (_, done) = exchange.backfill_for(&home, (0, DAYS - 1), Arc::clone(&watch) as _);
+    done.unwrap();
+    let steps = watch.steps.lock().unwrap();
+    assert!(steps.windows(2).all(|pair| pair[0].fraction <= pair[1].fraction));
+    let last = steps.last().unwrap();
+    assert!((last.fraction - 1.0).abs() < 1e-9, "{last:?}");
+    let mut years: Vec<_> = steps[1..]
+        .iter()
+        .map(|step| step.params["first_year"].as_i64().unwrap())
+        .collect();
+    years.dedup();
+    assert_eq!(years, [2020, 2015, 2010, 2006]);
+    let commits = steps
+        .iter()
+        .filter(|step| step.stage == "build_commit" && step.fraction > 0.0);
+    let shares: Vec<f64> = commits.map(|step| step.fraction).collect();
+    assert!(
+        shares[1] < 0.5,
+        "the first of four pieces is not most of it: {shares:?}"
+    );
+}

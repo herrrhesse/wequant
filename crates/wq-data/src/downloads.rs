@@ -9,7 +9,7 @@ use serde_json::json;
 use wq_source::{Config, Query, Table};
 use wq_store::date::iso;
 
-use crate::merge::{self, HistoryInput, INDEX_FIELDS, MergeError};
+use crate::merge::{self, HistoryInput, INDEX_FIELDS, MergeError, Stop};
 use crate::update::pace::Pace;
 use crate::update::source::{self, INDEXES, Source};
 use crate::update::{self, Failure, Result, Watch, part};
@@ -99,11 +99,16 @@ impl Downloads {
     /// The answer to a stock's history query.
     pub fn history(&mut self, code: &str, query: Query) -> Result<Table> {
         let rows = self.get(query.clone())?;
-        if let Err(stop) = merge::check_history(code, &rows) {
-            self.source.refuse(&query);
-            return Err(MergeError::Stop(stop).into());
-        }
+        self.checked(&query, merge::check_history(code, &rows))?;
         Ok(rows)
+    }
+
+    /// An answer that no merge can read is not kept.
+    fn checked(&mut self, query: &Query, checked: std::result::Result<(), Stop>) -> Result<()> {
+        checked.map_err(|stop| {
+            self.source.refuse(query);
+            MergeError::Stop(stop).into()
+        })
     }
 
     /// A stock's factor table as of a day, after the done-th of so many. One without events is kept too.
@@ -113,7 +118,9 @@ impl Downloads {
         self.pace.at("build_factors", part(done, total), progress);
         let query = source::factors(code, &iso(as_of));
         self.pace.costs(!self.source.has(&query));
-        self.ask(|source| source.settled(query.clone()))
+        let table = self.ask(|source| source.settled(query.clone()))?;
+        self.checked(&query, merge::check_factors(code, &table))?;
+        Ok(table)
     }
 
     pub fn go_on(&self) -> Result<()> {
