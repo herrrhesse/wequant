@@ -134,6 +134,7 @@ function FolderBrowser({ title, start, openParent = false, current = null, choos
   }, [onClose]);
 
   const go = (p: string) => {
+    setJumped(true); // a folder the user opens stays open, also when the first one could not be opened
     setTyped(null);
     mkdir.reset();
     setPath(p);

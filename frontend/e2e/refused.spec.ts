@@ -269,9 +269,12 @@ test.describe("a request refused elsewhere is said on the page too, and is no er
     const problem = d.locator(".problem").getByRole("listitem");
     // An earlier failure in the dialog gives way to the later one.
     const unread = "这份清单读不出来";
+    const text = d.getByLabel("粘贴股票清单");
+    await d.getByRole("button", { name: "粘贴一批" }).click();
+    await text.fill("600000");
+    // What was pasted stays, to be tried again as it is.
     const paste = async () => {
-      await d.getByRole("button", { name: "粘贴一批" }).click();
-      await d.getByLabel("粘贴股票清单").fill("600000");
+      await expect(text).toHaveValue("600000");
       await d.getByRole("button", { name: "加入名单" }).click();
       await expect(problem).toHaveText(unread);
     };
@@ -287,6 +290,28 @@ test.describe("a request refused elsewhere is said on the page too, and is no er
     await d.getByRole("button", { name: "删除这个股票池" }).click();
     await expect(problem).toHaveText("这个股票池删不掉");
     await expect(d).toBeVisible();
+    // Reading a list may take a while: it says so, and a stock added meanwhile stays.
+    await page.unroute("**/api/pools_parse");
+    let answer = () => {};
+    const asked = new Promise<void>((go) => (answer = go));
+    await page.route("**/api/pools_parse", async (route) => {
+      await asked;
+      await route.fulfill({ json: { stocks: [{ code: "600519.SH", name: "贵州茅台" }], unparsed: [] } });
+    });
+    const rowsNow = d.getByRole("table", { name: "股票池名单" }).locator("tbody tr");
+    const before = await rowsNow.count();
+    await d.getByRole("button", { name: "加入名单" }).click();
+    const reading = d.getByText("正在识别名单…需要时会先向 BaoStock 读一次证券列表，要几秒钟。");
+    await expect(reading).toBeVisible();
+    await expect(d.getByRole("button", { name: "加入名单" })).toBeDisabled();
+    await rowsNow.first().click();
+    await d.getByRole("button", { name: "删除选中" }).click();
+    await expect(rowsNow).toHaveCount(before - 1);
+    answer();
+    await expect(rowsNow).toHaveCount(before);
+    await expect(d.locator("tbody")).toContainText("600519.SH");
+    await expect(reading).toHaveCount(0);
+    await expect(text).toHaveCount(0);
     await page.unroute("**/api/pools_delete");
     await d.getByRole("button", { name: "删除这个股票池" }).click();
     await expect(d).toBeHidden();

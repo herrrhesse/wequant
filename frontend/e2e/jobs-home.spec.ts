@@ -4,58 +4,12 @@
 import type { Page } from "@playwright/test";
 import { expect, test, withApi } from "./fixtures";
 import { doesNotNeed } from "./notNeeded";
+import { another, ANOTHER, type Job, refusal, replay, unreadable, UNREADABLE } from "./replayJobs";
 
 test.skip(!withApi, "needs wequant serve (npm run e2e starts it)");
 const EMPTY = process.env.WQ_EMPTY_URL ?? "";
 
 const OLD = "D:\\旧数据";
-interface Job {
-  id: number;
-  kind: string;
-  state?: "queued" | "running" | "succeeded" | "failed" | "cancelled";
-  home?: string | null;
-  fraction?: number;
-  stage?: string;
-  params?: Record<string, string | number>;
-  position?: number | null;
-  request?: object;
-  error?: object | null;
-}
-const info = (j: Job) => ({
-  state: "running", request: {}, data_version: null, data_version_name: null, position: null, fraction: 0.4, stage: "start", params: {}, text: "", error: null,
-  created_at: "2026-12-14T10:00:00", started_at: "2026-12-14T10:00:01", ended_at: null, seq: 1, ...j,
-});
-const refusal = (exit: number, name: string, code: string, hint: string) => ({ exit, name, message: code, detail: [{ code, message: code, loc: [], path: [], position: null, hint }], complete: true });
-const UNREADABLE = "记录结果的文件坏了或读不了。任务本身已经做完，不用重做；更新或建库的数据以数据页为准";
-const unreadable = { status: 404, json: refusal(3, "NOT_FOUND", "job_result_unreadable", UNREADABLE) };
-const ANOTHER = "另一个 WeQuant 正在运行后台任务，请等它做完，或者到那个窗口里操作";
-const another = { status: 422, json: refusal(2, "USAGE", "no_job_queue", ANOTHER) };
-
-/** Answers the job operations from these jobs, which a test changes as it goes; started: what jobs_start answers. */
-async function replay(page: Page, jobs: Job[], started?: (body: { kind: string; request: object }) => Job) {
-  const asked = { cancelled: [] as number[], started: [] as { kind: string; request: object }[] };
-  const of = (id: number) => info(jobs.find((j) => j.id === id)!);
-  await page.route("**/api/jobs_list", (r) => r.fulfill({ json: { jobs: jobs.map(info) } }));
-  await page.route("**/api/jobs_show", (r) => r.fulfill({ json: of(r.request().postDataJSON().id) }));
-  await page.route(/\/api\/jobs\/\d+\/events\?/, (r) => {
-    const id = Number(/jobs\/(\d+)\//.exec(r.request().url())![1]);
-    return r.fulfill({ headers: { "content-type": "text/event-stream" }, body: `event: job\ndata: ${JSON.stringify(of(id))}\n\n` });
-  });
-  await page.route("**/api/jobs_cancel", (r) => {
-    const { id } = r.request().postDataJSON() as { id: number };
-    asked.cancelled.push(id);
-    Object.assign(jobs.find((j) => j.id === id)!, { state: "cancelled", position: null });
-    return r.fulfill({ json: of(id) });
-  });
-  await page.route("**/api/jobs_start", (r) => {
-    const body = r.request().postDataJSON() as { kind: string; request: object };
-    asked.started.push(body);
-    const job = started!(body);
-    jobs.unshift(job);
-    return r.fulfill({ json: info(job) });
-  });
-  return asked;
-}
 const homeOf = async (page: Page) => (await (await page.request.post("api/setup_status", { data: {} })).json()).home as string;
 /** The data status, an update being due. */
 const updateDue = (page: Page) => page.route("**/api/data_status", async (r) => r.fulfill({ json: { ...(await (await r.fetch()).json()), update_due: true } }));
@@ -130,15 +84,77 @@ test("a history filling in in another folder has its own line, with the folder a
   await expect(update).toBeEnabled();
 });
 
-test("a build in another folder is said too, on every page; a job of the folder in use is not", doesNotNeed("screen", "runs_show"), async ({ page }) => {
+test("no update starts here while another folder downloads, whatever the job; one that downloads nothing does not hold it", async ({ page }) => {
+  const jobs: Job[] = [{ id: 71, kind: "data_build", home: OLD }];
+  await replay(page, jobs);
+  await updateDue(page);
+  const update = page.getByRole("button", { name: "更新到今天" });
+  // From page to page: each reads the jobs again.
+  for (const [kind, said, hash] of [["data_build", "首次建库", "#/"], ["data_update", "每日更新", "#/data"], ["data_backfill", "补齐历史", "#/"], ["data_extend", "扩大数据范围", "#/data"]] as const) {
+    jobs[0]!.kind = kind;
+    await page.goto(hash);
+    await expect(elsewhere(page)).toContainText(`另一个数据文件夹正在${said} · 40%`);
+    await expect(update).toBeDisabled();
+  }
+  jobs[0]!.kind = "backtest";
+  await page.goto("#/");
+  await expect(elsewhere(page)).toContainText("另一个数据文件夹正在回测 · 40%");
+  await expect(update).toBeEnabled();
+});
+
+test("a build in another folder is said too, on every page, and paused it says where it is carried on; what this folder's own build still adds has its place in the bar, and no update starts beside it", doesNotNeed("screen", "runs_show"), async ({ page }) => {
   const jobs: Job[] = [{ id: 71, kind: "data_build", home: OLD, fraction: 0.07 }];
   await replay(page, jobs);
+  await updateDue(page);
   await page.goto("#/backtest");
   await expect(elsewhere(page)).toContainText("另一个数据文件夹正在首次建库 · 7%");
-  Object.assign(jobs[0]!, { kind: "data_backfill", home: await homeOf(page) });
+  await elsewhere(page).getByRole("button", { name: "暂停" }).click();
+  await expect(stopped(page)).toHaveText(`已暂停。要继续，请在数据页的“更改位置”里选 ${OLD}`);
+  Object.assign(jobs[0]!, { state: "running", home: await homeOf(page), stage: "update_merge" });
   await page.goto("#/data");
-  await expect(page.getByRole("status", { name: "后台补齐历史" })).toContainText("7%");
+  const own = page.getByRole("status", { name: "首次建库", exact: true });
+  await expect(own).toContainText("首次建库 · 正在检查和合并新数据");
+  await expect(own).toContainText("7%");
   await expect(elsewhere(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "更新到今天" })).toBeDisabled();
+});
+
+test("a job that ends while another page is open: the pages read the data again, once, whether anything there follows it or not; a backtest's end leaves the data as it is", async ({ page }) => {
+  const home = await homeOf(page);
+  const jobs: Job[] = [
+    { id: 60, kind: "data_backfill", home, state: "succeeded", fraction: 1 }, // ended before
+    { id: 71, kind: "data_backfill", home },
+    { id: 72, kind: "data_relocate", home, state: "queued", position: 1 },
+    { id: 73, kind: "backtest", home, state: "queued", position: 2 },
+    { id: 74, kind: "data_build", home: OLD, state: "queued", position: 3 },
+  ];
+  await replay(page, jobs);
+  let reads = 0; // that came back: one a page left behind is asked for again on the next
+  page.on("requestfinished", (r) => void (r.url().endsWith("/api/data_status") && reads++));
+  // The jobs are listed once the data is read: asked for again before that, the two reads would be one.
+  const read = page.waitForResponse("**/api/data_status").then((r) => r.finished());
+  await page.route("**/api/jobs_list", (r) => read.then(() => r.fallback()));
+  await page.goto("#/");
+  await expect(page.getByRole("status", { name: "后台补齐历史" })).toContainText("40%");
+  await page.waitForTimeout(400);
+  expect(reads).toBe(1);
+  // Followed by the status bar.
+  Object.assign(jobs[1]!, { state: "succeeded", fraction: 1 });
+  await expect(page.getByRole("status", { name: "后台补齐历史" })).toHaveCount(0);
+  await expect.poll(() => reads).toBe(2);
+  // Followed by nothing on this page: noticed on the next one.
+  Object.assign(jobs[2]!, { state: "succeeded", fraction: 1, position: null });
+  await page.goto("#/strategy?view=list");
+  await expect.poll(() => reads).toBe(3);
+  // Neither changes this folder's data.
+  for (const [job, hash] of [[jobs[3]!, "#/"], [jobs[4]!, "#/strategy?view=list"]] as const) {
+    Object.assign(job, { state: "succeeded", fraction: 1, position: null });
+    const listed = page.waitForResponse("**/api/jobs_list");
+    await page.goto(hash);
+    await listed;
+    await page.waitForTimeout(400);
+    expect(reads).toBe(3);
+  }
 });
 
 test("both folders have a job of one kind: the one of the folder in use is shown in its place, though the other one runs before it", doesNotNeed("screen", "runs_show"), async ({ page }) => {
@@ -228,11 +244,50 @@ for (const [name, home] of [["names its folder", true], ["names no folder", fals
     await scope(page).getByRole("button", { name: "继续补齐" }).click();
     await expect(scope(page).locator(".job-bar")).toContainText("40%");
     expect(started).toEqual([{ kind: "data_backfill", request: {} }]);
-    // It fails: what it had committed is read all the same.
+    // It fails: what it had committed is read all the same. Why is said here, also when the user comes back later, and
+    // it can be carried on.
     const before = reads;
-    Object.assign(jobs[0]!, { state: "failed", stage: "failed", params: { reason: "断开了" } });
+    const hint = "BaoStock 的登录被别的程序挤掉了，请关掉那个程序再继续。〔后端〕";
+    Object.assign(jobs[0]!, { state: "failed", stage: "failed", ended_at: "2026-12-14T11:30:00", error: { exit: 4, name: "UNREACHABLE", message: "x", detail: [{ code: "logged_out", message: "x", loc: [], path: [], position: null, hint }], complete: true } });
     await expect.poll(() => reads).toBe(before + 1);
+    for (const again of [false, true]) {
+      if (again) await page.reload();
+      const why = scope(page).getByRole("alert");
+      await expect(why.locator("strong")).toHaveText("12-14 11:30 没有完成，已经补上的部分保留");
+      await expect(why).toContainText(hint);
+      await expect(scope(page)).not.toContainText("已暂停");
+      await expect(scope(page).getByRole("button", { name: "继续补齐" })).toBeEnabled();
+    }
   });
+
+test("an extension that failed says why on the data page, also when the user comes back later, and goes on as it was asked for; once the data holds every stock it says nothing", async ({ page }) => {
+  const request = { scope: { all: false, indexes: ["000905.SH"], stocks: [] }, pool_name: null };
+  const hint = "连不上 BaoStock，请检查网络。〔后端〕";
+  const jobs: Job[] = [{ id: 71, kind: "data_extend", state: "failed", stage: "failed", request, ended_at: "2026-12-14T11:30:00", error: refusal(4, "UNREACHABLE", "x", hint) }];
+  const { started } = await replay(page, jobs, (body) => ({ id: 90, ...body }));
+  let every = false;
+  await page.route("**/api/data_status", async (r) => {
+    const status = await (await r.fetch()).json();
+    const [layer] = status.scope.layers;
+    const part = { ...layer, label: "沪深300", all: false, indexes: ["000300.SH"], stocks: [] };
+    await r.fulfill({ json: every ? status : { ...status, scope: { ...status.scope, layers: [part] } } });
+  });
+  await page.goto("#/data");
+  const why = scope(page).getByRole("alert");
+  await expect(why.locator("strong")).toHaveText("12-14 11:30 没有完成，已经补上的部分保留");
+  await expect(why).toContainText(hint);
+  await expect(scope(page)).not.toContainText("已暂停");
+  await scope(page).getByRole("button", { name: /^继续扩大/ }).click();
+  await expect(scope(page).locator(".job-bar")).toContainText("40%");
+  await expect(why).toHaveCount(0);
+  expect(started).toEqual([{ kind: "data_extend", request }]);
+  Object.assign(jobs[0]!, { state: "failed", stage: "failed", ended_at: "2026-12-14T12:00:00", error: refusal(4, "UNREACHABLE", "x", hint) });
+  await expect(why).toContainText("12-14 12:00");
+  every = true;
+  await page.reload();
+  await expect(scope(page)).toContainText("已包含沪深全部股票");
+  await expect(why).toHaveCount(0);
+});
 
 test("a backtest ending in another folder opens nothing here", doesNotNeed("screen", "runs_show"), async ({ page }) => {
   const jobs: Job[] = [{ id: 71, kind: "backtest", home: OLD }];
@@ -274,8 +329,10 @@ test.describe("what a job did does not read", () => {
     const jobs: Job[] = [{ id: 71, kind: "backtest", request: { strategy: {} } }];
     await replay(page, jobs);
     await page.route("**/api/jobs_result", (r) => r.fulfill(unreadable));
+    const first = page.waitForResponse("**/api/runs_list");
     await page.goto("#/backtest");
     await expect(page.getByRole("region", { name: "正在回测" })).toBeVisible();
+    await (await first).finished(); // asked for again before that, the two would be one
     const again = page.waitForRequest("**/api/runs_list");
     Object.assign(jobs[0]!, { state: "succeeded", fraction: 1 });
     await again;

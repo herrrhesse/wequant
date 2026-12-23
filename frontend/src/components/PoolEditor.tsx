@@ -1,7 +1,7 @@
 // The stock pool editor: a name and a fixed list of stocks. Stocks come in by search, by pasting a list, from a
 // CSV/TXT file, or from an index's current members; the backend parses every list and the items it cannot read are
 // listed with the reason (never dropped silently). Selected rows can be removed, the list cleared or exported.
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useCall, useCallMutation } from "../api/client";
 import { call } from "../api/http";
 import type { PoolOut, PoolStock, UnparsedItem } from "../api/types.gen";
@@ -9,7 +9,7 @@ import { useDebounced } from "../hooks";
 import { confirmed } from "./confirmed";
 import { FileButton } from "./FileButton";
 import { Problem, SearchFailed } from "./Problem";
-import { readText, Unparsed } from "./Unparsed";
+import { ReadingList, readText, Unparsed } from "./Unparsed";
 
 const INDEXES = ["000300.SH", "000905.SH"] as const;
 
@@ -37,6 +37,7 @@ export function PoolEditor({ id, onClose, onSaved }: { id: string | null; onClos
   const [q, setQ] = useState("");
   const [note, setNote] = useState("");
   const [err, setErr] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
   const query = useDebounced(q.trim(), 200);
   const found = useCall("data_securities", query ? { query, limit: 8 } : null);
   const saveIt = useCallMutation("pools_save", ["pools_list", "pools_show", "strategy_validate"]);
@@ -44,7 +45,11 @@ export function PoolEditor({ id, onClose, onSaved }: { id: string | null; onClos
 
   const list = stocks ?? loaded.data?.stocks ?? [];
   const title = name ?? loaded.data?.name ?? "";
+  // Reading a list may take a while: what came of it is added to the stocks there are by then.
+  const now = useRef(list);
+  now.current = list;
   const add = (more: PoolStock[], what: string) => {
+    const list = now.current;
     const have = new Set(list.map((s) => s.code));
     const fresh = more.filter((s) => !have.has(s.code));
     setStocks([...list, ...fresh]);
@@ -52,12 +57,17 @@ export function PoolEditor({ id, onClose, onSaved }: { id: string | null; onClos
   };
   const parse = async (text: string, what: string) => {
     setErr(null);
+    setBusy(true);
     try {
       const r = await call("pools_parse", { text });
       add(r.stocks, what);
       setUnparsed(r.unparsed);
+      return true;
     } catch (e) {
       setErr(e);
+      return false;
+    } finally {
+      setBusy(false);
     }
   };
   const fromIndex = async (index: (typeof INDEXES)[number]) => {
@@ -124,7 +134,7 @@ export function PoolEditor({ id, onClose, onSaved }: { id: string | null; onClos
               <button type="button" className="btn soft" aria-expanded={pasting} onClick={() => setPasting(!pasting)}>
                 粘贴一批
               </button>
-              <FileButton accept=".csv,.txt,text/csv,text/plain" onFile={(f) => void readText(f).then((t) => parse(t, `导入 ${f.name}`), setErr)}>
+              <FileButton accept=".csv,.txt,text/csv,text/plain" disabled={busy} onFile={(f) => void readText(f).then((t) => parse(t, `导入 ${f.name}`), setErr)}>
                 导入文件
               </FileButton>
               {INDEXES.map((ix) => (
@@ -135,14 +145,15 @@ export function PoolEditor({ id, onClose, onSaved }: { id: string | null; onClos
             </div>
             {pasting && (
               <div className="col tight">
-                <textarea className="input pool-paste" aria-label="粘贴股票清单" rows={4} placeholder="每行或用逗号、空格分开都可以，代码和名称混着写也行，例如：600519 招商银行 000001.SZ" value={paste} onChange={(e) => setPaste(e.target.value)} />
+                <textarea className="input pool-paste" aria-label="粘贴股票清单" rows={4} placeholder="每行或用逗号、空格分开都可以，代码和名称混着写也行，例如：600519 招商银行 000001.SZ" value={paste} readOnly={busy} onChange={(e) => setPaste(e.target.value)} />
                 <button
                   type="button"
                   className="btn sm"
                   style={{ alignSelf: "flex-start" }}
-                  disabled={!paste.trim()}
+                  disabled={!paste.trim() || busy}
                   onClick={() =>
-                    void parse(paste, "粘贴").then(() => {
+                    void parse(paste, "粘贴").then((ok) => {
+                      if (!ok) return; // the text stays, to try again
                       setPaste("");
                       setPasting(false);
                     })
@@ -152,7 +163,8 @@ export function PoolEditor({ id, onClose, onSaved }: { id: string | null; onClos
                 </button>
               </div>
             )}
-            {note && (
+            {busy && <ReadingList />}
+            {note && !busy && (
               <span role="status" className="small ok b">
                 {note}
               </span>
