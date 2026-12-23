@@ -12,6 +12,7 @@ use crate::clean::gc;
 use crate::date::{days_from_civil, iso};
 use crate::encode::{TableData, sha256_hex};
 use crate::fields::{self, FIELDS, NA_I32, NA_I64};
+use crate::lock::WRITE_LOCK;
 use crate::read::{Matrix, Security, Store, read_manifest, read_version};
 use crate::roles::{RollbackTo, clear_reliable, rollback, set_reliable};
 use crate::validate::{Level, Options, Report, validate, validate_with};
@@ -756,7 +757,7 @@ fn an_interrupted_commit_leaves_the_old_version_and_the_next_writer_cleans_up() 
     }
 }
 
-/// Every file under root but the readers' locks, by its path.
+/// Every file under root but the locks, by its path: Windows lets nobody read one that is held.
 fn files_of(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let (mut files, mut folders) = (BTreeMap::new(), vec![root.to_path_buf()]);
     while let Some(folder) = folders.pop() {
@@ -764,7 +765,7 @@ fn files_of(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
             let path = entry.unwrap().path();
             if path.is_dir() {
                 folders.extend((!path.ends_with("readers")).then_some(path));
-            } else {
+            } else if !path.ends_with(WRITE_LOCK) {
                 files.insert(path.strip_prefix(root).unwrap().to_path_buf(), fs::read(&path).unwrap());
             }
         }
