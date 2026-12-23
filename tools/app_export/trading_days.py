@@ -52,7 +52,7 @@ def put(found: dict | None, app: Path) -> str:
 def _fetched_at(path: Path) -> dt.datetime | None:
     """When the calendar at path was fetched; None for none, or one that does not read."""
     try:
-        return dt.datetime.fromisoformat(json.loads(path.read_text("utf-8"))["fetched_at"])
+        return dt.datetime.fromisoformat(json.loads(path.read_text("utf-8"))["fetched_at"]).astimezone(dt.UTC)
     except (OSError, ValueError, KeyError, TypeError):
         return None
 

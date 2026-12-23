@@ -146,7 +146,8 @@ fn data_files_without_any_record_are_incomplete_and_say_both_reasons() {
     let path = folder("app-no-records");
     write(&path.join("axis/mine.bin"), b"x");
     write(&path.join("trading_days.json"), b"{}");
-    assert_eq!(check(&path).unwrap()["kind"], "other");
+    let answer = check(&path).unwrap();
+    assert_eq!((&answer["kind"], answer.get("unreadable")), (&json!("other"), None));
     write(&path.join(A_DATA_FILE), b"x");
     fs::create_dir_all(path.join("versions")).unwrap();
     let answer = check(&path).unwrap();

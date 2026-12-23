@@ -59,6 +59,8 @@ def test_the_calendar_holds_the_trading_days_in_order_and_the_last_day_covered(h
     [
         (json.dumps({"fetched_at": LATER}), True),
         (json.dumps({"fetched_at": "2024-01-02T09:30:00+08:00"}), True),  # half an hour later, in another zone
+        (json.dumps({"fetched_at": "2024-01-02T08:30:00+08:00"}), False),  # half an hour earlier
+        (json.dumps({"fetched_at": "2024-01-03T12:00:00"}), True),  # no zone: this computer's
         (json.dumps({"fetched_at": EARLIER}), False),
         ("{", False),
         ("[]", False),
