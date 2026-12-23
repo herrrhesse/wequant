@@ -2,8 +2,8 @@
 //! same bytes, its static operations included; a request Python accepts for an operation not ported yet gets
 //! not_ported. The cases marked "expected" differ for the reason they give. The labels answer is compared without the
 //! issue kinds, error codes, version reasons and warnings only the App has, a build's estimate without its two fields
-//! only the App has (wq_service::app_only), and Python's has none of them. Both answer in an empty data root. The fixture is generated, not committed (D20):
-//! `uv run python -m tools.fixtures service`.
+//! only the App has (wq_service::app_only), and Python's has none of them. Both answer in an empty data root. The
+//! fixture is generated, not committed (D20): `uv run python -m tools.fixtures service`.
 
 mod common;
 

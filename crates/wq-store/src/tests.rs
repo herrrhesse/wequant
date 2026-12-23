@@ -1331,7 +1331,8 @@ fn a_move_of_the_roles_says_which_candidate_was_damaged() {
     assert_eq!(sound.advanced.damaged, None);
 }
 
-/// Keeps a file from being read while it lives, as rights taken away do or, on Windows, another program that has it open.
+/// Keeps a file from being read while it lives, as rights taken away do or, on Windows, another program that has it
+/// open.
 struct NotNow {
     #[cfg(unix)]
     path: PathBuf,

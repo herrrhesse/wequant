@@ -288,10 +288,10 @@ fn read_candidate(root: &Path, id: u64) -> Result<Candidate> {
     })
 }
 
-/// Move the roles on at now: drop a candidate that is damaged, rule one out when a later version recorded an error-level
-/// data issue new to it and dated on or before its last trading day (any earlier day counts, not only its own), promote
-/// one old enough (unless the user's reliable mark holds promotion back), and weigh the current version as candidate
-/// when there is none. An error, a candidate that does not read now included, leaves m to be dropped.
+/// Move the roles on at now: drop a candidate that is damaged, rule one out when a later version recorded an
+/// error-level data issue new to it and dated on or before its last trading day (any earlier day counts, not only its
+/// own), promote one old enough (unless the user's reliable mark holds promotion back), and weigh the current version
+/// as candidate when there is none. An error, a candidate that does not read now included, leaves m to be dropped.
 pub(crate) fn step(root: &Path, m: &mut Manifest, now: i64) -> Result<Advanced> {
     let at = date::timestamp(now);
     let mut out = Advanced::default();

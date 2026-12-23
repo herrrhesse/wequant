@@ -141,8 +141,8 @@ pub(crate) fn collect(root: &Path, manifest: Option<&Manifest>) -> Result<Collec
     Ok(Leftovers::find(root, manifest, true)?.remove(root))
 }
 
-/// The clean-up before a commit writes: as [`collect`], but where a version that stays does not read nothing goes and the
-/// commit goes on, or one damaged old version would stop every update.
+/// The clean-up before a commit writes: as [`collect`], but where a version that stays does not read nothing goes and
+/// the commit goes on, or one damaged old version would stop every update.
 pub(crate) fn collect_if_listed(root: &Path, manifest: Option<&Manifest>) -> Result<()> {
     in_place(root)?;
     match Leftovers::find(root, manifest, true) {
