@@ -2,9 +2,10 @@
 //! length, CRC32, login) and answers in BaoStock's wire format, with numbers made up from a fixed seed (decision
 //! D20: no real market data in the repository).
 //!
-//! Two kinds of answers:
+//! Three kinds of answers:
 //! - [`Synthetic`]: tables generated per request (a calendar, 3,997 stocks and 3 indexes, bars, adjustment events,
 //!   index members), paged as BaoStock pages them, the k-data replies zlib-compressed;
+//! - a caller's own tables, in the same form;
 //! - replay: the replies of [`RawEntry`] recordings, served for the requests they were recorded for.
 //!
 //! Faults ([`Fault`]) make the next matching request fail: a lost session, a closed connection, a stall, a broken
@@ -122,6 +123,9 @@ pub struct Answer {
     /// An empty answer's data field is blank instead of `{"record":[]}`.
     pub blank_when_empty: bool,
 }
+
+/// What answers the queries.
+pub type Answers = Box<dyn Fn(&Query) -> Answer + Send + Sync>;
 
 /// Generated answers. Every value depends only on (code, day), so pages and overlapping requests agree.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -432,7 +436,7 @@ fn date(day: i64) -> String {
 }
 
 enum Source {
-    Synthetic(Synthetic),
+    Answers(Answers),
     Replay(Vec<RawEntry>),
 }
 
@@ -470,7 +474,12 @@ impl FakeServer {
     }
 
     pub fn synthetic(data: Synthetic) -> FakeServer {
-        FakeServer::launch(Source::Synthetic(data))
+        FakeServer::answering(Box::new(move |query| data.answer(query)))
+    }
+
+    /// A server with the caller's answers.
+    pub fn answering(answers: Answers) -> FakeServer {
+        FakeServer::launch(Source::Answers(answers))
     }
 
     /// A server that answers each recorded request with its recorded replies (page n with the n-th reply).
@@ -790,12 +799,12 @@ fn answer_frame(source: &Source, query: &Query, page: u64, user: &str, reply: &s
                 None => error_frame(msg_type::EXCEPTION, "10004006", "没有录制这个请求", &[method, user]),
             }
         }
-        Source::Synthetic(data) => {
+        Source::Answers(answers) => {
             let Answer {
                 fields,
                 rows,
                 blank_when_empty,
-            } = data.answer(query);
+            } = answers(query);
             let paged = query.layout().paged;
             let first = if paged { (page as usize - 1) * PAGE_ROWS } else { 0 };
             let last = if paged {

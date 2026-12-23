@@ -280,15 +280,21 @@ impl RawCache {
         Ok(path)
     }
 
-    /// A query's answer from its file, or from BaoStock (then written to the file) when there is none or when
-    /// `options.refresh`.
-    pub fn fetch(&self, session: &mut Session, query: &Query, options: FetchOptions) -> Result<Table> {
+    /// A query's answer from its file, or from BaoStock (then written to the file, and `on_page` told of the rows so
+    /// far) when there is none that reads or when `options.refresh`.
+    pub fn fetch(
+        &self,
+        session: &mut Session,
+        query: &Query,
+        options: FetchOptions,
+        on_page: &mut dyn FnMut(usize),
+    ) -> Result<Table> {
         if !options.refresh
-            && let Some(table) = self.get(query)?
+            && let Ok(Some(table)) = self.get(query)
         {
             return Ok(table);
         }
-        let fetched = session.fetch(query, &mut |_| {})?;
+        let fetched = session.fetch(query, on_page)?;
         if options.keep_empty || !fetched.table.is_empty() {
             self.put(query, &fetched.frames)?;
         }
@@ -302,7 +308,7 @@ impl RawCache {
                 .map(Some)
                 .map_err(|e| Error::cache(path, e)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(Error::cache(path, e)),
+            Err(e) => Err(Error::file(path, &e)),
         }
     }
 }
@@ -312,7 +318,7 @@ static TEMP: AtomicU64 = AtomicU64::new(0);
 /// Writes `bytes` to a temporary file beside `path`, syncs it and renames it over `path`.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let dir = path.parent().ok_or_else(|| Error::cache(path, "no parent directory"))?;
-    fs::create_dir_all(dir).map_err(|e| Error::cache(dir, e))?;
+    fs::create_dir_all(dir).map_err(|e| Error::file(dir, &e))?;
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("raw");
     let temp = dir.join(format!(
         ".{name}.{}.{}.tmp",
@@ -331,7 +337,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     })();
     written.map_err(|e| {
         let _ = fs::remove_file(&temp);
-        Error::cache(path, e)
+        Error::file(path, &e)
     })
 }
 

@@ -1,14 +1,15 @@
 //! The client against the fake server: paging, zlib, CRC, timeouts, closed connections, lost sessions, retries, the
 //! one-session lock and the raw cache. Every number is synthetic.
 
-use std::sync::mpsc;
+use std::sync::Mutex;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use wq_source::fake::{Action, FakeServer, Fault, MESSAGE_ERROR, STOCKS, Synthetic};
 use wq_source::protocol::{Cut, PAGE_ROWS, encode_request, msg_type, reply_body};
 use wq_source::query::HISTORY_FIELDS;
-use wq_source::{Config, Connection, Error, FetchOptions, NetworkKind, Query, RawCache, Session};
+use wq_source::{Config, Connection, Error, FetchOptions, NetworkKind, Pause, Query, RawCache, Session};
 
 fn session(server: &FakeServer) -> Session {
     Session::open(server.config()).expect("login to the fake server")
@@ -265,13 +266,17 @@ fn a_closed_connection_fails_at_once() {
 #[test]
 fn a_lost_session_logs_in_again() {
     let server = FakeServer::start();
-    let mut s = session(&server);
+    let config = Config {
+        truce: Duration::ZERO, // every login elsewhere is long after the one before
+        ..server.config()
+    };
+    let mut s = Session::open(config).unwrap();
     server.fault(Fault::new("query_zz500_stocks", Action::Kick));
     assert_eq!(s.query(&Query::zz500_stocks("2024-03-01")).unwrap().len(), 500);
     assert_eq!(s.stats().logins, 2);
 
     // Another client logs in with the same account: the server ends this session.
-    let mut other = Connection::open(&server.address(), Duration::from_secs(2)).unwrap();
+    let mut other = Connection::open(&server.address(), Duration::from_secs(2), &Pause::default()).unwrap();
     let login = encode_request(msg_type::LOGIN_REQUEST, "login\x01anonymous\x01123456\x010");
     other.exchange(&login).unwrap();
     assert_eq!(s.query(&Query::hs300_stocks("2024-03-01")).unwrap().len(), 300);
@@ -343,7 +348,7 @@ fn error_codes_are_retried_on_the_same_connection() {
 fn crc32() {
     let server = FakeServer::start();
     // The server checks every request's CRC32 (and header and length); a wrong one is refused.
-    let mut raw = Connection::open(&server.address(), Duration::from_secs(2)).unwrap();
+    let mut raw = Connection::open(&server.address(), Duration::from_secs(2), &Pause::default()).unwrap();
     let mut bad = encode_request(msg_type::LOGIN_REQUEST, "login\x01anonymous\x01123456\x010");
     let at = bad.len() - 2;
     bad[at] = if bad[at] == b'1' { b'2' } else { b'1' };
@@ -365,17 +370,116 @@ fn crc32() {
     );
 }
 
+/// What a refused login answers.
+fn refused(code: &str, message: &str) -> Action {
+    Action::Error {
+        code: code.into(),
+        message: message.into(),
+    }
+}
+
 #[test]
-fn a_refused_login_is_final() {
+fn a_refused_login_is_tried_again() {
     let server = FakeServer::start();
-    let expired = Action::Error {
-        code: "10001004".into(),
-        message: "客户端版本号过期".into(),
-    };
-    server.fault(Fault::new("login", expired));
+    server.fault(Fault::new("login", refused("10002001", "网络接收错误")).times(3));
+    let s = session(&server);
+    assert_eq!((server.count("login"), s.stats().retries), (4, 3));
+    drop(s);
+    server.fault(Fault::new("login", refused("10001011", "黑名单用户")).times(4));
+    let error = Session::open(server.config()).unwrap_err();
+    assert_eq!(error.code(), Some("10001011"));
+    assert_eq!(server.count("login"), 8);
+}
+
+#[test]
+fn a_login_refused_as_outdated_is_final() {
+    let server = FakeServer::start();
+    server.fault(Fault::new("login", refused("10001004", "客户端版本号过期")));
     let error = Session::open(server.config()).unwrap_err();
     assert!(error.is_version_expired(), "{error}");
     assert_eq!(server.count("login"), 1);
+}
+
+/// Another program that logs in whenever its session is over, as Python's update does; it ends with the server.
+fn rival(server: &FakeServer) -> thread::JoinHandle<()> {
+    let address = server.address();
+    let log_in = encode_request(msg_type::LOGIN_REQUEST, "login\x01anonymous\x01123456\x010");
+    let days = Query::trade_dates("2024-01-01", "2024-01-31");
+    let ask = encode_request(msg_type::TRADE_DATES_REQUEST, &days.body("anonymous", 1));
+    let mut other = Connection::open(&address, Duration::from_secs(2), &Pause::default()).unwrap();
+    other.exchange(&log_in).unwrap();
+    thread::spawn(move || {
+        while let Ok(reply) = other.exchange(&ask) {
+            let kicked = reply_body(&reply, Cut::DropLast).unwrap().starts_with("10001001");
+            if kicked && other.exchange(&log_in).is_err() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    })
+}
+
+#[test]
+fn two_programs_do_not_end_each_others_session_for_ever() {
+    let server = FakeServer::start();
+    let mut s = session(&server);
+    let other = rival(&server);
+    let mut ask = || loop {
+        thread::sleep(Duration::from_millis(20)); // time for the other to log in again
+        if let Err(error) = s.query(&Query::trade_dates("2024-01-01", "2024-01-31")) {
+            return error;
+        }
+    };
+    assert_eq!(ask(), Error::TakenOver);
+    assert_eq!(s.stats().logins, 2, "one login, and one more after the first loss");
+    drop((s, server));
+    other.join().unwrap();
+}
+
+/// A config for the server whose waits, a minute long, end once the sender is dropped.
+fn stoppable(server: &FakeServer) -> (Config, mpsc::Sender<()>) {
+    let (going, stopped) = mpsc::channel::<()>();
+    let stopped = Mutex::new(stopped);
+    let config = Config {
+        timeout: Duration::from_secs(60),
+        backoff: Duration::from_secs(60),
+        pause: Pause::new(move |time| stopped.lock().unwrap().recv_timeout(time) == Err(RecvTimeoutError::Timeout)),
+        ..server.config()
+    };
+    (config, going)
+}
+
+#[test]
+fn a_session_stops_in_the_middle_of_any_wait() {
+    let calendar = Query::trade_dates("2024-01-01", "2024-01-31");
+    let waits = [
+        ("for a reply", Fault::new("query_trade_dates", Action::Stall)),
+        ("for the next try", Fault::new("query_trade_dates", Action::Close)),
+    ];
+    for (wait, fault) in waits {
+        let server = FakeServer::start();
+        let (config, going) = stoppable(&server);
+        let mut s = Session::open(config).unwrap();
+        server.fault(fault);
+        let started = Instant::now();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            drop(going);
+        });
+        assert_eq!(s.query(&calendar).unwrap_err(), Error::Stopped, "{wait}");
+        drop(s);
+        assert!(started.elapsed() < Duration::from_secs(10), "{wait}");
+        assert_eq!(server.count("logout"), 0, "{wait}: the connection just closes");
+    }
+}
+
+#[test]
+fn a_session_stops_while_it_opens() {
+    let server = FakeServer::start();
+    server.fault(Fault::new("login", Action::Stall));
+    let (config, going) = stoppable(&server);
+    drop(going);
+    assert_eq!(Session::open(config).unwrap_err(), Error::Stopped);
 }
 
 #[test]
@@ -449,12 +553,18 @@ fn the_cache_answers_a_request_it_has() {
     let cache = RawCache::in_data_dir(&dir);
     let mut s = session(&server);
     let query = Query::daily_bars("sh.600000", HISTORY_FIELDS, "2010-01-01", "2021-12-31");
-    let fetched = cache.fetch(&mut s, &query, FetchOptions::default()).unwrap();
+    let mut told = Vec::new();
+    let mut fetch = |query: &Query, options| {
+        cache
+            .fetch(&mut s, query, options, &mut |rows| told.push(rows))
+            .unwrap()
+    };
+    let fetched = fetch(&query, FetchOptions::default());
     assert_eq!(server.count("query_history_k_data_plus"), 2);
     let path = cache.path(&query);
     assert!(path.starts_with(dir.join("raw").join("baostock").join("history").join("sh.600000")));
     // Asked again: from the file, no request.
-    assert_eq!(cache.fetch(&mut s, &query, FetchOptions::default()).unwrap(), fetched);
+    assert_eq!(fetch(&query, FetchOptions::default()), fetched);
     assert_eq!(cache.get(&query).unwrap().unwrap(), fetched);
     assert_eq!(server.count("query_history_k_data_plus"), 2);
     // Refreshed: asked again and rewritten.
@@ -462,7 +572,7 @@ fn the_cache_answers_a_request_it_has() {
         refresh: true,
         ..FetchOptions::default()
     };
-    assert_eq!(cache.fetch(&mut s, &query, refresh).unwrap(), fetched);
+    assert_eq!(fetch(&query, refresh), fetched);
     assert_eq!(server.count("query_history_k_data_plus"), 4);
     // The file keeps the replies as received, compressed pages and all.
     let entry = cache.read(&path).unwrap().unwrap();
@@ -472,13 +582,13 @@ fn the_cache_answers_a_request_it_has() {
 
     // An empty answer is not kept unless asked; a later day is asked again.
     let later = Query::daily_snapshot("2026-12-14");
-    assert!(cache.fetch(&mut s, &later, FetchOptions::default()).unwrap().is_empty());
+    assert!(fetch(&later, FetchOptions::default()).is_empty());
     assert!(!cache.path(&later).exists());
     let keep = FetchOptions {
         keep_empty: true,
         ..FetchOptions::default()
     };
-    assert!(cache.fetch(&mut s, &later, keep).unwrap().is_empty());
+    assert!(fetch(&later, keep).is_empty());
     assert!(cache.path(&later).exists());
 
     // No temporary file is left behind.
@@ -496,9 +606,13 @@ fn the_cache_answers_a_request_it_has() {
     }
     assert!(leftovers.is_empty(), "{leftovers:?}");
 
-    // A file that is not what it should be is an error, not a silent refetch.
+    // A file that is not what it should be is no answer: BaoStock is asked again, and the file written anew.
     std::fs::write(&path, b"garbage").unwrap();
     assert!(matches!(cache.get(&query), Err(Error::Cache { .. })));
+    assert_eq!(fetch(&query, FetchOptions::default()), fetched);
+    assert_eq!(cache.get(&query).unwrap().unwrap(), fetched);
+    // The pages of its three answers from BaoStock were told, none for the file's.
+    assert_eq!(told, [2000, fetched.len()].repeat(3));
     let other = Query::daily_bars("sh.600000", "date,code", "2010-01-01", "2021-12-31");
     std::fs::copy(cache.path(&later), cache.path(&other)).unwrap();
     assert!(matches!(cache.get(&other), Err(Error::Cache { .. })));

@@ -75,7 +75,8 @@ pub fn record(config: &Config, dir: &Path, day: &str) -> Result<Recorded> {
     let probe = Query::trade_dates(day, day);
     let join = |parts: &[&str]| parts.join(&SPLIT.to_string());
     let request = encode_request(msg_type::TRADE_DATES_REQUEST, &probe.body(&config.user_id, 1));
-    let mut raw = Connection::open(&config.address()?, config.timeout.max(Duration::from_secs(1)))?;
+    let timeout = config.timeout.max(Duration::from_secs(1));
+    let mut raw = Connection::open(&config.address()?, timeout, &config.pause)?;
     let reply = raw.exchange(&request)?;
     done.files
         .push(save(dir, "90_probe_no_login", &probe, vec![reply], "probe: no login")?);
