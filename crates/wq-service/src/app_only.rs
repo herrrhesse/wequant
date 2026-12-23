@@ -144,13 +144,8 @@ pub const NULLABLE: &[(&str, &str, &str)] = &[
 pub const DIFFERENT_FIELDS: &[(&str, &str, &str)] = &[
     (
         "data_status",
-        "next_trading_day",
-        "null: the App keeps no trading calendar beyond the data's own yet",
-    ),
-    (
-        "data_status",
         "update_due",
-        "null: the App keeps no trading calendar beyond the data's own yet",
+        "null: the App cannot update the data yet, and the page offers an update where it is true",
     ),
     (
         "data_status",
@@ -167,31 +162,6 @@ pub const DIFFERENT_FIELDS: &[(&str, &str, &str)] = &[
         "data_status",
         "meta",
         "what an App version records of its making: source and derived, not Python's manifest keys",
-    ),
-    (
-        "strategy_schedule",
-        "days",
-        "the App keeps no trading calendar beyond the data's own yet, so the days after it are weekdays, estimated: \
-         they can differ only around a holiday, and in their source. An anchor beyond the days estimated (400 after \
-         the data's last) fails Python (INTERNAL): the App answers with no day, as both do where a long interval has \
-         none",
-    ),
-    (
-        "strategy_schedule",
-        "calendar_until",
-        "null: the App keeps no trading calendar beyond the data's own yet",
-    ),
-    (
-        "formula_trial",
-        "rows",
-        "the App keeps no trading calendar beyond the data's own yet, so the day after it is a weekday, estimated: where \
-         a holiday follows the data and ends the last week or month, Python shows its bar, the last, and the App does not. \
-         The other rows are the same, but max_bars counts from another one",
-    ),
-    (
-        "formula_trial",
-        "open_period",
-        "as rows: the data's last day before such a holiday, where Python answers null",
     ),
     (
         "settings_show",
@@ -517,7 +487,10 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          usage answers there, with nothing free. A data root with versions but no manifest.json is refused by all of these in the folder check's \
          words, to restore the file from a backup, where Python says that no version is kept (version_not_kept) or \
          answers as without a current one (expr indicators, storage usage and cleanup). Sound data fails Python too \
-         (INTERNAL) where a delisted stock never traded, in data delistings: the App answers, its last close null",
+         (INTERNAL) where a delisted stock never traded, in data delistings: the App answers, its last close null. A \
+         published trading calendar that does not read fails Python too (INTERNAL): the App refuses strategy schedule \
+         and formula trial of weeks or months, which need the day after the data's last; data status answers, \
+         next_trading_day null, and the folder check names the file",
     ),
     (
         "no_job_queue",
@@ -530,6 +503,11 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          had no price since yesterday, outside its band: Python's trade_target raises, which fails the backtest; the \
          App leaves that holding as it is this time, and gives neither its slot nor its money to another stock \
          (wq_core::account::trade_target). A new buy or a stand-in without a price is refused by both",
+    ),
+    (
+        "INTERNAL",
+        "strategy schedule from an anchor beyond the days estimated (400 after the last known one) fails Python: the App \
+         answers with no day, as both do where a long interval has none",
     ),
 ];
 

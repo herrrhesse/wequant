@@ -45,6 +45,12 @@ pub enum Incomplete {
     /// Versions, but no manifest.json that says which one is current.
     NoManifest,
     /// Data files, but neither: the records are lost, or a first build has not ended.
+    // TODO: with the update driver, a first build that was paused or cut short is told from both this and a folder of
+    // other files (it may have only raw/ yet): the folder in use goes on with it instead of downloading it all again,
+    // and why() says so. A first build writes down its first and last day when it starts and goes on with those: the
+    // cached responses (wq-source's cache.rs) are named by them, so a later last day would ask for every stock again.
+    // The trading days since are then added as an update adds them. To test: stopped halfway and gone on with a trading
+    // day later, it asks for no stock it has.
     NoRecords,
 }
 
