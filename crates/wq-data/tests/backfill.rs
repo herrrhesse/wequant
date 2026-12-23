@@ -17,6 +17,7 @@ use wq_store::scope::Scope;
 
 const FACTOR_TABLES: &str = "query_adjust_factor";
 const EVENTS: &str = "query_daily_adjust_factor";
+const HISTORIES: &str = "query_history_k_data_plus";
 /// The last day of most builds; a year before it are two trading days.
 const T: usize = 17;
 
@@ -46,6 +47,21 @@ fn sent(exchange: &Exchange, from: usize) -> BTreeMap<String, usize> {
         }
     }
     sent
+}
+
+/// The first day of each of a stock's histories that the requests are for, in the order they were sent.
+fn histories(requests: &[Received]) -> Vec<(String, String)> {
+    let of_a_stock = requests.iter().filter(|request| request.method() == HISTORIES);
+    let fields = of_a_stock.map(|request| {
+        let find = |is: fn(&&String) -> bool| request.fields.iter().find(is).cloned();
+        (
+            find(|field| field.starts_with("sh.") || field.starts_with("sz.")).unwrap(),
+            find(|field| parse_iso(field).is_some()).unwrap(),
+        )
+    });
+    fields
+        .filter(|(code, _)| code.starts_with("sh.6") || code.starts_with("sz."))
+        .collect()
 }
 
 fn about<'a>(sent: &'a BTreeMap<String, usize>, method: &str) -> Vec<&'a str> {
@@ -140,13 +156,15 @@ fn a_backfill_stopped_anywhere_keeps_its_pieces_and_asks_for_nothing_twice() {
 }
 
 /// The updates bring events of stocks whose factors are there, new members, and a later last day for the stocks that
-/// only the earlier years have. 600040.SH is one of those, and has an event an update tells of and the version does not
-/// need.
+/// only the earlier years have. Two of those are 600040.SH, which has an event an update tells of and is delisted after
+/// it, and 600070.SH, delisted long before the updates.
 #[test]
-fn a_backfill_gone_on_with_after_updates_misses_none_of_their_events() {
+fn a_backfill_gone_on_with_after_updates_misses_none_of_their_events_and_days() {
     let mut market = over_years();
     let gone = market.stocks.iter_mut().find(|stock| stock.code == "600040.SH");
-    gone.unwrap().events.push(T + 3);
+    let gone = gone.unwrap();
+    gone.events.push(T + 3);
+    gone.delisted = Some(T + 5);
     let exchange = Exchange::of(market);
     let whole = Home::built(&exchange.market, &index_and_list(), 0..DAYS).holds();
     let days = &exchange.market.days;
@@ -158,9 +176,14 @@ fn a_backfill_gone_on_with_after_updates_misses_none_of_their_events() {
         ("build_merge", 2006, 3),
     ] {
         let how = format!("stopped at {stage} of {year}");
+        let began = so_far(&exchange);
         let home = built(&exchange, &index_and_list(), T);
         let (_, done) = exchange.backfill_for(&home, (0, T), StopsAt::new(stage, year, n));
         assert!(matches!(done, Err(Failure::Stopped)), "{how}: {done:?}");
+        let mut had = histories(&exchange.server.requests()[began..]);
+        if stage == "build_stocks" {
+            had.pop(); // it was stopped in that one
+        }
         for t in T + 1..DAYS {
             exchange.update(&home, t);
         }
@@ -171,6 +194,13 @@ fn a_backfill_gone_on_with_after_updates_misses_none_of_their_events() {
         let from = so_far(&exchange);
         exchange.backfill(&home, DAYS - 1);
         assert_same(&home, &whole, &how);
+        for (code, first) in histories(&exchange.server.requests()[from..]) {
+            let stock = stocks.iter().find(|stock| theirs(stock.code) == code).unwrap();
+            let delisted = stock.delisted.map_or(i32::MAX, |t| days[t]);
+            assert!(parse_iso(&first).unwrap() <= delisted, "{how}: {code} from {first}");
+            let days_there = had.contains(&(code.clone(), first.clone()));
+            assert!(!days_there, "{how}: {code} from {first} again");
+        }
         let asked = sent(&exchange, from);
         for stock in stocks {
             let mut tables = about(&asked, FACTOR_TABLES).into_iter();
@@ -216,6 +246,64 @@ fn a_day_whose_events_are_not_known_is_never_one_without_an_event() {
         assert!(damaged > 0, "{how}");
         exchange.backfill(&home, DAYS - 1);
         assert_same(&home, &whole, how);
+    }
+}
+
+/// The list's two factor tables cost less than the events of six days, and more than those of one. Another stock has
+/// an event on each day since the tables.
+#[test]
+fn days_whose_events_are_not_known_are_asked_about_where_that_costs_less_than_the_factor_tables() {
+    let mut market = over_years();
+    let other = market.stocks.iter_mut().find(|stock| stock.code == "600050.SH");
+    other.unwrap().events = (T..DAYS).collect();
+    let exchange = Exchange::of(market);
+    let days = &exchange.market.days;
+    for (unknown, tables, events) in [(DAYS - 1..DAYS, 0, 1), (T + 1..DAYS, 2, 0)] {
+        let home = built(&exchange, &list(), T);
+        let files = RawCache::in_data_dir(&home.root);
+        (T + 1..DAYS).for_each(|t| drop(exchange.update(&home, t)));
+        for t in unknown.clone() {
+            fs::remove_file(files.path(&Query::daily_adjust_factor(&iso(days[t])))).unwrap();
+        }
+        let from = so_far(&exchange);
+        exchange.backfill(&home, DAYS - 1);
+        let sent = sent(&exchange, from);
+        let asked = (about(&sent, FACTOR_TABLES).len(), about(&sent, EVENTS).len());
+        assert_eq!(asked, (tables, events), "not known: {unknown:?}");
+    }
+}
+
+/// 600060.SH goes ex on day 18. An update of that day downloaded its factor table and was cut short before its version
+/// was the data's.
+#[test]
+fn a_factor_table_of_a_later_day_than_the_data_s_last_is_not_used() {
+    let exchange = Exchange::of(over_years());
+    let home = built(&exchange, &index_and_list(), T);
+    let manifest = fs::read(home.root.join("manifest.json")).unwrap();
+    exchange.update(&home, T + 1);
+    fs::write(home.root.join("manifest.json"), manifest).unwrap();
+    exchange.backfill(&home, T);
+    assert_same(
+        &home,
+        &Home::built(&exchange.market, &index_and_list(), 0..T + 1).holds(),
+        "after an update cut short",
+    );
+}
+
+/// Asked for in the morning of day 17, months after the last trading day.
+#[test]
+fn the_factor_tables_of_a_build_serve_a_backfill_whatever_day_it_was_asked_for() {
+    let exchange = Exchange::of(over_years());
+    let home = Home::empty(&exchange.market);
+    let done = exchange.build_for(&home, T, &Scope::every_stock(), quiet());
+    assert_eq!(done.unwrap().version, Some(1));
+    let from = so_far(&exchange);
+    exchange.backfill(&home, T);
+    let again = sent(&exchange, from);
+    let built = Home::built(&exchange.market, &Scope::every_stock(), T - 1..T);
+    let held = built.store().codes().to_vec();
+    for key in about(&again, FACTOR_TABLES) {
+        assert!(!held.iter().any(|code| key.contains(&theirs(code))), "{key}");
     }
 }
 

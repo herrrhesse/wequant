@@ -100,6 +100,14 @@ fn a_backfill_to_a_year_ends_there_and_the_next_one_to_it_adds_nothing() {
 }
 
 #[test]
+fn a_backfill_that_ends_after_the_first_member_list_does_not_name_it() {
+    let setup = built("backfill-after-floor", json!({"indexes": ["000300.SH"]}));
+    let done = setup.ask("data_backfill", json!({"oldest": 2022}));
+    assert_eq!(done["segments"][0]["first"], "2022-01-03", "{done}");
+    assert_eq!(done["floor"], Value::Null);
+}
+
+#[test]
 fn a_folder_without_data_has_no_earlier_years() {
     let setup = Setup::new("backfill-empty");
     let refused = setup.ask("data_backfill", json!({}));

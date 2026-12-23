@@ -307,7 +307,7 @@ impl Build<'_> {
     }
 
     /// The trading days of the plan, up to the last one BaoStock has every stock's row of; none where it has none of
-    /// the last ones. The data directory gets the calendar.
+    /// the last ones. The data directory gets the calendar, and the plan that day: what is downloaded is of it.
     fn days(&mut self) -> Result<Vec<i32>> {
         let query = calendar::query(self.plan.first, self.now);
         let answer = self.downloads.ask(|source| source.fresh(query.clone()))?;
@@ -320,14 +320,14 @@ impl Build<'_> {
         let mut days = plan::days(&self.plan, &published.days);
         for _ in 0..LATE_DAYS {
             let Some(&last) = days.last() else { break };
+            if last != self.plan.last {
+                self.plan.last = last;
+                patiently(&*self.downloads.watch, || self.plan.write(self.root))?;
+            }
             if self.is_published(last)? {
                 return Ok(days);
             }
             days.pop();
-            if let Some(&last) = days.last() {
-                self.plan.last = last;
-                patiently(&*self.downloads.watch, || self.plan.write(self.root))?;
-            }
         }
         Ok(Vec::new())
     }
