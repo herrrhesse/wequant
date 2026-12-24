@@ -389,6 +389,49 @@ fn a_change_of_members_around_the_end_of_a_piece_counts_from_the_day_it_does_in_
     }
 }
 
+/// The version begins on 2024-12-23, after a list dated the week before in which 000020.SZ takes the place of
+/// 600040.SH. A build of all the days asks for the lists of 12-02 and 01-02, the later one dated that day: it knows of
+/// the change from January on, the version from the date of the list of its first day.
+#[test]
+fn a_change_in_the_month_a_version_begins_counts_from_the_date_of_the_list_of_its_first_day() {
+    let mut market = over_years();
+    for (t, day) in [
+        (19, "2024-12-02"),
+        (20, "2024-12-16"),
+        (21, "2024-12-23"),
+        (22, "2025-01-02"),
+        (23, "2025-12-22"),
+    ] {
+        market.days[t] = parse_iso(day).unwrap();
+    }
+    market.lists = vec![
+        (0, vec!["600010.SH", "600040.SH"]),
+        (20, vec!["600010.SH", "000020.SZ"]),
+        (22, vec!["600010.SH", "000020.SZ"]),
+    ];
+    let first = iso(market.days[0]);
+    let exchange = Exchange::of(market);
+    let whole = Home::empty(&exchange.market);
+    let evening = exchange.evening(DAYS - 1);
+    let done = exchange.build_at(&whole, evening, &asked(20, &index()), quiet());
+    assert_eq!(done.unwrap().version, Some(1));
+    let home = built(&exchange, &index(), DAYS - 1);
+    assert_eq!(home.span(), (21, 23));
+    exchange.backfill(&home, DAYS - 1);
+    let spans = |leaves: &str, comes: &str| {
+        [
+            format!("000020.SZ {comes} 2025-12-22"),
+            format!("600010.SH {first} 2025-12-22"),
+            format!("600040.SH {first} {leaves}"),
+        ]
+    };
+    assert_eq!(members(&home.store()), spans("2024-12-02", "2024-12-16"));
+    assert_eq!(members(&whole.store()), spans("2024-12-23", "2025-01-02"));
+    let mut others = whole.holds();
+    others.insert("members".into(), home.holds()["members"].clone());
+    assert_same(&home, &others, "all but the members");
+}
+
 /// Of every stock there are earlier years than of the index.
 #[test]
 fn an_index_that_begins_within_the_years_is_there_as_a_build_of_all_has_it() {
