@@ -138,6 +138,25 @@ fn stocks_added_after_going_back_are_asked_for_again_each_once() {
     assert!(asked.values().all(|&times| times == 1), "{asked:?}");
 }
 
+/// The wrong list has 600060.SH in the index before 000010.SZ; it comes in later. The version with that stays, as the
+/// user takes it for the reliable one, beside those made after going back.
+#[test]
+fn stocks_that_came_in_another_order_before_going_back_are_no_error() {
+    let (wrong, right) = servers();
+    let home = Home::built(&wrong.market, &index(), 0..=BASE);
+    wrong.update(&home, WRONG);
+    make(&home, Action::MarkReliable, 2);
+    go_back(&home, 1);
+    right.extend(&home, &Scope::every_stock(), BASE);
+    right.update(&home, DAYS - 1);
+    assert!(read_manifest(&home.root).unwrap().unwrap().kept().contains(&2));
+
+    let straight = Home::built(&right.market, &index(), 0..=BASE);
+    right.extend(&straight, &Scope::every_stock(), BASE);
+    right.update(&straight, DAYS - 1);
+    assert_as_right(&home, &straight, "");
+}
+
 #[test]
 fn an_update_stopped_after_going_back_goes_on_with_what_it_has_asked_since() {
     let (wrong, right) = servers();

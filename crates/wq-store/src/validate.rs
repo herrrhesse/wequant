@@ -220,15 +220,16 @@ impl Checker<'_> {
                 axes.push((id, codes));
             }
         }
-        // The code axis only grows: each version's is an older one's plus new codes.
+        // The code axis only grows, from each version a version is built on; one gone back from has codes of its own.
         axes.sort_by_key(|(id, _)| *id);
-        for pair in axes.windows(2) {
-            let [(_, older), (id, newer)] = pair else { continue };
-            if newer.len() < older.len() || newer[..older.len()] != older[..] {
-                self.error(
-                    format!("versions/{id}.json"),
-                    "the code axis is not the older version's plus new codes",
-                );
+        for (id, codes) in &axes {
+            for (older, had) in &axes {
+                if manifest.is_built_on(*id, *older) && !codes.starts_with(had) {
+                    self.error(
+                        format!("versions/{id}.json"),
+                        format!("the code axis is not version {older}'s plus new codes"),
+                    );
+                }
             }
         }
         self.names(&manifest);

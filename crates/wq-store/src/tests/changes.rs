@@ -477,6 +477,30 @@ fn a_version_is_built_on_the_older_ones_but_those_gone_back_behind() {
     assert_eq!((on(&sim, 12, 10), on(&sim, 12, 11)), (true, false));
 }
 
+/// 3 is made from 1, to which the user went back from 2: 2 and 3 have the stocks of 1, and each one of its own.
+#[test]
+fn a_version_has_the_code_axis_of_each_it_is_built_on_and_of_no_other() {
+    let dir = TempDir::new("axes-apart");
+    let (root, base) = (dir.path(), Sample::new(3));
+    base.commit(root, "first_build");
+    base.with("920001.BJ").commit(root, "extend");
+    act(root, Action::MarkReliable, 2, NOW).unwrap();
+    act(root, Action::Use, 1, NOW).unwrap();
+    base.with("920002.BJ").commit(root, "extend");
+    let report = validate(root);
+    assert_eq!(BTreeSet::from_iter(report.versions.clone()), BTreeSet::from([1, 2, 3]));
+    clean(&report);
+
+    rewrite(root, &role(root, "axis/codes"), |bytes| {
+        let codes = bytes.len() - 16 * CODES.len();
+        bytes[codes..].rotate_left(16);
+    });
+    let report = validate(root);
+    let of_the_axis = report.errors().filter(|problem| problem.message.contains("code axis"));
+    let apart: Vec<&str> = of_the_axis.map(|problem| problem.path.as_str()).collect();
+    assert_eq!(apart, ["versions/2.json", "versions/3.json"], "{report}");
+}
+
 #[test]
 fn a_rollback_without_a_time_or_a_day_and_a_name_without_a_date_are_errors() {
     let sim = four("remembered-wrong");

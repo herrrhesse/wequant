@@ -230,6 +230,24 @@ impl Sample {
         }
     }
 
+    /// The sample with one more code, which has no value.
+    fn with(&self, code: &str) -> Sample {
+        let mut more = self.clone();
+        more.codes.push(code.into());
+        let n = more.codes.len();
+        for (name, grid) in more.grids.iter_mut() {
+            let fill = fields::spec(name).unwrap().fill;
+            match grid {
+                Grid::I8(m) => *m = pad(m, n, crate::GridElement::from_fill(fill)),
+                Grid::I16(m) => *m = pad(m, n, crate::GridElement::from_fill(fill)),
+                Grid::I32(m) => *m = pad(m, n, crate::GridElement::from_fill(fill)),
+                Grid::I64(m) => *m = pad(m, n, crate::GridElement::from_fill(fill)),
+                Grid::F64(m) => *m = pad(m, n, crate::GridElement::from_fill(fill)),
+            }
+        }
+        more
+    }
+
     fn put(&self, writer: &mut Writer) {
         self.try_put(writer).unwrap();
     }
@@ -606,17 +624,7 @@ fn a_second_version_reuses_unchanged_blocks_and_the_axis_grows() {
     let last = second.calendar.len() - 1;
     let previous = second.i32("close").get(last, 0);
     second.i32("close").set(last, 0, previous + 1);
-    second.codes.push("920001.BJ".into());
-    for (name, grid) in second.grids.iter_mut() {
-        let fill = fields::spec(name).unwrap().fill;
-        match grid {
-            Grid::I8(m) => *m = pad(m, 5, crate::GridElement::from_fill(fill)),
-            Grid::I16(m) => *m = pad(m, 5, crate::GridElement::from_fill(fill)),
-            Grid::I32(m) => *m = pad(m, 5, crate::GridElement::from_fill(fill)),
-            Grid::I64(m) => *m = pad(m, 5, crate::GridElement::from_fill(fill)),
-            Grid::F64(m) => *m = pad(m, 5, crate::GridElement::from_fill(fill)),
-        }
-    }
+    let second = second.with("920001.BJ");
     assert_eq!(second.commit(dir.path(), "daily_update"), 2);
     assert_reads(dir.path(), &second);
     clean(&validate(dir.path()));
