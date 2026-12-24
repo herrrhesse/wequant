@@ -17,10 +17,12 @@ use wq_store::version::{Manifest, VERSION_FORMAT};
 
 use super::*;
 use crate::files::tests::{REFUSED, folder};
+use crate::jobs::gate::SAVES;
 use crate::jobs::tests::LISTENS;
 use crate::json::JsonValue;
 use crate::models::SetupSaveRequest;
 use crate::operations::{self, Operation};
+use crate::ops::update;
 use crate::{call_in, events, lock};
 
 thread_local! {
@@ -475,6 +477,26 @@ fn the_stages_only_go_forward() {
     }
 }
 
+/// Not even what was never saved goes there, whenever the copy was cut short.
+#[test]
+fn the_old_place_of_a_copy_stays_as_it_is() {
+    for steps in 0.. {
+        let world = World::new("copy-stays");
+        put(&world.from().join("pools").join(".wequant-12.3.tmp"), "half");
+        let before = files(&world.from());
+        let app = world.open();
+        let request = world.request(How::Copied);
+        record_of(&world, 1, "running", ("data_relocate", request.clone()));
+        let done = cut_after(steps, || call_in(&app, "data_relocate", request).unwrap());
+        drop(app);
+        world.open();
+        assert_eq!(files(&world.from()), before, "{steps}");
+        if done.is_some() {
+            break;
+        }
+    }
+}
+
 /// Else the user would be told that this place, empty to look at, holds other files.
 #[test]
 fn the_empty_folders_a_move_left_go_once_wequant_is_opened_again() {
@@ -493,6 +515,27 @@ fn the_empty_folders_a_move_left_go_once_wequant_is_opened_again() {
         (show(&app, 1)["state"].as_str(), world.from().exists()),
         (Some("succeeded"), false)
     );
+}
+
+/// Another program writes at the old place, so that the file may still be its own.
+#[test]
+fn a_half_written_file_that_stays_is_told_as_such() {
+    let world = World::new("half-stays");
+    record_of(&world, 1, "running", ("data_relocate", world.request(How::Renamed)));
+    fs::create_dir_all(world.to().parent().unwrap()).unwrap();
+    fs::rename(world.from(), world.to()).unwrap();
+    let half = world.from().join("pools").join(".wequant-12.3.tmp");
+    put(&half, "half");
+    let way = json!({"from": world.from(), "to": world.to(), "renamed": false});
+    put(
+        &world.settings(),
+        &json!({"home": world.to(), "relocating": way}).to_string(),
+    );
+    let writes = fs::File::create(world.from().join(".lock")).unwrap();
+    writes.lock().unwrap();
+    let app = world.open();
+    let result = call_in(&app, "jobs_result", json!({"id": 1})).unwrap();
+    assert_eq!(result["left_files"], json!([{"path": half, "why": "half_written"}]));
 }
 
 /// As another program does that has the old place open: the folder is there again.
@@ -613,16 +656,11 @@ fn where_the_settings_cannot_be_written_the_data_stays_in_use_where_it_was() {
     }
 }
 
-/// While the settings name the old place and the folder has its new name, no page finds the data.
-#[test]
-fn everyone_waits_until_the_folder_has_its_old_name_again() {
-    let world = World::new("name-back");
-    let (settings, queue) = (world.settings(), world.open().jobs.unwrap());
-    let progress = Progress::default();
-    let mut app = App {
-        progress: &progress,
-        queue: &queue,
-        settings: &settings,
+fn host<'a>(world: &World, progress: &'a Progress, queue: &'a Arc<Queue>, settings: &'a Path) -> App<'a> {
+    App {
+        progress,
+        queue,
+        settings,
         way: Moving {
             from: shown(&world.from()),
             to: shown(&world.to()),
@@ -635,7 +673,16 @@ fn everyone_waits_until_the_folder_has_its_old_name_again() {
         committing: None,
         shut: None,
         refusal: None,
-    };
+    }
+}
+
+/// While the settings name the old place and the folder has its new name, no page finds the data.
+#[test]
+fn everyone_waits_until_the_folder_has_its_old_name_again() {
+    let world = World::new("name-back");
+    let (settings, queue) = (world.settings(), world.open().jobs.unwrap());
+    let progress = Progress::default();
+    let mut app = host(&world, &progress, &queue, &settings);
     let renamed = app.switch(&mut || {
         REFUSED.set(Some("settings.json"));
         Ok(true)
@@ -645,6 +692,23 @@ fn everyone_waits_until_the_folder_has_its_old_name_again() {
     assert!(renamed.is_err() && !gets_in());
     drop(app); // wq_store::relocate has given it back
     assert!(gets_in());
+}
+
+/// What another program saved last is brought along after the switch.
+#[test]
+fn nobody_saves_until_the_new_place_has_everything() {
+    for copying in [true, false] {
+        let world = World::new("has-everything");
+        let (settings, queue) = (world.settings(), world.open().jobs.unwrap());
+        let progress = Progress::default();
+        let mut app = host(&world, &progress, &queue, &settings);
+        app.copying = copying;
+        assert!(app.switch(&mut || Ok(true)).unwrap());
+        let gets_in = || queue.gate.enter_within("settings_update", Duration::ZERO).is_ok();
+        assert!(!gets_in(), "{copying}");
+        app.let_in();
+        assert!(gets_in(), "{copying}");
+    }
 }
 
 /// A note that stayed would name the new place once the old one's disk is away.
@@ -831,6 +895,33 @@ fn the_record_of_a_job_that_waits_names_the_new_place() {
     );
     for id in [waits, next] {
         call_in(&app, "jobs_cancel", json!({"id": id})).unwrap();
+    }
+}
+
+/// Else a cancel is taken that stops nothing any more.
+#[test]
+fn a_switch_that_is_done_is_never_told_as_one_that_can_be_cancelled() {
+    let _alone = LISTENS.lock().unwrap_or_else(PoisonError::into_inner);
+    for how in HOWS {
+        let world = World::new("too-late");
+        let told: Arc<Mutex<BTreeMap<i64, Option<bool>>>> = Arc::default();
+        let (heard, homes) = (told.clone(), [world.from(), world.to()].map(|home| shown(&home)));
+        events::listen(Box::new(move |job| {
+            if job.home.as_ref().is_some_and(|home| homes.contains(home)) {
+                heard.lock().unwrap().insert(job.seq, job.cancellable);
+            }
+        }));
+        let app = world.open();
+        let moves = world.start(&app, how);
+        assert_eq!(ended(&app, moves)["state"], "succeeded");
+        let heard_all = || told.lock().unwrap().values().any(Option::is_none);
+        while !heard_all() {
+            thread::sleep(Duration::from_millis(1));
+        }
+        events::stop_listening();
+        let mut told: Vec<Option<bool>> = told.lock().unwrap().values().copied().collect();
+        told.dedup();
+        assert_eq!(told, [Some(true), Some(false), None], "{how:?}");
     }
 }
 
@@ -1291,4 +1382,44 @@ fn nothing_is_saved_where_another_wequant_is_copying_to() {
     let refused = call_in(&there, "settings_update", json!({"runs_limit_gb": 9.0})).unwrap_err();
     assert_eq!(code(&refused), "store_busy");
     assert!(world.to().join(MARK).exists() && !world.to().join("settings.json").exists());
+}
+
+/// How the user saves something: of each operation that does, one request.
+fn saving(name: &str) -> Value {
+    match name {
+        "strategy_save" => json!({"strategy": {"max_weight": 0.5}, "id": "s1"}),
+        "strategy_archive" => json!({"id": "s1"}),
+        "strategy_import" => json!({"text": r#"{"max_weight": 0.4}"#, "file_name": "a.json"}),
+        "pools_save" => json!({"name": "mine", "codes": ["600000.SH"]}),
+        "pools_delete" => json!({"id": "p-0000aaaa"}),
+        "pools_import" => json!({"name": "mine", "text": "600000"}),
+        "settings_update" => json!({"runs_limit_gb": 9.0}),
+        _ => panic!("{name}: give a request for it here"),
+    }
+}
+
+/// Another WeQuant has copied the data and names the new place, where it may still copy over what is saved.
+#[test]
+fn what_is_saved_goes_to_the_place_that_was_asked_whether_it_may() {
+    for name in SAVES {
+        let mut world = World::new("asked");
+        call_in(&world.open(), "strategy_save", json!({"strategy": {}, "id": "s1"})).unwrap();
+        let pool = json!({"format": 1, "id": "p-0000aaaa", "name": "old", "codes": ["600000.SH"],
+            "created_at": "2026-01-01T00:00:00+00:00", "modified_at": "2026-01-01T00:00:00+00:00"});
+        put(&world.from().join("pools/p-0000aaaa.json"), &pool.to_string());
+        world.whole = files(&world.from());
+        left_by_a_cut(&world, true);
+        let app = world.open();
+        let listed = vec![("600000.SH".to_string(), None)];
+        *app.jobs.as_ref().unwrap().listing.0.lock().unwrap() =
+            Some((wq_data::update::today(update::now(&app)), listed));
+        let before = [world.from(), world.to()].map(|root| files(&root));
+        let (settings, to) = (world.settings(), shown(&world.to()));
+        MEANWHILE.set(Some(Box::new(move || settings::use_home(&settings, &to).unwrap())));
+        let saved = call_in(&app, name, saving(name));
+        MEANWHILE.set(None);
+        assert!(saved.is_ok(), "{name}: {saved:?}");
+        assert!(files(&world.from()) != before[0], "{name}");
+        assert!(files(&world.to()) == before[1], "{name}");
+    }
 }
