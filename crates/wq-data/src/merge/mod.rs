@@ -721,7 +721,7 @@ fn index_bars(
 }
 
 /// meta/members after the merge, each index's lists applied in turn; the lists' issues, without those of a list asked
-/// for on a later day: the merge of that day records them.
+/// for on a later day, which the merge of that day records, and those the version has: a list may be read again.
 fn member_spans(store: &Store, raw: &RawInput, days: &[i32], source: &str) -> Result<(Vec<members::Span>, Vec<Issue>)> {
     let before = *store.calendar().last().expect("a version has days");
     let (mut spans, mut issues, mut seen) = (members::stored(store)?, Vec::new(), HashSet::new());
@@ -732,6 +732,10 @@ fn member_spans(store: &Store, raw: &RawInput, days: &[i32], source: &str) -> Re
     }
     let last = iso(*days.last().expect("days to merge"));
     issues.retain(|issue| issue.date <= last);
+    if !issues.is_empty() {
+        let stored = store.issues()?;
+        issues.retain(|issue| !stored.contains(issue));
+    }
     Ok((spans, issues))
 }
 

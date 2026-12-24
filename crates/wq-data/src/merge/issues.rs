@@ -5,7 +5,7 @@ use wq_store::date::iso;
 use wq_store::pytext::{Json, dumps};
 use wq_store::roles::Issue;
 
-use super::flags::Check;
+use super::flags::{Check, MEMBER_COUNT};
 
 /// One row; detail as dumps writes it.
 pub fn issue(
@@ -47,6 +47,15 @@ pub fn counted(check: &Check, rows: usize) -> String {
     dumps(&[
         ("check", Json::Str(check.name.into())),
         ("rows", Json::Int(rows as i64)),
+    ])
+}
+
+/// The detail of [`MEMBER_COUNT`]: how many members a list has and how many the index has.
+pub fn members_counted(members: usize, nominal: usize) -> String {
+    dumps(&[
+        ("check", Json::Str(MEMBER_COUNT.name.into())),
+        ("members", Json::Int(members as i64)),
+        ("nominal", Json::Int(nominal as i64)),
     ])
 }
 

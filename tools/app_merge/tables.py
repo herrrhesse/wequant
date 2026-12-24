@@ -7,7 +7,9 @@ member_rows; around them the App's checks, as crates/wq-data's merge::{names, in
   day), another code, a number that is none, or two different rows of a day drop the row (index_row_malformed /
   row_dropped), one row per index and day.
 - Member lists: an empty list changes nothing; a list with a date that is no date is not used (members_unusable /
-  spans_kept); a code that is no stock is left out (invalid_member_code / span_dropped, once per code).
+  spans_kept); a code that is no stock is left out (invalid_member_code / span_dropped, once per code); a list whose
+  stocks are over 1% more or fewer than the index has is used all the same (member_count_off / flagged, on the day the
+  list counts from).
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from wequant.data.indexes import stored_as
 from wequant.data.members import member_rows
 from wequant.data.names import basic_rows, with_basic
 from wequant.data.sources.baostock import from_baostock, parse_index, to_baostock
+from wequant.panel.coverage import NOMINAL
 
 BASIC_FIELDS = ("code", "code_name", "ipoDate", "outDate", "type", "status")
 INDEX_FIELDS = ("date", "code", "open", "high", "low", "close", "volume", "amount")
@@ -94,6 +97,7 @@ def member_spans(
     listed, members, issues = member_list(index, rows, days[-1], source)
     if listed is None:
         return spans.clear(), issues
+    issues += member_count(index, min(listed, days[-1]), members, source)
     return member_rows(spans, stored_as(index), sorted(members), listed, before, days), issues
 
 
@@ -111,6 +115,15 @@ def member_list(index: str, rows: list[dict], day: dt.date, source: str) -> tupl
             detail = checked("invalid_member_code", "code", row)
             issues.append(issue("invalid_member_code", "span_dropped", row["code"], day, detail, source))
     return max((_day(row["updateDate"]) for row in rows), default=None), members, issues
+
+
+def member_count(index: str, day: dt.date, members: set[str], source: str) -> list[dict]:
+    """The issue of a list that counts from day, where the number of its members is over 1% off the index's."""
+    count, nominal = len(members), NOMINAL[index]
+    if abs(count - nominal) <= nominal / 100:
+        return []
+    detail = checked("member_count_off", "count", {"members": count, "nominal": nominal})
+    return [issue("member_count_off", "flagged", index, day, detail, source)]
 
 
 def _day(text: str) -> dt.date | None:

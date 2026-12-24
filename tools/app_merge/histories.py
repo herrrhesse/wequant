@@ -309,6 +309,8 @@ def _spans(
                 seen |= {i["code"] for i in found}
                 if listed is not None:
                     lists[min(listed, day)] = members
+        for day, members in lists.items():
+            issues += tables.member_count(index, day, members, source) if day <= days[-1] else []
         spans.append(spans_from_lists(stored_as(index), lists, days))
     return pl.concat(spans), issues
 

@@ -28,6 +28,7 @@ KINDS = (  # kind, table, action
     ("index_row_malformed", "index_bars", "row_dropped"),
     ("invalid_member_code", "index_members", "span_dropped"),
     ("members_unusable", "index_members", "spans_kept"),
+    ("member_count_off", "index_members", "flagged"),
     ("price_differs", "bars", "flagged"),  # the refill (tools.app_merge.refill)
     ("volume_differs", "bars", "flagged"),
     ("amount_differs", "bars", "flagged"),
@@ -64,6 +65,7 @@ CHECKS = (  # kind, check, the raw-text fields of the detail (code_malformed and
     ("index_row_malformed", "number", (*PRICES, "volume", "amount")),
     ("invalid_member_code", "code", ("code",)),
     ("members_unusable", "date", ("updateDate",)),
+    ("member_count_off", "count", ("members", "nominal")),  # numbers: a list's stocks and how many the index has
 )
 COUNTED = ("code_malformed", "duplicate_row")  # their detail is {"check", "rows"}
 CONFLICTS = (  # Python's conflict kinds the App keeps as flagged rows, and the parsed values of the detail

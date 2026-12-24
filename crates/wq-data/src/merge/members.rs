@@ -3,7 +3,7 @@
 //! has a list of each month it begins, as a first build has, where wequant reads the last day's alone and so misses a
 //! member of some days between. An empty list says nothing. A code in the list that is no stock is left out
 //! (invalid_member_code / span_dropped, once per code); a list with a date that is no date is not used
-//! (members_unusable / spans_kept).
+//! (members_unusable / spans_kept); one with too few or too many members is, and is flagged (member_count_off).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -15,13 +15,16 @@ use wq_store::{Code, TableData, code_bytes, code_str};
 use super::codes::{board, from_baostock};
 use super::factors::ex_date;
 use super::flags::{self, Check};
-use super::issues::{issue, quoted};
+use super::issues::{issue, members_counted, quoted};
 
 /// The member queries' fields (query_hs300_stocks, query_zz500_stocks).
 pub const FIELDS: [&str; 3] = ["updateDate", "code", "code_name"];
 
 /// The index code an index's spans carry, where it differs (wequant.data.indexes.STORED_AS).
 const STORED_AS: [(&str, &str); 1] = [("000300.SH", "399300.SZ")];
+
+/// How many members an index has, of those whose lists are asked for (wequant.panel.coverage.NOMINAL).
+const NOMINAL: [(&str, usize); 2] = [("000300.SH", 300), ("000905.SH", 500)];
 
 /// One span of meta/members: the index's code as stored, the member, its first and last day.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -42,7 +45,7 @@ pub fn merge(
     seen: &mut HashSet<String>,
     source: &str,
 ) -> (Vec<Span>, Vec<Issue>) {
-    let (mut dated, issues) = dated(index, lists, seen, source);
+    let (mut dated, issues) = dated(index, lists, days, seen, source);
     if dated.is_empty() {
         return (spans, issues);
     }
@@ -84,7 +87,7 @@ pub fn from_lists(
 ) -> (Vec<Span>, Vec<Issue>) {
     let (mut spans, mut issues, mut seen) = (Vec::new(), Vec::new(), HashSet::new());
     for (index, asked) in lists {
-        let (dated, found) = dated(index, asked, &mut seen, source);
+        let (dated, found) = dated(index, asked, days, &mut seen, source);
         issues.extend(found);
         spans.extend(over(stored_as(index), &dated, days));
     }
@@ -93,10 +96,11 @@ pub fn from_lists(
 }
 
 /// The members of each usable list of index, by the day the list counts from: its date, or the day it was asked for as
-/// of, where that is before it.
+/// of, where that is before it. Those that count from one of days, or from before them, have their size checked.
 fn dated(
     index: &str,
     asked: &BTreeMap<i32, Table>,
+    days: &[i32],
     seen: &mut HashSet<String>,
     source: &str,
 ) -> (BTreeMap<i32, BTreeSet<String>>, Vec<Issue>) {
@@ -106,7 +110,29 @@ fn dated(
             dated.insert(listed.min(day), members);
         }
     }
+    let last = days.last().copied().unwrap_or_default();
+    let sizes = dated.range(..=last).map(|(&from, members)| (from, members.len()));
+    issues.extend(sizes.filter_map(|(from, members)| off(index, from, members, source)));
     (dated, issues)
+}
+
+/// The issue of a list, on the day it counts from, with over 1% more or fewer members than the index has: a stock or
+/// two more or fewer are common in real data.
+fn off(index: &str, from: i32, members: usize, source: &str) -> Option<Issue> {
+    let (_, nominal) = NOMINAL.into_iter().find(|(i, _)| *i == index)?;
+    if members.abs_diff(nominal) * 100 <= nominal {
+        return None;
+    }
+    let (kind, detail) = (flags::MEMBER_COUNT.kind, members_counted(members, nominal));
+    Some(issue(
+        "index_members",
+        index,
+        from,
+        kind,
+        "flagged",
+        Some(detail),
+        source,
+    ))
 }
 
 /// The spans of index over days, dated holding each list by the day it counts from.
@@ -279,11 +305,12 @@ mod tests {
         }
     }
 
-    /// (code, first day, last day) of the spans of 中证500's lists, each with the day it was asked for.
+    /// (code, first day, last day) of the spans of 中证500's lists, each with the day it was asked for. Of the lists
+    /// nothing is said but that they are short.
     fn spans(asked: &[(i32, Table)]) -> Vec<(String, i32, i32)> {
         let lists = BTreeMap::from([("000905.SH".to_string(), asked.iter().cloned().collect())]);
         let (spans, issues) = from_lists(&lists, &DAYS, "");
-        assert_eq!(issues, []);
+        assert!(issues.iter().all(|i| i.kind == "member_count_off"), "{issues:?}");
         spans.into_iter().map(|s| (s.code, s.start, s.end)).collect()
     }
 
@@ -480,6 +507,56 @@ mod tests {
         assert_eq!(spans.len(), 0);
         let found: Vec<(&str, &str)> = issues.iter().map(|i| (i.code.as_str(), i.kind.as_str())).collect();
         assert_eq!(found, [("000905.SH", "members_unusable")]);
+    }
+
+    /// Up to 1% off is right, more is not, on the day the list counts from; a repeated stock counts once and what is no
+    /// stock not at all. 沪深300 has 300 members, 中证500 500; how many another index has is not known here.
+    #[test]
+    fn a_list_over_one_percent_off_the_index_s_size_is_flagged() {
+        let codes = |n: usize| (0..n).map(|i| format!("sh.{}", 600_000 + i)).collect::<Vec<_>>();
+        let of = |codes: &[String]| list(9, &codes.iter().map(String::as_str).collect::<Vec<_>>());
+        let found = |index: &str, asked: BTreeMap<i32, Table>| -> Vec<(String, String, String)> {
+            let (_, issues) = from_lists(&BTreeMap::from([(index.to_string(), asked)]), &DAYS, "");
+            let sized = issues.into_iter().filter(|i| i.kind == "member_count_off");
+            sized.map(|i| (i.code, i.date, i.detail.unwrap())).collect()
+        };
+        let off = |index: &str, members: usize, nominal: usize| {
+            let detail = format!(r#"{{"check": "count", "members": {members}, "nominal": {nominal}}}"#);
+            vec![(index.to_string(), "1970-01-10".to_string(), detail)]
+        };
+        for (index, nominal, fine) in [("000300.SH", 300, 297..=303), ("000905.SH", 500, 495..=505)] {
+            for members in [1, fine.start() - 1, *fine.start(), nominal, *fine.end(), fine.end() + 1] {
+                let expected = if fine.contains(&members) {
+                    vec![]
+                } else {
+                    off(index, members, nominal)
+                };
+                let asked = BTreeMap::from([(10, of(&codes(members)))]);
+                assert_eq!(found(index, asked), expected, "{index} {members}");
+            }
+        }
+        let odd = [
+            codes(296),
+            vec!["sh.600000".into(), "sh.000001".into(), "bj.830001".into(), "".into()],
+        ]
+        .concat();
+        assert_eq!(
+            found("000300.SH", BTreeMap::from([(10, of(&odd))])),
+            off("000300.SH", 296, 300)
+        );
+        assert_eq!(found("000852.SH", BTreeMap::from([(10, of(&codes(1)))])), []);
+        assert_eq!(found("000300.SH", BTreeMap::from([(10, of(&[]))])), []);
+    }
+
+    /// The last is of a day after the data's, which only the merge of that day uses.
+    #[test]
+    fn each_list_used_is_checked_once() {
+        let short = |day| list(day, &["sh.600000"]);
+        let asked = [(10, short(8)), (11, short(8)), (13, short(12)), (16, short(16))];
+        let lists = BTreeMap::from([("000905.SH".to_string(), BTreeMap::from(asked))]);
+        let (_, issues) = from_lists(&lists, &DAYS, "");
+        let days: Vec<&str> = issues.iter().map(|i| i.date.as_str()).collect();
+        assert_eq!(days, ["1970-01-09", "1970-01-13"]);
     }
 
     #[test]

@@ -201,7 +201,8 @@ strategies/ 和 pools/ 是用户文件，不属于任何版本，清理和校验
 | `event_added` 和 `step_mismatch` | 除权日停牌时，事件记在下一根 bar 上；后来补进更早的 bar、或者因子表变长，事件换了位置，记 `step_mismatch` | 只记最后的 `event_added` |
 | `before_first_bar` | 当时还没有 bar，`first_date` 是空 | `first_date` 是第一根 bar 的日子 |
 | `amount_carried` 和 `average_price` | 后一段先到，它的第一根 bar 没有上一根可比，成交额重复看不出来，只查均价 | 成交额和上一根重复，记 `amount_carried` |
-| `factor_unusable`、`basic_malformed`，成分股名单的问题 | 每次合并各记一次，日期是当时的最后一天 | 只记一次 |
+| `factor_unusable`、`basic_malformed`、`invalid_member_code`、`members_unusable` | 每次合并各记一次，日期是当时的最后一天 | 只记一次 |
+| `member_count_off` | 多问到的名单（见“月中的调整”）也查 | 只查每月第一个交易日和最后一天的名单；两边都问到的名单，记的行相同 |
 
 ### 补历史任务
 
@@ -411,6 +412,10 @@ strategies/ 和 pools/ 是用户文件，不属于任何版本，清理和校验
 
 - 名单里的代码不是股票：不建区间，记一行 `invalid_member_code` / `span_dropped`。这一行的 code 是 BaoStock 给的原文，日期取合并的最后一天，detail 是 `{"check": "code", "code": 原文}`；同一段原文在几份名单里出现也只记一行。种子导入的同类行不一样：按区间记，日期是区间起点，detail 是 `{"list", "end_date"}`。合并时这样的代码还没有区间，所以没法照那样记。
 - 名单里有 updateDate 不是日期的行：整份名单不用，这个指数的区间不变，记一行 `members_unusable` / `spans_kept`（code 是指数代码）。
+- 名单的只数不对：和指数应有的只数（沪深300 是 300，中证500 是 500）相差超过 1%，也就是差 4 只、6 只以上，记一行 `member_count_off` / `flagged`。名单照样用，区间和 Python 的一样。
+  - code 是指数代码，日期是名单算起的那天，可以不是交易日。detail 是 `{"check": "count", "members": 这份名单里的股票数, "nominal": 应有的只数}`，两个都是整数。
+  - 数的是名单里有几只不同的股票，不是股票的代码不算；空名单当作没有取到，不查。1% 以内不记：真实数据里，差一两只的日子有几百天。
+  - 同一份名单会在几次合并里读到，只记一行；版本里已经有的，合并不再算作新增的问题。算起的日子晚于合并的最后一天的名单，留给合并那一天的时候查。
 
 ### meta/index_bars
 
@@ -560,6 +565,7 @@ Python 版更新一次提交两个版本（合并，再查一遍涨跌停价）�
 | `status_malformed` | suspicious | status | 状态行读不出被丢掉，那天的停牌和 ST 读成未知 |
 | `index_row_malformed` | suspicious | gap | 指数日线的行被丢掉，那天读成缺数据，同 `off_scale` |
 | `members_unusable` | suspicious | 无 | 成分名单没用上，成分区间可能过时 |
+| `member_count_off` | suspicious | 无 | 成分名单的只数不对，成分区间可能缺了或多了几只 |
 | `basic_malformed` | notice | 无 | 保留已存的值，什么都没算错 |
 | `factor_unusable` | notice | adjustment | 保留已存的值，什么都没算错；如果因此漏了除权，`event_missing` 会另外记下 |
 | `code_malformed` | none | 无 | 不是沪深股票的行（代码读不出，或是 B 股、基金），不碰任何股票的格子，同 `invalid_member_code` |
