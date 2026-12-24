@@ -4,6 +4,7 @@
 mod market;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::sync::Arc;
 
 use market::server::*;
@@ -12,9 +13,12 @@ use wq_data::extend::{Work, ahead};
 use wq_data::update::Failure;
 use wq_source::fake::{Answer, FakeServer};
 use wq_source::{FetchOptions, Query, RawCache, Session};
+use wq_store::Store;
 use wq_store::date::year_of;
 use wq_store::scope::{Scope, held};
 
+/// Written by `uv run python -m tools.fixtures merge`.
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/merge-fixtures/chain/base");
 /// The last day of a build that updates follow.
 const T: usize = 17;
 
@@ -272,11 +276,14 @@ fn stocks_without_a_row_make_the_scope_wider_all_the_same() {
     let exchange = Exchange::of(market);
     let home = whole(&exchange, &list(), DAYS - 1);
     let more = scope(&[], &["600010.SH"]);
+    let from = so_far(&exchange);
     let pieces = exchange.extend(&home, &more, DAYS - 1);
     assert!(
         pieces.iter().all(|piece| (piece.days, piece.new) == (0, 0)),
         "{pieces:?}"
     );
+    let factors = about(&sent(&exchange, from), FACTOR_TABLES).len();
+    assert_eq!(factors, 0, "a stock without a row needs no factors");
     let layers = held(home.store().doc()).unwrap();
     assert_eq!(layers.len(), 1);
     assert_eq!(
@@ -425,6 +432,17 @@ fn without_a_list_of_stocks_downloaded_or_one_that_reads_the_data_s_own_are_coun
         spoil(&home);
         assert_eq!(said(&home, &more), Some(known.clone()), "{how}");
     }
+}
+
+/// The counts are of SH/SZ stocks, and this data has one of the Beijing exchange.
+#[test]
+fn without_a_list_the_data_s_beijing_stocks_are_none_of_the_market_s() {
+    let store = Store::open(Path::new(FIXTURES)).unwrap();
+    let (stocks, last) = (store.codes().len(), store.calendar()[store.calendar().len() - 1]);
+    assert!(store.codes().iter().any(|code| code.ends_with(".BJ")));
+    let two_more = |day: i32| if day == last { stocks - 1 + 2 } else { 0 };
+    let work = ahead(&store, &Scope::every_stock(), two_more).unwrap().unwrap();
+    assert_eq!(work.new, 2);
 }
 
 /// None was delisted; 000010.SZ, listed on day 7, is not in the data. That of the second scope has more stocks than the

@@ -5,6 +5,7 @@ mod common;
 
 use common::market::{STOCKS, Setup, waited};
 use serde_json::{Value, json};
+use wq_source::Query;
 use wq_source::fake::{Action, Fault};
 
 const HISTORIES: &str = "query_history_k_data_plus";
@@ -18,12 +19,15 @@ fn every() -> Value {
 }
 
 /// The scope's history from 2017 on, up to 2026-01-09.
-fn built_of(test: &str, scope: Value) -> Setup {
-    let setup = Setup::new(test);
+fn filled(setup: Setup, scope: Value) -> Setup {
     let build = json!({"years": 1, "scope": scope});
     assert_eq!(setup.ask("data_build", build)["status"], "built");
     setup.ask("data_backfill", json!({"oldest": 2017}));
     setup
+}
+
+fn built_of(test: &str, scope: Value) -> Setup {
+    filled(Setup::new(test), scope)
 }
 
 /// That of 600000.SH.
@@ -181,6 +185,50 @@ fn a_scope_that_lacks_no_stock_is_made_the_data_s_all_the_same() {
     assert!(done["text"].as_str().unwrap().contains("数据范围已经记下"), "{done}");
     assert_eq!(done["layers"][0]["label"], "沪深300 + 自定义名单 4 只");
     assert_eq!(estimate(&setup, &more)["covered"], true);
+}
+
+/// BaoStock has no row of 600001.SH before 2022, though it says that the stock was listed: the second piece has none.
+#[test]
+fn nothing_is_said_to_be_new_only_where_no_piece_has_a_row() {
+    let market = wq_data::fake::made_up(STOCKS);
+    let without_early_rows = move |query: &Query| {
+        let mut answer = market(query);
+        if matches!(query, Query::HistoryKDataPlus { code, end_date, .. }
+            if code == "sh.600001" && end_date.as_str() < "2022")
+        {
+            answer.rows.clear();
+        }
+        answer
+    };
+    let setup = Setup::answered("extend-no-early-rows", Box::new(without_early_rows));
+    let setup = filled(setup, listed(&["600000.SH"]));
+    let done = setup.ask("data_extend", json!({"scope": listed(&["600001.SH"])}));
+    let days: Vec<_> = done["segments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| &s["days"])
+        .collect();
+    assert_eq!((days[0] == 0, days[1] == 0), (false, true), "{done}");
+    assert_eq!((&done["added"], &done["text"]), (&json!(1), &Value::Null));
+}
+
+/// Stopped in its second piece, the extension leaves two layers: 600005.SH is in the scope of the newest years alone.
+#[test]
+fn the_estimate_s_scope_is_that_of_the_newest_years_and_what_is_added() {
+    let setup = built_of("extend-two-layers", json!({"indexes": ["000300.SH"]}));
+    let stall = Fault::new(HISTORIES, Action::Stall).with_field("2021-12-31");
+    setup.server.fault(stall);
+    let id = setup.start_job("data_extend", json!({"scope": listed(&["600005.SH"])}));
+    waited(|| asked(&setup, "2021-12-31"));
+    setup.ask("jobs_cancel", id.clone());
+    waited(|| !setup.ask("jobs_show", id.clone())["ended_at"].is_null());
+    let layers = setup.ask("data_status", json!({}))["scope"]["layers"].clone();
+    assert_eq!(layers.as_array().unwrap().len(), 2, "{layers}");
+    assert_eq!(
+        estimate(&setup, &listed(&["600004.SH"]))["scope"],
+        json!({"all": false, "indexes": ["000300.SH"], "stocks": ["600004.SH", "600005.SH"]})
+    );
 }
 
 /// The update brings Monday's rows of all stocks there are; the second piece brings no stock more.
