@@ -814,6 +814,7 @@
   "data_build_estimate",
   "fs_list",
   "labels",
+  "settings_show",
   "setup_save",
   "setup_status",
   "strategy_templates"
@@ -823,6 +824,7 @@
   "data_status",
   "fs_list",
   "labels",
+  "settings_show",
   "setup_save",
   "setup_status"
  ],
@@ -830,6 +832,7 @@
   "data_build_estimate",
   "fs_list",
   "labels",
+  "settings_show",
   "setup_save",
   "setup_status"
  ],
@@ -946,6 +949,7 @@
  "failed-reads.spec.ts › 首次启动 › a folder fs_list does not find is one to make, and one it fails to read is said: folder_check is not asked where there is fs_list": [
   "fs_list",
   "labels",
+  "settings_show",
   "setup_status"
  ],
  "fixtures.spec.ts › a test that sets a route while the page is asking still sees every answer": [
@@ -1594,6 +1598,7 @@
   "jobs_show",
   "jobs_start",
   "labels",
+  "settings_show",
   "setup_save",
   "setup_status"
  ],
@@ -1605,6 +1610,7 @@
   "jobs_show",
   "jobs_start",
   "labels",
+  "settings_show",
   "setup_save",
   "setup_status"
  ],
@@ -1617,6 +1623,7 @@
   "jobs_show",
   "jobs_start",
   "labels",
+  "settings_show",
   "setup_save",
   "setup_status",
   "strategy_templates"
@@ -1625,6 +1632,7 @@
   "data_build_estimate",
   "fs_list",
   "labels",
+  "settings_show",
   "setup_save",
   "setup_status"
  ],
@@ -1632,6 +1640,7 @@
   "data_build_estimate",
   "fs_list",
   "labels",
+  "settings_show",
   "setup_save",
   "setup_status"
  ],
@@ -1700,6 +1709,7 @@
   "jobs_start",
   "labels",
   "pools_parse",
+  "settings_show",
   "setup_save",
   "setup_status"
  ],
@@ -4596,6 +4606,27 @@
   "data_build_estimate",
   "labels"
  ],
+ "setup-app.spec.ts › App 首次启动: left at import by a version that offered it, with data: it starts over at the first step": [
+  "labels"
+ ],
+ "setup-app.spec.ts › App 首次启动: left at import by a version that offered it, without data: it starts over at the first step": [
+  "data_build_estimate",
+  "labels"
+ ],
+ "setup-app.spec.ts › App 首次启动: left at import_check by a version that offered it, with data: it starts over at the first step": [
+  "labels"
+ ],
+ "setup-app.spec.ts › App 首次启动: left at import_check by a version that offered it, without data: it starts over at the first step": [
+  "data_build_estimate",
+  "labels"
+ ],
+ "setup-app.spec.ts › App 首次启动: left at import_folder by a version that offered it, with data: it starts over at the first step": [
+  "labels"
+ ],
+ "setup-app.spec.ts › App 首次启动: left at import_folder by a version that offered it, without data: it starts over at the first step": [
+  "data_build_estimate",
+  "labels"
+ ],
  "setup-app.spec.ts › App 首次启动: should the system's folder dialog fail, it says so with 重试, which opens it again; no folder browser in the app": [
   "data_build_estimate",
   "labels"
@@ -4609,6 +4640,10 @@
   "labels"
  ],
  "setup-app.spec.ts › App 首次启动: the default folder, not made yet, says it will be made; 下一步 has the backend make it (data_use_home, empty_ok)": [
+  "data_build_estimate",
+  "labels"
+ ],
+ "setup-app.spec.ts › App 首次启动: the user's own data cannot be imported yet, so that is not there to choose, nor spoken of": [
   "data_build_estimate",
   "labels"
  ],
@@ -4638,6 +4673,7 @@
   "jobs_show",
   "jobs_start",
   "labels",
+  "settings_show",
   "setup_save",
   "setup_status"
  ],
@@ -4645,6 +4681,7 @@
   "@job_events",
   "jobs_result",
   "labels",
+  "settings_show",
   "setup_status"
  ],
  "setup-build.spec.ts › a build that was stopped once its first version was saved: the data is there, and the setup goes on to the history": [
@@ -4653,6 +4690,7 @@
   "jobs_show",
   "jobs_start",
   "labels",
+  "settings_show",
   "setup_save",
   "setup_status"
  ],
@@ -4663,6 +4701,7 @@
   "fs_list",
   "jobs_show",
   "labels",
+  "settings_show",
   "setup_save",
   "setup_status"
  ],
@@ -4676,6 +4715,7 @@
   "jobs_show",
   "jobs_start",
   "labels",
+  "settings_show",
   "setup_save",
   "setup_status",
   "strategy_templates"
@@ -4684,6 +4724,7 @@
   "data_build_estimate",
   "fs_list",
   "labels",
+  "settings_show",
   "setup_status"
  ],
  "setup-build.spec.ts › from a folder with data › the folder browser opened from a folder that is not there keeps the folder the user opens in it": [
@@ -4691,6 +4732,7 @@
   "fs_list",
   "fs_places",
   "labels",
+  "settings_show",
   "setup_status"
  ],
  "setup-build.spec.ts › the history cannot start after the build: the setup goes on all the same and says why, and it can be started there or left": [
@@ -4700,6 +4742,7 @@
   "jobs_show",
   "jobs_start",
   "labels",
+  "settings_show",
   "setup_save",
   "setup_status",
   "strategy_templates"
@@ -4710,6 +4753,7 @@
   "jobs_cancel",
   "jobs_show",
   "labels",
+  "settings_show",
   "setup_status"
  ],
  "setup-build.spec.ts › what a build has to say besides its days is on the step after it, also without the history, until the user goes on": [
@@ -4717,6 +4761,7 @@
   "jobs_result",
   "jobs_show",
   "labels",
+  "settings_show",
   "setup_save",
   "setup_status",
   "strategy_templates"
@@ -4728,6 +4773,7 @@
   "jobs_show",
   "jobs_start",
   "labels",
+  "settings_show",
   "setup_save",
   "setup_status",
   "strategy_templates"
