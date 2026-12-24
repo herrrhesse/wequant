@@ -1,15 +1,32 @@
-// 版本历史 and 存储 (round 2, chunk 4): versions with their reasons, pin, export and "use this version"; the kept
-// versions that do not read, with the backend's reason; import a version file; storage usage by part, cleanup, the run archive limit and how many versions to keep.
+// 版本历史 and 存储 (round 2, chunk 4): versions with their reasons, pin, export and "use this version"; import a version
+// file (the desktop app's card is RoleVersions.tsx); storage usage by part, cleanup, the run archive limit and how many
+// versions to keep.
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { useAppBackend } from "../../api/app";
 import { useCall, useCallMutation } from "../../api/client";
 import { EXPORTED, exportFile, importFile, size } from "../../api/files";
 import { ImportButton } from "../../components/FileButton";
 import { Problem, ReadFailed } from "../../components/Problem";
 import { localTime } from "../../format";
 import { useLabels } from "../../labels";
+import { RoleVersions } from "./RoleVersions";
 
-export function Versions() {
+/** The desktop app keeps versions by their roles, the Python version the newest few: each has its own card. */
+export function VersionHistory({ show }: { show: boolean }) {
+  const app = useAppBackend();
+  if (app !== null) return app ? <RoleVersions show={show} /> : <Versions />;
+  // Neither before it is known which: the other one's buttons would be there for a moment.
+  return (
+    <section className="card versions" aria-label="版本历史">
+      <div className="card-head">
+        <h2>版本历史</h2>
+      </div>
+    </section>
+  );
+}
+
+function Versions() {
   const L = useLabels();
   const client = useQueryClient();
   const status = useCall("data_status", {});
@@ -19,12 +36,9 @@ export function Versions() {
   const [note, setNote] = useState("");
   const [err, setErr] = useState<unknown>(null);
   const s = status.data;
-  const unreadable = s?.unreadable_versions ?? [];
   const pinned = new Set(settings.data?.pinned_versions ?? []);
-  // Nothing said before it is read, or when it does not read: null in the desktop app, which keeps versions by their
-  // roles, not a number of them, and pins none.
+  // Nothing said of how versions are kept, and none to pin, where the settings do not read.
   const keep = settings.data?.keep_versions;
-  const kept = keep === undefined ? "" : keep === null ? "自动保留当前版、上一版，以及候选和可靠的版本。" : `自动保留最近 ${keep} 个版本，另外保留固定的版本。`;
   // What an action says when done can depend on its result (the imported version's name).
   const run = async <T,>(fn: () => Promise<T>, done: string | ((result: T) => string)) => {
     setErr(null);
@@ -57,7 +71,7 @@ export function Versions() {
         </ImportButton>
       </div>
       <span className="small muted">
-        版本号是数据的最新交易日加当天第几版，例如 20261107.2 是数据到 2026 年 11 月 7 日的第 2 版。{kept}切换到旧版本后，选股、回测和个股都按它计算，顶部会一直提示。
+        版本号是数据的最新交易日加当天第几版，例如 20261107.2 是数据到 2026 年 11 月 7 日的第 2 版。{keep == null ? "" : `自动保留最近 ${keep} 个版本，另外保留固定的版本。`}切换到旧版本后，选股、回测和个股都按它计算，顶部会一直提示。
       </span>
       {s?.version_list.map((v) => {
         const active = v.id === s.version_in_use;
@@ -100,17 +114,6 @@ export function Versions() {
           </div>
         );
       })}
-      {unreadable.length > 0 && (
-        <section className="inner version-row" aria-label="读不出来的旧版本">
-          <span className="small b warn-text">有 {unreadable.length} 个旧版本读不出来</span>
-          {unreadable.map((v) => (
-            <div key={v.id} className="col tight">
-              <span className="b">版本 {v.id}</span>
-              <span className="small sub">{v.hint}</span>
-            </div>
-          ))}
-        </section>
-      )}
       {note && (
         <span role="status" className="small ok b">
           {note}

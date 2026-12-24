@@ -10,12 +10,14 @@ import { ReadFailed } from "../../components/Problem";
 import { useLabels } from "../../labels";
 import { href } from "../../router";
 import { tx } from "../../text";
+import type { DataRoute } from "./DataPage";
 import { errorKinds, errorsFirst } from "./issues";
 import { Only } from "./Only";
 
 const LIMIT = 200;
 
-export function ImportChanges({ code, date, open }: { code: string | null; date: string | null; open: boolean }) {
+export function ImportChanges({ route }: { route: DataRoute }) {
+  const { code, date, changes: open } = route;
   const L = useLabels();
   const app = useAppBackend();
   const [fold, setFold] = useState(!open);
@@ -34,17 +36,17 @@ export function ImportChanges({ code, date, open }: { code: string | null; date:
   const rows = errorsFirst(first, new Set(errors.keys()), byKind, LIMIT);
   const wrong = [...errors.values()].reduce((sum, n) => sum + n, 0);
 
-  // Opened by a link, and brought into view once what is above it and the rows are there.
+  // Opened by a link, each time one is followed, and brought into view once what is above it and the rows are there.
   const ref = useRef<HTMLElement>(null);
   const above = useCall("data_status", {});
   const linked = only || open;
   const ready = linked && !above.isPending && !issues.isPending;
   useEffect(() => {
     if (linked) setFold(false);
-  }, [linked]);
+  }, [linked, route]);
   useEffect(() => {
     if (ready) ref.current?.scrollIntoView({ block: "start" });
-  }, [ready]);
+  }, [ready, route]);
 
   return (
     <section ref={ref} className="card" aria-label="导入时的改动">

@@ -74,9 +74,13 @@ export async function heldLine(source: string, ...words: string[]) {
   };
 }
 
+/** From now on it is this time for the Apps with this clock, open or not: "2026-01-05T11:00:00+00:00". */
+export const setClock = (clock: string, time: string) => writeFileSync(clock, time);
+
 /** Opens the App: its address, and how to close it, which stops its jobs first. home: the data folder its settings name,
- * where they have none yet; source: the stand-in's address, null for a wq that is told of none. */
-export async function openApp(own: string, { home, source }: { home?: string; source: string | null }) {
+ * where they have none yet; source: the stand-in's address, null for a wq that is told of none; clock: a file with the
+ * time it is for the App (setClock), the computer's without. */
+export async function openApp(own: string, { home, source, clock }: { home?: string; source: string | null; clock?: string }) {
   if (source !== null && !/^127\.0\.0\.1:\d+$/.test(source)) throw new Error(`no stand-in for BaoStock on this computer: '${source}'`);
   process.env.WEQUANT_HOME = ""; // else it comes before the settings
   const settings = join(own, "settings.json");
@@ -85,7 +89,7 @@ export async function openApp(own: string, { home, source }: { home?: string; so
   await new Promise((ok) => free.once("listening", ok));
   const { port } = free.address() as AddressInfo; // the bridge names it in the hosts it answers
   await new Promise((ok) => free.close(ok));
-  const extra = ["--settings", settings, ...(source === null ? [] : ["--baostock", source])];
+  const extra = ["--settings", settings, ...(source === null ? [] : ["--baostock", source]), ...(clock ? ["--clock", clock] : [])];
   const server = bridge({ wq: env("WQ_RUST_WQ"), dist: resolve("dist"), port, extra }).listen(port, "127.0.0.1");
   await new Promise((ok) => server.once("listening", ok));
   let closed: Promise<unknown> | null = null;

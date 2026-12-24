@@ -20,9 +20,9 @@ import { Location } from "./Location";
 import { Only } from "./Only";
 import { ScopeCard } from "./ScopeCard";
 import { fieldNames, suggestion } from "./resolution";
-import { Storage, Versions } from "./Versions";
+import { Storage, VersionHistory } from "./Versions";
 
-type DataRoute = Extract<Route, { page: "data" }>;
+export type DataRoute = Extract<Route, { page: "data" }>;
 type Tab = "proposed" | "approved" | "rejected";
 const TABS: [Tab, string][] = [
   ["proposed", "待批准"],
@@ -42,13 +42,13 @@ export function DataPage({ route }: { route: DataRoute }) {
       {app !== true && <DataProblems route={route} known={app !== null} />}
       <div className="split">
         <div className="main">
-          <Versions />
+          <VersionHistory show={route.versions} />
         </div>
         <div className="aside">
           <Storage />
         </div>
       </div>
-      <ImportChanges code={route.code} date={route.date} open={route.changes} />
+      <ImportChanges route={route} />
       <details className="card fold-card">
         <summary className="card-head">
           <h2>退市处理</h2>

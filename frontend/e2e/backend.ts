@@ -9,5 +9,15 @@ const told = (page: Page, keep: (real: number | null) => number | null) =>
     await route.fulfill({ response: res, json: { ...real, keep_versions: keep(real.keep_versions) } });
   });
 
-export const asApp = (page: Page) => told(page, () => null);
+/** The App's pages ask for the versions by their roles, which the Python version does not have: it is given none. */
+export const noVersions = (page: Page) =>
+  page.route("**/api/data_versions", async (route) => {
+    const res = await route.fetch();
+    await (res.status() === 404 ? route.fulfill({ json: { state: "s", versions: [], rolled_back_from: null, no_candidate: null } }) : route.fulfill({ response: res }));
+  });
+
+export async function asApp(page: Page) {
+  await noVersions(page);
+  await told(page, () => null);
+}
 export const asPython = (page: Page) => told(page, (real) => real ?? 5);

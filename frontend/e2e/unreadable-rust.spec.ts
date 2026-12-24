@@ -105,7 +105,7 @@ test("修改历史: the versions whose files do not read, listed by meta.json or
   await expect(history.getByRole("alert")).toHaveCount(0);
 });
 
-test("版本历史: an older version whose record does not read is named with wq-service's hint, under the current one", async ({ page }) => {
+test("版本历史: an older version whose record does not read says so in wq-service's words, under the one in use, and cannot be gone back to", async ({ page }) => {
   // A second version, current, made of the first one's record; then the first one's is cut short.
   const { app } = sandboxed();
   const file = (n: number) => join(app, "versions", `${n}.json`);
@@ -115,11 +115,13 @@ test("版本历史: an older version whose record does not read is named with wq
   writeFileSync(manifest, JSON.stringify({ ...(JSON.parse(readFileSync(manifest, "utf8")) as object), current: 2, previous: 1, last_id: 2 }));
   writeFileSync(file(1), cut(first));
   await page.goto("#/data");
-  const block = page.getByRole("region", { name: "读不出来的旧版本", exact: true });
-  await expect(block).toContainText("有 1 个旧版本读不出来");
-  await expect(block.getByText("版本 1", { exact: true })).toBeVisible();
-  await expect(block.getByText("数据版本 1 的记录读不出来：当前数据不受影响，更新数据也照常，但在它不再保留之前，不会清理旧文件", { exact: true })).toBeVisible();
-  await expect(page.getByRole("region", { name: "版本历史", exact: true }).getByRole("button", { name: "导出" })).toHaveCount(1);
+  const rows = page.getByRole("region", { name: "版本历史", exact: true }).locator(".version-row");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0).locator(".tag")).toHaveText("正在使用");
+  await expect(rows.nth(1).locator(".big")).toHaveText("版本 1");
+  await expect(rows.nth(1).locator(".tag")).toHaveText(["上一版", "读不出来"]);
+  await expect(rows.nth(1)).toContainText("versions/1.json");
+  await expect(rows.nth(1).getByRole("button")).toHaveCount(0);
 });
 
 test("自定义名单: a strategy's pool whose file is damaged has wq-service's note, and its file and hint among those that do not open", async ({ page, request }) => {

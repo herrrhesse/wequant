@@ -414,33 +414,6 @@ test("版本历史: each version with its reason; 导出 downloads it; 从文件
   await expect(page.getByRole("region", { name: "正在使用旧版本" })).toHaveCount(0);
 });
 
-test("版本历史: kept versions that do not read (the App's data_status) are named under the list with the backend's reason and no buttons; with none, nothing is said", async ({ page }) => {
-  await page.goto("#/data");
-  const card = region(page, "版本历史");
-  const block = region(page, "读不出来的旧版本");
-  // The versions that read: each row has its 导出.
-  const rows = card.locator(".version-row").filter({ has: page.getByRole("button", { name: "导出" }) });
-  await expect(rows.first()).toBeVisible();
-  const n = await rows.count();
-  await expect(block).toHaveCount(0);
-  await expect(card.getByText("读不出来")).toHaveCount(0);
-  const unreadable = [
-    { id: 41, hint: "〔后端〕这个版本的清单文件坏了。" },
-    { id: 7, hint: "〔后端〕这个版本缺少数据文件。" },
-  ];
-  await changed(page, "data_status", () => ({ unreadable_versions: unreadable }));
-  await page.reload();
-  await expect(block).toContainText("有 2 个旧版本读不出来");
-  for (const v of unreadable) {
-    await expect(block.getByText(`版本 ${v.id}`, { exact: true })).toBeVisible();
-    await expect(block.getByText(v.hint, { exact: true })).toBeVisible();
-  }
-  await expect(block.locator("a, button, input, select")).toHaveCount(0);
-  // Under the versions that read, which stay as they were.
-  await expect(rows).toHaveCount(n);
-  expect((await block.boundingBox())!.y).toBeGreaterThan((await rows.last().boundingBox())!.y);
-});
-
 test("存储: 清理 offers what it would free and says what it removed; the archive limit and versions kept are saved when the box is left, never key by key (a version count whole); 0 or less refused beside the box and not saved; a failed preview, change or cleanup is said", async ({ page }) => {
   const cleanups: unknown[] = [];
   await page.route("**/api/storage_cleanup", async (route) => {
@@ -550,26 +523,11 @@ test("存储: what is wrong in the settings is said, a line for each, until a sa
   await expect.poll(() => updates).toEqual([{ runs_limit_gb: 2 }, { runs_limit_gb: 3 }]);
 });
 
-test("版本历史 and 存储 with no number of versions to keep (null, the App): which versions stay is said, no box for a number and no pins; the archive limit stays", async ({ page }) => {
-  let release!: () => void;
-  const gate = new Promise<void>((r) => (release = r));
-  await page.route("**/api/settings_show", async (route) => {
-    const res = await route.fetch();
-    await gate;
-    await route.fulfill({ response: res, json: { ...(await res.json()), keep_versions: null } });
-  });
+test("存储 with no number of versions to keep (null, the App): no box for a number, nothing said of pinned ones; the archive limit stays", async ({ page }) => {
+  await asApp(page);
   await changed(page, "storage_usage", () => ({ keep_versions: null }));
-  // A version said to be pinned is not shown so either.
-  await changed(page, "data_status", (s) => ({ version_list: (s.version_list as object[]).map((v) => ({ ...v, pinned: true })) }));
   await page.goto("#/data");
-  const versions = region(page, "版本历史");
   const card = region(page, "存储");
-  // Until the settings are read, no rule is said: not one with a blank number.
-  await expect(versions).toContainText("的第 2 版。切换到旧版本后");
-  release();
-  await expect(versions).toContainText("的第 2 版。自动保留当前版、上一版，以及候选和可靠的版本。切换到旧版本后");
-  await expect(versions.getByRole("button", { name: "导出" }).first()).toBeVisible();
-  await expect(versions).not.toContainText("固定");
   await expect(card.getByLabel("回测存档上限")).toBeVisible();
   await expect(card.getByLabel("数据版本保留个数")).toHaveCount(0);
   await expect(card).not.toContainText("数据版本保留个数");
@@ -744,7 +702,7 @@ test.describe("存储 refused", () => {
 
   test("data that does not open: every part of the page says so, none that the request was wrong", async ({ page }) => {
     const why = "这里有数据，但是 manifest.json 不见了，打不开：请先从备份恢复 manifest.json";
-    for (const op of ["data_status", "data_calendar", "data_issues", "storage_usage", "storage_cleanup"]) await page.route(`**/api/${op}`, refuse(422, "data_root_incomplete", why));
+    for (const op of ["data_status", "data_calendar", "data_issues", "data_versions", "storage_usage", "storage_cleanup"]) await page.route(`**/api/${op}`, refuse(422, "data_root_incomplete", why));
     await page.goto("#/data");
     const main = page.getByRole("main");
     for (const [name, head] of [["数据状态", "数据打不开"], ["版本历史", "数据打不开"], ["存储", "没有统计"], ["导入时的改动", "数据打不开"], ["数据范围", "数据打不开"], ["存储位置", "数据打不开"]] as const)
