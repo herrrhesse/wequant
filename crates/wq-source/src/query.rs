@@ -69,6 +69,24 @@ impl Query {
         }
     }
 
+    /// The last day a query about a stock's days or factors covers.
+    pub fn end(&self) -> Option<&str> {
+        match self {
+            Query::HistoryKDataPlus { end_date, .. } | Query::AdjustFactor { end_date, .. } => Some(end_date),
+            _ => None,
+        }
+    }
+
+    /// The same query up to another day; None for one that is not about a stock's days or factors.
+    pub fn until(&self, end: &str) -> Option<Query> {
+        let mut query = self.clone();
+        match &mut query {
+            Query::HistoryKDataPlus { end_date, .. } | Query::AdjustFactor { end_date, .. } => *end_date = end.into(),
+            _ => return None,
+        }
+        Some(query)
+    }
+
     /// Every security BaoStock knows (query_stock_basic with no code and no name).
     pub fn stock_basic() -> Query {
         Query::StockBasic {

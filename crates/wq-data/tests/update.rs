@@ -253,7 +253,7 @@ fn rows_of_another_day_are_refused_and_asked_for_again() {
 #[test]
 fn answers_the_merge_has_no_use_for_are_asked_for_again() {
     let mut wrong = monthly();
-    wrong.misnamed = true;
+    wrong.misnamed = Some(i32::MAX);
     let (wrong, right) = (Exchange::of(wrong), Exchange::of(monthly()));
     let home = Home::built(&right.market, &index(), 0..5);
     let refused = wrong.update_for(&home, 9, Arc::default()).unwrap();

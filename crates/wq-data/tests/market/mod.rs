@@ -94,10 +94,12 @@ pub struct Market {
     pub unindexed: Vec<usize>,
     /// The days the server's index bar has a volume of that is no number.
     pub misquoted: Vec<usize>,
-    /// The server gives the index bars' first field another name.
-    pub misnamed: bool,
+    /// The server gives the first field of the index bars since a day before this one another name.
+    pub misnamed: Option<i32>,
     /// The server gives the first field of this stock's history another name.
     pub garbled: Option<&'static str>,
+    /// And that of this stock's factor table.
+    pub misfactored: Option<&'static str>,
 }
 
 pub fn stock(code: &'static str) -> Stock {
@@ -234,9 +236,11 @@ impl Market {
         table(&BASIC, rows.collect())
     }
 
-    /// The member list asked for on day t: the last one dated up to it.
+    /// The member list asked for on day t: the last one dated up to it, without a row before the first.
     pub fn list(&self, t: usize) -> Table {
-        let (dated, codes) = self.lists.iter().rev().find(|(dated, _)| *dated <= t).unwrap();
+        let Some((dated, codes)) = self.lists.iter().rev().find(|(dated, _)| *dated <= t) else {
+            return table(&MEMBERS, Vec::new());
+        };
         let rows = codes.iter().map(|code| {
             let texts = [("updateDate", iso(self.days[*dated])), ("code", theirs(code))];
             row(&MEMBERS, &texts)
@@ -592,8 +596,22 @@ pub fn market() -> Market {
         mixed: None,
         unindexed: Vec::new(),
         misquoted: Vec::new(),
-        misnamed: false,
+        misnamed: None,
         garbled: None,
+        misfactored: None,
+    }
+}
+
+/// The market with ten months from each of its trading days to the next, from October 2006 to December 2025.
+pub fn over_years() -> Market {
+    let day = |t: usize| {
+        let month = 9 + 10 * t; // from January 2006
+        let first = parse_iso(&format!("{}-{:02}-01", 2006 + month / 12, month % 12 + 1)).unwrap();
+        (first..).find(|day| (day + 3) % 7 < 5).unwrap()
+    };
+    Market {
+        days: (0..DAYS).map(day).collect(),
+        ..market()
     }
 }
 

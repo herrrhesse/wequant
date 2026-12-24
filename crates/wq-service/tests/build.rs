@@ -4,53 +4,21 @@
 mod common;
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
+use common::market::{Setup, waited};
 use common::{A_DATA_FILE, call, detail, files, folder, while_closed, write};
 use serde_json::{Value, json};
-use wq_service::jobs::Queue;
 use wq_service::{Context, events};
-use wq_source::fake::{Action, FakeServer, Fault, Received};
+use wq_source::fake::{Action, Fault, Received};
 use wq_store::scope::Scope;
 use wq_store::{BUILD, BuildPlan};
 
-/// The market's stocks are 600000.SH to 600005.SH and 002000.SZ to 002005.SZ, the first four of CSI 300.
-const STOCKS: usize = 12;
-
-/// An empty data root and a server; the time is Saturday 2026-01-10, so that the last day has a version of its own.
-struct Setup {
-    home: PathBuf,
-    server: FakeServer,
-    context: Context,
-}
-
 impl Setup {
-    fn new(test: &str) -> Setup {
-        let base = folder(test);
-        fs::create_dir_all(&base).unwrap();
-        let (home, settings) = (base.join("data"), base.join("settings.json"));
-        let server = FakeServer::answering(wq_data::fake::made_up(STOCKS));
-        let mut context = Context {
-            home: Some(home.clone()),
-            jobs: Some(Queue::beside(&settings)),
-            settings: Some(settings),
-            baostock: Some(server.address()),
-            ..Context::default()
-        };
-        context.fresh.now = || "2026-01-10T01:00:00+00:00".into();
-        Setup { home, server, context }
-    }
-
-    fn ask(&self, operation: &str, request: Value) -> Value {
-        call(&self.context, operation, &request)
-    }
-
     /// Starts the build as a job: its id, as the operations take it.
     fn start(&self, request: Value) -> Value {
-        let started = self.ask("jobs_start", json!({"kind": "data_build", "request": request}));
-        json!({"id": started["id"]})
+        self.start_job("data_build", request)
     }
 
     /// Starts the build and cancels it while it waits for what method answers of the stock.
@@ -468,14 +436,6 @@ fn a_build_whose_plan_does_not_read_now_waits_until_it_does() {
     assert_eq!(setup.check()["kind"], "unfinished_build");
     assert_eq!(setup.ask("data_build", request)["status"], "built");
     assert_eq!(histories("sh.600000"), 1, "not downloaded again");
-}
-
-fn waited(done: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while !done() {
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(10));
-    }
 }
 
 /// The page fills in what was asked for before; another folder may be in use by now.

@@ -60,6 +60,7 @@ use snapshot::Day;
 pub use ahead::{Ahead, ahead};
 pub(crate) use codes::{from_baostock, is_beijing, to_baostock};
 pub use error::{MergeError, Result, Stop};
+pub(crate) use factors::check_factors;
 pub use flags::{CHECKS, CONFLICTS, Check, KINDS};
 pub use histories::{Histories, HistoryInput, first_stocks};
 pub(crate) use history::{FIELDS as HISTORY_FIELDS, check_history};

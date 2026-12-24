@@ -110,15 +110,20 @@ fn check_fields(raw: Published, factor_codes: &[String]) -> Result<(), Stop> {
     let daily = raw.daily.values().map(|t| ("当日复权因子", t));
     let own = factor_codes.iter().filter(|c| !is_beijing(c));
     let own = own.filter_map(|c| raw.own.get(c).map(|t| (c.as_str(), t)));
-    for (name, table) in daily.chain(own) {
-        if table.fields != FIELDS || table.rows.iter().any(|row| row.len() != FIELDS.len()) {
-            return Err(Stop::Fields {
-                table: format!("{name} 的复权因子"),
-                found: table.fields.clone(),
-            });
-        }
+    daily
+        .chain(own)
+        .try_for_each(|(name, table)| check_factors(name, table))
+}
+
+/// A Stop when the fields of a factor table are not the query's; name is whose it is.
+pub fn check_factors(name: &str, table: &Table) -> Result<(), Stop> {
+    if table.fields == FIELDS && table.rows.iter().all(|row| row.len() == FIELDS.len()) {
+        return Ok(());
     }
-    Ok(())
+    Err(Stop::Fields {
+        table: format!("{name} 的复权因子"),
+        found: table.fields.clone(),
+    })
 }
 
 /// The check a factor code fails, and the texts its detail quotes.

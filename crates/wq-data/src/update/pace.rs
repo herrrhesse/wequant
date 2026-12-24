@@ -35,6 +35,8 @@ pub struct Pace {
     costs: bool,
     /// Each stage ahead with where it starts and its width, of the whole.
     parts: Vec<(&'static str, f64, f64)>,
+    /// What every stage's params say too.
+    about: Map<String, Value>,
 }
 
 impl Pace {
@@ -46,6 +48,7 @@ impl Pace {
             kept: 0.0,
             costs: true,
             parts: Vec::new(),
+            about: Map::new(),
         }
     }
 
@@ -58,6 +61,11 @@ impl Pace {
     /// pace.
     pub fn costs(&mut self, costs: bool) {
         self.costs = costs;
+    }
+
+    /// From here on every stage's params say this too.
+    pub fn about(&mut self, params: Value) {
+        self.about = object(params);
     }
 
     pub fn done(&self) -> f64 {
@@ -73,16 +81,22 @@ impl Pace {
             self.kept += done - self.done;
         }
         self.done = done;
-        let Value::Object(mut params) = params else {
-            panic!("a stage's params are an object")
-        };
+        let mut params = object(params);
         let left = seconds_left(self.done, self.kept, self.began.elapsed().as_secs_f64());
+        params.extend(self.about.clone());
         params.insert("eta_seconds".into(), json!(left));
         self.watch.report(Step {
             stage,
             fraction: self.done,
             params,
         });
+    }
+}
+
+fn object(params: Value) -> Map<String, Value> {
+    match params {
+        Value::Object(params) => params,
+        _ => panic!("a stage's params are an object"),
     }
 }
 

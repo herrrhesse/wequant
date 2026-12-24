@@ -167,6 +167,11 @@ pub(crate) fn member_floors(scope: &Scope) -> Vec<BackfillFloor> {
     scope.indexes.iter().map(floor).collect()
 }
 
+/// The latest of them: no history before it has the scope's members.
+pub(crate) fn latest_floor(scope: &Scope) -> Option<BackfillFloor> {
+    member_floors(scope).into_iter().rev().max_by_key(|floor| floor.date)
+}
+
 /// The Chinese name of an offered scope (labels.scopes).
 fn scope_name(code: &str) -> &'static str {
     SCOPES.iter().find(|(c, ..)| *c == code).expect("an offered scope").1

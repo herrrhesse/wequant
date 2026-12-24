@@ -23,27 +23,20 @@ use wq_store::scope::Scope;
 use wq_store::version::VersionDoc;
 use wq_store::{BuildPlan, Error, TradingDays, Unfinished, finish_first};
 
-use crate::merge::{self, HISTORY_FIELDS, Histories, HistoryInput, INDEX_FIELDS, MergeError, Stop, is_beijing};
+use crate::downloads::{Downloads, MERGE_SECONDS};
+use crate::merge::{self, HISTORY_FIELDS, Histories, HistoryInput, MergeError, Stop, is_beijing};
 use crate::update::pace::{Expected, Pace};
-use crate::update::source::{self, INDEXES, Source};
+use crate::update::source;
 use crate::update::{self, Failure, Result, Step, Watch, calendar, part, patiently};
 
+pub use crate::downloads::{FACTOR_SECONDS, INDEX_SECONDS, history_seconds};
 pub use left::{Left, left};
 pub use plan::Restarted;
 
-/// One stock's factor table (measured 2026-11-14).
-pub const FACTOR_SECONDS: f64 = 0.51;
-/// The indexes' bars and monthly member lists.
-pub const INDEX_SECONDS: f64 = 180.0;
 /// The calendar, and the last day's rows of every stock.
 const CALENDAR_SECONDS: f64 = 60.0;
-/// Merging and writing a stock's day.
-const MERGE_SECONDS: f64 = 5e-6;
 /// The days since the build's last one: often one or two.
 const UPDATE_SECONDS: f64 = 90.0;
-/// How often in a row, and after how long a wait, BaoStock is asked again while it cannot be reached.
-const RECONNECTS: u32 = 5;
-const RECONNECT_AFTER: Duration = Duration::from_secs(60);
 /// The last days BaoStock may be late with. None of so many published is no delay.
 const LATE_DAYS: usize = 5;
 
@@ -70,15 +63,6 @@ pub struct Outcome {
     pub since: Option<Result<update::Outcome>>,
     /// The requests sent, logins included.
     pub requests: u64,
-}
-
-/// One stock's history over some years, in seconds (measured 2026-11-14 for 3 years).
-pub fn history_seconds(years: u32) -> f64 {
-    match years {
-        0..=1 => 2.0,
-        2..=3 => 3.9,
-        _ => 5.8,
-    }
 }
 
 /// How far the first build of root got (wq_store::unfinished).
@@ -157,19 +141,15 @@ pub fn build(
         let (plan, restarted) = plan::plan(root, before, asked, clock());
         outcome.restarted = restarted;
         patiently(&*watch, || plan.write(root))?;
-        let config = update::told(config.clone(), &watch);
-        let opened = asking(&mut pace, &*watch, || Source::open(root, config.clone()))?;
         let mut job = Build {
             root,
             now: clock(),
             plan,
-            source: opened,
-            pace,
-            watch: &watch,
+            downloads: Downloads::open(root, config.clone(), pace, &watch)?,
         };
         let done = job.run();
-        outcome.requests = job.source.requests();
-        pace = job.pace;
+        outcome.requests = job.downloads.source.requests();
+        pace = job.downloads.pace;
         (outcome.version, outcome.no_bars) = match done? {
             Made::Version(version) => (Some(version), false),
             made => (None, matches!(made, Made::NoBars)),
@@ -232,31 +212,11 @@ impl Watch for After {
     }
 }
 
-/// What BaoStock answers: while it cannot be reached, it is asked again after a minute, [`RECONNECTS`] times.
-fn asking<T>(pace: &mut Pace, watch: &dyn Watch, mut ask: impl FnMut() -> Result<T>) -> Result<T> {
-    let mut attempt = 0;
-    loop {
-        match ask() {
-            Err(Failure::Source(error)) if error.may_pass() && attempt < RECONNECTS => {
-                attempt += 1;
-                let params = json!({"seconds": RECONNECT_AFTER.as_secs(), "attempt": attempt, "of": RECONNECTS});
-                pace.at("build_reconnect", 0.0, params);
-                if !watch.wait(RECONNECT_AFTER) {
-                    return Err(Failure::Stopped);
-                }
-            }
-            answer => return answer,
-        }
-    }
-}
-
 struct Build<'a> {
     root: &'a Path,
     now: i64,
     plan: BuildPlan,
-    source: Source,
-    pace: Pace,
-    watch: &'a Arc<dyn Watch>,
+    downloads: Downloads,
 }
 
 enum Made {
@@ -279,20 +239,22 @@ impl Build<'_> {
     fn run(&mut self) -> Result<Made> {
         let begun = self.begin();
         if let Err(Failure::Rejected(_)) = begun {
-            self.source.discard(); // the stocks' own answers are refused one by one
+            self.downloads.source.discard(); // the stocks' own answers are refused one by one
         }
         let Some(Begun { days, input, stocks }) = begun? else {
             return Ok(Made::NoDays);
         };
         let with_rows = self.histories(&stocks)?;
         let factors = self.factors(&with_rows)?;
-        self.go_on()?;
-        self.pace.at("build_merge", 0.0, json!({}));
+        self.downloads.go_on()?;
+        self.downloads.pace.at("build_merge", 0.0, json!({}));
         let mut histories = Histories::first_build(self.root, &self.plan.scope, &days, input)?;
-        self.pace.costs(true);
+        self.downloads.pace.costs(true);
         for (done, code) in with_rows.iter().enumerate() {
-            self.go_on()?;
-            self.pace.at("build_merge", part(done, with_rows.len()), json!({}));
+            self.downloads.go_on()?;
+            self.downloads
+                .pace
+                .at("build_merge", part(done, with_rows.len()), json!({}));
             histories.stock(code, &self.history(code)?)?;
         }
         let mut plan = match histories.finish(&factors) {
@@ -300,41 +262,33 @@ impl Build<'_> {
             plan => plan?,
         };
         plan.note("years", self.plan.years.into());
-        self.go_on()?;
-        let version = update::commit(self.root, plan, (&mut self.pace, "build_commit"), self.watch)?;
+        self.downloads.go_on()?;
+        let version = update::commit(
+            self.root,
+            plan,
+            (&mut self.downloads.pace, "build_commit"),
+            &self.downloads.watch,
+        )?;
         Ok(Made::Version(version))
     }
 
     /// None where BaoStock has none of the days.
     fn begin(&mut self) -> Result<Option<Begun>> {
-        self.pace.plan(&self.expected(guess(&self.plan.scope)));
+        self.downloads.pace.plan(&self.expected(guess(&self.plan.scope)));
         let days = self.days()?;
         if days.is_empty() {
             return Ok(None);
         }
         let mut input = HistoryInput {
             client: PACKAGE_VERSION.into(),
-            stock_basic: self.ask(|source| source.fresh(Query::stock_basic()))?,
+            stock_basic: self.downloads.ask(|source| source.fresh(Query::stock_basic()))?,
             ..HistoryInput::default()
         };
         let asked = merge::days_to_ask(None, &days);
-        let requests = INDEXES.len() * (asked.len() + 1);
-        let mut done = 0;
-        let mut one = |job: &mut Self, query: Query| {
-            job.go_on()?;
-            job.pace.at("build_indexes", part(done, requests), json!({}));
-            job.pace.costs(!job.source.has(&query));
-            done += 1;
-            job.get(query)
-        };
-        for (index, list) in INDEXES {
-            let bars = source::bars(index, &INDEX_FIELDS, &iso(self.plan.first), &iso(self.plan.last));
-            input.index_bars.insert(index.into(), one(self, bars)?);
-            let lists = asked.iter().map(|&day| Ok((day, one(self, list(&iso(day)))?)));
-            input.members.insert(index.into(), lists.collect::<Result<_>>()?);
-        }
+        self.downloads
+            .indexes((self.plan.first, self.plan.last), &asked, &mut input)?;
         let stocks = merge::first_stocks(&self.plan.scope, &days, &input)?;
-        self.pace.plan(&self.expected(stocks.len()));
+        self.downloads.pace.plan(&self.expected(stocks.len()));
         Ok(Some(Begun { days, input, stocks }))
     }
 
@@ -353,36 +307,36 @@ impl Build<'_> {
     }
 
     /// The trading days of the plan, up to the last one BaoStock has every stock's row of; none where it has none of
-    /// the last ones. The data directory gets the calendar.
+    /// the last ones. The data directory gets the calendar, and the plan that day: what is downloaded is of it.
     fn days(&mut self) -> Result<Vec<i32>> {
         let query = calendar::query(self.plan.first, self.now);
-        let answer = self.ask(|source| source.fresh(query.clone()))?;
+        let answer = self.downloads.ask(|source| source.fresh(query.clone()))?;
         let published = calendar::published(&answer)
             .ok_or_else(|| Failure::Rejected("BaoStock 给的交易日历是空的，或者格式不对".into()))?;
         let at = timestamp(self.now);
-        patiently(&**self.watch, || {
+        patiently(&*self.downloads.watch, || {
             TradingDays::publish(self.root, published.clone(), &[], "baostock", &at)
         })?;
         let mut days = plan::days(&self.plan, &published.days);
         for _ in 0..LATE_DAYS {
             let Some(&last) = days.last() else { break };
+            if last != self.plan.last {
+                self.plan.last = last;
+                patiently(&*self.downloads.watch, || self.plan.write(self.root))?;
+            }
             if self.is_published(last)? {
                 return Ok(days);
             }
             days.pop();
-            if let Some(&last) = days.last() {
-                self.plan.last = last;
-                patiently(&**self.watch, || self.plan.write(self.root))?;
-            }
         }
         Ok(Vec::new())
     }
 
     /// Whether BaoStock has the stocks' rows of a day: they come all at once.
     fn is_published(&mut self, day: i32) -> Result<bool> {
-        self.go_on()?;
+        self.downloads.go_on()?;
         let query = Query::daily_snapshot(&iso(day));
-        let rows = self.get(query.clone())?;
+        let rows = self.downloads.get(query.clone())?;
         if rows.is_empty() {
             return Ok(false);
         }
@@ -394,10 +348,9 @@ impl Build<'_> {
     fn histories(&mut self, stocks: &[String]) -> Result<Vec<String>> {
         let mut with_rows = Vec::new();
         for (done, code) in stocks.iter().enumerate() {
-            self.go_on()?;
-            let progress = json!({"code": code, "done": done, "total": stocks.len()});
-            self.pace.at("build_stocks", part(done, stocks.len()), progress);
-            self.pace.costs(!self.source.has(&self.history_of(code)));
+            self.downloads.at_stock(code, (done, stocks.len()))?;
+            let there = self.downloads.source.has(&self.history_of(code));
+            self.downloads.pace.costs(!there);
             let rows = self.history(code)?;
             if !rows.is_empty() {
                 with_rows.push(code.clone());
@@ -411,40 +364,17 @@ impl Build<'_> {
     }
 
     fn history(&mut self, code: &str) -> Result<Table> {
-        let query = self.history_of(code);
-        let rows = self.get(query.clone())?;
-        if let Err(stop) = merge::check_history(code, &rows) {
-            self.source.refuse(&query);
-            return Err(MergeError::Stop(stop).into());
-        }
-        Ok(rows)
+        self.downloads.history(code, self.history_of(code))
     }
 
     /// Download each stock's factor table as of the build's last day.
     fn factors(&mut self, stocks: &[String]) -> Result<BTreeMap<String, Table>> {
         let mut factors = BTreeMap::new();
         for (done, code) in stocks.iter().enumerate() {
-            self.go_on()?;
-            let progress = json!({"done": done, "total": stocks.len()});
-            self.pace.at("build_factors", part(done, stocks.len()), progress);
-            let query = source::factors(code, &iso(self.plan.last));
-            self.pace.costs(!self.source.has(&query));
-            factors.insert(code.clone(), self.ask(|source| source.settled(query.clone()))?);
+            let table = self.downloads.factors(code, self.plan.last, (done, stocks.len()))?;
+            factors.insert(code.clone(), table);
         }
         Ok(factors)
-    }
-
-    fn get(&mut self, query: Query) -> Result<Table> {
-        self.ask(|source| source.get(query.clone()))
-    }
-
-    fn ask(&mut self, mut ask: impl FnMut(&mut Source) -> Result<Table>) -> Result<Table> {
-        let source = &mut self.source;
-        asking(&mut self.pace, &**self.watch, || ask(source))
-    }
-
-    fn go_on(&self) -> Result<()> {
-        update::go_on(&**self.watch)
     }
 }
 
