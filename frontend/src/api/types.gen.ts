@@ -40,6 +40,7 @@ export interface ServiceModels {
   BuildResult?: BuildResult;
   Calendar?: Calendar;
   CalendarRequest?: CalendarRequest;
+  CandidateRef?: CandidateRef;
   CheckReport?: CheckReport;
   CheckRequest?: CheckRequest;
   Cleanup?: Cleanup;
@@ -141,6 +142,9 @@ export interface ServiceModels {
   JobStartRequest?: JobStartRequest;
   JobsListRequest?: JobsListRequest;
   JsonValue?: JsonValue;
+  KeptVersion?: KeptVersion;
+  KeptVersions?: KeptVersions;
+  KeptVersionsRequest?: KeptVersionsRequest;
   Label?: Label;
   Labels?: Labels;
   LabelsRequest?: LabelsRequest;
@@ -197,6 +201,7 @@ export interface ServiceModels {
   Resolution?: Resolution;
   ResolveListRequest?: ResolveListRequest;
   ResolvePage?: ResolvePage;
+  RolledBackFrom?: RolledBackFrom;
   Row?: Row;
   RuleCheck?: RuleCheck;
   RunComparison?: RunComparison;
@@ -295,7 +300,10 @@ export interface ServiceModels {
   VerifyPage?: VerifyPage;
   VerifySubmitRequest?: VerifySubmitRequest;
   VerifySubmitResult?: VerifySubmitResult;
+  VersionChangeRequest?: VersionChangeRequest;
+  VersionChanged?: VersionChanged;
   VersionImported?: VersionImported;
+  VersionRef?: VersionRef;
   VersionsRequest?: VersionsRequest;
   Vocab?: Vocab;
   VocabRequest?: VocabRequest;
@@ -1254,6 +1262,17 @@ export interface CalendarRequest {
   end?: string | null;
 }
 /**
+ * The candidate, and when its 7 days are over.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "CandidateRef".
+ */
+export interface CandidateRef {
+  id: number;
+  name: string;
+  full_at: string;
+}
+/**
  * The check's counts and report; ok when a current check is recorded and, in a dry run, every breach is too.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
@@ -1795,6 +1814,11 @@ export interface DataStatus {
    * out, and no old file is cleaned up while they are kept; left out when there is none.
    */
   unreadable_versions?: UnreadableDataVersion[];
+  /**
+   * The version that was in use before the user went back to an older one, until there is a new version; left out
+   * when the user did not.
+   */
+  rolled_back_from?: RolledBackFrom | null;
   created_at: string;
   last_trade_date: string | null;
   /**
@@ -1860,6 +1884,28 @@ export interface UnreadableDataVersion {
    * What it means, in one Chinese sentence for the user.
    */
   hint: string;
+}
+/**
+ * The version that was in use before the user went back to an older one.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "RolledBackFrom".
+ */
+export interface RolledBackFrom {
+  id: number;
+  name: string | null;
+  /**
+   * As data_versions': the user can go back to it.
+   */
+  readable: boolean;
+  /**
+   * It stays when there is a new version, as it is the reliable one too.
+   */
+  kept: boolean;
+  /**
+   * What a change of the versions' roles is asked for with (data_version_change).
+   */
+  state: string;
 }
 /**
  * One table of the version.
@@ -3952,6 +3998,95 @@ export interface JobStartRequest {
  * via the `definition` "JobsListRequest".
  */
 export interface JobsListRequest {}
+/**
+ * One version kept.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "KeptVersion".
+ */
+export interface KeptVersion {
+  /**
+   * The number requests take as data_version.
+   */
+  id: number;
+  /**
+   * The display name, YYYYMMDD.N; null, as all the record says, where the version's record does not read.
+   */
+  name: string | null;
+  /**
+   * Items: What a version is kept for.
+   */
+  roles: ("reliable" | "current" | "previous" | "candidate")[];
+  /**
+   * Its record reads, and its data files are there and whole by their size.
+   */
+  readable: boolean;
+  /**
+   * For a version that is not readable: what is wrong and what follows, in Chinese.
+   */
+  hint: string | null;
+  /**
+   * Who made it the reliable version; null for the others.
+   */
+  reliable_by: ("user" | "auto") | null;
+  first_date: string | null;
+  last_trade_date: string | null;
+  /**
+   * What the stocks the version holds bars for are called; with several layers, the widest one's.
+   */
+  scope_label: string | null;
+  stock_count: number | null;
+  /**
+   * Why it was made: the code (labels.version_reasons), its params and the text.
+   */
+  reason_code: string | null;
+  reason_params: {
+    [k: string]: number | string | null;
+  } | null;
+  reason: string | null;
+  created_at: string | null;
+  /**
+   * Of the candidate: when its 7 days are over.
+   */
+  full_at: string | null;
+  /**
+   * Why it is never chosen automatically, the user's own reason before the others; null when it may be.
+   */
+  ruled_out: ("marked_bad" | "error_issue" | "rolled_back") | null;
+}
+/**
+ * The data versions kept and what for. It answers also where the version in use does not read.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "KeptVersions".
+ */
+export interface KeptVersions {
+  /**
+   * Says which versions and roles these are: a change asked for with another one is refused (versions_changed).
+   */
+  state: string;
+  /**
+   * Newest first.
+   */
+  versions: KeptVersion[];
+  /**
+   * The version that was in use before the user went back, until there is a new one; null when the user did not.
+   */
+  rolled_back_from: number | null;
+  /**
+   * Without a candidate and with the version in use newer than the reliable one: why it is not the candidate. Null
+   * otherwise, and where a version this depends on does not read.
+   */
+  no_candidate:
+    (("not_checked" | "ruled_out") | "new_errors" | "first_build_errors" | "check_failed" | "not_updated_here") | null;
+}
+/**
+ * List the data versions kept, by their roles.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "KeptVersionsRequest".
+ */
+export interface KeptVersionsRequest {}
 /**
  * One code's Chinese name and sentence.
  *
@@ -6501,6 +6636,74 @@ export interface VerifySubmitResult {
    * In submission order.
    */
   ids: string[];
+}
+/**
+ * Change the role of one version kept, or only say what that does.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "VersionChangeRequest".
+ */
+export interface VersionChangeRequest {
+  /**
+   * use: the version becomes the one in use, and the one in use the previous one. mark_reliable: it is the reliable
+   * version until the user clears that. clear_reliable: it is no longer, and the App chooses again. mark_bad: it is
+   * never chosen automatically, and loses the role it has.
+   */
+  action: "use" | "mark_reliable" | "clear_reliable" | "mark_bad";
+  version: number;
+  /**
+   * The state of the versions the user saw (data_versions, or data_status' rolled_back_from).
+   */
+  state: string;
+  /**
+   * Answer what the change does and change nothing.
+   */
+  dry_run?: boolean;
+}
+/**
+ * What a change does, or did.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "VersionChanged".
+ */
+export interface VersionChanged {
+  /**
+   * Versions no role keeps any more: they are deleted for good.
+   */
+  removed: VersionRef[];
+  /**
+   * Kept only until there is a new version, whether an update, a backfill or more stocks make it.
+   */
+  removed_by_next_version: VersionRef[];
+  /**
+   * The first day the next update adds to the version in use; null where the trading calendar does not say.
+   */
+  next_update_from: string | null;
+  /**
+   * The reliable version after the change; null when there is none.
+   */
+  reliable_after: VersionRef | null;
+  /**
+   * The candidate after the change; null when there is none.
+   */
+  candidate_after: CandidateRef | null;
+  /**
+   * The kept versions made from this one, which hold its data.
+   */
+  built_on_it: VersionRef[];
+}
+/**
+ * A version by its number and name.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "VersionRef".
+ */
+export interface VersionRef {
+  id: number;
+  /**
+   * Null where the version's record does not read.
+   */
+  name: string | null;
 }
 /**
  * The version the file became.

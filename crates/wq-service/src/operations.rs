@@ -175,6 +175,8 @@ operations! {
     labels: LabelsRequest => Labels = ops::labels::labels;
     schema: SchemaRequest => ServiceSchema = ops::schema;
     folder_check: FolderCheckRequest => FolderCheck = ops::folder_check::folder_check;
+    data_versions: KeptVersionsRequest => KeptVersions = ops::versions::data_versions;
+    data_version_change: VersionChangeRequest => VersionChanged = ops::versions::data_version_change;
 }
 
 /// Every operation of the contract, the App's own included, by name, with whether the Rust version computes it.

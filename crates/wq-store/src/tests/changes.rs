@@ -475,6 +475,12 @@ fn a_version_is_built_on_the_older_ones_but_those_gone_back_behind() {
     assert!(!on(&sim, 11, 10), "11 is still there, made from 8");
     sim.days(1); // 12, made from 10
     assert_eq!((on(&sim, 12, 10), on(&sim, 12, 11)), (true, false));
+    sim.days(1); // 13, made from 12
+    assert_eq!(
+        (on(&sim, 13, 12), on(&sim, 13, 10), on(&sim, 13, 11)),
+        (true, true, false),
+        "12 came after the user had gone back"
+    );
 }
 
 /// 3 is made from 1, to which the user went back from 2: 2 and 3 have the stocks of 1, and each one of its own.

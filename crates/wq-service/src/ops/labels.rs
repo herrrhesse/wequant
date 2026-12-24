@@ -763,6 +763,12 @@ pub const ERROR_CODES: &[Entry] = &[
     ),
     ("not_a_setting", "不是可改的设置", "这一项由 App 自己决定，不能改"),
     (
+        "versions_changed",
+        "数据版本变了",
+        "数据版本刚刚变了，请看过现在的版本再选",
+    ),
+    ("change_not_possible", "这一版不能这样改", "这个数据版本不能这样改"),
+    (
         "job_result_unreadable",
         "任务做完了，结果读不出来",
         crate::jobs::UNREADABLE,

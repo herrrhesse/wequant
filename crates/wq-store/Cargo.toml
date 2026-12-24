@@ -11,6 +11,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# The time comes from a file (src/test_clock.rs): for the development command wq alone.
+test-clock = []
+
 [dependencies]
 bytemuck = "1"
 memmap2 = "0.9"

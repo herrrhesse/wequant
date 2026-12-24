@@ -171,6 +171,23 @@ pub fn call(context: &Context, operation: &str, body: &Value) -> Value {
     serde_json::from_str(&answer).unwrap()
 }
 
+/// What the user reads of the version in use whose file, its record or one of its data files, is broken.
+pub fn broken_in_use(path: &str, gone: bool, another_can_be_used: bool) -> String {
+    let what = match path.starts_with("versions/") {
+        true => "记录",
+        false => "数据文件",
+    };
+    let how = match gone {
+        true => "不见了",
+        false => "读不出来，或者不完整",
+    };
+    let way_out = match another_can_be_used {
+        true => "可以在「数据」页退回到留着的另一版；有备份的话，也可以恢复这个文件",
+        false => "请先从备份恢复这个文件；确定不要这些数据，就选一个空文件夹重新建库",
+    };
+    format!("正在使用的这一版的{what} {path} {how}：{way_out}")
+}
+
 /// The code, place and hint of a refusal's one detail.
 pub fn detail(answer: &Value) -> (&str, &Value, &str) {
     let [detail] = &answer["detail"].as_array().unwrap()[..] else {
