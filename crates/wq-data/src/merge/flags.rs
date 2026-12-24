@@ -76,11 +76,12 @@ pub const INDEX_NUMBER: Check = check(
     &["open", "high", "low", "close", "volume", "amount"],
 );
 pub const MEMBER_CODE: Check = check("invalid_member_code", "code", &["code"]);
-pub const MEMBERS_DATE: Check = check("members_unusable", "date", &["updateDate"]);
+pub const MEMBERS_DATE: Check = check("members_unusable", "date", &["updateDate", "last", "kept"]);
+pub const MEMBERS_EMPTY: Check = check("members_unusable", "empty", &["last", "kept"]);
 pub const MEMBER_COUNT: Check = check("member_count_off", "count", &["members", "nominal"]);
 
 /// Every check, in the order flags.json lists them.
-pub const CHECKS: [Check; 28] = [
+pub const CHECKS: [Check; 29] = [
     CODE,
     STOCK,
     UNIQUE,
@@ -108,6 +109,7 @@ pub const CHECKS: [Check; 28] = [
     INDEX_NUMBER,
     MEMBER_CODE,
     MEMBERS_DATE,
+    MEMBERS_EMPTY,
     MEMBER_COUNT,
 ];
 

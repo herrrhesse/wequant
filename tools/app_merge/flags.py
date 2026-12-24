@@ -64,7 +64,8 @@ CHECKS = (  # kind, check, the raw-text fields of the detail (code_malformed and
     ("index_row_malformed", "unique", ()),
     ("index_row_malformed", "number", (*PRICES, "volume", "amount")),
     ("invalid_member_code", "code", ("code",)),
-    ("members_unusable", "date", ("updateDate",)),
+    ("members_unusable", "date", ("updateDate", "last", "kept")),  # until last; kept: members of a list before
+    ("members_unusable", "empty", ("last", "kept")),
     ("member_count_off", "count", ("members", "nominal")),  # numbers: a list's stocks and how many the index has
 )
 COUNTED = ("code_malformed", "duplicate_row")  # their detail is {"check", "rows"}

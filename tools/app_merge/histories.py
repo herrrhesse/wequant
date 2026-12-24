@@ -297,10 +297,10 @@ def _spans(
 ) -> tuple[pl.DataFrame, list[dict]]:
     """index_members over days of the member lists on disk, each asked for as of the day its file names, one of days or
     after, the version's first day, whose list may date from before it; the lists' issues, a code that is no stock's
-    once."""
+    once. A version that begins without a usable list has none of its days told anew (crates/wq-data's members.rs)."""
     spans, issues, seen = [pl.DataFrame(schema=TABLES["index_members"].schema)], [], set()
     for index in OFFERED:
-        lists = {}
+        lists, begun = {}, None  # begun: the first day without a usable list, and what was wrong
         for day in [*days, *([after] if after else [])]:
             if (path := raw.members(index, day)).exists():
                 rows = _rows(_table(path, tables.MEMBER_FIELDS))
@@ -308,11 +308,25 @@ def _spans(
                 issues += [i for i in found if i["kind"] != "invalid_member_code" or i["code"] not in seen]
                 seen |= {i["code"] for i in found}
                 if listed is not None:
-                    lists[min(listed, day)] = members
+                    counts = min(listed, day)
+                    lists[counts] = members
+                    issues += _unlisted(index, begun, [d for d in days if d < counts], source)
+                    begun = None
+                elif found := tables.unusable(index, rows, day):
+                    kept = bool(lists) and bool(lists[max(lists)])
+                    begun = begun or (day, found | {"kept": kept})
+        issues += _unlisted(index, begun, days, source)
         for day, members in lists.items():
             issues += tables.member_count(index, day, members, source) if day <= days[-1] else []
         spans.append(spans_from_lists(stored_as(index), lists, days))
     return pl.concat(spans), issues
+
+
+def _unlisted(index: str, begun: tuple[dt.date, dict] | None, days: list[dt.date], source: str) -> list[dict]:
+    """The issue of the days without a usable list from the day begun names to the last of days, if there is one."""
+    if begun is None or not days or days[-1] < begun[0]:
+        return []
+    return tables.unlisted(index, *begun, days[-1], source)
 
 
 def _screen(code: str, rows: list[dict], days: list[dt.date], source: str) -> tuple[Screened, list[dt.date]]:

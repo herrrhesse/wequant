@@ -9,6 +9,7 @@ use std::fs;
 
 use serde_json::{Value, json};
 use wq_data::merge::{self, Histories, MergeError, RawInput, Refill, Stop};
+use wq_source::Table;
 use wq_store::date::{iso, parse_iso};
 use wq_store::read_version;
 use wq_store::scope::Scope;
@@ -233,6 +234,163 @@ fn a_list_of_the_wrong_size_is_told_the_same_however_the_data_came() {
         issues.retain(|issue| issue.kind == "member_count_off");
         let days: Vec<String> = issues.into_iter().map(|issue| issue.date).collect();
         assert_eq!(days, expected, "{how}");
+    }
+}
+
+/// BaoStock gives an empty member list as of some days, some of them with a change of the index, but not as of every
+/// day that a list is the newest of. Updates that bring new members first and their history with a later one are
+/// updates cut short.
+#[test]
+fn an_empty_member_list_changes_nothing_once_the_next_one_is_there() {
+    let whole = |scope: &Scope| Home::built(&market(), scope, 0..DAYS).holds();
+    let lacking = |unlisted: &[usize]| Market {
+        unlisted: unlisted.to_vec(),
+        ..market()
+    };
+    let daily = lacking(&[4, 7, 8, 9, 14, 15, 18, 20, 21]);
+    let (one, late) = (
+        || Home::built(&daily, &index(), 0..1),
+        Home::built(&daily, &index(), 0..1),
+    );
+    let home = one();
+    (1..DAYS).for_each(|day| home.update(day));
+    assert_same(&home, &whole(&index()), "day by day");
+    assert_eq!(unlisted(&home), [], "each day has its list by now");
+
+    (1..DAYS).for_each(|day| late.update_alone(day));
+    late.join();
+    assert_same(&late, &whole(&index()), "day by day, the new members' history last");
+
+    let wider = Home::built(&daily, &list(), 0..1);
+    (1..DAYS).for_each(|day| wider.update(day));
+    wider.extend(&index(), 0);
+    assert_same(&wider, &whole(&index_and_list()), "the index after the days");
+
+    let first = lacking(&[11, 12, 20, 21]);
+    let home = Home::built(&first, &index(), 12..20);
+    home.backfill(6);
+    home.backfill(0);
+    home.update(21);
+    home.update(DAYS - 1);
+    assert_same(
+        &home,
+        &whole(&index()),
+        "earlier days before a version without a list on its first",
+    );
+}
+
+/// The first day, the last and whether the days have the members of an earlier list, of each row that tells of days
+/// without a usable one.
+fn unlisted(home: &Home) -> Vec<(usize, usize, bool)> {
+    let place = |day: &str| home.market.days.binary_search(&parse_iso(day).unwrap()).unwrap();
+    let mut rows = home.store().issues().unwrap();
+    rows.retain(|issue| issue.kind == "members_unusable");
+    let read = |detail: &str| serde_json::from_str::<Value>(detail).unwrap();
+    let rows = rows
+        .iter()
+        .map(|row| (place(&row.date), read(row.detail.as_ref().unwrap())));
+    rows.map(|(first, detail)| (first, place(detail["last"].as_str().unwrap()), detail["kept"] == true))
+        .collect()
+}
+
+/// The lists as of days 12 and 13 are empty. The version begins on day 13, the next list is dated day 14.
+#[test]
+fn days_without_a_list_stay_one_row_as_earlier_days_are_brought() {
+    let lacking = Market {
+        unlisted: vec![12, 13],
+        ..market()
+    };
+    let home = Home::built(&lacking, &index(), [13, 14, 15, 16, 17, 18, 19]);
+    let first = unlisted(&home);
+    home.backfill(12);
+    let second = unlisted(&home);
+    home.backfill(6);
+    let third = unlisted(&home);
+    assert_eq!(
+        [first, second, third],
+        [[(13, 13, false)], [(12, 13, false)], [(12, 13, true)]]
+    );
+}
+
+/// 600060.SH is in 沪深300 since day 14, which is known on day 16 only; 300010.SZ is in 中证500 since day 15.
+#[test]
+fn a_new_member_known_of_late_gets_its_history_beside_one_of_another_index() {
+    let lacking = Market {
+        unlisted: vec![14, 15],
+        ..market()
+    };
+    let home = Home::built(&lacking, &scope(&[CSI300, "000905.SH"], &[]), 0..14);
+    let other = |t: usize| {
+        let row = [iso(lacking.days[t]), "sz.300010".into(), String::new()];
+        let fields = ["updateDate", "code", "code_name"].map(str::to_string).to_vec();
+        let list = Table {
+            fields,
+            rows: vec![row.to_vec()],
+        };
+        ("000905.SH".to_string(), [(lacking.days[t], list)].into())
+    };
+    let lacks = [14, 15, 16].map(|t| {
+        let own = (CSI300.to_string(), lacking.lists([lacking.days[t]]));
+        let raw = RawInput {
+            snapshots: [(lacking.days[t], lacking.read(t))].into(),
+            members: [own].into_iter().chain((t > 14).then(|| other(t))).collect(),
+            ..RawInput::default()
+        };
+        home.merge(&[t], raw);
+        home.lacks_since()
+    });
+    assert_eq!(lacks, [None, Some(14), Some(13)]);
+}
+
+/// 600060.SH becomes a member on day 14, whose list is empty; the next update has the lists of its three days, the last
+/// of them empty again.
+#[test]
+fn a_member_since_a_day_that_had_no_list_gets_its_history_too() {
+    let lacking = Market {
+        unlisted: vec![14, 17],
+        ..market()
+    };
+    let home = Home::built(&lacking, &index(), 0..14);
+    home.update(14);
+    let days = [15, 16, 17];
+    let lists = lacking.lists(lacking.dates(&days));
+    home.merge(
+        &days,
+        RawInput {
+            snapshots: days.map(|t| (lacking.days[t], lacking.read(t))).into(),
+            members: [(CSI300.to_string(), lists)].into(),
+            ..RawInput::default()
+        },
+    );
+    assert_eq!(home.lacks_since(), Some(13));
+    home.join();
+    assert_same(
+        &home,
+        &Home::built(&market(), &index(), 0..18).holds(),
+        "three days with a list each",
+    );
+}
+
+/// 沪深300 has its first list on January 4th 2006. The version begins before it, on it or after it.
+#[test]
+fn the_days_before_an_index_s_first_list_have_no_member_and_are_not_told_of() {
+    let monday = parse_iso("2005-12-12").unwrap();
+    let market = Market {
+        days: (0..).filter(|d| d % 7 < 5).take(DAYS).map(|d| monday + d).collect(),
+        lists: vec![(17, vec!["600010.SH", "600030.SH"])],
+        ..market()
+    };
+    for begins in [10, 17, 19] {
+        let home = Home::built(&market, &index_and_list(), begins..DAYS);
+        home.backfill(5);
+        home.backfill(0);
+        let spans = ["600010.SH", "600030.SH"].map(|code| format!("{code} 2006-01-04 {}", iso(market.days[DAYS - 1])));
+        assert_eq!(members(&home.store()), spans, "from {begins}");
+        let issues = home.store().issues().unwrap();
+        assert!(
+            issues.iter().all(|issue| issue.kind != "members_unusable"),
+            "from {begins}"
+        );
     }
 }
 
