@@ -1,24 +1,26 @@
 //! The version's raw grids after the merge: the base's cells laid on the new calendar and code axis, then the merged
-//! days' bars and status rows written in.
+//! days' bars and status rows written in. The checks and derived fields read the whole of most fields; the others
+//! ([`Years`]) stay in the base's files but for the years written to.
 
 use std::ops::Range;
 
 use wq_store::fields::{NA_I32, NA_I64, PRECLOSE_NONE, PRECLOSE_SOURCED};
-use wq_store::{GridElement, Matrix, Store};
+use wq_store::{Field, GridElement, Matrix, Store};
 
 use super::snapshot::{Bar, Status};
+use super::years::Years;
 
 /// The raw fields of a version (the derived ones come from derive).
 pub struct Grids {
-    pub open: Matrix<i32>,
+    pub open: Years<i32>,
     pub high: Matrix<i32>,
     pub low: Matrix<i32>,
     pub close: Matrix<i32>,
     pub preclose: Matrix<i32>,
     pub preclose_source: Matrix<i8>,
-    pub volume: Matrix<i64>,
-    pub amount: Matrix<f64>,
-    pub turn: Matrix<f64>,
+    pub volume: Years<i64>,
+    pub amount: Years<f64>,
+    pub turn: Years<f64>,
     pub tradestatus: Matrix<i8>,
     pub st: Matrix<i8>,
 }
@@ -26,51 +28,83 @@ pub struct Grids {
 /// No daily_status row (tradestatus and st).
 pub const NO_ROW: i8 = -1;
 
+/// The version's calendar and number of columns, and its row of each of the base's days. A base column keeps its place
+/// (the axis only grows at its end).
+#[derive(Clone, Copy)]
+pub struct Onto<'a> {
+    pub rows: &'a [usize],
+    pub calendar: &'a [i32],
+    pub cols: usize,
+}
+
+/// One field's cells.
+pub trait Cells<T>: Sized {
+    /// The base's cells where they land, the fill everywhere else.
+    fn laid(store: &Store, name: &str, onto: Onto) -> wq_store::Result<Self>;
+    /// The fill everywhere.
+    fn empty(onto: Onto, fill: T) -> Self;
+    fn get(&self, row: usize, col: usize) -> T;
+    fn set(&mut self, row: usize, col: usize, value: T);
+}
+
+impl<T: GridElement> Cells<T> for Matrix<T> {
+    fn laid(store: &Store, name: &str, onto: Onto) -> wq_store::Result<Matrix<T>> {
+        let shape = (onto.calendar.len(), onto.cols);
+        laid(&store.field(name)?, 0..onto.rows.len(), shape, |at| onto.rows[at])
+    }
+
+    fn empty(onto: Onto, fill: T) -> Matrix<T> {
+        Matrix::filled(onto.calendar.len(), onto.cols, fill)
+    }
+
+    fn get(&self, row: usize, col: usize) -> T {
+        self.get(row, col)
+    }
+
+    fn set(&mut self, row: usize, col: usize, value: T) {
+        self.set(row, col, value);
+    }
+}
+
 impl Grids {
-    /// The base's raw grids on a calendar of days rows and cols columns: base row r lands on rows[r], base column c on
-    /// column c (the axis only grows at its end).
-    pub fn read(store: &Store, rows: &[usize], days: usize, cols: usize) -> wq_store::Result<Grids> {
+    /// The base's raw grids on the version's.
+    pub fn read(store: &Store, onto: Onto) -> wq_store::Result<Grids> {
         Ok(Grids {
-            open: laid(store, "open", rows, days, cols)?,
-            high: laid(store, "high", rows, days, cols)?,
-            low: laid(store, "low", rows, days, cols)?,
-            close: laid(store, "close", rows, days, cols)?,
-            preclose: laid(store, "preclose", rows, days, cols)?,
-            preclose_source: laid(store, "preclose_source", rows, days, cols)?,
-            volume: laid(store, "volume", rows, days, cols)?,
-            amount: laid(store, "amount", rows, days, cols)?,
-            turn: laid(store, "turn", rows, days, cols)?,
-            tradestatus: laid(store, "tradestatus", rows, days, cols)?,
-            st: laid(store, "st", rows, days, cols)?,
+            open: Cells::laid(store, "open", onto)?,
+            high: Cells::laid(store, "high", onto)?,
+            low: Cells::laid(store, "low", onto)?,
+            close: Cells::laid(store, "close", onto)?,
+            preclose: Cells::laid(store, "preclose", onto)?,
+            preclose_source: Cells::laid(store, "preclose_source", onto)?,
+            volume: Cells::laid(store, "volume", onto)?,
+            amount: Cells::laid(store, "amount", onto)?,
+            turn: Cells::laid(store, "turn", onto)?,
+            tradestatus: Cells::laid(store, "tradestatus", onto)?,
+            st: Cells::laid(store, "st", onto)?,
         })
     }
 
     /// Grids of days rows and cols columns without a cell filled.
     pub fn empty(days: usize, cols: usize) -> Grids {
         Grids {
-            open: Matrix::filled(days, cols, NA_I32),
+            open: Years::filled(days, cols, NA_I32),
             high: Matrix::filled(days, cols, NA_I32),
             low: Matrix::filled(days, cols, NA_I32),
             close: Matrix::filled(days, cols, NA_I32),
             preclose: Matrix::filled(days, cols, NA_I32),
             preclose_source: Matrix::filled(days, cols, PRECLOSE_NONE),
-            volume: Matrix::filled(days, cols, NA_I64),
-            amount: Matrix::filled(days, cols, f64::NAN),
-            turn: Matrix::filled(days, cols, f64::NAN),
+            volume: Years::filled(days, cols, NA_I64),
+            amount: Years::filled(days, cols, f64::NAN),
+            turn: Years::filled(days, cols, f64::NAN),
             tradestatus: Matrix::filled(days, cols, NO_ROW),
             st: Matrix::filled(days, cols, NO_ROW),
         }
     }
 
-    /// store's grids (None: empty ones) grown to shape's days and columns, base row r landing on rows[r], with pieces
-    /// put on them; each field of the pieces' cells goes as it is put down.
-    pub fn with(
-        store: Option<&Store>,
-        rows: &[usize],
-        shape: (usize, usize),
-        pieces: Pieces,
-    ) -> wq_store::Result<Grids> {
-        let (on, Pieces { cells, days, places }) = ((store, rows, shape), pieces);
+    /// store's grids (None: empty ones) on the version's, with pieces put on them; each field of the pieces' cells goes
+    /// as it is put down.
+    pub fn with(store: Option<&Store>, onto: Onto, pieces: Pieces) -> wq_store::Result<Grids> {
+        let (on, Pieces { cells, days, places }) = ((store, onto), pieces);
         let to = (days, &places[..]);
         Ok(Grids {
             open: pieced(on, "open", NA_I32, cells.open, to)?,
@@ -155,43 +189,41 @@ pub struct Place {
 }
 
 /// One field of the version with the pieces' cells.
-fn pieced<T: GridElement>(
-    (store, rows, (days, cols)): (Option<&Store>, &[usize], (usize, usize)),
+fn pieced<T: GridElement, C: Cells<T>>(
+    (store, onto): (Option<&Store>, Onto),
     name: &str,
     fill: T,
-    cells: Matrix<T>,
+    cells: C,
     (to, places): (&[Option<usize>], &[Place]),
-) -> wq_store::Result<Matrix<T>> {
+) -> wq_store::Result<C> {
     let mut out = match store {
-        Some(store) => laid(store, name, rows, days, cols)?,
-        None => Matrix::filled(days, cols, fill),
+        Some(store) => C::laid(store, name, onto)?,
+        None => C::empty(onto, fill),
     };
     for place in places {
-        let (from, column) = (&cells.column(0)[place.cells.clone()], out.column_mut(place.col));
-        for (&value, row) in from.iter().zip(&to[place.days.clone()]) {
+        for (cell, row) in place.cells.clone().zip(&to[place.days.clone()]) {
             if let Some(row) = *row {
-                column[row] = value;
+                out.set(row, place.col, cells.get(cell, 0));
             }
         }
     }
     Ok(out)
 }
 
-/// One base field on the new grid: the fill everywhere, the base's cells where they land.
-fn laid<T: GridElement>(
-    store: &Store,
-    name: &str,
-    rows: &[usize],
-    days: usize,
-    cols: usize,
+/// The base's rows stored of a field on shape's days and columns, the n-th of them on row to(n), the fill everywhere
+/// else.
+pub fn laid<T: GridElement>(
+    base: &Field<T>,
+    stored: Range<usize>,
+    (days, cols): (usize, usize),
+    to: impl Fn(usize) -> usize,
 ) -> wq_store::Result<Matrix<T>> {
-    let field = store.field::<T>(name)?;
-    let base = field.matrix(0..rows.len())?;
-    let mut out = Matrix::filled(days, cols, field.fill());
-    for col in 0..base.cols() {
-        let (from, to) = (base.column(col), out.column_mut(col));
-        for (row, &value) in from.iter().enumerate() {
-            to[rows[row]] = value;
+    let cells = base.matrix(stored)?;
+    let mut out = Matrix::filled(days, cols, base.fill());
+    for col in 0..cells.cols() {
+        let column = out.column_mut(col);
+        for (at, &value) in cells.column(col).iter().enumerate() {
+            column[to(at)] = value;
         }
     }
     Ok(out)

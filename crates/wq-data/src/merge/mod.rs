@@ -28,6 +28,7 @@ mod securities;
 pub(crate) mod snapshot;
 #[cfg(test)]
 mod tests;
+mod years;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -51,7 +52,7 @@ use crate::derive::overrides::Loaded;
 use crate::{Derived, Inputs, derive};
 use audit::{STATE, Version};
 use factors::{Around, Factors, Published};
-use grid::Grids;
+use grid::{Cells as _, Grids, Onto};
 use issues::{day, issue};
 use scope::Kept;
 use securities::Spans;
@@ -141,7 +142,12 @@ pub fn plan(store: &Store, raw: &RawInput, params: &Params) -> Result<Plan> {
         .map(|d| calendar.binary_search(d).expect("a merged day"))
         .collect();
     let axis = axis(store.codes(), &days, &snapshots);
-    let mut grids = Grids::read(store, &moved, calendar.len(), axis.len())?;
+    let onto = Onto {
+        rows: &moved,
+        calendar: &calendar,
+        cols: axis.len(),
+    };
+    let mut grids = Grids::read(store, onto)?;
     let column: HashMap<&str, usize> = axis.iter().enumerate().map(|(c, code)| (code.as_str(), c)).collect();
     let mut dropped: HashSet<(&str, i32)> = HashSet::new(); // (code, day) of bars a merge rule dropped
     for ((&row, &day), snapshot) in rows.iter().zip(&days).zip(&snapshots) {
@@ -399,19 +405,15 @@ pub(crate) fn write<T>(
     writer.put_codes(&plan.axis)?;
     writer.put_securities(&plan.securities)?;
     let (g, d) = (&plan.grids, &plan.derived);
-    for (name, grid) in [
-        ("open", &g.open),
-        ("high", &g.high),
-        ("low", &g.low),
-        ("close", &g.close),
-    ] {
+    writer.put_years("open", &g.open.parts())?;
+    for (name, grid) in [("high", &g.high), ("low", &g.low), ("close", &g.close)] {
         writer.put_field(name, grid)?;
     }
     writer.put_field("preclose", &g.preclose)?;
     writer.put_field("preclose_source", &g.preclose_source)?;
-    writer.put_field("volume", &g.volume)?;
-    writer.put_field("amount", &g.amount)?;
-    writer.put_field("turn", &g.turn)?;
+    writer.put_years("volume", &g.volume.parts())?;
+    writer.put_years("amount", &g.amount.parts())?;
+    writer.put_years("turn", &g.turn.parts())?;
     writer.put_field("tradestatus", &g.tradestatus)?;
     writer.put_field("st", &g.st)?;
     writer.put_field("status", &d.status)?;

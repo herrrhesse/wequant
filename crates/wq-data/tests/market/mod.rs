@@ -311,16 +311,17 @@ impl<'a> Home<'a> {
     }
 
     /// The first version, of the scope's stocks over the days.
-    pub fn built(market: &'a Market, scope: &Scope, days: std::ops::Range<usize>) -> Home<'a> {
+    pub fn built(market: &'a Market, scope: &Scope, days: impl IntoIterator<Item = usize>) -> Home<'a> {
         let home = Home::empty(market);
-        let days: Vec<usize> = days.collect();
-        let last = days[days.len() - 1];
-        let input = market.input(&days, last);
-        home.fill(
-            Histories::first_build(&home.root, scope, &market.dates(&days), input).unwrap(),
-            last,
-        );
+        home.build(scope, days);
         home
+    }
+
+    pub fn build(&self, scope: &Scope, days: impl IntoIterator<Item = usize>) {
+        let days: Vec<usize> = days.into_iter().collect();
+        let last = days[days.len() - 1];
+        let (dates, input) = (self.market.dates(&days), self.market.input(&days, last));
+        self.fill(Histories::first_build(&self.root, scope, &dates, input).unwrap(), last);
     }
 
     pub fn store(&self) -> Store {
@@ -506,6 +507,15 @@ impl<'a> Home<'a> {
         }
         found
     }
+}
+
+pub const OVERRIDES: &str = "[\"600040.SH\"]\nkind = \"merger\"\nevidence = \"公告\"\nsource = \"交易所\"\n";
+
+/// Write the user's overrides file.
+pub fn override_with(home: &Home, text: &str) {
+    let path = home.root.join(wq_store::delistings::OVERRIDES);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
 }
 
 /// The spans of the index's members, in the order they are stored.

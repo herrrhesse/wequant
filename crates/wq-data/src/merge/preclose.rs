@@ -55,26 +55,13 @@ pub fn half_up_fen(li: f64) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use wq_store::Matrix;
-    use wq_store::fields::{NA_I32, NA_I64, PRECLOSE_NONE, PRECLOSE_SOURCED};
+    use wq_store::fields::PRECLOSE_SOURCED;
 
     use super::*;
 
     /// One code over days 0..4, a bar on each day in bars with close 10_090 and no preclose on the merged rows.
     fn grids(bars: &[usize], merged: &[usize]) -> Grids {
-        let mut g = Grids {
-            open: Matrix::filled(4, 1, NA_I32),
-            high: Matrix::filled(4, 1, NA_I32),
-            low: Matrix::filled(4, 1, NA_I32),
-            close: Matrix::filled(4, 1, NA_I32),
-            preclose: Matrix::filled(4, 1, NA_I32),
-            preclose_source: Matrix::filled(4, 1, PRECLOSE_NONE),
-            volume: Matrix::filled(4, 1, NA_I64),
-            amount: Matrix::filled(4, 1, f64::NAN),
-            turn: Matrix::filled(4, 1, f64::NAN),
-            tradestatus: Matrix::filled(4, 1, -1),
-            st: Matrix::filled(4, 1, -1),
-        };
+        let mut g = Grids::empty(4, 1);
         for &row in bars {
             g.close.set(row, 0, 10_090);
             if !merged.contains(&row) {

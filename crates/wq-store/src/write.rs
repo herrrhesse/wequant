@@ -8,10 +8,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{ErrorKind, Write as _};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use rayon::prelude::*;
 use serde_json::Value;
 
 use crate::clean::{TMP, collect, collect_if_listed, version_ids};
@@ -26,6 +28,7 @@ use crate::name;
 use crate::read::{MANIFEST, Matrix, SecuritiesDoc, Security, Store, read_manifest, read_version, version_path};
 use crate::roles::Issue;
 use crate::scope::{self, DataScope};
+use crate::validate::hash_file;
 use crate::version::{BlockEntry, CalendarInfo, FileEntry, GridEntry, Manifest, Reason, VERSION_FORMAT, VersionDoc};
 
 /// The issues file of these rows: one JSON line each, as the Python writer puts them (compact, UTF-8 as is), in
@@ -305,6 +308,49 @@ impl Writer {
     /// A grid field over the whole calendar and code axis (put_calendar and put_codes first), split into one block per
     /// year, each as wide as its last column holding a value other than the fill.
     pub fn put_field<T: GridElement>(&mut self, name: &str, matrix: &Matrix<T>) -> Result<()> {
+        let (calendar, codes) = self.shape::<T>(name)?;
+        fits(name, matrix, (calendar.len(), codes))?;
+        let years = year_ranges(&calendar).into_iter();
+        let blocks = years.map(|(year, rows)| self.block(name, (year, calendar[rows.start]), matrix, rows));
+        let blocks = blocks.collect::<Result<_>>()?;
+        self.put_blocks::<T>(name, blocks);
+        Ok(())
+    }
+
+    /// [`Writer::put_field`] with a matrix for each year, of that year's days. None: the base version's block of the
+    /// same days, carried over as it is; only its hash is read, and Error::Format names a file that has changed.
+    pub fn put_years<T: GridElement>(&mut self, name: &str, years: &[Option<&Matrix<T>>]) -> Result<()> {
+        let (calendar, codes) = self.shape::<T>(name)?;
+        let ranges = year_ranges(&calendar);
+        if ranges.len() != years.len() {
+            let message = format!("{name} has {} years, the calendar {}", years.len(), ranges.len());
+            return Err(Error::Invalid(message));
+        }
+        let base = self.base_store()?;
+        let (mut blocks, mut kept) = (Vec::new(), Vec::new());
+        for ((year, rows), cells) in ranges.into_iter().zip(years) {
+            blocks.push(match cells {
+                Some(cells) => {
+                    fits(name, cells, (rows.len(), codes))?;
+                    self.block(name, (year, calendar[rows.start]), cells, 0..rows.len())?
+                }
+                None => {
+                    let block = base.as_ref().and_then(|base| block_of(base, name, &calendar[rows]));
+                    let block = block.ok_or_else(|| {
+                        Error::Invalid(format!("the base version has no {name} of the days of {year}"))
+                    })?;
+                    kept.push(block.clone());
+                    block
+                }
+            });
+        }
+        unchanged(&self.root, &kept)?;
+        self.put_blocks::<T>(name, blocks);
+        Ok(())
+    }
+
+    /// The calendar and the number of codes a grid field name of T's type is put on.
+    fn shape<T: GridElement>(&self, name: &str) -> Result<(Vec<i32>, usize)> {
         let spec = fields::spec(name).ok_or_else(|| Error::Invalid(format!("{name} is not a grid field")))?;
         if spec.dtype != T::DTYPE {
             return Err(Error::Invalid(format!(
@@ -313,55 +359,48 @@ impl Writer {
                 T::DTYPE.name()
             )));
         }
-        let calendar = self
-            .calendar
-            .as_ref()
-            .ok_or_else(|| Error::Invalid("put_calendar before put_field".into()))?;
-        let codes = self
-            .codes
-            .as_ref()
-            .ok_or_else(|| Error::Invalid("put_codes before put_field".into()))?;
-        if matrix.rows() != calendar.len() || matrix.cols() != codes.len() {
-            return Err(Error::Invalid(format!(
-                "{name} is {} × {}, the calendar and axis {} × {}",
-                matrix.rows(),
-                matrix.cols(),
-                calendar.len(),
-                codes.len()
-            )));
+        let calendar = self.calendar.clone();
+        let codes = self.codes.as_ref().map(Vec::len);
+        calendar
+            .zip(codes)
+            .ok_or_else(|| Error::Invalid(format!("put_calendar and put_codes before {name}")))
+    }
+
+    /// Store matrix's rows as the block of a year, whose first day is given.
+    fn block<T: GridElement>(
+        &mut self,
+        name: &str,
+        (year, first): (i32, i32),
+        matrix: &Matrix<T>,
+        rows: Range<usize>,
+    ) -> Result<BlockEntry> {
+        let fill = fields::spec(name).expect("a grid field").fill;
+        let width = (0..matrix.cols())
+            .rev()
+            .find(|&c| matrix.column(c)[rows.clone()].iter().any(|v| !v.is_fill(fill)))
+            .map_or(0, |c| c + 1);
+        let mut data = Vec::with_capacity(rows.len() * width);
+        for c in 0..width {
+            data.extend_from_slice(&matrix.column(c)[rows.clone()]);
         }
-        let mut blocks = Vec::new();
-        for (year, rows) in year_ranges(calendar) {
-            let width = (0..matrix.cols())
-                .rev()
-                .find(|&c| matrix.column(c)[rows.clone()].iter().any(|v| !v.is_fill(spec.fill)))
-                .map_or(0, |c| c + 1);
-            let mut data = Vec::with_capacity(rows.len() * width);
-            for c in 0..width {
-                data.extend_from_slice(&matrix.column(c)[rows.clone()]);
-            }
-            let bytes = grid_bytes(calendar[rows.start], rows.len(), width, &data);
-            let sha = sha256_hex(&bytes);
-            let path = fields::block_path(name, year, &sha);
-            store(&self.root, (&self.until, &mut self.made), &path, &bytes)?;
-            blocks.push(BlockEntry {
-                year,
-                start: date::iso(calendar[rows.start]),
-                rows: rows.len() as u64,
-                cols: width as u64,
-                path,
-                sha256: sha,
-                bytes: bytes.len() as u64,
-            });
-        }
-        self.grid.insert(
-            name.to_string(),
-            GridEntry {
-                dtype: spec.dtype.name().into(),
-                blocks,
-            },
-        );
-        Ok(())
+        let bytes = grid_bytes(first, rows.len(), width, &data);
+        let sha = sha256_hex(&bytes);
+        let path = fields::block_path(name, year, &sha);
+        self.store(&path, &bytes)?;
+        Ok(BlockEntry {
+            year,
+            start: date::iso(first),
+            rows: rows.len() as u64,
+            cols: width as u64,
+            path,
+            sha256: sha,
+            bytes: bytes.len() as u64,
+        })
+    }
+
+    fn put_blocks<T: GridElement>(&mut self, name: &str, blocks: Vec<BlockEntry>) {
+        let dtype = T::DTYPE.name().into();
+        self.grid.insert(name.to_string(), GridEntry { dtype, blocks });
     }
 
     /// Carry a file role or a grid field over from the base version unchanged.
@@ -527,6 +566,39 @@ pub(crate) fn make_current(root: &Path, manifest: Manifest, doc: &VersionDoc, ma
     }
     made.keep();
     Ok(manifest)
+}
+
+/// An error where matrix has not shape's days and codes.
+fn fits<T: Copy>(name: &str, matrix: &Matrix<T>, (days, codes): (usize, usize)) -> Result<()> {
+    if (matrix.rows(), matrix.cols()) == (days, codes) {
+        return Ok(());
+    }
+    Err(Error::Invalid(format!(
+        "{name} is {} × {}, the calendar and axis {days} × {codes}",
+        matrix.rows(),
+        matrix.cols(),
+    )))
+}
+
+/// store's block of a field over days, a calendar year's; None where the year has other days there.
+fn block_of(store: &Store, name: &str, days: &[i32]) -> Option<BlockEntry> {
+    let first = date::iso(*days.first()?);
+    let block = store.doc().grid.get(name)?.blocks.iter().find(|b| b.start == first)?;
+    let from = store.calendar().binary_search(&days[0]).ok()?;
+    let held = store.calendar().get(from..from + block.rows as usize)?;
+    (held == days).then(|| block.clone())
+}
+
+/// An error for the first of blocks whose file is gone or not what was written.
+fn unchanged(root: &Path, blocks: &[BlockEntry]) -> Result<()> {
+    let checked = blocks.par_iter().map(|block| {
+        let path = root.join(&block.path);
+        match hash_file(&path).at(&path)? == block.sha256 {
+            true => Ok(()),
+            false => Err(format_error(&path, "changed since it was written")),
+        }
+    });
+    checked.collect::<Vec<_>>().into_iter().collect()
 }
 
 /// The rows of each calendar year, in order.

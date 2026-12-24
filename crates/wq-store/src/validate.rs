@@ -939,7 +939,7 @@ fn valid_code(code: &Code) -> bool {
     code_bytes(text).is_some_and(|b| b == *code)
 }
 
-fn hash_file(path: &Path) -> std::io::Result<String> {
+pub(crate) fn hash_file(path: &Path) -> std::io::Result<String> {
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 1 << 20];
