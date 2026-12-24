@@ -326,8 +326,8 @@ test.describe("the first-run setup", () => {
         await expect(page).toHaveURL(/#\/setup$/);
         await expect(setup.getByRole("alert")).toHaveCount(1);
       }
-      // No page asked the empty folder for its data.
-      expect([...asked].filter((x) => x.startsWith("/api/")).sort()).toEqual(["/api/data_status", "/api/labels", "/api/setup_status"].concat(asked.has("/api/token") ? ["/api/token"] : []).sort());
+      // No page asked the empty folder for its data. Its settings are no data, and are the defaults where there are none.
+      expect([...asked].filter((x) => x.startsWith("/api/")).sort()).toEqual(["/api/data_status", "/api/labels", "/api/settings_show", "/api/setup_status"].concat(asked.has("/api/token") ? ["/api/token"] : []).sort());
       const again = page.waitForRequest("**/api/setup_status");
       await setup.getByRole("button", { name: "重试" }).click();
       await again;
