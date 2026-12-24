@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { DataStatus, KeptVersion, KeptVersions, RolledBackFrom, VersionChanged } from "../api/types.gen";
 import type { Role } from "../api/versionRoles";
-import { actionsOf, backText, damagedText, doneText, errorsSeen, forErrors, inOrder, noReliable, question, sentencesOf, tagsOf } from "./versionWords.ts";
+import { actionsOf, aloneText, backText, damagedText, doneText, errorsSeen, forErrors, inOrder, noReliable, question, sentencesOf, tagsOf } from "./versionWords.ts";
 
 process.env.TZ = "Asia/Shanghai";
 
@@ -225,6 +225,16 @@ test("above every page while a file of the version in use is damaged: which, and
   const broken = { ...now, readable: false, hint: "这一版的数据文件 a.bin 不见了，要用到它的地方会出错。" };
   assert.deepEqual(damagedText(broken, list([before, broken])), { title: "正在使用的 20261225.1 有问题", text: broken.hint });
   assert.equal(damagedText(broken, list([{ ...before, readable: false }, broken])).text, `${broken.hint}没有别的版本可以退回：有备份的话，请从备份恢复。`);
+});
+
+test("under the versions, where none can be gone back to: the next update leaves one, but not from one that does not read", () => {
+  const broken = { ...now, readable: false };
+  assert.equal(aloneText(list([now])), "还没有别的版本可以退回。下次更新以后，会留下现在这一版。");
+  assert.equal(aloneText(list([broken])), "没有别的版本可以退回：有备份的话，请从备份恢复。");
+  assert.equal(aloneText(list([{ ...before, readable: false }, broken])), "没有别的版本可以退回：有备份的话，请从备份恢复。");
+  // Its row says that the other one does not read.
+  assert.equal(aloneText(list([{ ...before, readable: false }, now])), "");
+  for (const v of [now, broken]) assert.equal(aloneText(list([before, v])), "");
 });
 
 test("above every page after going back", () => {

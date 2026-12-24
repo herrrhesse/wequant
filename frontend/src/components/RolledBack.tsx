@@ -3,10 +3,10 @@
 // the way to a version kept.
 import { useAppBackend } from "../api/app";
 import type { DataStatus, JobInfo, RolledBackFrom } from "../api/types.gen";
-import { useKeptVersions, useVersionChange } from "../api/versionRoles";
+import { outdated, useKeptVersions, useVersionChange } from "../api/versionRoles";
 import { href } from "../router";
 import { Problem } from "./Problem";
-import { backText, damagedText, heldBy, nameOf } from "./versionWords";
+import { backText, CHANGED, damagedText, heldBy, nameOf } from "./versionWords";
 
 export function RolledBack({ status, from, jobs }: { status: DataStatus; from: RolledBackFrom; jobs: JobInfo[] }) {
   const change = useVersionChange();
@@ -29,7 +29,13 @@ export function RolledBack({ status, from, jobs }: { status: DataStatus; from: R
           {held && <span className="small sub">{held.text}</span>}
         </>
       )}
-      {change.isError && <Problem error={change.error} />}
+      {outdated(change.error) ? (
+        <span role="alert" className="small warn-text">
+          {CHANGED}
+        </span>
+      ) : (
+        change.isError && <Problem error={change.error} />
+      )}
     </section>
   );
 }

@@ -3950,6 +3950,18 @@
   "setup_status",
   "strategy_list"
  ],
+ "role-versions.spec.ts › refused, or not to be read › the notice on going back, with the versions others by now: it says to look once more, and is asked again by what they are now": [
+  "data_index_bars",
+  "data_status",
+  "data_version_change",
+  "data_versions",
+  "jobs_list",
+  "labels",
+  "runs_list",
+  "settings_show",
+  "setup_status",
+  "strategy_list"
+ ],
  "role-versions.spec.ts › refused, or not to be read › the version cannot be changed so: said under it in the backend's words, as something that was not done, and nothing is asked": [
   "data_calendar",
   "data_delistings",
@@ -3971,6 +3983,7 @@
   "data_versions",
   "jobs_list",
   "labels",
+  "runs_list",
   "settings_show",
   "setup_status",
   "strategy_list"
@@ -4078,6 +4091,21 @@
   "data_issues",
   "data_status",
   "data_version_change",
+  "data_versions",
+  "formula_vocab",
+  "fs_list",
+  "jobs_list",
+  "labels",
+  "settings_show",
+  "setup_status",
+  "storage_cleanup",
+  "storage_usage"
+ ],
+ "role-versions.spec.ts › the only version kept is damaged: the card says what is left to do, and not that an update would leave it": [
+  "data_calendar",
+  "data_delistings",
+  "data_issues",
+  "data_status",
   "data_versions",
   "formula_vocab",
   "fs_list",

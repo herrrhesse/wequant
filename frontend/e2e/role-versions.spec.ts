@@ -257,6 +257,13 @@ test("one version alone says that there is none to go back to; why there is no r
   await expect(card(page).getByRole("note", { name: "可靠版" })).toHaveText("还没有可靠版，也没有在观察的：第一次建库的数据里有错误。下一次没有新错误的更新会开始观察。看数据问题 ›");
 });
 
+test("the only version kept is damaged: the card says what is left to do, and not that an update would leave it", async ({ page }) => {
+  await app(page, { list: listOf([{ ...NOW, readable: false, hint: "数据版本 9 缺了一个数据文件。〔后端〕" }]) });
+  await page.goto("#/data");
+  await expect(card(page).locator("> .note").first()).toHaveText("没有别的版本可以退回：有备份的话，请从备份恢复。");
+  await expect(card(page)).not.toContainText("下次更新以后");
+});
+
 test("where errors are the reason, the way to them: it opens 导入时的改动 and brings it into view, also when followed again", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 400 }); // too low for both cards
   const left = { ...BEFORE, ruled_out: "error_issue" as const };
@@ -535,6 +542,39 @@ test.describe("refused, or not to be read", () => {
     await notice(page).getByRole("button", { name: "回到 20261223.1" }).click();
     await expect(notice(page).getByRole("alert")).toContainText(why);
     await expect(notice(page)).not.toContainText("就回不到");
+  });
+
+  test("the notice on going back, with the versions others by now: it says to look once more, and is asked again by what they are now", async ({ page }) => {
+    const used = { ...WATCHED, roles: ["current", "candidate"] as Role[] };
+    const left = { ...NOW, roles: ["previous"] as Role[] };
+    const from = (state: string): RolledBackFrom => ({ id: NOW.id, name: NOW.name, readable: true, kept: true, state });
+    const given: Given = {
+      list: listOf([used, left], { rolled_back_from: NOW.id }),
+      status: { version: used, from: from("a") },
+      refuse: ({ state }) => {
+        if (state === "b") return undefined;
+        // Marked reliable in another window.
+        const marked: KeptVersion = { ...used, roles: ["current", "reliable"], reliable_by: "user" };
+        given.list = listOf([marked, left], { state: "b", rolled_back_from: NOW.id });
+        given.status = { version: marked, from: from("b") };
+        return { status: 409, json: refusal(5, "LOCKED", "versions_changed", "x") };
+      },
+      change: () => {
+        given.list = listOf([NOW, { ...used, roles: ["previous", "reliable"] }], { state: "c" });
+        given.status = { version: NOW, from: null };
+      },
+    };
+    const asked = await app(page, given);
+    await page.goto("#/");
+    const again = page.waitForResponse("**/api/data_version_change");
+    const go = notice(page).getByRole("button", { name: "回到 20261223.1" });
+    await go.click();
+    await again;
+    await expect(notice(page).getByRole("alert")).toHaveText("版本刚刚变了，请再看一遍。");
+    await page.waitForLoadState("networkidle");
+    await go.click();
+    await expect(notice(page)).toHaveCount(0);
+    expect(asked.map((r) => r.state)).toEqual(["a", "b"]);
   });
 
   test("the versions do not read: the card says why", async ({ page }) => {

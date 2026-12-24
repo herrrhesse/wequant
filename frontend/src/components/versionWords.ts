@@ -101,10 +101,22 @@ export function noReliable(list: KeptVersions): string {
 
 /** Above every page while files of the version in use are damaged, though the data status reads: a page then goes on until
  * it needs one of them. */
+const NO_WAY_BACK = "没有别的版本可以退回：有备份的话，请从备份恢复。";
 export const damagedText = (v: KeptVersion, list: KeptVersions) => ({
   title: `正在使用的 ${nameOf(v)} 有问题`,
-  text: `${v.hint ?? "这一版读不出来。"}${another(list) ? "" : "没有别的版本可以退回：有备份的话，请从备份恢复。"}`,
+  text: `${v.hint ?? "这一版读不出来。"}${another(list) ? "" : NO_WAY_BACK}`,
 });
+
+/** Under the versions, where none can be gone back to. The next update leaves the one in use behind, unless that does not
+ * read: no update can go on from it. */
+export function aloneText(list: KeptVersions): string {
+  if (another(list)) return "";
+  if (list.versions.some((v) => is(v, "current") && !v.readable)) return NO_WAY_BACK;
+  return list.versions.length === 1 ? "还没有别的版本可以退回。下次更新以后，会留下现在这一版。" : "";
+}
+
+/** In place of what a change was refused for, where the versions are others by now. */
+export const CHANGED = "版本刚刚变了，请再看一遍。";
 
 /** Whether errors in the data are why no version is reliable: they are those of the version in use. */
 export const forErrors = (list: KeptVersions) =>

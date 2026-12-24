@@ -6,12 +6,10 @@ import { useJobs } from "../../api/jobs";
 import type { KeptVersion, KeptVersions, VersionChanged } from "../../api/types.gen";
 import { type Action, outdated, useKeptVersions, useVersionChange } from "../../api/versionRoles";
 import { Problem, ReadFailed } from "../../components/Problem";
-import { actionsOf, doneText, errorsSeen, forErrors, heldBy, inOrder, nameOf, newer, noReliable, question, sentencesOf, tagsOf } from "../../components/versionWords";
+import { actionsOf, aloneText, CHANGED, doneText, errorsSeen, forErrors, heldBy, inOrder, nameOf, newer, noReliable, question, sentencesOf, tagsOf } from "../../components/versionWords";
 import { localTime, show } from "../../format";
 import { useLabels } from "../../labels";
 import { href } from "../../router";
-
-const CHANGED = "版本刚刚变了，请再看一遍。";
 
 /** What is asked of a version: on the list the user saw, with what the backend says would come of it. */
 interface Asked {
@@ -68,6 +66,7 @@ export function RoleVersions({ show: shown }: { show: boolean }) {
     ) : null;
   const gone = [asked?.version, failed?.version].find((id) => id !== undefined && list && !list.versions.some((v) => v.id === id));
   const none = list ? noReliable(list) : "";
+  const alone = list ? aloneText(list) : "";
   return (
     <section ref={ref} className="card versions" aria-label="版本历史">
       <div className="card-head">
@@ -115,7 +114,7 @@ export function RoleVersions({ show: shown }: { show: boolean }) {
         ))}
       {/* The version it was about is not kept any more. */}
       {gone !== undefined && problem(gone)}
-      {list?.versions.length === 1 && <span className="note">还没有别的版本可以退回。下次更新以后，会留下现在这一版。</span>}
+      {alone && <span className="note">{alone}</span>}
       {none && (
         <span role="note" aria-label="可靠版" className="note">
           {none}

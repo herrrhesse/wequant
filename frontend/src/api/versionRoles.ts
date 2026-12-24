@@ -12,14 +12,14 @@ export type Action = VersionChangeRequest["action"];
 /** The kept versions; answers also when the one in use does not read. */
 export const useKeptVersions = (enabled = true) => useCall("data_versions", enabled ? {} : null);
 
-/** Changes a role, or says what that would do. After a change every page reads the data again; after a refusal because
- * the versions are others by now, the list. */
+/** Changes a role, or says what that would do. After a change every page reads the data again, and after a refusal because
+ * the versions are others by now: another one may be in use too, and what is asked next goes by what was read last. */
 export function useVersionChange() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (request: VersionChangeRequest) => call("data_version_change", request),
     onSuccess: (_, request) => (request.dry_run ? undefined : client.invalidateQueries()),
-    onError: (error) => (outdated(error) ? client.invalidateQueries({ queryKey: ["data_versions"] }) : undefined),
+    onError: (error) => (outdated(error) ? client.invalidateQueries() : undefined),
   });
 }
 
