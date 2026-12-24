@@ -1,6 +1,8 @@
 //! A version's display name, YYYYMMDD.N: its last trading day, then which version of that day. Written when the version
 //! is made and never changed; the rules are the Python store's (wequant.data.store: _name_day, _next_name).
 
+use std::collections::BTreeMap;
+
 use crate::date;
 
 /// The day a version is named by: its last trading day, or the day it was made when it has none.
@@ -12,11 +14,10 @@ pub(crate) fn day(last: Option<&str>, created_at: &str) -> String {
         .collect()
 }
 
-/// day.N, N one past the highest number taken gives that day, so the name is new among them.
-pub(crate) fn next(day: &str, taken: &[String]) -> String {
-    let numbers = taken.iter().filter_map(|name| parts(name)).filter(|(d, _)| *d == day);
-    let highest = numbers.map(|(_, n)| u64::from(n)).max().unwrap_or(0);
-    format!("{day}.{}", highest + 1)
+/// day.N, N one past the highest number given to a version of that day.
+pub(crate) fn next(day: &str, given: &BTreeMap<String, u32>) -> String {
+    let highest = given.get(day).copied().unwrap_or(0);
+    format!("{day}.{}", u64::from(highest) + 1)
 }
 
 /// A name's day and number; None when it is not YYYYMMDD.N: a date, then a number from 1 without leading zeros.
@@ -59,9 +60,9 @@ mod tests {
 
     #[test]
     fn the_next_name_is_one_past_the_highest_number_of_its_day() {
-        let taken = ["20261106.2", "20261106.10", "20261107.30", "not a name"].map(String::from);
-        assert_eq!(next("20261106", &taken), "20261106.11");
-        assert_eq!(next("20261109", &taken), "20261109.1");
+        let given = BTreeMap::from([("20261106".into(), 10), ("20261107".into(), 30)]);
+        assert_eq!(next("20261106", &given), "20261106.11");
+        assert_eq!(next("20261109", &given), "20261109.1");
     }
 
     #[test]

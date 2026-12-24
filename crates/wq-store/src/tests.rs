@@ -14,12 +14,13 @@ use crate::encode::{TableData, sha256_hex};
 use crate::fields::{self, FIELDS, NA_I32, NA_I64};
 use crate::lock::WRITE_LOCK;
 use crate::read::{Matrix, Security, Store, read_manifest, read_version};
-use crate::roles::{RollbackTo, clear_reliable, rollback, set_reliable};
+use crate::roles::Changed;
 use crate::validate::{Level, Options, Report, validate, validate_with};
 use crate::views;
 use crate::write::{Stop, VersionMeta, Writer, year_ranges};
-use crate::{Code, Error, code_bytes};
+use crate::{Action, Change, Code, Error, Refusal, change, code_bytes};
 
+mod changes;
 mod clean;
 mod first_build;
 mod usage;
@@ -64,6 +65,29 @@ impl TempDir {
 impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The user's change of a version they see as it is now.
+fn act(root: &Path, action: Action, version: u64, now: i64) -> crate::Result<Changed> {
+    let seen = read_manifest(root)
+        .ok()
+        .flatten()
+        .map(|m| m.state())
+        .unwrap_or_default();
+    let asked = Change {
+        action,
+        version,
+        seen: &seen,
+        dry_run: false,
+    };
+    change(root, asked, now)
+}
+
+fn refused<T: std::fmt::Debug>(outcome: crate::Result<T>) -> Refusal {
+    match outcome {
+        Err(Error::Refused { why, .. }) => why,
+        other => panic!("not refused: {other:?}"),
     }
 }
 
@@ -204,6 +228,24 @@ impl Sample {
             list_days_bound: true,
             delisting: None,
         }
+    }
+
+    /// The sample with one more code, which has no value.
+    fn with(&self, code: &str) -> Sample {
+        let mut more = self.clone();
+        more.codes.push(code.into());
+        let n = more.codes.len();
+        for (name, grid) in more.grids.iter_mut() {
+            let fill = fields::spec(name).unwrap().fill;
+            match grid {
+                Grid::I8(m) => *m = pad(m, n, crate::GridElement::from_fill(fill)),
+                Grid::I16(m) => *m = pad(m, n, crate::GridElement::from_fill(fill)),
+                Grid::I32(m) => *m = pad(m, n, crate::GridElement::from_fill(fill)),
+                Grid::I64(m) => *m = pad(m, n, crate::GridElement::from_fill(fill)),
+                Grid::F64(m) => *m = pad(m, n, crate::GridElement::from_fill(fill)),
+            }
+        }
+        more
     }
 
     fn put(&self, writer: &mut Writer) {
@@ -507,7 +549,7 @@ fn a_version_a_reader_holds_keeps_its_name() {
     earlier.commit(root, "daily_update");
     earlier.commit(root, "daily_update");
     let held = Store::open_version(root, 2).unwrap();
-    rollback(root, RollbackTo::Previous, NOW).unwrap();
+    act(root, Action::Use, 1, NOW).unwrap();
     later.commit(root, "daily_update");
     assert!(!read_manifest(root).unwrap().unwrap().kept().contains(&2));
     let made = earlier.commit(root, "daily_update");
@@ -582,17 +624,7 @@ fn a_second_version_reuses_unchanged_blocks_and_the_axis_grows() {
     let last = second.calendar.len() - 1;
     let previous = second.i32("close").get(last, 0);
     second.i32("close").set(last, 0, previous + 1);
-    second.codes.push("920001.BJ".into());
-    for (name, grid) in second.grids.iter_mut() {
-        let fill = fields::spec(name).unwrap().fill;
-        match grid {
-            Grid::I8(m) => *m = pad(m, 5, crate::GridElement::from_fill(fill)),
-            Grid::I16(m) => *m = pad(m, 5, crate::GridElement::from_fill(fill)),
-            Grid::I32(m) => *m = pad(m, 5, crate::GridElement::from_fill(fill)),
-            Grid::I64(m) => *m = pad(m, 5, crate::GridElement::from_fill(fill)),
-            Grid::F64(m) => *m = pad(m, 5, crate::GridElement::from_fill(fill)),
-        }
-    }
+    let second = second.with("920001.BJ");
     assert_eq!(second.commit(dir.path(), "daily_update"), 2);
     assert_reads(dir.path(), &second);
     clean(&validate(dir.path()));
@@ -809,21 +841,18 @@ fn rollback_swaps_the_current_and_previous_versions() {
     let dir = TempDir::new("rollback");
     let first = Sample::new(13);
     first.commit(dir.path(), "first_build");
-    assert!(matches!(
-        rollback(dir.path(), RollbackTo::Previous, NOW),
-        Err(Error::NoVersion { .. })
-    ));
+    assert_eq!(refused(act(dir.path(), Action::Use, 1, NOW)), Refusal::InUse);
     let mut second = first.clone();
     second.i32("high").set(10, 1, 123_456);
     second.commit(dir.path(), "daily_update");
-    let swapped = rollback(dir.path(), RollbackTo::Previous, NOW).unwrap();
+    let swapped = act(dir.path(), Action::Use, 1, NOW).unwrap();
     assert_eq!((swapped.manifest.current, swapped.manifest.previous), (1, Some(2)));
     assert_reads(dir.path(), &first);
     clean(&validate(dir.path()));
-    rollback(dir.path(), RollbackTo::Previous, NOW).unwrap();
+    act(dir.path(), Action::Use, 2, NOW).unwrap();
     assert_reads(dir.path(), &second);
     // After a rollback, the next commit keeps the version rolled back to and drops the one rolled back from.
-    rollback(dir.path(), RollbackTo::Previous, NOW).unwrap();
+    act(dir.path(), Action::Use, 1, NOW).unwrap();
     let mut third = first.clone();
     third.i32("low").set(10, 1, 1);
     assert_eq!(third.commit(dir.path(), "daily_update"), 3);
@@ -987,7 +1016,7 @@ fn one_writer_at_a_time() {
     let writer = Writer::begin(dir.path()).unwrap();
     assert!(matches!(Writer::begin(dir.path()), Err(Error::Locked { .. })));
     assert!(matches!(
-        rollback(dir.path(), RollbackTo::Previous, NOW),
+        act(dir.path(), Action::Use, 1, NOW),
         Err(Error::Locked { .. })
     ));
     assert!(matches!(gc(dir.path()), Err(Error::Locked { .. })));
@@ -1284,7 +1313,7 @@ fn the_validator_finds_broken_axes_tables_and_version_files() {
     has_error(&validate(dir.path()), "versions/7.json");
     // A mark naming a lost version.
     let dir = fresh("mark");
-    set_reliable(dir.path(), 1, NOW).unwrap();
+    act(dir.path(), Action::MarkReliable, 1, NOW).unwrap();
     let mut manifest: Value = serde_json::from_slice(&fs::read(dir.path().join("manifest.json")).unwrap()).unwrap();
     manifest["marks"]["reliable"]["version"] = 9.into();
     manifest["last_id"] = 9.into();
@@ -1852,7 +1881,6 @@ fn an_error_issue_before_the_candidates_first_day_rules_it_out_too() {
 /// has no reliable mark and nothing stands in for one; the same after the user's own mark is marked bad.
 #[test]
 fn after_the_reliable_version_is_marked_bad_there_is_none_until_the_candidate_is_promoted() {
-    use crate::roles::mark_bad;
     use crate::version::RELIABLE;
     let none_reliable = |sim: &Sim, when: &str| {
         let m = sim.manifest();
@@ -1860,17 +1888,10 @@ fn after_the_reliable_version_is_marked_bad_there_is_none_until_the_candidate_is
         assert!(!m.marks.contains_key(RELIABLE), "{when}");
         let text = fs::read_to_string(sim.root().join("manifest.json")).unwrap();
         assert!(!text.contains("\"reliable\""), "{when}: {text}");
-        assert!(
-            matches!(
-                rollback(sim.root(), RollbackTo::Reliable, sim.at(sim.day, 0)),
-                Err(Error::NoVersion { .. })
-            ),
-            "{when}: no version to roll back to as the reliable one"
-        );
     };
     let mut sim = Sim::new("no-reliable");
     sim.days(11); // v1 reliable (auto) since day 7, v8 (day 7) the candidate, v11 current
-    let bad = mark_bad(sim.root(), 1, sim.at(10, 22)).unwrap();
+    let bad = act(sim.root(), Action::MarkBad, 1, sim.at(10, 22)).unwrap();
     assert_eq!((bad.advanced.promoted, bad.manifest.candidate()), (None, Some(8)));
     assert!(!on_disk(sim.root()).contains(&1));
     none_reliable(&sim, "day 10, marked bad");
@@ -1883,9 +1904,9 @@ fn after_the_reliable_version_is_marked_bad_there_is_none_until_the_candidate_is
     assert_eq!(sim.manifest().candidate(), Some(15));
     sim.days(2); // to day 16
     // The user's mark holds promotion back; marked bad, it goes and automatic promotion resumes.
-    set_reliable(sim.root(), 17, sim.at(16, 22)).unwrap();
-    let bad = mark_bad(sim.root(), 17, sim.at(16, 23)).unwrap();
-    assert_eq!((bad.manifest.current, bad.manifest.candidate()), (17, Some(15)));
+    act(sim.root(), Action::MarkReliable, 16, sim.at(16, 22)).unwrap();
+    let bad = act(sim.root(), Action::MarkBad, 16, sim.at(16, 23)).unwrap();
+    assert_eq!((bad.manifest.previous, bad.manifest.candidate()), (Some(16), Some(15)));
     none_reliable(&sim, "day 16, the user's mark marked bad");
     for day in 17..21 {
         sim.update(&[]);
@@ -1899,7 +1920,7 @@ fn after_the_reliable_version_is_marked_bad_there_is_none_until_the_candidate_is
 fn the_users_reliable_mark_holds_promotion_back_until_cleared() {
     let mut sim = Sim::new("manual");
     sim.days(11); // v1 reliable (auto), v8 candidate, v11 current
-    let marked = crate::roles::set_reliable(sim.root(), 11, sim.at(10, 22)).unwrap();
+    let marked = act(sim.root(), Action::MarkReliable, 11, sim.at(10, 22)).unwrap();
     assert_eq!(
         (marked.manifest.reliable(), marked.manifest.candidate()),
         (Some(11), Some(8))
@@ -1920,7 +1941,7 @@ fn the_users_reliable_mark_holds_promotion_back_until_cleared() {
         assert_eq!(on_disk(sim.root()).len(), if day >= 12 { 4 } else { 3 }, "day {day}");
     }
     // Cleared: v8, 13 days old, is promoted at once, v11 goes, and the current version is the next candidate.
-    let cleared = clear_reliable(sim.root(), sim.at(20, 22)).unwrap();
+    let cleared = act(sim.root(), Action::ClearReliable, 11, sim.at(20, 22)).unwrap();
     assert_eq!(cleared.advanced.promoted, Some(8));
     assert_eq!(cleared.advanced.chosen, Some(21));
     assert_eq!(on_disk(sim.root()), vec![8, 20, 21]);
@@ -1932,7 +1953,7 @@ fn rolling_back_to_an_older_version_rules_the_candidate_out() {
     let mut sim = Sim::new("rollback-roles");
     sim.days(10); // v1 reliable, v8 candidate, v9 previous, v10 current
     // Back to the reliable version: the candidate, newer, is ruled out and goes; so does v9, left without a role.
-    let back = rollback(sim.root(), RollbackTo::Reliable, sim.at(9, 22)).unwrap();
+    let back = act(sim.root(), Action::Use, 1, sim.at(9, 22)).unwrap();
     let m = &back.manifest;
     assert_eq!(
         (m.current, m.previous, m.candidate(), m.reliable()),
@@ -1946,7 +1967,7 @@ fn rolling_back_to_an_older_version_rules_the_candidate_out() {
         "the reliable version is current: no candidate"
     );
     // And back again: v10, never a candidate and newer than the reliable version, is weighed and chosen.
-    let again = rollback(sim.root(), RollbackTo::Previous, sim.at(9, 23)).unwrap();
+    let again = act(sim.root(), Action::Use, 10, sim.at(9, 23)).unwrap();
     assert_eq!((again.manifest.current, again.manifest.previous), (10, Some(1)));
     assert_eq!(again.advanced.chosen, Some(10));
     // The next update builds on it.
@@ -1962,19 +1983,15 @@ fn rolling_back_to_an_older_version_rules_the_candidate_out() {
 fn rolling_back_to_the_candidate_or_a_newer_version_keeps_it() {
     let mut sim = Sim::new("rollback-keep");
     sim.days(10); // v1 reliable, v8 candidate, v9 previous, v10 current
-    let to_previous = rollback(sim.root(), RollbackTo::Previous, sim.at(9, 22)).unwrap();
+    let to_previous = act(sim.root(), Action::Use, 9, sim.at(9, 22)).unwrap();
     assert_eq!(to_previous.manifest.candidate(), Some(8));
-    let to_candidate = rollback(sim.root(), RollbackTo::Candidate, sim.at(9, 23)).unwrap();
+    let to_candidate = act(sim.root(), Action::Use, 8, sim.at(9, 23)).unwrap();
     let m = &to_candidate.manifest;
     assert_eq!(
         (m.current, m.previous, m.candidate(), m.reliable()),
         (8, Some(9), Some(8), Some(1))
     );
     assert_eq!(on_disk(sim.root()), vec![1, 8, 9], "v10, left without a role, went");
-    assert!(matches!(
-        rollback(sim.root(), RollbackTo::Candidate, sim.at(9, 23)),
-        Err(Error::NoVersion { .. })
-    ));
 }
 
 #[test]
@@ -1997,19 +2014,18 @@ fn expert_pipeline_versions_are_never_chosen_automatically() {
         "{verdict:?}"
     );
     // The user can mark one reliable.
-    let marked = set_reliable(sim.root(), 12, sim.at(11, 22)).unwrap();
+    let marked = act(sim.root(), Action::MarkReliable, 12, sim.at(11, 22)).unwrap();
     assert_eq!(marked.manifest.reliable(), Some(12));
 }
 
 /// A rename has given each file its name before its folder is synced: the version is in use, so nothing says it is not.
 #[test]
 fn a_folder_that_cannot_be_synced_fails_no_commit_and_no_change_of_role() {
-    use crate::roles::mark_bad;
     let mut sim = Sim::new("no-sync");
     NO_SYNC.set(true);
     sim.days(4); // v1 candidate, v4 current
-    let bad = mark_bad(sim.root(), 1, sim.at(3, 22));
-    let back = rollback(sim.root(), RollbackTo::Previous, sim.at(3, 23));
+    let bad = act(sim.root(), Action::MarkBad, 1, sim.at(3, 22));
+    let back = act(sim.root(), Action::Use, 3, sim.at(3, 23));
     NO_SYNC.set(false);
     assert_eq!(bad.unwrap().advanced.chosen, Some(4));
     assert_eq!(
@@ -2027,34 +2043,27 @@ fn a_folder_that_cannot_be_synced_fails_no_commit_and_no_change_of_role() {
 
 #[test]
 fn a_version_marked_bad_is_never_chosen() {
-    use crate::roles::mark_bad;
     let mut sim = Sim::new("bad");
     sim.days(4); // v1 candidate, v4 current
-    let bad = mark_bad(sim.root(), 1, sim.at(3, 22)).unwrap();
+    let bad = act(sim.root(), Action::MarkBad, 1, sim.at(3, 22)).unwrap();
     assert_eq!(
         bad.advanced.chosen,
         Some(4),
         "the current version replaces the candidate ruled out"
     );
     assert_eq!(on_disk(sim.root()), vec![3, 4]);
-    // The current version marked bad: no longer the candidate, never again, though it stays current.
-    let bad = mark_bad(sim.root(), 4, sim.at(3, 23)).unwrap();
-    assert_eq!((bad.manifest.current, bad.manifest.candidate()), (4, None));
-    assert!(matches!(
-        mark_bad(sim.root(), 1, sim.at(3, 23)),
-        Err(Error::NoVersion { .. })
-    ));
-    rollback(sim.root(), RollbackTo::Previous, sim.at(3, 23)).unwrap();
-    let back = rollback(sim.root(), RollbackTo::Previous, sim.at(3, 23)).unwrap();
+    // The one gone back from marked bad: never the candidate again, though it is current again.
+    act(sim.root(), Action::Use, 3, sim.at(3, 23)).unwrap();
+    act(sim.root(), Action::MarkBad, 4, sim.at(3, 23)).unwrap();
+    let back = act(sim.root(), Action::Use, 4, sim.at(3, 23)).unwrap();
     assert_eq!((back.manifest.current, back.manifest.candidate()), (4, Some(3)));
-    // Rolled back to 3 it became the candidate; back on 4 (newer) it stays, and 4 is not weighed.
     sim.update(&[]);
     assert_eq!(sim.manifest().candidate(), Some(3));
     // The reliable version marked bad loses the role; automatic choice goes on.
     sim.days(7);
     let m = sim.manifest();
     assert_eq!(m.reliable(), Some(3));
-    let bad = mark_bad(sim.root(), 3, sim.at(11, 22)).unwrap();
+    let bad = act(sim.root(), Action::MarkBad, 3, sim.at(11, 22)).unwrap();
     assert_eq!(bad.manifest.reliable(), None);
     clean(&validate(sim.root()));
 }
@@ -2063,8 +2072,8 @@ fn a_version_marked_bad_is_never_chosen() {
 fn a_dropped_versions_id_is_never_given_again() {
     let mut sim = Sim::new("ids");
     sim.days(10); // v1 reliable, v8 candidate, v9 previous, v10 current
-    rollback(sim.root(), RollbackTo::Previous, sim.at(9, 22)).unwrap(); // current 9, previous 10
-    rollback(sim.root(), RollbackTo::Reliable, sim.at(9, 22)).unwrap(); // current 1, previous 9; 10, the newest, goes
+    act(sim.root(), Action::Use, 9, sim.at(9, 22)).unwrap(); // current 9, previous 10
+    act(sim.root(), Action::Use, 1, sim.at(9, 22)).unwrap(); // current 1, previous 9; 10, the newest, goes
     assert_eq!(on_disk(sim.root()), vec![1, 9]);
     assert_eq!(
         sim.update(&[]),

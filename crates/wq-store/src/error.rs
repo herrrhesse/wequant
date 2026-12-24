@@ -29,8 +29,27 @@ pub enum Error {
     Linked { path: PathBuf },
     /// The caller wants a write to stop (Writer::until).
     Stopped,
+    /// A change of the versions' roles ([`crate::change`]) that is not made; nothing changed.
+    Refused { root: PathBuf, why: Refusal },
     /// The caller asked for something the format does not allow: an unknown field, a wrong type, a shrinking axis.
     Invalid(String),
+}
+
+/// Why a change of a version's role is not made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The versions, or their roles, are not those the user saw.
+    VersionsChanged,
+    /// The version is not kept.
+    NotKept,
+    /// It is the current version already, or the current version cannot be marked bad.
+    InUse,
+    /// The user has marked it so already.
+    Already,
+    /// It is not the reliable version.
+    NotReliable,
+    /// It is the reliable version, but the rules chose it: there is no mark of the user's to clear.
+    ChosenAutomatically,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -47,6 +66,7 @@ impl Error {
             Error::NoVersion { .. }
             | Error::NoManifest { .. }
             | Error::NoRecords { .. }
+            | Error::Refused { .. }
             | Error::Stopped
             | Error::Invalid(_) => None,
         }
@@ -109,6 +129,17 @@ impl fmt::Display for Error {
                 )
             }
             Error::Stopped => f.write_str("the write was stopped"),
+            Error::Refused { root, why } => {
+                let why = match why {
+                    Refusal::VersionsChanged => "the versions are not those the user saw",
+                    Refusal::NotKept => "the version is not kept",
+                    Refusal::InUse => "the version is in use",
+                    Refusal::Already => "the version is marked so already",
+                    Refusal::NotReliable => "the version is not the reliable one",
+                    Refusal::ChosenAutomatically => "the reliable version was chosen automatically",
+                };
+                write!(f, "{}: nothing changed: {why}", root.display())
+            }
             Error::Invalid(message) => f.write_str(message),
         }
     }
