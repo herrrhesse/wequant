@@ -16,6 +16,7 @@ use wq_data::merge::{MergeError, Stop, joining_since};
 use wq_data::update::{Failure, is_due};
 use wq_source::fake::{Action, Fault, Received};
 use wq_store::date::iso;
+use wq_store::fields::FIELDS;
 use wq_store::{Store, TRADING_DAYS, TradingDays, WriteLock, read_check, read_manifest, read_version};
 
 const SNAPSHOTS: &str = "query_daily_history_k_AStock";
@@ -498,34 +499,64 @@ fn an_older_version_that_does_not_read_keeps_no_update_back() {
     assert!(Store::open(&home.root).is_ok());
 }
 
-/// The files of last year that an update only carries over are not what was written.
-#[test]
-fn a_changed_file_of_the_year_before_stops_an_update_that_leaves_it_as_it_was() {
-    let exchange = Exchange::of(monthly());
-    let flip = |path: &Path| {
-        let mut bytes = fs::read(path).unwrap();
-        *bytes.last_mut().unwrap() ^= 1;
-        fs::write(path, bytes).unwrap();
+/// The file with one bit changed, so that it still reads as one of its kind.
+fn changed(role: &str, mut bytes: Vec<u8>) -> Vec<u8> {
+    let last = |is: fn(&u8) -> bool| bytes.iter().rposition(is).unwrap();
+    let at = match role {
+        "axis/calendar" => bytes.len() - 8, // the day before the last one or, with an odd number of them, two before
+        "axis/codes" | "meta/securities" | "issues" => last(u8::is_ascii_digit),
+        _ => last(|&byte| byte != 0),
     };
-    let cut = |path: &Path| fs::write(path, &fs::read(path).unwrap()[..100]).unwrap();
-    let remove = |path: &Path| fs::remove_file(path).unwrap();
-    for field in ["open", "volume", "amount", "turn"] {
-        for damage in [&flip as &dyn Fn(&Path), &cut, &remove] {
-            let home = Home::built(&exchange.market, &index(), 0..DAYS - 2);
-            let blocks = home.store().doc().grid[field].blocks.clone();
-            assert_eq!((blocks.len(), blocks[0].year), (2, 2025));
-            let (path, before) = (home.root.join(&blocks[0].path), files(&home.root));
-            damage(&path);
+    bytes[at] ^= 1;
+    bytes
+}
+
+/// Each table and each block of a field that is not derived, changed, cut and gone: the update names the file and makes
+/// nothing. Once all are back, it makes what it makes of files that were never touched; a derived field may stay
+/// damaged, since it is computed anew.
+#[test]
+fn a_file_that_is_not_what_was_written_stops_an_update_until_it_is_back() {
+    let exchange = Exchange::of(monthly());
+    let whole = Home::built(&exchange.market, &index_and_list(), 0..DAYS).holds();
+    let home = Home::built(&exchange.market, &index_and_list(), 0..DAYS - 2);
+    let doc = home.store().doc().clone();
+    let mut sources: Vec<(&str, &str)> = doc.files.iter().map(|(role, file)| (&**role, &*file.path)).collect();
+    for field in FIELDS.iter().filter(|field| !field.derived) {
+        let blocks = &doc.grid[field.name].blocks;
+        sources.extend(blocks.iter().map(|block| (field.name, &*block.path)));
+    }
+    assert_eq!(
+        sources.len(),
+        7 + 11 * 2,
+        "seven tables, and eleven fields of two years"
+    );
+    let before = files(&home.root);
+    for (role, path) in sources {
+        let path = home.root.join(path);
+        let written = fs::read(&path).unwrap();
+        for damaged in [
+            Some(changed(role, written.clone())),
+            Some(written[..100].to_vec()),
+            None,
+        ] {
+            match &damaged {
+                Some(bytes) => fs::write(&path, bytes).unwrap(),
+                None => fs::remove_file(&path).unwrap(),
+            }
             let failed = exchange.update_for(&home, DAYS - 1, Arc::default());
             let Err(Failure::Merge(MergeError::Store(error))) = &failed else {
-                panic!("{field}: {failed:?}");
+                panic!("{role}: {failed:?}");
             };
             assert_eq!(error.path(), Some(&*path), "{error}");
-            assert_eq!(home.store().id(), 1);
-            let more: Vec<String> = files(&home.root).difference(&before).cloned().collect();
-            assert_eq!(more, [wq_store::TRADING_DAYS], "{field}");
+            fs::write(&path, &written).unwrap();
         }
     }
+    let more: Vec<String> = files(&home.root).difference(&before).cloned().collect();
+    assert_eq!(more, [wq_store::TRADING_DAYS]);
+    let derived = home.root.join(&doc.grid["limit_up"].blocks[0].path);
+    fs::write(&derived, changed("limit_up", fs::read(&derived).unwrap())).unwrap();
+    exchange.update(&home, DAYS - 1);
+    assert_same(&home, &whole, "once the files are back");
 }
 
 #[test]

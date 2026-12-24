@@ -59,6 +59,10 @@ enum Command {
         #[arg(long, default_value_t = 40, conflicts_with = "dir")]
         #[arg(value_parser = clap::value_parser!(u16).range(3..=6000))]
         stocks: u16,
+        /// Without a directory: the last day it has rows of (YYYY-MM-DD); a build needs one of the last five trading
+        /// days. The same market without --until has the days after it, for an update.
+        #[arg(long, conflicts_with = "dir", value_parser = day)]
+        until: Option<i32>,
     },
     /// List every operation of the contract, the App's own included, by name: a JSON array of {"name", "ported"} on
     /// stdout, ported when the Rust version computes it.
@@ -129,7 +133,12 @@ fn main() -> ExitCode {
             );
             ExitCode::SUCCESS
         }
-        Command::FakeBaostock { dir, days, stocks } => match fake_baostock(dir.as_deref(), days, stocks) {
+        Command::FakeBaostock {
+            dir,
+            days,
+            stocks,
+            until,
+        } => match fake_baostock(dir.as_deref(), days, (stocks.into(), until)) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("wq fake-baostock: {error}");
@@ -179,15 +188,20 @@ fn rederive(dir: &Path) -> wq_data::merge::Result<serde_json::Value> {
     Ok(serde_json::json!({ "version": version, "parent": parent, "delistings_changed": changed }))
 }
 
-fn fake_baostock(dir: Option<&Path>, days: usize, stocks: u16) -> wq_store::Result<()> {
-    let answers = match dir {
-        Some(dir) => wq_data::fake::after(&wq_store::Store::open(dir)?, days)?,
-        None => wq_data::fake::made_up(stocks.into()),
+fn fake_baostock(dir: Option<&Path>, days: usize, (stocks, until): (usize, Option<i32>)) -> wq_store::Result<()> {
+    let answers = match (dir, until) {
+        (Some(dir), _) => wq_data::fake::after(&wq_store::Store::open(dir)?, days)?,
+        (None, Some(last)) => wq_data::fake::made_up_until(stocks, last),
+        (None, None) => wq_data::fake::made_up(stocks),
     };
     let server = wq_source::fake::FakeServer::answering(answers);
     println!("{}", server.address());
     let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
     Ok(())
+}
+
+fn day(text: &str) -> Result<i32, String> {
+    wq_store::date::parse_iso(text).ok_or_else(|| "not a day (YYYY-MM-DD)".into())
 }
 
 fn on_this_computer(text: &str) -> Result<SocketAddr, String> {

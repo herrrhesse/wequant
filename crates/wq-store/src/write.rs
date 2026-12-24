@@ -13,7 +13,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rayon::prelude::*;
 use serde_json::Value;
 
 use crate::clean::{TMP, collect, collect_if_listed, version_ids};
@@ -28,7 +27,7 @@ use crate::name;
 use crate::read::{MANIFEST, Matrix, SecuritiesDoc, Security, Store, read_manifest, read_version, version_path};
 use crate::roles::Issue;
 use crate::scope::{self, DataScope};
-use crate::validate::hash_file;
+use crate::validate::unchanged;
 use crate::version::{BlockEntry, CalendarInfo, FileEntry, GridEntry, Manifest, Reason, VERSION_FORMAT, VersionDoc};
 
 /// The issues file of these rows: one JSON line each, as the Python writer puts them (compact, UTF-8 as is), in
@@ -344,6 +343,7 @@ impl Writer {
                 }
             });
         }
+        let kept: Vec<_> = kept.iter().map(|b| (b.path.as_str(), b.sha256.as_str())).collect();
         unchanged(&self.root, &kept)?;
         self.put_blocks::<T>(name, blocks);
         Ok(())
@@ -587,18 +587,6 @@ fn block_of(store: &Store, name: &str, days: &[i32]) -> Option<BlockEntry> {
     let from = store.calendar().binary_search(&days[0]).ok()?;
     let held = store.calendar().get(from..from + block.rows as usize)?;
     (held == days).then(|| block.clone())
-}
-
-/// An error for the first of blocks whose file is gone or not what was written.
-fn unchanged(root: &Path, blocks: &[BlockEntry]) -> Result<()> {
-    let checked = blocks.par_iter().map(|block| {
-        let path = root.join(&block.path);
-        match hash_file(&path).at(&path)? == block.sha256 {
-            true => Ok(()),
-            false => Err(format_error(&path, "changed since it was written")),
-        }
-    });
-    checked.collect::<Vec<_>>().into_iter().collect()
 }
 
 /// The rows of each calendar year, in order.

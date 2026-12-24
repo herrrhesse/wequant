@@ -11,7 +11,7 @@ use common::market::{Setup, waited};
 use common::{A_DATA_FILE, call, detail, files, folder, while_closed, write};
 use serde_json::{Value, json};
 use wq_service::{Context, events};
-use wq_source::fake::{Action, Fault, Received};
+use wq_source::fake::{Action, FakeServer, Fault, Received};
 use wq_store::scope::Scope;
 use wq_store::{BUILD, BuildPlan};
 
@@ -86,6 +86,21 @@ fn a_build_answers_what_it_made_with_the_days_since() {
     assert_eq!(status["update_due"], false);
     assert_eq!(setup.check()["kind"], "app_data");
     assert_eq!(setup.ask("setup_status", json!({}))["has_data"], true);
+}
+
+/// BaoStock's calendar has days whose rows it has not published yet; the market with them comes later.
+#[test]
+fn a_build_ends_with_the_last_day_published_and_an_update_adds_those_after_it() {
+    let mut setup = Setup::new("build-late-days");
+    let last = wq_store::date::parse_iso("2026-01-07").unwrap();
+    let late = FakeServer::answering(wq_data::fake::made_up_until(3, last));
+    let whole = setup.context.baostock.replace(late.address());
+    let built = setup.ask("data_build", listed(&["600000.SH"]));
+    assert_eq!(built["last"], "2026-01-07", "{built}");
+    assert_eq!(setup.ask("data_status", json!({}))["update_due"], true);
+    setup.context.baostock = whole;
+    let updated = setup.ask("data_update", json!({}));
+    assert_eq!(updated["days"], json!(["2026-01-08", "2026-01-09"]), "{updated}");
 }
 
 /// A stock's days are 2 s, one request and 243 days of 40 bytes, its factors half a second, one request and 8 KB; the
