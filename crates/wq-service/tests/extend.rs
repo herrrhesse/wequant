@@ -97,6 +97,31 @@ fn the_estimate_is_of_the_stocks_the_data_lacks_alone() {
     assert_eq!(bytes, &json!(2_355 * (61 + 40) + 3 * 4_096), "{found}");
 }
 
+/// 5,418 stocks were listed in the last 5 years and 5,566 in 26.9, so 5,418 + 148 * 4.02 / 21.9 = 5,445 in the 9.02 of
+/// the data, which has one of them. The version has the members of both indexes whatever its scope is: CSI 500 has
+/// four.
+#[test]
+fn without_a_list_of_stocks_downloaded_every_stock_is_the_market_s_measured_size() {
+    let setup = built("extend-no-list");
+    std::fs::remove_dir_all(setup.home.join("raw/baostock")).unwrap();
+    let index = estimate(&setup, &json!({"all": false, "indexes": ["000905.SH"], "stocks": []}));
+    assert_eq!(
+        (&index["covered"], &index["stocks"]),
+        (&json!(false), &json!(4)),
+        "{index}"
+    );
+    let found = estimate(&setup, &every());
+    assert_eq!(
+        (&found["covered"], &found["stocks"]),
+        (&json!(false), &json!(5_444)),
+        "{found}"
+    );
+    assert!(found["bytes"].as_i64() > Some(5_444 * 2_355 * 61), "{found}");
+    setup.ask("data_extend", json!({"scope": every()}));
+    std::fs::remove_dir_all(setup.home.join("raw/baostock")).unwrap();
+    assert_eq!(estimate(&setup, &every())["covered"], true);
+}
+
 #[test]
 fn the_list_is_saved_as_a_pool_and_those_that_did_not_come_are_named() {
     let setup = built("extend-list");

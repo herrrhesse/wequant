@@ -7,7 +7,8 @@ use wq_store::Error;
 use wq_store::scope::held;
 
 use super::build::{
-    BYTES_PER_REPLY_ROW, BYTES_PER_STOCK, bytes_per_cell, missing, not_only_without_data, saved_pool, scope_of,
+    BYTES_PER_REPLY_ROW, BYTES_PER_STOCK, bytes_per_cell, listed_by, listed_since, missing, not_only_without_data,
+    saved_pool, scope_of,
 };
 use super::data::{day_of, open, reading};
 use super::homes::home;
@@ -33,7 +34,12 @@ pub fn data_extend_estimate(request: ExtendEstimateRequest, context: &Context) -
     let added = scope_of(&request.scope);
     not_only_without_data(&added, NO_DATA)?;
     let (work, layers) = reading(&home, &store, |store| {
-        Ok((ahead(store, &added)?, held(store.doc()).map_err(Error::Invalid)?))
+        let (first, last) = (store.calendar()[0], store.calendar()[store.calendar().len() - 1]);
+        let listed = |day| listed_by(day).min(listed_since(first, last)) as usize;
+        Ok((
+            ahead(store, &added, listed)?,
+            held(store.doc()).map_err(Error::Invalid)?,
+        ))
     })?;
     let of = |count: fn(&Work) -> usize| work.as_ref().map_or(0, |work| count(work) as i64);
     Ok(ExtendEstimate {

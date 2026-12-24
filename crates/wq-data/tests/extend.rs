@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use market::server::*;
 use market::*;
-use wq_data::extend::ahead;
+use wq_data::extend::{Work, ahead};
 use wq_data::update::Failure;
 use wq_source::fake::{Answer, FakeServer};
 use wq_source::{FetchOptions, Query, RawCache, Session};
@@ -29,6 +29,11 @@ fn whole<'a>(exchange: &'a Exchange, scope: &Scope, t: usize) -> Home<'a> {
 /// What a build of the scope over all days holds.
 fn holds(exchange: &Exchange, scope: &Scope) -> BTreeMap<String, String> {
     Home::built(&exchange.market, scope, 0..DAYS).holds()
+}
+
+/// What an extension is said to take, where the list of stocks was downloaded or the scope is not every stock.
+fn said(home: &Home, scope: &Scope) -> Option<Work> {
+    ahead(&home.store(), scope, |_| panic!("the stocks are known")).unwrap()
 }
 
 /// What the data has and what it is made wider by.
@@ -142,7 +147,7 @@ fn an_extension_and_a_backfill_in_turns_make_the_build_of_all() {
         };
         let how = format!("{scope:?} and {more:?}");
         let extended = |home: &Home| {
-            let work = ahead(&home.store(), &more).unwrap().unwrap();
+            let work = said(home, &more).unwrap();
             let from = so_far(&exchange);
             exchange.extend(home, &more, DAYS - 1);
             let asked = histories(&exchange.server.requests()[from..]).len();
@@ -229,7 +234,7 @@ fn a_stock_not_listed_yet_is_the_data_s_once_it_is() {
     let exchange = Exchange::of(market);
     let home = whole(&exchange, &list(), T);
     let more = scope(&[], &["000010.SZ"]);
-    assert_eq!(ahead(&home.store(), &more).unwrap().unwrap().stocks, 0);
+    assert_eq!(said(&home, &more).unwrap().stocks, 0);
     let pieces = exchange.extend(&home, &more, T);
     assert_eq!(pieces.iter().map(|piece| piece.days).collect::<Vec<_>>(), [0]);
     (T + 1..DAYS).for_each(|t| drop(exchange.update(&home, t)));
@@ -249,7 +254,7 @@ fn a_stock_whose_listing_date_is_too_late_comes_as_in_the_build_of_all() {
         let every = Scope::every_stock();
         let stop = StopsAt::new("build_stocks", 2016, 1); // the first piece has its first bar
         assert_eq!(exchange.extend_for(&home, (&every, DAYS - 1), stop).0.len(), 1);
-        let work = ahead(&home.store(), &every).unwrap().unwrap();
+        let work = said(&home, &every).unwrap();
         let from = so_far(&exchange);
         exchange.extend(&home, &every, DAYS - 1);
         assert_same(&home, &holds(&exchange, &Scope::every_stock()), code);
@@ -279,7 +284,7 @@ fn stocks_without_a_row_make_the_scope_wider_all_the_same() {
         (&list().union(&more), exchange.market.days[0])
     );
 
-    let work = ahead(&home.store(), &index()).unwrap().unwrap();
+    let work = said(&home, &index()).unwrap();
     let from = so_far(&exchange);
     exchange.extend(&home, &index(), DAYS - 1);
     let asked = histories(&exchange.server.requests()[from..]);
@@ -293,7 +298,7 @@ fn every_stock_is_the_scope_from_then_on_where_the_data_lacks_none() {
     let exchange = Exchange::of(over_years());
     let home = whole(&exchange, &index_and_list(), DAYS - 1);
     let every = Scope::every_stock();
-    let work = ahead(&home.store(), &every).unwrap().unwrap();
+    let work = said(&home, &every).unwrap();
     assert_eq!((work.stocks, work.new, work.histories, work.rows), (0, 0, 0, 0));
     let pieces = exchange.extend(&home, &every, DAYS - 1);
     assert_eq!(pieces.iter().map(|piece| piece.days).collect::<Vec<_>>(), [0]);
@@ -307,14 +312,14 @@ fn an_extension_asks_for_what_is_said_ahead_and_then_nothing_is_left() {
     for (scope, more) in widenings() {
         let how = format!("{scope:?} and {more:?}");
         let home = whole(&exchange, &scope, DAYS - 1);
-        let work = ahead(&home.store(), &more).unwrap().unwrap();
+        let work = said(&home, &more).unwrap();
         let from = so_far(&exchange);
         let pieces = exchange.extend(&home, &more, DAYS - 1);
         let histories = histories(&exchange.server.requests()[from..]);
         let stocks: BTreeSet<&String> = histories.iter().map(|(code, _)| code).collect();
         assert_eq!((work.histories, work.stocks), (histories.len(), stocks.len()), "{how}");
         assert_eq!(work.new, pieces.iter().map(|piece| piece.new).sum::<usize>(), "{how}");
-        assert_eq!(ahead(&home.store(), &more).unwrap(), None, "{how}");
+        assert_eq!(said(&home, &more), None, "{how}");
     }
 }
 
@@ -323,9 +328,7 @@ fn an_extension_asks_for_what_is_said_ahead_and_then_nothing_is_left() {
 fn the_days_said_ahead_are_those_the_stocks_were_listed_on() {
     let exchange = Exchange::of(over_years());
     let home = whole(&exchange, &list(), DAYS - 1);
-    let work = ahead(&home.store(), &scope(&[], &["600070.SH", "000010.SZ"]))
-        .unwrap()
-        .unwrap();
+    let work = said(&home, &scope(&[], &["600070.SH", "000010.SZ"])).unwrap();
     assert_eq!((work.stocks, work.new, work.rows), (2, 2, 11 + DAYS - 7));
 }
 
@@ -347,12 +350,12 @@ fn the_seconds_said_ahead_are_those_of_each_request_and_of_each_merge() {
     let exchange = Exchange::of(market);
     let home = whole(&exchange, &list(), DAYS - 1);
     let had = home.store().codes().len();
-    let work = ahead(&home.store(), &scope(&[], &["600070.SH", "000010.SZ"]));
+    let work = said(&home, &scope(&[], &["600070.SH", "000010.SZ"]));
     let days = (DAYS - late) + (early + 1);
     let histories = 3.0 * 1.05 + 0.95 * days as f64 / 243.0;
     let merges = ((had + 1) + (had + 2) + (had + 2)) * DAYS;
     let expected = histories + 2.0 * 0.51 + merges as f64 * 2.0 * 5e-6;
-    let found = work.unwrap().unwrap().seconds;
+    let found = work.unwrap().seconds;
     assert!((found - expected).abs() < 1e-9, "{found}, {expected}");
 }
 
@@ -385,6 +388,29 @@ fn an_extension_says_whose_stocks_and_which_years_it_is_at_and_its_share_never_g
     assert_eq!(told, [2021, 2016, 2011, 2006].map(|year| (Some("更多"), Some(year))));
 }
 
+/// What becomes of the list of stocks among the downloads.
+type Spoil = fn(&Home);
+const SPOILS: [(&str, Spoil); 2] = [("gone", gone), ("with other fields", with_other_fields)];
+
+fn gone(home: &Home) {
+    RawCache::in_data_dir(&home.root).forget(&Query::stock_basic()).unwrap();
+}
+
+fn with_other_fields(home: &Home) {
+    gone(home);
+    let named_otherwise = FakeServer::answering(Box::new(|_| Answer {
+        fields: vec!["stock".into()],
+        rows: vec![vec!["sz.300010".into()]],
+        blank_when_empty: false,
+    }));
+    let (files, query) = (RawCache::in_data_dir(&home.root), Query::stock_basic());
+    let mut session = Session::open(named_otherwise.config()).unwrap();
+    files
+        .fetch(&mut session, &query, FetchOptions::default(), &mut |_| {})
+        .unwrap();
+    assert!(files.get(&query).unwrap().is_some());
+}
+
 /// The first piece is there: the data knows when its stocks were listed.
 #[test]
 fn without_a_list_of_stocks_downloaded_or_one_that_reads_the_data_s_own_are_counted() {
@@ -393,23 +419,38 @@ fn without_a_list_of_stocks_downloaded_or_one_that_reads_the_data_s_own_are_coun
     let more = scope(&[], &["300010.SZ", "000010.SZ"]);
     let (pieces, _) = exchange.extend_for(&home, (&more, DAYS - 1), StopsAt::new("build_stocks", 2016, 1));
     assert_eq!(pieces.len(), 1);
-    let said = ahead(&home.store(), &more).unwrap().unwrap();
-    assert!(said.histories > 0);
-    let (files, query) = (RawCache::in_data_dir(&home.root), Query::stock_basic());
-    files.forget(&query).unwrap();
-    assert_eq!(ahead(&home.store(), &more).unwrap(), Some(said.clone()), "none");
-    let named_otherwise = FakeServer::answering(Box::new(|_| Answer {
-        fields: vec!["stock".into()],
-        rows: vec![vec!["sz.300010".into()]],
-        blank_when_empty: false,
-    }));
-    let mut session = Session::open(named_otherwise.config()).unwrap();
-    let options = FetchOptions::default();
-    files.fetch(&mut session, &query, options, &mut |_| {}).unwrap();
-    assert!(files.get(&query).unwrap().is_some());
-    assert_eq!(
-        ahead(&home.store(), &more).unwrap(),
-        Some(said),
-        "one with other fields"
-    );
+    let known = said(&home, &more).unwrap();
+    assert!(known.histories > 0);
+    for (how, spoil) in SPOILS {
+        spoil(&home);
+        assert_eq!(said(&home, &more), Some(known.clone()), "{how}");
+    }
+}
+
+/// None was delisted; 000010.SZ, listed on day 7, is not in the data. That of the second scope has more stocks than the
+/// market is said to have.
+#[test]
+fn every_stock_without_a_list_of_them_is_as_many_as_the_market_is_said_to_have_and_never_none() {
+    let mut market = over_years();
+    market.stocks.iter_mut().for_each(|stock| stock.delisted = None);
+    let exchange = Exchange::of(market);
+    let every = Scope::every_stock();
+    let listed_by = |day: i32| {
+        let listed = exchange.market.stocks.iter().map(|stock| stock.listed.unwrap_or(0));
+        listed.filter(|&t| t < DAYS && exchange.market.days[t] <= day).count()
+    };
+    let counts = |work: Work| (work.stocks, work.new, work.histories, work.rows);
+    for (how, spoil) in SPOILS {
+        let home = whole(&exchange, &list(), DAYS - 1);
+        let known = said(&home, &every).unwrap();
+        spoil(&home);
+        let found = ahead(&home.store(), &every, listed_by).unwrap().unwrap();
+        assert_eq!(counts(found), counts(known), "{how}");
+
+        let home = whole(&exchange, &index_and_list(), DAYS - 1);
+        assert_eq!(said(&home, &every).unwrap().stocks, 0);
+        spoil(&home);
+        let found = ahead(&home.store(), &every, |_| 1).unwrap().unwrap();
+        assert_eq!((found.stocks, found.new), (1, 1), "{how}");
+    }
 }

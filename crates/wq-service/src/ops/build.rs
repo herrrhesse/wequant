@@ -401,13 +401,26 @@ fn history_days(scope: &Scope, years: Years, now: &str) -> (i32, i32) {
     (day(&oldest_day(scope)), first)
 }
 
-/// How many SH/SZ stocks were listed by a day, as many more each day from one year of LISTED to the next.
-fn listed_by(day: i32) -> f64 {
+/// How many SH/SZ stocks had been listed by a day.
+pub(super) fn listed_by(day: i32) -> f64 {
+    let years = (0..).step_by(5).map(f64::from);
     let since = day - parse_iso("2000-12-31").expect("a date");
-    let at = (f64::from(since) / 365.25 / 5.0).clamp(0.0, 5.0);
-    let from = (at as usize).min(LISTED.len() - 2);
-    let [low, high] = [from, from + 1].map(|n| LISTED[n] as f64);
-    low + (high - low) * (at - from as f64)
+    along(years.zip(LISTED), f64::from(since) / 365.25)
+}
+
+/// How many were listed at some time from a day to the last one.
+pub(super) fn listed_since(first: i32, last: i32) -> f64 {
+    let since_2000 = 26.9; // on 2026-11-14
+    let years = [1.0, 3.0, 5.0, since_2000];
+    along(years.into_iter().zip(ALL_STOCKS), f64::from(last - first) / 365.25)
+}
+
+/// The count at a number of years, on the line through those measured; before the first and after the last, theirs.
+fn along(measured: impl Iterator<Item = (f64, i64)>, years: f64) -> f64 {
+    let points: Vec<(f64, f64)> = measured.map(|(at, count)| (at, count as f64)).collect();
+    let next = points.partition_point(|(at, _)| *at < years).clamp(1, points.len() - 1);
+    let [(from, low), (to, high)] = [points[next - 1], points[next]];
+    low + (high - low) * ((years - from) / (to - from)).clamp(0.0, 1.0)
 }
 
 #[cfg(test)]
@@ -426,5 +439,14 @@ mod tests {
         assert_eq!(of(false, &["000300.SH"]), "2006-01-04");
         assert_eq!(of(false, &["000905.SH"]), "2007-01-15");
         assert_eq!(of(false, &["000300.SH", "000905.SH"]), "2007-01-15");
+    }
+
+    #[test]
+    fn a_count_is_on_the_line_between_those_measured_and_the_nearest_one_beside_them() {
+        let at = |years| along([(1.0, 10), (3.0, 20), (4.0, 50)].into_iter(), years);
+        assert_eq!(
+            [0.0, 1.0, 2.0, 3.0, 3.5, 4.0, 9.0].map(at),
+            [10.0, 10.0, 15.0, 20.0, 35.0, 50.0, 50.0]
+        );
     }
 }

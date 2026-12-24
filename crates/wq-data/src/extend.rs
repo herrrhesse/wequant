@@ -2,16 +2,19 @@
 //! from the newest back ([`merge::shares`]), until it has them from its first day on.
 
 use std::collections::HashSet;
+use std::iter::repeat_n;
 use std::path::Path;
 use std::sync::Arc;
 
 use wq_source::protocol::PACKAGE_VERSION;
 use wq_source::{Config, Query, RawCache, Table};
 use wq_store::Store;
+use wq_store::date::iso;
 use wq_store::scope::Scope;
 
 use crate::downloads::{FACTOR_SECONDS, MERGE_SECONDS, history_seconds};
-use crate::merge::{self, Histories, MergeError, Share, to_baostock};
+use crate::merge::codes::board;
+use crate::merge::{self, Histories, MergeError, Share, is_beijing, to_baostock};
 use crate::pieces::{Added, Pieces, TRADING_DAYS, first_of, years_of};
 use crate::update::pace::Expected;
 use crate::update::{Result, Watch};
@@ -103,9 +106,10 @@ pub struct Work {
     pub seconds: f64,
 }
 
-/// What adding the scope's stocks to store would take, by the list of stocks downloaded last, else by its own stocks;
-/// None once the data's scope has them from its first day on.
-pub fn ahead(store: &Store, scope: &Scope) -> wq_store::Result<Option<Work>> {
+/// What adding the scope's stocks to store would take, by the list of stocks downloaded last; without one, by its own
+/// stocks and, for every stock, as many others as listed_by says were listed by each day. None once the data's scope
+/// has them from its first day on.
+pub fn ahead(store: &Store, scope: &Scope, listed_by: impl Fn(i32) -> usize) -> wq_store::Result<Option<Work>> {
     if merge::is_held(store, scope).map_err(unusable)? {
         return Ok(None);
     }
@@ -113,7 +117,13 @@ pub fn ahead(store: &Store, scope: &Scope) -> wq_store::Result<Option<Work>> {
     let shares = |basic: &Table| merge::shares(store, scope, basic, first_of);
     let shares = match kept.ok().flatten().map(|kept| shares(&kept)) {
         Some(Ok(shares)) => shares,
-        _ => shares(&stored(store)?).map_err(unusable)?,
+        _ => {
+            let mut known = stored(store)?;
+            if scope.all {
+                known.rows.extend(others(store, &known, listed_by));
+            }
+            shares(&known).map_err(unusable)?
+        }
     };
     Ok(Some(Work {
         stocks: shares
@@ -130,7 +140,8 @@ pub fn ahead(store: &Store, scope: &Scope) -> wq_store::Result<Option<Work>> {
 
 /// The version's stocks as BaoStock would list them.
 fn stored(store: &Store) -> wq_store::Result<Table> {
-    let rows = store.securities()?.iter().flatten().map(|stock| {
+    let listed = store.securities()?.iter().flatten();
+    let rows = listed.filter(|stock| !is_beijing(&stock.code)).map(|stock| {
         let listed = stock.list_date.as_ref().unwrap_or(&stock.first_date).clone();
         let delisted = stock.delist_date.clone().unwrap_or_default();
         let name = stock.name.clone().unwrap_or_default();
@@ -140,6 +151,26 @@ fn stored(store: &Store) -> wq_store::Result<Table> {
         fields: merge::names::FIELDS.map(String::from).to_vec(),
         rows: rows.collect(),
     })
+}
+
+/// Stocks without a name, listed on the days by which the market had more than those known; one at least, as no one can
+/// say without a list that none is lacking.
+fn others(store: &Store, known: &Table, listed_by: impl Fn(i32) -> usize) -> Vec<Vec<String>> {
+    let mut listed: Vec<&str> = known.rows.iter().map(|row| row[2].as_str()).collect();
+    listed.sort_unstable();
+    let mut days: Vec<i32> = Vec::new();
+    for &day in store.calendar() {
+        let there = listed.partition_point(|listed| *listed <= iso(day).as_str()) + days.len();
+        days.extend(repeat_n(day, listed_by(day).saturating_sub(there)));
+    }
+    if days.is_empty() {
+        days.extend(store.calendar().last());
+    }
+    let codes: HashSet<&str> = known.rows.iter().map(|row| row[0].as_str()).collect();
+    let free = (600_000..700_000).filter(|n| board(&format!("{n}.SH")).is_some());
+    let free = free.map(|n| format!("sh.{n}")).filter(|code| !codes.contains(&**code));
+    let row = |(code, day)| vec![code, "".into(), iso(day), "".into(), "1".into(), "1".into()];
+    free.zip(days).map(row).collect()
 }
 
 fn unusable(error: MergeError) -> wq_store::Error {

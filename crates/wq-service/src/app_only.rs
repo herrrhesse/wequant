@@ -615,10 +615,10 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          Python uses it as it is. Years without a row of any stock go into the version before them, where Python ends \
          there. A listing date after a stock's first row is wrong and says nothing of the years before, for which \
          Python does not ask. An oldest beyond the year 9999 adds nothing, as any other after the data's first day, \
-         where Python fails (INTERNAL). A job of it gives way to a data update, which waits behind it in Python: it stops, waits as \
-         a queued job at the stage giving_way with its start and progress, and goes on after the update, behind which \
-         jobs_list has it despite its lower number; where another program's login ended that, it fails as the update \
-         does",
+         where Python fails (INTERNAL). A job of it gives way to a data update, which waits behind it in Python: it \
+         stops, waits as a queued job at the stage giving_way with its start and progress, and goes on after the \
+         update, behind which jobs_list has it despite its lower number; where another program's login ended that, it \
+         fails as the update does",
     ),
     (
         "scope_extend",
@@ -630,7 +630,9 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          stock and is not the data's yet is made so by a version of its own, and its estimate says 0 stocks but not \
          covered; Python says covered and leaves it out, so that no update brings the scope's later stocks. A list of \
          stocks of the Beijing exchange alone is refused before it connects (no_data), where Python says covered. \
-         requests and seconds in the estimate are those of the one session and the five years a version",
+         requests and seconds in the estimate are those of the one session and the five years a version. Without a \
+         list of stocks downloaded, every stock is estimated by the market's measured size, as for a first build, and \
+         is one at least, where Python counts the data's own stocks alone and says covered",
     ),
     (
         "unknown_pool",
