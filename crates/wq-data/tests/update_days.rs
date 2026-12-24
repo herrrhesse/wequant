@@ -34,6 +34,30 @@ fn before<'a>(exchange: &'a Exchange, scope: &Scope) -> Home<'a> {
     Home::built(&exchange.market, scope, 0..=BASE)
 }
 
+/// Everything the version says, its problems included. But for two things that depend on which days came together, as
+/// with daily updates: a code in the member lists that is no stock's is recorded by each version, and the first bar of
+/// a stock without one yet is not known.
+fn all_of(home: &Home) -> BTreeMap<String, String> {
+    let mut found = home.holds();
+    let mut problems = home.store().issues().unwrap();
+    problems.retain(|issue| issue.kind != "invalid_member_code");
+    for issue in &mut problems {
+        if issue.kind == "before_first_bar" {
+            let mut detail: Value = serde_json::from_str(issue.detail.as_ref().unwrap()).unwrap();
+            detail.as_object_mut().unwrap().remove("first_date").unwrap();
+            issue.detail = Some(detail.to_string());
+        }
+        let key = format!("{} {} {}", issue.kind, issue.code, issue.date);
+        found.insert(key, format!("{issue:?}"));
+    }
+    found
+}
+
+fn assert_all_same(home: &Home, whole: &BTreeMap<String, String>, how: &str) {
+    assert_equal(&all_of(home), whole, how);
+    assert!(wq_store::validate(&home.root).ok(), "{how}");
+}
+
 fn updated(exchange: &Exchange, home: &Home, most: usize) -> Outcome {
     let done = exchange.update_by(home, (most, DAYS - 1), quiet()).unwrap();
     assert!(done.unfinished.is_none(), "{done:?}");
@@ -46,11 +70,11 @@ fn versions_of_however_many_days_hold_what_one_version_of_them_all_does() {
     for scope in [index_and_list(), list(), Scope::every_stock()] {
         let home = before(&exchange, &scope);
         let once = updated(&exchange, &home, NEW);
-        let whole = home.holds();
+        let whole = all_of(&home);
         for most in 1..NEW {
             let (home, how) = (before(&exchange, &scope), format!("{most} days a version of {scope:?}"));
             let done = updated(&exchange, &home, most);
-            assert_same(&home, &whole, &how);
+            assert_all_same(&home, &whole, &how);
             assert_eq!((&done.days, &done.indexes), (&once.days, &once.indexes), "{how}");
             let versions = 1 + NEW.div_ceil(most) as u64 + u64::from(done.joined > 0);
             assert_eq!((done.joined, home.store().id()), (once.joined, versions), "{how}");
@@ -70,7 +94,7 @@ fn days_on_which_no_stock_of_a_list_has_a_row_do_not_end_the_update() {
     assert_eq!((done.days.len(), done.waiting), (NEW, None));
     let whole = before(&exchange, &list());
     updated(&exchange, &whole, NEW);
-    assert_same(&home, &whole.holds(), "three days a version");
+    assert_all_same(&home, &all_of(&whole), "three days a version");
 }
 
 /// But for the factor table of 000020.SZ, which has neither an event nor a bar before the last days: an answer without
@@ -111,7 +135,7 @@ fn an_update_stopped_among_its_versions_says_what_is_left_and_the_next_one_goes_
     let exchange = Exchange::of(changing());
     let home = before(&exchange, &index_and_list());
     updated(&exchange, &home, NEW);
-    let whole = home.holds();
+    let whole = all_of(&home);
     let mut left = BTreeSet::new();
     for patience in (0..).step_by(37) {
         let how = format!("stopped at question {patience}");
@@ -120,6 +144,9 @@ fn an_update_stopped_among_its_versions_says_what_is_left_and_the_next_one_goes_
         let done = exchange.update_by(&home, (5, DAYS - 1), Arc::clone(&listener));
         let there = home.span().1;
         assert!(wq_store::validate(&home.root).ok(), "{how}");
+        let last = iso(exchange.market.days[there]);
+        let problems = home.store().issues().unwrap();
+        assert!(problems.iter().all(|issue| issue.date <= last), "{how}: {problems:?}");
         match done {
             Err(Failure::Stopped) => assert_eq!(home.store().id(), 1, "{how}"),
             Err(failure) => panic!("{how}: {failure:?}"),
@@ -137,7 +164,7 @@ fn an_update_stopped_among_its_versions_says_what_is_left_and_the_next_one_goes_
             break;
         }
         exchange.update_by(&home, (5, DAYS - 1), quiet()).unwrap();
-        assert_same(&home, &whole, &how);
+        assert_all_same(&home, &whole, &how);
     }
     assert_eq!(left, [0, 4, 9, 14].into());
 }
@@ -163,25 +190,27 @@ fn a_day_refused_leaves_the_versions_before_it_and_is_asked_for_again() {
     assert!(days[0].fields.contains(&iso(exchange.market.days[12])));
 }
 
-/// Up to four of the last days are not published yet: the ones before them end the update, as they would one version.
+/// Up to four of the last days are not published yet: the ones before them end the update, as they would one version;
+/// also where all but the last fit one.
 /// Nothing is asked for that BaoStock may answer otherwise once it has them.
 #[test]
 fn an_update_of_several_versions_ends_with_the_last_day_baostock_has() {
     let exchange = Exchange::of(changing());
-    for published in DAYS - 5..DAYS - 1 {
+    let cases = (DAYS - 5..DAYS - 1).map(|published| (published, 6));
+    for (published, most) in cases.chain([(DAYS - 2, NEW - 1)]) {
         for scope in [index_and_list(), list()] {
             exchange.publish(published);
             let (home, once) = (before(&exchange, &scope), before(&exchange, &scope));
-            let how = format!("up to day {published} of {scope:?}");
-            let done = updated(&exchange, &home, 6);
+            let how = format!("{most} days a version up to day {published} of {scope:?}");
+            let done = updated(&exchange, &home, most);
             updated(&exchange, &once, NEW);
-            assert_same(&home, &once.holds(), &how);
+            assert_all_same(&home, &all_of(&once), &how);
             let waiting = exchange.market.days[published + 1];
             assert_eq!((home.span().1, done.waiting), (published, Some(waiting)), "{how}");
             exchange.publish(DAYS - 1);
-            updated(&exchange, &home, 6);
+            updated(&exchange, &home, most);
             updated(&exchange, &once, NEW);
-            assert_same(&home, &once.holds(), &format!("{how}, then all"));
+            assert_all_same(&home, &all_of(&once), &format!("{how}, then all"));
         }
     }
 }
@@ -204,7 +233,7 @@ fn a_day_without_a_row_ends_the_update_before_it() {
     assert_eq!((home.span().1, done.waiting, done.left), (11, waiting, 0));
     let once = before(&exchange, &index());
     updated(&exchange, &once, NEW);
-    assert_same(&home, &once.holds(), "five days a version");
+    assert_all_same(&home, &all_of(&once), "five days a version");
 }
 
 /// The factor table of 600060.SH, which has an event on the nineteenth day, has other fields.
@@ -221,23 +250,19 @@ fn what_a_version_was_made_of_stays_where_a_later_one_is_refused() {
     assert_eq!([BASE + 1, BASE + 12, BASE + 13].map(kept), [true, true, false]);
 }
 
-/// The versions add the days up to the ninth, the fourteenth and so on, as updates on those days do. These ask for the
-/// member lists of their last days too, each with a code that is no stock's; the versions for January's and the last.
+/// As one version counts them, but for the code in the member lists that is no stock's: January's list is one
+/// version's, the last day's another's, and each records it.
 #[test]
 fn an_update_counts_the_problems_of_all_its_versions() {
     let exchange = Exchange::of(changing());
+    let once = updated(&exchange, &before(&exchange, &index_and_list()), NEW);
     let home = before(&exchange, &index_and_list());
     let done = updated(&exchange, &home, 5);
-    let home = before(&exchange, &index_and_list());
-    let mut issues = BTreeMap::new();
-    for t in [9, 14, 19, 23] {
-        for (kind, count) in exchange.update(&home, t).issues {
-            *issues.entry(kind).or_insert(0) += count;
-        }
-    }
-    assert!(issues.values().any(|count| *count > 1), "{issues:?}");
-    issues.insert("invalid_member_code".into(), 2);
-    assert_eq!(done.issues, issues);
+    let mut expected = once.issues.clone();
+    assert_eq!(expected.insert("invalid_member_code".into(), 2), Some(1));
+    assert_eq!(done.issues, expected);
+    let state = ["close_preclose_off", "event_missing", "limit_breach"];
+    assert!(state.iter().any(|kind| expected.contains_key(*kind)), "{expected:?}");
 }
 
 /// The index has no bar of the last day of the first version, and all the others.
@@ -329,7 +354,7 @@ fn the_factor_tables_of_an_update_that_stopped_serve_the_next_one() {
     assert_eq!(stocks, ["sh.600010", "sh.600060", "sz.000020"]);
     let once = before(&exchange, &Scope::every_stock());
     updated(&exchange, &once, NEW);
-    assert_same(&home, &once.holds(), "gone on with later days");
+    assert_all_same(&home, &all_of(&once), "gone on with later days");
 }
 
 fn code_of(request: &Received) -> &str {
@@ -437,7 +462,7 @@ fn a_stock_s_factor_table_is_asked_for_once_for_all_versions() {
     assert_eq!((done.days.len(), home.store().id() - base), (720, 3));
     assert_eq!(server.count(FACTOR_TABLES) - tables, 1);
     update_by(720, &once.root, server.config(), evening(720), quiet()).unwrap();
-    assert_same(&home, &once.holds(), "three versions");
+    assert_all_same(&home, &all_of(&once), "three versions");
     let factors = home.holds()["600000.SH factors"].matches("20").count();
     assert!(factors > 12, "{factors}");
 }
@@ -461,7 +486,7 @@ fn a_version_adds_at_most_250_days() {
         assert_eq!(done.days.len(), days);
         assert_eq!(home.store().id() - base, versions, "{days} days");
         update_by(days, &once.root, server.config(), evening(days), quiet()).unwrap();
-        assert_same(&home, &once.holds(), &format!("{days} days"));
+        assert_all_same(&home, &all_of(&once), &format!("{days} days"));
     }
 }
 

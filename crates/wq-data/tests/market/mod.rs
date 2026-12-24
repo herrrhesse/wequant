@@ -552,7 +552,11 @@ pub fn columns<T: GridElement + std::fmt::Debug>(store: &Store, field: &str) -> 
 
 /// Fail with what differs between a home filled in pieces and one built in one go.
 pub fn assert_same(pieces: &Home, whole: &BTreeMap<String, String>, how: &str) {
-    let held = pieces.holds();
+    assert_equal(&pieces.holds(), whole, how);
+    assert!(wq_store::validate(&pieces.root).ok(), "{how}");
+}
+
+pub fn assert_equal(held: &BTreeMap<String, String>, whole: &BTreeMap<String, String>, how: &str) {
     let keys: BTreeSet<&String> = held.keys().chain(whole.keys()).collect();
     let differ: Vec<String> = keys
         .into_iter()
@@ -571,7 +575,6 @@ pub fn assert_same(pieces: &Home, whole: &BTreeMap<String, String>, how: &str) {
         differ.len(),
         differ[..differ.len().min(4)].join("\n")
     );
-    assert!(wq_store::validate(&pieces.root).ok(), "{how}");
 }
 
 /// Members of 沪深300 throughout: 600010.SH with events, 600020.SH suspended for days on end, 600030.SH with precloses

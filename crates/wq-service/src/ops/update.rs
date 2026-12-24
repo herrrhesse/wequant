@@ -365,4 +365,21 @@ mod tests {
         assert_eq!(BTreeSet::from(causes).len(), 5);
         assert!(more(home, Outcome::default()).is_empty());
     }
+
+    #[test]
+    fn an_update_that_ended_among_its_days_names_the_last_one_and_how_many_are_left() {
+        for left in [1, 2] {
+            let ended = Outcome {
+                days: vec![20_000],
+                left,
+                unfinished: Some(Failure::Stopped),
+                ..Outcome::default()
+            };
+            let told = more(Path::new("/data"), ended).concat();
+            assert!(
+                told.contains("2024-10-04") && told.contains(&format!(" {left} ")),
+                "{told}"
+            );
+        }
+    }
 }

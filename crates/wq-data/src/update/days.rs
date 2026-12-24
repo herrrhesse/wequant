@@ -9,6 +9,7 @@ use wq_source::protocol::PACKAGE_VERSION;
 use wq_source::{Query, Table};
 use wq_store::Store;
 use wq_store::date::{iso, parse_iso};
+use wq_store::issue_kinds::issue_kind;
 use wq_store::scope::held;
 
 use super::factors::Span;
@@ -61,9 +62,12 @@ impl Costs {
 type Counts = BTreeMap<String, usize>;
 
 impl Outcome {
-    /// Counts the days of one more version, its problems and its index bars.
+    /// Counts the days of one more version, its problems and its index bars. Of the kinds a merge finds anew in all of
+    /// the data, the last version's count holds those of the versions before.
     fn add(&mut self, days: &[i32], (issues, indexes): (Counts, Counts)) {
         self.days.extend(days);
+        self.issues
+            .retain(|kind, _| !issue_kind(kind).is_some_and(|kind| kind.state));
         for (sum, more) in [(&mut self.issues, issues), (&mut self.indexes, indexes)] {
             for (name, count) in more {
                 *sum.entry(name).or_default() += count;
@@ -363,6 +367,8 @@ mod tests {
         let versions = |n: f64| n * (INDEXES_SECONDS + MERGE.1 + COMMIT.1);
         assert_eq!(costs.after(250), 470.0 * 60.0 + 600.0 * FACTOR_SECONDS + versions(2.0));
         assert_eq!(costs.after(500), 220.0 * 60.0 + versions(1.0));
+        let by_stock = Costs { of_a_day: 0.0, ..costs };
+        assert_eq!(by_stock.after(500), versions(1.0), "no day is asked for");
     }
 
     #[test]
