@@ -12,6 +12,7 @@ import { useAppBackend } from "../api/app";
 import { unread, useCall, useCallMutation } from "../api/client";
 import { current, finished, justEnded, leftNothing, useCaughtUp, useJob, useJobs, useOwnJob, useReadAgain, useReadEachPiece, useStoppedFor } from "../api/jobs";
 import { about, fillYears } from "./JobBar";
+import { useNewDays } from "../api/newDays";
 import type { JobInfo, UpdateResult } from "../api/types.gen";
 import { localTime } from "../format";
 import { useRunningSeconds } from "../hooks";
@@ -63,7 +64,8 @@ export function StatusBar({ right }: { right?: ReactNode }) {
   // page), more stocks (扩大数据范围), or what a first build still adds once its data can be used; the running one before
   // one waiting its turn.
   const filling = current(mine.filter((j) => j.kind in FILLS));
-  const followed = useOwnJob(null, filling?.id ?? null, here);
+  // As it is listed until its first news: the button below must not be there meanwhile, on each page opened.
+  const followed = useOwnJob(null, filling?.id ?? null, here) ?? filling;
   useReadEachPiece(followed);
   const fill = finished(followed) ? null : followed;
   // An update that ended is said where it was started, until there are new days to update; with something that stopped
@@ -72,12 +74,13 @@ export function StatusBar({ right }: { right?: ReactNode }) {
   const s = status.data;
   useCaughtUp(mine, s?.update_due);
   const cut = s?.update_due ? updatedLast(mine) : null;
-  const job = useOwnJob(s?.update_due && started && leftNothing(started) ? null : started, running?.id ?? left?.update.id ?? cut?.id ?? null, here);
+  const job = useOwnJob(s?.update_due && started && leftNothing(started) ? null : started, running?.id ?? left?.update.id ?? cut?.id ?? null, here) ?? running;
   useReadEachPiece(job);
   const result = useCall("jobs_result", job?.state === "succeeded" && job.kind === "data_update" ? { id: job.id } : null);
   const out = result.data && "status" in result.data ? (result.data as UpdateResult) : null;
   const begin = useCallMutation("jobs_start", ["jobs_list"]);
   const active = jobView(job).active;
+  useNewDays(active || fill !== null);
   const canUpdate = !!s && !active && s.update_due === true;
   const held = heldBy(fill, elsewhere);
   // What an update stops, or is stopping: here or in another folder.

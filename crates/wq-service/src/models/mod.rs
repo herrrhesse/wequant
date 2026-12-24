@@ -1,5 +1,6 @@
 //! Every request and result type of the operations ported so far, one module per Python module of
-//! wequant/service, each type field for field its pydantic model; folders.rs holds the App's own (app_only.rs).
+//! wequant/service, each type field for field its pydantic model; folders.rs and versions.rs hold the App's own
+//! (app_only.rs).
 
 mod backtest;
 mod bars;
@@ -44,6 +45,7 @@ mod strategy_files;
 mod templates;
 mod transfer;
 mod update;
+mod versions;
 
 pub use backtest::*;
 pub use bars::*;
@@ -88,3 +90,4 @@ pub use strategy_files::*;
 pub use templates::*;
 pub use transfer::*;
 pub use update::*;
+pub use versions::*;

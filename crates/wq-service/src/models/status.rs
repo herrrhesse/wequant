@@ -51,6 +51,11 @@ pub struct DataStatus {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-optional" = true))]
     pub unreadable_versions: Vec<UnreadableDataVersion>,
+    /// The version that was in use before the user went back to an older one, until there is a new version; left out
+    /// when the user did not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub rolled_back_from: Option<RolledBackFrom>,
     pub created_at: String,
     pub last_trade_date: Option<Date>,
     /// The version records a limit check of its own inputs with the current rule book.

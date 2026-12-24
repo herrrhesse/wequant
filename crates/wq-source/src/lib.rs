@@ -24,8 +24,13 @@ pub mod record;
 pub mod reply;
 pub mod table;
 
+#[cfg(all(feature = "test-clock", feature = "real-server"))]
+compile_error!("what is downloaded from BaoStock says when it really was");
+
 pub use cache::{FetchOptions, RawCache, RawEntry};
 pub use client::{Attempt, Config, Connection, Fetched, Pause, Session, SessionLock, Stats, check_api_key};
+#[cfg(feature = "test-clock")]
+pub use clock::follow;
 pub use error::{Error, NetworkKind, Result};
 #[cfg(feature = "real-server")]
 pub use guard::allow_real_server;

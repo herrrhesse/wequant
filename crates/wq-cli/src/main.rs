@@ -14,7 +14,8 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::{Args, Parser, Subcommand};
+use clap::error::ErrorKind;
+use clap::{Args, CommandFactory, Parser, Subcommand};
 
 #[derive(Parser)]
 #[command(
@@ -105,15 +106,29 @@ struct App {
     /// A server on this computer to ask instead of BaoStock's (127.0.0.1:port; wq fake-baostock).
     #[arg(long, value_parser = on_this_computer)]
     baostock: Option<SocketAddr>,
+    /// A file with the time it is (2026-01-05T11:00:00+00:00), going on from when the file was written: a test writes
+    /// it anew to move the time, whether wq is running or not. Without one, the time is the computer's.
+    #[arg(long)]
+    clock: Option<PathBuf>,
 }
 
 impl App {
     fn context(self) -> wq_service::Context {
+        if let Some(file) = &self.clock {
+            follow(file).unwrap_or_else(|why| Cli::command().error(ErrorKind::ValueValidation, why).exit());
+        }
         wq_service::Context {
             baostock: self.baostock.map(|address| address.to_string()),
             ..op::context(self.home, self.settings, self.protected)
         }
     }
+}
+
+/// Has the whole program take its time from the file, the downloads' included.
+fn follow(clock: &Path) -> Result<(), String> {
+    wq_store::test_clock::follow(clock)?;
+    wq_source::follow(wq_store::date::now_seconds);
+    Ok(())
 }
 
 fn main() -> ExitCode {

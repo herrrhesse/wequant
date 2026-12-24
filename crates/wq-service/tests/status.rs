@@ -8,7 +8,7 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use common::copy;
+use common::{broken_in_use, copy};
 use serde_json::{Value, json};
 use wq_service::{Context, call_body};
 use wq_store::{TableData, fields, sha256_hex};
@@ -39,6 +39,11 @@ fn file(home: &Path, folder: &str, name: &str) -> PathBuf {
     found
         .find(|path| path.file_name().unwrap().to_string_lossy().starts_with(name))
         .unwrap()
+}
+
+/// path as a version's record writes it.
+fn within(home: &Path, path: &Path) -> String {
+    path.strip_prefix(home).unwrap().to_str().unwrap().replace('\\', "/")
 }
 
 fn refusal(answer: &Value) -> (&Value, &Value, &Value, &str) {
@@ -97,46 +102,48 @@ fn an_older_version_that_does_not_read_is_refused_by_its_number_when_asked_for()
     assert_eq!(refusal(&found), expected);
 }
 
-/// Refused with what folder_check says of the folder, whichever version is asked for.
+/// Whichever version is asked for, the refusal names the file. Version 1 is a way out where it does not need the same
+/// one: both have the same calendar and securities.
 #[test]
-fn data_whose_current_version_does_not_read_is_refused_as_the_folder_check_says() {
-    type Damage = fn(&Path);
-    let damages: [(&str, Damage); 5] = [
-        ("manifest", |home| cut_short(&home.join("manifest.json"))),
-        ("record", |home| cut_short(&home.join("versions/2.json"))),
-        ("record-gone", |home| {
-            fs::remove_file(home.join("versions/2.json")).unwrap()
-        }),
-        ("axis-gone", |home| {
-            fs::remove_file(file(home, "axis", "calendar")).unwrap()
-        }),
-        ("securities-gone", |home| {
-            fs::remove_file(file(home, "meta", "securities")).unwrap()
-        }),
+fn data_whose_current_version_does_not_read_is_refused_with_the_file_and_the_way_out() {
+    type In = fn(&Path) -> PathBuf;
+    let files: [(&str, In, bool); 3] = [
+        ("record", |home| home.join("versions/2.json"), true),
+        ("calendar", |home| file(home, "axis", "calendar"), false),
+        ("securities", |home| file(home, "meta", "securities"), false),
     ];
-    for (name, damage) in damages {
-        let home = copy("csi300", &format!("status-current-{name}"));
-        damage(&home);
-        let folder = ask(&home, "folder_check", &json!({"path": home.to_str().unwrap()}));
-        let why = folder["why"].as_str().unwrap_or_else(|| panic!("{name}: {folder}"));
-        for body in [json!({}), json!({"data_version": 1}), json!({"data_version": 2})] {
-            let found = status(&home, body.clone());
-            let expected = (&json!("USAGE"), &json!("data_root_incomplete"), &json!([]), why);
-            assert_eq!(refusal(&found), expected, "{name} {body}: {found}");
+    for (name, path, another_can_be_used) in files {
+        for gone in [true, false] {
+            let home = copy("csi300", &format!("status-current-{name}-{gone}"));
+            let path = path(&home);
+            match gone {
+                true => fs::remove_file(&path).unwrap(),
+                false => cut_short(&path),
+            }
+            let hint = broken_in_use(&within(&home, &path), gone, another_can_be_used);
+            for body in [json!({}), json!({"data_version": 1}), json!({"data_version": 2})] {
+                let found = status(&home, body.clone());
+                let expected = (
+                    &json!("USAGE"),
+                    &json!("data_root_incomplete"),
+                    &json!([]),
+                    hint.as_str(),
+                );
+                assert_eq!(refusal(&found), expected, "{name} {body}: {found}");
+            }
         }
     }
 }
 
 #[test]
-fn a_current_version_whose_files_are_there_but_do_not_read_is_refused_too() {
-    for (folder, name) in [("axis", "calendar"), ("meta", "securities")] {
-        let home = copy("csi300", &format!("status-current-cut-{name}"));
-        cut_short(&file(&home, folder, name));
-        let found = status(&home, json!({}));
-        let hint = "这里的数据版本记录读不出来，打不开：请先从备份恢复数据；确定不要这些数据，就选一个空文件夹重新建库";
-        let expected = (&json!("USAGE"), &json!("data_root_incomplete"), &json!([]), hint);
-        assert_eq!(refusal(&found), expected, "{name}: {found}");
-    }
+fn data_whose_manifest_does_not_read_is_refused_as_the_folder_check_says() {
+    let home = copy("csi300", "status-current-manifest");
+    cut_short(&home.join("manifest.json"));
+    let folder = ask(&home, "folder_check", &json!({"path": home.to_str().unwrap()}));
+    let why = folder["why"].as_str().unwrap();
+    let found = status(&home, json!({}));
+    let expected = (&json!("USAGE"), &json!("data_root_incomplete"), &json!([]), why);
+    assert_eq!(refusal(&found), expected, "{found}");
 }
 
 #[test]
@@ -157,33 +164,33 @@ fn the_python_version_s_data_is_refused_as_such() {
 /// named beside a damaged current one is no way out, so the refusal is the current one's.
 #[test]
 fn index_bars_that_do_not_read_are_refused_for_the_version_that_has_them() {
-    let old = "数据版本 1 读不出来，打不开：请改用当前版本";
-    let current = "这里的数据版本记录读不出来，打不开：请先从备份恢复数据；确定不要这些数据，就选一个空文件夹重新建库";
-    let none: [&str; 0] = [];
     for (name, cut, refused) in [
-        ("old", &[1][..], vec![(1, json!(["data_version"]), old)]),
-        ("current", &[2], vec![(2, json!(none), current)]),
-        (
-            "both",
-            &[1, 2],
-            vec![(1, json!(none), current), (2, json!(none), current)],
-        ),
+        ("old", &[1][..], &[1][..]),
+        ("current", &[2], &[2]),
+        ("both", &[1, 2], &[1, 2]),
     ] {
         let home = copy("quoted", &format!("index-bars-cut-{name}"));
-        for version in cut {
-            let text = fs::read(home.join(format!("versions/{version}.json"))).unwrap();
-            let doc: Value = serde_json::from_slice(&text).unwrap();
-            cut_short(&home.join(doc["files"]["meta/index_bars"]["path"].as_str().unwrap()));
+        for &version in cut {
+            cut_short(&part(&home, version, "meta/index_bars"));
         }
+        let (loc, hint) = match name {
+            "old" => (
+                json!(["data_version"]),
+                "数据版本 1 读不出来，打不开：请改用当前版本".to_string(),
+            ),
+            _ => {
+                let path = within(&home, &part(&home, 2, "meta/index_bars"));
+                (json!([]), broken_in_use(&path, false, name == "current"))
+            }
+        };
         for version in [1, 2] {
             let body = json!({"codes": ["000300.SH"], "data_version": version});
             let found = ask(&home, "data_index_bars", &body);
-            match refused.iter().find(|(at, _, _)| *at == version) {
-                Some((_, loc, hint)) => {
-                    let expected = (&json!("USAGE"), &json!("data_root_incomplete"), loc, *hint);
-                    assert_eq!(refusal(&found), expected, "{name} {version}: {found}");
-                }
-                None => assert_eq!(found["data_version"], version, "{name}: {found}"),
+            if refused.contains(&version) {
+                let expected = (&json!("USAGE"), &json!("data_root_incomplete"), &loc, hint.as_str());
+                assert_eq!(refusal(&found), expected, "{name} {version}: {found}");
+            } else {
+                assert_eq!(found["data_version"], version, "{name}: {found}");
             }
             let days = ask(&home, "data_calendar", &json!({"data_version": version}));
             assert_eq!(days["data_version"], version, "{name}: {days}");
@@ -211,7 +218,6 @@ fn part(home: &Path, id: u64, name: &str) -> PathBuf {
 #[test]
 fn what_a_version_s_stocks_have_is_refused_where_it_does_not_read_for_the_version_that_has_it() {
     let old = "数据版本 1 读不出来，打不开：请改用当前版本";
-    let current = "这里的数据版本记录读不出来，打不开：请先从备份恢复数据；确定不要这些数据，就选一个空文件夹重新建库";
     let close = json!({"codes": ["600000.SH"], "fields": ["close"]});
     let open = json!({"codes": ["600000.SH"], "fields": ["open"]});
     let value = |form: &str| json!({"codes": ["600000.SH"], "form": form});
@@ -243,6 +249,7 @@ fn what_a_version_s_stocks_have_is_refused_where_it_does_not_read_for_the_versio
         let (cut, other) = (part(&home, id, name), part(&home, 3 - id, name));
         assert_ne!(cut, other, "{name}: both versions read this file");
         cut_short(&cut);
+        let current = broken_in_use(&within(&home, &cut), false, true);
         for version in [1, 2] {
             for (ask_name, operation, body) in &asks {
                 let mut body = body.clone();
@@ -251,7 +258,7 @@ fn what_a_version_s_stocks_have_is_refused_where_it_does_not_read_for_the_versio
                 if version == id && refused.contains(ask_name) {
                     let (loc, hint) = match id {
                         1 => (json!(["data_version"]), old),
-                        _ => (json!([]), current),
+                        _ => (json!([]), current.as_str()),
                     };
                     let expected = (&json!("USAGE"), &json!("data_root_incomplete"), &loc, hint);
                     assert_eq!(refusal(&found), expected, "{name} {id}, {ask_name}: {found}");
@@ -328,19 +335,21 @@ fn without_days(home: &Path, id: u64) {
 /// operation in the same words.
 #[test]
 fn a_version_without_a_trading_day_is_refused_alike_by_data_status_and_strategy_schedule() {
-    let old = "数据版本 1 读不出来，打不开：请改用当前版本";
-    let current = "这里的数据版本记录读不出来，打不开：请先从备份恢复数据；确定不要这些数据，就选一个空文件夹重新建库";
-    for (id, asked, loc, hint) in [
-        (1, json!({"data_version": 1}), json!(["data_version"]), old),
-        (2, json!({"data_version": 2}), json!([]), current),
-        (2, json!({}), json!([]), current),
+    for (id, asked, loc) in [
+        (1, json!({"data_version": 1}), json!(["data_version"])),
+        (2, json!({"data_version": 2}), json!([])),
+        (2, json!({}), json!([])),
     ] {
         let home = copy("quoted", "status-without-days");
         without_days(&home, id);
         assert_eq!(ask(&home, "data_calendar", &asked)["dates"], json!([]), "{id} {asked}");
         let found = status(&home, asked.clone());
-        let expected = (&json!("USAGE"), &json!("data_root_incomplete"), &loc, hint);
-        assert_eq!(refusal(&found), expected, "{id} {asked}: {found}");
+        let (name, code, at, _) = refusal(&found);
+        assert_eq!(
+            (name, code, at),
+            (&json!("USAGE"), &json!("data_root_incomplete"), &loc),
+            "{id} {asked}: {found}"
+        );
         let mut schedule = asked.clone();
         schedule["strategy"] = json!({});
         assert_eq!(ask(&home, "strategy_schedule", &schedule), found, "{id} {asked}");

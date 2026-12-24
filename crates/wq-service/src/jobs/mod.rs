@@ -220,6 +220,23 @@ impl Queue {
         })
     }
 
+    /// As [`Self::between_jobs`], for an operation on a data root's versions that sends nothing: only a job on that
+    /// data root is in its way. None while jobs of others go on: then one on this may start meanwhile, and does not
+    /// find the version it began with once it writes its own.
+    pub(crate) fn without_jobs_in(self: &Arc<Self>, home: &str, busy: fn() -> ErrorBody) -> Answer<Option<Between>> {
+        let of_others = {
+            let live = self.live();
+            if live.jobs.iter().any(|entry| entry.job.home == home) {
+                return Err(busy());
+            }
+            !live.jobs.is_empty()
+        };
+        match of_others {
+            true => Ok(None),
+            false => self.between_jobs(busy).map(Some),
+        }
+    }
+
     /// Whether WeQuant is closing, or an update is being installed.
     pub(crate) fn is_closed(&self) -> bool {
         self.live().closed

@@ -377,6 +377,12 @@ pub const HINTS: &[(&str, Option<&str>, &str, &str)] = &[
         r#""#,
         "这个数据版本已经被清理：请选一个还保留着的数据版本",
     ),
+    (
+        "version_not_kept",
+        Some("version"),
+        r#""#,
+        "这一版已经不再保留了：请看看现在还有哪几版",
+    ),
     ("version_not_kept", Some("id"), r#""#, NOT_KEPT_RERUN),
     ("version_not_kept", Some("run"), r#""#, NOT_KEPT_EXPLAIN),
     (

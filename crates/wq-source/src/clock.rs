@@ -28,12 +28,28 @@ pub(crate) fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-fn parts(offset_seconds: i64) -> (i64, u32, u32, i64, i64, i64) {
-    let now = SystemTime::now()
+#[cfg(feature = "test-clock")]
+static NOW: std::sync::OnceLock<fn() -> i64> = std::sync::OnceLock::new();
+
+/// From now on the time is what now says, in seconds since 1970-01-01T00:00:00Z; the first one asked for stays.
+#[cfg(feature = "test-clock")]
+pub fn follow(now: fn() -> i64) {
+    NOW.get_or_init(|| now);
+}
+
+fn now_seconds() -> i64 {
+    #[cfg(feature = "test-clock")]
+    if let Some(now) = NOW.get() {
+        return now();
+    }
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
-        + offset_seconds;
+}
+
+fn parts(offset_seconds: i64) -> (i64, u32, u32, i64, i64, i64) {
+    let now = now_seconds() + offset_seconds;
     let (year, month, day) = civil(now.div_euclid(86_400));
     let second = now.rem_euclid(86_400);
     (year, month, day, second / 3600, second / 60 % 60, second % 60)

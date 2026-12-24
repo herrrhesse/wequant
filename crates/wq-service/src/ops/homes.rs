@@ -22,14 +22,17 @@ const UNFINISHED: &str = "这里上次建库没有做完，还没有能用的数
 
 /// The data root in use and whether it needs the first-run setup; never fails on an empty or missing folder, nor on one
 /// the settings name in a way Windows takes for no folder: the setup opens, and folder_check says why. One whose
-/// manifest.json is gone holds data, as Python's is_data_root has it: the pages open and say what to restore. Data files
-/// without any version are none yet: a first build may be writing them, and the setup shows it.
+/// version in use cannot be used holds data, as Python's is_data_root has it: the user goes back to another one on the
+/// data page (data_versions). So does one whose manifest.json is gone or a newer App's: the pages say what to restore,
+/// or to update WeQuant. Data files without any version are none yet: a first build may be writing them, and the setup
+/// shows it.
 pub fn setup_status(_: SetupStatusRequest, context: &Context) -> Answer<SetupStatus> {
     let (home, home_source) = in_use(context)?;
-    let holds = folders::normalized(&home)
-        .ok()
-        .and_then(|home| folders::holds(&home).ok());
-    let has_data = matches!(holds, Some(Holds::AppData | Holds::Incomplete(Incomplete::NoManifest)));
+    let has_data = folders::normalized(&home).is_ok_and(|home| match wq_store::read_manifest(&home) {
+        Ok(Some(_)) => true,
+        Err(wq_store::Error::OtherFormat { found, reads, .. }) => found > u64::from(reads),
+        _ => matches!(folders::holds(&home), Ok(Holds::Incomplete(Incomplete::NoManifest))),
+    });
     Ok(SetupStatus {
         home: shown(&home),
         home_source,

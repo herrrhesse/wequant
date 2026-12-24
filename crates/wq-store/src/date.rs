@@ -56,10 +56,13 @@ pub fn utc_now() -> String {
 
 /// Seconds since 1970-01-01T00:00:00Z, now.
 pub fn now_seconds() -> i64 {
-    SystemTime::now()
+    let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
-        .unwrap_or(0) as i64
+        .unwrap_or(0) as i64;
+    #[cfg(feature = "test-clock")]
+    let now = now + crate::test_clock::ahead_now();
+    now
 }
 
 /// secs as YYYY-MM-DDTHH:MM:SS+00:00.

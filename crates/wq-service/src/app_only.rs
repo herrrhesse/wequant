@@ -11,10 +11,23 @@ use crate::json::{JsonValue, Object};
 use crate::models::ServiceSchema;
 
 /// Operations only the App has.
-pub const OPERATIONS: &[(&str, &str)] = &[(
-    "folder_check",
-    "what a folder holds before it becomes the data root: the App picks folders with the system's dialog, not fs_list",
-)];
+pub const OPERATIONS: &[(&str, &str)] = &[
+    (
+        "folder_check",
+        "what a folder holds before it becomes the data root: the App picks folders with the system's dialog, not \
+         fs_list",
+    ),
+    (
+        "data_versions",
+        "the App keeps versions by their roles, not a number of them: which one each role has, also where the version \
+         in use does not read, which data_status refuses",
+    ),
+    (
+        "data_version_change",
+        "going back to a kept version, and which one is reliable or has problems. Python's data_use_version and \
+         data_pin_version, a version to read beside the current one and a version to keep, are not the App's",
+    ),
+];
 
 /// Error codes only the App gives.
 pub const ERROR_CODES: &[(&str, &str)] = &[
@@ -35,6 +48,15 @@ pub const ERROR_CODES: &[(&str, &str)] = &[
         "trial_ranks_market",
         "formula_trial of a formula with a variable or an output that ranks among every stock (CS_RANK and its like, \
          also one nothing reads), which Python computes: the App cannot yet",
+    ),
+    (
+        "versions_changed",
+        "data_version_change asked for with a list of versions that is no longer so",
+    ),
+    (
+        "change_not_possible",
+        "data_version_change of a version that cannot be changed so: marking the one in use as having problems, or \
+         clearing the App's own choice of a reliable one",
     ),
     (
         "job_result_unreadable",
@@ -111,6 +133,12 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
         "unreadable_versions",
         "a kept version whose record does not read fails Python (INTERNAL), whichever version is asked for: the App \
          answers for the version asked for and names each such version, which versions and version_list leave out",
+    ),
+    (
+        "DataStatus",
+        "rolled_back_from",
+        "Python's current version is always the newest: the App says that the data are those of an older version \
+         the user went back to, and which was in use before",
     ),
     (
         "Delistings",

@@ -19,6 +19,7 @@ use super::folder_check::shown;
 use super::homes::home;
 use super::labels::reason_text;
 use super::scopes::{latest_floor, member_floors, scope_label, scope_out};
+use super::versions::rolled_back_from;
 use crate::Context;
 use crate::json::JsonValue;
 use crate::models::{
@@ -64,6 +65,7 @@ pub fn data_status(request: StatusRequest, context: &Context) -> Answer<DataStat
         versions: kept.iter().map(|doc| doc.id as i64).collect(),
         version_list: kept.iter().rev().map(version_info).collect(),
         unreadable_versions,
+        rolled_back_from: rolled_back_from(&home, store.manifest()),
         created_at: doc.created_at.clone(),
         last_trade_date: day(doc.calendar.last.as_deref()),
         limit_check_current: limit_check_current(&doc.derived),
@@ -78,7 +80,7 @@ pub fn data_status(request: StatusRequest, context: &Context) -> Answer<DataStat
 }
 
 /// The published trading day after last; None where the calendar has none, is not there or does not read.
-fn next_trading_day(home: &Path, last: i32) -> Option<Date> {
+pub(super) fn next_trading_day(home: &Path, last: i32) -> Option<Date> {
     let calendar = TradingDays::read(home).ok().flatten()?;
     calendar.after(last).first().copied().map(day_of)
 }
@@ -107,7 +109,7 @@ fn version_info(doc: &VersionDoc) -> StatusVersionInfo {
 }
 
 /// A reason's params but the lists and objects, which no answer carries (an export's subset, a developer's option).
-fn params(reason: &Reason) -> IndexMap<String, Option<Param>> {
+pub(super) fn params(reason: &Reason) -> IndexMap<String, Option<Param>> {
     let params = reason.params.as_object().into_iter().flatten();
     params
         .filter_map(|(name, value)| {
@@ -194,7 +196,7 @@ pub(super) fn layer_out(layer: &Layer) -> ScopeLayer {
     }
 }
 
-fn day(iso: Option<&str>) -> Option<Date> {
+pub(super) fn day(iso: Option<&str>) -> Option<Date> {
     iso.and_then(Date::parse)
 }
 

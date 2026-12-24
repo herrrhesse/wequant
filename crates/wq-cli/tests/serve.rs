@@ -366,3 +366,102 @@ fn only_a_server_on_this_computer_stands_in_for_baostock() {
         assert_eq!(refused.status.code(), Some(2), "{address}");
     }
 }
+
+/// A running wq whose time is what the test writes in a file.
+struct Timed {
+    app: App,
+    server: FakeServer,
+    served: Served,
+}
+
+impl Timed {
+    fn at(time: &str, name: &str) -> Timed {
+        let app = App::with_data(name);
+        let server = FakeServer::answering(wq_data::fake::after(&Store::open(app.0.join("data")).unwrap(), 6).unwrap());
+        let clock = app.0.join("clock");
+        fs::write(&clock, time).unwrap();
+        let mut wq = app.wq(&["serve-stdin", "--baostock", &server.address()]);
+        let served = Served::running(wq.arg("--clock").arg(clock));
+        Timed { app, server, served }
+    }
+
+    fn update(&mut self) {
+        let updated = self.served.call("data_update", "{}");
+        assert_eq!(updated["status"], "updated", "{updated}");
+    }
+
+    fn move_to(&self, time: &str) {
+        fs::write(self.app.0.join("clock"), time).unwrap();
+    }
+
+    /// The version with a role, if one has it.
+    fn holder(&mut self, role: &str) -> Option<Value> {
+        let list = self.served.call("data_versions", "{}");
+        let has = |version: &&Value| version["roles"].as_array().unwrap().contains(&json!(role));
+        list["versions"].as_array().unwrap().iter().find(has).cloned()
+    }
+}
+
+/// The update of 5 January makes version 3; its 7 days are over when that of the 12th makes version 4.
+#[test]
+fn a_test_that_moves_the_time_sees_a_version_become_the_reliable_one() {
+    let mut wq = Timed::at("2026-01-05T11:00:00+00:00", "clock");
+    wq.update();
+    let watched = wq.holder("candidate").unwrap();
+    assert!(
+        watched["created_at"].as_str().unwrap().starts_with("2026-01-05T11:0"),
+        "{watched}"
+    );
+    assert!(
+        watched["full_at"].as_str().unwrap().starts_with("2026-01-12T11:0"),
+        "{watched}"
+    );
+    assert_eq!(wq.holder("reliable"), None);
+
+    wq.move_to("2026-01-12T12:00:00+00:00");
+    wq.update();
+    let reliable = wq.holder("reliable").unwrap();
+    assert_eq!((&reliable["id"], &reliable["reliable_by"]), (&json!(3), &json!("auto")));
+    assert_eq!(wq.served.close(), 0);
+}
+
+/// The day downloaded before going back is downloaded again, that after it is not: for the data's file has the time of
+/// the test, as going back has.
+#[test]
+fn a_download_has_the_time_of_the_test_too() {
+    let mut wq = Timed::at("2026-01-05T11:00:00+00:00", "clock-download");
+    wq.update();
+    let state = wq.served.call("data_versions", "{}")["state"].clone();
+    wq.move_to("2026-01-05T12:00:00+00:00");
+    let back = json!({"action": "use", "version": 2, "state": state}).to_string();
+    assert!(wq.served.call("data_version_change", &back)["detail"].is_null());
+    let days = |wq: &Timed| {
+        let asked = wq.server.requests();
+        asked
+            .iter()
+            .filter(|request| request.method() == "query_daily_history_k_AStock")
+            .count()
+    };
+    let before = days(&wq);
+    wq.move_to("2026-01-05T13:00:00+00:00");
+    wq.update();
+    assert_eq!(days(&wq), before + 1);
+    assert_eq!(wq.served.close(), 0);
+}
+
+#[test]
+fn a_clock_without_a_time_is_refused() {
+    let app = App::new("clock-refused");
+    fs::write(app.0.join("clock"), "2026-01-05").unwrap();
+    for file in ["clock", "none"] {
+        let refused = app
+            .wq(&["op", "labels"])
+            .arg("--clock")
+            .arg(app.0.join(file))
+            .output()
+            .unwrap();
+        assert_eq!(refused.status.code(), Some(2), "{file}");
+        let said = String::from_utf8(refused.stderr).unwrap();
+        assert!(said.contains("2026-01-05T11:00:00+00:00"), "{said}");
+    }
+}

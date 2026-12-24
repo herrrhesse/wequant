@@ -18,6 +18,8 @@ fake = []
 # The program may reach BaoStock's own servers once it takes the permit (src/guard.rs). For the desktop app a person
 # uses; tools/desktop/ci.py is the one place that names it. Tests stay on this computer with it too.
 real-server = []
+# The time comes from the caller (src/clock.rs): for the development command wq alone, never with real-server.
+test-clock = []
 
 [dependencies]
 crc32fast = "1.5"

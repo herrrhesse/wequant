@@ -94,6 +94,8 @@ export interface Operations {
   labels: { request: M.LabelsRequest; result: M.Labels };
   schema: { request: M.SchemaRequest; result: M.ServiceSchema };
   folder_check: { request: M.FolderCheckRequest; result: M.FolderCheck };
+  data_versions: { request: M.KeptVersionsRequest; result: M.KeptVersions };
+  data_version_change: { request: M.VersionChangeRequest; result: M.VersionChanged };
 }
 
 export type Operation = keyof Operations;
@@ -191,4 +193,6 @@ export const ROUTES: Record<Operation, { method: string; path: string }> = {
   labels: { method: "POST", path: "/api/labels" },
   schema: { method: "POST", path: "/api/schema" },
   folder_check: { method: "POST", path: "/api/folder_check" },
+  data_versions: { method: "POST", path: "/api/data_versions" },
+  data_version_change: { method: "POST", path: "/api/data_version_change" },
 };

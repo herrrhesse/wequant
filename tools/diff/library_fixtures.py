@@ -234,9 +234,9 @@ def write(out: Path) -> None:
         cases += _cases("bare", bare, asked + code_fixtures.without_data())
         for name, broken in (("broken-data", _break_version), ("no-securities", _drop_securities)):
             cases += _cases(name, bare, _data_requests(), differs="no_store")
-            cases += [_row(*found, name) for found in code_fixtures.unreadable(bare, code_fixtures.UNREADABLE[name])]
             _install(csi300_app, demo, out / "homes" / name)
-            broken(out / "homes" / name)
+            reason = code_fixtures.UNREADABLE[name].format(broken(out / "homes" / name))
+            cases += [_row(*found, name) for found in code_fixtures.unreadable(bare, reason)]
         gc.collect()
     writes = json.dumps(library_writes.rows(), indent=1, ensure_ascii=False)
     (out / "writes.json").write_text(writes + "\n", "utf-8", newline="\n")
@@ -893,14 +893,16 @@ def _shown(twin: Path) -> list[dict]:
     return found
 
 
-def _break_version(home: Path) -> None:
-    """The current version's file cut short."""
+def _break_version(home: Path) -> str:
+    """The current version's file cut short; its path in home."""
     current = json.loads((home / "manifest.json").read_text("utf-8"))["current"]
     path = home / "versions" / f"{current}.json"
     path.write_bytes(path.read_bytes()[:40])
+    return path.relative_to(home).as_posix()
 
 
-def _drop_securities(home: Path) -> None:
-    """The current version's securities list gone."""
-    for path in home.rglob("meta/securities.*.json"):
-        path.unlink()
+def _drop_securities(home: Path) -> str:
+    """The securities list both versions have gone; its path in home."""
+    [path] = home.rglob("meta/securities.*.json")
+    path.unlink()
+    return path.relative_to(home).as_posix()

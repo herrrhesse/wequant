@@ -125,7 +125,7 @@ export function useOwnJob(started: JobInfo | number | null, found: number | null
 }
 
 /** Every page reads the data again. What a job did (jobs_result) stays as it is. */
-const readAgain = (client: QueryClient) => void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "jobs_result" });
+export const readAgain = (client: QueryClient) => void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "jobs_result" });
 
 /** How far each job was when it was last seen, on whatever page that was: the last year of the piece it was filling in
  * (0: none yet), and the day up to which it had saved the data ("": nothing yet). */

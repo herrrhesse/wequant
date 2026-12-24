@@ -23,9 +23,10 @@ HALF = "{} 只是半个字符：这类转义要两个连着写，例如 \\ud83d\
 NESTED = "公式里的括号、函数或正负号嵌套超过 500 层：请把里面的一部分拆成变量（名字 := ...）"
 NO_SCREEN = "试跑要按最新一天的数据选一次股，桌面版还不能做这一步"
 ANEW = "确定不要这些数据，就选一个空文件夹重新建库"
-UNREADABLE = {  # by the home of library_fixtures: what the folder check says of it
-    "broken-data": f"这里的数据版本记录读不出来，打不开：请先从备份恢复数据；{ANEW}",
-    "no-securities": f"这里的数据缺了 1 个文件（版本 2），打不开：请先从备份恢复缺的文件；{ANEW}",
+UNREADABLE = {  # by the home of library_fixtures: what data_status says of it, {} the file broken there
+    "broken-data": "正在使用的这一版的记录 {} 读不出来，或者不完整：可以在「数据」页退回到留着的另一版；"
+    "有备份的话，也可以恢复这个文件",
+    "no-securities": "正在使用的这一版的数据文件 {} 不见了：请先从备份恢复这个文件；" + ANEW,
 }
 
 Differing = tuple[Case, str, str]
