@@ -273,6 +273,26 @@ impl RawCache {
         fs::metadata(self.path(query)).is_ok_and(|found| found.is_file() && found.len() > 0)
     }
 
+    /// The days up to which a query about a stock has its file, from its own first day on and with its own fields: the
+    /// ends of the ranges asked for as the data grew. The last comes first.
+    pub fn ends(&self, query: &Query) -> Vec<String> {
+        let path = self.path(query);
+        let names = path.parent().and_then(|folder| fs::read_dir(folder).ok());
+        let end_of = |name: String| {
+            let end = name.split('_').nth(1)?.get(..10)?.to_string();
+            let path = RawCache::relative_path(&query.until(&end)?);
+            (path.file_name()? == name.as_str()).then_some(end)
+        };
+        let mut ends: Vec<String> = names
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| end_of(entry.file_name().into_string().ok()?))
+            .collect();
+        ends.sort_unstable_by(|a, b| b.cmp(a));
+        ends
+    }
+
     /// Whether there is any answer's file.
     pub fn has_answers(&self) -> bool {
         fn within(folder: &Path) -> bool {
@@ -457,6 +477,35 @@ mod tests {
         assert!(!cache.is_filled(&Query::daily_snapshot("2024-03-04")), "another day's");
         fs::write(&path, b"").unwrap();
         assert!(!cache.is_filled(&query));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_ends_of_the_ranges_asked_for_of_a_stock_are_those_of_the_same_first_day_and_fields() {
+        let root = std::env::temp_dir().join(format!("wq-raw-ends-{}", std::process::id()));
+        let cache = RawCache::new(&root);
+        let bars = |code: &str, fields: &str, first: &str, last: &str| Query::daily_bars(code, fields, first, last);
+        let factors = |last: &str| Query::adjust_factor("sh.600000", "1990-12-19", last);
+        for query in [
+            bars("sh.600000", "date,close", "2020-01-01", "2024-03-01"),
+            bars("sh.600000", "date,close", "2020-01-01", "2024-12-31"),
+            bars("sh.600000", "date,open", "2020-01-01", "2024-06-28"),
+            bars("sh.600000", "date,close", "2019-01-01", "2024-06-27"),
+            bars("sh.600001", "date,close", "2020-01-01", "2024-06-26"),
+            factors("2024-05-31"),
+            Query::daily_snapshot("2024-03-04"),
+        ] {
+            cache.put(&query, &[b"abc".to_vec()]).unwrap();
+        }
+        let asked = bars("sh.600000", "date,close", "2020-01-01", "2023-01-01");
+        fs::write(cache.path(&asked).with_file_name("notes.txt"), b"").unwrap();
+        assert_eq!(cache.ends(&asked), ["2024-12-31", "2024-03-01"]);
+        assert_eq!(cache.ends(&factors("2026-01-05")), ["2024-05-31"]);
+        assert_eq!(
+            cache.ends(&bars("sh.600002", "date,close", "2020-01-01", "2023-01-01")),
+            [""; 0]
+        );
+        assert_eq!(cache.ends(&Query::daily_snapshot("2024-03-05")), [""; 0]);
         fs::remove_dir_all(&root).unwrap();
     }
 

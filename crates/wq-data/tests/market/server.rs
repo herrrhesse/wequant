@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use wq_data::backfill::{Added, backfill};
 use wq_data::build::{self, Asked, build};
 use wq_data::update::{Failure, Outcome, Step, Watch, update};
 use wq_source::fake::{Answer, FakeServer};
@@ -77,6 +78,29 @@ impl Exchange {
         build(&home.root, self.server.config(), asked, || now, watch, |_| ())
     }
 
+    /// The days from the place since on that the home lacks, in the evening of day t, for someone who hears it; the
+    /// pieces added.
+    pub fn backfill_for(
+        &self,
+        home: &Home,
+        (since, t): (usize, usize),
+        watch: Arc<dyn Watch>,
+    ) -> (Vec<Added>, Result<(), Failure>) {
+        let (config, since) = (self.server.config(), self.market.days[since]);
+        let mut pieces = Vec::new();
+        let done = backfill(&home.root, config, since, self.evening(t), watch, |piece| {
+            pieces.push(piece)
+        });
+        (pieces, done)
+    }
+
+    /// All of them, with nobody to stop it.
+    pub fn backfill(&self, home: &Home, t: usize) -> Vec<Added> {
+        let (pieces, done) = self.backfill_for(home, (0, t), Arc::<Listener>::default());
+        done.unwrap();
+        pieces
+    }
+
     /// Seven o'clock in Shanghai on day t.
     pub fn evening(&self, t: usize) -> i64 {
         i64::from(self.market.days[t]) * 86_400 + 11 * 3600
@@ -138,6 +162,42 @@ impl Watch for Listener {
     }
 }
 
+/// Tells a backfill to stop at the n-th step of a stage in the piece that begins in a year.
+pub struct StopsAt {
+    pub stage: &'static str,
+    pub year: i32,
+    pub n: usize,
+    seen: AtomicUsize,
+}
+
+impl StopsAt {
+    pub fn new(stage: &'static str, year: i32, n: usize) -> Arc<StopsAt> {
+        Arc::new(StopsAt {
+            stage,
+            year,
+            n,
+            seen: AtomicUsize::new(0),
+        })
+    }
+}
+
+impl Watch for StopsAt {
+    fn report(&self, step: Step) {
+        if step.stage == self.stage && step.params.get("first_year") == Some(&self.year.into()) {
+            self.seen.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    fn wait(&self, time: Duration) -> bool {
+        std::thread::sleep(time.min(Duration::from_millis(5)));
+        self.seen.load(Ordering::SeqCst) < self.n
+    }
+
+    fn commit(&self) -> Option<Box<dyn Any>> {
+        self.wait(Duration::ZERO).then(|| Box::new(()) as Box<dyn Any>)
+    }
+}
+
 impl Market {
     /// What BaoStock answers a query with the days up to last there.
     fn answer(&self, query: &Query, last: usize) -> Table {
@@ -159,7 +219,11 @@ impl Market {
             }
             Query::AdjustFactor { code, end_date, .. } => {
                 let known = self.days[..=last].partition_point(|&day| iso(day) <= *end_date);
-                table(&FACTORS, self.events(stock(code), 0..=known.saturating_sub(1)))
+                let mut found = table(&FACTORS, self.events(stock(code), 0..=known.saturating_sub(1)));
+                if self.misfactored.is_some_and(|stock| theirs(stock) == *code) {
+                    found.fields[0] = "stock".into();
+                }
+                found
             }
             Query::HistoryKDataPlus {
                 code,
@@ -180,7 +244,7 @@ impl Market {
                     return found;
                 }
                 assert_eq!(*fields, found.fields.join(","));
-                if self.misnamed && code == "sh.000300" {
+                if code == "sh.000300" && self.misnamed.is_some_and(|before| first < before) {
                     found.fields[0] = "day".into();
                 }
                 found

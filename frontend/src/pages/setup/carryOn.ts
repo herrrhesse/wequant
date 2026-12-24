@@ -32,6 +32,10 @@ export const leaving = (job: JobInfo | null) =>
     ? "可以离开这个页面，但不要关闭 WeQuant，关闭会暂停。回到上一步也会暂停，继续时会接着下载。"
     : "可以离开这个页面，建好后回到这里就能看到。回到上一步会暂停，当天继续会接着下载。";
 
+/** Step 3, while the history fills in behind. */
+export const behind = (job: JobInfo | null) =>
+  `补全的进度在顶部状态栏和数据页也能看到，可以随时暂停和继续。${app(job) ? "关闭 WeQuant 会暂停，下次打开后在数据页继续。" : ""}`;
+
 /** Step 2, once it is paused. */
 export const paused = (job: JobInfo | null) =>
   app(job) ? "已暂停。已下载的部分保留，继续时会接着下载。" : "已暂停。已下载的部分保留，当天继续会接着下载；隔了交易日，行情要重新下载。";

@@ -94,10 +94,12 @@ pub struct Market {
     pub unindexed: Vec<usize>,
     /// The days the server's index bar has a volume of that is no number.
     pub misquoted: Vec<usize>,
-    /// The server gives the index bars' first field another name.
-    pub misnamed: bool,
+    /// The server gives the first field of the index bars since a day before this one another name.
+    pub misnamed: Option<i32>,
     /// The server gives the first field of this stock's history another name.
     pub garbled: Option<&'static str>,
+    /// And that of this stock's factor table.
+    pub misfactored: Option<&'static str>,
 }
 
 pub fn stock(code: &'static str) -> Stock {
@@ -234,9 +236,11 @@ impl Market {
         table(&BASIC, rows.collect())
     }
 
-    /// The member list asked for on day t: the last one dated up to it.
+    /// The member list asked for on day t: the last one dated up to it, without a row before the first.
     pub fn list(&self, t: usize) -> Table {
-        let (dated, codes) = self.lists.iter().rev().find(|(dated, _)| *dated <= t).unwrap();
+        let Some((dated, codes)) = self.lists.iter().rev().find(|(dated, _)| *dated <= t) else {
+            return table(&MEMBERS, Vec::new());
+        };
         let rows = codes.iter().map(|code| {
             let texts = [("updateDate", iso(self.days[*dated])), ("code", theirs(code))];
             row(&MEMBERS, &texts)
@@ -307,16 +311,17 @@ impl<'a> Home<'a> {
     }
 
     /// The first version, of the scope's stocks over the days.
-    pub fn built(market: &'a Market, scope: &Scope, days: std::ops::Range<usize>) -> Home<'a> {
+    pub fn built(market: &'a Market, scope: &Scope, days: impl IntoIterator<Item = usize>) -> Home<'a> {
         let home = Home::empty(market);
-        let days: Vec<usize> = days.collect();
-        let last = days[days.len() - 1];
-        let input = market.input(&days, last);
-        home.fill(
-            Histories::first_build(&home.root, scope, &market.dates(&days), input).unwrap(),
-            last,
-        );
+        home.build(scope, days);
         home
+    }
+
+    pub fn build(&self, scope: &Scope, days: impl IntoIterator<Item = usize>) {
+        let days: Vec<usize> = days.into_iter().collect();
+        let last = days[days.len() - 1];
+        let (dates, input) = (self.market.dates(&days), self.market.input(&days, last));
+        self.fill(Histories::first_build(&self.root, scope, &dates, input).unwrap(), last);
     }
 
     pub fn store(&self) -> Store {
@@ -504,6 +509,15 @@ impl<'a> Home<'a> {
     }
 }
 
+pub const OVERRIDES: &str = "[\"600040.SH\"]\nkind = \"merger\"\nevidence = \"公告\"\nsource = \"交易所\"\n";
+
+/// Write the user's overrides file.
+pub fn override_with(home: &Home, text: &str) {
+    let path = home.root.join(wq_store::delistings::OVERRIDES);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
 /// The spans of the index's members, in the order they are stored.
 pub fn members(store: &Store) -> Vec<String> {
     let table = store.table("meta/members").unwrap();
@@ -592,8 +606,22 @@ pub fn market() -> Market {
         mixed: None,
         unindexed: Vec::new(),
         misquoted: Vec::new(),
-        misnamed: false,
+        misnamed: None,
         garbled: None,
+        misfactored: None,
+    }
+}
+
+/// The market with ten months from each of its trading days to the next, from October 2006 to December 2025.
+pub fn over_years() -> Market {
+    let day = |t: usize| {
+        let month = 9 + 10 * t; // from January 2006
+        let first = parse_iso(&format!("{}-{:02}-01", 2006 + month / 12, month % 12 + 1)).unwrap();
+        (first..).find(|day| (day + 3) % 7 < 5).unwrap()
+    };
+    Market {
+        days: (0..DAYS).map(day).collect(),
+        ..market()
     }
 }
 

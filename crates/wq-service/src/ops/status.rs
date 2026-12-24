@@ -17,7 +17,7 @@ use super::data::{day_of, open, reading, trading_range};
 use super::folder_check::shown;
 use super::homes::home;
 use super::labels::reason_text;
-use super::scopes::{member_floors, scope_label, scope_out};
+use super::scopes::{latest_floor, member_floors, scope_label, scope_out};
 use crate::Context;
 use crate::json::JsonValue;
 use crate::models::{
@@ -138,8 +138,6 @@ fn scope_status(store: &Store) -> wq_store::Result<ScopeStatus> {
     let oldest = layers
         .last()
         .ok_or_else(|| unusable("the version has no scope".into()))?;
-    let floors = member_floors(&oldest.scope);
-    let latest = floors.iter().rev().max_by_key(|floor| floor.date);
     Ok(ScopeStatus {
         layers: layers.iter().map(layer_out).collect(),
         covers: scope::covers(&layers)
@@ -151,8 +149,8 @@ fn scope_status(store: &Store) -> wq_store::Result<ScopeStatus> {
             .collect(),
         stock_count: store.securities()?.iter().flatten().count() as i64,
         first_date: day_of(first),
-        backfill_floor: latest.filter(|floor| day_of(first) <= floor.date).cloned(),
-        member_floors: floors,
+        backfill_floor: latest_floor(&oldest.scope).filter(|floor| day_of(first) <= floor.date),
+        member_floors: member_floors(&oldest.scope),
     })
 }
 

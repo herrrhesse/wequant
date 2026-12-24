@@ -114,6 +114,22 @@ pub struct BuildResult {
     pub text: String,
 }
 
+/// The history before the data root's first day, back to the start of `oldest`, one version per segment.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct BackfillRequest {
+    #[serde(default = "BackfillRequest::default_oldest")]
+    #[schemars(range(min = 1990))]
+    pub oldest: i64,
+}
+
+impl BackfillRequest {
+    pub(crate) fn default_oldest() -> i64 {
+        2000
+    }
+}
+
 /// The segments added, newest first, until no history was left.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

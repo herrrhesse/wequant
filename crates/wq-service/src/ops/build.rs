@@ -4,7 +4,7 @@
 //! Once the first version is there, nothing that comes after fails the build: its text says what is still to do.
 
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use wq_data::build::{Asked, Before, FACTOR_SECONDS, INDEX_SECONDS, Outcome, Restarted};
 use wq_data::build::{build, history_seconds, left, without_data};
@@ -17,7 +17,7 @@ use super::data::{day_of, open, reading, trading_range};
 use super::folder_check::{target, unreadable};
 use super::homes::{home, refusal};
 use super::pools;
-use super::scopes::{Data, SHOWN_MISSING, member_floors, scope_label};
+use super::scopes::{Data, SHOWN_MISSING, latest_floor, member_floors, scope_label};
 use super::update::{self, Job, failed, more, why};
 use crate::folders::{self, Holds};
 use crate::models::{
@@ -129,8 +129,13 @@ pub fn data_build(request: BuildRequest, context: &Context) -> Answer<BuildResul
         }
         Err(why) => return Err(unlocated(unreadable(&home, why))),
     };
-    result.seconds = (started.elapsed().as_secs_f64() * 10.0).round_ties_even() / 10.0;
+    result.seconds = tenths(started.elapsed());
     Ok(result)
+}
+
+/// A time in seconds, to the tenth.
+pub(super) fn tenths(time: Duration) -> f64 {
+    (time.as_secs_f64() * 10.0).round_ties_even() / 10.0
 }
 
 /// The refusal of a data root that no field of the request names.
@@ -160,7 +165,7 @@ fn exists(home: &Path) -> Answer<BuildResult> {
 }
 
 /// The result of a build that makes no version.
-fn nothing(status: BuildStatus) -> BuildResult {
+pub(super) fn nothing(status: BuildStatus) -> BuildResult {
     BuildResult {
         status,
         version: None,
@@ -338,8 +343,7 @@ fn bytes_per_cell() -> i64 {
 
 /// The day a backfill reaches back to: the latest first member list of the scope's indexes, else OLDEST.
 fn oldest_day(scope: &Scope) -> String {
-    let floors = member_floors(scope).into_iter().map(|floor| floor.date.to_string());
-    floors.max().unwrap_or_else(|| OLDEST.into())
+    latest_floor(scope).map_or_else(|| OLDEST.into(), |floor| floor.date.to_string())
 }
 
 /// What the years before the build's take: their own days, and the build's for the stocks they bring, which get their

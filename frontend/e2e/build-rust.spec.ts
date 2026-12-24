@@ -1,47 +1,15 @@
 // The first build in the desktop app, done for real (WQ_BACKEND=rust only): the setup starts it, wq-service runs it as a
 // job, and `wq fake-baostock` stands in for BaoStock with a made-up market of so many stocks that a build can be
-// stopped halfway. Each test has an App of its own (ownApp.ts), which has data already, a copy of the demo data, but for
+// stopped halfway. Each test has an App of its own (builds.ts), which has data already, a copy of the demo data, but for
 // the one with nothing at all.
 // setup-build.spec.ts replays what this market never brings about.
 import type { Page } from "@playwright/test";
-import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { expect, rust, test as base } from "./fixtures";
-import { openApp, ownFolder, standIn } from "./ownApp";
-
-const STOCKS = 800;
-
-interface Apps {
-  /** The test's own folder. */
-  own: string;
-  /** The data folder in use at first. */
-  data: string;
-  /** A folder that is not there yet. */
-  fresh: string;
-  /** Opens the App, or opens it again once it is closed. home: the folder in use at first, data when not given. */
-  open: (home?: string) => ReturnType<typeof openApp>;
-}
-/** source: whether this wq is told of the stand-in; without, it is told of no server at all. */
-const test = base.extend<{ source: boolean; apps: Apps }>({
-  source: [true, { option: true }],
-  apps: async ({ page, source }, use, info) => {
-    const own = ownFolder(`build-${info.testId}`);
-    const [data, fresh] = [join(own, "data"), join(own, "新的数据")];
-    cpSync(process.env.WQ_RUST_APP_FRESH ?? "", data, { recursive: true });
-    const market = await standIn("--stocks", `${STOCKS}`);
-    const opened: Awaited<ReturnType<typeof openApp>>[] = [];
-    const open = async (home = data) => {
-      const app = await openApp(own, { home: opened.length ? undefined : home, source: source ? market.address : null });
-      opened.push(app);
-      return app;
-    };
-    await use({ own, data, fresh, open });
-    await page.goto("about:blank"); // what it still asks for would be refused once the App is closed, and Chrome logs that
-    for (const app of opened) await app.close();
-    await market.end();
-  },
-});
+import { DONE, history, next, pressed, setupOn, test } from "./builds";
+import { expect, rust } from "./fixtures";
+import { openApp } from "./ownApp";
 
 test.skip(!rust, "the App's own first build, against the Rust version only (WQ_BACKEND=rust)");
 // What the pages ask that is not ported yet: Chrome logs its 422.
@@ -58,24 +26,14 @@ const contents = (folder: string) =>
       .map((path) => [path, createHash("sha256").update(readFileSync(path)).digest("hex")]),
   );
 const building = (page: Page) => page.getByRole("status", { name: "用 BaoStock 建最近 1 年的数据" });
-const next = (page: Page) => page.getByRole("button", { name: "下一步", exact: true });
-const pressed = (page: Page, group: string, name: RegExp) => page.getByRole("group", { name: group }).getByRole("button", { name });
 const statusOf = async (page: Page, url: string) => (await (await page.request.post(`${url}api/data_status`, { data: {} })).json()) as { home: string; last_trade_date: string };
-const DONE = { timeout: 90_000 };
-
-/** The setup opened on a folder, as 接着建 opens it: at this address, and anew. */
-async function setupOn(page: Page, url: string, folder: string) {
-  await page.goto(`${url}#/setup?folder=${encodeURIComponent(folder)}`);
-  await page.reload();
-  await expect(page.getByLabel("数据文件夹", { exact: true })).toHaveText(folder);
-}
 
 /** A build of one year of every stock starts there. */
 async function start(page: Page, url: string, folder: string) {
   await setupOn(page, url, folder);
   await pressed(page, "建最近几年", /^1 年$/).click();
   await pressed(page, "下载哪些股票", /^沪深全部/).click();
-  await page.getByRole("checkbox", { name: /^建好后在后台补齐到/ }).uncheck();
+  await history(page).uncheck();
   await next(page).click();
 }
 
@@ -111,8 +69,7 @@ test("paused halfway, the data there was is used again as it was; the folder the
   await expect(estimate).toContainText(/；上次已经下载了 [1-9]\d* 只股票，不用重下$/);
   await expect(pressed(page, "建最近几年", /^1 年$/)).toHaveAttribute("aria-pressed", "true");
   await expect(pressed(page, "下载哪些股票", /^沪深全部/)).toHaveAttribute("aria-pressed", "true");
-  const history = page.getByRole("checkbox", { name: /^建好后在后台补齐到/ });
-  if (await history.isChecked()) await history.uncheck();
+  if (await history(page).isChecked()) await history(page).uncheck();
   await next(page).click();
   await expect(page.getByRole("heading", { name: "准备好了" })).toBeVisible(DONE);
   await expect(page.getByText(/^已建好：\d{4}-\d\d-\d\d 至 \d{4}-\d\d-\d\d，\d+ 个交易日$/)).toBeVisible();
@@ -157,7 +114,7 @@ test("the user's own list where there is no data at all: read against BaoStock's
   expect(listed).toEqual(["600000.SH", expect.stringMatching(/^\d{6}\.S[HZ]$/)]);
   await page.getByLabel("股票池名称").fill("我的名单");
   await pressed(page, "建最近几年", /^1 年$/).click();
-  await page.getByRole("checkbox", { name: /^建好后在后台补齐到/ }).uncheck();
+  await history(page).uncheck();
   expect(readdirSync(fresh)).toEqual([]);
   await next(page).click();
   await expect(page.getByRole("heading", { name: "准备好了" })).toBeVisible(DONE);

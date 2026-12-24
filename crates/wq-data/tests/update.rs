@@ -253,7 +253,7 @@ fn rows_of_another_day_are_refused_and_asked_for_again() {
 #[test]
 fn answers_the_merge_has_no_use_for_are_asked_for_again() {
     let mut wrong = monthly();
-    wrong.misnamed = true;
+    wrong.misnamed = Some(i32::MAX);
     let (wrong, right) = (Exchange::of(wrong), Exchange::of(monthly()));
     let home = Home::built(&right.market, &index(), 0..5);
     let refused = wrong.update_for(&home, 9, Arc::default()).unwrap();
@@ -364,14 +364,6 @@ fn a_day_the_index_never_has_a_bar_of_makes_no_version() {
     assert_eq!(exchange.update(&home, 9).version, None);
     let done = exchange.update(&home, 10);
     assert_eq!((done.days.len(), done.indexes[CSI300], home.store().id()), (1, 1, 3));
-}
-
-const OVERRIDES: &str = "[\"600040.SH\"]\nkind = \"merger\"\nevidence = \"公告\"\nsource = \"交易所\"\n";
-
-fn override_with(home: &Home, text: &str) {
-    let path = home.root.join(wq_store::delistings::OVERRIDES);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
 }
 
 #[test]
@@ -504,6 +496,36 @@ fn an_older_version_that_does_not_read_keeps_no_update_back() {
     let done = exchange.update(&home, 9);
     assert_eq!((done.days.len(), home.span().1), (3, 9));
     assert!(Store::open(&home.root).is_ok());
+}
+
+/// The files of last year that an update only carries over are not what was written.
+#[test]
+fn a_changed_file_of_the_year_before_stops_an_update_that_leaves_it_as_it_was() {
+    let exchange = Exchange::of(monthly());
+    let flip = |path: &Path| {
+        let mut bytes = fs::read(path).unwrap();
+        *bytes.last_mut().unwrap() ^= 1;
+        fs::write(path, bytes).unwrap();
+    };
+    let cut = |path: &Path| fs::write(path, &fs::read(path).unwrap()[..100]).unwrap();
+    let remove = |path: &Path| fs::remove_file(path).unwrap();
+    for field in ["open", "volume", "amount", "turn"] {
+        for damage in [&flip as &dyn Fn(&Path), &cut, &remove] {
+            let home = Home::built(&exchange.market, &index(), 0..DAYS - 2);
+            let blocks = home.store().doc().grid[field].blocks.clone();
+            assert_eq!((blocks.len(), blocks[0].year), (2, 2025));
+            let (path, before) = (home.root.join(&blocks[0].path), files(&home.root));
+            damage(&path);
+            let failed = exchange.update_for(&home, DAYS - 1, Arc::default());
+            let Err(Failure::Merge(MergeError::Store(error))) = &failed else {
+                panic!("{field}: {failed:?}");
+            };
+            assert_eq!(error.path(), Some(&*path), "{error}");
+            assert_eq!(home.store().id(), 1);
+            let more: Vec<String> = files(&home.root).difference(&before).cloned().collect();
+            assert_eq!(more, [wq_store::TRADING_DAYS], "{field}");
+        }
+    }
 }
 
 #[test]

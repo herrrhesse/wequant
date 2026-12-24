@@ -182,7 +182,7 @@ function Extend({ since, busy, error, onStart, onCancel }: { since: string | nul
             ? "选的股票都已经在数据里，不用再下载。"
             : total.data.stocks === 0
               ? "选的范围里没有要补的股票。"
-            : `要补约 ${show(total.data.stocks)} 只股票的数据，补到 ${total.data.since ?? since}，预计${about(total.data.seconds)}。从最近的年份往前补，每补完 3 年就能用上。`}
+            : `要补约 ${show(total.data.stocks)} 只股票的数据，补到 ${total.data.since ?? since}，预计${about(total.data.seconds)}。从最近的年份往前补，每补完一段就能用上。`}
         </span>
       )}
       {error !== null && error !== undefined && <Problem error={error} />}
@@ -230,7 +230,12 @@ function History({ first, floor, floors }: { first: string | null; floor: Backfi
       ) : (
         <div className="row">
           <span className="small sub">
-            {job?.state === "succeeded" ? "更早的历史已经补齐。" : `数据从 ${first} 开始。${job?.state === "cancelled" ? "补齐已暂停，已经补上的部分保留。" : ""}`}
+            {/* A backfill that ended before the year it could go back to is not known to have got all there is. */}
+            {job?.state === "succeeded"
+              ? missing
+                ? `这次补完了，数据从 ${first} 开始。`
+                : "更早的历史已经补齐。"
+              : `数据从 ${first} 开始。${job?.state === "cancelled" ? "补齐已暂停，已经补上的部分保留。" : ""}`}
           </span>
           {missing && (
             <button

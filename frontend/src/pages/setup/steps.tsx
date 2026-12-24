@@ -2,7 +2,7 @@
 import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
 import { useCall, useCallMutation } from "../../api/client";
 import { saveText } from "../../api/files";
-import { finished } from "../../api/jobs";
+import { finished, useReadEachPiece } from "../../api/jobs";
 import type { BuildResult, OwnImported } from "../../api/types.gen";
 import { buildSpace, useFolderCheck } from "../../api/folders";
 import { FolderPicker, FolderProblem } from "../../components/FolderPicker";
@@ -21,7 +21,7 @@ import {
   SOURCE_NAMES,
   type Years,
 } from "./SetupPage";
-import { downloaded, leaving, paused } from "./carryOn";
+import { behind, downloaded, leaving, paused } from "./carryOn";
 import { BARS_EXAMPLE, SECURITIES_EXAMPLE } from "./examples";
 import { folderView, switchFirst } from "./folder";
 import { type Pick, ScopeChoice, scopeOf, useEstimate } from "./Scope";
@@ -340,7 +340,12 @@ export function HistoryStep({ ctx, back }: { ctx: Ctx; back: () => void }) {
   const { years } = ctx;
   const job = ctx.job?.kind === "data_backfill" ? ctx.job : null; // not the build before it
   const running = !!job && !finished(job);
-  const stop = historyStop(useCall("data_status", ctx.status.has_data ? {} : null).data?.scope?.member_floors);
+  useReadEachPiece(job);
+  const data = useCall("data_status", ctx.status.has_data ? {} : null);
+  const scope = data.data?.scope;
+  const stop = historyStop(scope?.member_floors);
+  // Where the data starts, by the data itself: stocks listed later have no rows from as far back as was asked for.
+  const now = data.isFetching ? null : scope;
   const resume = () =>
     void ctx.start("data_backfill", {}, "history").catch(() => undefined);
   return (
@@ -365,7 +370,9 @@ export function HistoryStep({ ctx, back }: { ctx: Ctx; back: () => void }) {
       ) : (
         <span className="small">
           {job?.state === "succeeded"
-            ? `更早的历史已经补齐到 ${stop ? stop.stop.date : "2000 年"}。`
+            ? now?.backfill_floor
+              ? `更早的历史已经补齐到 ${now.backfill_floor.date}。`
+              : `补历史做完了${now?.first_date ? `，数据从 ${now.first_date} 开始` : ""}。`
             : job?.state === "failed"
               ? ""
               : job
@@ -392,7 +399,7 @@ export function HistoryStep({ ctx, back }: { ctx: Ctx; back: () => void }) {
         </button>
       </div>
       <span className="tiny muted">
-        补全的进度在顶部状态栏和数据页也能看到，可以随时暂停和继续。
+        {behind(job)}
       </span>
     </div>
   );

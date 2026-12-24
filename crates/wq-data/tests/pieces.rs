@@ -5,9 +5,10 @@
 mod market;
 
 use serde_json::{Value, json};
-use wq_data::merge::{Histories, MergeError, Stop};
+use wq_data::merge::{Histories, MergeError, RawInput, Stop};
 use wq_store::date::parse_iso;
 use wq_store::read_version;
+use wq_store::scope::Scope;
 
 use market::*;
 /// Built from each day on, the days before it added in two merges.
@@ -51,6 +52,62 @@ fn updates_and_the_history_of_new_members_make_the_build_of_all_days() {
     let home = Home::built(&market, &index_and_list(), 0..1);
     (1..DAYS).for_each(|day| home.update(day));
     assert_same(&home, &whole, "day by day");
+}
+
+/// Twenty years of a trading day or two, most of which a merge leaves as they were. Among the stocks are some that only
+/// the first years have, new ones, long suspended ones and events. Each day comes with an update of its own; one among
+/// the years comes last (the only one of its year or not); all is derived anew, also for a stock long gone that the
+/// overrides file tells of.
+#[test]
+fn a_change_of_some_years_makes_the_build_of_all() {
+    let market = over_years();
+    let scope = index_and_list();
+    let by_day = |market| {
+        let home = Home::built(market, &scope, 0..1);
+        (1..DAYS).for_each(|day| home.update(day));
+        home
+    };
+    let whole = Home::built(&market, &scope, 0..DAYS).holds();
+    let home = by_day(&market);
+    assert_same(&home, &whole, "day by day");
+    home.rederive();
+    assert_same(&home, &whole, "derived anew");
+    for late in [8, 10, 12, 16] {
+        let home = Home::built(&market, &scope, (0..DAYS).filter(|day| *day != late));
+        let snapshots = [(market.days[late], market.snapshot(late))].into();
+        home.merge(
+            &[late],
+            RawInput {
+                snapshots,
+                ..RawInput::default()
+            },
+        );
+        assert_same(&home, &whole, &format!("day {late} at last"));
+    }
+    let delisted = OVERRIDES.replace("600040.SH", "600070.SH");
+    override_with(&home, &delisted);
+    home.rederive();
+    let told = Home::empty(&market);
+    override_with(&told, &delisted);
+    told.build(&scope, 0..DAYS);
+    assert_ne!(told.holds(), whole);
+    assert_same(&home, &told.holds(), "other overrides");
+}
+
+/// 000010.SZ is listed on the eighth day, the first of its year.
+#[test]
+fn a_new_stock_changes_no_file_of_the_years_before() {
+    let market = over_years();
+    let home = Home::built(&market, &Scope::every_stock(), 0..7);
+    let before = home.store().doc().grid.clone();
+    home.update_alone(7);
+    let store = home.store();
+    assert_eq!(store.codes().last().map(String::as_str), Some("000010.SZ"));
+    for (field, grid) in &store.doc().grid {
+        let blocks = &before[field].blocks;
+        assert_eq!(&grid.blocks[..blocks.len()], &blocks[..], "{field}");
+        assert_eq!(grid.blocks.len(), blocks.len() + 1);
+    }
 }
 
 /// A list's updates read its stocks' histories. On the twelfth day neither has a row.

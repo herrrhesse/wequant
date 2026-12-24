@@ -11,7 +11,7 @@ use wq_store::{Security, Store};
 use crate::derive::overrides::Loaded;
 
 use super::error::{Result, Stop};
-use super::grid::Grids;
+use super::grid::{Grids, Onto};
 use super::{Base, Merged, Plan, Written, conclude, derived_with, indexes, joining, members, stored_factors};
 
 /// Whether store's derived fields were computed with the program's rules and the overrides file as they are now. An
@@ -28,7 +28,12 @@ pub fn rederive(store: &Store) -> Result<Plan> {
     let overrides = Loaded::read(store.root()).map_err(|e| Stop::Overrides { problem: e.0 })?;
     let (calendar, axis) = (store.calendar().to_vec(), store.codes().to_vec());
     let every: Vec<usize> = (0..calendar.len()).collect();
-    let grids = Grids::read(store, &every, calendar.len(), axis.len())?;
+    let onto = Onto {
+        rows: &every,
+        calendar: &calendar,
+        cols: axis.len(),
+    };
+    let grids = Grids::read(store, onto)?;
     let merged = Merged {
         securities: store.securities()?.to_vec(),
         factors: stored_factors(store, axis.len())?,

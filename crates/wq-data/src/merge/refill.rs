@@ -18,7 +18,7 @@ use crate::derive::overrides::Loaded;
 
 use super::detect::{self, Merged as Checked};
 use super::error::{Result, Stop};
-use super::grid::Grids;
+use super::grid::{Cells as _, Grids, Onto};
 use super::issues::{self, issue};
 use super::securities::Spans;
 use super::snapshot::{self, Bar, Row, Status};
@@ -73,7 +73,12 @@ impl<'a> Refill<'a> {
         }
         let axis = store.codes().to_vec();
         let rows: Vec<usize> = (0..calendar.len()).collect();
-        let grids = Grids::read(store, &rows, calendar.len(), axis.len())?;
+        let onto = Onto {
+            rows: &rows,
+            calendar: &calendar,
+            cols: axis.len(),
+        };
+        let grids = Grids::read(store, onto)?;
         Ok(Refill {
             store,
             source: format!("baostock@{client}"),

@@ -455,29 +455,34 @@ fn a_login_taken_twice_ends_a_build_without_a_wait() {
 
 /// Another version of BaoStock's answers: the next build asks for that one alone.
 #[test]
-fn a_history_with_other_fields_is_asked_for_again() {
-    let garbled = Exchange::of(Market {
-        garbled: Some("600030.SH"),
+fn a_stock_s_answer_with_other_fields_is_asked_for_again() {
+    let (garbled, misfactored) = (Some("600030.SH"), Some("600030.SH"));
+    let history = Market { garbled, ..monthly() };
+    let factors = Market {
+        misfactored,
         ..monthly()
-    });
-    let home = Home::empty(&garbled.market);
-    let refused = garbled.build_for(&home, T, &index(), Arc::<Listener>::default());
-    assert!(matches!(refused, Err(Failure::Rejected(_))), "{refused:?}");
-    let had = stocks_asked(&garbled, 0);
-    let exchange = Exchange::of(monthly());
-    exchange
-        .build_for(&home, T, &index(), Arc::<Listener>::default())
-        .unwrap();
-    let now = stocks_asked(&exchange, 0);
-    let again: Vec<_> = had.keys().filter(|key| now.contains_key(*key)).collect();
-    assert_eq!(again, [&format!("{HISTORIES} sh.600030")]);
+    };
+    for (market, method) in [(history, HISTORIES), (factors, "query_adjust_factor")] {
+        let garbled = Exchange::of(market);
+        let home = Home::empty(&garbled.market);
+        let refused = garbled.build_for(&home, T, &index(), Arc::<Listener>::default());
+        assert!(matches!(refused, Err(Failure::Rejected(_))), "{method}: {refused:?}");
+        let had = stocks_asked(&garbled, 0);
+        let exchange = Exchange::of(monthly());
+        exchange
+            .build_for(&home, T, &index(), Arc::<Listener>::default())
+            .unwrap();
+        let now = stocks_asked(&exchange, 0);
+        let again: Vec<_> = had.keys().filter(|key| now.contains_key(*key)).collect();
+        assert_eq!(again, [&format!("{method} sh.600030")]);
+    }
 }
 
 /// Refused before the first stock.
 #[test]
 fn index_bars_with_other_fields_are_asked_for_again() {
     let misnamed = Exchange::of(Market {
-        misnamed: true,
+        misnamed: Some(i32::MAX),
         ..monthly()
     });
     let home = Home::empty(&misnamed.market);

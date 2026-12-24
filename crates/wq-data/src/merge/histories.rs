@@ -26,7 +26,7 @@ use crate::derive::overrides::Loaded;
 
 use super::error::{Result, Stop};
 use super::factors::{Around, Published};
-use super::grid::{Grids, Pieces, Place};
+use super::grid::{Grids, Onto, Pieces, Place};
 use super::members::Span;
 use super::scope::{Wanted, due, owed};
 use super::{
@@ -459,7 +459,12 @@ impl<'a> Histories<'a> {
         let rows: Vec<usize> = stored
             .map(|day| calendar.binary_search(day).expect("a day of both"))
             .collect();
-        Ok(Grids::with(self.store, &rows, (calendar.len(), cols), pieces)?)
+        let onto = Onto {
+            rows: &rows,
+            calendar,
+            cols,
+        };
+        Ok(Grids::with(self.store, onto, pieces)?)
     }
 
     /// The version's index bars with those of the days; the issues of the rows dropped.

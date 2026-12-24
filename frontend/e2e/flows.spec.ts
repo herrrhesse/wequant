@@ -1296,7 +1296,7 @@ test.describe("first-run setup", () => {
     await page.getByRole("button", { name: /^沪深全部/ }).click();
     await page.getByRole("button", { name: "下一步" }).click();
     const asked = { kind: "data_build", request: { years: 1, scope: { all: true, indexes: [], stocks: [] }, pool_name: null } };
-    expect(starts).toEqual([asked]);
+    await expect.poll(() => starts).toEqual([asked]);
     await withDownloads(page);
 
     const pauseAndGoBack = async (at: Page) => {
@@ -1603,7 +1603,7 @@ test.describe("data scope, layered data", () => {
     expect(((await (await page.request.post("api/jobs_list", { data: {} })).json()).jobs as { kind: string }[]).some((j) => j.kind === "data_extend")).toBe(false);
     await expect(card).toContainText("沪深全部已补到 2024-09-23，更早的部分还没补。");
     await card.getByRole("button", { name: "继续扩大（补到 2023-01-02）" }).click();
-    expect(starts.at(-1)).toEqual({ kind: "data_extend", request: { scope: { all: true, indexes: [], stocks: [] }, pool_name: null } });
+    await expect.poll(() => starts.at(-1)).toEqual({ kind: "data_extend", request: { scope: { all: true, indexes: [], stocks: [] }, pool_name: null } });
     await expect(page.getByRole("status", { name: "扩大数据范围", exact: true })).toBeVisible();
     await expect(page.locator(".statusbar")).not.toContainText("继续扩大");
   });
@@ -1664,7 +1664,7 @@ test.describe("data scope, 沪深300 only", () => {
     await choices.getByRole("button", { name: /^沪深全部/ }).click();
     await expect(card.getByRole("status", { name: "扩大范围的预计耗时" })).toContainText("补到 2023-01-02");
     await card.getByRole("button", { name: "开始扩大" }).click();
-    expect(starts.at(-1)).toEqual({ kind: "data_extend", request: { scope: { all: true, indexes: [], stocks: [] }, pool_name: null } });
+    await expect.poll(() => starts.at(-1)).toEqual({ kind: "data_extend", request: { scope: { all: true, indexes: [], stocks: [] }, pool_name: null } });
     const bar = page.getByRole("status", { name: "扩大数据范围", exact: true });
     await expect(bar).toContainText("沪深全部 2024–2026 年");
     await expect(bar).toContainText("30%");
