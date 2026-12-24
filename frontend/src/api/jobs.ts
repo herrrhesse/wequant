@@ -3,7 +3,7 @@
 // IPC transport follows it instead (transport.ts). A job belongs to a data folder: a page shows those of the folder in
 // use only, but for the status bar's line about another one's.
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useCall } from "./client";
 import { call, withToken } from "./http";
 import { current, finished, isHere, stoppedFor } from "./jobstate";
@@ -150,13 +150,35 @@ export function useReadEachPiece(job: JobInfo | null) {
   }, [id, year, day, client]);
 }
 
-/** The jobs known to have ended, and those of them that had before the page was loaded; null: none listed yet. */
-let ended: Set<number> | null = null;
-let past: ReadonlySet<number> | null = null;
+/** What the pages know of the jobs that ended. It is kept from page to page, so outside of their state, and found out only
+ * once a page is drawn: what is drawn by it reads it with useNoted, which draws again as it changes. */
+interface Noted {
+  /** The jobs that had ended before the page was loaded; null: none listed yet. */
+  past: ReadonlySet<number> | null;
+  /** The updates that had ended when the data were read to be up to date, or were gone back from. */
+  over: ReadonlySet<number>;
+}
+let noted: Noted = { past: null, over: new Set() };
+const drawn = new Set<() => void>();
+function note(more: Partial<Noted>) {
+  noted = { ...noted, ...more };
+  for (const again of drawn) again();
+}
+const watch = (again: () => void) => {
+  drawn.add(again);
+  return () => void drawn.delete(again);
+};
+const useNoted = () => useSyncExternalStore(watch, () => noted);
 
-/** Whether the job ended since the page was loaded (WeQuant opened): what it did is still to be said, also to a user who
- * was on another page meanwhile. */
-export const justEnded = (job: JobInfo) => finished(job) && past !== null && !past.has(job.id);
+/** Whether a job ended since the page was loaded (WeQuant opened): what it did is still to be said, also to a user who was
+ * on another page meanwhile. */
+export function useJustEnded(): (job: JobInfo) => boolean {
+  const { past } = useNoted();
+  return (job) => finished(job) && past !== null && !past.has(job.id);
+}
+
+/** The jobs known to have ended; null: none listed yet. Only useReadAgain's effect goes by it. */
+let ended: ReadonlySet<number> | null = null;
 
 /** When a job of the data folder in use has ended, in any way, every page reads the data again: each part it committed is
  * a new data version. From the list, which is read again whenever a job followed ends and on every page: so it is
@@ -169,25 +191,34 @@ export function useReadAgain(jobs: JobInfo[] | undefined, here: string | null) {
     const before = ended;
     const now = jobs.filter(finished);
     ended = new Set([...(before ?? []), ...now.map((j) => j.id)]);
-    past ??= ended;
+    if (!noted.past) note({ past: ended });
     if (before && now.some((j) => !before.has(j.id) && isHere(j, here) && j.kind !== "backtest"))
       readAgain(client);
   }, [jobs, here, client]);
 }
 
-/** The updates that had ended when the data were read to be up to date. */
-const caughtUp = new Set<number>();
-
-/** Whether the update left no day to be had: once there is one again, a day later, what it did is no news any more. */
-export const leftNothing = (update: JobInfo) => caughtUp.has(update.id);
-
-/** Notes which updates left nothing, on every page. jobs: the data folder in use's; due: whether it has days to update. */
-export function useCaughtUp(jobs: JobInfo[], due: boolean | null | undefined) {
+/** On every page: whether what an update did is no news any more once there are days to update. It left none, and these
+ * are new ones; or the data are not those it made. jobs: the data folder in use's; due: whether it has days to update;
+ * backFrom: the version gone back from. */
+export function useOver(jobs: JobInfo[], due: boolean | null | undefined, backFrom: number | null): (update: JobInfo) => boolean {
+  const { over } = useNoted();
+  const end = () => {
+    const more = jobs.filter((j) => j.kind === "data_update" && finished(j) && !noted.over.has(j.id));
+    if (more.length > 0) note({ over: new Set([...noted.over, ...more.map((j) => j.id)]) });
+  };
   useEffect(() => {
-    if (due === false) for (const j of jobs) if (j.kind === "data_update" && finished(j)) caughtUp.add(j.id);
+    if (due === false) end();
   });
+  // Only when it is gone back: an update after that which fails, and so leaves the data as they are, is news.
+  useEffect(() => {
+    if (backFrom !== null) end();
+  }, [backFrom]);
+  return (update) => over.has(update.id);
 }
 
 /** The update that ended since the page was loaded and the jobs that stopped for it and did not go on, on every page
  * (jobstate.ts). */
-export const useStoppedFor = (jobs: JobInfo[] | undefined, here: string | null) => (jobs && past ? stoppedFor(jobs, here, past) : null);
+export function useStoppedFor(jobs: JobInfo[] | undefined, here: string | null) {
+  const { past } = useNoted();
+  return jobs && past ? stoppedFor(jobs, here, past) : null;
+}
