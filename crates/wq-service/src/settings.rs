@@ -83,7 +83,8 @@ pub fn moving(file: &Path) -> Option<Moving> {
     moving_in(&load(file))
 }
 
-/// Notes that the data root begins to move.
+/// Notes that the data root begins to move. The settings name it as the note does from now on: written another way, by
+/// hand, it would be taken for another folder, and the data not be found at its new place.
 pub fn begin_moving(file: &Path, moving: &Moving) -> Result<(), NotWritten> {
     let way = [
         ("from", moving.from.as_str().into()),
@@ -92,6 +93,9 @@ pub fn begin_moving(file: &Path, moving: &Moving) -> Result<(), NotWritten> {
     ];
     let way = way.map(|(name, value)| (name.to_string(), value));
     change(file, |mut settings| {
+        if text(settings.get(HOME)).is_some() {
+            settings.insert(HOME.into(), moving.from.as_str().into());
+        }
         settings.insert(RELOCATING.into(), JsonValue::Object(Object::from_iter(way)));
         settings
     })
@@ -144,34 +148,52 @@ mod tests {
     use super::*;
     use crate::files::tests::folder;
 
-    /// The settings with a note of a way whose data has got its new name; home, and the note's two places.
-    fn noted(name: &str, home: &str) -> (std::path::PathBuf, [String; 3]) {
+    /// The settings with a note of a way to a folder that holds data, or not yet; the note's two places.
+    fn noted(name: &str, there: bool) -> (std::path::PathBuf, [String; 2]) {
         let base = folder(&format!("settings-{name}"));
-        let at = |name: &str| base.join(name).to_string_lossy().into_owned();
-        fs::create_dir_all(base.join("new")).unwrap();
-        fs::write(base.join("new/manifest.json"), "{}").unwrap();
-        let (file, places) = (base.join("settings.json"), [at(home), at("old"), at("new")]);
+        let places = ["old", "new"].map(|name| base.join(name).to_string_lossy().into_owned());
+        if there {
+            fs::create_dir_all(base.join("new")).unwrap();
+            fs::write(base.join("new/manifest.json"), "{}").unwrap();
+        }
+        let file = base.join("settings.json");
         let moving = Moving {
-            from: places[1].clone(),
-            to: places[2].clone(),
+            from: places[0].clone(),
+            to: places[1].clone(),
             renamed: true,
         };
-        use_home(&file, &places[0]).unwrap();
         begin_moving(&file, &moving).unwrap();
         (file, places)
     }
 
+    fn name_home(file: &Path, home: &str) {
+        change(file, |mut settings| {
+            settings.insert(HOME.into(), home.into());
+            settings
+        })
+        .unwrap();
+    }
+
     #[test]
     fn a_note_tells_of_the_data_in_use_alone() {
-        let (file, [_, _, new]) = noted("in-use", "old");
+        let (file, [old, new]) = noted("in-use", true);
+        name_home(&file, &old);
         assert_eq!(configured_home(&file), Some(new));
-        let (file, [home, ..]) = noted("another", "another");
-        assert_eq!(configured_home(&file), Some(home));
+        name_home(&file, "another");
+        assert_eq!(configured_home(&file).as_deref(), Some("another"));
+    }
+
+    /// Else the default would be taken for the user's choice.
+    #[test]
+    fn data_at_the_default_place_that_stays_there_is_not_named() {
+        let (file, _) = noted("default", false);
+        settled(&file).unwrap();
+        assert_eq!((configured_home(&file), moving(&file)), (None, None));
     }
 
     #[test]
     fn a_folder_that_is_chosen_ends_the_way_of_the_last_one() {
-        let (file, [old, ..]) = noted("chosen", "old");
+        let (file, [old, _]) = noted("chosen", true);
         use_home(&file, &old).unwrap();
         assert_eq!((configured_home(&file), moving(&file)), (Some(old), None));
     }

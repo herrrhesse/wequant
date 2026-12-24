@@ -180,20 +180,27 @@ pub fn protected<'a>(folder: &Path, protected: &'a [PathBuf]) -> Option<&'a Path
 }
 
 fn within(inner: &Path, outer: &Path, fold_case: bool) -> bool {
-    let parts = |path: &Path| -> Vec<String> {
-        lexical(path)
-            .components()
-            .map(|c| {
-                let part = c.as_os_str().to_string_lossy();
-                if fold_case {
-                    part.to_lowercase()
-                } else {
-                    part.into_owned()
-                }
-            })
-            .collect()
-    };
-    parts(inner).starts_with(&parts(outer))
+    parts(inner, fold_case).starts_with(&parts(outer, fold_case))
+}
+
+/// Whether both name one folder, as [`protected`] compares them: D:\Data is d:\data, as a user may choose it later.
+pub(crate) fn same(one: &str, other: &str) -> bool {
+    let [one, other] = [one, other].map(|path| parts(Path::new(path), cfg!(windows)));
+    one == other
+}
+
+fn parts(path: &Path, fold_case: bool) -> Vec<String> {
+    lexical(path)
+        .components()
+        .map(|c| {
+            let part = c.as_os_str().to_string_lossy();
+            if fold_case {
+                part.to_lowercase()
+            } else {
+                part.into_owned()
+            }
+        })
+        .collect()
 }
 
 /// Why it cannot be told what a folder holds.
@@ -351,6 +358,19 @@ mod tests {
         assert!(within(Path::new("/home/a/.config/io.x/data"), outer, false));
         assert!(!within(Path::new("/home/a/.config/io.x2"), outer, false));
         assert!(!within(Path::new("/home/a/.config"), outer, false));
+    }
+
+    #[test]
+    fn one_folder_is_known_however_it_is_written() {
+        for written in ["/home/a/data/", "/home/a/./data", "/home/b/../a/data/."] {
+            assert!(same(written, "/home/a/data"), "{written}");
+        }
+        for other in ["/home/a/data2", "/home/a", "/home/a/data/raw"] {
+            assert!(!same(other, "/home/a/data"), "{other}");
+        }
+        for (one, other) in [("/home/a/Data", "/home/a/data"), (r"D:\a/data", r"d:\a\data")] {
+            assert_eq!(same(one, other), cfg!(windows), "{one}");
+        }
     }
 
     #[test]

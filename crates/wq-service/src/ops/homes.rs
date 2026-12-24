@@ -216,7 +216,8 @@ fn stays(home: &Path, context: &Context) -> Answer<()> {
         .map(|queue| queue.unfinished())
         .unwrap_or_default();
     let home = shown(home);
-    let leaves = |job: &JobInfo| job.kind == "data_relocate" && job.home.as_ref() == Some(&home);
+    let leaves =
+        |job: &JobInfo| job.kind == "data_relocate" && job.home.as_ref().is_some_and(|at| folders::same(at, &home));
     if !jobs.iter().any(leaves) {
         return Ok(());
     }

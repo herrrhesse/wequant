@@ -22,7 +22,7 @@ use super::labels::JOB_KINDS;
 use super::update::refused;
 use crate::error::{Closed, closed, not_written};
 use crate::files::{NotWritten, Why, failure};
-use crate::folders::{Holds, holds, normalized};
+use crate::folders::{Holds, holds, normalized, same};
 use crate::jobs::gate::{Closed as Shut, Whom};
 use crate::jobs::{Committing, Job, Progress, Queue};
 use crate::json::JsonValue;
@@ -302,7 +302,10 @@ fn has_data(from: &Path) -> Answer<()> {
 fn no_job_in(to: &Path, queue: &Queue) -> Answer<()> {
     let to = shown(to);
     let jobs = queue.unfinished();
-    let Some(job) = jobs.iter().find(|job| job.home.as_ref() == Some(&to)) else {
+    let Some(job) = jobs
+        .iter()
+        .find(|job| job.home.as_ref().is_some_and(|home| same(home, &to)))
+    else {
         return Ok(());
     };
     let known = JOB_KINDS.iter().find(|(kind, ..)| *kind == job.kind);

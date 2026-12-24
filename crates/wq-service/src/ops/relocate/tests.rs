@@ -99,7 +99,7 @@ impl World {
     }
 
     fn to(&self) -> PathBuf {
-        self.base.join("there/data")
+        self.base.join("there").join("data")
     }
 
     fn settings(&self) -> PathBuf {
@@ -242,10 +242,14 @@ fn record(world: &World, id: i64, state: &str) {
     record_of(world, id, state, ("data_backfill", json!({})));
 }
 
-fn record_of(world: &World, id: i64, state: &str, (kind, request): (&str, Value)) {
+fn record_of(world: &World, id: i64, state: &str, what: (&str, Value)) {
+    record_at(world, id, state, what, &shown(&world.from()));
+}
+
+fn record_at(world: &World, id: i64, state: &str, (kind, request): (&str, Value), home: &str) {
     let ended = (state == "succeeded").then_some("2026-12-13T00:01:00+00:00");
     let job = json!({
-        "id": id, "kind": kind, "home": world.from(), "request": request, "state": state, "position": null,
+        "id": id, "kind": kind, "home": home, "request": request, "state": state, "position": null,
         "stage": "start", "fraction": 0.5, "params": {}, "error": null, "created_at": "2026-12-13T00:00:00+00:00",
         "started_at": "2026-12-13T00:00:00+00:00", "ended_at": ended, "seq": 3,
     });
@@ -310,6 +314,36 @@ fn cut_short_anywhere_the_data_is_whole_at_one_place_with_its_jobs() {
                 world.go(&app, how).unwrap();
                 assert_eq!(world.home(&app), world.to(), "{how:?} {steps}");
             }
+            if done.is_some() {
+                break;
+            }
+        }
+    }
+}
+
+/// As a user may write it by hand: else a power cut once the folder has its new name leaves it unfound there.
+#[test]
+fn the_data_is_found_however_the_settings_write_its_folder() {
+    let mut written = vec!["data/", "./data", "data/../data/."];
+    if cfg!(windows) {
+        written.extend(["data\\", "DATA", ".\\data/"]);
+    }
+    for (written, how) in written.iter().flat_map(|written| HOWS.map(|how| (written, how))) {
+        for steps in 0.. {
+            let world = World::new("written");
+            let home = format!("{}/{written}", shown(&world.base));
+            put(&world.settings(), &json!({"home": home}).to_string());
+            record_at(&world, 1, "succeeded", ("data_backfill", json!({})), &home);
+            let app = world.open();
+            let done = cut_after(steps, || world.go(&app, how).unwrap());
+            drop(app);
+            let app = world.open();
+            let (home, job) = (world.home(&app), show(&app, 1));
+            let at = job["home"].as_str().unwrap();
+            assert!(
+                same(at, &shown(&home)),
+                "{written} {how:?} {steps}: the job done before is at {at}"
+            );
             if done.is_some() {
                 break;
             }
@@ -537,7 +571,8 @@ fn what_a_move_leaves_at_the_old_place_is_told_with_why() {
     })));
     let done = world.go(&app, How::Moved).unwrap();
     MEANWHILE.set(None);
-    let paths = ["raw/baostock/day.parquet", "raw/new"].map(|path| world.from().join(path));
+    let paths = [&["raw", "baostock", "day.parquet"][..], &["raw", "new"]];
+    let paths = paths.map(|parts| world.from().join(PathBuf::from_iter(parts)));
     assert_eq!(done["left_behind"], json!(paths));
     let why = |path, why: &str| json!({"path": path, "why": why});
     assert_eq!(
@@ -754,6 +789,30 @@ fn the_jobs_of_the_data_go_along_and_those_of_another_folder_stay() {
     }
 }
 
+/// On Windows the same folder may have been chosen again since, with other capitals.
+#[test]
+fn the_jobs_go_along_however_the_folder_was_written_when_they_were_started() {
+    let world = World::new("jobs-written");
+    let app = world.open_with(find);
+    let [ends, works, waits] = [(); 3].map(|()| queued(&app, "data_build"));
+    let stop = |id| {
+        call_in(&app, "jobs_cancel", json!({"id": id})).unwrap();
+        ended(&app, id);
+    };
+    stop(ends);
+    let way = Moving {
+        from: format!("{}/.", shown(&world.from())),
+        to: shown(&world.to()),
+        renamed: true,
+    };
+    app.jobs.as_ref().unwrap().go_on_at(&way);
+    for id in [ends, works, waits] {
+        assert_eq!(show(&app, id)["home"], json!(world.to()));
+    }
+    stop(waits);
+    stop(works);
+}
+
 /// Also after a power cut that comes before it starts.
 #[test]
 fn the_record_of_a_job_that_waits_names_the_new_place() {
@@ -883,6 +942,31 @@ fn another_folder_is_not_chosen_while_the_one_in_use_is_to_go_somewhere_else() {
     call_in(&app, "jobs_cancel", json!({"id": moves})).unwrap();
     assert_eq!(choose().unwrap()["previous"], json!(world.from()));
     call_in(&app, "jobs_cancel", json!({"id": first})).unwrap();
+}
+
+/// D:\Data and d:\data are one folder there: its jobs are found by either.
+#[cfg(windows)]
+#[test]
+fn the_jobs_of_a_folder_are_found_by_its_name_in_other_capitals() {
+    let (world, other) = (World::new("capitals"), World::new("capitals-other"));
+    let app = world.open_with(find);
+    let first = queued(&app, "data_build");
+    let moves = world.start(&app, How::Copied);
+    let written = world.base.join("DATA");
+    put(&world.settings(), &json!({"home": written}).to_string());
+    let change = json!({"action": "mark_bad", "version": 1, "state": ""});
+    for (name, request) in [
+        ("data_use_home", json!({"path": other.from()})),
+        ("data_version_change", change),
+    ] {
+        let refused = call_in(&app, name, request).unwrap_err();
+        assert_eq!(code(&refused), "store_busy", "{name}");
+    }
+    let refused = no_job_in(&written, app.jobs.as_ref().unwrap()).unwrap_err();
+    assert_eq!(refused.detail[0].code, "store_busy");
+    for id in [moves, first] {
+        call_in(&app, "jobs_cancel", json!({"id": id})).unwrap();
+    }
 }
 
 #[test]

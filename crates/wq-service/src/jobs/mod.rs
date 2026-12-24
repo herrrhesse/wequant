@@ -42,6 +42,7 @@ use record::{KEPT, Records};
 
 use crate::error::not_written;
 use crate::files::{NotWritten, failure};
+use crate::folders::same;
 use crate::json::{JsonValue, Object};
 use crate::lock::{Lock, NotLocked};
 use crate::models::{ErrorBody, JobInfo, JobState};
@@ -233,7 +234,7 @@ impl Queue {
     pub(crate) fn without_jobs_in(self: &Arc<Self>, home: &str, busy: fn() -> ErrorBody) -> Answer<Option<Between>> {
         let of_others = {
             let live = self.live();
-            if live.jobs.iter().any(|entry| entry.job.home == home) {
+            if live.jobs.iter().any(|entry| same(&entry.job.home, home)) {
                 return Err(busy());
             }
             !live.jobs.is_empty()
@@ -247,7 +248,7 @@ impl Queue {
     /// The data gets another place, so its jobs go on there, those not finished before anything else looks at them.
     pub(crate) fn go_on_at(&self, Moving { from, to, .. }: &Moving) {
         self.change(|live| {
-            for entry in live.jobs.iter_mut().filter(|entry| entry.job.home == *from) {
+            for entry in live.jobs.iter_mut().filter(|entry| same(&entry.job.home, from)) {
                 entry.job.home.clone_from(to);
                 entry.job.seq += 1;
                 entry.context.home = Some(to.into());
@@ -255,7 +256,7 @@ impl Queue {
                 live.news.push(job_info(&entry.job));
             }
             let finished = live.finished.iter_mut().map(|finished| &mut finished.job);
-            for job in finished.filter(|job| job.home == *from) {
+            for job in finished.filter(|job| same(&job.home, from)) {
                 job.home.clone_from(to);
             }
         });
@@ -300,7 +301,7 @@ impl Queue {
     /// The records of the jobs done, and of those another start of WeQuant left, name the data's new place.
     fn follow(&self, Moving { from, to, .. }: &Moving) {
         for id in self.records.ids().unwrap_or_default() {
-            if let Some(job) = self.records.read(id).filter(|job| job.home == *from) {
+            if let Some(job) = self.records.read(id).filter(|job| same(&job.home, from)) {
                 let _ = self.records.save(&Job {
                     home: to.clone(),
                     ..job
