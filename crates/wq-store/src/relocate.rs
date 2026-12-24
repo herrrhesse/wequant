@@ -1,5 +1,5 @@
-//! Moving or copying a data directory to another place (docs/app-format.md, 换位置). A copy is marked as unfinished
-//! until every file of it was read back and is the same, and manifest.json comes last; only then is the data used from
+//! Moving or copying a data directory to another place (docs/app-format.md, 换位置). A copy is marked until it is used,
+//! and manifest.json comes last, once every file of it was read back and is the same; only then is the data used from
 //! there, and only after that does a move delete the old files. Cut short anywhere, one of the two places is whole and
 //! the one in use, and a copy to the same folder goes on.
 
@@ -19,7 +19,7 @@ use crate::lock::{READERS, WRITE_LOCK, WriteLock};
 use crate::read::{MANIFEST, VERSIONS, parse_format};
 use crate::write::{sync_dir, write_atomic};
 
-/// In a folder that a copy goes into, until it is whole.
+/// In a folder that a copy goes into, until the data is used from there: what has it can be copied over.
 pub const MARK: &str = "relocating.json";
 const MARK_FORMAT: u32 = 1;
 /// What is saved without the write lock, at any time: it is copied last, while nothing is saved.
@@ -94,6 +94,7 @@ struct Mark {
 pub fn relocate(from: &Path, to: &Path, moving: bool, host: &mut dyn Host) -> Result<Relocated> {
     check(from, to)?;
     let mut lock = Some(WriteLock::acquire(from, Duration::ZERO)?);
+    in_use(from)?;
     let (files, bytes) = size(from)?;
     let mut done = Relocated {
         files,
@@ -124,6 +125,7 @@ pub fn relocate(from: &Path, to: &Path, moving: bool, host: &mut dyn Host) -> Re
         let _ = copy.undo(); // what stays is marked
         return Err(error);
     }
+    let _ = in_use(to); // else the caller does, once it knows how the switch ended
     let _ = copy.catch_up(); // the new place is in use: what was not caught up is still at the old one
     if moving {
         done.left_behind = copy.clear(lock);
@@ -167,11 +169,18 @@ pub fn obstacle(from: &Path, to: &Path) -> Result<Option<Obstacle>> {
     Ok((!free).then_some(Obstacle::NotEmpty))
 }
 
-/// The data directory that root is an unfinished copy of; None for any other folder.
+/// Take away the mark of a copy that is whole: the data is used from there, and never copied over from now on.
+pub fn in_use(root: &Path) -> Result<()> {
+    remove(&root.join(MARK))?;
+    let _ = sync_dir(root); // some network drives cannot
+    Ok(())
+}
+
+/// The data directory that root is a copy of, not finished, or whole with manifest.json and never used; None for any
+/// other folder.
 pub fn copy_of(root: &Path) -> Result<Option<PathBuf>> {
     let path = root.join(MARK);
     match fs::read(&path) {
-        Ok(_) if root.join(MANIFEST).exists() => Ok(None),
         Ok(text) => {
             let mark: Mark = parse_format(&path, &text, "mark of an unfinished copy", MARK_FORMAT)?;
             Ok(Some(mark.from))
@@ -254,6 +263,7 @@ impl Copy {
             taken: BTreeMap::new(),
         };
         copy.mark()?;
+        remove(&to.join(MANIFEST))?; // an earlier copy's: it is not whole while files change
         Ok(copy)
     }
 
@@ -311,9 +321,6 @@ impl Copy {
             self.taken.insert(MANIFEST.into(), Taken { found: file, sha256 });
             self.compare([&PathBuf::from(MANIFEST)].into_iter(), &mut |_| true)?;
         }
-        cut_here();
-        remove(&self.to.join(MARK))?;
-        let _ = sync_dir(&self.to);
         cut_here();
         Ok(())
     }
@@ -394,9 +401,6 @@ impl Copy {
 
     /// Remove the copy, the mark last; what the user has put there stays.
     fn undo(self) -> Result<()> {
-        if is_gone(&self.to.join(MARK)) {
-            self.mark()?; // else it stays: a full disk takes no new one
-        }
         remove(&self.to.join(MANIFEST))?;
         let copied: BTreeSet<PathBuf> = listed(&self.from)?.into_iter().map(|(path, _)| path).collect();
         for (path, _) in listed(&self.to)? {
@@ -505,11 +509,11 @@ fn folders(root: &Path) -> Result<Vec<PathBuf>> {
     Ok(all)
 }
 
-/// Whether path, in a data directory, is of what passes: a lock, a half-written file or the mark.
+/// Whether path, in a data directory, is of what passes: a lock or a half-written file.
 fn is_passing(path: &Path) -> bool {
     let text = relative(Path::new(""), path);
     match text.split('/').collect::<Vec<_>>()[..] {
-        [name] if [WRITE_LOCK, ".settings.lock", MARK].contains(&name) => true,
+        [WRITE_LOCK | ".settings.lock"] => true,
         ["strategies", _, WRITE_LOCK] => true,
         [READERS, name] => id_of(name, ".lock").is_some(),
         [TMP, name] => is_temporary(name),

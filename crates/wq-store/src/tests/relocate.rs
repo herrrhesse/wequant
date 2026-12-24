@@ -8,7 +8,7 @@ use super::*;
 use serde_json::json;
 
 use crate::WriteLock;
-use crate::relocate::{Host, MARK, Obstacle, Relocated, Step, copy_of, obstacle, relocate, size, whereabouts};
+use crate::relocate::{Host, MARK, Obstacle, Relocated, Step, in_use, obstacle, relocate, size, whereabouts};
 
 thread_local! {
     /// How many more steps the thread takes before the power goes.
@@ -221,7 +221,8 @@ fn the_data_is_at_the_new_place_whole_and_a_move_leaves_nothing() {
         drop(file);
         let mine = "readers/notes.txt"; // no reader's lock
         put(&world.from().join(mine), "");
-        let before = files_of(&world.from());
+        let mut before = files_of(&world.from());
+        before.remove(Path::new(MARK));
         let done = world.go(how).unwrap();
         assert_eq!(held(&world.to()), whole(), "{how:?}");
         assert!(world.to().join(mine).exists());
@@ -266,15 +267,8 @@ fn cut_short_anywhere_one_place_is_whole_and_in_use_and_doing_it_again_ends_it()
                     assert_eq!(held(&from), whole(), "deleted in part, and still looks whole: {at}");
                 }
                 if world.in_use() == from {
-                    match obstacle(&from, &to).unwrap() {
-                        None => {
-                            world.go(how).unwrap();
-                            assert_eq!(world.in_use(), to, "{at}");
-                        }
-                        // whole, but the settings did not know yet
-                        Some(why) => assert_eq!((why, copy_of(&to).unwrap()), (Obstacle::NotEmpty, None), "{at}"),
-                    }
-                    assert_eq!(held(&to), whole(), "{at}");
+                    world.go(how).unwrap();
+                    assert_eq!((world.in_use(), held(&to)), (to, whole()), "{at}");
                 }
                 steps += 1;
             }
@@ -316,7 +310,7 @@ fn a_copy_that_is_stopped_leaves_both_places_as_they_were() {
 }
 
 #[test]
-fn a_copy_cut_short_while_it_is_taken_back_goes_on_or_is_whole() {
+fn a_copy_cut_short_while_it_is_taken_back_goes_on() {
     for stopped in [false, true] {
         for steps in 0.. {
             let world = World::new("taken-back-cut");
@@ -334,10 +328,53 @@ fn a_copy_cut_short_while_it_is_taken_back_goes_on_or_is_whole() {
                 break;
             }
             assert_eq!((held(&world.from()), world.in_use()), (whole(), world.from()));
-            if obstacle(&world.from(), &world.to()).unwrap().is_none() {
-                world.go(How::Copy).unwrap();
-            }
+            world.go(How::Copy).unwrap();
             assert_eq!(held(&world.to()), whole(), "{steps}");
+        }
+    }
+}
+
+/// Cut short after its manifest.json and before the settings.
+fn whole_and_never_used() -> World {
+    let mut copies = (SOME..).map(|steps| {
+        let world = World::new("never-used");
+        assert!(cut_after(steps, || world.go(How::Copy)).is_none());
+        world
+    });
+    let world = copies.find(|world| world.to().join("manifest.json").exists()).unwrap();
+    assert_eq!(world.in_use(), world.from());
+    world
+}
+
+/// So it can be used as it is, whatever happens to a copy that goes over an earlier one.
+#[test]
+fn a_copy_that_has_its_manifest_is_whole() {
+    let newer = [
+        ("versions/2.json", "newer version"),
+        ("manifest.json", "newer manifest"),
+    ];
+    let mut now = whole();
+    now.extend(newer.map(|(path, text)| (path.to_string(), text.to_string())));
+    for fails in [false, true] {
+        for steps in 0.. {
+            let world = whole_and_never_used();
+            newer
+                .iter()
+                .for_each(|(path, text)| put(&world.from().join(path), text));
+            let mut app = world.app(Box::new(|_| true));
+            if fails {
+                app.meanwhile = Box::new(|_| Err(Error::Invalid("the settings cannot be written".into())));
+            }
+            STEPS.set(Some(steps));
+            let ended = catch_unwind(AssertUnwindSafe(|| world.go_by(How::Copy, &mut app)));
+            STEPS.set(None);
+            let there = held(&world.to());
+            if there.contains_key("manifest.json") {
+                assert!(there == whole() || there == now, "{steps}: {there:?}");
+            }
+            if ended.is_ok() {
+                break;
+            }
         }
     }
 }
@@ -358,7 +395,7 @@ fn a_copy_taken_back_leaves_nothing_that_was_deleted_at_the_old_place() {
     assert!(!world.to().exists());
 }
 
-/// Of a file that is copied already, of one still to come, of those saved without the write lock, and of the user's own.
+/// Of a file that is copied already, of one still to come, of those saved without the write lock, and the user's own.
 #[test]
 fn what_changes_during_the_copy_is_copied_as_it_is_at_the_switch() {
     let world = World::new("changes");
@@ -693,7 +730,7 @@ fn a_copy_that_goes_on_has_what_the_data_has_now_and_the_user_s_own() {
 }
 
 #[test]
-fn data_goes_only_into_a_new_or_empty_folder_or_its_own_unfinished_copy() {
+fn data_goes_only_into_a_new_or_empty_folder_or_a_copy_of_it_never_used() {
     let world = World::new("obstacles");
     let (from, base) = (world.from(), world.dir.path());
     let why = |to: &Path| obstacle(&from, to).unwrap();
@@ -708,8 +745,11 @@ fn data_goes_only_into_a_new_or_empty_folder_or_its_own_unfinished_copy() {
     let respelled = base.join("full/../old");
     put(&base.join("respelled/relocating.json"), &mark(&respelled));
     put(&base.join("other/relocating.json"), &mark(&base.join("elsewhere")));
-    put(&base.join("complete/relocating.json"), &mark(&from));
-    put(&base.join("complete/manifest.json"), "in use by now");
+    for (name, manifest) in [("whole", "never used"), ("used", "since then")] {
+        put(&base.join(name).join(MARK), &mark(&from));
+        put(&base.join(name).join("manifest.json"), manifest);
+    }
+    in_use(&base.join("used")).unwrap();
     let expected = [
         ("new/er", None),
         ("written", None),
@@ -718,7 +758,8 @@ fn data_goes_only_into_a_new_or_empty_folder_or_its_own_unfinished_copy() {
         ("full", Some(Obstacle::NotEmpty)),
         ("full/mine.txt", Some(Obstacle::NotEmpty)),
         ("other", Some(Obstacle::NotEmpty)),
-        ("complete", Some(Obstacle::NotEmpty)),
+        ("whole", None),
+        ("used", Some(Obstacle::NotEmpty)),
     ];
     for (to, expected) in expected {
         assert_eq!(why(&base.join(to)), expected, "{to}");
