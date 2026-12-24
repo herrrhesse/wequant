@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use common::{call, copy, detail, files, write};
+use common::{broken_in_use, call, copy, detail, files, write};
 use serde_json::{Value, json};
 use wq_service::Context;
 use wq_store::WriteLock;
@@ -211,19 +211,27 @@ fn an_older_version_that_does_not_read_stops_the_clean_up_and_is_named() {
 /// It would be no comfort then that the current data still works.
 #[test]
 fn a_current_version_that_does_not_read_is_what_is_said_whatever_else_does_not() {
-    let hint = "这里的数据版本记录读不出来，打不开：请先从备份恢复数据；确定不要这些数据，就选一个空文件夹重新建库";
-    for (broken, test) in [
-        (&["versions/3.json"][..], "one"),
-        (&["versions/2.json", "versions/3.json"], "two"),
-        (&["manifest.json"], "manifest"),
+    let unread = "这里的数据版本记录读不出来，打不开：请先从备份恢复数据；确定不要这些数据，就选一个空文件夹重新建库";
+    for (broken, test, hint) in [
+        (
+            &["versions/3.json"][..],
+            "one",
+            broken_in_use("versions/3.json", false, true),
+        ),
+        (
+            &["versions/2.json", "versions/3.json"],
+            "two",
+            broken_in_use("versions/3.json", false, false),
+        ),
+        (&["manifest.json"], "manifest", unread.into()),
     ] {
         let home = copy("indexed", &format!("storage-current-unread-{test}"));
         for name in broken {
             fs::write(home.join(name), b"{").unwrap();
         }
-        refuses(&home, "USAGE", "data_root_incomplete", hint);
+        refuses(&home, "USAGE", "data_root_incomplete", &hint);
         let answer = call(&context(&home), "storage_usage", &json!({}));
-        assert_eq!(detail(&answer), ("data_root_incomplete", &json!([]), hint));
+        assert_eq!(detail(&answer), ("data_root_incomplete", &json!([]), hint.as_str()));
     }
 }
 
@@ -239,13 +247,14 @@ fn a_file_missing_from_a_version_that_stays_stops_the_clean_up() {
     for (id, folder) in [(3, false), (3, true), (2, false), (2, true)] {
         let home = copy("indexed", &format!("storage-lost-{id}-{folder}"));
         write(&home.join("tmp/123-0-456.tmp"), b"x");
-        let path = home.join(only(&home, id, 5 - id));
+        let lost = only(&home, id, 5 - id);
+        let path = home.join(&lost);
         fs::remove_file(&path).unwrap();
         if folder {
             write(&path.join("mine.txt"), b"x");
         }
         let hint = match id {
-            3 => "这里的数据缺了 1 个文件（版本 3），打不开：请先从备份恢复缺的文件；确定不要这些数据，就选一个空文件夹重新建库".to_string(),
+            3 => broken_in_use(&lost, !folder, true),
             _ => format!(
                 "一个旧的数据版本缺了文件 {}，所以没有清理；当前数据照常能用",
                 path.display()

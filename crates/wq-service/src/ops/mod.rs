@@ -1,6 +1,7 @@
 //! The operations the Rust version computes so far: those whose result is fixed content, read from no data, which
 //! folder is the data root (folder_check, data_use_home, setup_status, setup_save), what data it holds (data_status,
-//! data_calendar, data_index_bars, data_securities, data_bars, data_issues, data_delistings), the indicators it has
+//! data_calendar, data_index_bars, data_securities, data_bars, data_issues, data_delistings), which versions of it are
+//! kept and what for (data_versions, data_version_change), the indicators it has
 //! days for (expr_indicators), what it takes on disk (storage_usage, storage_cleanup) and its settings (settings_*),
 //! what a first build or more stocks would take (data_build_estimate, data_extend_estimate), the jobs that download
 //! data (data_build, data_update, data_backfill, data_extend) and the queue they run in (jobs_*), the saved strategies
@@ -44,6 +45,7 @@ pub mod strategy_files;
 pub mod templates;
 pub mod trial;
 pub mod update;
+pub mod versions;
 
 use crate::Context;
 use crate::models::{ExecutionSpec, SchemaRequest, ServiceSchema, StrategySchema, StrategySchemaRequest, StrategySpec};

@@ -4,29 +4,36 @@
 use std::path::Path;
 
 use indexmap::IndexMap;
+use wq_store::version::Manifest;
 use wq_store::{Store, date};
 
 use super::folder_check::{shown, unreadable};
 use super::homes::refusal;
+use super::versions::way_out;
 use crate::Exit;
 use crate::folders::{self, Holds, Incomplete};
 use crate::models::{ErrorBody, ErrorDetail};
 use crate::operations::Answer;
 use crate::types::{Date, Loc};
 
+/// Which versions are kept and what for.
+pub(super) fn manifest(home: &Path) -> Answer<Manifest> {
+    match wq_store::read_manifest(home) {
+        Ok(Some(manifest)) => Ok(manifest),
+        Ok(None) if wq_store::has_versions(home) => {
+            let root = home.to_path_buf();
+            Err(damaged(home, &wq_store::Error::NoManifest { root }))
+        }
+        Ok(None) => Err(not_found("no_store", format!("no store at {}", shown(home)), vec![])),
+        Err(error) => Err(damaged(home, &error)),
+    }
+}
+
 /// The version a request names, else the current one, opened. Where neither the one named nor the current one reads,
 /// the refusal is the current one's: it is no way out.
 // TODO: once data_use_version is ported, None reads the version in use while it is kept, as Python does; with a test.
 pub fn open(home: &Path, version: Option<i64>) -> Answer<Store> {
-    let manifest = match wq_store::read_manifest(home) {
-        Ok(Some(manifest)) => manifest,
-        Ok(None) if wq_store::has_versions(home) => {
-            let root = home.to_path_buf();
-            return Err(damaged(home, &wq_store::Error::NoManifest { root }));
-        }
-        Ok(None) => return Err(not_found("no_store", format!("no store at {}", shown(home)), vec![])),
-        Err(error) => return Err(damaged(home, &error)),
-    };
+    let manifest = manifest(home)?;
     let Some(named) = version else {
         return Store::open(home).map_err(|error| damaged(home, &error));
     };
@@ -70,8 +77,17 @@ pub(crate) fn names_of(home: &Path, store: &Store, codes: &[String]) -> Answer<I
     })
 }
 
-/// data_root_incomplete for data whose manifest or current version does not read, folder_check's why its hint.
+/// data_root_incomplete for data whose manifest or current version does not read: its hint names the file and the way
+/// out, or is folder_check's why where the manifest is what does not read.
 pub(crate) fn damaged(home: &Path, error: &wq_store::Error) -> ErrorBody {
+    let mut failure = unusable(home, error);
+    if let ("data_root_incomplete", Some(hint)) = (failure.detail[0].code.as_str(), way_out(home)) {
+        failure.detail[0].hint = Some(hint);
+    }
+    failure
+}
+
+fn unusable(home: &Path, error: &wq_store::Error) -> ErrorBody {
     let no_manifest = matches!(error, wq_store::Error::NoManifest { .. });
     match folders::holds(home) {
         Ok(holds) if holds == Holds::AppData || (matches!(holds, Holds::UnfinishedBuild(_)) && !no_manifest) => {

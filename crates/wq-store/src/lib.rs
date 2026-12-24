@@ -31,6 +31,8 @@ pub mod pyunicode;
 mod read;
 pub mod roles;
 pub mod scope;
+#[cfg(feature = "test-clock")]
+pub mod test_clock;
 mod trading_days;
 mod validate;
 pub mod version;

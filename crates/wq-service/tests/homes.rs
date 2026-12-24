@@ -166,6 +166,29 @@ fn the_app_s_data_is_taken_and_then_counts_as_data() {
     );
 }
 
+/// A newer App's data is there and sound: the pages open and ask for an update, not for a new build. Nothing here reads
+/// an older one's any more, so the setup opens.
+#[test]
+fn a_manifest_of_a_newer_app_counts_as_data_and_an_older_one_s_does_not() {
+    for (step, newer) in [(1, true), (-1, false)] {
+        let base = folder(&format!("homes-manifest-format-{newer}"));
+        let context = app(&base);
+        let manifest = base.join("default/manifest.json");
+        app_data(&base.join("default"), &[], &[]);
+        let mut doc: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+        doc["format"] = json!(doc["format"].as_i64().unwrap() + step);
+        fs::write(&manifest, doc.to_string()).unwrap();
+        let found = status(&context);
+        assert_eq!(
+            (&found["has_data"], &found["needs_setup"]),
+            (&json!(newer), &json!(!newer))
+        );
+        let error = call(&context, "data_status", json!({})).unwrap_err();
+        let hint = error["detail"][0]["hint"].as_str().unwrap();
+        assert_eq!(hint.contains("请先更新"), newer, "{hint}");
+    }
+}
+
 /// A folder of kind refused by data_use_home with code (with and without empty_ok, unless only), its hint
 /// folder_check's why.
 fn refused_as_said(base: &Path, path: &Path, kind_said: &str, code_with_empty_ok: &str, code_without: &str) {
