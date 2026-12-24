@@ -57,7 +57,10 @@ def _cache() -> tuple[list[str], list[str]]:
 
 
 def _covered(path: str, patterns: list[str]) -> bool:
-    return any(path == p or (p.endswith("/**") and path.startswith(p[:-2])) for p in patterns)
+    def fits(pattern: str) -> bool:
+        return path == pattern or (pattern.endswith("/**") and path.startswith(pattern[:-2]))
+
+    return any(map(fits, patterns)) and not any(fits(p[1:]) for p in patterns if p.startswith("!"))
 
 
 def test_ci_caches_every_set_under_a_key_of_all_its_generators_import():
@@ -68,4 +71,13 @@ def test_ci_caches_every_set_under_a_key_of_all_its_generators_import():
     for name, fixture in FIXTURES.items():
         assert (REPO / fixture.script()).is_file(), name
         assert _covered(fixture.script(), patterns), f"{fixture.script()} ({name}) is not in the cache key"
-    assert set(patterns) == {"uv.lock", "tools/**", "tests/**/*.py", "wequant/**"}
+    left_out = {"!tools/desktop/**", "!tools/tests/**"}
+    assert set(patterns) == {"uv.lock", "tools/**", "tests/**/*.py", "wequant/**"} | left_out
+
+
+def test_nothing_in_the_cache_key_imports_what_the_key_leaves_out():
+    imports = re.compile(r"^\s*(from tools import .*\b|(from|import) tools\.)(desktop|tests)\b", re.MULTILINE)
+    left_out = (REPO / "tools" / "desktop", REPO / "tools" / "tests")
+    files = [p for folder in ("tools", "tests", "wequant") for p in (REPO / folder).rglob("*.py")]
+    found = [p for p in files if p.parent not in left_out and imports.search(p.read_text(encoding="utf-8"))]
+    assert found == []

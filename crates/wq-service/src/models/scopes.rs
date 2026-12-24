@@ -30,6 +30,11 @@ pub struct ScopeStatus {
     /// The first member-list day of each index the oldest layer names (empty for every stock or a list alone): a
     /// backfill stops at the latest of them.
     pub member_floors: Vec<BackfillFloor>,
+    /// Given, and true, where data_backfill has no earlier history to add: the data goes back to 2000 or to the first
+    /// member list (backfill_floor), or each stock of the list it holds was listed since its first day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub no_earlier: Option<bool>,
 }
 
 /// What a data root holds bars for: every SH/SZ stock (all), or the stocks that were members of some offered

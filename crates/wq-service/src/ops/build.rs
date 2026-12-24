@@ -6,6 +6,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use wq_data::backfill::{Size, ahead};
 use wq_data::build::{Asked, Before, FACTOR_SECONDS, INDEX_SECONDS, Outcome, Restarted};
 use wq_data::build::{build, history_seconds, left, without_data};
 use wq_data::update::Failure;
@@ -32,15 +33,17 @@ const TRADING_DAYS: i64 = 243;
 /// What the pool of a scope's stocks is called unless the request says.
 const POOL_NAME: &str = "首次建库名单";
 
-/// SH/SZ stocks listed in the last 1, 3 and 5 years (stock_basic, 2026-11-14).
-const ALL_STOCKS: [i64; 3] = [5_250, 5_330, 5_418];
-/// Every SH/SZ stock BaoStock lists, delisted ones included (2026-11-14).
-const EVER_LISTED: i64 = 5_566;
-/// Stocks that were members at some time in the last 1, 3 and 5 years (monthly lists, 2026-11-14): of CSI 300, of CSI
-/// 500, of either.
-const CSI300_STOCKS: [i64; 3] = [331, 380, 440];
-const CSI500_STOCKS: [i64; 3] = [603, 776, 933];
-const BOTH_STOCKS: [i64; 3] = [892, 1_042, 1_176];
+/// SH/SZ stocks listed in the last 1, 3 and 5 years (stock_basic, 2026-11-14), and ever since 2000.
+const ALL_STOCKS: [i64; 4] = [5_250, 5_330, 5_418, 5_566];
+/// Those listed by the end of 2000, 2005 and so on, but for the ones delisted before 2000.
+const LISTED: [i64; 6] = [1_061, 1_393, 2_110, 2_897, 4_266, 5_498];
+/// Stocks that were members at some time in the last 1, 3 and 5 years, and since the first list (monthly lists,
+/// 2026-11-14): of CSI 300, of CSI 500, of either.
+const CSI300_STOCKS: [i64; 4] = [331, 380, 440, 931];
+const CSI500_STOCKS: [i64; 4] = [603, 776, 933, 1_805];
+const BOTH_STOCKS: [i64; 4] = [892, 1_042, 1_176, 2_018];
+/// Of the members since some day, so many were not listed yet for each year ago: 6 % three years ago, 36 % 18.
+const UNLISTED_A_YEAR: f64 = 0.02;
 
 /// The first day a backfill reaches back to, without an index whose member lists start later.
 const OLDEST: &str = "2000-01-01";
@@ -59,7 +62,7 @@ pub fn data_build_estimate(request: BuildEstimateRequest, context: &Context) -> 
         scope,
         home: folder,
     } = request;
-    let picked = scope_of(&scope);
+    let (picked, now) = (scope_of(&scope), (context.fresh.now)());
     let asked = Asked {
         years: years.count() as u32,
         scope: picked.clone(),
@@ -81,7 +84,8 @@ pub fn data_build_estimate(request: BuildEstimateRequest, context: &Context) -> 
         None => (2 * 12 * years.count(), INDEX_SECONDS),
         Some(_) => (0, 0.0),
     };
-    let seconds = histories as f64 * history_seconds(asked.years) + factors as f64 * FACTOR_SECONDS + index_seconds;
+    let seconds =
+        histories as f64 * history_seconds(asked.years.into()) + factors as f64 * FACTOR_SECONDS + index_seconds;
     let there = match found {
         Some(left) if left.written => bytes(stocks, days) - BYTES_FIXED,
         _ => already * days * BYTES_PER_REPLY_ROW + (stocks - factors) * BYTES_PER_STOCK,
@@ -95,7 +99,8 @@ pub fn data_build_estimate(request: BuildEstimateRequest, context: &Context) -> 
         already,
         member_floors: member_floors(&picked),
         bytes: Some(bytes(stocks, days) - there),
-        history_bytes: Some(history_bytes(&picked, years, &(context.fresh.now)())),
+        history_bytes: Some(history_bytes(&picked, years, &now)),
+        history_seconds: backfill_seconds(&picked, years, &now),
         scope,
     })
 }
@@ -301,31 +306,25 @@ fn scope_of(scope: &DataScope) -> Scope {
     Scope::new(scope.all, &indexes, &stocks).expect("the request's checks are the scope's")
 }
 
-/// A measured value over the last 1, 3 or 5 years.
-fn of<T: Copy>(measured: [T; 3], years: Years) -> T {
-    match years {
-        Years::One => measured[0],
-        Years::Three => measured[1],
-        Years::Five => measured[2],
-    }
-}
-
 /// The stocks a first build of the last years of a scope fetches, from measured counts and the list.
 fn scope_size(scope: &Scope, years: Years) -> i64 {
-    match members(scope) {
-        _ if scope.all => of(ALL_STOCKS, years),
-        found => found.map_or(0, |counts| of(counts, years)) + scope.stocks.len() as i64,
-    }
+    let [one, three, five, _] = counts(scope);
+    let counted = match years {
+        Years::One => one,
+        Years::Three => three,
+        Years::Five => five,
+    };
+    counted + scope.stocks.len() as i64
 }
 
-/// The member counts of the indexes a scope names; None when it names none.
-fn members(scope: &Scope) -> Option<[i64; 3]> {
+/// The measured counts of a scope's stocks without its list's: over the last 1, 3 and 5 years, and ever.
+fn counts(scope: &Scope) -> [i64; 4] {
     match (scope.covers("000300.SH"), scope.covers("000905.SH")) {
-        _ if scope.all => None,
-        (true, true) => Some(BOTH_STOCKS),
-        (true, false) => Some(CSI300_STOCKS),
-        (false, true) => Some(CSI500_STOCKS),
-        (false, false) => None,
+        _ if scope.all => ALL_STOCKS,
+        (true, true) => BOTH_STOCKS,
+        (true, false) => CSI300_STOCKS,
+        (false, true) => CSI500_STOCKS,
+        (false, false) => [0; 4],
     }
 }
 
@@ -348,18 +347,58 @@ fn oldest_day(scope: &Scope) -> String {
 
 /// What the years before the build's take: their own days, and the build's for the stocks they bring, which get their
 /// whole history. Those of a scope of every stock were delisted before the build: BaoStock has no row to send for its
-/// days. An index is taken to have gained new members as fast as in the last 5 years.
+/// days.
 fn history_bytes(scope: &Scope, years: Years, now: &str) -> i64 {
-    let day = |iso: &str| i64::from(parse_iso(iso).expect("a date"));
-    let earlier = (day(&now[..10]) - day(&oldest_day(scope)) - years.count() * 365).max(0);
-    let stocks = match members(scope) {
-        _ if scope.all => EVER_LISTED,
-        Some([one, _, five]) => five + (five - one) * earlier / (4 * 365) + scope.stocks.len() as i64,
-        None => scope.stocks.len() as i64,
-    };
+    let (since, first) = history_days(scope, years, now);
+    let earlier = i64::from(first - since).max(0);
+    let stocks = counts(scope)[3] + scope.stocks.len() as i64;
     let new = (stocks - scope_size(scope, years)) * years.count() * TRADING_DAYS;
     let row = if scope.all { 0 } else { BYTES_PER_REPLY_ROW };
     bytes(stocks, earlier * TRADING_DAYS / 365) + new * (bytes_per_cell() + row)
+}
+
+/// How long a backfill of these years takes, asking as a real one does (backfill::ahead); None where there are none.
+/// Members are taken to have come in evenly from the first list to five years ago, and of the stocks of a piece those
+/// listed by its middle are counted: BaoStock has fewer days to send of the others.
+fn backfill_seconds(scope: &Scope, years: Years, now: &str) -> Option<i64> {
+    let (since, first) = history_days(scope, years, now);
+    let ago = |day: i32| f64::from(first - day) / 365.0 + years.count() as f64;
+    let (picked, [.., five, ever]) = (scope.stocks.len() as f64, counts(scope).map(|count| count as f64));
+    let held = |from: i32| match from == first {
+        true => scope_size(scope, years) as f64,
+        false => picked + five + (ever - five) * (ago(from) - 5.0) / (ago(since) - 5.0),
+    };
+    let asks = |from: i32, last: i32| {
+        let middle = from.midpoint(last);
+        let listed = match scope.all {
+            true => listed_by(middle),
+            false => picked + (held(from) - picked) * (1.0 - UNLISTED_A_YEAR * ago(middle)),
+        };
+        let new = held(from) - held(last + 1);
+        (listed as usize, new.min(listed) as usize)
+    };
+    let days = (years.count() * TRADING_DAYS) as usize;
+    let seconds = ahead(since, first - 1, days, asks)
+        .iter()
+        .map(Size::seconds)
+        .sum::<f64>();
+    (seconds > 0.0).then_some(seconds as i64)
+}
+
+/// The days a backfill after the build adds: from the first one to the build's own first.
+fn history_days(scope: &Scope, years: Years, now: &str) -> (i32, i32) {
+    let day = |iso: &str| parse_iso(iso).expect("a date");
+    let first = day(&now[..10]) - years.count() as i32 * 365;
+    (day(&oldest_day(scope)), first)
+}
+
+/// How many SH/SZ stocks were listed by a day, as many more each day from one year of LISTED to the next.
+fn listed_by(day: i32) -> f64 {
+    let since = day - parse_iso("2000-12-31").expect("a date");
+    let at = (f64::from(since) / 365.25 / 5.0).clamp(0.0, 5.0);
+    let from = (at as usize).min(LISTED.len() - 2);
+    let [low, high] = [from, from + 1].map(|n| LISTED[n] as f64);
+    low + (high - low) * (at - from as f64)
 }
 
 #[cfg(test)]

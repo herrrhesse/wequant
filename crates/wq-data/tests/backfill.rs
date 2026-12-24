@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use market::server::{Exchange, Listener, StopsAt, asked};
 use market::*;
+use wq_data::backfill::{Size, ahead};
 use wq_data::update::Failure;
 use wq_source::fake::Received;
 use wq_source::{Query, RawCache};
@@ -509,4 +510,48 @@ fn a_backfill_says_which_years_it_is_at_and_its_share_never_goes_back() {
         shares[1] < 0.5,
         "the first of four pieces is not most of it: {shares:?}"
     );
+}
+
+/// Members come and go, a stock is listed and one delisted on the way: ahead is told how many there are of a scope from
+/// a day on, and says how many histories and factor tables the backfill then asks for.
+#[test]
+fn a_backfill_asks_for_what_its_pieces_say_ahead() {
+    let exchange = Exchange::of(over_years());
+    let market = &exchange.market;
+    for scope in [index(), Scope::every_stock(), list()] {
+        let holds = |t: usize, code: &str| match scope.indexes.is_empty() {
+            true => scope.all || scope.stocks.iter().any(|stock| stock == code),
+            false => {
+                let list = market.lists.iter().rfind(|(since, _)| *since <= t);
+                list.unwrap().1.contains(&code)
+            }
+        };
+        let place = |day: i32| market.days.partition_point(|&of| of < day);
+        let since = |day: i32| -> Vec<&Stock> {
+            let there = |stock: &&Stock| (place(day)..DAYS).any(|t| holds(t, stock.code) && stock.is_listed(t));
+            market.stocks.iter().filter(there).collect()
+        };
+        let home = built(&exchange, &scope, DAYS - 1);
+        let held = home.store().calendar().len();
+        let pieces = ahead(market.days[0], market.days[DAYS - held - 1], held, |from, last| {
+            let of_the_piece = |stock: &&Stock| (place(from)..place(last + 1)).any(|t| stock.is_listed(t));
+            let now = since(from).into_iter().filter(of_the_piece).count();
+            (now, since(from).len() - since(last + 1).len())
+        });
+        let from = so_far(&exchange);
+        let made = exchange.backfill(&home, DAYS - 1);
+        assert_eq!(pieces.len(), made.len());
+        let sent = sent(&exchange, from);
+        let expected = |of: fn(&Size) -> usize| pieces.iter().map(of).sum::<usize>();
+        assert_eq!(
+            about(&sent, HISTORIES).len(),
+            expected(|piece| piece.stocks),
+            "{scope:?}"
+        );
+        assert_eq!(
+            about(&sent, FACTOR_TABLES).len(),
+            expected(|piece| piece.new),
+            "{scope:?}"
+        );
+    }
 }

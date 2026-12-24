@@ -24,13 +24,9 @@ pub(crate) const MERGE_SECONDS: f64 = 5e-6;
 const RECONNECTS: u32 = 5;
 const RECONNECT_AFTER: Duration = Duration::from_secs(60);
 
-/// One stock's history over some years, in seconds (measured 2026-11-14 for 3 years).
-pub fn history_seconds(years: u32) -> f64 {
-    match years {
-        0..=1 => 2.0,
-        2..=3 => 3.9,
-        _ => 5.8,
-    }
+/// One stock's history over some years, in seconds: 2.0 for one and 0.95 for each more (measured 2026-11-14).
+pub fn history_seconds(years: f64) -> f64 {
+    (105.0 + 95.0 * years) / 100.0
 }
 
 pub(crate) struct Downloads {

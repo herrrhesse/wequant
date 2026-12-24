@@ -78,6 +78,12 @@ pub const VERSION_REASONS: &[(&str, &str)] = &[
     ),
 ];
 
+/// Stages of a job only the App has.
+pub const JOB_STAGES: &[(&str, &str)] = &[(
+    "giving_way",
+    "history that is being added stops for a data update and goes on after it (DIFFERENT_ANSWERS, history_backfill)",
+)];
+
 /// Label entries the App words otherwise: the table, Python's entry in it and why.
 pub const LABELS: &[(&str, &str, &str)] = &[
     (
@@ -98,7 +104,7 @@ pub const LABELS: &[(&str, &str, &str)] = &[
 ];
 
 /// Fields only the App's models have, by model and field with why. An answer leaves out an empty one, so it is
-/// Python's then; a build's estimate always has both of its own. A request without them is Python's.
+/// Python's then; a build's estimate always has some of its own. A request without them is Python's.
 pub const FIELDS: &[(&str, &str, &str)] = &[
     (
         "DataStatus",
@@ -180,6 +186,18 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
         "BuildEstimate",
         "history_bytes",
         "as bytes, for the earlier years a backfill adds: the request does not say whether one follows the build",
+    ),
+    (
+        "BuildEstimate",
+        "history_seconds",
+        "as history_bytes: seconds is of the build alone, and the setup says how long the earlier years take after it",
+    ),
+    (
+        "ScopeStatus",
+        "no_earlier",
+        "Python says that no earlier history can be had only where an index's first member list is reached \
+         (backfill_floor): the page of a list of stocks that were all listed later, or of data that goes back to 2000, \
+         would go on offering it",
     ),
 ];
 
@@ -585,7 +603,10 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          event since it was asked for, or a day BaoStock's answer of which is not there, is asked for again, where \
          Python uses it as it is. Years without a row of any stock go into the version before them, where Python ends \
          there. An oldest beyond the year 9999 adds nothing, as any other after the data's first day, where Python \
-         fails (INTERNAL)",
+         fails (INTERNAL). A job of it gives way to a data update, which waits behind it in Python: it stops, waits as \
+         a queued job at the stage giving_way with its start and progress, and goes on after the update, behind which \
+         jobs_list has it despite its lower number; where another program's login ended that, it fails as the update \
+         does",
     ),
     (
         "unknown_pool",
@@ -864,6 +885,7 @@ pub fn python_part(operation: &str, answer: &str) -> String {
     let cut = match operation {
         "labels" => python_labels,
         "data_build_estimate" => python_estimate,
+        "data_status" => python_status,
         _ => return answer.to_string(),
     };
     cut(JsonValue::parse(answer).expect("an answer is JSON")).to_json()
@@ -878,6 +900,14 @@ fn python_estimate(mut answer: JsonValue) -> JsonValue {
     answer
 }
 
+fn python_status(mut answer: JsonValue) -> JsonValue {
+    let scope = answer.as_object_mut().and_then(|object| object.get_mut("scope"));
+    if let Some(scope) = scope.and_then(JsonValue::as_object_mut) {
+        scope.shift_remove("no_earlier");
+    }
+    answer
+}
+
 /// A labels answer without the App's issue kinds, error codes, version reasons and warnings, and with Python's words
 /// where the App has its own: the Python version's.
 fn python_labels(mut answer: JsonValue) -> JsonValue {
@@ -887,6 +917,7 @@ fn python_labels(mut answer: JsonValue) -> JsonValue {
         drop_codes(object, "error_codes", &codes(ERROR_CODES));
         drop_codes(object, "version_reasons", &codes(VERSION_REASONS));
         drop_codes(object, "warnings", &codes(WARNINGS));
+        drop_codes(object, "job_stages", &codes(JOB_STAGES));
         for (table, entry, _) in LABELS {
             reword(object, table, JsonValue::parse(entry).expect("an entry is JSON"));
         }
