@@ -11,6 +11,7 @@ import type { Page } from "@playwright/test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { expect, rust, test } from "./fixtures";
+import { refusal } from "./replayJobs";
 
 test.skip(!rust, "the App's own operations as wq-service answers them: against the Rust version only (WQ_BACKEND=rust)");
 
@@ -81,9 +82,10 @@ test("App 首次启动 on wq-service: the default folder in the home folder, not
   await app(page);
   await expect(page.getByLabel("数据文件夹")).toHaveText(defaultFolder());
   await expect(facts(page)).toContainText("这个文件夹还不存在，下一步时会新建。");
-  await page.getByRole("button", { name: /导入自己的数据/ }).click();
+  // The build is not what is tested here (build-rust.spec.ts).
+  await page.route("**/api/jobs_start", (r) => r.fulfill({ status: 422, json: refusal(2, "USAGE", "refused", "这条测试不建库。") }));
   await nextButton(page).click();
-  await expect(page.getByRole("list", { name: "步骤" }).locator('[aria-current="step"]')).toContainText("选择文件夹");
+  await expect(page.getByRole("alert")).toContainText("这条测试不建库。");
   expect(existsSync(defaultFolder())).toBe(true);
   expect(saved().home).toBe(defaultFolder());
 });

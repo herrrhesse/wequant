@@ -14,9 +14,9 @@ import type { Source, Years } from "./SetupPage";
 const UNUSABLE: Partial<Record<FolderKind, string>> = {
   python_data: "这是 Python 版 WeQuant 的数据文件夹，桌面版读不了。请选一个空文件夹重新建库，或者选桌面版用过的数据文件夹。",
   incomplete: "这个文件夹里的 WeQuant 数据不完整或格式对不上，不能直接用。请换一个文件夹。",
-  other: "这个文件夹里已经有别的文件。新建或导入需要一个空的文件夹，可以用“浏览…”新建一个。",
 };
-const HAS_DATA = "这个文件夹里已经有数据；新建或导入需要一个空的文件夹，可以用“浏览…”新建一个。";
+/** what: what needs an empty folder. */
+const FULL = (kind: string, what: string) => `这个文件夹里已经有${kind}${what}需要一个空的文件夹，可以用“浏览…”新建一个。`;
 /** Where a first build was cut short, anything but going on with it. */
 const UNFINISHED = {
   import: "这里上次建库没有做完，不能导入到这里：请选“用 BaoStock 新建”接着建，或者换一个空的文件夹。",
@@ -47,6 +47,8 @@ export interface FolderFacts {
   /** About what the build takes on the disk (the backend's estimate), null when not known. */
   space: BuildSpace | null;
   years: Years;
+  /** The user's own data can be imported too. */
+  imports: boolean;
   /** The earlier history is filled in after the build. */
   backfill: boolean;
 }
@@ -63,7 +65,7 @@ function tooSmall(free: number, { build, history }: BuildSpace, years: Years, ba
   return `所在磁盘只剩 ${size(free)}，${what}预计要占约 ${size(need)}，空间可能不够。可以换一个空间更大的磁盘上的文件夹，或者${or}。`;
 }
 
-export function folderView({ check, source, current, hasData, unfinished, space, years, backfill }: FolderFacts): FolderView {
+export function folderView({ check, source, current, hasData, unfinished, space, years, imports, backfill }: FolderFacts): FolderView {
   if (!check) return { facts: "", blocked: "", warning: "", resumes: "" };
   const { kind } = check;
   const facts = [
@@ -71,7 +73,9 @@ export function folderView({ check, source, current, hasData, unfinished, space,
     kind === "app_data" ? `这里已经有一份 WeQuant 数据${check.data_bytes !== null ? `（${size(check.data_bytes)}）` : ""}。` : "",
     kind === "missing" ? "这个文件夹还不存在，下一步时会新建。" : current ? "这是现在的数据文件夹。" : kind === "empty" || kind === "unfinished_build" ? "下一步时改用这个文件夹。" : "",
   ].join("");
-  const unusable = UNUSABLE[kind] !== undefined ? (check.why ?? UNUSABLE[kind]!) : "";
+  const what = imports ? "新建或导入" : "新建";
+  const why = kind === "other" ? FULL("别的文件。", what) : UNUSABLE[kind];
+  const unusable = why !== undefined ? (check.why ?? why) : "";
   // Only files the backend takes for no data at all: data it cannot open (incomplete) may be worth getting back.
   const resumes =
     source !== "baostock" ? "" : kind === "unfinished_build" ? cutShort(check, years) : kind === "other" && current && !hasData && unfinished ? CUT_SHORT : "";
@@ -79,7 +83,7 @@ export function folderView({ check, source, current, hasData, unfinished, space,
   if (resumes) blocked = "";
   else if (kind === "unfinished_build") blocked = source === "import" ? UNFINISHED.import : UNFINISHED.existing;
   else if (source === "existing") blocked = kind === "app_data" ? "" : kind === "python_data" || kind === "incomplete" ? unusable : NO_DATA;
-  else blocked = kind === "app_data" || (current && hasData && kind !== "missing") ? HAS_DATA : unusable;
+  else blocked = kind === "app_data" || (current && hasData && kind !== "missing") ? FULL("数据；", what) : unusable;
   const free = check.free_bytes;
   const warning = source === "baostock" && !blocked && free !== null && space ? tooSmall(free, space, years, backfill) : "";
   return { facts, blocked, warning, resumes };
