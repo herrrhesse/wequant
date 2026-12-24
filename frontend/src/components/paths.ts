@@ -35,3 +35,22 @@ export function join(dir: string, name: string): string {
   const sep = windows(dir) ? "\\" : "/";
   return dir.endsWith("/") || dir.endsWith("\\") ? `${dir}${name}` : `${dir}${sep}${name}`;
 }
+
+/** A Chinese character is as wide as two letters. */
+const width = (text: string) => [...text].reduce((sum, c) => sum + (c > "\u2e7f" ? 2 : 1), 0);
+
+/** The most of these characters, from the first on, that is no wider than max. */
+function fitting(chars: string[], max: number): string[] {
+  let end = 0;
+  for (let used = 0; end < chars.length && (used += width(chars[end]!)) <= max; end++);
+  return chars.slice(0, end);
+}
+
+/** A long path without its middle, for one line of text: where it starts and what it ends with, max letters wide in all.
+ * Where it is shown the whole one is on hover. */
+export function shortPath(path: string, max = 64): string {
+  if (width(path) <= max) return path;
+  const start = fitting([...path], Math.floor(max / 3));
+  const end = fitting([...path].reverse(), max - 1 - width(start.join(""))).reverse();
+  return `${start.join("")}…${end.join("")}`;
+}

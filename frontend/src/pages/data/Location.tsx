@@ -7,7 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useCall, useCallMutation } from "../../api/client";
 import { size } from "../../api/files";
-import { finished, useJob, useJobs } from "../../api/jobs";
+import { current, finished, useJob, useJobs } from "../../api/jobs";
 import type { JobInfo, Relocated } from "../../api/types.gen";
 import { useFolderCheck } from "../../api/folders";
 import { FolderPicker, FolderProblem } from "../../components/FolderPicker";
@@ -34,7 +34,7 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
   const here = useFolderCheck(home);
   const usage = useCall("storage_usage", {});
   const { mine, elsewhere } = useJobs();
-  const running = mine.find((j) => j.kind === "data_relocate" && !finished(j)) ?? null;
+  const running = current(mine.filter((j) => j.kind === "data_relocate"));
   // The one started here is followed on once done, when the folder in use is another than the one it worked on.
   const [jobId, setJobId] = useState<number | null>(null);
   const job = useJob(jobId ?? running?.id ?? null);

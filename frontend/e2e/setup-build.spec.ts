@@ -5,7 +5,7 @@ import type { Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { expect, test, withApi } from "./fixtures";
-import { another, ANOTHER, type Job, replay } from "./replayJobs";
+import { another, ANOTHER, givingWay, type Job, replay } from "./replayJobs";
 
 const EMPTY = process.env.WQ_EMPTY_URL ?? "";
 test.skip(!withApi || !EMPTY, "needs npm run e2e's empty serve (release shape)");
@@ -84,6 +84,22 @@ test("the history cannot start after the build: the setup goes on all the same a
   refused = false;
   await page.getByRole("button", { name: "继续补全" }).click();
   await expect(filling(page)).toContainText("40%");
+});
+
+test("the history stops for an update while the setup shows it: it says that it waits, not the years it was at, and stays to be paused", async ({ page }) => {
+  await setup(page, { has_data: true, setup: { step: "history", source: "baostock", years: 1, backfill: true, job_id: 72 } });
+  const jobs: Job[] = [{ id: 72, kind: "data_backfill", home: "/还没有的/WeQuant", params: { first_year: 2017, last_year: 2021 } }];
+  const { cancelled } = await replay(page, jobs);
+  await page.goto("#/setup");
+  await expect(filling(page)).toContainText("正在补 2017–2021 年");
+  Object.assign(jobs[0]!, { ...givingWay("补"), state: "queued", position: 1 });
+  await expect(filling(page)).toContainText("先更新到今天，做完接着补");
+  await expect(filling(page)).toContainText("40%");
+  await expect(filling(page)).not.toContainText("正在补");
+  await expect(page.getByRole("button", { name: "先去用，让它在后台跑" })).toBeEnabled();
+  await page.getByRole("button", { name: "暂停" }).click();
+  await expect(page.getByText("补全更早的历史已暂停，已经补上的部分保留。")).toBeVisible();
+  expect(cancelled).toEqual([72]);
 });
 
 const BUILT = { status: "built", version: 1, version_name: "20261222.1", first: "2025-12-23", last: "2026-12-22", days: 243, requests: 9, seconds: 9, stocks: 5 };

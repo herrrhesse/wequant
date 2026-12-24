@@ -27,7 +27,7 @@ async function build(page: Page, url: string, folder: string, { then }: { then: 
   await pressed(page, "建最近几年", /^1 年$/).click();
   await pressed(page, "下载哪些股票", /^中证500/).click(); // both indexes are chosen at first
   await expect(history(page)).toBeChecked();
-  await expect(history(page)).toHaveAccessibleName(/到 2006 年/);
+  await expect(history(page)).toHaveAccessibleName(/到 2006 年（(约 [\d.]+ (分钟|小时)|不到 1 分钟)，可以随时暂停）$/);
   if (then === "nothing") await history(page).uncheck();
   await next(page).click();
   if (then === "nothing") await expect(page.getByRole("heading", { name: "准备好了" })).toBeVisible(DONE);
@@ -57,9 +57,15 @@ test("asked for in the setup, the history starts once the build is done, and say
   await expect(page.getByText("最近 1 年的数据已经可用：现在就能选股和回测。")).toBeVisible();
   await expect(inSetup(page)).toContainText(/ · 正在补 \d{4}–\d{4} 年/);
   await expect(page.getByText("关闭 WeQuant 会暂停，下次打开后在数据页继续。")).toBeVisible();
-  // One piece is there by the time the setup is left: the data page starts with what it brought.
+  // One piece is there by the time the setup is left: the data page starts with what it brought. That the setup itself
+  // reads the data again is seen by its asking: on the pages after it the status bar would do so with the next piece,
+  // which on a busy computer is there before the data page is.
+  let reads = 0;
+  page.on("request", (r) => void (r.url().endsWith("/api/data_status") && reads++));
   const last = upTo(await inSetup(page).innerText());
   await expect.poll(async () => upTo(await inSetup(page).innerText()), { ...DONE, intervals: [100] }).toBeLessThan(last);
+  await expect.poll(() => reads).toBeGreaterThan(0);
+  await expect(inSetup(page)).toBeVisible();
   await page.getByRole("button", { name: "先去用，让它在后台跑" }).click();
   await expect(page.getByText("更早的历史还在后台补全，进度在顶部状态栏。")).toBeVisible();
   await page.getByRole("button", { name: /先不用，去今日页/ }).click();
@@ -120,7 +126,7 @@ test("the App closed halfway: opened again, the history does not go on by itself
   await expect(ended(page)).toContainText(`数据从 ${FLOOR} 开始。`, DONE);
 });
 
-test("stocks listed later than the history could go back to: at the end the pages say where the data really starts, not the year that was asked for", async ({ page, apps: { fresh, open } }) => {
+test("stocks listed later than the history could go back to: at the end the pages say where the data really starts, not the year that was asked for, and offer no more of it", async ({ page, apps: { fresh, open } }) => {
   const { url } = await open(fresh);
   await page.goto(url);
   await pressed(page, "建最近几年", /^1 年$/).click();
@@ -133,8 +139,6 @@ test("stocks listed later than the history could go back to: at the end the page
   await next(page).click();
   await expect(page.getByText(/^补历史做完了，数据从 2016-\d\d-\d\d 开始。$/)).toBeVisible(DONE);
   await page.goto(`${url}#/data`);
-  await expect(card(page)).toContainText(/数据从 2016-\d\d-\d\d 开始。/);
-  // Asked for once more, nothing comes, and that is said.
-  await card(page).getByRole("button", { name: "补齐更早的历史（到 2000 年）" }).click();
-  await expect(card(page).getByText(/^这次补完了，数据从 2016-\d\d-\d\d 开始。$/)).toBeVisible(DONE);
+  await expect(card(page).getByText(/^数据从 2016-\d\d-\d\d 开始，更早的历史已经补齐。$/)).toBeVisible();
+  await expect(card(page).getByRole("button", { name: /补齐/ })).toHaveCount(0);
 });
