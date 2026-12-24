@@ -97,7 +97,10 @@ fn the_app_s_complete_data_is_app_data_with_the_bytes_of_its_files() {
     );
     let answer = check(&path).unwrap();
     assert_eq!((&answer["kind"], &answer["why"]), (&json!("app_data"), &Value::Null));
-    assert_eq!(answer["data_bytes"], json!(bytes));
+    assert_eq!(
+        (&answer["data_bytes"], &answer["last_day"]),
+        (&json!(bytes), &json!("2026-12-11"))
+    );
 }
 
 #[test]
@@ -106,8 +109,8 @@ fn files_of_the_current_version_not_there_make_it_incomplete_and_are_counted() {
     app_data(&path, &["axis/calendar.bin", "issues.jsonl"], &["issues.jsonl"]);
     let answer = check(&path).unwrap();
     assert_eq!(
-        (&answer["kind"], &answer["data_bytes"]),
-        (&json!("incomplete"), &Value::Null)
+        (&answer["kind"], &answer["data_bytes"], answer.get("last_day")),
+        (&json!("incomplete"), &Value::Null, None)
     );
     assert!(why(&answer).contains("缺了 1 个文件"), "{}", why(&answer));
 }

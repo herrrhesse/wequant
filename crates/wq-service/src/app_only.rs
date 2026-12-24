@@ -40,6 +40,11 @@ pub const ERROR_CODES: &[(&str, &str)] = &[
         "an uninstall, an update or a cleanup may delete the App's own folders (folder_check, data_use_home)",
     ),
     (
+        "home_is_given",
+        "data_relocate of a data root that an argument or the environment names: Python uses the new place until it is \
+         closed, and the next start finds the old one again; the App refuses and leaves the data where it is",
+    ),
+    (
         "not_a_setting",
         "settings_update with keep_versions, which Python sets: the App keeps versions by their roles, not a number of \
          them, and changes nothing",
@@ -101,10 +106,17 @@ pub const VERSION_REASONS: &[(&str, &str)] = &[
 ];
 
 /// Stages of a job only the App has.
-pub const JOB_STAGES: &[(&str, &str)] = &[(
-    "giving_way",
-    "history that is being added stops for a data update and goes on after it (DIFFERENT_ANSWERS, history_backfill)",
-)];
+pub const JOB_STAGES: &[(&str, &str)] = &[
+    (
+        "giving_way",
+        "history that is being added stops for a data update and goes on after it (DIFFERENT_ANSWERS, \
+         history_backfill)",
+    ),
+    (
+        "relocate_compare",
+        "data_relocate reads back what it copied, which takes as long as the copy; Python compares the sizes at once",
+    ),
+];
 
 /// Label entries the App words otherwise: the table, Python's entry in it and why.
 pub const LABELS: &[(&str, &str, &str)] = &[
@@ -122,6 +134,11 @@ pub const LABELS: &[(&str, &str, &str)] = &[
         "job_stages",
         r#"{"code":"interrupted","label":"服务停止","template":"wequant serve 停止时任务还没有完成","params":[]}"#,
         "the App says that WeQuant was closed, and of a kind that goes on when started again that it can (more)",
+    ),
+    (
+        "job_stages",
+        r#"{"code":"relocate_switch","label":"切换目录","template":"复制完成并核对无误，正在改用新的数据目录","params":[]}"#,
+        "what is saved in the App waits for the switch, and a folder that only gets another name was not copied",
     ),
 ];
 
@@ -189,6 +206,23 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
         "home",
         "the data root a job works on: the App's list has the unfinished jobs of every data root, for a page to tell \
          apart; Python's queue keeps those of the data root in use alone",
+    ),
+    (
+        "JobInfo",
+        "cancellable",
+        "Python stops a job anywhere: a cancel does nothing while the App writes a version or takes another place of \
+         the data into use, and a page offers none then",
+    ),
+    (
+        "Relocated",
+        "left_files",
+        "Python names the files a move left at the old place (left_behind) and not why: some are at the new one too, \
+         others were changed since, and only the first may go unseen",
+    ),
+    (
+        "StorageUsage",
+        "folder",
+        "Python counts what the versions read: the App says how much data_relocate takes along, the downloads included",
     ),
     (
         "BuildResult",
@@ -453,6 +487,40 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
         "store_busy",
         "settings update while another program changes the settings, and storage cleanup while one writes the data, fail \
          Python (INTERNAL, StoreLocked): the App refuses with LOCKED, and nothing is changed or deleted",
+    ),
+    (
+        "store_busy",
+        "while data_relocate puts the last files in place, what is saved in the App waits up to 10 seconds, then is \
+         refused with LOCKED; Python saves into the old folder. While a data_relocate job waits to start, data \
+         use-home is refused so too; Python uses the other folder, and the job then moves that one",
+    ),
+    (
+        "relocate_copy",
+        "data_relocate: Python compares the sizes of what it copied and the manifest, the App the contents. A \
+         strategy, a stock pool or a setting that is saved while the data is copied stays behind in Python, and a \
+         move deletes it with the old file; the App takes it along, and deletes no old file that changed since \
+         (left_behind). A move into an empty folder is a copy in Python; the App renames the folder. Closed \
+         meanwhile, Python takes the copy back; the App keeps it and goes on another time. Cut short by a power \
+         cut, Python leaves a folder it refuses from then on (not_empty); the App knows it by its mark and goes on. \
+         An unfinished first build is put elsewhere as it is (Python: no_store), and so is data whose manifest does \
+         not read (Python: INTERNAL)",
+    ),
+    (
+        "not_empty",
+        "data_relocate into a folder that holds WeQuant's data: the App's hint says whose, how far, and what to do",
+    ),
+    (
+        "outside_data_root",
+        "data_relocate of data with a link in it: Python copies what a linked file or a linked folder at the top leads \
+         to, a move deletes that, and other linked folders are left out without a word; the App refuses and names the \
+         link. Of a data root that is a link itself, Python's move gives the link its new name, or empties the folder \
+         behind it and fails (INTERNAL); the App refuses the move and makes the copy",
+    ),
+    (
+        "no_access",
+        "data_relocate where a file is not let be read, or the new place or the settings not written, fails Python \
+         (INTERNAL): the App names the file, and the data stays in use where it was; a disk that fills up meanwhile \
+         is answered the same way with no_space",
     ),
     (
         "outside_data_root",
@@ -935,21 +1003,23 @@ fn references(value: &JsonValue, into: &mut Vec<String>) {
     }
 }
 
-/// An answer in the bytes of the Python version's, for the two operations whose answers always have more: labels, and
-/// data_build_estimate with its two FIELDS. Any other stays as it is.
+/// An answer in the bytes of the Python version's, for the operations whose answers always have more: labels, and those
+/// with FIELDS that are always there. Any other stays as it is.
 pub fn python_part(operation: &str, answer: &str) -> String {
     let cut = match operation {
         "labels" => python_labels,
-        "data_build_estimate" => python_estimate,
+        "data_build_estimate" => |answer| without_fields_of("BuildEstimate", answer),
+        "storage_usage" => |answer| without_fields_of("StorageUsage", answer),
         "data_status" => python_status,
         _ => return answer.to_string(),
     };
     cut(JsonValue::parse(answer).expect("an answer is JSON")).to_json()
 }
 
-fn python_estimate(mut answer: JsonValue) -> JsonValue {
+/// An answer that is of model, without the FIELDS of that.
+fn without_fields_of(model: &str, mut answer: JsonValue) -> JsonValue {
     if let Some(object) = answer.as_object_mut() {
-        for (_, field, _) in FIELDS.iter().filter(|(model, ..)| *model == "BuildEstimate") {
+        for (_, field, _) in FIELDS.iter().filter(|(of, ..)| *of == model) {
             object.shift_remove(*field);
         }
     }

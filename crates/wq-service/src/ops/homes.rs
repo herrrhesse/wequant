@@ -6,13 +6,16 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use wq_store::WriteLock;
+use wq_store::relocate;
 
 use super::folder_check::{bad_name, refused, shown, target, unreadable};
+use super::update;
+use crate::files::{self, NotWritten};
 use crate::folders::{self, Holds, Incomplete, NoFolder};
 use crate::json::{JsonValue, Object};
 use crate::models::{
-    ErrorBody, ErrorDetail, HomeSource, HomeSwitched, SetupSaveRequest, SetupState, SetupStatus, SetupStatusRequest,
-    UseHomeRequest,
+    ErrorBody, ErrorDetail, HomeSource, HomeSwitched, JobInfo, SetupSaveRequest, SetupState, SetupStatus,
+    SetupStatusRequest, UseHomeRequest,
 };
 use crate::operations::Answer;
 use crate::{Context, Exit, settings};
@@ -68,14 +71,14 @@ pub fn setup_save(request: SetupSaveRequest, context: &Context) -> Answer<SetupS
         saved.insert("setup".into(), setup);
         saved
     })
-    .map_err(|error| not_written(file, &error))?;
+    .map_err(|error| not_written(&error))?;
     setup_status(SetupStatusRequest {}, context)
 }
 
 /// Use another folder that holds the App's complete data, or with empty_ok a new or empty one (made when missing) or
 /// one with an unfinished first build; refused, with the reason folder_check gives as why, for any other folder.
 pub fn data_use_home(request: UseHomeRequest, context: &Context) -> Answer<HomeSwitched> {
-    let target = target(&request.path, context)?;
+    let target = target(&request.path, context, "path")?;
     let holds = folders::holds(&target).map_err(|why| unreadable(&target, why))?;
     let fresh = request.empty_ok && matches!(holds, Holds::Missing | Holds::Empty | Holds::UnfinishedBuild(_));
     if !fresh && holds != Holds::AppData {
@@ -83,7 +86,11 @@ pub fn data_use_home(request: UseHomeRequest, context: &Context) -> Answer<HomeS
     }
     let file = settings_file(context)?;
     let (current, _) = in_use(context)?;
+    stays(&current, context)?;
     let _held = held(&current)?;
+    if holds == Holds::AppData {
+        used(&target)?;
+    }
     if holds == Holds::Missing {
         std::fs::create_dir_all(&target).map_err(|error| {
             refused(
@@ -93,11 +100,7 @@ pub fn data_use_home(request: UseHomeRequest, context: &Context) -> Answer<HomeS
             )
         })?;
     }
-    settings::change(file, |mut saved| {
-        saved.insert("home".into(), shown(&target).into());
-        saved
-    })
-    .map_err(|error| not_written(file, &error))?;
+    settings::use_home(file, &shown(&target)).map_err(|error| not_written(&error))?;
     Ok(HomeSwitched {
         home: shown(&target),
         previous: shown(&current),
@@ -170,6 +173,11 @@ pub(crate) fn refusal(target: &Path, holds: &Holds, empty_ok: bool) -> ErrorBody
             "data_root_incomplete",
             format!("{at}: its first build has not ended"),
         ),
+        Holds::UnfinishedCopy(from) => (
+            Exit::Usage,
+            "data_root_incomplete",
+            format!("{at}: the copy of {} has not ended", shown(from)),
+        ),
         Holds::Other if empty_ok => (
             Exit::Usage,
             "not_empty",
@@ -197,6 +205,50 @@ fn incomplete(at: &str, why: &Incomplete) -> String {
         Incomplete::NoManifest => format!("{at}: it holds versions but no manifest.json"),
         Incomplete::NoRecords => format!("{at}: it holds data files but no version"),
     }
+}
+
+/// Refused with store_busy while a job that puts the data root in use somewhere else waits to start: it would take that
+/// place into use, though the user has chosen another one since. One that runs has the writer lock.
+fn stays(home: &Path, context: &Context) -> Answer<()> {
+    let jobs = context
+        .jobs
+        .as_ref()
+        .map(|queue| queue.unfinished())
+        .unwrap_or_default();
+    let home = shown(home);
+    let leaves = |job: &JobInfo| job.kind == "data_relocate" && job.home.as_ref() == Some(&home);
+    if !jobs.iter().any(leaves) {
+        return Ok(());
+    }
+    let hint = "已经安排把现在的数据换到别的位置，还没有做完：请等它做完，或者先取消它，再换数据文件夹";
+    let message = format!("a job is to put {home} somewhere else");
+    Err(update::refused(Exit::Locked, "store_busy", message, hint.into()))
+}
+
+/// Before anything is saved in the data root in use without its write lock (wq_store::relocate::begin_use).
+pub(crate) fn begin_use(context: &Context) -> Answer<()> {
+    match home(context) {
+        Ok((home, _)) => used(&home),
+        Err(_) => Ok(()), // the operation says why
+    }
+}
+
+/// What was copied to root and never used counts as used from now on: the next copy does not go over it.
+fn used(root: &Path) -> Answer<()> {
+    relocate::begin_use(root).map_err(|error| {
+        let message = error.to_string();
+        match error {
+            wq_store::Error::Locked { .. } => {
+                let hint = "另一个 WeQuant 正在往这个数据文件夹里复制数据：请等它做完再试";
+                update::refused(Exit::Locked, "store_busy", message, hint.into())
+            }
+            wq_store::Error::Io { path, source } => {
+                let why = files::failure(source);
+                crate::error::not_written(&NotWritten { path, why }, vec![])
+            }
+            _ => ErrorBody::new(Exit::Internal, message, vec![], true),
+        }
+    })
 }
 
 /// The writer lock of the data root in use while it holds the App's data (none to hold for another folder); LOCKED
@@ -250,7 +302,7 @@ fn given(request: &SetupSaveRequest) -> Object {
     given
 }
 
-fn settings_file(context: &Context) -> Answer<&Path> {
+pub(super) fn settings_file(context: &Context) -> Answer<&Path> {
     context.settings.as_deref().ok_or_else(|| {
         ErrorBody::new(
             Exit::Internal,
@@ -261,10 +313,10 @@ fn settings_file(context: &Context) -> Answer<&Path> {
     })
 }
 
-fn not_written(file: &Path, error: &std::io::Error) -> ErrorBody {
+fn not_written(error: &NotWritten) -> ErrorBody {
     ErrorBody::new(
         Exit::Internal,
-        format!("cannot write the settings {}: {error}", file.display()),
+        format!("cannot write the settings: {error}"),
         vec![],
         true,
     )

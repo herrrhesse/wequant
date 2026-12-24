@@ -29,7 +29,7 @@ fn call_fails_with_the_error_body() {
         call("screen", json!({"strategy": {}})).unwrap_err()["detail"][0]["code"],
         "not_ported"
     );
-    let missing = call("data_relocate", json!({"anything": 1})).unwrap_err();
+    let missing = call("data_check", json!({"anything": 1})).unwrap_err();
     assert_eq!(
         (&missing["detail"][0]["code"], &missing["complete"]),
         (&json!("not_ported"), &json!(true))

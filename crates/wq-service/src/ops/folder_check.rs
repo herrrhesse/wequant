@@ -5,12 +5,16 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use wq_data::build::Before;
-use wq_store::{TRADING_DAYS, TradingDays};
+use wq_store::relocate::{copy_of, obstacle, size};
+use wq_store::{TRADING_DAYS, TradingDays, read_manifest, read_version};
 
+use super::homes::in_use;
 use super::scopes::scope_out;
 use crate::error::{Closed, closed};
 use crate::folders::{self, Holds, NoFolder, Untold};
-use crate::models::{ErrorBody, ErrorDetail, FolderCheck, FolderCheckRequest, UnreadableFile, Years};
+use crate::models::{
+    ErrorBody, ErrorDetail, FolderCheck, FolderCheckRequest, FolderKind, UnreadableFile, UnusedCopy, Years,
+};
 use crate::operations::Answer;
 use crate::{Context, Exit, disk};
 
@@ -21,24 +25,48 @@ const CALENDAR_UNREADABLE: &str = "交易日历（trading_days.json）读不出�
 /// build.json it cannot read now (no_access, file_in_use), one in the App's own folders (inside_app_folder), a name
 /// Windows takes for no folder (bad_name).
 pub fn folder_check(request: FolderCheckRequest, context: &Context) -> Answer<FolderCheck> {
-    let path = target(&request.path, context)?;
+    let path = target(&request.path, context, "path")?;
     let holds = folders::holds(&path).map_err(|why| unreadable(&path, why))?;
     let before = match &holds {
         Holds::UnfinishedBuild(before) => before.clone(),
         _ => Before::default(),
     };
+    let copy = unused_copy(&path, &holds, context);
     Ok(FolderCheck {
         path: shown(&path),
-        kind: holds.kind(),
+        kind: copy.as_ref().map_or(holds.kind(), |_| FolderKind::UnusedCopy),
         why: holds.why(),
         free_bytes: disk::free_bytes(&path).map(bytes),
         data_bytes: data_bytes(&path, &holds),
+        last_day: (holds == Holds::AppData).then(|| last_day(&path)).flatten(),
         has_dirs: folders::has_dirs(&path),
         unreadable: unreadable_files(&path, &holds),
         years: before.years.and_then(|years| Years::of(years.into())),
         scope: before.scope.as_ref().map(scope_out),
         pool_name: before.pool_name,
+        copy,
     })
+}
+
+/// Whose copy the folder is while it was never used; None for any other folder.
+fn unused_copy(path: &Path, holds: &Holds, context: &Context) -> Option<UnusedCopy> {
+    let from = match holds {
+        Holds::UnfinishedCopy(from) => from.clone(),
+        Holds::AppData => copy_of(path).ok().flatten()?,
+        _ => return None,
+    };
+    let goes_on = |(home, _): (PathBuf, _)| matches!(obstacle(&home, path), Ok(None));
+    Some(UnusedCopy {
+        from: shown(&from),
+        of_current: in_use(context).is_ok_and(goes_on),
+        whole: *holds == Holds::AppData,
+    })
+}
+
+/// The last trading day of the App's data in root.
+pub(crate) fn last_day(root: &Path) -> Option<String> {
+    let current = read_manifest(root).ok()??.current;
+    read_version(root, current).ok()?.calendar.last
 }
 
 /// The trading calendar beside complete data where it does not read: the data opens without it.
@@ -52,10 +80,14 @@ fn unreadable_files(path: &Path, holds: &Holds) -> Vec<UnreadableFile> {
     }
 }
 
-/// The folder a request names, written as every data root is; refused when it lies in the App's own folders.
-pub(crate) fn target(path: &str, context: &Context) -> Answer<PathBuf> {
+/// The folder a request names at field, written as every data root is; refused when it lies in the App's own folders.
+pub(crate) fn target(path: &str, context: &Context, field: &str) -> Answer<PathBuf> {
+    let refused = |exit, code, message: String| {
+        let detail = ErrorDetail::new(code, message.clone(), vec![field.into()]);
+        ErrorBody::new(exit, message, vec![detail], true)
+    };
     let target = folders::normalized(Path::new(path)).map_err(|why| match why {
-        NoFolder::Name(..) => bad_name(&why, "path"),
+        NoFolder::Name(..) => bad_name(&why, field),
         NoFolder::System(_) => refused(Exit::NotFound, "no_directory", format!("{path:?} is not a folder")),
     })?;
     if let Some(own) = folders::protected(&target, &context.protected_dirs) {
@@ -106,9 +138,12 @@ pub(crate) fn refused(exit: Exit, code: &str, message: String) -> ErrorBody {
 }
 
 fn data_bytes(path: &Path, holds: &Holds) -> Option<i64> {
-    (*holds == Holds::AppData)
-        .then(|| folders::data_bytes(path).ok().map(bytes))
-        .flatten()
+    let count = match holds {
+        Holds::AppData => folders::data_bytes(path).ok()?,
+        Holds::UnfinishedCopy(_) => size(path).ok()?.1,
+        _ => return None,
+    };
+    Some(bytes(count))
 }
 
 fn bytes(count: u64) -> i64 {

@@ -3,8 +3,9 @@
 //! first: history that is being added is stopped, waits as a queued job again and then goes on by itself, unless
 //! another program's login ended the update.
 //!
-//! A job works on the data root that was in use when it was started, also once another one is chosen. Each change goes
-//! to the listener of [`crate::events`], the last one after the result and the record can be read.
+//! A job works on the data root that was in use when it was started, also once another one is chosen; where the data
+//! itself gets another place, its jobs go along ([`Queue::go_on_at`]). Each change goes to the listener of
+//! [`crate::events`], the last one after the result and the record can be read.
 //!
 //! WeQuant may be open twice. The one that has jobs holds jobs/.lock until they are finished: two never run at once,
 //! nor log in to BaoStock together. A record that says its job goes on while no one holds the lock is of a job that was
@@ -14,14 +15,13 @@
 //! The shell keeps the one [`Queue`], gives it to the operations ([`crate::Context::jobs`]) and closes it: with
 //! [`Queue::unfinished`] and [`Queue::stop_all`] before the window goes, with [`Queue::close_if_idle`] before an update
 //! is installed and [`Queue::reopen`] when that failed.
-// TODO: once data_relocate is ported, the queued jobs of the folder it moves go on in the new place (only data_use_home
-// leaves them behind), and a folder with an unfinished build is refused as its target.
 
+pub(crate) mod gate;
 mod info;
 mod progress;
 mod record;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::any::Any;
 use std::fmt;
@@ -31,6 +31,8 @@ use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
+
+use wq_store::relocate;
 
 pub use info::job_info;
 pub(crate) use progress::interrupted;
@@ -45,7 +47,9 @@ use crate::lock::{Lock, NotLocked};
 use crate::models::{ErrorBody, JobInfo, JobState};
 use crate::operations::{self, Answer, Operation};
 use crate::ops::listing::Listing;
+use crate::ops::relocate::cut_here;
 use crate::ops::segments::Segment;
+use crate::settings::{self, Moving};
 use crate::types::{Exit, Params};
 use crate::{Context, events};
 
@@ -72,6 +76,8 @@ pub struct Queue {
     live: Mutex<Live>,
     changed: Condvar,
     pub(crate) listing: Listing,
+    /// Whom the switch to another place of the data keeps waiting.
+    pub(crate) gate: gate::Gate,
 }
 
 /// What the queue holds in memory.
@@ -100,7 +106,6 @@ struct Entry {
     operation: &'static Operation,
     context: Context,
     stop: Option<Stop>,
-    committing: bool,
     /// How much was done, and the versions added, when it last gave way.
     before: f64,
     added: Vec<Segment>,
@@ -139,12 +144,14 @@ enum Stop {
 
 impl Queue {
     /// The queue of the App whose settings file this is; its records are in the folder jobs beside it. Nothing is
-    /// written before the first job.
+    /// written before the first job, but for data on its way to another place when WeQuant was cut short.
     pub fn beside(settings: &Path) -> Arc<Queue> {
-        Arc::new(Queue::new(settings, operations::ported, (STOP, COMMIT)))
+        let queue = Queue::new(settings, operations::ported, (STOP, COMMIT));
+        queue.settle(settings, true);
+        Arc::new(queue)
     }
 
-    fn new(settings: &Path, find: Find, patience: (Duration, Duration)) -> Queue {
+    pub(crate) fn new(settings: &Path, find: Find, patience: (Duration, Duration)) -> Queue {
         Queue {
             records: Records(settings.with_file_name("jobs")),
             find,
@@ -152,6 +159,7 @@ impl Queue {
             live: Mutex::default(),
             changed: Condvar::new(),
             listing: Listing::default(),
+            gate: gate::Gate::default(),
         }
     }
 
@@ -185,7 +193,6 @@ impl Queue {
                 operation,
                 context,
                 stop: None,
-                committing: false,
                 before: 0.0,
                 added: Vec::new(),
                 bars: None,
@@ -237,6 +244,91 @@ impl Queue {
         }
     }
 
+    /// The data gets another place, so its jobs go on there, those not finished before anything else looks at them.
+    pub(crate) fn go_on_at(&self, Moving { from, to, .. }: &Moving) {
+        self.change(|live| {
+            for entry in live.jobs.iter_mut().filter(|entry| entry.job.home == *from) {
+                entry.job.home.clone_from(to);
+                entry.job.seq += 1;
+                entry.context.home = Some(to.into());
+                let _ = self.records.save(&entry.job); // else it still names the old place once WeQuant is cut short
+                live.news.push(job_info(&entry.job));
+            }
+            let finished = live.finished.iter_mut().map(|finished| &mut finished.job);
+            for job in finished.filter(|job| job.home == *from) {
+                job.home.clone_from(to);
+            }
+        });
+    }
+
+    /// Ends the data's way to another place that the settings note, for a caller without a job, and at the start (cut),
+    /// where a power cut left it so. Not while another WeQuant has jobs: it may be on the way.
+    pub(crate) fn settle(&self, settings: &Path, cut: bool) {
+        if settings::moving(settings).is_none() {
+            return;
+        }
+        let live = self.live(); // no job starts meanwhile
+        let lock = live.lock.is_none().then(|| self.records.lock());
+        if !matches!(lock, Some(Err(_))) {
+            self.arrive(settings, cut);
+        }
+    }
+
+    /// The new place counts as used from now on, the records name it, and the note goes. Where that was cut short, what
+    /// another program saved at the old place meanwhile goes along, and the job that was on the way is done, once the
+    /// data is found to be there.
+    fn arrive(&self, settings: &Path, cut: bool) {
+        let Some(way) = settings::moving(settings) else {
+            return;
+        };
+        if settings::configured_home(settings).as_ref() == Some(&way.to) {
+            if relocate::in_use(Path::new(&way.to)).is_err() {
+                return; // the next start tries again
+            }
+            cut_here();
+            if cut && way.renamed {
+                relocate::bring_along(Path::new(&way.from), Path::new(&way.to));
+            }
+            if cut {
+                self.finish_relocation(&way);
+            }
+            self.follow(&way);
+        }
+        let _ = settings::settled(settings);
+    }
+
+    /// The records of the jobs done, and of those another start of WeQuant left, name the data's new place.
+    fn follow(&self, Moving { from, to, .. }: &Moving) {
+        for id in self.records.ids().unwrap_or_default() {
+            if let Some(job) = self.records.read(id).filter(|job| job.home == *from) {
+                let _ = self.records.save(&Job {
+                    home: to.clone(),
+                    ..job
+                });
+                cut_here();
+            }
+        }
+    }
+
+    /// The job that put the data at its new place, and was cut short after that, has done it: the last that ran.
+    fn finish_relocation(&self, way: &Moving) {
+        let ids = self.records.ids().unwrap_or_default().into_iter().rev();
+        let mut running = ids
+            .filter_map(|id| self.records.read(id))
+            .filter(|job| job.state == JobState::Running);
+        let Some(mut job) = running.next() else {
+            return;
+        };
+        job.end(End::Done);
+        let Some(result) = crate::ops::relocate::cut_short(&job, way) else {
+            return;
+        };
+        let result = serde_json::to_string(&result).expect("a result serializes");
+        let saved = self.records.save_result(job.id, &result);
+        let _ = saved.and_then(|()| self.records.save(&job));
+        cut_here();
+    }
+
     /// Whether WeQuant is closing, or an update is being installed.
     pub(crate) fn is_closed(&self) -> bool {
         self.live().closed
@@ -263,7 +355,7 @@ impl Queue {
         let mut live = self.live();
         while live.between || !live.jobs.is_empty() {
             // a job that has just written its version still has to end
-            let was = std::mem::replace(&mut committing, live.jobs.iter().any(|entry| entry.committing));
+            let was = std::mem::replace(&mut committing, live.jobs.iter().any(|entry| entry.job.committing));
             if was && !committing {
                 until = Instant::now() + stop;
             }
@@ -413,6 +505,7 @@ impl Queue {
             started_at: None,
             ended_at: None,
             seq: 0,
+            committing: false,
         };
         self.records.save(&job).map_err(|error| not_written(&error, vec![]))?;
         Ok(job)
@@ -491,7 +584,11 @@ impl Queue {
             return self.wait_again(&mut live.jobs[at]);
         }
         let Entry {
-            mut job, stop, bars, ..
+            mut job,
+            context,
+            stop,
+            bars,
+            ..
         } = live.jobs.remove(at);
         job.end(match end {
             End::Cancelled if stop == Some(Stop::Closing) => End::Interrupted,
@@ -503,7 +600,11 @@ impl Queue {
         if let Some(result) = &result {
             let _ = self.records.save_result(id, result);
         }
-        let _ = self.records.save(&job);
+        let saved = self.records.save(&job).is_ok();
+        // only now: a power cut before it finds the note, and that the job is done
+        if let Some(settings) = context.settings.filter(|_| saved && job.kind == "data_relocate") {
+            self.arrive(&settings, false);
+        }
         live.finished.push(Finished { job, result });
         let beyond = live.finished.len().saturating_sub(KEPT);
         live.finished.drain(..beyond);
@@ -540,13 +641,31 @@ impl Queue {
     /// Job id writes a version from now on, unless it is to stop: whether it may.
     fn commit(&self, id: i64) -> bool {
         self.change(|live| {
-            let entry = live.entry(id).filter(|entry| entry.stop.is_none());
-            entry.map(|entry| entry.committing = true).is_some()
+            let Some(entry) = live.entry(id).filter(|entry| entry.stop.is_none()) else {
+                return false;
+            };
+            entry.job.commits(true);
+            let info = job_info(&entry.job);
+            live.news.push(info);
+            true
         })
     }
 
     fn committed(&self, id: i64) {
-        self.change(|live| live.entry(id).map(|entry| entry.committing = false));
+        self.change(|live| {
+            if let Some(entry) = live.entry(id) {
+                entry.job.commits(false);
+                let info = job_info(&entry.job);
+                live.news.push(info);
+            }
+        });
+    }
+
+    /// Whether job id is to stop as WeQuant closes, not because the user cancelled it.
+    fn is_closing(&self, id: i64) -> bool {
+        self.live()
+            .entry(id)
+            .is_some_and(|entry| entry.stop == Some(Stop::Closing))
     }
 
     /// Changes what is kept of job id until it ends.

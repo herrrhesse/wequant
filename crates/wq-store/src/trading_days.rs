@@ -19,7 +19,6 @@ pub const TRADING_DAYS: &str = "trading_days.json";
 pub const TRADING_DAYS_FORMAT: u32 = 1;
 
 /// Days as [`date`] counts them.
-// TODO: data_relocate, once ported, moves the file with the data.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TradingDays {
     /// The last day the calendar says anything of, a trading day or not.

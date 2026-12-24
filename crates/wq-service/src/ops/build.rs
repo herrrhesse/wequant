@@ -71,7 +71,7 @@ pub fn data_build_estimate(request: BuildEstimateRequest, context: &Context) -> 
         pool_name: None,
     };
     let folder = match folder.filter(|path| !path.is_empty()) {
-        Some(path) => target(&path, context),
+        Some(path) => target(&path, context, "path"),
         None => home(context).map(|(home, _)| home),
     };
     let found = folder
@@ -114,7 +114,9 @@ pub fn data_build(request: BuildRequest, context: &Context) -> Answer<BuildResul
     let (home, _) = home(context)?;
     let mut result = match folders::holds(&home) {
         Ok(Holds::AppData) => exists(&home)?,
-        Ok(holds @ (Holds::PythonData | Holds::Incomplete(_))) => return Err(unlocated(refusal(&home, &holds, true))),
+        Ok(holds @ (Holds::PythonData | Holds::Incomplete(_) | Holds::UnfinishedCopy(_))) => {
+            return Err(unlocated(refusal(&home, &holds, true)));
+        }
         Ok(Holds::Missing | Holds::Empty | Holds::UnfinishedBuild(_) | Holds::Other) => {
             let asked = Asked {
                 years: request.years.count() as u32,

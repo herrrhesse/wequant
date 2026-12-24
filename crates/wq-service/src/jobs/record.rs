@@ -42,6 +42,9 @@ pub struct Job {
     pub ended_at: Option<String>,
     /// Counts the job's changes.
     pub seq: i64,
+    /// It is past the point where it can still be stopped, as only the process that runs it knows.
+    #[serde(skip)]
+    pub committing: bool,
 }
 
 /// How a job ends.
@@ -72,6 +75,12 @@ impl Job {
     /// Whether it gives way to an update.
     pub fn adds_history(&self) -> bool {
         self.does().is_some()
+    }
+
+    /// It is past the point where it can be stopped, or before it again.
+    pub fn commits(&mut self, committing: bool) {
+        self.committing = committing;
+        self.seq += 1;
     }
 
     /// Stops for an update to go first.

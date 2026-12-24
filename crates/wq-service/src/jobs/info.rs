@@ -6,7 +6,7 @@ use crate::ops::labels;
 use crate::types::{Param, Params};
 
 /// The kinds that go on where they were stopped, when they are started again.
-const GO_ON: [&str; 3] = ["data_build", "data_backfill", "data_extend"];
+const GO_ON: [&str; 4] = ["data_build", "data_backfill", "data_extend", "data_relocate"];
 
 /// The JobInfo of job.
 pub fn job_info(job: &Job) -> JobInfo {
@@ -21,6 +21,7 @@ pub fn job_info(job: &Job) -> JobInfo {
         data_version: None, // no job the App runs takes one yet
         data_version_name: None,
         position: job.position,
+        cancellable: (!job.is_finished()).then_some(!job.committing && job.stage != "cancelling"),
         fraction: job.fraction,
         stage: job.stage.clone(),
         text: labels::job_text(&job.stage, &params),

@@ -8,6 +8,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
 use wq_data::build::{Before, unfinished};
+use wq_store::relocate::copy_of;
 use wq_store::version::{MANIFEST_FORMAT, VERSION_FORMAT};
 
 use crate::files::{BadName, bad_on_windows};
@@ -31,6 +32,8 @@ pub enum Holds {
     Incomplete(Incomplete),
     /// A first build cut short, which the next one goes on with.
     UnfinishedBuild(Before),
+    /// A copy of the data root named that was cut short, which the next copy of that one goes on with.
+    UnfinishedCopy(PathBuf),
     Other,
 }
 
@@ -60,6 +63,7 @@ impl Holds {
             Holds::PythonData => FolderKind::PythonData,
             Holds::Incomplete(_) => FolderKind::Incomplete,
             Holds::UnfinishedBuild(_) => FolderKind::UnfinishedBuild,
+            Holds::UnfinishedCopy(_) => FolderKind::UnusedCopy,
             Holds::Other => FolderKind::Other,
         }
     }
@@ -86,6 +90,12 @@ impl Holds {
             }
             Holds::Incomplete(Incomplete::NoRecords) => {
                 "这里有数据文件，但没有版本记录，打不开：有备份的话，请先恢复 manifest.json 和 versions 文件夹；没有就选一个空文件夹重新建库".to_string()
+            }
+            Holds::UnfinishedCopy(from) => {
+                let from = from.display();
+                format!(
+                    "上次换位置没有做完，这里的数据不全，还不能用；原来的数据在 {from}。把 {from} 的数据再换到这里一次，就会接着做；不要了，可以自己删掉这个文件夹"
+                )
             }
             Holds::Other => "这个文件夹里有别的文件，没有 WeQuant 数据：请选一个空文件夹，或者新建一个".to_string(),
         };
@@ -215,6 +225,11 @@ pub fn holds(folder: &Path) -> Result<Holds, Untold> {
     let manifest = folder.join("manifest.json");
     if manifest.is_file() {
         return Ok(of_manifest(folder, &fs::read(&manifest)?));
+    }
+    match copy_of(folder) {
+        Ok(Some(from)) => return Ok(Holds::UnfinishedCopy(from)),
+        Err(wq_store::Error::Io { path, source }) => return Err(Untold::File(path, source)),
+        Ok(None) | Err(_) => {} // a damaged mark: what else is there tells
     }
     if python_versions(folder) {
         return Ok(Holds::PythonData);
