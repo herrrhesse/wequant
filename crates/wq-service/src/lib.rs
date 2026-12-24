@@ -180,7 +180,9 @@ fn respond(
     let gate = context.jobs.as_ref().map(|queue| queue.gate.enter(name));
     let _inside = gate.transpose()?;
     if jobs::gate::saves_unlocked(name) {
-        ops::homes::begin_use(context)?;
+        let there = ops::homes::begin_use(context)?;
+        ops::relocate::cut_here();
+        return (operation.run)(request, &there);
     }
     (operation.run)(request, context)
 }

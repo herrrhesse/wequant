@@ -88,6 +88,13 @@ impl Progress {
 #[derive(Debug)]
 pub struct Committing(Option<(Arc<Queue>, i64)>);
 
+impl Committing {
+    /// Nothing is left to be stopped: the job stays like this until it has ended.
+    pub fn until_the_end(mut self) {
+        self.0 = None;
+    }
+}
+
 impl Drop for Committing {
     fn drop(&mut self) {
         if let Some((queue, id)) = &self.0 {

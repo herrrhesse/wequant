@@ -6,11 +6,11 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useCall } from "./client";
 import { call, withToken } from "./http";
-import { current, finished, isHere, stoppedFor } from "./jobstate";
+import { current, finished, isHere, movedTo, newest, stoppedFor } from "./jobstate";
 import { IPC, ipc } from "./transport";
 import type { JobInfo } from "./types.gen";
 
-export { current, finished };
+export { current, finished, newest };
 
 /** The job's latest state: the stream while it runs. When the stream breaks, jobs_show (which reads a new token if the
  * server restarted) tells the state and the stream reopens with the token now current; a stream that breaks again
@@ -107,9 +107,10 @@ export function useJob(id: number | null): JobInfo | null {
 
 /** The jobs the backend lists: those of the data folder in use (here), and those of other folders. */
 export function useJobs() {
-  const here = useCall("setup_status", {}).data?.home ?? null;
+  const home = useCall("setup_status", {}).data?.home ?? null;
   const list = useCall("jobs_list", {}, { staleTime: 0 });
   const all = list.data?.jobs ?? [];
+  const here = movedTo(all) ?? home;
   return { list, here, mine: all.filter((j) => isHere(j, here)), elsewhere: here === null ? [] : all.filter((j) => !isHere(j, here)) };
 }
 
@@ -126,6 +127,20 @@ export function useOwnJob(started: JobInfo | number | null, found: number | null
 
 /** Every page reads the data again. What a job did (jobs_result) stays as it is. */
 export const readAgain = (client: QueryClient) => void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "jobs_result" });
+
+/** On every page: once a move of the data folder uses the new place, every page reads the data again, from there. The
+ * move may go on for a while then, deleting the old files. */
+export function useMoved() {
+  const client = useQueryClient();
+  const home = useCall("setup_status", {}).data?.home ?? null;
+  const { mine } = useJobs();
+  const job = useJob(current(mine.filter((j) => j.kind === "data_relocate"))?.id ?? null);
+  const to = movedTo(job ? [job] : []);
+  const moved = home !== null && to !== null && to !== home;
+  useEffect(() => {
+    if (moved) readAgain(client);
+  }, [moved, client]);
+}
 
 /** How far each job was when it was last seen, on whatever page that was: the last year of the piece it was filling in
  * (0: none yet), and the day up to which it had saved the data ("": nothing yet). */
@@ -192,7 +207,7 @@ export function useReadAgain(jobs: JobInfo[] | undefined, here: string | null) {
     const now = jobs.filter(finished);
     ended = new Set([...(before ?? []), ...now.map((j) => j.id)]);
     if (!noted.past) note({ past: ended });
-    if (before && now.some((j) => !before.has(j.id) && isHere(j, here) && j.kind !== "backtest"))
+    if (before && now.some((j) => !before.has(j.id) && (isHere(j, here) || j.kind === "data_relocate") && j.kind !== "backtest"))
       readAgain(client);
   }, [jobs, here, client]);
 }

@@ -4,6 +4,7 @@
 import type { APIRequestContext, Locator, Page, Route } from "@playwright/test";
 import { expect, test, withApi } from "./fixtures";
 import { doesNotNeed } from "./notNeeded";
+import { refusal } from "./replayJobs";
 
 test.skip(!withApi, "needs wequant serve (npm run e2e starts it)");
 
@@ -25,10 +26,10 @@ async function saved(request: APIRequestContext, name: string, what: object): Pr
 /** What the editor asks for beside what these tests are about: the preview, and in the form the indicators. */
 const editorOf = (mode: "form" | "code") => (mode === "form" ? doesNotNeed("expr_indicators", "screen") : doesNotNeed("screen"));
 /** The one problem said there: its heading and its reason. */
-async function says(where: Page | Locator, heading: string) {
+async function says(where: Page | Locator, heading: string, reason = REASON) {
   const problem = where.locator(".problem");
   await expect(problem.locator("strong")).toHaveText(heading);
-  await expect(problem.getByRole("listitem")).toHaveText(REASON);
+  await expect(problem.getByRole("listitem")).toHaveText(reason);
 }
 
 test.describe("a refusal says what did not happen, with the backend's reason", () => {
@@ -92,6 +93,73 @@ test.describe("a refusal says what did not happen, with the backend's reason", (
     await says(page, "策略列表读不出来");
     await page.goto("#/picks");
     await says(page, "策略列表读不出来");
+  });
+});
+
+test.describe("the data is locked for a moment, as while it is put in another folder: what was typed and chosen stays, and saving again works", () => {
+  test.use({ allowConsole: [/status of 409/] });
+  const LOCKED = "正在切换到新的数据文件夹，这一步没有做，也没有保存。请过几秒再试";
+  /** The operation refused once. */
+  const once = (page: Page, op: string) => page.route(`**/api/${op}`, (route) => route.fulfill({ status: 409, json: refusal(5, "LOCKED", "store_busy", LOCKED) }), { times: 1 });
+
+  test("a stock pool", async ({ page, request }) => {
+    const { rows } = await (await request.post("api/data_securities", { data: { query: "6000", limit: 2 } })).json();
+    const codes = rows.map((r: { code: string }) => r.code) as string[];
+    const pool = await (await request.post("api/pools_save", { data: { name: `e2e-locked-pool-${STAMP}`, codes } })).json();
+    const id = await saved(request, "e2e-locked-pool", { strategy: spec });
+    await page.goto(`#/strategy?id=${id}`);
+    await page.locator("[data-step=index]").getByRole("button", { name: "自定义名单" }).click();
+    await page.locator(".pool-picker select").selectOption(pool.id);
+    await page.locator(".pool-picker").getByRole("button", { name: "编辑", exact: true }).click();
+    const d = page.getByRole("dialog", { name: "编辑股票池" });
+    const list = d.getByRole("table", { name: "股票池名单" }).locator("tbody tr");
+    await d.getByLabel("股票池名称").fill(`e2e-locked-改过-${STAMP}`);
+    await list.first().click();
+    await d.getByRole("button", { name: "删除选中" }).click();
+    await once(page, "pools_save");
+    await d.getByRole("button", { name: "保存" }).click();
+    await says(d, "没有保存", LOCKED);
+    await expect(d.getByLabel("股票池名称")).toHaveValue(`e2e-locked-改过-${STAMP}`);
+    await expect(list).toHaveCount(1);
+    await d.getByRole("button", { name: "保存" }).click();
+    await expect(d).toBeHidden();
+    const now = await (await request.post("api/pools_show", { data: { id: pool.id } })).json();
+    expect([now.name, now.stocks.map((s: { code: string }) => s.code)]).toEqual([`e2e-locked-改过-${STAMP}`, codes.slice(1)]);
+  });
+
+  test("strategies from a file", async ({ page }) => {
+    const items = [7, 8].map((top_n) => ({ name: `e2e-locked-in-${top_n}-${STAMP}`, strategy: { ...spec, top_n } }));
+    await page.goto("#/strategy?view=list");
+    const list = page.getByRole("region", { name: "我的策略" });
+    await list.locator("input[type=file]").setInputFiles({ name: "两个.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(items)) });
+    const d = page.getByRole("dialog", { name: "导入策略" });
+    const chosen = d.getByRole("table", { name: "文件里的策略" }).getByRole("checkbox");
+    await chosen.first().uncheck();
+    await d.getByLabel("第 2 个策略的名字").fill(`e2e-locked-改名-${STAMP}`);
+    await once(page, "strategy_import");
+    await d.getByRole("button", { name: "导入选中的 1 个" }).click();
+    await says(d, "没有导入", LOCKED);
+    await expect(chosen.first()).not.toBeChecked();
+    await expect(chosen.last()).toBeChecked();
+    await expect(d.getByLabel("第 2 个策略的名字")).toHaveValue(`e2e-locked-改名-${STAMP}`);
+    await d.getByRole("button", { name: "导入选中的 1 个" }).click();
+    await expect(d).toBeHidden();
+    await expect(list.locator(".strategy-item", { hasText: `e2e-locked-改名-${STAMP}` })).toBeVisible();
+    await expect(list.locator(".strategy-item", { hasText: items[0]!.name })).toHaveCount(0);
+  });
+
+  test("a variant tried on 选股", doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
+    const id = await saved(request, "e2e-locked-variant", { strategy: spec });
+    await page.goto(`#/picks?id=${id}`);
+    await page.getByRole("button", { name: "临时调整" }).click();
+    const weight = page.getByLabel("20 日涨跌幅 权重");
+    await weight.fill("4");
+    await once(page, "strategy_save");
+    await page.getByRole("button", { name: "另存为新策略" }).click();
+    await expect(page.locator(".problem").filter({ hasText: LOCKED }).locator("strong")).toHaveText("没有保存");
+    await expect(weight).toHaveValue("4");
+    await page.getByRole("button", { name: "另存为新策略" }).click();
+    await expect(page.getByLabel("策略名称")).toHaveValue(`e2e-locked-variant-${STAMP}（变体）`);
   });
 });
 

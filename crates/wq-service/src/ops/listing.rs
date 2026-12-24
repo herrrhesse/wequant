@@ -22,7 +22,7 @@ const PATIENCE: Duration = Duration::from_secs(20);
 
 /// The list BaoStock gave last, and the day in Shanghai it did.
 #[derive(Default)]
-pub(crate) struct Listing(Mutex<Option<(i32, Vec<Named>)>>);
+pub(crate) struct Listing(pub(super) Mutex<Option<(i32, Vec<Named>)>>);
 
 /// The stocks BaoStock lists today. Asked for while no job runs, as BaoStock serves one login at a time: refused at
 /// once where one does, and those started meanwhile wait.

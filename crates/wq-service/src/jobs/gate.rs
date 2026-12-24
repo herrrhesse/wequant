@@ -15,7 +15,7 @@ use crate::types::Exit;
 const PATIENCE: Duration = Duration::from_secs(10);
 
 /// What saves the user's own in the data root, without its write lock.
-const SAVES: [&str; 7] = [
+pub(crate) const SAVES: [&str; 7] = [
     "strategy_save",
     "strategy_archive",
     "strategy_import",
@@ -165,6 +165,69 @@ mod tests {
     fn the_gate_knows_operations_of_the_app_only() {
         for name in SAVES.iter().chain(&CHANGES).chain(&FREE) {
             assert!(crate::operations::ported(name).is_some(), "{name}");
+        }
+    }
+
+    /// What saves with the write lock, which nobody gets while the data goes to its new place.
+    const WITH_THE_LOCK: [&str; 4] = ["data_update", "data_build", "data_backfill", "data_extend"];
+    /// What saves nothing in the data root, or a new file no copy goes over (strategy_export).
+    const READS: [&str; 43] = [
+        "data_status",
+        "data_calendar",
+        "data_securities",
+        "data_bars",
+        "data_issues",
+        "data_delistings",
+        "data_index_bars",
+        "setup_status",
+        "setup_save",
+        "data_build_estimate",
+        "data_extend_estimate",
+        "data_resolve_list",
+        "expr_check",
+        "expr_eval",
+        "expr_indicators",
+        "formula_check",
+        "formula_trial",
+        "formula_format",
+        "formula_vocab",
+        "strategy_validate",
+        "strategy_summary",
+        "strategy_schema",
+        "strategy_list",
+        "strategy_versions",
+        "strategy_show",
+        "strategy_export",
+        "strategy_import_preview",
+        "strategy_schedule",
+        "strategy_templates",
+        "strategy_code_check",
+        "strategy_code_reference",
+        "pools_list",
+        "pools_show",
+        "pools_parse",
+        "pools_from_index",
+        "pools_export",
+        "runs_list",
+        "storage_usage",
+        "settings_show",
+        "labels",
+        "schema",
+        "folder_check",
+        "data_versions",
+    ];
+
+    /// One that saves and is in no table would be let in while the data goes to its new place, and not be asked whether
+    /// it may save there.
+    #[test]
+    fn of_every_operation_it_is_said_whether_it_saves() {
+        let said: Vec<&str> = [&SAVES[..], &CHANGES, &FREE, &WITH_THE_LOCK, &READS].concat();
+        let ported = crate::operations::OPERATIONS
+            .iter()
+            .filter(|operation| operation.ported);
+        for name in ported.map(|operation| operation.name) {
+            let times = said.iter().filter(|said| **said == name).count();
+            assert_eq!(times, 1, "{name}: say in one of the tables here whether it saves");
         }
     }
 

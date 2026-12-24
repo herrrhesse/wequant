@@ -4015,9 +4015,10 @@ export interface LeftFile {
   path: string;
   /**
    * same: the new place has the same, and the old one could not be deleted, or a power cut came first; not_copied:
-   * the new place does not have it; changed: one of the two was changed since it was copied.
+   * the new place does not have it; changed: one of the two was changed since it was copied; half_written: it was
+   * never saved, a program ended in the middle of writing it.
    */
-  why: "same" | "not_copied" | "changed";
+  why: "same" | "not_copied" | "changed" | "half_written";
 }
 /**
  * The version made from the user's files.

@@ -48,7 +48,8 @@ pub struct Relocated {
 pub struct LeftFile {
     pub path: String,
     /// same: the new place has the same, and the old one could not be deleted, or a power cut came first; not_copied:
-    /// the new place does not have it; changed: one of the two was changed since it was copied.
+    /// the new place does not have it; changed: one of the two was changed since it was copied; half_written: it was
+    /// never saved, a program ended in the middle of writing it.
     pub why: LeftWhy,
 }
 
@@ -59,6 +60,7 @@ pub enum LeftWhy {
     Same,
     NotCopied,
     Changed,
+    HalfWritten,
 }
 
 /// Read and write another data root from now on.

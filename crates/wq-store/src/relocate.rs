@@ -49,11 +49,14 @@ pub trait Host {
     /// it goes.
     fn keeps_copy(&mut self) -> bool;
 
-    /// Note where the data goes, do last while nothing is saved at the old place, and use the new place from then on
-    /// where last answers true; else forget the note. Both are on the disk before the next step: last gives the folder
-    /// its new name, and after an answer of true a move deletes the old files. An error says that the old place is
-    /// still the one in use. What is cut short in between is told by [`whereabouts`].
+    /// Hold saves back, note where the data goes, do last, and use the new place from then on where it answers true,
+    /// with saves held back until [`Host::let_in`]; else forget the note. Both are on the disk before the next step:
+    /// last gives the folder its new name, and after an answer of true a move deletes the old files. An error says that
+    /// the old place is still the one in use. What is cut short in between is told by [`whereabouts`].
     fn switch(&mut self, last: &mut dyn FnMut() -> Result<bool>) -> Result<bool>;
+
+    /// Nothing is written over at the new place any more: saves go on there.
+    fn let_in(&mut self);
 }
 
 /// Bytes so far, of [`size`]'s.
@@ -129,6 +132,7 @@ pub fn relocate(from: &Path, to: &Path, moving: bool, host: &mut dyn Host) -> Re
         done.renamed = switched?;
         if done.renamed {
             done.left_behind = bring_along(from, to);
+            host.let_in();
             return Ok(done);
         }
     }
@@ -140,8 +144,9 @@ pub fn relocate(from: &Path, to: &Path, moving: bool, host: &mut dyn Host) -> Re
         }
         return Err(error);
     }
-    let _ = in_use(to); // else the caller does, once it knows how the switch ended
-    let _ = copy.catch_up(); // the new place is in use: what was not caught up is still at the old one
+    let _ = copy.catch_up(); // what was not caught up is still at the old place
+    let _ = in_use(to); // only now: the mark keeps other programs from saving there. Else the caller does it later
+    host.let_in();
     if moving {
         done.left_behind = copy.clear(lock);
     }
@@ -357,12 +362,13 @@ impl Copy {
         Ok(())
     }
 
-    /// What another program saved at the old place while the new one was taken into use, unless it was saved here too.
+    /// What another program saved at the old place while the new one was taken into use, unless this one has another
+    /// file. Nobody saves here meanwhile, while the copy has its mark.
     fn catch_up(&mut self) -> Result<()> {
-        for (path, found) in contents(&self.from)? {
+        for (path, found) in saved(&self.from)? {
             let (from, to) = (self.from.join(&path), self.to.join(&path));
             let taken = self.taken.get(&path);
-            if !is_in(&path, &SAVED) || taken.is_some_and(|taken| taken.found == found) {
+            if taken.is_some_and(|taken| taken.found == found) {
                 continue;
             }
             let as_copied = match taken {
@@ -370,6 +376,7 @@ impl Copy {
                 None => is_gone(&to),
             };
             if as_copied {
+                cut_here();
                 let bytes = fs::read(&from).at(&from)?;
                 write_atomic(&self.to, &to, &bytes)?; // whole at once: this place is in use
                 let sha256 = Sha256::digest(&bytes).into();
@@ -467,7 +474,7 @@ impl Copy {
                     false
                 }
                 Some(taken) => fs::symlink_metadata(&old).is_ok_and(|about| Found::of(&about) == taken.found),
-                None => is_passing(&path) && path != Path::new(WRITE_LOCK),
+                None => false,
             };
             if goes {
                 let _ = fs::remove_file(&old); // Windows: open somewhere, so it stays
@@ -476,8 +483,7 @@ impl Copy {
                 }
             }
         }
-        drop(lock);
-        remove_bare(&self.from);
+        remove_bare(&self.from, lock);
         left_behind(&self.from, &self.to)
     }
 }
@@ -509,8 +515,25 @@ impl Found {
 
 /// The files of root that a copy takes, by their path in it.
 fn contents(root: &Path) -> Result<BTreeMap<PathBuf, Found>> {
+    to_copy(root, listed(root)?)
+}
+
+/// Those of [`SAVED`]: saves wait for it, so the thousands of others are not looked at.
+fn saved(root: &Path) -> Result<BTreeMap<PathBuf, Found>> {
+    let mut all = vec![root.to_path_buf()];
+    for folder in SAVED.map(|name| root.join(name)) {
+        if fs::symlink_metadata(&folder).is_ok_and(|about| about.is_dir()) {
+            all.extend(folders(&folder)?);
+        }
+    }
+    let mut files = files_in(root, &all)?;
+    files.retain(|(path, _)| is_in(path, &SAVED));
+    to_copy(root, files)
+}
+
+fn to_copy(root: &Path, files: Vec<(PathBuf, Metadata)>) -> Result<BTreeMap<PathBuf, Found>> {
     let mut found = BTreeMap::new();
-    for (path, about) in listed(root)? {
+    for (path, about) in files {
         if about.is_symlink() {
             return Err(Error::Linked { path: root.join(path) });
         }
@@ -527,10 +550,15 @@ fn contents(root: &Path) -> Result<BTreeMap<PathBuf, Found>> {
 /// Everything below root but its folders, in the order of its path in it, a link as what it is; a file gone meanwhile
 /// is none.
 fn listed(root: &Path) -> Result<Vec<(PathBuf, Metadata)>> {
+    files_in(root, &folders(root)?)
+}
+
+/// As [`listed`], what is right in one of the folders.
+fn files_in(root: &Path, folders: &[PathBuf]) -> Result<Vec<(PathBuf, Metadata)>> {
     let mut found: Vec<(PathBuf, Metadata)> = Vec::new();
-    for folder in folders(root)? {
-        for entry in fs::read_dir(&folder).at(&folder)? {
-            let path = entry.at(&folder)?.path();
+    for folder in folders {
+        for entry in fs::read_dir(folder).at(folder)? {
+            let path = entry.at(folder)?.path();
             match fs::symlink_metadata(&path) {
                 Ok(about) if about.is_dir() => {}
                 Ok(about) => found.push((path.strip_prefix(root).unwrap_or(&path).into(), about)),
@@ -566,6 +594,14 @@ fn is_passing(path: &Path) -> bool {
         [WRITE_LOCK | ".settings.lock"] => true,
         ["strategies", _, WRITE_LOCK] => true,
         [READERS, name] => id_of(name, ".lock").is_some(),
+        _ => is_half_written(path),
+    }
+}
+
+/// Whether path, in a data directory, is what a program writes before it gives the file its name.
+fn is_half_written(path: &Path) -> bool {
+    let text = relative(Path::new(""), path);
+    match text.split('/').collect::<Vec<_>>()[..] {
         [TMP, name] => is_temporary(name),
         ["raw", "baostock", TMP, name] => name.ends_with(".tmp"),
         [.., name] => name.starts_with(".wequant-") && name.ends_with(".tmp"),

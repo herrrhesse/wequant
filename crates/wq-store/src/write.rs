@@ -645,27 +645,39 @@ static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// Write bytes to a new file in tmp/, fsync it and rename it to path (replacing what is there). It is written once it has
 /// its name: that path's folder is not fsynced (some network drives cannot) takes nothing back.
 pub(crate) fn write_atomic(root: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
+    name_atomic(&write_temporary(root, bytes)?, path)
+}
+
+/// A new file in tmp/ that has the bytes, on the disk.
+pub(crate) fn write_temporary(root: &Path, bytes: &[u8]) -> Result<PathBuf> {
     let tmp_dir = root.join(TMP);
     fs::create_dir_all(&tmp_dir).at(&tmp_dir)?;
-    let parent = path.parent().ok_or_else(|| format_error(path, "has no folder"))?;
-    fs::create_dir_all(parent).at(parent)?;
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.subsec_nanos());
     let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let tmp = tmp_dir.join(format!("{}-{n}-{nanos}.tmp", std::process::id()));
-    let result = (|| {
-        let mut file = File::create(&tmp).at(&tmp)?;
-        file.write_all(bytes).at(&tmp)?;
-        file.sync_all().at(&tmp)?;
-        drop(file);
-        rename(&tmp, path).at(path)
-    })();
-    match result {
-        Ok(()) => drop(sync_dir(parent)),
-        Err(_) => drop(fs::remove_file(&tmp)),
+    let written = File::create(&tmp).and_then(|mut file| {
+        file.write_all(bytes)?;
+        file.sync_all()
+    });
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp);
     }
-    result
+    written.at(&tmp).map(|()| tmp)
+}
+
+/// Rename a file of [`write_temporary`]'s to path; it goes where that fails.
+pub(crate) fn name_atomic(tmp: &Path, path: &Path) -> Result<()> {
+    let parent = path.parent().ok_or_else(|| format_error(path, "has no folder"))?;
+    let named = fs::create_dir_all(parent)
+        .at(parent)
+        .and_then(|()| rename(tmp, path).at(path));
+    match named {
+        Ok(()) => drop(sync_dir(parent)),
+        Err(_) => drop(fs::remove_file(tmp)),
+    }
+    named
 }
 
 pub(crate) fn rename(from: &Path, to: &Path) -> std::io::Result<()> {

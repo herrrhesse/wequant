@@ -9,7 +9,8 @@ export type { FolderCheck } from "./types.gen";
 /** missing: not there (made when used); empty: there, nothing in it; app_data: the desktop app's data, usable as it
  * is; python_data: the Python version's data folder, which the desktop app cannot read; incomplete: WeQuant data of
  * another format or with files missing; unfinished_build: a first build that was cut short there, which the next one goes
- * on with (the desktop app's; its years, scope and pool_name when they are known); other: other files or folders, no WeQuant data. */
+ * on with (the desktop app's; its years, scope and pool_name when they are known); unused_copy: data copied from
+ * elsewhere, whole or not, and never used; other: other files or folders, no WeQuant data. */
 export type FolderKind = FolderCheck["kind"];
 
 /** About how much of the disk a build takes, and how much more the earlier history filled in after it; null when not

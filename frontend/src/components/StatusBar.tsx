@@ -11,7 +11,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { useAppBackend } from "../api/app";
 import { unread, useCall, useCallMutation } from "../api/client";
-import { current, finished, useJob, useJobs, useJustEnded, useOver, useOwnJob, useReadAgain, useReadEachPiece, useStoppedFor } from "../api/jobs";
+import { current, finished, useJob, useJobs, useJustEnded, useMoved, useOver, useOwnJob, useReadAgain, useReadEachPiece, useStoppedFor } from "../api/jobs";
 import { about, fillYears } from "./JobBar";
 import { useNewDays } from "../api/newDays";
 import type { JobInfo, UpdateResult } from "../api/types.gen";
@@ -20,6 +20,7 @@ import { useRunningSeconds } from "../hooks";
 import { Help } from "./Help";
 import { LabelsFailed, Problem, ReadFailed, ReadFailedLine } from "./Problem";
 import { shortPath } from "./paths";
+import { OldFiles } from "./OldFiles";
 import { Damaged, OtherVersions, RolledBack } from "./RolledBack";
 import { StopJob } from "./StopJob";
 import { useLabels, type LabelBook } from "../labels";
@@ -55,6 +56,7 @@ export function StatusBar({ right }: { right?: ReactNode }) {
   const pending = useCall("data_resolve_list", useAppBackend() === false ? { status: "proposed", limit: 1 } : null);
   const { list: jobs, here, mine, elsewhere } = useJobs();
   useReadAgain(jobs.data?.jobs, here);
+  useMoved();
   const labels = useCall("labels", {});
   const setup = useCall("setup_status", {});
   const running = current(mine.filter((j) => j.kind === "data_update"));
@@ -115,6 +117,7 @@ export function StatusBar({ right }: { right?: ReactNode }) {
     )}
     {s && gone && <RolledBack status={s} from={gone} jobs={mine} />}
     {s && <Damaged status={s} />}
+    <OldFiles />
     <section className="statusbar" aria-label={tx.status.label}>
       {s ? (
         <span className="status-day">

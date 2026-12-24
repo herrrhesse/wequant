@@ -101,10 +101,12 @@ const reportFile = resolve(logs, "report.json");
 const quote = (path) => `"${path}"`;
 const noBaostock = resolve(root, "e2e/no-baostock");
 env.PYTHONPATH = [noBaostock, env.PYTHONPATH].filter(Boolean).join(delimiter);
-/** The bridge to wq, as WQ_SERVE_CMD is to `wequant serve`: on an App data directory, or (app null) on the one wq
- * finds as the App does; a fake App's settings file and own folders. */
-const bridgeCmd = (app, port, settings, protectedDirs) =>
-  `node ${quote(resolve(root, "scripts/wq-bridge.mjs"))} --wq ${quote(cfg.wq)}${app ? ` --home ${quote(app)}` : ""} --port ${port} --static ${quote(resolve(root, "dist"))} -- --settings ${quote(settings)}${protectedDirs.map((d) => ` --protected ${quote(d)}`).join("")}`;
+/** The bridge to wq, as WQ_SERVE_CMD is to `wequant serve`: on the App data directory its settings file names, as the
+ * App has it once the user chose one, or (app null) on its default one; a fake App's settings file and own folders. */
+const bridgeCmd = (app, port, settings, protectedDirs) => {
+  if (app) writeFileSync(settings, JSON.stringify({ home: app }));
+  return `node ${quote(resolve(root, "scripts/wq-bridge.mjs"))} --wq ${quote(cfg.wq)}${app ? ` --exports ${quote(app)}` : ""} --port ${port} --static ${quote(resolve(root, "dist"))} -- --settings ${quote(settings)}${protectedDirs.map((d) => ` --protected ${quote(d)}`).join("")}`;
+};
 
 /** cargo: where rustup puts it (CARGO_HOME, else ~/.cargo), which the PATH of a shell that is not a login shell may
  * lack; else whatever cargo the PATH has. */
@@ -365,7 +367,8 @@ try {
     const settingsFile = resolve(sandbox, "app-settings.json");
     const emptySettingsFile = resolve(sandbox, "app-settings-empty.json");
     cfg.serve = bridgeCmd(app, cfg.apiPort, settingsFile, own);
-    start("bridge", cfg.serve, root, isolated);
+    const chosen = { ...isolated, WEQUANT_HOME: "" }; // which would go before the settings
+    start("bridge", cfg.serve, root, chosen);
     const emptyPort = await freePort();
     const home = { HOME: userHome, USERPROFILE: userHome, WEQUANT_HOME: "" };
     start("bridge-empty", bridgeCmd(null, emptyPort, emptySettingsFile, own), root, { ...settingsOf(emptySettings), ...home });
@@ -377,7 +380,7 @@ try {
       const home = resolve(sandbox, `${s.name}-app`);
       toApp(made, home);
       const port = await freePort();
-      start(`bridge-${s.name}`, bridgeCmd(home, port, resolve(sandbox, `app-settings-${s.name}.json`), own), root, isolated);
+      start(`bridge-${s.name}`, bridgeCmd(home, port, resolve(sandbox, `app-settings-${s.name}.json`), own), root, chosen);
       scopedUrls[s.env] = `http://127.0.0.1:${port}/`;
     }
     await waitFor(`http://127.0.0.1:${cfg.apiPort}/`);

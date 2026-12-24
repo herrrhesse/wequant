@@ -46,6 +46,13 @@ test("where nothing can be imported, only building is said to need an empty fold
 test("using data that is there needs the desktop app's data", () => {
   const existing = { source: "existing" as const };
   assert.equal(view(check("app_data"), existing).blocked, "");
+  assert.match(view(check("app_data", { data_bytes: 2 * GB, last_day: "2026-12-23" })).facts, /已经有一份 WeQuant 数据（2\.00 GB，到 2026-12-23）。/);
+  assert.match(view(check("app_data")).facts, /已经有一份 WeQuant 数据。/);
+  // Copied from elsewhere and never used: whole, it is data like any other.
+  const copied = (whole: boolean) => check("unused_copy", { copy: { from: "/d/old", of_current: false, whole } });
+  assert.equal(view(copied(true), existing).blocked, "");
+  assert.match(view(copied(true)).blocked, /已经有数据/);
+  for (const source of [existing, {}, { source: "import" as const }]) assert.match(view(copied(false), source).blocked, /复制到一半.*还不能用/);
   assert.match(view(check("python_data"), existing).blocked, /Python 版/);
   assert.match(view(check("incomplete", { why: "格式旧了，需要重新建库。" }), existing).blocked, /格式旧了/);
   for (const kind of ["missing", "empty", "other"] as const) assert.match(view(check(kind), existing).blocked, /没有 WeQuant 数据/);

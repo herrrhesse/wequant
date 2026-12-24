@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use wq_store::Error;
 use wq_store::date::parse_timestamp;
-use wq_store::relocate::{self as store, Host, Obstacle, Step, copy_of, in_use, obstacle, relocate, size};
+use wq_store::relocate::{self as store, Host, Obstacle, Step, copy_of, obstacle, relocate, size};
 
 use super::build::tenths;
 use super::data::not_found;
@@ -90,6 +90,9 @@ pub fn data_relocate(request: RelocateRequest, context: &Context) -> Answer<Relo
     };
     let done = relocate(&from, &to, request.mode == RelocateMode::Move, &mut app);
     let done = done.map_err(|error| app.refusal.take().unwrap_or_else(|| failed(error)))?;
+    if let Some(committing) = app.committing.take() {
+        committing.until_the_end();
+    }
     if !progress.is_job() {
         queue.settle(file, false); // else the queue does, once the job's record says that it is done
     }
@@ -103,6 +106,7 @@ fn relocated(way: &Moving, mode: RelocateMode, done: &store::Relocated, took: Du
             store::Why::Same => LeftWhy::Same,
             store::Why::NotCopied => LeftWhy::NotCopied,
             store::Why::Changed => LeftWhy::Changed,
+            store::Why::HalfWritten => LeftWhy::HalfWritten,
         },
     });
     let left_files: Vec<LeftFile> = left_files.collect();
@@ -180,7 +184,7 @@ struct App<'a> {
     told: Option<(&'static str, Instant)>,
     /// Held from the switch on: what comes then is not stopped halfway.
     committing: Option<Committing>,
-    /// Held while the folder gets its old name back.
+    /// Held until the new place has everything, or the folder its old name again.
     shut: Option<Shut<'a>>,
     /// Why the App stopped it.
     refusal: Option<ErrorBody>,
@@ -224,15 +228,7 @@ impl App<'_> {
             return Err(unwritten(error));
         }
         cut_here();
-        let _ = in_use(Path::new(&self.way.to)); // before anything is saved there: that would wait for our own lock
-        queue.go_on_at(&self.way);
-        cut_here();
-        drop(shut);
-        cut_here();
-        if self.moving && self.copying {
-            self.progress.report("relocate_remove", 0.95, Params::new());
-            queue.gate.until_left(LEAVE);
-        }
+        self.shut = Some(shut);
         self.committing = Some(committing);
         Ok(last)
     }
@@ -280,6 +276,17 @@ impl Host for App<'_> {
             self.refusal = Some(refusal);
             Err(Error::Stopped)
         })
+    }
+
+    fn let_in(&mut self) {
+        self.queue.go_on_at(&self.way);
+        cut_here();
+        self.shut = None;
+        cut_here();
+        if self.moving && self.copying {
+            self.progress.report("relocate_remove", 0.95, Params::new());
+            self.queue.gate.until_left(LEAVE);
+        }
     }
 }
 

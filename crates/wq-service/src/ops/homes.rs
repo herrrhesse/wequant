@@ -226,12 +226,15 @@ fn stays(home: &Path, context: &Context) -> Answer<()> {
     Err(update::refused(Exit::Locked, "store_busy", message, hint.into()))
 }
 
-/// Before anything is saved in the data root in use without its write lock (wq_store::relocate::begin_use).
-pub(crate) fn begin_use(context: &Context) -> Answer<()> {
-    match home(context) {
-        Ok((home, _)) => used(&home),
-        Err(_) => Ok(()), // the operation says why
-    }
+/// Before an operation saves in the data root in use without its write lock (wq_store::relocate::begin_use). The answer
+/// is the context to save in: it names that root, for the settings may name another by then, still being copied to.
+pub(crate) fn begin_use(context: &Context) -> Answer<Context> {
+    let mut there = context.clone();
+    if let Ok((home, _)) = home(context) {
+        used(&home)?;
+        there.home = Some(home);
+    } // else the operation says why
+    Ok(there)
 }
 
 /// What was copied to root and never used counts as used from now on: the next copy does not go over it.

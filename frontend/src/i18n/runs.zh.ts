@@ -259,6 +259,7 @@ export const problem = {
   // What a refusal of these means to the user, who asked for nothing wrong: a file in use, a folder without permission.
   refused: {
     strategy_save: "没有保存",
+    strategy_archive: "没有改动",
     strategy_export: "没有导出",
     strategy_import: "没有导入",
     strategy_import_preview: "没有导入",
@@ -272,7 +273,10 @@ export const problem = {
     jobs_cancel: "没有停下",
     jobs_result: "任务做完了，结果读不出来",
     pools_parse: "名单没有加入",
+    pools_save: "没有保存",
+    pools_delete: "没有删除",
     data_version_change: "没有改动",
+    data_use_home: "没有换数据文件夹",
   } as Record<string, string>,
   // The data itself does not open (data_root_incomplete), whatever was asked of it.
   broken: "数据打不开",

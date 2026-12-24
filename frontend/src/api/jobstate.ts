@@ -31,6 +31,14 @@ export const givesWay = (j: Pick<JobInfo, "kind" | "home">) => j.home != null &&
  * folder in use has not been read (null). */
 export const isHere = (j: Pick<JobInfo, "home">, here: string | null) => j.home == null || j.home === here;
 
+/** The last one of its kind that was started, over or not; not by the order of the list. */
+export const newest = (jobs: readonly JobInfo[], kind: JobInfo["kind"]): JobInfo | null =>
+  jobs.filter((j) => j.kind === kind).reduce<JobInfo | null>((a, j) => (!a || j.id > a.id ? j : a), null);
+
+/** The new data folder, once a move that is not over yet uses it: its jobs name it from then on, and the page may not have
+ * read which folder is in use since. */
+export const movedTo = (jobs: readonly JobInfo[]): string | null => jobs.find((j) => j.kind === "data_relocate" && !finished(j) && j.home != null && j.request.to === j.home)?.home ?? null;
+
 /** How long after an update the jobs end that end with it. */
 const TOGETHER = 2000;
 
