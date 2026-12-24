@@ -6,6 +6,7 @@ mod common;
 use common::market::{STOCKS, Setup, waited};
 use serde_json::{Value, json};
 use wq_source::Query;
+use wq_source::error::VERSION_EXPIRED;
 use wq_source::fake::{Action, Fault};
 
 const HISTORIES: &str = "query_history_k_data_plus";
@@ -37,7 +38,9 @@ fn giving_way(setup: &mut Setup, faults: Option<Fault>) -> [Value; 2] {
     setup.server.fault(stall);
     let history = setup.start_job("data_backfill", json!({}));
     waited(|| asked(setup, "2016-01-01"));
-    faults.map(|fault| setup.server.fault(fault));
+    if let Some(fault) = faults {
+        setup.server.fault(fault);
+    }
     setup.context.fresh.now = || "2026-01-13T01:00:00+00:00".into();
     let update = setup.start_job("data_update", json!({}));
     for id in [&history, &update] {
@@ -72,6 +75,7 @@ fn a_backfill_answers_each_version_it_made_and_the_member_list_it_ends_at() {
         (&status["scope"]["first_date"], &status["scope"]["backfill_floor"]),
         (&json!("2006-01-04"), &floor)
     );
+    assert_eq!(status["scope"]["no_earlier"], true);
     let last = segments.last().unwrap();
     assert_eq!(last["version"], status["current_version"]);
     assert_eq!(last["version_name"], status["data_version_name"]);
@@ -224,4 +228,27 @@ fn a_backfill_does_not_log_in_again_after_an_update_whose_login_another_program_
         let status = setup.ask("data_status", json!({}));
         assert_eq!(status["scope"]["first_date"], "2021-01-01", "what was saved stays");
     }
+}
+
+/// The answer that is not asked for again, so that the backfill's own requests are answered.
+#[test]
+fn a_backfill_goes_on_after_an_update_that_failed_for_another_reason() {
+    let mut setup = built("backfill-after-failure", json!({"stocks": ["600000.SH", "002001.SZ"]}));
+    let outdated = Action::Error {
+        code: VERSION_EXPIRED.into(),
+        message: "outdated".into(),
+    };
+    let [history, update] = giving_way(&mut setup, Some(Fault::new("query_trade_dates", outdated)));
+    assert_eq!(setup.ask("jobs_show", update)["state"], "failed");
+    assert_eq!(setup.ask("jobs_show", history)["state"], "succeeded");
+}
+
+/// 002001.SZ was listed on 2016-09-19.
+#[test]
+fn data_says_that_nothing_is_earlier_only_once_the_backfill_is_done() {
+    let setup = built("backfill-no-earlier", json!({"stocks": ["002001.SZ"]}));
+    let no_earlier = || setup.ask("data_status", json!({}))["scope"]["no_earlier"].take();
+    assert_eq!(no_earlier(), Value::Null);
+    setup.ask("data_backfill", json!({}));
+    assert_eq!(no_earlier(), true);
 }

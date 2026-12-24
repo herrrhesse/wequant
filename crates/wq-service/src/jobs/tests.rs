@@ -930,7 +930,7 @@ fn adding_history(name: &str) -> (PathBuf, Context, i64) {
     (base.join("data"), app, id)
 }
 
-/// Every change of the job is heard: it never starts anew, and its progress never goes back.
+/// Every change of the job is heard: it never starts anew, and what the next run does is the rest of its progress.
 #[test]
 fn history_gives_way_to_an_update_and_goes_on_after_it_where_it_was() {
     let _alone = LISTENS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -960,11 +960,9 @@ fn history_gives_way_to_an_update_and_goes_on_after_it_where_it_was() {
         states,
         [&[(JobState::Queued, "queued")], &run[..], &way, &run, &ends].concat()
     );
-    let fractions: Vec<f64> = told.iter().map(|job| job.fraction).collect();
-    assert!(fractions.is_sorted(), "{fractions:?}");
-    let mut starts: Vec<_> = told.iter().filter_map(|job| job.started_at.clone()).collect();
-    starts.dedup();
-    assert_eq!(starts.len(), 1);
+    let mut percents: Vec<f64> = told.iter().map(|job| (job.fraction * 100.0).round()).collect();
+    percents.dedup();
+    assert_eq!(percents, [0.0, 40.0, 50.0, 70.0, 75.0, 100.0]);
     let waiting = told
         .iter()
         .find(|job| job.state == JobState::Queued && job.stage == "giving_way");
@@ -975,6 +973,32 @@ fn history_gives_way_to_an_update_and_goes_on_after_it_where_it_was() {
     );
     let ends = [update, id].map(|id| show(&app, id)["ended_at"].as_str().unwrap().to_string());
     assert!(ends.is_sorted(), "{ends:?}");
+}
+
+#[test]
+fn a_job_that_goes_on_started_when_it_first_did() {
+    let (_, app) = fresh("jobs-first-start");
+    let live = Live::default();
+    let job = queue(&app).first_record(&live, "data_extend", "data".into(), Object::new());
+    let first = Some("2026-01-12T01:00:00+00:00".to_string());
+    let mut job = Job {
+        started_at: first.clone(),
+        ..job.unwrap()
+    };
+    job.start();
+    assert_eq!(job.started_at, first);
+}
+
+/// Another WeQuant reads the records alone.
+#[test]
+fn the_record_of_history_that_gave_way_says_that_it_waits() {
+    let (runs, app, id) = adding_history("jobs-way-record");
+    submit(&app, &UPDATES);
+    until(&app, id, |job| job["state"] == "queued");
+    let record = fs::read(runs.with_file_name(format!("jobs/{id}.json"))).unwrap();
+    let record: Value = serde_json::from_slice(&record).unwrap();
+    assert_eq!(outcome(&record), ("queued", "giving_way"));
+    queue(&app).stop_all();
 }
 
 #[test]

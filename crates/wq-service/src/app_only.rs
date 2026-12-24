@@ -104,7 +104,7 @@ pub const LABELS: &[(&str, &str, &str)] = &[
 ];
 
 /// Fields only the App's models have, by model and field with why. An answer leaves out an empty one, so it is
-/// Python's then; a build's estimate always has both of its own. A request without them is Python's.
+/// Python's then; a build's estimate always has some of its own. A request without them is Python's.
 pub const FIELDS: &[(&str, &str, &str)] = &[
     (
         "DataStatus",
@@ -186,6 +186,18 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
         "BuildEstimate",
         "history_bytes",
         "as bytes, for the earlier years a backfill adds: the request does not say whether one follows the build",
+    ),
+    (
+        "BuildEstimate",
+        "history_seconds",
+        "as history_bytes: seconds is of the build alone, and the setup says how long the earlier years take after it",
+    ),
+    (
+        "ScopeStatus",
+        "no_earlier",
+        "Python says that no earlier history can be had only where an index's first member list is reached \
+         (backfill_floor): the page of a list of stocks that were all listed later, or of data that goes back to 2000, \
+         would go on offering it",
     ),
 ];
 
@@ -872,6 +884,7 @@ pub fn python_part(operation: &str, answer: &str) -> String {
     let cut = match operation {
         "labels" => python_labels,
         "data_build_estimate" => python_estimate,
+        "data_status" => python_status,
         _ => return answer.to_string(),
     };
     cut(JsonValue::parse(answer).expect("an answer is JSON")).to_json()
@@ -882,6 +895,14 @@ fn python_estimate(mut answer: JsonValue) -> JsonValue {
         for (_, field, _) in FIELDS.iter().filter(|(model, ..)| *model == "BuildEstimate") {
             object.shift_remove(*field);
         }
+    }
+    answer
+}
+
+fn python_status(mut answer: JsonValue) -> JsonValue {
+    let scope = answer.as_object_mut().and_then(|object| object.get_mut("scope"));
+    if let Some(scope) = scope.and_then(JsonValue::as_object_mut) {
+        scope.shift_remove("no_earlier");
     }
     answer
 }
