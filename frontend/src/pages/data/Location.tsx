@@ -7,7 +7,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useAppBackend } from "../../api/app";
-import { useCall, useCallMutation } from "../../api/client";
+import { unread, useCall, useCallMutation } from "../../api/client";
 import { size } from "../../api/files";
 import { current, finished, newest, useJob, useJobs, useJustEnded } from "../../api/jobs";
 import { useFolderCheck } from "../../api/folders";
@@ -36,8 +36,10 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
   const app = useAppBackend() === true;
   const status = useCall("data_status", {});
   const setup = useCall("setup_status", {}).data;
+  // Also while they are asked again: what is shown for them does not come and go.
+  const broken = status.isError || unread(status);
   // The app may leave data that do not read for others that do.
-  const home = (app && status.isError ? setup?.home : status.data?.home) ?? null;
+  const home = (app && broken ? setup?.home : undefined) ?? status.data?.home ?? null;
   const given = app && (setup?.home_source === "argument" || setup?.home_source === "environment");
   const here = useFolderCheck(home);
   const usage = useCall("storage_usage", {});
@@ -130,8 +132,8 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
           chosen={chosen}
           current={at}
           here={here}
-          last={status.isError ? null : (status.data?.last_trade_date ?? null)}
-          broken={status.isError}
+          last={broken ? null : (status.data?.last_trade_date ?? null)}
+          broken={broken}
           need={whole?.bytes ?? null}
           busy={busy}
           error={begin.error ?? useHome.error}

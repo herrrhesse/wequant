@@ -2917,6 +2917,7 @@
   "jobs_show",
   "jobs_start",
   "labels",
+  "settings_show",
   "setup_save",
   "setup_status"
  ],
@@ -2926,6 +2927,7 @@
   "jobs_show",
   "jobs_start",
   "labels",
+  "settings_show",
   "setup_save",
   "setup_status"
  ],
@@ -2936,6 +2938,7 @@
   "jobs_show",
   "jobs_start",
   "labels",
+  "settings_show",
   "setup_save",
   "setup_status",
   "strategy_templates"
@@ -2949,6 +2952,7 @@
   "jobs_show",
   "jobs_start",
   "labels",
+  "settings_show",
   "setup_save",
   "setup_status"
  ],
@@ -3987,6 +3991,21 @@
   "jobs_list",
   "jobs_show",
   "jobs_start",
+  "labels",
+  "settings_show",
+  "setup_status",
+  "storage_cleanup",
+  "storage_usage"
+ ],
+ "relocation.spec.ts › data that do not read › the folder shown stays while they are read again, and open or not any more; so does what is said of them": [
+  "data_calendar",
+  "data_delistings",
+  "data_issues",
+  "data_status",
+  "data_versions",
+  "folder_check",
+  "jobs_list",
+  "jobs_show",
   "labels",
   "settings_show",
   "setup_status",

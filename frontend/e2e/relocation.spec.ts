@@ -397,6 +397,46 @@ test.describe("data that do not read", () => {
     await expect(where(page)).toHaveText("F:\\备份");
     await expect(bar(page)).toContainText("本地最新交易日");
   });
+
+  test("the folder shown stays while they are read again, and open or not any more; so does what is said of them", async ({ page }) => {
+    const world = new World(page);
+    world.broken = true;
+    let year = 2020;
+    world.jobs = [job(4, "data_backfill", { params: { last_year: year } })];
+    await world.open();
+    await world.choose();
+    await page.route("**/api/data_status", async (r) => {
+      await new Promise((ok) => setTimeout(ok, 300));
+      await r.fallback();
+    });
+    // Everything the card says from here on, also for a moment.
+    await card(page).evaluate((el) => {
+      const seen: string[][] = [];
+      const look = () => seen.push([el.querySelector(".loc-path")!.textContent!, String(el.querySelector('[aria-label="这个文件夹"]')?.textContent?.includes("打不开"))]);
+      new MutationObserver(look).observe(el, { childList: true, characterData: true, subtree: true, attributes: true });
+      look();
+      Object.assign(window, { seen });
+    });
+    const said = () => page.evaluate(() => (window as unknown as { seen: string[][] }).seen.splice(0).map((s) => s.join(" ")).filter((s, i, all) => s !== all[i - 1]));
+    // Each piece of history saved has every page read the data again.
+    for (const [broken, seen] of [
+      [true, ["true"]],
+      [false, ["true", "false"]],
+      [true, ["false", "true"]],
+      [true, ["true"]],
+      [false, ["true", "false"]],
+    ] as const) {
+      world.broken = broken;
+      const read = page.waitForResponse("**/api/data_status");
+      world.set({ params: { last_year: --year } });
+      await read;
+      if (broken) await expect(note(page)).toContainText("打不开");
+      else await expect(note(page)).not.toContainText("打不开");
+      await page.waitForTimeout(200);
+      await card(page).evaluate((el) => el.toggleAttribute("data-looked")); // the last look
+      expect(new Set(await said())).toEqual(new Set(seen.map((s) => `${OLD} ${s}`)));
+    }
+  });
 });
 
 for (const source of ["argument", "environment"])
