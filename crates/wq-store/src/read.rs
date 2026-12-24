@@ -22,6 +22,7 @@ use crate::fields::{self, FieldSpec, TableSpec};
 use crate::header::{ColumnInfo, HEADER_BYTES, Header, Kind, table_directory};
 use crate::lock::{ReaderLock, read_lock};
 use crate::mmap;
+use crate::validate::unchanged;
 use crate::version::{FileEntry, MANIFEST_FORMAT, Manifest, VERSION_FORMAT, VersionDoc};
 
 pub(crate) const MANIFEST: &str = "manifest.json";
@@ -183,6 +184,7 @@ impl Store {
             securities: OnceLock::new(),
             _reader: reader,
         };
+        store.check_axes()?;
         let calendar = store.table(fields::CALENDAR.role)?;
         store.calendar = calendar.column::<i32>("date")?.to_vec();
         let codes = store.table(fields::CODES.role)?;
@@ -222,6 +224,23 @@ impl Store {
     /// apart versions of the same id in two data directories.
     pub fn digest(&self) -> &str {
         &self.digest
+    }
+
+    /// An error for the calendar or the code axis if it is gone or not what was written: they say which day and which
+    /// stock every cell is of.
+    fn check_axes(&self) -> Result<()> {
+        for role in [fields::CALENDAR.role, fields::CODES.role] {
+            let axis = self.entry(role)?;
+            unchanged(&self.root, &[(&axis.path, &axis.sha256)])?;
+        }
+        Ok(())
+    }
+
+    /// An error for the first file a merge is about to copy (VersionDoc::sources) that is gone or not what was
+    /// written. A merge would write its content into the next version under a name that fits it, where nothing finds
+    /// the change any more.
+    pub fn check_sources(&self) -> Result<()> {
+        unchanged(&self.root, &self.doc.sources())
     }
 
     /// Trading days as days since 1970-01-01, ascending.

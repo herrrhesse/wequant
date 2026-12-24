@@ -194,6 +194,7 @@ impl<'a> Histories<'a> {
         client: &str,
         mut days: Vec<i32>,
     ) -> Result<Histories<'a>> {
+        store.map_or(Ok(()), Store::check_sources)?;
         let own = days.len();
         let last = *days.last().expect("days to merge");
         days.extend(
@@ -332,6 +333,7 @@ impl<'a> Histories<'a> {
     /// merge's days, or none a bar in the version; a scope is widened and members join all the same, their stocks not
     /// having traded then.
     pub fn finish(mut self, factors: &BTreeMap<String, Table>) -> Result<Plan> {
+        self.store.map_or(Ok(()), Store::check_sources)?; // the histories may have taken hours to come
         let (axis, adds_days) = (self.axis(), matches!(self.kind, Kind::First | Kind::Earlier));
         if axis.is_empty() || (self.is_empty() && adds_days) {
             return Err(Stop::NoBars.into());
