@@ -37,7 +37,7 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
   const status = useCall("data_status", {});
   const setup = useCall("setup_status", {}).data;
   // The app may leave data that do not read for others that do.
-  const home = (app ? setup?.home : status.data?.home) ?? null;
+  const home = (app && status.isError ? setup?.home : status.data?.home) ?? null;
   const given = app && (setup?.home_source === "argument" || setup?.home_source === "environment");
   const here = useFolderCheck(home);
   const usage = useCall("storage_usage", {});

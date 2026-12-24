@@ -595,9 +595,17 @@ test("the data folder is looked at once, though two parts of the page tell of it
   page.on("request", (r) => {
     if (/\/api\/(fs_list|folder_check)$/.test(r.url())) asked.push(`${r.url().split("/").pop()} ${r.postData()}`);
   });
+  // setup_status names the folder in use too, and is there long before this one.
+  const late = page.waitForResponse("**/api/data_status");
+  await page.route("**/api/data_status", async (r) => {
+    await new Promise((ok) => setTimeout(ok, 1000));
+    await r.fallback();
+  });
   await page.goto("#/data");
   await expect(region(page, "存储位置")).toContainText(/所在磁盘还有 [\d.]+ (KB|MB|GB|TB) 可用/);
   await expect(page.getByRole("note", { name: "读不出来的文件" })).toHaveCount(0);
+  await late;
+  await page.waitForTimeout(300);
   expect(asked.length).toBeGreaterThan(0);
   expect(asked).toEqual([...new Set(asked)]);
 });
