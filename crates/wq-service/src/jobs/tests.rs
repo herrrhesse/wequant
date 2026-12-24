@@ -825,8 +825,9 @@ fn closing_waits_for_the_operation_that_has_the_queue_and_that_hears_it() {
                     thread::sleep(Duration::from_millis(5));
                 }
                 thread::sleep(Duration::from_millis(300));
+                let ended = Instant::now(); // before the closing one can hear of it
                 drop(between);
-                Instant::now()
+                ended
             });
             assert!(close(queue(&app)));
             assert!(Instant::now() >= ended.join().unwrap());

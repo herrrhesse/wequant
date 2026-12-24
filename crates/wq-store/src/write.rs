@@ -483,13 +483,17 @@ impl Writer {
             return Err(Error::Invalid("stopped after the files (test)".into()));
         }
         let id = next_id(&self.root, self.manifest.as_ref())?;
-        let current = self.manifest.as_ref().map(|m| m.current);
+        let mut manifest = match &self.manifest {
+            Some(before) => before.followed_by(id),
+            None => Manifest::new(id, None),
+        };
         let scope = meta.scope.or_else(|| self.base.as_ref().and_then(|b| b.scope.clone()));
         if let Some(problem) = scope.as_ref().and_then(|s| scope::problems(s).into_iter().next()) {
             return Err(Error::Invalid(problem));
         }
         let created_at = meta.created_at.unwrap_or_else(date::utc_now);
-        let name = name::next(&name::day(calendar.last.as_deref(), &created_at), &names(&self.root)?);
+        give_names(&self.root, &mut manifest)?;
+        let name = name::next(&name::day(calendar.last.as_deref(), &created_at), &manifest.names);
         if name::parts(&name).is_none() {
             return Err(Error::Invalid(format!("{name:?} is no version name (YYYYMMDD.N)")));
         }
@@ -497,7 +501,7 @@ impl Writer {
             format: VERSION_FORMAT,
             id,
             name,
-            parent: current,
+            parent: manifest.previous,
             created_at,
             reason: meta.reason,
             source: meta.source,
@@ -521,13 +525,6 @@ impl Writer {
             self.made.keep();
             return Err(Error::Invalid("stopped after build.json (test)".into()));
         }
-        // The marks carry over; then the roles move on.
-        let manifest = Manifest {
-            marks: self.manifest.as_ref().map(|m| m.marks.clone()).unwrap_or_default(),
-            ruled_out: self.manifest.as_ref().map(|m| m.ruled_out.clone()).unwrap_or_default(),
-            last_id: id,
-            ..Manifest::new(id, current)
-        };
         let manifest = make_current(&self.root, manifest, &doc, &mut self.made)?;
         // The version is committed: a clean-up that fails now (a file it cannot read or list) leaves files behind
         // for the next writer, not a failed commit.
@@ -542,13 +539,10 @@ impl Writer {
 /// in between leaves a whole version 1, which [`crate::finish_first`] makes current. The manifest written.
 ///
 /// On an error made's files are for its owner to take back, unless the version may be current.
-pub(crate) fn make_current(root: &Path, manifest: Manifest, doc: &VersionDoc, made: &mut Made) -> Result<Manifest> {
+pub(crate) fn make_current(root: &Path, mut manifest: Manifest, doc: &VersionDoc, made: &mut Made) -> Result<Manifest> {
     let now = date::parse_timestamp(&doc.created_at).unwrap_or_else(date::now_seconds);
-    let mut moved = manifest.clone();
-    let manifest = match crate::roles::step(root, &mut moved, now) {
-        Ok(_) => moved,
-        Err(_) => manifest,
-    };
+    manifest.give(&doc.name);
+    crate::roles::settle(root, &mut manifest, now);
     let plan = Parked::take(root);
     if let Err(error) = write_manifest(root, &manifest) {
         // A network drive may refuse a rename it has done: the files are taken back only where that is ruled out.
@@ -602,13 +596,14 @@ pub fn year_ranges(calendar: &[i32]) -> Vec<(i32, std::ops::Range<usize>)> {
     out
 }
 
-/// The names of the versions on disk: the kept ones and those a reader still holds. One that does not read has none, so
-/// a new version may take its name.
-fn names(root: &Path) -> Result<Vec<String>> {
-    let docs = version_ids(root)?
-        .into_iter()
-        .filter_map(|id| read_version(root, id).ok());
-    Ok(docs.map(|doc| doc.name).collect())
+/// Record the names of the versions on disk as given: a manifest of before WeQuant recorded them has none.
+pub(crate) fn give_names(root: &Path, manifest: &mut Manifest) -> Result<()> {
+    for id in version_ids(root)? {
+        if let Ok(doc) = read_version(root, id) {
+            manifest.give(&doc.name);
+        }
+    }
+    Ok(())
 }
 
 /// One past every id a version file or the manifest has used, dropped versions' included (last_id).

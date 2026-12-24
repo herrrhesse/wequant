@@ -364,18 +364,39 @@ def names(root: Path) -> list[str]:
     return found
 
 
-def new_name(day: str, taken: list[str], wanted: str | None = None) -> str:
-    """wanted, the name the version has where it comes from, unless a version here has it; else its day's (day's,
-    without one) next number: one past the highest that taken gives the day."""
+def new_name(day: str, taken: list[str], wanted: str | None = None, given: dict[str, int] | None = None) -> str:
+    """wanted, the name the version has where it comes from, unless a version here has it or may have had it; else its
+    day's (day's, without one) next number: one past the highest that taken, or given (a manifest's names), gives the
+    day."""
+    given = given or {}
     if wanted is not None:
         parts = name_parts(wanted)
         if parts is None:
             raise ValueError(f"{wanted!r} is no version name (YYYYMMDD.N)")
-        if wanted not in taken:
+        if wanted not in taken and parts[1] > given.get(parts[0], 0):
             return wanted
         day = parts[0]
     numbers = [parts[1] for parts in map(name_parts, taken) if parts is not None and parts[0] == day]
-    return f"{day}.{max(numbers, default=0) + 1}"
+    return f"{day}.{max([given.get(day, 0), *numbers]) + 1}"
+
+
+def _remembered(root: Path, before: dict | None, after: dict) -> dict:
+    """What a manifest says of versions gone, once after's current version, made from before's, is written (wq-store's
+    Manifest::followed_by and roles::forget): the times the user went back that a kept version goes on from, and the
+    highest number each day's names were given. A key without any is left out."""
+    before, version, kept = before or {}, after["current"], set(_kept(after))
+    rollbacks = []
+    for rollback in before.get("rollbacks", []):
+        versions = set(rollback["versions"])
+        versions |= {version} if before["current"] in versions else set()
+        if versions & kept:
+            rollbacks.append(rollback | {"versions": sorted(versions & kept)})
+    given = dict(before.get("names", {}))
+    for day, number in filter(None, map(name_parts, names(root))):
+        given[day] = max(number, given.get(day, 0))
+    oldest = min(name_parts(read_version(root, v)["name"])[0] for v in kept)
+    given = {day: given[day] for day in sorted(given) if day >= oldest}
+    return ({"rollbacks": rollbacks} if rollbacks else {}) | {"names": given}
 
 
 # ------------------------------------------------------------ writing
@@ -520,7 +541,7 @@ class Writer:
         doc = {
             "format": VERSION_FORMAT,
             "id": version,
-            "name": new_name(day, names(self.root), name),
+            "name": new_name(day, names(self.root), name, (self.manifest or {}).get("names")),
             "parent": current,
             "created_at": created_at,
             "reason": {"code": reason, "params": params or {}},
@@ -547,6 +568,7 @@ class Writer:
             "ruled_out": self.manifest["ruled_out"] if self.manifest else [],
             "last_id": version,
         }
+        manifest |= _remembered(self.root, self.manifest, manifest)
         write_atomic(self.root, self.root / "manifest.json", json.dumps(manifest, indent=1).encode("utf-8") + b"\n")
         self.manifest = manifest
         try:

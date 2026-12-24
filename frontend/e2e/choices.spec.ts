@@ -160,7 +160,7 @@ const left = { ...kept, top_n: 20, formula: { text: "1/C", period: "day" } };
 // Only the unused formula goes; everything else stays as it was left.
 const mended = { ...left, formula: null };
 
-test("strategy editor: a draft an earlier version left with a formula beside 等权 saves as it is on opening, of a saved strategy or a new one; a formula in use stays", doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
+test("strategy editor: a draft an earlier version left with a formula beside 等权 saves as it is on opening, of a saved strategy or a new one; a formula in use stays", doesNotNeed("expr_indicators", "runs_show", "screen"), async ({ page, request }) => {
   /** Open the strategy page on this draft of a new strategy. The editor open before writes its own draft when its check
    * answers, which may be late: it is left first. */
   const openNew = async (d: Record<string, unknown>) => {

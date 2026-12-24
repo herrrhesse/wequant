@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::clean::{gc, id_of, is_data_file, is_temporary};
-use crate::{WriteLock, mark_bad, record_check};
+use crate::{WriteLock, record_check};
 
 /// Every file below root with its bytes, a link left out, and the reader and write locks: they come and go with every
 /// reader.
@@ -162,7 +162,7 @@ fn only_a_name_wequant_gives_is_cleaned_up() {
 #[test]
 fn a_clean_up_never_touches_what_is_kept_read_or_not_its_own() {
     let dir = littered("never");
-    set_reliable(dir.path(), 2, NOW).unwrap();
+    act(dir.path(), Action::MarkReliable, 2, NOW).unwrap();
     let mut sample = Sample::new(33);
     for id in 4..=6 {
         sample.i32("open").set(0, 0, 9_100 + id);
@@ -254,8 +254,9 @@ fn refuses(root: &Path, expected: fn(&Error) -> bool) {
     let results = [
         ("gc", gc(root).map(drop)),
         ("begin", Writer::begin(root).map(drop)),
-        ("rollback", rollback(root, RollbackTo::Previous, NOW).map(drop)),
-        ("mark_bad", mark_bad(root, 3, NOW).map(drop)),
+        ("use", act(root, Action::Use, 2, NOW).map(drop)),
+        ("mark bad", act(root, Action::MarkBad, 2, NOW).map(drop)),
+        ("advance", crate::advance(root, NOW).map(drop)),
         ("record_check", record_check(root, 3, Options::default()).map(drop)),
     ];
     for (name, result) in results {
@@ -403,7 +404,7 @@ fn a_commit_goes_on_past_an_old_version_that_does_not_read_and_deletes_nothing_f
             let root = dir.path();
             let (id, reader) = match role {
                 "reliable" => {
-                    set_reliable(root, 2, NOW).unwrap(); // its clean-up takes the litter
+                    act(root, Action::MarkReliable, 2, NOW).unwrap(); // its clean-up takes the litter
                     put(root, "tmp/123-0-456.tmp", b"half a file");
                     (2, None)
                 }
@@ -422,7 +423,7 @@ fn a_commit_goes_on_past_an_old_version_that_does_not_read_and_deletes_nothing_f
             assert_eq!(Store::open(root).unwrap().id(), 4, "{case}, {role}");
 
             match role {
-                "reliable" => drop(clear_reliable(root, NOW).unwrap()),
+                "reliable" => drop(act(root, Action::ClearReliable, 2, NOW).unwrap()),
                 _ => {
                     drop(reader);
                     gc(root).unwrap();

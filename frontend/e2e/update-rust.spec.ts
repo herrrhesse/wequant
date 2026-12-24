@@ -2,12 +2,13 @@
 // a job, and `wq fake-baostock` on this computer stands in for BaoStock, with a made-up market that trades on for two
 // days after the data's last one. Each test has an App of its own: a copy of the demo data as it was exported, a
 // settings file (the jobs' records are beside it) and a bridge. jobs-home.spec.ts replays the answers that this market
-// never brings about: rows that do not pass the checks, new index members whose history is not finished.
+// never brings about: rows that do not pass the checks, new index members whose history is not finished. One market
+// trades on for more than the 250 days that the App takes at a time.
 import type { Page } from "@playwright/test";
 import { cpSync } from "node:fs";
 import { join } from "node:path";
 import { expect, rust, test as base } from "./fixtures";
-import { openApp, ownFolder, standIn } from "./ownApp";
+import { heldLine, openApp, ownFolder, standIn } from "./ownApp";
 
 interface App {
   url: string;
@@ -15,23 +16,30 @@ interface App {
   cutOff: () => Promise<unknown>;
   /** The same App opened a second time: where it is. */
   second: () => Promise<string>;
+  /** With a day to hold at: what the App asks from then on gets its answer. */
+  go: () => void;
 }
-/** source: whether this wq is told of the stand-in; without, it has no BaoStock at all. */
-const test = base.extend<{ source: boolean; app: App }>({
+/** source: whether this wq is told of the stand-in; without, it has no BaoStock at all. days: how many the market trades
+ * on. holdAt: the App waits for that day's prices, and for all it asks next. */
+const test = base.extend<{ source: boolean; days: number; holdAt: string; app: App }>({
   source: [true, { option: true }],
-  app: async ({ source }, use, info) => {
+  days: [2, { option: true }],
+  holdAt: ["", { option: true }],
+  app: async ({ source, days, holdAt }, use, info) => {
     const own = ownFolder(`update-${info.testId}`);
     const data = join(own, "data");
     cpSync(process.env.WQ_RUST_APP_FRESH ?? "", data, { recursive: true });
-    const market = await standIn(data, "--days", "2");
+    const market = await standIn(data, "--days", `${days}`);
+    const line = holdAt ? await heldLine(market.address, "query_daily_history_k_AStock", holdAt) : null;
     const opened: Awaited<ReturnType<typeof openApp>>[] = [];
     const open = async () => {
-      const app = await openApp(own, { home: opened.length ? undefined : data, source: source ? market.address : null });
+      const app = await openApp(own, { home: opened.length ? undefined : data, source: source ? (line ?? market).address : null });
       opened.push(app);
       return app.url;
     };
-    await use({ url: await open(), cutOff: market.end, second: open });
+    await use({ url: await open(), cutOff: market.end, second: open, go: () => line?.go() });
     for (const app of opened) await app.close();
+    await line?.end();
     await market.end();
   },
   baseURL: async ({ app }, use) => use(app.url),
@@ -95,6 +103,40 @@ test("the App opened a second time: no update starts there while the first one's
   await expect(bar(other).getByRole("alert").locator("strong")).toHaveText("没有开始");
   await expect(bar(other).getByRole("alert")).toContainText("另一个 WeQuant 正在运行后台任务");
   await expect(going(other)).toHaveCount(0);
+});
+
+test.describe("more than 250 days to add", () => {
+  // The demo data end on 2025-12-31, and the market trades on every weekday after: 250 of them are up to 2026-12-16.
+  test.use({ days: 2000, holdAt: "2026-12-17" });
+  const SAVED = "2026-12-16";
+
+  test("the page shows the days of the first part while the next one is on its way; stopped then, every page says up to where the data go and how many days are left, and another update adds those", async ({ page, app }) => {
+    const before = await statusOf(page);
+    expect(before.last_trade_date).toBe("2025-12-31");
+    await page.goto("#/data");
+    await button(page).click();
+    await expect(going(page)).toBeVisible();
+    await expect(bar(page)).toContainText(`本地最新交易日 ${SAVED}`, { timeout: 60_000 });
+    await expect(going(page)).toBeVisible();
+    expect((await statusOf(page)).last_trade_date).toBe(SAVED);
+    await expect(page.getByRole("region", { name: "版本历史" })).toContainText(`${SAVED.replaceAll("-", "")}.1`);
+    await bar(page).getByRole("button", { name: "取消" }).click();
+    await expect(going(page)).toHaveCount(0);
+    const said = bar(page).getByText(new RegExp(`^已经更新到 ${SAVED}，后面还有 \\d+ 个交易日没有更新（任务中途停下了），再更新一次会从那里接着$`));
+    await expect(said).toBeVisible();
+    const left = /还有 (\d+) 个/.exec(await said.innerText())![1];
+    await page.goto("#/strategy?view=list");
+    await expect(page.getByRole("region", { name: "我的策略" })).toBeVisible();
+    await expect(said).toBeVisible();
+    app.go();
+    await button(page).click();
+    await expect(bar(page)).toContainText(new RegExp(`更新完成：新增 ${left} 个交易日，数据到 \\d{4}-\\d\\d-\\d\\d`), { timeout: 60_000 });
+    await expect(said).toHaveCount(0);
+    await expect(button(page)).toHaveCount(0);
+    const now = await statusOf(page);
+    expect(now.last_trade_date > SAVED).toBe(true);
+    await expect(bar(page)).toContainText(`本地最新交易日 ${now.last_trade_date}`);
+  });
 });
 
 test.describe("a build that never connects", () => {

@@ -6,7 +6,7 @@
 // refuses to connect (build-rust.spec.ts and update-rust.spec.ts each start a job that way).
 import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { createServer, type AddressInfo } from "node:net";
+import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { bridge } from "../scripts/wq-bridge.mjs";
@@ -33,6 +33,43 @@ export async function standIn(...args: string[]) {
     end: () => {
       child.stdin.end();
       return ended;
+    },
+  };
+}
+
+/** A line to the stand-in, to open the App with in its place: what the App asks once it says all of `words` gets no
+ * further, nor what it asks after that, until go. */
+export async function heldLine(source: string, ...words: string[]) {
+  const [host, port] = source.split(":") as [string, string];
+  const open = new Set<Socket>();
+  const kept: (() => void)[] = [];
+  let held = false;
+  let free = false;
+  const server = createServer((app) => {
+    const market = connect(Number(port), host);
+    for (const [one, other] of [[app, market], [market, app]] as const) {
+      open.add(one);
+      one.on("error", () => other.destroy());
+      one.on("close", () => (open.delete(one), other.destroy()));
+    }
+    market.on("data", (answer) => app.write(answer));
+    app.on("data", (question) => {
+      held ||= !free && words.every((word) => question.includes(word));
+      if (held) kept.push(() => market.writable && market.write(question));
+      else market.write(question);
+    });
+  }).listen(0, "127.0.0.1");
+  await new Promise((ok) => server.once("listening", ok));
+  return {
+    address: `127.0.0.1:${(server.address() as AddressInfo).port}`,
+    go: () => {
+      held = false;
+      free = true;
+      for (const send of kept.splice(0)) send();
+    },
+    end: () => {
+      for (const socket of open) socket.destroy();
+      return new Promise((ok) => server.close(ok));
     },
   };
 }

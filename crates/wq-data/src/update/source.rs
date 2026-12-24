@@ -4,7 +4,8 @@ use std::fs;
 use std::path::Path;
 
 use wq_source::{Config, FetchOptions, Query, RawCache, Session, Table};
-use wq_store::date::parse_iso;
+use wq_store::date::{parse_iso, parse_timestamp};
+use wq_store::version::Rollback;
 
 use super::Failure;
 
@@ -16,9 +17,12 @@ type MembersOn = fn(&str) -> Query;
 pub const INDEXES: [(&str, MembersOn); 2] = [("000300.SH", Query::hs300_stocks), ("000905.SH", Query::zz500_stocks)];
 
 /// A session and the raw files of a data directory. An answer without rows is not kept: BaoStock may have some later.
+/// One the user went back behind counts as not there ([`Source::is_dropped`]).
 pub struct Source {
     session: Session,
     files: RawCache,
+    /// The times the user went back that the current version goes on from.
+    went_back: Vec<Rollback>,
     /// The queries whose answers this job read.
     read: Vec<Query>,
 }
@@ -32,18 +36,36 @@ impl Source {
                 return Err(wq_store::Error::Linked { path }.into());
             }
         }
+        let manifest = wq_store::read_manifest(root)?;
+        let went_back = manifest.iter().flat_map(|m| m.rollbacks_of(m.current)).cloned();
         let files = RawCache::in_data_dir(root);
         files.sweep();
         Ok(Source {
             session: Session::open(config)?,
             files,
+            went_back: went_back.collect(),
             read: Vec::new(),
         })
     }
 
     /// The answer kept, if there is one that reads.
     pub fn kept(&self, query: &Query) -> Option<Table> {
-        self.files.get(query).ok().flatten()
+        let answer = self.files.get(query).ok().flatten();
+        answer.filter(|_| !self.is_dropped(query))
+    }
+
+    /// Whether the answer kept is about days after the version the user went back to, and from before that: what was
+    /// wrong with the versions made of it may have been in it. One that does not say when it is from may be.
+    fn is_dropped(&self, query: &Query) -> bool {
+        let is_later = |back: &&Rollback| query.last_day().is_some_and(|day| day > back.after.as_str());
+        let last = self
+            .went_back
+            .iter()
+            .filter(is_later)
+            .map(|back| parse_timestamp(&back.at))
+            .max();
+        let fetched = || parse_timestamp(&self.files.fetched_at(query)?);
+        last.is_some_and(|at| fetched() <= at)
     }
 
     /// A query's answer.
@@ -75,13 +97,14 @@ impl Source {
     pub fn asked_until(&self, query: &Query) -> Option<i32> {
         let ends = self.files.ends(query);
         ends.iter()
-            .find(|end| Some(end.as_str()) <= query.end())
+            .filter(|end| Some(end.as_str()) <= query.last_day())
+            .find(|end| query.until(end).is_some_and(|asked| !self.is_dropped(&asked)))
             .and_then(|end| parse_iso(end))
     }
 
     /// Whether a query's answer is there, whatever is in it.
     pub fn has(&self, query: &Query) -> bool {
-        self.files.has(query)
+        self.files.has(query) && !self.is_dropped(query)
     }
 
     fn fetch(&mut self, query: Query, refresh: bool, on_page: &mut dyn FnMut(usize)) -> Result<Table, Failure> {
@@ -95,9 +118,10 @@ impl Source {
     fn fetch_as(
         &mut self,
         query: Query,
-        options: FetchOptions,
+        mut options: FetchOptions,
         on_page: &mut dyn FnMut(usize),
     ) -> Result<Table, Failure> {
+        options.refresh |= self.is_dropped(&query);
         let table = self.files.fetch(&mut self.session, &query, options, on_page)?;
         self.read.push(query);
         Ok(table)
@@ -136,4 +160,110 @@ pub fn bars(code: &str, fields: &[&str], first: &str, last: &str) -> Query {
 /// A stock's factor table as of a day.
 pub fn factors(code: &str, as_of: &str) -> Query {
     Query::adjust_factor(&crate::merge::to_baostock(code), FIRST_DAY, as_of)
+}
+
+#[cfg(test)]
+mod tests {
+    use wq_source::RawEntry;
+    use wq_source::fake::{Answer, FakeServer};
+
+    use super::*;
+
+    fn server() -> FakeServer {
+        FakeServer::answering(Box::new(|_| Answer {
+            fields: vec!["code".into()],
+            rows: vec![vec!["sh.600000".into()]],
+            blank_when_empty: false,
+        }))
+    }
+
+    /// The user went back to a version whose last day is January 8th, at noon on the 20th.
+    fn gone_back(root: &Path, server: &FakeServer) -> Source {
+        Source {
+            session: Session::open(server.config()).unwrap(),
+            files: RawCache::new(root),
+            went_back: vec![Rollback {
+                to: 1,
+                last_id: 2,
+                after: "2026-01-08".into(),
+                at: "2026-01-20T12:00:00+00:00".into(),
+                versions: [1].into(),
+            }],
+            read: Vec::new(),
+        }
+    }
+
+    /// Keeps an answer as one fetched at a time.
+    fn keep(source: &Source, query: &Query, fetched_at: &str) {
+        let mut entry = RawEntry::new(query, Vec::new(), "ok");
+        entry.fetched_at = fetched_at.into();
+        let path = source.files.path(query);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, entry.to_bytes()).unwrap();
+    }
+
+    #[test]
+    fn an_answer_counts_unless_it_is_about_later_days_and_from_before_the_user_went_back() {
+        let root = std::env::temp_dir().join(format!("wq-went-back-{}", std::process::id()));
+        let server = server();
+        let source = gone_back(&root, &server);
+        let counts = |query: &Query, fetched_at: &str| {
+            keep(&source, query, fetched_at);
+            source.has(query)
+        };
+        let (before, after) = ("2026-01-20T12:00:00Z", "2026-01-20T12:00:01Z"); // the second itself is before
+        for of_a_day in [Query::daily_snapshot, Query::daily_adjust_factor, Query::hs300_stocks] {
+            assert!(counts(&of_a_day("2026-01-08"), before));
+            assert!(!counts(&of_a_day("2026-01-09"), before));
+            assert!(counts(&of_a_day("2026-01-09"), after));
+        }
+        assert!(counts(&Query::stock_basic(), before), "it is of no day");
+
+        let until = |day: &str| factors("600000.SH", day);
+        let last = until("2026-01-12");
+        assert!(counts(&until("2026-01-07"), before) && !counts(&until("2026-01-09"), before));
+        assert_eq!(source.asked_until(&last), parse_iso("2026-01-07"));
+        assert!(counts(&until("2026-01-09"), after));
+        assert_eq!(source.asked_until(&last), parse_iso("2026-01-09"));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Also behind January 12th, on the 25th.
+    #[test]
+    fn of_two_times_the_user_went_back_the_later_one_about_a_day_counts_for_it() {
+        let root = std::env::temp_dir().join(format!("wq-went-back-twice-{}", std::process::id()));
+        let server = server();
+        let mut source = gone_back(&root, &server);
+        source.went_back.push(Rollback {
+            after: "2026-01-12".into(),
+            at: "2026-01-25T12:00:00+00:00".into(),
+            ..source.went_back[0].clone()
+        });
+        for (day, counts) in [("2026-01-09", true), ("2026-01-13", false)] {
+            let query = Query::daily_snapshot(day);
+            keep(&source, &query, "2026-01-22T12:00:00Z");
+            assert_eq!(source.has(&query), counts, "{day}");
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_answer_from_before_the_user_went_back_is_asked_for_again_once() {
+        let root = std::env::temp_dir().join(format!("wq-went-back-again-{}", std::process::id()));
+        let server = server();
+        let mut source = gone_back(&root, &server);
+        let query = Query::daily_snapshot("2026-01-09");
+        source.get(query.clone()).unwrap(); // answered now, long after
+        let asked = source.requests();
+        let mut entry = RawEntry::from_bytes(&fs::read(source.files.path(&query)).unwrap()).unwrap();
+        entry.fetched_at = "2026-01-20T12:00:00Z".into();
+        fs::write(source.files.path(&query), entry.to_bytes()).unwrap();
+        assert!(source.kept(&query).is_none());
+        for _ in 0..2 {
+            assert_eq!(source.get(query.clone()).unwrap().rows, [["sh.600000"]]);
+            assert_eq!(source.requests(), asked + 1);
+        }
+        assert!(source.kept(&query).is_some());
+        fs::remove_dir_all(&root).unwrap();
+    }
 }

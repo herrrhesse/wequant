@@ -99,6 +99,7 @@ def test_a_new_version_appends_to_the_code_axis_and_only_two_versions_stay(demo,
         "marks": {},
         "ruled_out": [],
         "last_id": 3,
+        "names": {second["name"].split(".")[0]: 4},
     }
     assert sorted(p.name for p in (out / "versions").iterdir()) == ["2.json", "3.json"]
     kept = set(appfmt.version_files(appfmt.read_version(out, 2))) | set(
@@ -145,6 +146,42 @@ def test_a_marked_version_stays_and_its_mark_carries_over(demo, tmp_path):
     assert sorted(p.name for p in (out / "checks").iterdir()) == ["1.json", "2.json", "3.json"]
 
 
+def test_what_a_manifest_remembers_of_versions_gone_carries_over(demo, tmp_path):
+    """Version 1 goes on from one time the user went back, version 2 from another; and a version of the data's day, .8,
+    came and went."""
+    home, out = demo / "home", tmp_path / "app"
+    made = [export(home, out, cache=demo / "cache", codes=["000031.SZ"], created_at=STAMP) for _ in range(2)]
+    day = made[0]["name"].split(".")[0]
+    at = "2026-12-12T00:00:00+00:00"
+    back = {"to": 1, "last_id": 2, "after": "2024-06-28", "at": at}
+    manifest = appfmt.read_manifest(out) | {"current": 1, "previous": 2, "names": {"20000104": 3, day: 8}}
+    manifest["rollbacks"] = [back | {"versions": [1]}, back | {"versions": [2]}]
+    (out / "manifest.json").write_text(json.dumps(manifest), "utf-8")
+
+    made = export(home, out, cache=demo / "cache", created_at=STAMP)
+
+    after = appfmt.read_manifest(out)
+    assert (after["current"], after["previous"]) == (3, 1)
+    assert after["rollbacks"] == [back | {"versions": [1, 3]}], "version 2 is gone, 3 was made from 1"
+    assert (made["name"], after["names"]) == (f"{day}.9", {day: 9}), "no kept version is of a day in 2000"
+
+
+def test_what_a_manifest_remembers_is_of_the_versions_kept_and_of_every_name_on_the_disk(tmp_path):
+    """Version 5 follows 4; 2 is the reliable one, 3 goes. A reader still holds 1, and a name of June 28 above 3's."""
+    (tmp_path / "versions").mkdir()
+    for version, name in enumerate(["20240627.1", "20240628.4", "20240628.2", "20240701.1", "20240702.1"], 1):
+        doc = {"format": appfmt.VERSION_FORMAT, "name": name}
+        (tmp_path / "versions" / f"{version}.json").write_text(json.dumps(doc), "utf-8")
+    back = {"to": 2, "last_id": 3, "after": "2024-06-28", "at": "2026-12-12T00:00:00+00:00"}
+    marks = {"reliable": {"version": 2}}
+    before = {"current": 4, "previous": 3, "marks": marks, "rollbacks": [back | {"versions": [2, 3]}]}
+    after = {"current": 5, "previous": 4, "marks": marks}
+    names = {"20240628": 4, "20240701": 1, "20240702": 1}
+    assert appfmt._remembered(tmp_path, before, after) == {"rollbacks": [back | {"versions": [2]}], "names": names}
+    given = before | {"names": {"20240628": 7}}
+    assert appfmt._remembered(tmp_path, given, after)["names"] == names | {"20240628": 7}
+
+
 def _renamed(home, to, name):
     """A copy of a home whose version is called name (None: a legacy version, written before versions had names)."""
     shutil.copytree(home, to)
@@ -183,6 +220,9 @@ def test_a_version_name_is_a_date_and_a_number_and_a_new_one_is_past_the_highest
     assert appfmt.new_name("20261109", taken) == "20261109.1"
     assert appfmt.new_name("20261109", taken, "20261106.3") == "20261106.3"
     assert appfmt.new_name("20261109", taken, "20261106.2") == "20261106.11"
+    given = {"20261106": 12, "20261109": 4}  # .11 and .12 have gone
+    assert appfmt.new_name("20261106", taken, given=given) == "20261106.13"
+    assert appfmt.new_name("20261109", taken, "20261106.11", given) == "20261106.13"
     for wrong in ("20261106", "20261106.0", "20261106.02", "20261131.1", "2026-11-06.1", "20261106.99999999999"):
         assert appfmt.name_parts(wrong) is None, wrong
         with pytest.raises(ValueError, match="no version name"):

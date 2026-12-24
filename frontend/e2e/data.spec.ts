@@ -247,6 +247,28 @@ test("the App has no data problems to decide on: no card, no count in the status
   expect(asked).not.toContain("data_resolve_list");
 });
 
+test("the data page opened first, before it is known which version answers: it does not ask for data problems until then", async ({ page }) => {
+  await asApp(page);
+  let known!: () => void;
+  const gate = new Promise<void>((r) => (known = r));
+  await page.route("**/api/settings_show", async (route) => {
+    await gate;
+    await route.fallback();
+  });
+  const asked: string[] = [];
+  page.on("request", (r) => asked.push(r.url().split("/").at(-1)!));
+  await page.goto("#/data");
+  await expect(region(page, "数据状态")).toContainText("本地最新交易日");
+  await expect(region(page, "导入时的改动")).toContainText("条");
+  await expect.poll(() => asked).toContain("settings_show");
+  await page.waitForTimeout(300);
+  expect(asked).not.toContain("data_resolve_list");
+  known();
+  await expect(region(page, "数据问题")).toHaveCount(0);
+  await page.waitForLoadState("networkidle");
+  expect(asked).not.toContain("data_resolve_list");
+});
+
 test("in the App the stock page's link to a day's change opens 导入时的改动 with only that one, brought into view; × lists all", async ({ page }) => {
   await asApp(page);
   await issues(page, [...NOTED, issue("600030.SH", "price_mismatch"), issue("600030.SH", "price_mismatch", "2024-03-04")]);

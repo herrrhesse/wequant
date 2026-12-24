@@ -130,6 +130,10 @@ export const test = base.extend<{ allowConsole: RegExp[]; consoleErrors: Logged[
           await route.fulfill({ status: 422, headers: { "x-wq-not-ported": op }, json: { name: "USAGE", exit: 2, message, detail: [detail], complete: true } });
         });
       }
+      // A route of no use, there from the start. A context's first route turns Playwright's interception on, and it then
+      // passes on no answer to what the page was asking at that moment, though Chrome logs its 422: counted, that would
+      // be an error nobody explains (fixtures.spec.ts).
+      await context.route("**/api/-", (route) => route.fallback());
       watchContext(context);
       await use();
       if (RECORD && !RUST && !everythingNotPorted && testInfo.status === "passed") appendFileSync(RECORD, `${JSON.stringify({ test: key, ops: [...seen.ops].sort() })}\n`);

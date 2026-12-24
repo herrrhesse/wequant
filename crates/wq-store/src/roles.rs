@@ -5,14 +5,13 @@
 //! ruled out, newer than the reliable version, no new error-level data issue, and a full check without an error. After
 //! [`MIN_AGE_DAYS`] days without trouble it becomes the reliable version, the old reliable version goes, and the
 //! current version is weighed as the next candidate. Trouble rules the candidate out and it goes: a later version
-//! records an error-level data issue on one of its days, the user rolls back to an older version, or the user marks
-//! it bad. One that is damaged goes too, but is not ruled out; one that only does not read now stays, and no role moves
-//! until it does. The user's own reliable mark holds promotion back until the user clears it.
+//! records an error-level data issue on one of its days, the user goes back to an older version, or the user marks
+//! it bad ([`crate::change`]). One that is damaged goes too, but is not ruled out; one that only does not read now
+//! stays, and no role moves until it does. The user's own reliable mark holds promotion back until the user clears it.
 //!
-//! The roles move on ([`advance`]) at every commit (with the commit's time) and whenever the caller asks: after
-//! [`crate::record_check`] has checked a new version, and when the App opens the data directory. Every function here
-//! takes the time as now (seconds since 1970-01-01T00:00:00Z, [`date::now_seconds`]), so a test can run weeks of
-//! daily updates in a moment.
+//! The roles move on at every commit (with the commit's time), at every change the user makes, and once an update has
+//! checked its new version ([`crate::record_check`], then [`advance`]). Every function here takes the time as now
+//! (seconds since 1970-01-01T00:00:00Z, [`date::now_seconds`]), so a test can run weeks of daily updates in a moment.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -24,10 +23,11 @@ use crate::check::read_check;
 use crate::clean::{collect, in_place, uncommitted};
 use crate::date;
 use crate::encode::sha256_hex;
-use crate::error::{At, Error, Result, format_error};
+use crate::error::{At, Result, format_error};
 use crate::fields;
 use crate::issue_kinds::{IssueLevel, issue_level};
 use crate::lock::WriteLock;
+use crate::name;
 use crate::read::{Store, read_manifest, read_version, version_path};
 use crate::version::{CANDIDATE, Manifest, Mark, MarkedBy, RELIABLE, RuledOut, Why};
 use crate::write::write_manifest;
@@ -292,7 +292,7 @@ fn read_candidate(root: &Path, id: u64) -> Result<Candidate> {
 /// error-level data issue new to it and dated on or before its last trading day (any earlier day counts, not only its
 /// own), promote one old enough (unless the user's reliable mark holds promotion back), and weigh the current version
 /// as candidate when there is none. An error, a candidate that does not read now included, leaves m to be dropped.
-pub(crate) fn step(root: &Path, m: &mut Manifest, now: i64) -> Result<Advanced> {
+fn step(root: &Path, m: &mut Manifest, now: i64) -> Result<Advanced> {
     let at = date::timestamp(now);
     let mut out = Advanced::default();
     let candidate = match m.candidate().map(|c| read_candidate(root, c)).transpose() {
@@ -338,17 +338,37 @@ pub(crate) fn step(root: &Path, m: &mut Manifest, now: i64) -> Result<Advanced> 
             out.not_chosen = Some(verdict);
         }
     }
-    forget(m);
     Ok(out)
+}
+
+/// Move the roles on at now where every version they ask about reads, and leave them all where one does not; then
+/// forget what no kept version needs. For a commit or a change that stands either way.
+pub(crate) fn settle(root: &Path, m: &mut Manifest, now: i64) -> Advanced {
+    let mut moved = m.clone();
+    let advanced = step(root, &mut moved, now).ok();
+    if advanced.is_some() {
+        *m = moved;
+    }
+    forget(root, m);
+    advanced.unwrap_or_default()
 }
 
 /// How many entries of versions no longer kept ruled_out remembers (the newest), so the App can say what became of a
 /// candidate that went.
 pub const RULED_OUT_GONE: usize = 16;
 
-/// Keep every ruled_out entry of a kept version and the newest [`RULED_OUT_GONE`] of the others.
-fn forget(m: &mut Manifest) {
+/// Forget what no kept version needs: ruled_out entries but the newest [`RULED_OUT_GONE`], rollbacks, and the names
+/// given to days before the oldest one's, where all read.
+fn forget(root: &Path, m: &mut Manifest) {
     let kept = m.kept();
+    m.rollbacks.retain_mut(|r| {
+        r.versions.retain(|id| kept.contains(id));
+        !r.versions.is_empty()
+    });
+    let day_of = |&id: &u64| Some(name::parts(&read_version(root, id).ok()?.name)?.0.to_string());
+    if let Some(days) = kept.iter().map(day_of).collect::<Option<BTreeSet<_>>>() {
+        m.names.retain(|day, _| days.first() <= Some(day));
+    }
     let mut gone = m.ruled_out.iter().filter(|r| !kept.contains(&r.version)).count();
     m.ruled_out.retain(|r| {
         let keep = kept.contains(&r.version) || gone <= RULED_OUT_GONE;
@@ -359,7 +379,7 @@ fn forget(m: &mut Manifest) {
     });
 }
 
-fn set(m: &mut Manifest, role: &str, version: u64, by: MarkedBy, at: &str) {
+pub(crate) fn set(m: &mut Manifest, role: &str, version: u64, by: MarkedBy, at: &str) {
     let mark = Mark {
         version,
         by,
@@ -368,11 +388,8 @@ fn set(m: &mut Manifest, role: &str, version: u64, by: MarkedBy, at: &str) {
     m.marks.insert(role.into(), mark);
 }
 
-/// Rule version out of automatic choice (the first reason stands); what was recorded.
-fn rule_out(m: &mut Manifest, version: u64, why: Why, detail: String, at: &str) -> RuledOut {
-    if let Some(found) = m.ruled_out(version) {
-        return found.clone();
-    }
+/// Rule version out of automatic choice, for a reason it was not ruled out for before; what was recorded.
+pub(crate) fn rule_out(m: &mut Manifest, version: u64, why: Why, detail: String, at: &str) -> RuledOut {
     let entry = RuledOut {
         version,
         why,
@@ -383,112 +400,32 @@ fn rule_out(m: &mut Manifest, version: u64, why: Why, detail: String, at: &str) 
     entry
 }
 
-/// Under the write lock: read the manifest, change it, move the roles on, write it, and drop what no role keeps any
-/// more (versions a reader holds wait for it).
-fn change(root: &Path, now: i64, edit: impl FnOnce(&mut Manifest, &str) -> Result<()>) -> Result<Changed> {
+/// Under the write lock: read the manifest, change it and, unless only the outcome is asked for, write it and drop what
+/// no role keeps any more (versions a reader holds wait for it).
+pub(crate) fn rewrite(
+    root: &Path,
+    write: bool,
+    edit: impl FnOnce(&mut Manifest) -> Result<Advanced>,
+) -> Result<Changed> {
     let _lock = WriteLock::acquire(root, Duration::ZERO)?;
     in_place(root)?;
     let mut manifest = read_manifest(root)?.ok_or_else(|| uncommitted(root))?;
-    edit(&mut manifest, &date::timestamp(now))?;
-    let advanced = step(root, &mut manifest, now)?;
-    write_manifest(root, &manifest)?;
-    // The change is made: a clean-up that fails now leaves files for the next writer.
-    let _ = collect(root, Some(&manifest));
+    let advanced = edit(&mut manifest)?;
+    if write {
+        write_manifest(root, &manifest)?;
+        // The change is made: a clean-up that fails now leaves files for the next writer.
+        let _ = collect(root, Some(&manifest));
+    }
     Ok(Changed { manifest, advanced })
 }
 
-fn not_kept(root: &Path, id: u64) -> Error {
-    Error::NoVersion {
-        root: root.into(),
-        message: format!("version {id} is not kept"),
-    }
-}
-
-/// Move the roles on at now: after [`crate::record_check`] has checked a new version, and when the App opens the data
-/// directory. [`Error::Locked`] while a writer works.
+/// Move the roles on at now, after [`crate::record_check`] has checked a new version. [`Error::Locked`] while a writer
+/// works; an error, with nothing changed, where a version the rules ask about does not read.
 pub fn advance(root: impl AsRef<Path>, now: i64) -> Result<Changed> {
-    change(root.as_ref(), now, |_, _| Ok(()))
-}
-
-/// What a rollback makes current.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RollbackTo {
-    Previous,
-    Candidate,
-    Reliable,
-}
-
-/// Make the target current and the current version previous; the old previous goes unless another role keeps it,
-/// so a rollback to the previous version undoes a rollback. A target older than the candidate rules the candidate
-/// out (the data from it on is not trusted) and it goes; the candidate itself, or a newer target, keeps it.
-pub fn rollback(root: impl AsRef<Path>, to: RollbackTo, now: i64) -> Result<Changed> {
     let root = root.as_ref();
-    change(root, now, |m, at| {
-        let target = match to {
-            RollbackTo::Previous => m.previous,
-            RollbackTo::Candidate => m.candidate(),
-            RollbackTo::Reliable => m.reliable(),
-        };
-        let target = target.filter(|&t| t != m.current).ok_or_else(|| Error::NoVersion {
-            root: root.into(),
-            message: format!("no {to:?} version other than the current one to roll back to").to_lowercase(),
-        })?;
-        read_version(root, target)?;
-        if let Some(c) = m.candidate()
-            && target < c
-        {
-            let detail = format!("the user rolled back to version {target}, older than this candidate");
-            rule_out(m, c, Why::RolledBack, detail, at);
-            m.marks.remove(CANDIDATE);
-        }
-        m.previous = Some(m.current);
-        m.current = target;
-        Ok(())
-    })
-}
-
-/// The user marks a kept version reliable: the version reliable before loses the role (and goes unless another role
-/// keeps it); a candidate stays but is not promoted until the user clears the mark. Marking the candidate itself
-/// makes it reliable at once (it is no longer the candidate).
-pub fn set_reliable(root: impl AsRef<Path>, id: u64, now: i64) -> Result<Changed> {
-    let root = root.as_ref();
-    change(root, now, |m, at| {
-        if !m.kept().contains(&id) {
-            return Err(not_kept(root, id));
-        }
-        if m.candidate() == Some(id) {
-            m.marks.remove(CANDIDATE);
-        }
-        set(m, RELIABLE, id, MarkedBy::User, at);
-        Ok(())
-    })
-}
-
-/// The user clears the reliable mark: the version loses the role (and goes unless another role keeps it), and
-/// automatic choice resumes: a candidate old enough becomes the reliable version at once.
-pub fn clear_reliable(root: impl AsRef<Path>, now: i64) -> Result<Changed> {
-    change(root.as_ref(), now, |m, _| {
-        m.marks.remove(RELIABLE);
-        Ok(())
-    })
-}
-
-/// The user marks a kept version as having problems: it never becomes the candidate or the reliable version
-/// automatically. As the candidate it is ruled out at once and goes (unless current or previous); as the reliable
-/// version it loses the role, and automatic choice resumes if the mark was the user's: until the next promotion there
-/// is no reliable version.
-pub fn mark_bad(root: impl AsRef<Path>, id: u64, now: i64) -> Result<Changed> {
-    let root = root.as_ref();
-    change(root, now, |m, at| {
-        if !m.kept().contains(&id) {
-            return Err(not_kept(root, id));
-        }
-        rule_out(m, id, Why::MarkedBad, "marked bad by the user".into(), at);
-        for role in [CANDIDATE, RELIABLE] {
-            if m.marked(role) == Some(id) {
-                m.marks.remove(role);
-            }
-        }
-        Ok(())
+    rewrite(root, true, |m| {
+        let advanced = step(root, m, now)?;
+        forget(root, m);
+        Ok(advanced)
     })
 }

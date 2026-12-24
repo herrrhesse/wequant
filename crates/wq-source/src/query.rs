@@ -69,11 +69,18 @@ impl Query {
         }
     }
 
-    /// The last day a query about a stock's days or factors covers.
-    pub fn end(&self) -> Option<&str> {
+    /// The last day a query is about; None for the list of all stocks, as of now.
+    pub fn last_day(&self) -> Option<&str> {
         match self {
-            Query::HistoryKDataPlus { end_date, .. } | Query::AdjustFactor { end_date, .. } => Some(end_date),
-            _ => None,
+            Query::StockBasic { .. } => None,
+            Query::TradeDates { end_date, .. }
+            | Query::HistoryKDataPlus { end_date, .. }
+            | Query::AdjustFactor { end_date, .. } => Some(end_date),
+            Query::AllStock { day: date }
+            | Query::DailyHistoryKAStock { date }
+            | Query::DailyAdjustFactor { date }
+            | Query::Hs300Stocks { date }
+            | Query::Zz500Stocks { date } => Some(date),
         }
     }
 

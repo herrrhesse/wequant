@@ -510,3 +510,15 @@ test.describe("App 更改位置", () => {
     await expect(location(page).getByRole("link", { name: "接着建" })).toHaveCount(0);
   });
 });
+
+test("inside the app there are no data problems to decide on, whatever its settings say: no card, no count, and they are not asked for", async ({ page }) => {
+  await fakeApp(page, { folders: { [HOME]: { kind: "app_data" } }, dialog: { pick: null }, need: null, data: true });
+  await page.goto("#/data");
+  await expect(page.getByRole("region", { name: "数据状态" })).toContainText("本地最新交易日");
+  await expect(page.getByRole("region", { name: "导入时的改动" })).toContainText("条");
+  // The number of versions that the Python version keeps: here the settings are those of `wequant serve`.
+  await expect.poll(async () => (await seen(page)).http).toContain("settings_show");
+  await page.waitForTimeout(300);
+  await expect(page.locator("body")).not.toContainText("数据问题");
+  expect((await seen(page)).http).not.toContain("data_resolve_list");
+});

@@ -127,21 +127,27 @@ export function useOwnJob(started: JobInfo | number | null, found: number | null
 /** Every page reads the data again. What a job did (jobs_result) stays as it is. */
 const readAgain = (client: QueryClient) => void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "jobs_result" });
 
-/** The last year each job filling in history was at when it was last seen, on whatever page that was. */
-const pieces = new Map<number, number>();
+/** How far each job was when it was last seen, on whatever page that was: the last year of the piece it was filling in
+ * (0: none yet), and the day up to which it had saved the data ("": nothing yet). */
+const pieces = new Map<number, { year: number; day: string }>();
 
-/** A job that fills in history does so some years at a time, the newest first, and each piece is a new data version: once
- * it is at the next, every page reads the data again, hours before the job ends. job: the data folder in use's. */
+/** A job that takes long saves the data piece by piece, each a new data version, and every page reads the data again at
+ * each, long before the job ends. History fills in some years at a time, the newest first: a piece is saved once the
+ * job is at the next one's years. An update of many days says up to which day it has saved: the first time it does, a
+ * piece is saved already. job: the data folder in use's. */
 export function useReadEachPiece(job: JobInfo | null) {
   const client = useQueryClient();
-  const id = job?.id;
-  const year = job && !finished(job) ? Number(job.params.last_year ?? 0) : 0;
+  const id = job && !finished(job) ? job.id : undefined;
+  const year = Number(job?.params.last_year ?? 0);
+  const day = String(job?.params.last_day ?? "");
   useEffect(() => {
-    if (id === undefined || !year) return; // before the first piece, or waiting
+    if (id === undefined) return;
     const before = pieces.get(id);
-    pieces.set(id, year);
-    if (before !== undefined && before !== year) readAgain(client);
-  }, [id, year, client]);
+    // Neither is said while the job waits its turn: it is then where it was.
+    const now = { year: year || (before?.year ?? 0), day: day || (before?.day ?? "") };
+    pieces.set(id, now);
+    if (before && ((before.year && before.year !== now.year) || before.day !== now.day)) readAgain(client);
+  }, [id, year, day, client]);
 }
 
 /** The jobs known to have ended, and those of them that had before the page was loaded; null: none listed yet. */
@@ -167,6 +173,19 @@ export function useReadAgain(jobs: JobInfo[] | undefined, here: string | null) {
     if (before && now.some((j) => !before.has(j.id) && isHere(j, here) && j.kind !== "backtest"))
       readAgain(client);
   }, [jobs, here, client]);
+}
+
+/** The updates that had ended when the data were read to be up to date. */
+const caughtUp = new Set<number>();
+
+/** Whether the update left no day to be had: once there is one again, a day later, what it did is no news any more. */
+export const leftNothing = (update: JobInfo) => caughtUp.has(update.id);
+
+/** Notes which updates left nothing, on every page. jobs: the data folder in use's; due: whether it has days to update. */
+export function useCaughtUp(jobs: JobInfo[], due: boolean | null | undefined) {
+  useEffect(() => {
+    if (due === false) for (const j of jobs) if (j.kind === "data_update" && finished(j)) caughtUp.add(j.id);
+  });
 }
 
 /** The update that ended since the page was loaded and the jobs that stopped for it and did not go on, on every page

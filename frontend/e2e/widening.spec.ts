@@ -134,6 +134,14 @@ test("what a widening has to say once it is done is said whole, also to who come
   await page.waitForTimeout(300);
   await expect(card(page).getByText(DONE)).toHaveCount(0);
   await expect(said(page)).toHaveCount(0);
+  // Nor once the page is left and come back to: by then the jobs that had ended before are known.
+  await page.goto("#/strategy?view=list");
+  await expect(page.getByRole("region", { name: "数据状态" })).toBeVisible();
+  await page.goto("#/data");
+  await expect(card(page)).toContainText("有日线的股票");
+  await page.waitForTimeout(300);
+  await expect(card(page).getByText(DONE)).toHaveCount(0);
+  await expect(said(page)).toHaveCount(0);
 });
 
 test("what it has to say is said also while another part of the data is still to be filled in", async ({ page }) => {
