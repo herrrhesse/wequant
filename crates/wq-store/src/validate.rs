@@ -129,6 +129,16 @@ pub(crate) fn validate_until(root: &Path, id: u64, options: Options, stopped: &d
     (!checker.halted).then_some(checker.report)
 }
 
+/// The first error of one kept version of root, its files' hashes and values aside: what keeps a reader from using it.
+pub fn trouble(root: impl AsRef<Path>, id: u64) -> Option<Problem> {
+    let quick = Options {
+        hashes: false,
+        values: false,
+    };
+    let problems = validate_version(root, id, quick).problems;
+    problems.into_iter().find(|problem| problem.level == Level::Error)
+}
+
 pub fn validate_with(root: impl AsRef<Path>, options: Options) -> Report {
     let mut checker = Checker {
         root: root.as_ref(),
@@ -247,6 +257,22 @@ impl Checker<'_> {
                 "manifest.json",
                 format!("last_id {} is below a kept version", manifest.last_id),
             );
+        }
+        for r in &manifest.rollbacks {
+            if date::parse_timestamp(&r.at).is_none() || date::parse_iso(&r.after).is_none() {
+                self.error(
+                    "manifest.json",
+                    format!("the rollback to version {} has no time or no day", r.to),
+                );
+            }
+        }
+        for (day, number) in &manifest.names {
+            if name::parts(&format!("{day}.{number}")).is_none() {
+                self.error(
+                    "manifest.json",
+                    format!("names: {day:?} {number} is no version's day and number"),
+                );
+            }
         }
         for (role, mark) in &manifest.marks {
             if role != CANDIDATE && role != RELIABLE {

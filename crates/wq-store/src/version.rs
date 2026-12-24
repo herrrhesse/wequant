@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::encode::sha256_hex;
 use crate::fields;
+use crate::name;
 use crate::scope::DataScope;
 
 /// manifest.json's format. 2: marks (the candidate and reliable versions), ruled_out and last_id.
@@ -36,12 +38,19 @@ pub struct Manifest {
     /// Further roles, by name: [`CANDIDATE`] and [`RELIABLE`]. A role a writer does not know still keeps its version,
     /// and the writer carries its mark over unchanged.
     pub marks: BTreeMap<String, Mark>,
-    /// Versions that may never become the candidate or the reliable version automatically, and why: every kept one,
-    /// and the newest few that are gone (what became of a candidate).
+    /// Versions that may never become the candidate or the reliable version automatically, each with every reason why:
+    /// every kept one, and the newest few that are gone (what became of a candidate).
     pub ruled_out: Vec<RuledOut>,
     /// The highest id ever committed here: a dropped version's id is never given to another, so a run that names a
     /// version never finds other data under that id.
     pub last_id: u64,
+    /// The times the user went back that a kept version goes on from, oldest first; left out when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rollbacks: Vec<Rollback>,
+    /// The highest number a version of each day (YYYYMMDD) was given, dropped versions' included, from the day of the
+    /// oldest one kept on: a name is never given twice. Left out when there is none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub names: BTreeMap<String, u32>,
 }
 
 impl Manifest {
@@ -54,7 +63,15 @@ impl Manifest {
             marks: BTreeMap::new(),
             ruled_out: Vec::new(),
             last_id: current.max(previous.unwrap_or(0)),
+            rollbacks: Vec::new(),
+            names: BTreeMap::new(),
         }
+    }
+
+    /// A short mark of all it says: whoever saw another one saw other versions or roles.
+    pub fn state(&self) -> String {
+        let text = serde_json::to_vec(self).expect("a manifest is plain data");
+        sha256_hex(&text)[..16].to_string()
     }
 
     /// Every version a role keeps (fewer than the roles when roles share a version).
@@ -92,10 +109,80 @@ impl Manifest {
         self.marked(RELIABLE)
     }
 
-    /// Why version id may not become the candidate, if it was ruled out.
+    /// Why version id may not become the candidate, if it was ruled out: the first reason.
     pub fn ruled_out(&self, id: u64) -> Option<&RuledOut> {
         self.ruled_out.iter().find(|r| r.version == id)
     }
+
+    /// Whether version id was ruled out for this reason, among others.
+    pub fn is_ruled_out_as(&self, id: u64, why: Why) -> bool {
+        self.ruled_out.iter().any(|r| r.version == id && r.why == why)
+    }
+
+    /// The times the user went back that version id goes on from.
+    pub fn rollbacks_of(&self, id: u64) -> impl Iterator<Item = &Rollback> {
+        self.rollbacks.iter().filter(move |r| r.versions.contains(&id))
+    }
+
+    /// Whether the kept version id holds what the older version older added: not where the user went back behind that
+    /// one before id was made.
+    pub fn is_built_on(&self, id: u64, older: u64) -> bool {
+        older < id && !self.rollbacks_of(id).any(|r| r.to < older && older <= r.last_id)
+    }
+
+    /// Record that the user went back to version to, whose last day is after. An earlier time to the same version says
+    /// nothing more of it, but may of those made from it.
+    pub(crate) fn went_back(&mut self, to: u64, after: String, at: &str) {
+        for earlier in &mut self.rollbacks {
+            if to == earlier.to && earlier.at.as_str() <= at {
+                earlier.versions.remove(&to);
+            }
+        }
+        self.rollbacks.push(Rollback {
+            to,
+            last_id: self.last_id,
+            after,
+            at: at.into(),
+            versions: BTreeSet::from([to]),
+        });
+    }
+
+    /// The manifest once version id, made from the current one, is committed: the roles, and what is known of versions
+    /// gone, carry over.
+    pub(crate) fn followed_by(&self, id: u64) -> Manifest {
+        let mut next = self.clone();
+        (next.current, next.previous, next.last_id) = (id, Some(self.current), id);
+        for rollback in &mut next.rollbacks {
+            if rollback.versions.contains(&self.current) {
+                rollback.versions.insert(id);
+            }
+        }
+        next
+    }
+
+    /// Record a version's name as given.
+    pub(crate) fn give(&mut self, name: &str) {
+        if let Some((day, number)) = name::parts(name) {
+            let highest = self.names.entry(day.into()).or_default();
+            *highest = number.max(*highest);
+        }
+    }
+}
+
+/// The user went back to an older version. The versions that go on from there hold nothing of those made in between
+/// (to, last_id], and nothing downloaded until then about the days after it is used for them again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rollback {
+    /// The version gone back to.
+    pub to: u64,
+    /// The highest id given until then.
+    pub last_id: u64,
+    /// The last trading day of to.
+    pub after: String,
+    /// When, UTC. An answer downloaded in that second counts as from before.
+    pub at: String,
+    /// The kept versions this holds for: to, and those made from it since.
+    pub versions: BTreeSet<u64>,
 }
 
 /// A version marked for a role, and by whom.

@@ -116,7 +116,7 @@ fn a_commit_cleans_up_around_an_old_version_that_lacks_a_file_and_keeps_the_rest
         sample.commit(root, "daily_update");
     };
     commit(1);
-    crate::set_reliable(root, 1, NOW).unwrap();
+    act(root, Action::MarkReliable, 1, NOW).unwrap();
     commit(2);
     commit(3);
     let only_first = |rel: &&String| !bytes_of(root, 2).contains_key(*rel) && !bytes_of(root, 3).contains_key(*rel);
@@ -158,7 +158,7 @@ fn a_commit_cleans_up_around_an_old_version_that_lacks_a_file_and_keeps_the_rest
     gone("commit");
     assert!(!root.join("versions/2.json").exists(), "version 2 has no role any more");
     throw();
-    crate::rollback(root, crate::RollbackTo::Previous, NOW).unwrap();
+    act(root, Action::Use, 3, NOW).unwrap();
     gone("rollback");
 }
 

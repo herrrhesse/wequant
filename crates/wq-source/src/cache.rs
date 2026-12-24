@@ -17,7 +17,7 @@
 //! leaves nothing behind, a process that dies a file in `tmp/` for [`RawCache::sweep`].
 
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -273,6 +273,14 @@ impl RawCache {
         fs::metadata(self.path(query)).is_ok_and(|found| found.is_file() && found.len() > 0)
     }
 
+    /// When a query's file was asked for, as [`RawEntry::fetched_at`]; None without one that says so. Its replies are
+    /// not read.
+    pub fn fetched_at(&self, query: &Query) -> Option<String> {
+        let file = BufReader::new(fs::File::open(self.path(query)).ok()?);
+        let header: Value = serde_json::from_str(&file.lines().nth(1)?.ok()?).ok()?;
+        Some(header.get("fetched_at")?.as_str()?.into())
+    }
+
     /// The days up to which a query about a stock has its file, from its own first day on and with its own fields: the
     /// ends of the ranges asked for as the data grew. The last comes first.
     pub fn ends(&self, query: &Query) -> Vec<String> {
@@ -467,6 +475,21 @@ mod tests {
     }
 
     /// A file without a byte is what a power failure can leave of one just renamed.
+    #[test]
+    fn a_file_says_when_it_was_asked_for_whatever_its_replies_are() {
+        let root = std::env::temp_dir().join(format!("wq-raw-asked-{}", std::process::id()));
+        let (cache, query) = (RawCache::new(&root), Query::daily_snapshot("2024-03-01"));
+        let mut entry = RawEntry::new(&query, vec![vec![0xff, 0xfe, b'\n']], "ok");
+        entry.fetched_at = "2024-03-01T10:00:00Z".into();
+        fs::create_dir_all(cache.path(&query).parent().unwrap()).unwrap();
+        fs::write(cache.path(&query), entry.to_bytes()).unwrap();
+        assert_eq!(cache.fetched_at(&query).as_deref(), Some("2024-03-01T10:00:00Z"));
+        fs::write(cache.path(&query), b"wq-source raw 1\n").unwrap();
+        assert_eq!(cache.fetched_at(&query), None);
+        assert_eq!(cache.fetched_at(&Query::daily_snapshot("2024-03-04")), None);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn a_file_is_filled_with_any_byte() {
         let root = std::env::temp_dir().join(format!("wq-raw-filled-{}", std::process::id()));

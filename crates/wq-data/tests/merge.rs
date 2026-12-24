@@ -836,7 +836,13 @@ fn after_a_rederive_the_previous_version_is_the_old_current_one_and_a_rollback_r
     let manifest = || wq_store::read_manifest(root).unwrap().unwrap();
     assert_eq!((manifest().current, manifest().previous), (version, Some(1)));
 
-    wq_store::rollback(root, wq_store::RollbackTo::Previous, 1_797_000_000).unwrap();
+    let back = wq_store::Change {
+        action: wq_store::Action::Use,
+        version: 1,
+        seen: &manifest().state(),
+        dry_run: false,
+    };
+    wq_store::change(root, back, 1_797_000_000).unwrap();
 
     assert_eq!(manifest().current, 1);
 }
