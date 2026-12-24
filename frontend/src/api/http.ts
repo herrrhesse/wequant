@@ -129,17 +129,34 @@ export async function authorized(path: string, init: RequestInit): Promise<Respo
   }
 }
 
+/** Every service operation is POST /api/<name>; one newer than the generated routes still goes there. */
+function ask<O extends Operation>(op: O, request: Operations[O]["request"], signal?: AbortSignal): Promise<Response> {
+  const { method, path } = ROUTES[op] ?? { method: "POST", path: `/api/${op}` };
+  return authorized(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(request), signal });
+}
+
+/** The operation's answer, null when there is none: a look the page takes by itself. That it fails is no news to a user
+ * who asked for nothing, and must not take away the page they are on, as an unreachable backend does in call(). */
+export async function peek<O extends Operation>(op: O, request: Operations[O]["request"]): Promise<Operations[O]["result"] | null> {
+  try {
+    if (IPC) return await call(op, request); // the page's own process
+    const response = await ask(op, request);
+    const reply = classify(response.status, await response.text());
+    return reply.kind === "ok" ? (reply.value as Operations[O]["result"]) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Call one operation. Rejects with ApiError or Unreachable. */
 export async function call<O extends Operation>(op: O, request: Operations[O]["request"], signal?: AbortSignal): Promise<Operations[O]["result"]> {
   if (IPC) {
     const transport = await ipc().catch((e: unknown) => Promise.reject(noBackend(e, op)));
     return transport.call(op, request, signal);
   }
-  // Every service operation is POST /api/<name>; one newer than the generated routes still goes there.
-  const { method, path } = ROUTES[op] ?? { method: "POST", path: `/api/${op}` };
   let response: Response;
   try {
-    response = await authorized(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(request), signal });
+    response = await ask(op, request, signal);
   } catch (e) {
     if (signal?.aborted) throw e;
     throw noBackend(e, op);
