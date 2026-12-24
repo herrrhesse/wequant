@@ -17,6 +17,8 @@ use crate::types::{Exit, Params};
 
 /// How many finished jobs are kept; the oldest go first.
 pub(super) const KEPT: usize = 50;
+/// The kinds that give way to a data update, with what they do in the sentence of the stage giving_way.
+const GIVE_WAY: [(&str, &str); 2] = [("data_backfill", "补"), ("data_extend", "扩大")];
 /// The digits of the longest number a job gets: JavaScript holds each such number exactly.
 const DIGITS: usize = 15;
 
@@ -59,12 +61,31 @@ impl Job {
         !matches!(self.state, JobState::Queued | JobState::Running)
     }
 
-    /// Starts to run, off the queue.
+    /// Starts to run, off the queue; one that gave way to an update goes on.
     pub fn start(&mut self) {
         self.state = JobState::Running;
         self.position = None;
-        self.started_at = Some(utc_now());
-        self.at("start", 0.0, Params::new());
+        self.started_at.get_or_insert_with(utc_now);
+        self.at("start", self.fraction, Params::new());
+    }
+
+    /// Whether it gives way to an update.
+    pub fn adds_history(&self) -> bool {
+        self.does().is_some()
+    }
+
+    /// Stops for an update to go first.
+    pub fn gives_way(&mut self) {
+        let what = self.does().unwrap_or_default().into();
+        let params = Params::from_iter([("what".to_string(), Some(what))]);
+        self.at("giving_way", self.fraction, params);
+    }
+
+    fn does(&self) -> Option<&'static str> {
+        GIVE_WAY
+            .iter()
+            .find(|(kind, _)| *kind == self.kind)
+            .map(|(_, does)| *does)
     }
 
     /// Reaches a stage (a code of labels.job_stages), fraction of the whole done.

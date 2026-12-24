@@ -661,9 +661,12 @@ fn a_stage_says_how_far_it_is_and_how_long_it_takes() {
     queue(&app).stop_all();
 }
 
-/// The one test that listens: the listener is the process's.
+/// Kept by a test that listens: the listener is the process's.
+static LISTENS: Mutex<()> = Mutex::new(());
+
 #[test]
 fn every_change_is_told_and_success_only_once_the_result_can_be_read() {
+    let _alone = LISTENS.lock().unwrap_or_else(PoisonError::into_inner);
     let (base, app) = fresh("jobs-told");
     let home = json!(base.join("data").display().to_string());
     type Changes = BTreeMap<i64, Vec<(i64, String, bool)>>; // of each job: seq, stage, its result is on the disk
@@ -886,4 +889,202 @@ fn two_wequants_at_once_keep_out_of_each_other_s_jobs() {
     assert_eq!(job["state"], "cancelled");
     assert_eq!(start(&app, "data_update"), 2);
     assert_eq!(ended(&app, 2)["state"], "succeeded");
+}
+
+/// Adds history to its data root, where each run leaves a file: the first one goes on until it is stopped, and then
+/// for 0.3 seconds more; the next one ends.
+static EXTENDS: Operation = operation("data_extend", |_, context| {
+    let runs = context.home.as_ref().unwrap();
+    let first = !runs.exists();
+    fs::create_dir_all(runs).unwrap();
+    fs::write(runs.join(runs_of(runs).to_string()), "").unwrap();
+    for done in [0.0, 0.4, 0.5] {
+        context.progress.report("build_stocks", done, Params::new());
+    }
+    if first && context.progress.wait(Duration::from_secs(60)).is_err() {
+        thread::sleep(Duration::from_millis(300));
+        context.progress.check()?;
+    }
+    Ok("{}".into())
+});
+
+/// An update that goes on until it is stopped.
+static UPDATES: Operation = operation("data_update", |_, context| {
+    context.progress.wait(Duration::from_secs(60)).map(|()| "{}".into())
+});
+
+fn runs_of(root: &Path) -> usize {
+    root.read_dir().unwrap().count()
+}
+
+fn submit(app: &Context, operation: &'static Operation) -> i64 {
+    let job = queue(app).submit(operation, Object::new(), app.clone(), "data".into());
+    job.unwrap().id
+}
+
+/// The App and a job that adds history, half done, in a folder of the test's own.
+fn adding_history(name: &str) -> (PathBuf, Context, i64) {
+    let (base, app) = fresh(name);
+    let id = submit(&app, &EXTENDS);
+    until(&app, id, |job| job["fraction"] == 0.5);
+    (base.join("data"), app, id)
+}
+
+/// Every change of the job is heard: it never starts anew, and its progress never goes back.
+#[test]
+fn history_gives_way_to_an_update_and_goes_on_after_it_where_it_was() {
+    let _alone = LISTENS.lock().unwrap_or_else(PoisonError::into_inner);
+    let told: Arc<Mutex<Vec<JobInfo>>> = Arc::default();
+    let heard = told.clone();
+    events::listen(Box::new(move |job| {
+        if job.kind == "data_extend" && job.home.as_deref() == Some("told") {
+            heard.lock().unwrap().push(job.clone());
+        }
+    }));
+    let (_, app) = fresh("jobs-gives-way");
+    let history = queue(&app).submit(&EXTENDS, Object::new(), app.clone(), "told".into());
+    let id = history.unwrap().id;
+    until(&app, id, |job| job["fraction"] == 0.5);
+    let update = start(&app, "data_update");
+    until(&app, id, |_| told.lock().unwrap().iter().any(|job| job.stage == "done"));
+    events::stop_listening();
+
+    let mut told = told.lock().unwrap().clone();
+    told.sort_by_key(|job| job.seq);
+    let mut states: Vec<(JobState, &str)> = told.iter().map(|job| (job.state, job.stage.as_str())).collect();
+    states.dedup();
+    let run = [(JobState::Running, "start"), (JobState::Running, "build_stocks")];
+    let way = [(JobState::Running, "giving_way"), (JobState::Queued, "giving_way")];
+    let ends = [(JobState::Succeeded, "done")];
+    assert_eq!(
+        states,
+        [&[(JobState::Queued, "queued")], &run[..], &way, &run, &ends].concat()
+    );
+    let fractions: Vec<f64> = told.iter().map(|job| job.fraction).collect();
+    assert!(fractions.is_sorted(), "{fractions:?}");
+    let mut starts: Vec<_> = told.iter().filter_map(|job| job.started_at.clone()).collect();
+    starts.dedup();
+    assert_eq!(starts.len(), 1);
+    let waiting = told
+        .iter()
+        .find(|job| job.state == JobState::Queued && job.stage == "giving_way");
+    let waiting = serde_json::to_value(waiting).unwrap();
+    assert_eq!(
+        (&waiting["params"], &waiting["eta_seconds"]),
+        (&json!({"what": "扩大"}), &Value::Null)
+    );
+    let ends = [update, id].map(|id| show(&app, id)["ended_at"].as_str().unwrap().to_string());
+    assert!(ends.is_sorted(), "{ends:?}");
+}
+
+#[test]
+fn history_goes_on_after_the_last_of_several_updates() {
+    let (runs, app, id) = adding_history("jobs-two-updates");
+    let updates = [(); 2].map(|()| start(&app, "data_update"));
+    let row = |id, state: &str, position| (id, state.to_string(), position);
+    let waiting = [
+        row(id, "running", None),
+        row(updates[0], "queued", Some(1)),
+        row(updates[1], "queued", Some(2)),
+    ];
+    assert_eq!(listed(&app), waiting);
+    ended(&app, id);
+    let ends = [updates[0], updates[1], id].map(|id| show(&app, id)["ended_at"].as_str().unwrap().to_string());
+    assert!(ends.is_sorted(), "{ends:?}");
+    assert_eq!(runs_of(&runs), 2);
+}
+
+#[test]
+fn an_update_goes_ahead_of_waiting_history_and_of_no_other_job() {
+    let (_, app) = fresh("jobs-ahead");
+    let build = start(&app, "data_build");
+    at(&app, build, "build_stocks");
+    let (relocation, history, last) = (
+        start(&app, "data_relocate"),
+        submit(&app, &EXTENDS),
+        start(&app, "data_build"),
+    );
+    let started = call_in(&app, "jobs_start", json!({"kind": "data_update"})).unwrap();
+    assert_eq!(started["position"], 2);
+    let update = started["id"].as_i64().unwrap();
+    let place = |id| show(&app, id)["position"].as_i64();
+    assert_eq!([relocation, update, history, last].map(place), [1, 2, 3, 4].map(Some));
+    assert_eq!(show(&app, build)["stage"], "build_stocks");
+    queue(&app).stop_all();
+}
+
+/// While it still stops, and once it waits.
+#[test]
+fn history_that_gives_way_and_is_cancelled_does_not_go_on() {
+    for waits in [false, true] {
+        let (runs, app, id) = adding_history(&format!("jobs-way-cancelled-{waits}"));
+        let update = submit(&app, &UPDATES);
+        if waits {
+            until(&app, id, |job| job["state"] == "queued");
+        }
+        let expected = if waits {
+            ("cancelled", "cancelled")
+        } else {
+            ("running", "cancelling")
+        };
+        assert_eq!(outcome(&cancel(&app, id)), expected);
+        assert_eq!(outcome(&ended(&app, id)), ("cancelled", "cancelled"));
+        assert_eq!(at(&app, update, "start")["state"], "running");
+        cancel(&app, update);
+        ended(&app, update);
+        assert_eq!(runs_of(&runs), 1);
+    }
+}
+
+#[test]
+fn closing_interrupts_history_that_gives_way_and_it_can_go_on() {
+    for waits in [false, true] {
+        let (runs, app, id) = adding_history(&format!("jobs-way-closed-{waits}"));
+        submit(&app, &UPDATES);
+        if waits {
+            until(&app, id, |job| job["state"] == "queued");
+        }
+        assert!(queue(&app).stop_all());
+        let job = show(&app, id);
+        assert_eq!(outcome(&job), ("cancelled", "interrupted"));
+        assert_ne!(job["params"]["more"], "");
+        assert_eq!(runs_of(&runs), 1);
+    }
+}
+
+/// Also history that had not started; another job goes on.
+#[test]
+fn history_does_not_go_on_after_an_update_that_bars_it() {
+    static BARS: Operation = operation("data_update", |_, context| {
+        context.progress.bar(failure_of_a_backtest());
+        Ok("{}".into())
+    });
+    let (runs, app, id) = adding_history("jobs-barred");
+    let (other, last) = (submit(&app, &EXTENDS), start(&app, "data_build"));
+    let update = submit(&app, &BARS);
+    for history in [id, other] {
+        let job = ended(&app, history);
+        assert_eq!(outcome(&job), ("failed", "failed"));
+        assert_eq!(job["error"], serde_json::to_value(failure_of_a_backtest()).unwrap());
+    }
+    assert_eq!(show(&app, update)["state"], "succeeded");
+    at(&app, last, "build_stocks");
+    assert_eq!(runs_of(&runs), 1);
+    queue(&app).stop_all();
+}
+
+#[test]
+fn history_that_is_all_there_before_it_could_stop_is_done() {
+    static LAST_PIECE: Operation = operation("data_backfill", |_, context| {
+        context.progress.report("build_merge", 0.9, Params::new());
+        let _ = context.progress.wait(Duration::from_secs(60));
+        Ok("{}".into())
+    });
+    let (_, app) = fresh("jobs-way-done");
+    let id = submit(&app, &LAST_PIECE);
+    at(&app, id, "build_merge");
+    let update = start(&app, "data_update");
+    for job in [id, update] {
+        assert_eq!(ended(&app, job)["state"], "succeeded");
+    }
 }

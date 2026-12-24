@@ -4,8 +4,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::Queue;
-use crate::models::ErrorBody;
+use super::{Entry, Queue};
+use crate::models::{BuildResult, ErrorBody};
 use crate::types::{Exit, Params};
 
 /// An operation's link to the job it runs as. The default is no job's, of an operation asked directly: nobody hears
@@ -45,6 +45,29 @@ impl Progress {
         match &self.0 {
             Some((queue, id)) if !queue.commit(*id) => Err(interrupted()),
             job => Ok(Committing(job.clone())),
+        }
+    }
+
+    /// The job has added a version. [`Progress::added`] tells them all, also those from before the job gave way to an
+    /// update and its operation was run again.
+    pub(crate) fn add(&self, version: BuildResult) {
+        self.keep(|entry| entry.added.push(version));
+    }
+
+    pub(crate) fn added(&self) -> Vec<BuildResult> {
+        let mut added = Vec::new();
+        self.keep(|entry| added.clone_from(&entry.added));
+        added
+    }
+
+    /// The history that gave way to this job does not go on after it, for this reason.
+    pub(crate) fn bar(&self, why: ErrorBody) {
+        self.keep(|entry| entry.bars = Some(why));
+    }
+
+    fn keep(&self, keep: impl FnOnce(&mut Entry)) {
+        if let Some((queue, id)) = &self.0 {
+            queue.keep(*id, keep);
         }
     }
 }

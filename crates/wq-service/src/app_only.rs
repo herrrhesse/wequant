@@ -78,6 +78,12 @@ pub const VERSION_REASONS: &[(&str, &str)] = &[
     ),
 ];
 
+/// Stages of a job only the App has.
+pub const JOB_STAGES: &[(&str, &str)] = &[(
+    "giving_way",
+    "history that is being added stops for a data update and goes on after it (DIFFERENT_ANSWERS, history_backfill)",
+)];
+
 /// Label entries the App words otherwise: the table, Python's entry in it and why.
 pub const LABELS: &[(&str, &str, &str)] = &[
     (
@@ -585,7 +591,9 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          event since it was asked for, or a day BaoStock's answer of which is not there, is asked for again, where \
          Python uses it as it is. Years without a row of any stock go into the version before them, where Python ends \
          there. An oldest beyond the year 9999 adds nothing, as any other after the data's first day, where Python \
-         fails (INTERNAL)",
+         fails (INTERNAL). A job of it gives way to a data update, which waits behind it in Python: it stops, waits as \
+         a queued job at the stage giving_way with its start and progress, and goes on after the update; where another \
+         program's login ended that, it fails as the update does",
     ),
     (
         "unknown_pool",
@@ -887,6 +895,7 @@ fn python_labels(mut answer: JsonValue) -> JsonValue {
         drop_codes(object, "error_codes", &codes(ERROR_CODES));
         drop_codes(object, "version_reasons", &codes(VERSION_REASONS));
         drop_codes(object, "warnings", &codes(WARNINGS));
+        drop_codes(object, "job_stages", &codes(JOB_STAGES));
         for (table, entry, _) in LABELS {
             reword(object, table, JsonValue::parse(entry).expect("an entry is JSON"));
         }
