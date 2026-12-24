@@ -70,7 +70,7 @@ test("asked for in the setup, the history starts once the build is done, and say
   await expect(page.getByText("更早的历史还在后台补全，进度在顶部状态栏。")).toBeVisible();
   await page.getByRole("button", { name: /先不用，去今日页/ }).click();
   await expect(inBar(page)).toContainText(/后台补齐历史 \d{4}–\d{4} 年 · /);
-  await bar(page).getByRole("link", { name: /待处理的数据问题/ }).click();
+  await page.getByRole("link", { name: "数据", exact: true }).click();
   await expect(inCard(page)).toBeVisible();
   // At once, not only when the next piece is there.
   await expect

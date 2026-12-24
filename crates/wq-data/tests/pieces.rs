@@ -77,7 +77,7 @@ fn a_change_of_some_years_makes_the_build_of_all() {
     assert_same(&home, &whole, "derived anew");
     for late in [8, 10, 12, 16] {
         let home = Home::built(&market, &scope, (0..DAYS).filter(|day| *day != late));
-        let snapshots = [(market.days[late], market.snapshot(late))].into();
+        let snapshots = [(market.days[late], market.read(late))].into();
         home.merge(
             &[late],
             RawInput {

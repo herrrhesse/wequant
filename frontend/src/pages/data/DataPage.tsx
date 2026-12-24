@@ -1,8 +1,9 @@
-// 数据: data problems with their proposed handling (approve or reject, view on the K-line), what the import changed,
-// version history and storage, delisting handling (folded), and where the data is kept (存储位置, with the trading
-// calendar's span). Above them, under 更新到今天, which may put it right: a file of the data folder that does not read.
+// 数据: data problems with their proposed handling (approve or reject, view on the K-line; not in the desktop app),
+// version history and storage, what the imports changed, delisting handling (folded), and where the data is kept
+// (存储位置, with the trading calendar's span). Above them, under 更新到今天, which may put it right: a file of the data folder that does not read.
 // The first-run setup is round 3 phase E.
 import { useMemo, useState } from "react";
+import { useAppBackend } from "../../api/app";
 import { commandOf, useCall, useCallMutation } from "../../api/client";
 import { useFolderCheck } from "../../api/folders";
 import type { Resolution } from "../../api/types.gen";
@@ -14,7 +15,9 @@ import { href, type Route } from "../../router";
 import { useUi } from "../../ui";
 import { show } from "../../format";
 import { DelistingsSection } from "./DelistingsSection";
+import { ImportChanges } from "./ImportChanges";
 import { Location } from "./Location";
+import { Only } from "./Only";
 import { ScopeCard } from "./ScopeCard";
 import { fieldNames, suggestion } from "./resolution";
 import { Storage, Versions } from "./Versions";
@@ -28,58 +31,15 @@ const TABS: [Tab, string][] = [
 ];
 
 export function DataPage({ route }: { route: DataRoute }) {
-  const [tab, setTab] = useState<Tab>("proposed");
-  const [fold, setFold] = useState(true);
-  const res = useCall("data_resolve_list", { status: tab, limit: 200, code: route.code, date: route.date });
-  const issues = useCall("data_issues", { limit: 200, codes: route.code ? [route.code] : null });
+  const app = useAppBackend();
   const calendar = useCall("data_calendar", {});
-  // The bar columns' names for the suggestions (formula_vocab's own words); unread, the columns' codes.
-  const vocab = useCall("formula_vocab", {});
-  const names = useMemo(() => fieldNames(vocab.data?.fields ?? []), [vocab.data]);
-  const L = useLabels();
   // 存储位置's own look at the data folder (one request for both).
   const folder = useFolderCheck(useCall("data_status", {}).data?.home ?? null);
   return (
     <main className="page">
       <StatusBar />
       <UnreadableFiles check={folder.check} className="data-notice" />
-      <section className="card" aria-label="数据问题">
-        <div className="card-head">
-          <h2>数据问题</h2>
-          <span className="small muted">两个来源对不上、或者数据自己有矛盾时，这里列出建议的处理；批准后下次生成数据版本时生效。</span>
-        </div>
-        <div className="row">
-          <div className="seg" role="group" aria-label="状态">
-            {TABS.map(([k, label]) => (
-              <button key={k} type="button" aria-pressed={tab === k} onClick={() => setTab(k)}>
-                {label}
-                {res.data && tab === k ? ` ${res.data.total}` : ""}
-              </button>
-            ))}
-          </div>
-          {(route.code || route.date) && (
-            <span className="tag acc">
-              只看 {route.code} {route.date}{" "}
-              <a className="link" href={href.data()} aria-label="看全部">
-                ×
-              </a>
-            </span>
-          )}
-        </div>
-        {res.isError && <Problem error={res.error} />}
-        {res.data && res.data.rows.length === 0 && (
-          <div className="empty">
-            <span>
-              {tab === "proposed"
-                ? "现在没有要你决定的数据问题。更新数据时，如果两个来源对不上，这里会列出建议的处理，等你批准或驳回。"
-                : tab === "approved"
-                  ? "还没有批准过的处理。"
-                  : "还没有驳回过的处理。"}
-            </span>
-          </div>
-        )}
-        {res.data?.rows.map((r) => <ResolutionRow key={`${r.code}/${r.date}/${r.kind}`} r={r} names={names} />)}
-      </section>
+      {app !== true && <DataProblems route={route} known={app !== null} />}
       <div className="split">
         <div className="main">
           <Versions />
@@ -88,44 +48,7 @@ export function DataPage({ route }: { route: DataRoute }) {
           <Storage />
         </div>
       </div>
-      <section className="card" aria-label="导入时的改动">
-        <button type="button" className="card-head fold" aria-expanded={!fold} onClick={() => setFold(!fold)}>
-          <h2>导入时的改动</h2>
-          <span className="small muted">{issues.data ? `${issues.data.total} 条` : ""}</span>
-          <span className="push small muted">{fold ? "展开 ▸" : "收起 ▾"}</span>
-        </button>
-        {/* Said folded or not: a failed read would otherwise read as no count and nothing to unfold. */}
-        <ReadFailed of={[issues]} />
-        {!fold && issues.data && issues.data.rows.length === 0 && <span className="note">导入时没有改动数据。</span>}
-        {!fold && issues.data && issues.data.rows.length > 0 && (
-          <div className="tbl-wrap">
-            <table className="tbl">
-              <thead>
-                <tr>
-                  <th>股票</th>
-                  <th>日期</th>
-                  <th>问题</th>
-                  <th>处理</th>
-                </tr>
-              </thead>
-              <tbody>
-                {issues.data.rows.map((r, i) => (
-                  <tr key={i}>
-                    <td>
-                      <a className="link" href={href.stock(r.code, { date: r.date, from: "data" })}>
-                        {r.code}
-                      </a>
-                    </td>
-                    <td className="num">{r.date}</td>
-                    <td title={L.help("issue_kinds", r.kind)}>{L.of("issue_kinds", r.kind)}</td>
-                    <td title={L.help("issue_actions", r.action)}>{L.of("issue_actions", r.action)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      <ImportChanges code={route.code} date={route.date} open={route.changes} />
       <details className="card fold-card">
         <summary className="card-head">
           <h2>退市处理</h2>
@@ -146,6 +69,48 @@ export function DataPage({ route }: { route: DataRoute }) {
         }
       />
     </main>
+  );
+}
+
+/** Data problems with their proposed handling: the Python version's, as the desktop app settles them by itself. Not known
+ * yet which of the two answers, nothing is asked. */
+function DataProblems({ route, known }: { route: DataRoute; known: boolean }) {
+  const [tab, setTab] = useState<Tab>("proposed");
+  const res = useCall("data_resolve_list", known ? { status: tab, limit: 200, code: route.code, date: route.date } : null);
+  // The bar columns' names for the suggestions (formula_vocab's own words); unread, the columns' codes.
+  const vocab = useCall("formula_vocab", {});
+  const names = useMemo(() => fieldNames(vocab.data?.fields ?? []), [vocab.data]);
+  return (
+    <section className="card" aria-label="数据问题">
+      <div className="card-head">
+        <h2>数据问题</h2>
+        <span className="small muted">两个来源对不上、或者数据自己有矛盾时，这里列出建议的处理；批准后下次生成数据版本时生效。</span>
+      </div>
+      <div className="row">
+        <div className="seg" role="group" aria-label="状态">
+          {TABS.map(([k, label]) => (
+            <button key={k} type="button" aria-pressed={tab === k} onClick={() => setTab(k)}>
+              {label}
+              {res.data && tab === k ? ` ${res.data.total}` : ""}
+            </button>
+          ))}
+        </div>
+        {(route.code || route.date) && <Only code={route.code} date={route.date} all={href.data()} />}
+      </div>
+      {res.isError && <Problem error={res.error} />}
+      {res.data && res.data.rows.length === 0 && (
+        <div className="empty">
+          <span>
+            {tab === "proposed"
+              ? "现在没有要你决定的数据问题。更新数据时，如果两个来源对不上，这里会列出建议的处理，等你批准或驳回。"
+              : tab === "approved"
+                ? "还没有批准过的处理。"
+                : "还没有驳回过的处理。"}
+          </span>
+        </div>
+      )}
+      {res.data?.rows.map((r) => <ResolutionRow key={`${r.code}/${r.date}/${r.kind}`} r={r} names={names} />)}
+    </section>
   );
 }
 

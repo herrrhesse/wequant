@@ -189,6 +189,11 @@ impl Market {
         table(&HISTORY, asked.map(|t| stock.row(&HISTORY, &self.days, t)).collect())
     }
 
+    /// The rows of day t as a merge takes them.
+    pub fn read(&self, t: usize) -> merge::Day {
+        merge::Day::read(self.days[t], &self.snapshot(t), CLIENT).unwrap()
+    }
+
     /// Every stock with a row on the day.
     pub fn snapshot(&self, t: usize) -> Table {
         let rows = self.stocks.iter().filter(|stock| stock.has_row(t));
@@ -386,7 +391,7 @@ impl<'a> Home<'a> {
         self.merge(
             &days,
             RawInput {
-                snapshots: days.iter().map(|&t| (market.days[t], market.snapshot(t))).collect(),
+                snapshots: days.iter().map(|&t| (market.days[t], market.read(t))).collect(),
                 members: [(CSI300.to_string(), market.lists(asked))].into(),
                 ..RawInput::default()
             },
@@ -432,10 +437,11 @@ impl<'a> Home<'a> {
             days,
             factor_codes: codes,
         };
-        let plan = merge::plan(&store, &raw, &params).unwrap();
+        let basic = raw.stock_basic.clone();
+        let plan = merge::plan(&store, raw, &params).unwrap();
         merge::commit(&self.root, plan, None).unwrap();
         let store = self.store();
-        let lack = Histories::joining(&store, (raw.stock_basic, CLIENT)).unwrap();
+        let lack = Histories::joining(&store, (basic, CLIENT)).unwrap();
         let lack = lack.map_or(0, |histories| histories.stocks().len());
         assert_eq!(ahead.joining, lack, "the stocks said to lack their history");
     }
@@ -546,7 +552,11 @@ pub fn columns<T: GridElement + std::fmt::Debug>(store: &Store, field: &str) -> 
 
 /// Fail with what differs between a home filled in pieces and one built in one go.
 pub fn assert_same(pieces: &Home, whole: &BTreeMap<String, String>, how: &str) {
-    let held = pieces.holds();
+    assert_equal(&pieces.holds(), whole, how);
+    assert!(wq_store::validate(&pieces.root).ok(), "{how}");
+}
+
+pub fn assert_equal(held: &BTreeMap<String, String>, whole: &BTreeMap<String, String>, how: &str) {
     let keys: BTreeSet<&String> = held.keys().chain(whole.keys()).collect();
     let differ: Vec<String> = keys
         .into_iter()
@@ -565,7 +575,6 @@ pub fn assert_same(pieces: &Home, whole: &BTreeMap<String, String>, how: &str) {
         differ.len(),
         differ[..differ.len().min(4)].join("\n")
     );
-    assert!(wq_store::validate(&pieces.root).ok(), "{how}");
 }
 
 /// Members of 沪深300 throughout: 600010.SH with events, 600020.SH suspended for days on end, 600030.SH with precloses

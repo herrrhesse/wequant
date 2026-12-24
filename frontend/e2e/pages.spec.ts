@@ -2,6 +2,7 @@
 // reads are held (正在读取…, never shown as empty), fail (said where their result would be, never 正在读取… for
 // good) and come back empty (what to do next). Synthetic values only where a route stands in for the backend (D20).
 import type { APIRequestContext, Page, Route } from "@playwright/test";
+import { asPython } from "./backend";
 import { PORTED, expect, rust, test, withApi } from "./fixtures";
 
 test.skip(!withApi, "needs the API");
@@ -76,6 +77,7 @@ test.describe("今日", () => {
   });
 
   test("今日: each block's failed read is said in that block, the others still show (最近的回测 also needs the strategies' names; a failed read of the data problems waiting is said, not taken for none)", async ({ page, request }) => {
+    await asPython(page); // the App asks for no data problems
     const id = await save(request, `今日-失败-${STAMP}`);
     await follow(page, [id]);
     const card = region(page, `今日-失败-${STAMP}`);
@@ -108,6 +110,7 @@ test.describe("今日", () => {
   });
 
   test("今日 empty: no followed strategy says how to follow one (no list day above it) and 去策略页 goes there; no quotes for either index names both; with nothing waiting no data-problem block; every block hidden says how to bring them back, and 完成 closes the choice", async ({ page }) => {
+    await asPython(page);
     await page.route("**/api/data_index_bars", async (route) => {
       const res = await route.fetch();
       await route.fulfill({ response: res, json: { ...(await res.json()), rows: [] } });
@@ -139,6 +142,7 @@ test.describe("今日", () => {
   });
 
   test("今日 data problems waiting: the block counts them, names each by its kind, and each row and 去数据页处理 open the data page there; 自定义 hides it", async ({ page }) => {
+    await asPython(page);
     // Whole Resolution rows: the data page the links open shows them too.
     const row = { fields: ["close"], take: "seed", values: {}, category: "rule", level: "suspicious", verifications: [], evidence: "", status: "proposed", approval: "" };
     const rows = [

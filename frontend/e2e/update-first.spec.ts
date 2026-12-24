@@ -153,7 +153,7 @@ test("that the history stopped with the update is not said once the user updates
   await expect(link).toBeVisible();
   await page.reload();
   await expect(update(page)).toBeEnabled();
-  await expect(bar(page)).toContainText("待处理的数据问题");
+  await expect(bar(page)).toContainText("本地最新交易日");
   await page.waitForTimeout(300);
   await expect(link).toHaveCount(0);
   await expect(last(page)).toHaveCount(0);

@@ -8,7 +8,7 @@ use std::time::Duration;
 use wq_data::backfill::{Added, backfill};
 use wq_data::build::{self, Asked, build};
 use wq_data::extend::extend;
-use wq_data::update::{Failure, Outcome, Step, Watch, update};
+use wq_data::update::{Failure, Outcome, Step, Watch, update, update_by};
 use wq_source::fake::{Answer, FakeServer, Received};
 use wq_source::{Query, Table};
 use wq_store::date::{iso, parse_iso};
@@ -49,6 +49,11 @@ impl Exchange {
     /// An update in the evening of day t, for someone who hears it.
     pub fn update_for(&self, home: &Home, t: usize, watch: Arc<Listener>) -> Result<Outcome, Failure> {
         update(&home.root, self.server.config(), self.evening(t), watch)
+    }
+
+    /// One that adds at most so many days a version.
+    pub fn update_by(&self, home: &Home, (most, t): (usize, usize), watch: Arc<Listener>) -> Result<Outcome, Failure> {
+        update_by(most, &home.root, self.server.config(), self.evening(t), watch)
     }
 
     /// One that nobody stops.

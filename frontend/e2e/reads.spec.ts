@@ -3,6 +3,7 @@
 // taken from the page itself, so a read added later has to be named here too, with where its failure is said or why it
 // need not be.
 import type { APIRequestContext, Page, Route } from "@playwright/test";
+import { asPython } from "./backend";
 import { expect, test, withApi } from "./fixtures";
 
 test.skip(!withApi, "needs the API");
@@ -13,9 +14,10 @@ const STAMP = Date.now();
 const spec = { factors: [{ name: "20 日涨跌幅", expr: ["SUB", ["DIV", "adj_close", ["REF", "adj_close", 20]], 1], prefer: "high", weight: 1 }], top_n: 6, backups: 5 };
 const fail = (route: Route) => route.fulfill({ status: 500, json: { name: "INTERNAL", exit: 1, message: "failed on purpose in the test", detail: [], complete: true } });
 
-/** Reads of the frame every page has: the status bar's own are checked on one page. The app's, the labels and the
+/** Reads of the frame every page has: which backend answers (settings_show; where that fails, it is taken for the Python
+ * version), and the status bar's own, checked on one page. The app's, the labels and the
  * setup's progress, are checked on every page: the status bar says them. */
-const BAR = ["data_status", "data_resolve_list", "jobs_list"];
+const BAR = ["settings_show", "data_status", "data_resolve_list", "jobs_list"];
 const APP = { labels: '[aria-label="数据状态"]', setup_status: '[aria-label="数据状态"]' };
 
 interface Ids {
@@ -117,6 +119,7 @@ for (const p of PAGES) {
     // In the test, not before all of them: e2e/ops.json then lists these operations for it (fixtures.ts).
     if (p.runs) ids.run = await backtest(request, ids.own);
     if (p.runs === 2) ids.otherRun = await backtest(request, ids.other);
+    await asPython(page); // which reads one more, the data problems
     await page.addInitScript((id) => localStorage.setItem("wequant.follow", JSON.stringify([id])), ids.own);
     const asked = new Set<string>();
     page.on("request", (r) => {

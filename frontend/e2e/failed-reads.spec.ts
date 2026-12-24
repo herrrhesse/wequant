@@ -2,6 +2,7 @@
 // reads.spec.ts checks of every read (最近回测, the decision day, the stock pools, the stock searches, the setup). With no
 // strategy, the pages do not read what they would not show.
 import type { Locator, Page, Route } from "@playwright/test";
+import { asPython } from "./backend";
 import { expect, rust, test, withApi } from "./fixtures";
 import { doesNotNeed } from "./notNeeded";
 
@@ -275,6 +276,8 @@ test("a stock search that fails says 搜索失败, never that no stock matches: 
 });
 
 test("the status bar says one failure at a time, the data status' first, and the labels and the setup's progress in one small line each", async ({ page }) => {
+  // The App has no data problems to decide on, and does not ask for them: here told to be the Python version.
+  await asPython(page);
   const reads = ["data_status", "data_resolve_list", "labels", "setup_status"];
   for (const op of reads) await page.route(`**/api/${op}`, fail);
   const bar = page.getByRole("region", { name: "数据状态" });

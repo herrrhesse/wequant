@@ -4,6 +4,7 @@
 // problem, cleaning up, the storage settings, an imported version, an update) answer from a route here: what is
 // checked is what the page sends and says. Synthetic values only (D20).
 import type { Locator, Page, Route } from "@playwright/test";
+import { asApp, asPython } from "./backend";
 import { expect, test, withApi } from "./fixtures";
 import { doesNotNeed } from "./notNeeded";
 
@@ -24,6 +25,7 @@ const changed = (page: Page, op: string, fields: (body: Record<string, unknown>)
 const region = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 
 test("数据问题 while read: no tab says there is nothing to decide; each tab's own empty text after; a failed read is said", async ({ page }) => {
+  await asPython(page);
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
   await page.route("**/api/data_resolve_list", async (route) => {
@@ -52,6 +54,7 @@ test("数据问题 while read: no tab says there is nothing to decide; each tab'
 });
 
 test("数据问题 to decide: a proposal shows its level, kind and help; 批准 sends the 批注 typed and 驳回 its default; a failed decision is said; 在 K 线上查看 opens the stock on that day; a link for one stock and day lists only those, × lists all", async ({ page }) => {
+  await asPython(page);
   const row = { code: "600030.SH", date: "2024-03-01", kind: "price_mismatch", fields: ["close", "amount"], take: "seed", values: {}, category: "rule", level: "suspicious", verifications: [], evidence: "closes 10.00 and 10.10; the stored close repeats the seed's", status: "proposed", approval: "" };
   const other = { ...row, code: "000001.SZ", date: "2024-03-04", take: "mystery", fields: ["turnover"], evidence: "" };
   const asked: Record<string, unknown>[] = [];
@@ -114,8 +117,10 @@ test("导入时的改动: folded with the backend's count; 展开 lists each cha
   await expect(fold).toContainText("收起 ▾");
   await expect(card.locator("tbody tr")).toHaveCount(issues.rows.length);
   if (issues.rows[0]) {
+    // The first of them: an error, if there is one.
+    const [code, date] = await card.locator("tbody tr").first().locator("td").allInnerTexts();
     await card.locator("tbody tr").first().getByRole("link").click();
-    await expect(page).toHaveURL(new RegExp(`#/stock/${issues.rows[0].code.replace(".", "\\.")}\\?date=${issues.rows[0].date}&from=data$`));
+    await expect(page).toHaveURL(new RegExp(`#/stock/${code!.replace(".", "\\.")}\\?date=${date}&from=data$`));
     await page.goBack();
     // Back on the page, folded or as it was left: either way, unfolded to fold it next.
     await expect(fold).toBeVisible();
@@ -129,6 +134,142 @@ test("导入时的改动: folded with the backend's count; 展开 lists each cha
   await page.reload();
   await expect(card.getByRole("alert")).toBeVisible();
   await expect(fold).toHaveAttribute("aria-expanded", "false");
+});
+
+interface Asked {
+  kind?: string;
+  codes?: string[] | null;
+  start?: string;
+  end?: string;
+  limit: number;
+}
+const issue = (code: string, kind: string, date = "2024-03-01") => ({ table: "bars", code, date, kind, action: "own_kept", detail: null, source: "" });
+type Issue = ReturnType<typeof issue>;
+
+/** data_issues over these rows, as the backends answer: the matching ones counted by kind, the first of them listed in
+ * the order of their codes, dates and kinds. */
+async function issues(page: Page, all: Issue[], failing: string[] = []): Promise<Asked[]> {
+  const asked: Asked[] = [];
+  const key = (r: Issue) => `${r.code}/${r.date}/${r.kind}`;
+  await page.route("**/api/data_issues", async (route) => {
+    const q = route.request().postDataJSON() as Asked;
+    asked.push(q);
+    if (q.kind && failing.includes(q.kind)) return fail(500)(route);
+    const rows = all.filter((r) => (!q.kind || r.kind === q.kind) && (!q.codes || q.codes.includes(r.code)) && (!q.start || r.date >= q.start) && (!q.end || r.date <= q.end));
+    rows.sort((a, b) => (key(a) < key(b) ? -1 : 1));
+    const counts = [...new Set(rows.map((r) => r.kind))].map((kind) => ({ table: "bars", kind, action: "own_kept", rows: rows.filter((r) => r.kind === kind).length }));
+    await route.fulfill({ json: { data_version: 1, data_version_name: "20240301.1", total: rows.length, counts, rows: rows.slice(0, q.limit) } });
+  });
+  return asked;
+}
+const NOTED = Array.from({ length: 250 }, (_, i) => issue(`000${String(i + 1).padStart(3, "0")}.SZ`, "limit_breach"));
+
+test("导入时的改动 with errors beyond the first 200 rows: how many are errors is said beside the title, folded; unfolded they come first, marked, whatever their stocks, and it is said that not all are listed", async ({ page }) => {
+  const asked = await issues(page, [...NOTED, issue("600030.SH", "price_mismatch"), issue("600000.SH", "price_mismatch"), issue("600010.SH", "own_price_order"), issue("600020.SH", "volume_mismatch")]);
+  await page.goto("#/data");
+  const card = region(page, "导入时的改动");
+  const fold = card.getByRole("button", { name: /导入时的改动/ });
+  await expect(fold).toContainText("254 条，其中 3 条是错误展开 ▸");
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  // Kind by kind only once they are to be seen.
+  expect(asked.filter((q) => q.kind)).toEqual([]);
+  await fold.click();
+  const rows = card.locator("tbody tr");
+  await expect(rows).toHaveCount(203);
+  await expect(card.locator("tbody tr td:first-child")).toContainText(["600000.SH", "600010.SH", "600030.SH", "000001.SZ", "000002.SZ"]);
+  await expect(rows.nth(0)).toContainText("错误 价格不一致（已改正）");
+  await expect(rows.nth(1).locator(".badge.level-error")).toHaveText("错误");
+  await expect(card.locator(".badge")).toHaveCount(3);
+  expect(asked.flatMap((q) => q.kind ?? []).sort()).toEqual(["own_price_order", "price_mismatch"]);
+  await expect(card).toContainText("这里只列出 203 条，错误排在最前面。");
+});
+
+test("导入时的改动 all listed: the errors among them come first without another read; none, and nothing is said of errors", async ({ page }) => {
+  const asked = await issues(page, [issue("000001.SZ", "limit_breach"), issue("600030.SH", "price_mismatch")]);
+  await page.goto("#/data");
+  const card = region(page, "导入时的改动");
+  const fold = card.getByRole("button", { name: /导入时的改动/ });
+  await expect(fold).toContainText("2 条，其中 1 条是错误");
+  await fold.click();
+  await expect(card.locator("tbody tr td:first-child")).toHaveText(["600030.SH", "000001.SZ"]);
+  await expect(card).not.toContainText("只列出");
+  expect(asked.filter((q) => q.kind)).toEqual([]);
+  await page.unroute("**/api/data_issues");
+  await issues(page, NOTED);
+  await page.reload();
+  await expect(fold).toContainText("250 条展开 ▸");
+  await fold.click();
+  await expect(card.locator("tbody tr")).toHaveCount(200);
+  await expect(card.locator(".badge")).toHaveCount(0);
+  await expect(card).toContainText("这里只列出 200 条。");
+});
+
+test("导入时的改动 of a kind the labels do not have: an error, shown by its code; while the labels do not read, nothing is called one", async ({ page }) => {
+  await issues(page, [issue("000001.SZ", "limit_breach"), issue("600030.SH", "from_a_later_version")]);
+  await page.goto("#/data");
+  const card = region(page, "导入时的改动");
+  const fold = card.getByRole("button", { name: /导入时的改动/ });
+  await expect(fold).toContainText("2 条，其中 1 条是错误");
+  await fold.click();
+  await expect(card.locator("tbody tr").first()).toContainText("错误 from_a_later_version");
+  await page.route("**/api/labels", fail(500));
+  await page.reload();
+  await expect(fold).toContainText("2 条展开 ▸");
+  await fold.click();
+  await expect(card.locator("tbody tr td:first-child")).toHaveText(["000001.SZ", "600030.SH"]);
+  await expect(card.locator(".badge")).toHaveCount(0);
+});
+
+test("导入时的改动 whose errors of one kind do not read: said, with the other errors and the rest listed", async ({ page }) => {
+  await issues(page, [...NOTED, issue("600030.SH", "price_mismatch"), issue("600010.SH", "own_price_order")], ["price_mismatch"]);
+  await page.goto("#/data");
+  const card = region(page, "导入时的改动");
+  await card.getByRole("button", { name: /导入时的改动/ }).click();
+  await expect(card.getByRole("alert")).toBeVisible();
+  await expect(card.locator("tbody tr td:first-child")).toContainText(["600010.SH", "000001.SZ"]);
+  await expect(card.locator(".badge.level-error")).toHaveCount(1);
+});
+
+test("the App has no data problems to decide on: no card, no count in the status bar, no block to choose on 今日, and they are not asked for", async ({ page }) => {
+  await asApp(page);
+  const asked: string[] = [];
+  page.on("request", (r) => asked.push(r.url().split("/").at(-1)!));
+  await page.goto("#/");
+  await page.getByRole("button", { name: "自定义" }).click();
+  const choose = page.getByRole("dialog", { name: "自定义今日页" });
+  await expect(choose.getByRole("checkbox")).toHaveCount(3);
+  await expect(choose).not.toContainText("数据问题");
+  await page.goto("#/data");
+  await expect(region(page, "导入时的改动")).toContainText("条");
+  await page.waitForLoadState("networkidle");
+  await expect(region(page, "数据状态")).toContainText("本地最新交易日");
+  await expect(page.locator("body")).not.toContainText("数据问题");
+  expect(asked).not.toContain("data_resolve_list");
+});
+
+test("in the App the stock page's link to a day's change opens 导入时的改动 with only that one, brought into view; × lists all", async ({ page }) => {
+  await asApp(page);
+  await issues(page, [...NOTED, issue("600030.SH", "price_mismatch"), issue("600030.SH", "price_mismatch", "2024-03-04")]);
+  await page.setViewportSize({ width: 1280, height: 400 }); // too low for the card to be seen where the page begins
+  await page.goto("#/data?code=600030.SH&date=2024-03-04");
+  const card = region(page, "导入时的改动");
+  const fold = card.getByRole("button", { name: /导入时的改动/ });
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
+  await expect(fold).toContainText("1 条，其中 1 条是错误");
+  await expect(card.locator("tbody tr")).toHaveCount(1);
+  await expect(card.locator("tbody tr")).toContainText("2024-03-04");
+  await expect(card.locator(".tag.acc")).toContainText("只看 600030.SH 2024-03-04");
+  await expect(card.locator("tbody tr")).toBeInViewport();
+  await card.getByRole("link", { name: "看全部" }).click();
+  await expect(page).toHaveURL(/#\/data\?changes=1$/);
+  await expect(card.locator(".tag.acc")).toHaveCount(0);
+  await expect(fold).toContainText("252 条，其中 2 条是错误");
+  await expect(card.locator("tbody tr")).toHaveCount(202);
+  await expect(card.locator("tbody tr").first()).toBeInViewport();
+  // Its address opens it by itself too.
+  await page.goto("about:blank");
+  await page.goto("#/data?changes=1");
+  await expect(card.locator("tbody tr").first()).toBeInViewport();
 });
 
 test("导入时的改动 with none: unfolded, it says the import changed nothing", async ({ page }) => {
@@ -460,7 +601,7 @@ test.describe("读不出来的文件", () => {
     await expect(files.locator("a, button")).toHaveCount(0);
     // A notice under the status bar, seen without scrolling; the rest of the page is as ever.
     await expect(files).toBeInViewport();
-    expect((await files.boundingBox())!.y).toBeLessThan((await region(page, "数据问题").boundingBox())!.y);
+    expect((await files.boundingBox())!.y).toBeLessThan((await region(page, "版本历史").boundingBox())!.y);
     await expect(region(page, "存储位置").getByRole("button", { name: "更改位置…" })).toBeEnabled();
     unreadable = undefined;
     await page.reload();
@@ -552,6 +693,8 @@ test.describe("存储 refused", () => {
     await changed(page, "data_status", (b) => ({ version_list: (b.version_list as object[]).map((v) => ({ ...v, pinned: true })) }));
     await page.goto("#/data");
     await expect(versions.getByRole("alert")).toHaveText(`设置读不出来${closed}`);
+    // Nor which of the two versions answers: the data problems are asked for, as nothing else would say that some wait.
+    await expect(region(page, "数据问题").locator(".empty")).toBeVisible();
     // How versions are kept is not known then: nothing is said of it, and there is no button for it.
     await expect(versions.getByRole("button", { name: "导出" }).first()).toBeVisible();
     await expect(versions).not.toContainText("固定");

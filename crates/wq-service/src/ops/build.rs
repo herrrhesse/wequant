@@ -283,7 +283,7 @@ pub(super) fn missing(scope: &Scope, data: &Data) -> Option<String> {
 
 /// What came of the days since the build's last one, where it is not all of them.
 fn later(home: &Path, since: Option<Result<wq_data::update::Outcome, Failure>>) -> Vec<String> {
-    let left = |why: String| format!("之后几天的数据还没有补上：{why}。下次更新会接着补");
+    let left = |why: String| format!("之后的数据还没有补上：{why}。下次更新会接着补");
     match since {
         None => Vec::new(),
         Some(Err(failure)) => vec![left(why(home, failure))],

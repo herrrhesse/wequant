@@ -15,13 +15,14 @@ export function useCall<O extends Operation>(
   request: Request<O> | null,
   options: Omit<UseQueryOptions<Result<O>, Error, Result<O>, readonly unknown[]>, "queryKey" | "queryFn"> = {},
 ) {
-  return useQuery({
-    ...options,
-    queryKey: [op, request] as const,
-    queryFn: ({ signal }) => call(op, request as Request<O>, signal),
-    enabled: request !== null && (options.enabled ?? true),
-  });
+  return useQuery({ ...options, ...queryOf(op, request as Request<O>), enabled: request !== null && (options.enabled ?? true) });
 }
+
+/** One operation's query as useCall asks it, for useQueries: several requests at once. */
+export const queryOf = <O extends Operation>(op: O, request: Request<O>) => ({
+  queryKey: [op, request] as const,
+  queryFn: ({ signal }: { signal: AbortSignal }) => call(op, request, signal),
+});
 
 /** A read that failed and has no earlier answer, also while it is asked again: each part of a page that mounts asks a
  * failed read once more, so what is shown for it by isError alone would come and go with every such part. */

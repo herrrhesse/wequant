@@ -10,7 +10,7 @@ use wq_store::date::parse_iso;
 use super::codes::{board, from_baostock};
 use super::error::Result;
 use super::scope::{Kept, due, owed};
-use super::{RawInput, check_fields, days, joining_since, layers_of, lists, member_spans};
+use super::{Day, RawInput, check_fields, days, joining_since, layers_of, lists, member_spans};
 
 /// The requests ahead of an update.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,7 +37,8 @@ pub fn ahead(store: &Store, raw: &RawInput, days: &[i32]) -> Result<Ahead> {
         .map(|s| (s.code.as_str(), parse_iso(&s.first_date)))
         .collect();
     let stored = |code: &str| securities.contains_key(code);
-    let given = codes(raw.snapshots.values().chain(raw.histories.values()), 1);
+    let mut given = codes(raw.histories.values(), 1);
+    given.extend(raw.snapshots.values().flat_map(Day::codes).map(str::to_string));
     let events = codes(raw.daily_factors.values(), 0);
     let with_event = events.into_iter().filter(|code| given.contains(code) || stored(code));
     let new = given.iter().filter(|code| !stored(code)).cloned();
@@ -48,13 +49,13 @@ pub fn ahead(store: &Store, raw: &RawInput, days: &[i32]) -> Result<Ahead> {
     let before = store.calendar()[store.calendar().len() - 1];
     let since = joining_since(store.doc()).unwrap_or(before);
     let on = |day| due(&layers, day, basic, &spans);
-    let mut first_rows: HashMap<String, i32> = HashMap::new(); // a scope that is lists alone brings no new stock
-    for (&day, table) in &raw.snapshots {
-        for code in codes(std::iter::once(table), 1) {
+    let mut first_rows: HashMap<&str, i32> = HashMap::new(); // a scope that is lists alone brings no new stock
+    for (&day, rows) in &raw.snapshots {
+        for code in rows.codes() {
             first_rows.entry(code).or_insert(day);
         }
     }
-    let new = first_rows.iter().map(|(code, &day)| (code.as_str(), day));
+    let new = first_rows.into_iter();
     let bars: HashMap<&str, i32> = new
         .chain(securities.iter().filter_map(|(&code, &first)| Some((code, first?))))
         .collect();
