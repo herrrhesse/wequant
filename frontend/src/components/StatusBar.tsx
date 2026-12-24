@@ -3,14 +3,15 @@
 // (a background job with progress and cancel).
 // The button shows only when the backend says an update is due (data status update_due). In the desktop app the update
 // goes before history that is filling in, which stops for it and goes on by itself. While an older data
-// version is in use, a notice above the strip says so and goes back to the newest in one click. Jobs are the data folder
+// version is in use, a notice above the strip says so and goes back to the newest in one click (in the desktop app:
+// after going back to a version kept, RolledBack.tsx). Jobs are the data folder
 // in use's; one going on in another folder has a line of its own.
 import { CARRIES_ON, givesWay, jobView } from "../api/jobstate";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { useAppBackend } from "../api/app";
 import { unread, useCall, useCallMutation } from "../api/client";
-import { current, finished, justEnded, leftNothing, useCaughtUp, useJob, useJobs, useOwnJob, useReadAgain, useReadEachPiece, useStoppedFor } from "../api/jobs";
+import { current, finished, isOver, justEnded, useJob, useJobs, useOver, useOwnJob, useReadAgain, useReadEachPiece, useStoppedFor } from "../api/jobs";
 import { about, fillYears } from "./JobBar";
 import { useNewDays } from "../api/newDays";
 import type { JobInfo, UpdateResult } from "../api/types.gen";
@@ -19,6 +20,7 @@ import { useRunningSeconds } from "../hooks";
 import { Help } from "./Help";
 import { LabelsFailed, Problem, ReadFailed, ReadFailedLine } from "./Problem";
 import { shortPath } from "./paths";
+import { Damaged, OtherVersions, RolledBack } from "./RolledBack";
 import { StopJob } from "./StopJob";
 import { useLabels, type LabelBook } from "../labels";
 import { href } from "../router";
@@ -43,7 +45,7 @@ function heldBy(own: JobInfo | null, elsewhere: JobInfo[]): string {
  * be had. One that failed or was cancelled with nothing saved is said only where it was started. */
 function updatedLast(jobs: JobInfo[]): JobInfo | null {
   const newest = jobs.filter((j) => j.kind === "data_update").reduce<JobInfo | null>((a, j) => (!a || j.id > a.id ? j : a), null);
-  return newest?.state === "succeeded" && justEnded(newest) && !leftNothing(newest) ? newest : null;
+  return newest?.state === "succeeded" && justEnded(newest) && !isOver(newest) ? newest : null;
 }
 
 export function StatusBar({ right }: { right?: ReactNode }) {
@@ -72,9 +74,10 @@ export function StatusBar({ right }: { right?: ReactNode }) {
   // for it, or days still to be had (it was cut short after a part was saved, say), on every page.
   const left = useStoppedFor(jobs.data?.jobs, here);
   const s = status.data;
-  useCaughtUp(mine, s?.update_due);
+  const gone = s?.rolled_back_from ?? null;
+  useOver(mine, s?.update_due, gone?.id ?? null);
   const cut = s?.update_due ? updatedLast(mine) : null;
-  const job = useOwnJob(s?.update_due && started && leftNothing(started) ? null : started, running?.id ?? left?.update.id ?? cut?.id ?? null, here) ?? running;
+  const job = useOwnJob(s?.update_due && started && isOver(started) ? null : started, running?.id ?? left?.update.id ?? cut?.id ?? null, here) ?? running;
   useReadEachPiece(job);
   const result = useCall("jobs_result", job?.state === "succeeded" && job.kind === "data_update" ? { id: job.id } : null);
   const out = result.data && "status" in result.data ? (result.data as UpdateResult) : null;
@@ -109,6 +112,8 @@ export function StatusBar({ right }: { right?: ReactNode }) {
         {back.isError && <Problem error={back.error} />}
       </section>
     )}
+    {s && gone && <RolledBack status={s} from={gone} jobs={mine} />}
+    {s && <Damaged status={s} />}
     <section className="statusbar" aria-label={tx.status.label}>
       {s ? (
         <span className="status-day">
@@ -119,7 +124,10 @@ export function StatusBar({ right }: { right?: ReactNode }) {
         </span>
       ) : status.isError ? (
         // Every page shows this bar: a data status that could not be read says why, not 正在读取… for good.
-        <Problem error={status.error} />
+        <>
+          <Problem error={status.error} />
+          <OtherVersions />
+        </>
       ) : (
         <span className="status-day muted">{tx.app.loading}</span>
       )}

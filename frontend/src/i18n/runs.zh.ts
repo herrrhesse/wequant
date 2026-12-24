@@ -272,6 +272,7 @@ export const problem = {
     jobs_cancel: "没有停下",
     jobs_result: "任务做完了，结果读不出来",
     pools_parse: "名单没有加入",
+    data_version_change: "没有改动",
   } as Record<string, string>,
   // The data itself does not open (data_root_incomplete), whatever was asked of it.
   broken: "数据打不开",

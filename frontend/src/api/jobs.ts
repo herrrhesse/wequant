@@ -175,17 +175,26 @@ export function useReadAgain(jobs: JobInfo[] | undefined, here: string | null) {
   }, [jobs, here, client]);
 }
 
-/** The updates that had ended when the data were read to be up to date. */
-const caughtUp = new Set<number>();
+/** The updates that had ended when the data were read to be up to date, or were gone back from. */
+const over = new Set<number>();
 
-/** Whether the update left no day to be had: once there is one again, a day later, what it did is no news any more. */
-export const leftNothing = (update: JobInfo) => caughtUp.has(update.id);
+/** Whether what the update did is no news any more once there are days to update: it left none, and these are new ones; or
+ * the data are not those it made. */
+export const isOver = (update: JobInfo) => over.has(update.id);
 
-/** Notes which updates left nothing, on every page. jobs: the data folder in use's; due: whether it has days to update. */
-export function useCaughtUp(jobs: JobInfo[], due: boolean | null | undefined) {
+/** Notes which updates are over, on every page. jobs: the data folder in use's; due: whether it has days to update;
+ * backFrom: the version gone back from. */
+export function useOver(jobs: JobInfo[], due: boolean | null | undefined, backFrom: number | null) {
+  const end = () => {
+    for (const j of jobs) if (j.kind === "data_update" && finished(j)) over.add(j.id);
+  };
   useEffect(() => {
-    if (due === false) for (const j of jobs) if (j.kind === "data_update" && finished(j)) caughtUp.add(j.id);
+    if (due === false) end();
   });
+  // Only when it is gone back: an update after that which fails, and so leaves the data as they are, is news.
+  useEffect(() => {
+    if (backFrom !== null) end();
+  }, [backFrom]);
 }
 
 /** The update that ended since the page was loaded and the jobs that stopped for it and did not go on, on every page

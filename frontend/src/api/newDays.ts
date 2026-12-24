@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { peek } from "./http";
 import { readAgain } from "./jobs";
-import type { DataStatus } from "./types.gen";
+import type { DataStatus, KeptVersions } from "./types.gen";
 
 const MINUTE = 60_000;
 /** How old the last look is before the next: on coming back to the window, and while it stays in sight. */
@@ -16,7 +16,9 @@ let looked = Date.now();
 
 /** On every page: reads the data status again once it says other than what is shown. Nothing else is asked again, unless
  * the data themselves are others by now (updated from the command line, say): then every page reads them. busy: a job
- * changes the data, and every page reads them again at each part it saves and at its end. */
+ * changes the data, and every page reads them again at each part it saves and at its end.
+ * In the desktop app the versions kept are looked at too on coming back to the window: the user may have put a missing
+ * file back, or another window changed them. Where these are others, every page reads the data again as well. */
 export function useNewDays(busy: boolean) {
   const client = useQueryClient();
   useEffect(() => {
@@ -28,6 +30,10 @@ export function useNewDays(busy: boolean) {
     const look = async (after: number) => {
       if (document.hidden || Date.now() - looked < after) return;
       looked = Date.now();
+      const kept = after === BACK ? client.getQueryData<KeptVersions>(["data_versions", {}]) : undefined;
+      const keptNow = kept && (await peek("data_versions", {}));
+      if (gone) return;
+      if (keptNow && JSON.stringify(keptNow) !== JSON.stringify(kept)) return readAgain(client);
       const now = await peek("data_status", {});
       const shown = client.getQueryData<DataStatus>(["data_status", {}]);
       if (gone || !now || !shown) return;

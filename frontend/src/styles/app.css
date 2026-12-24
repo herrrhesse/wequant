@@ -351,7 +351,11 @@ a.line:focus-visible { background: var(--soft2); outline: 2px solid var(--acc); 
 .stock-ref b { font-weight: 700; }
 .data-notice { display: flex; flex-direction: column; gap: 4px; padding: 14px 18px; border-radius: 20px; background: var(--warn-t); }
 .old-version { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 18px; border-radius: 20px; background: var(--warn-t); color: var(--warn); }
+.old-version > span { overflow-wrap: anywhere; }
 .version-row { gap: 6px; }
+.version-ask { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 12px; background: var(--warn-t); font-size: 13px; }
+.version-ask ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.tag.warn { background: var(--warn-t); color: var(--warn); }
 .stack-bar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; gap: 2px; }
 .swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 .index-row { display: grid; grid-template-columns: 90px minmax(0, 1fr) 80px 70px; gap: 10px; align-items: center; min-height: 40px; border-top: 1px solid var(--line); font-size: 13px; }
