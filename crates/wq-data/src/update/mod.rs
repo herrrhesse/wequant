@@ -24,7 +24,7 @@ use wq_store::scope::held;
 use wq_store::{Options, Store, TradingDays, Writer};
 
 use crate::derive::overrides::Loaded;
-use crate::merge::{self, Histories, MergeError, Params, Plan, RawInput, Stop};
+use crate::merge::{self, Day, Histories, MergeError, Params, Plan, RawInput, Stop};
 
 use pace::{Expected, Pace};
 use source::{INDEXES, Source};
@@ -318,13 +318,13 @@ impl Update<'_> {
             factor_codes: ahead.factors,
             days,
         };
-        let plan = merge::plan(&store, &raw, &params)?;
+        let plan = merge::plan(&store, raw, &params)?;
         let (issues, indexes, behind) = (
             plan.added.clone(),
             plan.index_bars_added(&store)?,
             plan.indexes_behind(),
         );
-        drop((store, raw));
+        drop(store);
         self.commit(plan)?;
         self.outcome.days = params.days;
         self.outcome.issues = issues;
@@ -354,12 +354,12 @@ impl Update<'_> {
             if snapshot.is_empty() {
                 return Ok(due[..n].to_vec());
             }
-            if let Err(stop) = merge::check_snapshot(day, &snapshot) {
+            let read = Day::read(day, &snapshot, PACKAGE_VERSION).map_err(|stop| {
                 self.source.refuse(&Query::daily_snapshot(&text));
-                return Err(MergeError::Stop(stop).into());
-            }
+                MergeError::Stop(stop)
+            })?;
             rows.say(&mut self.pace, (n, &text), snapshot.len(), true);
-            raw.snapshots.insert(day, snapshot);
+            raw.snapshots.insert(day, read);
             raw.daily_factors
                 .insert(day, self.source.get(Query::daily_adjust_factor(&text))?);
         }

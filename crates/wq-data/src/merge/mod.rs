@@ -57,7 +57,6 @@ use grid::{Cells as _, Grids, Onto};
 use issues::{day, issue};
 use scope::Kept;
 use securities::Spans;
-use snapshot::Day;
 
 pub use ahead::{Ahead, ahead};
 pub(crate) use codes::{from_baostock, is_beijing, to_baostock};
@@ -73,14 +72,15 @@ pub use rederive::{is_current, rederive};
 pub use refill::Refill;
 pub use scope::Wanted;
 pub use shares::{Share, is_held, shares};
+pub use snapshot::Day;
 
 /// The raw answers a merge reads, as wq-source gives them.
 #[derive(Debug, Clone, Default)]
 pub struct RawInput {
     /// The BaoStock client version: the merge's rows carry baostock@client.
     pub client: String,
-    /// query_daily_history_k_AStock of each day to merge.
-    pub snapshots: BTreeMap<i32, Table>,
+    /// query_daily_history_k_AStock of each day to merge, read.
+    pub snapshots: BTreeMap<i32, Day>,
     /// Instead of the snapshots, query_history_k_data_plus of every stock of a scope that is a list, by its code. No
     /// stock may have a row on some day then.
     pub histories: BTreeMap<String, Table>,
@@ -128,12 +128,13 @@ pub struct Plan {
 }
 
 /// The merge of raw into store's version, of the stocks its data scope holds; reads only.
-pub fn plan(store: &Store, raw: &RawInput, params: &Params) -> Result<Plan> {
+pub fn plan(store: &Store, mut raw: RawInput, params: &Params) -> Result<Plan> {
     store.check_sources()?;
-    let source = format!("baostock@{}", raw.client);
+    let source = source(&raw.client);
     let overrides = Loaded::read(store.root()).map_err(|e| Stop::Overrides { problem: e.0 })?;
     let days = days::check(store.calendar(), &params.days)?;
-    let mut snapshots = rows_of(raw, &days, &source)?;
+    let mut snapshots = rows_of(&mut raw, &days, &source)?;
+    let raw = &raw;
     check_fields(raw.stock_basic.as_ref(), &raw.index_bars, lists(&raw.members))?;
     let (members, member_issues) = member_spans(store, raw, &days, &source)?;
     let last_day = *days.last().expect("days to merge");
@@ -440,9 +441,9 @@ pub(crate) fn write<T>(
     Ok(writer.commit(meta)?)
 }
 
-/// Whether a day's rows can be merged, by their fields and dates.
-pub(crate) fn check_snapshot(day: i32, table: &Table) -> std::result::Result<(), Stop> {
-    snapshot::read(day, Some(table), "").map(drop)
+/// What the rows of an answer to this client carry.
+fn source(client: &str) -> String {
+    format!("baostock@{client}")
 }
 
 /// What this program's derived fields are computed with; overrides is the digest of the overrides file.
@@ -455,11 +456,11 @@ fn derived_with(overrides: Option<&str>) -> serde_json::Value {
     })
 }
 
-/// The rows of each day.
-fn rows_of(raw: &RawInput, days: &[i32], source: &str) -> std::result::Result<Vec<Day>, Stop> {
+/// The rows of each day, taken out of raw where it has them by day.
+fn rows_of(raw: &mut RawInput, days: &[i32], source: &str) -> std::result::Result<Vec<Day>, Stop> {
     if raw.histories.is_empty() {
-        let read = |&day: &i32| snapshot::read(day, raw.snapshots.get(&day), source);
-        return days.iter().map(read).collect();
+        let take = |&day: &i32| raw.snapshots.remove(&day).ok_or(Stop::SnapshotMissing { day });
+        return days.iter().map(take).collect();
     }
     let mut found: Vec<Day> = days.iter().map(|_| Day::default()).collect();
     for (code, table) in &raw.histories {

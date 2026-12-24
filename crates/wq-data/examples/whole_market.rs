@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use wq_data::merge::{self, Histories, HistoryInput, Params, RawInput};
+use wq_data::merge::{self, Day, Histories, HistoryInput, Params, RawInput};
 use wq_source::Table;
 use wq_store::Store;
 use wq_store::date::{iso, parse_iso};
@@ -77,7 +77,7 @@ fn main() {
 
     let raw = RawInput {
         client: CLIENT.into(),
-        snapshots: BTreeMap::from([(new, market.snapshot(new))]),
+        snapshots: BTreeMap::from([(new, Day::read(new, &market.snapshot(new), CLIENT).unwrap())]),
         ..RawInput::default()
     };
     let params = Params {
@@ -85,7 +85,7 @@ fn main() {
         factor_codes: Vec::new(),
     };
     let stage = Stage::start("update".into());
-    let plan = merge::plan(&Store::open(&root).unwrap(), &raw, &params).unwrap();
+    let plan = merge::plan(&Store::open(&root).unwrap(), raw, &params).unwrap();
     merge::commit(&root, plan, None).unwrap();
     stage.end();
     println!("{}", json!({ "days": days.len(), "stocks": stocks }));

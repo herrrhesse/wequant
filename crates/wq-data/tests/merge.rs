@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::Value;
 use wq_data::merge::{
-    self, CHECKS, CONFLICTS, Histories, HistoryInput, KINDS, MergeError, Params, RawInput, Refill, Wanted,
+    self, CHECKS, CONFLICTS, Day, Histories, HistoryInput, KINDS, MergeError, Params, RawInput, Refill, Stop, Wanted,
 };
 use wq_source::Table;
 use wq_store::date::parse_iso;
@@ -90,6 +90,8 @@ fn json(path: &Path) -> Value {
 /// One step of a scenario: what to merge, the raw answers, and the stop the reference reached, if any.
 struct Step {
     params: Params,
+    /// Each day's snapshot, and the other answers.
+    daily: BTreeMap<i32, Table>,
     raw: RawInput,
     /// The overrides file's new text, put in the data directory before the step.
     overrides: Option<String>,
@@ -184,9 +186,10 @@ fn step(dir: &Path) -> Step {
             days,
             factor_codes: strings("factor_codes"),
         },
+        daily: tables(&raw.join("daily"), |stem| parse_iso(stem).unwrap()),
         raw: RawInput {
             client: merge["client"].as_str().unwrap().to_string(),
-            snapshots: tables(&raw.join("daily"), |stem| parse_iso(stem).unwrap()),
+            snapshots: BTreeMap::new(),
             histories: BTreeMap::new(),
             daily_factors: tables(&raw.join("daily_factor"), |stem| parse_iso(stem).unwrap()),
             factors: tables(&raw.join("adjust_factor"), str::to_string),
@@ -241,14 +244,30 @@ fn run(root: &Path, step: &Step) -> Result<u64, MergeError> {
     let plan = if step.refill {
         let mut refill = Refill::begin(&store, &step.raw.client, &step.params.days)?;
         for day in refill.days().to_vec() {
-            refill.day(step.raw.snapshots.get(&day), step.raw.daily_factors.get(&day))?;
+            refill.day(step.daily.get(&day), step.raw.daily_factors.get(&day))?;
         }
         refill.finish()?
     } else {
-        merge::plan(&store, &step.raw, &step.params)?
+        planned(&store, step)?
     };
     drop(store);
     merge::commit(root, plan, Some(STAMP.into()))
+}
+
+/// The plan of a merge of days. As in the reference, the days are looked at before their answers: one that does not read
+/// is told of where the merge misses it.
+fn planned(store: &Store, step: &Step) -> Result<merge::Plan, MergeError> {
+    let (mut raw, mut unread) = (step.raw.clone(), None);
+    for (&day, answer) in &step.daily {
+        match Day::read(day, answer, &raw.client) {
+            Ok(read) => drop(raw.snapshots.insert(day, read)),
+            Err(stop) => unread = unread.or(Some(stop)),
+        }
+    }
+    match (merge::plan(store, raw, &step.params), unread) {
+        (Err(MergeError::Stop(Stop::SnapshotMissing { .. })), Some(stop)) => Err(stop.into()),
+        (plan, _) => plan,
+    }
 }
 
 /// The plan of a merge of histories, its stocks fed in the order they would be downloaded.
@@ -523,7 +542,7 @@ fn an_update_without_a_row_of_its_stocks_adds_the_day() {
     let day = step.params.days[0];
     step.params.days.truncate(1);
     step.raw.members.clear();
-    let snapshot = step.raw.snapshots.get_mut(&day).unwrap();
+    let snapshot = step.daily.get_mut(&day).unwrap();
     snapshot.rows.retain(|row| row[1] == "sh.600050");
     assert_eq!(snapshot.rows.len(), 1);
     let before = read_version(&scratch.0, 1).unwrap();
@@ -712,7 +731,7 @@ fn a_plan_made_before_another_commit_stops_and_writes_nothing() {
     let scenario = fixtures().join("plain");
     let scratch = Scratch::copy(&scenario.join("base"), "stale");
     let first = &steps(&scenario)[0];
-    let plan = |root: &Path| merge::plan(&Store::open(root).unwrap(), &first.raw, &first.params).unwrap();
+    let plan = |root: &Path| planned(&Store::open(root).unwrap(), first).unwrap();
     let (early, late) = (plan(&scratch.0), plan(&scratch.0));
     let version = merge::commit(&scratch.0, early, Some(STAMP.into())).unwrap();
     match merge::commit(&scratch.0, late, Some(STAMP.into())) {
@@ -900,7 +919,7 @@ fn a_data_directory_of_another_format_stops_a_writer_in_chinese() {
         let scenario = fixtures().join("plain");
         let scratch = Scratch::copy(&scenario.join("base"), "format");
         let first = &steps(&scenario)[0];
-        let plan = merge::plan(&Store::open(&scratch.0).unwrap(), &first.raw, &first.params).unwrap();
+        let plan = planned(&Store::open(&scratch.0).unwrap(), first).unwrap();
         let path = scratch.0.join("versions/1.json");
         let mut doc = json(&path);
         doc["format"] = format.into();
