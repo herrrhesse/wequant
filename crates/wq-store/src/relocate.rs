@@ -1,0 +1,618 @@
+//! Moving or copying a data directory to another place (docs/app-format.md, 换位置). A copy is marked as unfinished
+//! until every file of it was read back and is the same, and manifest.json comes last; only then is the data used from
+//! there, and only after that does a move delete the old files. Cut short anywhere, one of the two places is whole and
+//! the one in use, and a copy to the same folder goes on.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
+use std::fs::{self, File, FileTimes, Metadata, OpenOptions};
+use std::io::{ErrorKind, Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::clean::{DATA_DIRS, TMP, id_of, is_blank, is_temporary, relative};
+use crate::error::{At, Error, Result, format_error};
+use crate::lock::{READERS, WRITE_LOCK, WriteLock};
+use crate::read::{MANIFEST, VERSIONS, parse_format};
+use crate::write::{sync_dir, write_atomic};
+
+/// In a folder that a copy goes into, until it is whole.
+pub const MARK: &str = "relocating.json";
+const MARK_FORMAT: u32 = 1;
+/// What is saved without the write lock, at any time: it is copied last, while nothing is saved.
+const SAVED: [&str; 4] = ["strategies", "pools", "overrides", "settings.json"];
+/// Beside [`DATA_DIRS`] and [`SAVED`], what WeQuant writes.
+const WRITTEN: [&str; 5] = [VERSIONS, "checks", "raw", "build.json", "trading_days.json"];
+/// Bytes copied or compared between two looks at the host.
+const CHUNK: usize = 1 << 20;
+
+/// Whoever moves the data: it shows how far the copy is, holds saves back and knows which place is in use.
+pub trait Host {
+    /// Called before files are copied, with the bytes that are not there yet; false stops as [`Host::going_on`] does.
+    fn has_room(&mut self, bytes: u64) -> bool;
+
+    /// Called after every piece of a file; false stops the copy, and what it has made goes.
+    fn going_on(&mut self, step: Step) -> bool;
+
+    /// Note where the data goes, do last while nothing is saved at the old place, and use the new place from then on
+    /// where last answers true; else forget the note. Both are on the disk before the next step: last gives the folder
+    /// its new name, and after an answer of true a move deletes the old files. An error says that the old place is
+    /// still the one in use. What is cut short in between is told by [`whereabouts`].
+    fn switch(&mut self, last: &mut dyn FnMut() -> Result<bool>) -> Result<bool>;
+}
+
+/// Bytes so far, of [`size`]'s.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Copied(u64),
+    Compared(u64),
+}
+
+/// Why data cannot be put in a folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Obstacle {
+    /// The two are the same folder, or one is inside the other.
+    Inside,
+    /// It holds files, and is no unfinished copy of this data.
+    NotEmpty,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Relocated {
+    pub files: usize,
+    pub bytes: u64,
+    /// The folder has another place now, and nothing was copied.
+    pub renamed: bool,
+    /// Of a move: the files still at the old place, which were not copied, have changed since or could not be deleted.
+    pub left_behind: Vec<PathBuf>,
+}
+
+/// A file as a folder lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Found {
+    bytes: u64,
+    modified: Option<SystemTime>,
+}
+
+struct Taken {
+    found: Found,
+    sha256: [u8; 32],
+}
+
+#[derive(Serialize, Deserialize)]
+struct Mark {
+    format: u32,
+    from: PathBuf,
+}
+
+/// Put the data directory from in to, a new or empty folder or an unfinished copy of it: moving, by its name alone
+/// where the system can. An error or a stop leaves from as it was, and nothing of the copy but what could not be
+/// deleted, still marked.
+pub fn relocate(from: &Path, to: &Path, moving: bool, host: &mut dyn Host) -> Result<Relocated> {
+    check(from, to)?;
+    let mut lock = Some(WriteLock::acquire(from, Duration::ZERO)?);
+    let (files, bytes) = size(from)?;
+    let mut done = Relocated {
+        files,
+        bytes,
+        renamed: false,
+        left_behind: Vec::new(),
+    };
+    if moving {
+        if fs::symlink_metadata(from).at(from)?.is_symlink() {
+            return Err(Error::Linked { path: from.into() });
+        }
+        let there = to.exists();
+        let switched = host.switch(&mut || rename(from, to, &mut lock));
+        if switched.is_err() && is_gone(from) {
+            let _ = fs::rename(to, from); // else whereabouts finds it
+        }
+        if there && !to.exists() {
+            let _ = fs::create_dir(to); // the user's empty folder
+        }
+        done.renamed = switched?;
+        if done.renamed {
+            return Ok(done);
+        }
+    }
+    let mut copy = Copy::begin(from, to)?;
+    let copied = copy.most(host);
+    if let Err(error) = copied.and_then(|()| host.switch(&mut || copy.rest().map(|()| true))) {
+        let _ = copy.undo(); // what stays is marked
+        return Err(error);
+    }
+    let _ = copy.catch_up(); // the new place is in use: what was not caught up is still at the old one
+    if moving {
+        done.left_behind = copy.clear(lock);
+    }
+    Ok(done)
+}
+
+/// Which of the two is in use, where a switch noted them and was cut short: to once the folder has its name. Not an
+/// unfinished copy, though from is gone: its disk may be back later.
+pub fn whereabouts<'a>(from: &'a Path, to: &'a Path) -> &'a Path {
+    let renamed = is_gone(from) && matches!((is_blank(to), copy_of(to)), (Ok(false), Ok(None)));
+    if renamed { to } else { from }
+}
+
+fn check(from: &Path, to: &Path) -> Result<()> {
+    match obstacle(from, to)? {
+        None => Ok(()),
+        Some(why) => Err(Error::Invalid(format!(
+            "{} cannot take the data: {why:?}",
+            to.display()
+        ))),
+    }
+}
+
+/// Why the data of from cannot be put in to; None where it can.
+pub fn obstacle(from: &Path, to: &Path) -> Result<Option<Obstacle>> {
+    let (source, target) = (resolved(from)?, resolved(to)?);
+    if source.starts_with(&target) || target.starts_with(&source) {
+        return Ok(Some(Obstacle::Inside));
+    }
+    let free = match is_blank(to) {
+        Ok(true) => true,
+        Ok(false) => match copy_of(to)? {
+            Some(whose) => resolved(&whose)? == source,
+            None => false,
+        },
+        Err(error) if error.kind() == ErrorKind::NotFound => true,
+        Err(error) if error.kind() == ErrorKind::NotADirectory => false,
+        Err(error) => return Err(error).at(to),
+    };
+    Ok((!free).then_some(Obstacle::NotEmpty))
+}
+
+/// The data directory that root is an unfinished copy of; None for any other folder.
+pub fn copy_of(root: &Path) -> Result<Option<PathBuf>> {
+    let path = root.join(MARK);
+    match fs::read(&path) {
+        Ok(_) if root.join(MANIFEST).exists() => Ok(None),
+        Ok(text) => {
+            let mark: Mark = parse_format(&path, &text, "mark of an unfinished copy", MARK_FORMAT)?;
+            Ok(Some(mark.from))
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).at(&path),
+    }
+}
+
+/// How many files of root a copy takes, and their bytes; Error::Linked where one is a link, or a folder is.
+pub fn size(root: &Path) -> Result<(usize, u64)> {
+    let found = contents(root)?;
+    Ok((found.len(), found.values().map(|file| file.bytes).sum()))
+}
+
+/// Give the folder from the name to; false where the system does not: they are on two disks, or a file is open, which
+/// Windows does not allow. This lock is one, so there it is let go of.
+fn rename(from: &Path, to: &Path, lock: &mut Option<WriteLock>) -> Result<bool> {
+    if !cleared(to)? {
+        return Ok(false);
+    }
+    let above = made_folders(to.parent().unwrap_or(to)).at(to)?;
+    if cfg!(windows) {
+        *lock = None;
+    }
+    cut_here();
+    let given = crate::write::rename(from, to);
+    // some network drives report a failure of what they did
+    if given.is_err() && !(is_gone(from) && to.exists()) {
+        remove_folders(&above);
+        if cfg!(windows) {
+            *lock = Some(WriteLock::acquire(from, Duration::ZERO)?);
+        }
+        return Ok(false);
+    }
+    cut_here();
+    for parent in [from.parent(), to.parent()].into_iter().flatten() {
+        let _ = sync_dir(parent); // some network drives cannot
+    }
+    Ok(true)
+}
+
+/// Remove the empty folder to, with what a writer left there before its first file; false where it stays.
+fn cleared(to: &Path) -> Result<bool> {
+    if !to.exists() {
+        return Ok(true);
+    }
+    drop(WriteLock::acquire(to, Duration::ZERO)?);
+    if !is_blank(to).at(to)? {
+        return Ok(false);
+    }
+    for (path, _) in listed(to)? {
+        cut_here();
+        let _ = fs::remove_file(to.join(path));
+    }
+    remove_empty(to);
+    Ok(!to.exists())
+}
+
+struct Copy {
+    from: PathBuf,
+    to: PathBuf,
+    lock: WriteLock,
+    /// The folders made for it, outermost first.
+    made: Vec<PathBuf>,
+    /// What is copied and compared, by its path in both.
+    taken: BTreeMap<PathBuf, Taken>,
+}
+
+impl Copy {
+    fn begin(from: &Path, to: &Path) -> Result<Copy> {
+        let made = made_folders(to).at(to)?;
+        let lock = WriteLock::acquire(to, Duration::ZERO)?;
+        check(from, to)?; // now that no other WeQuant can take the folder
+        let copy = Copy {
+            from: from.into(),
+            to: to.into(),
+            lock,
+            made,
+            taken: BTreeMap::new(),
+        };
+        copy.mark()?;
+        Ok(copy)
+    }
+
+    fn mark(&self) -> Result<()> {
+        let mark = Mark {
+            format: MARK_FORMAT,
+            from: self.from.clone(),
+        };
+        let text = serde_json::to_vec(&mark).map_err(|error| Error::Invalid(error.to_string()))?;
+        write_atomic(&self.to, &self.to.join(MARK), &text)?;
+        cut_here();
+        Ok(())
+    }
+
+    /// Everything but manifest.json and what may be saved meanwhile.
+    fn most(&mut self, host: &mut dyn Host) -> Result<()> {
+        let mut found = contents(&self.from)?;
+        let missing = found.iter().filter(|(path, file)| !self.has(path, file));
+        if !host.has_room(missing.map(|(_, file)| file.bytes).sum()) {
+            return Err(Error::Stopped);
+        }
+        found.retain(|path, _| path != Path::new(MANIFEST) && !is_in(path, &SAVED));
+        let mut so_far = 0;
+        self.take(&found, &mut |bytes| {
+            so_far += bytes;
+            host.going_on(Step::Copied(so_far))
+        })?;
+        so_far = 0;
+        self.compare(found.keys(), &mut |bytes| {
+            so_far += bytes;
+            host.going_on(Step::Compared(so_far))
+        })
+    }
+
+    /// What was saved, what has changed since, and manifest.json: the copy is whole. The caller holds saves back.
+    fn rest(&mut self) -> Result<()> {
+        let found = contents(&self.from)?;
+        let same = |path: &PathBuf, file: &Found| self.taken.get(path).is_some_and(|taken| taken.found == *file);
+        let late = found.iter().filter(|(path, file)| !same(path, file));
+        let mut late: BTreeMap<PathBuf, Found> = late.map(|(path, file)| (path.clone(), file.clone())).collect();
+        let manifest = late.remove(Path::new(MANIFEST));
+        self.take(&late, &mut |_| true)?;
+        self.compare(late.keys(), &mut |_| true)?;
+        self.drop_strays(&found)?;
+        let above = self.made.iter().filter_map(|folder| folder.parent());
+        for folder in folders(&self.to)?.iter().map(PathBuf::as_path).chain(above) {
+            let _ = sync_dir(folder); // some network drives cannot
+        }
+        if let Some(file) = manifest {
+            let path = self.from.join(MANIFEST);
+            let bytes = fs::read(&path).at(&path)?;
+            let sha256 = Sha256::digest(&bytes).into();
+            write_atomic(&self.to, &self.to.join(MANIFEST), &bytes)?;
+            cut_here();
+            self.taken.insert(MANIFEST.into(), Taken { found: file, sha256 });
+            self.compare([&PathBuf::from(MANIFEST)].into_iter(), &mut |_| true)?;
+        }
+        cut_here();
+        remove(&self.to.join(MARK))?;
+        let _ = sync_dir(&self.to);
+        cut_here();
+        Ok(())
+    }
+
+    /// What another program saved at the old place while the new one was taken into use, unless it was saved here too.
+    fn catch_up(&mut self) -> Result<()> {
+        for (path, found) in contents(&self.from)? {
+            let (from, to) = (self.from.join(&path), self.to.join(&path));
+            let taken = self.taken.get(&path);
+            if !is_in(&path, &SAVED) || taken.is_some_and(|taken| taken.found == found) {
+                continue;
+            }
+            let as_copied = match taken {
+                Some(taken) => digest(&to).is_ok_and(|here| here == taken.sha256),
+                None => is_gone(&to),
+            };
+            if as_copied {
+                let bytes = fs::read(&from).at(&from)?;
+                write_atomic(&self.to, &to, &bytes)?; // whole at once: this place is in use
+                let sha256 = Sha256::digest(&bytes).into();
+                self.taken.insert(path, Taken { found, sha256 });
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether an earlier copy may have the file whole: one as long is there.
+    fn has(&self, path: &Path, found: &Found) -> bool {
+        fs::metadata(self.to.join(path)).is_ok_and(|there| there.len() == found.bytes)
+    }
+
+    /// Copy the files, but those that an earlier copy has whole; one that is gone by now is none to copy.
+    fn take(&mut self, files: &BTreeMap<PathBuf, Found>, going_on: &mut dyn FnMut(u64) -> bool) -> Result<()> {
+        for (path, found) in files {
+            let (from, to) = (self.from.join(path), self.to.join(path));
+            let had = self.has(path, found).then(|| digest(&to).ok()).flatten();
+            let sha256 = match had.filter(|had| digest(&from).is_ok_and(|ours| ours == *had)) {
+                Some(same) if going_on(found.bytes) => same,
+                Some(_) => return Err(Error::Stopped),
+                None => match copy_file(&from, &to, going_on) {
+                    Err(_) if is_gone(&from) => continue,
+                    copied => copied?,
+                },
+            };
+            let found = found.clone();
+            self.taken.insert(path.clone(), Taken { found, sha256 });
+        }
+        Ok(())
+    }
+
+    /// Read each copied file back once it is on the disk.
+    fn compare<'a>(
+        &self,
+        paths: impl Iterator<Item = &'a PathBuf>,
+        going_on: &mut dyn FnMut(u64) -> bool,
+    ) -> Result<()> {
+        for path in paths {
+            let Some(taken) = self.taken.get(path) else { continue };
+            let copy = self.to.join(path);
+            let file = OpenOptions::new().read(true).write(true).open(&copy).at(&copy)?;
+            file.sync_all().at(&copy)?;
+            if hash(file, &copy, &mut |bytes, _| Ok(going_on(bytes)))? != taken.sha256 {
+                return Err(format_error(&copy, "is not the same as the file it was copied from"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Remove from the copy what found does not have: deleted since it was copied, by this copy or by one cut short.
+    fn drop_strays(&self, found: &BTreeMap<PathBuf, Found>) -> Result<()> {
+        for (path, _) in listed(&self.to)? {
+            if (is_written(&path) || self.taken.contains_key(&path)) && !found.contains_key(&path) {
+                remove(&self.to.join(&path))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Remove the copy, the mark last; what the user has put there stays.
+    fn undo(self) -> Result<()> {
+        if is_gone(&self.to.join(MARK)) {
+            self.mark()?; // else it stays: a full disk takes no new one
+        }
+        remove(&self.to.join(MANIFEST))?;
+        let copied: BTreeSet<PathBuf> = listed(&self.from)?.into_iter().map(|(path, _)| path).collect();
+        for (path, _) in listed(&self.to)? {
+            let last = [MARK, WRITE_LOCK].iter().any(|name| path == Path::new(name));
+            let ours = is_written(&path) || is_passing(&path) || self.taken.contains_key(&path);
+            if !last && (ours || copied.contains(&path)) {
+                remove(&self.to.join(&path))?;
+            }
+        }
+        remove(&self.to.join(MARK))?;
+        drop(self.lock);
+        let _ = fs::remove_file(self.to.join(WRITE_LOCK));
+        let made = self.made;
+        for folder in folders(&self.to)?.iter().rev().filter(|&folder| *folder != self.to) {
+            let _ = fs::remove_dir(folder); // unless something is in it
+        }
+        remove_folders(&made);
+        Ok(())
+    }
+
+    /// Delete the old files that are still as they were copied, manifest.json first: the folder is no data directory
+    /// any more. What stays.
+    fn clear(self, lock: Option<WriteLock>) -> Vec<PathBuf> {
+        let mut found = listed(&self.from).unwrap_or_default();
+        found.sort_by_key(|(path, _)| path != Path::new(MANIFEST));
+        for (path, about) in found {
+            let copied = self
+                .taken
+                .get(&path)
+                .is_some_and(|taken| taken.found == Found::of(&about));
+            if copied || is_passing(&path) && path != Path::new(WRITE_LOCK) {
+                cut_here();
+                let _ = fs::remove_file(self.from.join(&path)); // Windows: open somewhere, so it stays
+                if path == Path::new(MANIFEST) {
+                    let _ = sync_dir(&self.from); // before any other
+                }
+            }
+        }
+        drop(lock);
+        let _ = fs::remove_file(self.from.join(WRITE_LOCK));
+        remove_empty(&self.from);
+        cut_here();
+        let left = listed(&self.from).unwrap_or_default().into_iter();
+        left.map(|(path, _)| self.from.join(path)).collect()
+    }
+}
+
+impl Found {
+    fn of(about: &Metadata) -> Found {
+        Found {
+            bytes: about.len(),
+            modified: about.modified().ok(),
+        }
+    }
+}
+
+/// The files of root that a copy takes, by their path in it.
+fn contents(root: &Path) -> Result<BTreeMap<PathBuf, Found>> {
+    let mut found = BTreeMap::new();
+    for (path, about) in listed(root)? {
+        if about.is_symlink() {
+            return Err(Error::Linked { path: root.join(path) });
+        }
+        if !about.is_file() {
+            return Err(format_error(&root.join(path), "is neither a file nor a folder"));
+        }
+        if !is_passing(&path) {
+            found.insert(path, Found::of(&about));
+        }
+    }
+    Ok(found)
+}
+
+/// Everything below root but its folders, in the order of its path in it, a link as what it is; a file gone meanwhile
+/// is none.
+fn listed(root: &Path) -> Result<Vec<(PathBuf, Metadata)>> {
+    let mut found: Vec<(PathBuf, Metadata)> = Vec::new();
+    for folder in folders(root)? {
+        for entry in fs::read_dir(&folder).at(&folder)? {
+            let path = entry.at(&folder)?.path();
+            match fs::symlink_metadata(&path) {
+                Ok(about) if about.is_dir() => {}
+                Ok(about) => found.push((path.strip_prefix(root).unwrap_or(&path).into(), about)),
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => return Err(error).at(&path),
+            }
+        }
+    }
+    found.sort_by(|(a, _), (b, _)| a.cmp(b));
+    Ok(found)
+}
+
+/// root and every folder below it, each before those in it; none behind a link.
+fn folders(root: &Path) -> Result<Vec<PathBuf>> {
+    let mut all = vec![root.to_path_buf()];
+    let mut next = 0;
+    while let Some(folder) = all.get(next).cloned() {
+        for entry in fs::read_dir(&folder).at(&folder)? {
+            let entry = entry.at(&folder)?;
+            if entry.file_type().at(&entry.path())?.is_dir() {
+                all.push(entry.path());
+            }
+        }
+        next += 1;
+    }
+    Ok(all)
+}
+
+/// Whether path, in a data directory, is of what passes: a lock, a half-written file or the mark.
+fn is_passing(path: &Path) -> bool {
+    let text = relative(Path::new(""), path);
+    match text.split('/').collect::<Vec<_>>()[..] {
+        [name] if [WRITE_LOCK, ".settings.lock", MARK].contains(&name) => true,
+        ["strategies", _, WRITE_LOCK] => true,
+        [READERS, name] => id_of(name, ".lock").is_some(),
+        [TMP, name] => is_temporary(name),
+        ["raw", "baostock", TMP, name] => name.ends_with(".tmp"),
+        [.., name] => name.starts_with(".wequant-") && name.ends_with(".tmp"),
+        [] => false,
+    }
+}
+
+/// Whether path, in a data directory, is where WeQuant writes; in an unfinished copy the copy put it there.
+fn is_written(path: &Path) -> bool {
+    [&DATA_DIRS[..], &SAVED, &WRITTEN]
+        .iter()
+        .any(|names| is_in(path, names))
+}
+
+fn is_in(path: &Path, names: &[&str]) -> bool {
+    let first = path.components().next().map(|part| part.as_os_str());
+    names.iter().any(|name| first == Some(OsStr::new(name)))
+}
+
+/// Whether nothing is at path for certain.
+fn is_gone(path: &Path) -> bool {
+    matches!(path.try_exists(), Ok(false))
+}
+
+/// path without links, as far as it exists.
+fn resolved(path: &Path) -> Result<PathBuf> {
+    let there = path.ancestors().find(|above| above.exists()).unwrap_or(path);
+    let rest = path.strip_prefix(there).unwrap_or(Path::new(""));
+    Ok(there.canonicalize().at(there)?.join(rest))
+}
+
+/// Copy one file whole, its time too; its sha256.
+fn copy_file(from: &Path, to: &Path, going_on: &mut dyn FnMut(u64) -> bool) -> Result<[u8; 32]> {
+    let source = File::open(from).at(from)?;
+    let times = source.metadata().and_then(|about| about.modified());
+    if let Some(folder) = to.parent() {
+        fs::create_dir_all(folder).at(folder)?;
+    }
+    let mut copy = File::create(to).at(to)?;
+    let sha256 = hash(source, from, &mut |bytes, piece| {
+        copy.write_all(piece).at(to)?;
+        cut_here();
+        Ok(going_on(bytes))
+    })?;
+    if let Ok(modified) = times {
+        let _ = copy.set_times(FileTimes::new().set_modified(modified)); // some file systems keep none
+    }
+    Ok(sha256)
+}
+
+fn digest(path: &Path) -> Result<[u8; 32]> {
+    hash(File::open(path).at(path)?, path, &mut |_, _| Ok(true))
+}
+
+/// The sha256 of what file reads, each piece given to with, beside its length; Error::Stopped once that says so.
+fn hash(mut file: File, path: &Path, with: &mut dyn FnMut(u64, &[u8]) -> Result<bool>) -> Result<[u8; 32]> {
+    let mut hasher = Sha256::new();
+    let mut piece = vec![0; CHUNK];
+    loop {
+        let read = file.read(&mut piece).at(path)?;
+        if !with(read as u64, &piece[..read])? {
+            return Err(Error::Stopped);
+        }
+        if read == 0 {
+            return Ok(hasher.finalize().into());
+        }
+        hasher.update(&piece[..read]);
+    }
+}
+
+fn remove(path: &Path) -> Result<()> {
+    cut_here();
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error).at(path),
+        _ => Ok(()),
+    }
+}
+
+/// Make folder; those that were missing, outermost first.
+fn made_folders(folder: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let missing = folder.ancestors().take_while(|above| !above.exists());
+    let mut missing: Vec<PathBuf> = missing.map(Path::to_path_buf).collect();
+    missing.reverse();
+    fs::create_dir_all(folder)?;
+    Ok(missing)
+}
+
+/// Remove the folders, innermost first, as far as they are empty.
+fn remove_folders(folders: &[PathBuf]) {
+    for folder in folders.iter().rev() {
+        let _ = fs::remove_dir(folder);
+    }
+}
+
+/// Remove root's empty folders, and root when nothing is left.
+fn remove_empty(root: &Path) {
+    remove_folders(&folders(root).unwrap_or_default());
+}
+
+/// Where a test may cut the work short, as a power cut does.
+fn cut_here() {
+    #[cfg(test)]
+    crate::tests::relocate::cut();
+}

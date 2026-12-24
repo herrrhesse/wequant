@@ -668,7 +668,7 @@ pub(crate) fn write_atomic(root: &Path, path: &Path, bytes: &[u8]) -> Result<()>
     result
 }
 
-fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(test)]
     if let Some((name, done)) = crate::tests::REFUSED.get()
         && to.ends_with(name)
@@ -682,7 +682,7 @@ fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// fsync a folder so a rename in it survives a crash; Windows cannot open folders this way and needs none.
-fn sync_dir(dir: &Path) -> std::io::Result<()> {
+pub(crate) fn sync_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(test)]
     if crate::tests::NO_SYNC.get() {
         return Err(std::io::Error::other("a folder that cannot be synced"));
