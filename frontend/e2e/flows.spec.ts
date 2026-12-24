@@ -1617,9 +1617,10 @@ test.describe("data scope, layered data", () => {
     const choices = page.getByRole("region", { name: "数据范围" }).getByRole("group", { name: "要补进来的股票" });
     await expect(choices.getByRole("button", { name: /^沪深300/ })).toBeDisabled();
     await expect(choices.getByRole("button", { name: /^沪深300/ })).toContainText("已在数据里");
-    // No stock to add (the demo has no 中证500 members) counts as held: not offered, and no time shown.
-    await expect(choices.getByRole("button", { name: /^中证500/ })).toBeDisabled();
-    await expect(choices.getByRole("button", { name: /^中证500/ })).toContainText("已在数据里");
+    // No stock to add (the demo has no 中证500 members): held for Python, so not offered; the App can still take note of
+    // it, for the stocks listed later. No time shown.
+    await expect(choices.getByRole("button", { name: /^中证500/ })).toBeEnabled({ enabled: rust });
+    await expect(choices.getByRole("button", { name: /^中证500/ })).toContainText(rust ? "现在没有要下载的" : "已在数据里");
     await expect(choices.getByRole("button", { name: /^中证500/ })).not.toContainText("预计");
     // 沪深全部 from 2024-09-23 only: its other stocks still need their earlier history.
     await expect(choices.getByRole("button", { name: /^沪深全部/ })).toBeEnabled();
@@ -1652,7 +1653,7 @@ test.describe("data scope, 沪深300 only", () => {
   test.skip(!CSI300, "needs npm run e2e's 沪深300-only demo home");
   test.use({ baseURL: CSI300 });
 
-  test("widening picks what to add with the backend's count and time, runs behind, pauses (the offer stays on the card only), carries on and finishes", async ({ page }) => {
+  test("widening picks what to add with the backend's count and time, runs behind, pauses (the offer stays on the card only), carries on and finishes", doesNotNeed("screen"), async ({ page }) => {
     const { jobs, starts } = await replayBuilds(page);
     await page.goto("#/data");
     const card = page.getByRole("region", { name: "数据范围" });

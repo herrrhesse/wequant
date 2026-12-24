@@ -248,7 +248,8 @@ const isolated = settingsOf(settingsDir);
 const emptyHome = resolve(sandbox, "empty-home");
 const emptySettings = resolve(sandbox, "settings-empty");
 // Demo homes holding part of the stocks (S2.11 data scope), each with a serve and settings of its own (release shape
-// only): made by the demo generator's --scope; a generator without it leaves them out and their tests skip.
+// only): made by the demo generator's --scope, for the Rust version exported to the App's format; a generator without it
+// leaves them out and their tests skip.
 const SCOPED = [
   { name: "layered", flag: "--scope layered", env: "WQ_LAYERED_URL" },
   { name: "csi300", flag: "--scope csi300", env: "WQ_CSI300_URL" },
@@ -256,6 +257,16 @@ const SCOPED = [
 const fillWith = (cmd, home, port) => cmd.replaceAll("{home}", home).replaceAll("{port}", port).replaceAll("{uv}", cfg.uv);
 const fill = (cmd) => fillWith(cmd, cfg.home, cfg.apiPort);
 const children = [];
+/** One of SCOPED as the demo generator makes it, "" when it has no such data. */
+function scopedHome(s) {
+  if (cfg.mode === "dev" || !cfg.demo || env.WQ_DEMO_CMD) return "";
+  const home = resolve(sandbox, `${s.name}-home`);
+  log(`$ ${fillWith(cfg.demo, home, "")} ${s.flag}`);
+  const made = spawnSync(`${fillWith(cfg.demo, home, "")} ${s.flag}`, { cwd: repo, shell: true, stdio: "ignore", env });
+  if (made.status === 0) return home;
+  log(`no ${s.name} demo home (the generator has no ${s.flag}): its tests skip`);
+  return "";
+}
 const started = Date.now();
 const log = (m) => console.log(`[e2e ${((Date.now() - started) / 1000).toFixed(1)}s] ${m}`);
 
@@ -340,7 +351,8 @@ try {
   if (rust) {
     checkNoRealServer();
     const app = resolve(sandbox, "app-home");
-    run(`${quote(cfg.uv)} run --frozen python -m tools.app_export.export --home ${quote(cfg.home)} --out ${quote(app)}`, repo);
+    const toApp = (from, to) => run(`${quote(cfg.uv)} run --frozen python -m tools.app_export.export --home ${quote(from)} --out ${quote(to)}`, repo);
+    toApp(cfg.home, app);
     const fresh = resolve(sandbox, "app-fresh"); // as exported: a test that changes the data takes a copy of its own
     cpSync(app, fresh, { recursive: true });
     // The App's own folders (program, settings): refused as data roots with what is inside them.
@@ -359,8 +371,18 @@ try {
     start("bridge-empty", bridgeCmd(null, emptyPort, emptySettingsFile, own), root, { ...settingsOf(emptySettings), ...home });
     empty = `http://127.0.0.1:${emptyPort}/`;
     Object.assign(rustEnv, { WQ_RUST_WQ: cfg.wq, WQ_RUST_APP_HOME: app, WQ_RUST_APP_FRESH: fresh, WQ_RUST_USER_HOME: userHome, WQ_RUST_SETTINGS_EMPTY: emptySettingsFile, WQ_RUST_PROTECTED: own.join(delimiter) });
+    for (const s of SCOPED) {
+      const made = scopedHome(s);
+      if (!made) continue;
+      const home = resolve(sandbox, `${s.name}-app`);
+      toApp(made, home);
+      const port = await freePort();
+      start(`bridge-${s.name}`, bridgeCmd(home, port, resolve(sandbox, `app-settings-${s.name}.json`), own), root, isolated);
+      scopedUrls[s.env] = `http://127.0.0.1:${port}/`;
+    }
     await waitFor(`http://127.0.0.1:${cfg.apiPort}/`);
     await waitFor(empty);
+    for (const url of Object.values(scopedUrls)) await waitFor(url);
     log(`rust: ${ported.length} operations ported (wq ops): ${ported.join(", ")}`);
   } else if (cfg.serve) {
     checkNoBaostock();
@@ -372,21 +394,14 @@ try {
       start("serve-empty", fillWith(cfg.serve, emptyHome, emptyPort), repo, settingsOf(emptySettings));
       empty = `http://127.0.0.1:${emptyPort}/`;
     }
-    if (cfg.mode !== "dev" && cfg.demo && !env.WQ_DEMO_CMD) {
-      for (const s of SCOPED) {
-        const home = resolve(sandbox, `${s.name}-home`);
-        log(`$ ${fillWith(cfg.demo, home, "")} ${s.flag}`);
-        const made = spawnSync(`${fillWith(cfg.demo, home, "")} ${s.flag}`, { cwd: repo, shell: true, stdio: "ignore", env });
-        if (made.status !== 0) {
-          log(`no ${s.name} demo home (the generator has no ${s.flag}): its tests skip`);
-          continue;
-        }
-        const settings = resolve(sandbox, `settings-${s.name}`);
-        mkdirSync(settings, { recursive: true });
-        const port = await freePort();
-        start(`serve-${s.name}`, fillWith(cfg.serve, home, port), repo, settingsOf(settings));
-        scopedUrls[s.env] = `http://127.0.0.1:${port}/`;
-      }
+    for (const s of SCOPED) {
+      const home = scopedHome(s);
+      if (!home) continue;
+      const settings = resolve(sandbox, `settings-${s.name}`);
+      mkdirSync(settings, { recursive: true });
+      const port = await freePort();
+      start(`serve-${s.name}`, fillWith(cfg.serve, home, port), repo, settingsOf(settings));
+      scopedUrls[s.env] = `http://127.0.0.1:${port}/`;
     }
     await waitFor(`http://127.0.0.1:${cfg.apiPort}/`);
     if (empty) await waitFor(empty);
