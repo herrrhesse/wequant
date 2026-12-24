@@ -604,8 +604,9 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          Python uses it as it is. Years without a row of any stock go into the version before them, where Python ends \
          there. An oldest beyond the year 9999 adds nothing, as any other after the data's first day, where Python \
          fails (INTERNAL). A job of it gives way to a data update, which waits behind it in Python: it stops, waits as \
-         a queued job at the stage giving_way with its start and progress, and goes on after the update; where another \
-         program's login ended that, it fails as the update does",
+         a queued job at the stage giving_way with its start and progress, and goes on after the update, behind which \
+         jobs_list has it despite its lower number; where another program's login ended that, it fails as the update \
+         does",
     ),
     (
         "unknown_pool",

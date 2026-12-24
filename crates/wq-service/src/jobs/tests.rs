@@ -989,6 +989,21 @@ fn a_job_that_goes_on_started_when_it_first_did() {
     assert_eq!(job.started_at, first);
 }
 
+/// By number it would be the first.
+#[test]
+fn history_that_waits_is_listed_behind_the_updates_it_waits_for() {
+    let (_, app, history) = adding_history("jobs-way-listed");
+    let updates = [(); 2].map(|()| submit(&app, &UPDATES));
+    until(&app, updates[0], |job| job["state"] == "running");
+    let expected = [
+        (updates[0], "running".to_string(), None),
+        (updates[1], "queued".to_string(), Some(1)),
+        (history, "queued".to_string(), Some(2)),
+    ];
+    assert_eq!(listed(&app), expected);
+    queue(&app).stop_all();
+}
+
 /// Another WeQuant reads the records alone.
 #[test]
 fn the_record_of_history_that_gave_way_says_that_it_waits() {

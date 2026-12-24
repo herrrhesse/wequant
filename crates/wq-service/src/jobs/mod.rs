@@ -76,7 +76,8 @@ pub struct Queue {
 /// What the queue holds in memory.
 #[derive(Default)]
 struct Live {
-    /// The jobs not finished, oldest first; the first one runs.
+    /// The jobs not finished, in the order they start or go on; the running one is first, or behind the updates that it
+    /// gives way to.
     jobs: Vec<Entry>,
     /// Held while there are any, and between them for an operation.
     lock: Option<Lock>,
@@ -225,7 +226,7 @@ impl Queue {
 
     /// The jobs this process has not finished, in queue order.
     pub fn unfinished(&self) -> Vec<JobInfo> {
-        self.live().jobs.iter().map(|entry| job_info(&entry.job)).collect()
+        self.live().in_order().into_iter().map(job_info).collect()
     }
 
     /// Stops every job of this process and takes no more: true once none is left, false when one goes on after 5
@@ -286,18 +287,14 @@ impl Queue {
         &self.records.0
     }
 
-    /// Every job that is finished or this process's, by number. Another WeQuant's unfinished ones are left out: this
-    /// one does not hear how they go on.
-    pub(crate) fn list(&self) -> io::Result<Vec<Job>> {
+    /// The jobs this process has not finished, in queue order, and every finished one, by number. Another WeQuant's
+    /// unfinished ones are left out: this one does not hear how they go on.
+    pub(crate) fn list(&self) -> io::Result<(Vec<Job>, Vec<Job>)> {
         self.change(|live| {
-            let found: Vec<Job> = self
-                .records
-                .ids()?
-                .iter()
-                .filter_map(|id| self.job(live, *id))
-                .collect();
-            let known = |job: &Job| job.is_finished() || live.entry(job.id).is_some();
-            Ok(found.into_iter().filter(known).collect())
+            let ids = self.records.ids()?;
+            let known = ids.iter().filter_map(|id| self.job(live, *id));
+            let finished = known.filter(Job::is_finished).collect();
+            Ok((live.in_order().into_iter().cloned().collect(), finished))
         })
     }
 
@@ -579,6 +576,13 @@ impl Live {
         let unfinished = self.jobs.iter().map(|entry| &entry.job);
         let finished = self.finished.iter().map(|finished| &finished.job);
         unfinished.chain(finished).find(|job| job.id == id)
+    }
+
+    /// The jobs not finished, the running one first, also while it gives way.
+    fn in_order(&self) -> Vec<&Job> {
+        let mut jobs: Vec<&Job> = self.jobs.iter().map(|entry| &entry.job).collect();
+        jobs.sort_by_key(|job| job.state != JobState::Running);
+        jobs
     }
 
     /// Where a new job goes: an update before the first job that gives way to it, any other last.
