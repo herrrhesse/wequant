@@ -22,6 +22,8 @@ const UNFINISHED = {
   import: "这里上次建库没有做完，不能导入到这里：请选“用 BaoStock 新建”接着建，或者换一个空的文件夹。",
   existing: "这里上次建库没有做完，还没有能用的数据：请选“用 BaoStock 新建”接着建，或者换一个文件夹。",
 };
+/** Data copied from elsewhere: whole ones are used like any other, those that are not only by going on with the copy. */
+const COPY_CUT = "这里有一份复制到一半的 WeQuant 数据，还不能用。确定不要了，请自己删掉这个文件夹；要接着复制，请在原来那份数据的数据页点“接着做”。";
 const NO_DATA = "选的文件夹里没有 WeQuant 数据：用上面的“浏览…”选一个有数据的文件夹。";
 
 export interface FolderView {
@@ -68,9 +70,10 @@ function tooSmall(free: number, { build, history }: BuildSpace, years: Years, ba
 export function folderView({ check, source, current, hasData, unfinished, space, years, imports, backfill }: FolderFacts): FolderView {
   if (!check) return { facts: "", blocked: "", warning: "", resumes: "" };
   const { kind } = check;
+  const usable = kind === "app_data" || (kind === "unused_copy" && check.copy?.whole === true);
   const facts = [
     check.free_bytes !== null ? `所在磁盘还有 ${size(check.free_bytes)} 可用。` : "",
-    kind === "app_data" ? `这里已经有一份 WeQuant 数据${check.data_bytes !== null ? `（${size(check.data_bytes)}）` : ""}。` : "",
+    usable ? `这里已经有一份 WeQuant 数据${[check.data_bytes !== null && size(check.data_bytes), check.last_day && `到 ${check.last_day}`].filter(Boolean).join("，").replace(/^.+$/, "（$&）")}。` : "",
     kind === "missing" ? "这个文件夹还不存在，下一步时会新建。" : current ? "这是现在的数据文件夹。" : kind === "empty" || kind === "unfinished_build" ? "下一步时改用这个文件夹。" : "",
   ].join("");
   const what = imports ? "新建或导入" : "新建";
@@ -82,8 +85,9 @@ export function folderView({ check, source, current, hasData, unfinished, space,
   let blocked: string;
   if (resumes) blocked = "";
   else if (kind === "unfinished_build") blocked = source === "import" ? UNFINISHED.import : UNFINISHED.existing;
-  else if (source === "existing") blocked = kind === "app_data" ? "" : kind === "python_data" || kind === "incomplete" ? unusable : NO_DATA;
-  else blocked = kind === "app_data" || (current && hasData && kind !== "missing") ? FULL("数据；", what) : unusable;
+  else if (kind === "unused_copy" && !usable) blocked = COPY_CUT;
+  else if (source === "existing") blocked = usable ? "" : kind === "python_data" || kind === "incomplete" ? unusable : NO_DATA;
+  else blocked = usable || (current && hasData && kind !== "missing") ? FULL("数据；", what) : unusable;
   const free = check.free_bytes;
   const warning = source === "baostock" && !blocked && free !== null && space ? tooSmall(free, space, years, backfill) : "";
   return { facts, blocked, warning, resumes };

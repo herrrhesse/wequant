@@ -2,7 +2,7 @@
 // the jobs of the Python version name none, and are of the folder in use). Every job here is replayed in the browser,
 // so nothing is downloaded or computed, and the tests hold against both versions.
 import type { Page } from "@playwright/test";
-import { expect, test, withApi } from "./fixtures";
+import { expect, rust, test, withApi } from "./fixtures";
 import { doesNotNeed } from "./notNeeded";
 import { another, ANOTHER, type Job, refusal, replay, unreadable, UNREADABLE } from "./replayJobs";
 
@@ -129,6 +129,7 @@ test("a job that ends while another page is open: the pages read the data again,
     { id: 74, kind: "data_build", home: OLD, state: "queued", position: 3 },
   ];
   await replay(page, jobs);
+  await page.route("**/api/jobs_result", (r) => r.fulfill({ json: { home, previous: OLD, mode: "move", files: 3, bytes: 9, renamed: true, seconds: 0, left_behind: [] } }));
   let reads = 0; // that came back: one a page left behind is asked for again on the next
   page.on("requestfinished", (r) => void (r.url().endsWith("/api/data_status") && reads++));
   // The jobs are listed once the data is read: asked for again before that, the two reads would be one.
@@ -179,7 +180,7 @@ test("both folders have a job of one kind: the one of the folder in use is shown
     for (const job of jobs) job.kind = kind;
     await page.goto(hash);
     await expect(elsewhere(page)).toContainText(new RegExp(`另一个数据文件夹正在.*${said} · 40%`));
-    await expect(own).toContainText("排在第 1 位");
+    await expect(own).toContainText(rust && kind === "data_relocate" ? "前面还有任务，做完就开始。" : "排在第 1 位");
   }
 });
 
@@ -193,16 +194,17 @@ test("a history started here goes on in its folder when another one is chosen: t
   const { state, location, choose } = await folders(page, HERE, THERE);
   const use = async (path: string) => {
     await choose(path);
-    await expect(location.getByRole("radio", { name: /直接使用那里已有的数据/ })).toBeChecked();
+    await expect(change).toBeVisible();
   };
   const staying = location.getByRole("note", { name: "没做完的任务" });
+  const change = location.getByRole("button", { name: /^(切换过去|直接改用)$/ }); // Python's word, and the App's
 
   await page.goto("#/data");
   await scope(page).getByRole("button", { name: /^补齐更早的历史/ }).click();
   await expect(scope(page).locator(".job-bar")).toContainText("40%");
   await use(THERE);
   await expect(staying).toHaveText("没做完的任务会在原来的文件夹里继续。");
-  await location.getByRole("button", { name: "切换过去" }).click();
+  await change.click();
   await expect(location.locator(".loc-path")).toHaveText(THERE);
   // The page is the same one, and it was its own card that started the job; it now shows the new folder's, paused there.
   await expect(elsewhere(page).locator(".path")).toHaveAttribute("title", HERE); // too long, maybe, to be shown whole
@@ -215,7 +217,7 @@ test("a history started here goes on in its folder when another one is chosen: t
   // Back in its folder, with nothing left to do anywhere else.
   await use(HERE);
   await expect(staying).toHaveCount(0);
-  await location.getByRole("button", { name: "切换过去" }).click();
+  await change.click();
   await expect(scope(page)).toContainText("补齐已暂停，已经补上的部分保留。");
   await expect(scope(page).getByRole("button", { name: "继续补齐" })).toBeEnabled();
   await expect(stopped(page)).toHaveCount(0);

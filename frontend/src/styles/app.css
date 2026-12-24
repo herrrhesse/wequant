@@ -419,6 +419,7 @@ a.line:focus-visible { background: var(--soft2); outline: 2px solid var(--acc); 
 .loc-confirm { display: flex; flex-direction: column; gap: 10px; }
 .loc-mode { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: 12px; cursor: pointer; }
 .loc-mode.on { background: var(--card); }
+.left-files ul { margin: 4px 0 0; padding-left: 18px; font-weight: 400; overflow-wrap: anywhere; }
 .loc-mode.off { cursor: default; opacity: 0.55; }
 .loc-mode input { margin-top: 3px; }
 .loc-progress { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 14px; }

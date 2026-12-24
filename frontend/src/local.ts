@@ -1,4 +1,5 @@
-// Settings kept in this browser only: which strategies the today page follows, and which today blocks it shows.
+// Settings kept in this browser only: which strategies the today page follows, which today blocks it shows, and which
+// moves of the data folder have nothing more to say.
 // Every component reading one stays in step when another changes it.
 import { useSyncExternalStore } from "react";
 
@@ -45,6 +46,11 @@ function store<T>(key: string, fallback: T, valid: (v: unknown) => v is T) {
 }
 
 const isIds = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
+
+/** Ids of the jobs that moved or copied the data folder and have nothing more to say: one cut short that the user gave up
+ * ("不做了"), one that left files in the old folder the user knows of ("知道了"). */
+export const closedMoves = store<string[]>("wequant.closed-moves", [], isIds);
+export const closeMove = (job: number) => closedMoves.write([...closedMoves.read(), String(job)]);
 
 /** Strategy ids shown on the today page ("在今日显示"). */
 export const follows = store<string[]>("wequant.follow", [], isIds);
