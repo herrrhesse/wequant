@@ -129,6 +129,7 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
         <MoveTo
           chosen={chosen}
           current={at}
+          here={here}
           last={status.isError ? null : (status.data?.last_trade_date ?? null)}
           broken={status.isError}
           need={whole?.bytes ?? null}

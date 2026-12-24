@@ -3983,7 +3983,7 @@
   "storage_cleanup",
   "storage_usage"
  ],
- "relocation.spec.ts › data that do not read › a whole copy of them can be used in their place; nothing is copied or moved": [
+ "relocation.spec.ts › data that do not read › they are taken along as they are, but where there are none; a whole copy of them can be used in their place": [
   "data_calendar",
   "data_delistings",
   "data_issues",

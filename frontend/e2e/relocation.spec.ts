@@ -363,13 +363,33 @@ test("with other jobs at work it says which it waits for; a disk that seems too 
 
 test.describe("data that do not read", () => {
   test.use({ allowConsole: [/status of 422/] });
-  test("a whole copy of them can be used in their place; nothing is copied or moved", async ({ page }) => {
+  test("they are taken along as they are, but where there are none; a whole copy of them can be used in their place", async ({ page }) => {
     const world = new World(page);
     world.broken = true;
+    world.folders[OLD] = { kind: "incomplete", why: "数据打不开了。〔后端〕" };
     world.folders["F:\\备份"] = { kind: "unused_copy", copy: { from: OLD, of_current: true, whole: true }, last_day: "2026-12-20" };
     await world.open();
     await world.choose();
-    await expect(note(page)).toContainText("现在的数据打不开，不能复制或移动。");
+    await expect(note(page)).toContainText("现在的数据打不开，会原样放过去，到了新位置也还是打不开。");
+    await expect(go(page, "开始复制")).toBeEnabled();
+    await go(page, "取消").click();
+    // The disk is not there, say.
+    world.folders[OLD] = { kind: "missing" };
+    let found = () => undefined as void;
+    const looked = new Promise<void>((ok) => (found = ok));
+    await page.route("**/api/folder_check", async (r) => {
+      if (r.request().postDataJSON().path === OLD) await looked;
+      await r.fallback();
+    });
+    await page.reload();
+    await go(page, "更改位置…").click();
+    // Nothing is offered before that is known.
+    await expect(note(page)).toHaveText("正在查看这个文件夹…");
+    await page.waitForTimeout(300);
+    await expect(note(page)).toHaveText("正在查看这个文件夹…");
+    found();
+    await expect(note(page)).toContainText("现在的位置上没有数据，不能复制或移动。");
+    await expect(card(page).locator(".loc-confirm").getByRole("button")).toHaveText(["‹ 重新选位置", "取消"]);
     await go(page, "取消").click();
     await world.choose("F:\\备份");
     await expect(note(page)).toHaveText(`这里有一份从 ${OLD} 复制来的完整数据（到 2026-12-20）。现在的数据打不开，可以直接改用它。`);

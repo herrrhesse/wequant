@@ -98,6 +98,22 @@ test("copied: every page has the data at the new place, the old one stays as it 
   expect(contents(to)).not.toEqual(before);
 });
 
+test("data that do not open are copied as they are: the same at the new place, and not open there either", async ({ page, moving: { data, to, open, start } }) => {
+  const [version] = readdirSync(join(data, "versions")).filter((name) => name.endsWith(".json"));
+  writeFileSync(join(data, "versions", version!), "{ 坏了");
+  const before = contents(data);
+  await open();
+  await expect(bar(page).getByRole("alert")).toContainText("数据打不开");
+  await start(to, "复制过去，旧位置保留");
+  await expect(said(page)).toContainText(`数据已复制到 ${to}`, SOON);
+  await expect(where(page)).toHaveText(to);
+  expect(contents(to)).toEqual(before);
+  expect(contents(data)).toEqual(before);
+  await page.reload();
+  await expect(where(page)).toHaveText(to);
+  await expect(bar(page).getByRole("alert")).toContainText("数据打不开");
+});
+
 test("moved on the same disk: the data is at the new place, and nothing at the old one", async ({ page, moving: { data, to, open, start } }) => {
   const before = contents(data);
   const first = await open();

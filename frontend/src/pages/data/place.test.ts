@@ -5,7 +5,7 @@ import { type Facts, innerOf, leftBehind, placeOf } from "./place.ts";
 
 const GB = 1024 ** 3;
 const check = (kind: FolderCheck["kind"], more: Partial<FolderCheck> = {}): FolderCheck => ({ path: "E:\\股票", kind, why: null, free_bytes: 120 * GB, data_bytes: null, has_dirs: false, ...more });
-const place = (chosen: FolderCheck, more: Partial<Facts> = {}) => placeOf({ chosen, inner: null, current: "D:\\WeQuant", last: "2026-12-23", broken: false, need: 3 * GB, ...more });
+const place = (chosen: FolderCheck, more: Partial<Facts> = {}) => placeOf({ chosen, inner: null, current: "D:\\WeQuant", here: check("app_data"), last: "2026-12-23", broken: false, need: 3 * GB, ...more });
 const copied = (of_current: boolean, whole: boolean, more: Partial<FolderCheck> = {}) =>
   check("unused_copy", { copy: { from: of_current ? "D:\\WeQuant" : "F:\\旧数据", of_current, whole }, data_bytes: 2 * GB, last_day: whole ? "2026-11-30" : undefined, ...more });
 const INNER = "E:\\股票\\wequant-data";
@@ -72,16 +72,28 @@ test("a copy never used: of the data in use it goes on, whole or not; another on
   assert.match(cut.note, /从 F:\\旧数据 复制来、没有做完的数据，不能用，也不能接着做。.*自己删掉/);
 });
 
-test("while the data in use do not read, none are copied or moved: only others that are whole can be used, their own copy too", () => {
-  const broken = { broken: true, last: null };
+test("data that do not open are taken along as they are; their own copy, where it is whole, is used instead", () => {
+  const broken = { broken: true, last: null, here: check("incomplete") };
   for (const chosen of [check("empty"), copied(true, false)]) {
-    assert.deepEqual(place(chosen, broken).modes, []);
-    assert.match(place(chosen, broken).note, /现在的数据打不开，不能复制或移动/);
+    assert.deepEqual(place(chosen, broken).modes, ["copy", "move"]);
+    assert.match(place(chosen, broken).note, /可用。现在的数据打不开，会原样放过去，到了新位置也还是打不开。$/);
   }
   const mine = place(copied(true, true), broken);
   assert.deepEqual(mine.modes, ["use"]);
   assert.equal(mine.note, "这里有一份从 D:\\WeQuant 复制来的完整数据（2.00 GB，到 2026-11-30）。现在的数据打不开，可以直接改用它。");
   assert.deepEqual(place(check("app_data"), broken).modes, ["use"]);
+});
+
+test("what the backend finds in the folder in use decides whether it can be put elsewhere: only where there are no data it cannot", () => {
+  const whole = { from: "F:\\旧数据", of_current: false, whole: true };
+  const goes = (here: FolderCheck | null) => place(check("empty"), { here, broken: true });
+  for (const here of [check("app_data"), check("incomplete"), check("unfinished_build"), check("unused_copy", { copy: whole }), null]) assert.deepEqual(goes(here).modes, ["copy", "move"], here?.kind);
+  for (const here of [check("missing"), check("empty"), check("other"), check("python_data"), check("unused_copy", { copy: { ...whole, whole: false } })]) {
+    assert.deepEqual(goes(here).modes, [], here.kind);
+    assert.match(goes(here).note, /^现在的位置上没有数据，不能复制或移动。要改用别处的数据/);
+  }
+  // Data elsewhere can be used all the same.
+  assert.deepEqual(place(check("app_data"), { here: check("missing"), broken: true }).modes, ["use"]);
 });
 
 test("the folder in use, or one in it, takes nothing; one that only begins with the same letters does", () => {

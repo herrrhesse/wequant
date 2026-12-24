@@ -2,6 +2,7 @@
 // move or copy as it goes, and what came of it. The Python version keeps its own (Location.tsx).
 import { useState } from "react";
 import { size } from "../../api/files";
+import type { FolderState } from "../../api/folderCheck";
 import { useFolderCheck } from "../../api/folders";
 import { finished, useJobs } from "../../api/jobs";
 import type { JobInfo, Relocated } from "../../api/types.gen";
@@ -27,6 +28,8 @@ const Path = ({ children }: { children: string }) => (
 export function MoveTo(props: {
   chosen: string;
   current: string;
+  /** The folder in use, as the backend sees it. */
+  here: FolderState;
   last: string | null;
   broken: boolean;
   need: number | null;
@@ -41,8 +44,8 @@ export function MoveTo(props: {
   const chosen = useFolderCheck(props.chosen);
   const inner = useFolderCheck(innerOf(chosen.check));
   const [wanted, setWanted] = useState<Mode | null>(null);
-  const known = chosen.check && (innerOf(chosen.check) === null || inner.check) ? chosen.check : null;
-  const place = known && placeOf({ ...props, chosen: known, inner: inner.check });
+  const known = chosen.check && props.here.ready && (innerOf(chosen.check) === null || inner.check) ? chosen.check : null;
+  const place = known && placeOf({ ...props, here: props.here.check, chosen: known, inner: inner.check });
   const at = known?.kind === "other" && inner.check?.kind === "unfinished_build" ? inner.check : known;
   const error = chosen.error ?? inner.error ?? props.error;
   const back = (

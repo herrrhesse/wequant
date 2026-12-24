@@ -16,8 +16,9 @@ export interface Facts {
   chosen: FolderCheck;
   /** The check of innerOf(chosen). */
   inner: FolderCheck | null;
-  /** The data folder in use, and the last day its data have. */
+  /** The data folder in use, its check (null where that cannot be made), and the last day its data have. */
   current: string;
+  here: FolderCheck | null;
   last: string | null;
   /** The data in use do not read. */
   broken: boolean;
@@ -55,18 +56,23 @@ const FALLBACK: Partial<Record<FolderCheck["kind"], string>> = {
   incomplete: "这里的 WeQuant 数据不完整，或者格式对不上，不能用。",
 };
 
+/** Whether the backend takes along what is in the folder in use: data that do not open too, as they are, for the disk may
+ * be failing. What cannot be told is the backend's to refuse. */
+const taken = (here: FolderCheck | null) =>
+  !here || ["app_data", "incomplete", "unfinished_build"].includes(here.kind) || (here.kind === "unused_copy" && here.copy?.whole === true);
+
 export function placeOf(facts: Facts): Place {
-  const { chosen, inner, current, last, broken, need } = facts;
+  const { chosen, inner, current, here, last, broken, need } = facts;
   const only = (note: string, modes: Mode[] = [], to = chosen.path): Place => ({ to, note, modes, goesOn: false, short: {} });
   if (chosen.path === current) return only("这就是现在的数据文件夹。");
   if (inside(chosen.path, current)) return only("新位置不能在现在的数据文件夹里面，请另选一个文件夹。");
   const free = chosen.free_bytes;
   const take = (note: string, to: string, goesOn: boolean, there: number): Place => {
-    if (broken) return only("现在的数据打不开，不能复制或移动。要改用别处的数据，请选有 WeQuant 数据的文件夹。");
+    if (!taken(here)) return only("现在的位置上没有数据，不能复制或移动。要改用别处的数据，请选有 WeQuant 数据的文件夹。");
     const short = need !== null && free !== null && free < need - there;
     return {
       to,
-      note,
+      note: broken ? `${note}现在的数据打不开，会原样放过去，到了新位置也还是打不开。` : note,
       modes: ["copy", "move"],
       goesOn,
       short: short
