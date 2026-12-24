@@ -1,7 +1,9 @@
 //! Moving and copying a data directory: whatever happens, one place is whole and is the one in use.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::rc::Rc;
 use std::time::Duration;
 
 use super::*;
@@ -377,6 +379,85 @@ fn a_copy_that_has_its_manifest_is_whole() {
             }
         }
     }
+}
+
+/// At every step once the new place is in use: a strategy as long as the one that was copied and of the same time, as
+/// a coarse clock has it, and a new one.
+#[test]
+fn what_is_saved_at_the_old_place_while_it_is_deleted_is_never_lost() {
+    let saved = [
+        ("strategies/s-1/1.json", "STRATEGY"),
+        ("strategies/s-9/1.json", "a new one"),
+    ];
+    for step in 0.. {
+        let world = World::new("saved-late");
+        let (from, settings) = (world.from(), world.dir.path().join("settings"));
+        let time = fs::metadata(from.join(saved[0].0)).unwrap().modified().unwrap();
+        let in_use = json!([world.to()]).to_string();
+        let (steps, old) = (Rc::new(Cell::new(0)), from.clone());
+        let taken = steps.clone();
+        MEANWHILE.set(Some(Box::new(move || {
+            if fs::read_to_string(&settings).unwrap() != in_use {
+                return;
+            }
+            if taken.replace(taken.get() + 1) == step {
+                saved.iter().for_each(|(path, text)| put(&old.join(path), text));
+                let file = fs::OpenOptions::new().write(true).open(old.join(saved[0].0)).unwrap();
+                file.set_modified(time).unwrap();
+            }
+        })));
+        let done = world.go(How::MoveByCopy).unwrap();
+        MEANWHILE.set(None);
+        if steps.get() <= step {
+            assert!(step > FILES.len(), "every file was deleted: {step}");
+            break;
+        }
+        for (path, text) in saved {
+            let (old, new) = (from.join(path), world.to().join(path));
+            let left = done.left_behind.contains(&old) && fs::read_to_string(old).unwrap() == text;
+            assert!(
+                left || fs::read_to_string(new).unwrap() == text,
+                "{path} at step {step}"
+            );
+        }
+    }
+}
+
+/// The folder is no data directory any more, then nothing is there that another program saves over.
+#[test]
+fn of_the_old_files_the_manifest_goes_first_and_what_is_saved_next() {
+    let world = World::new("order");
+    let (from, gone) = (world.from(), Rc::new(RefCell::new(Vec::new())));
+    let seen = gone.clone();
+    MEANWHILE.set(Some(Box::new(move || {
+        for (path, _) in FILES {
+            if !from.join(path).exists() && !seen.borrow().contains(&path) {
+                seen.borrow_mut().push(path);
+            }
+        }
+    })));
+    world.go(How::MoveByCopy).unwrap();
+    MEANWHILE.set(None);
+    let gone = gone.borrow();
+    assert_eq!(gone[0], "manifest.json");
+    let saved = ["settings.json", "strategies/s-1/1.json", "strategies/s-1/meta.json"];
+    assert_eq!(BTreeSet::from_iter(&gone[1..4]), BTreeSet::from_iter(&saved));
+    assert_eq!(gone.len(), FILES.len());
+}
+
+/// Everyone would have to wait for it.
+#[test]
+fn a_move_that_goes_on_with_a_copy_does_not_try_a_new_name() {
+    let world = World::new("no-name");
+    assert!(cut_after(SOME, || world.go(How::Copy)).is_none());
+    let mut answers = Vec::new();
+    let mut app = world.app(Box::new(|_| true));
+    app.meanwhile = Box::new(|done| {
+        answers.push(done);
+        Ok(())
+    });
+    world.go_with(How::Move, app).unwrap();
+    assert_eq!(answers, [true], "once, for the copy");
 }
 
 /// Its own files, by which it knows them.

@@ -102,10 +102,10 @@ pub fn relocate(from: &Path, to: &Path, moving: bool, host: &mut dyn Host) -> Re
         renamed: false,
         left_behind: Vec::new(),
     };
-    if moving {
-        if fs::symlink_metadata(from).at(from)?.is_symlink() {
-            return Err(Error::Linked { path: from.into() });
-        }
+    if moving && fs::symlink_metadata(from).at(from)?.is_symlink() {
+        return Err(Error::Linked { path: from.into() });
+    }
+    if moving && copy_of(to)?.is_none() {
         let there = to.exists();
         let switched = host.switch(&mut || rename(from, to, &mut lock));
         if switched.is_err() && is_gone(from) {
@@ -422,17 +422,13 @@ impl Copy {
     }
 
     /// Delete the old files that are still as they were copied, manifest.json first: the folder is no data directory
-    /// any more. What stays.
+    /// any more. Then what another program may still save there. What stays.
     fn clear(self, lock: Option<WriteLock>) -> Vec<PathBuf> {
         let mut found = listed(&self.from).unwrap_or_default();
-        found.sort_by_key(|(path, _)| path != Path::new(MANIFEST));
-        for (path, about) in found {
-            let copied = self
-                .taken
-                .get(&path)
-                .is_some_and(|taken| taken.found == Found::of(&about));
-            if copied || is_passing(&path) && path != Path::new(WRITE_LOCK) {
-                cut_here();
+        found.sort_by_key(|(path, _)| (path != Path::new(MANIFEST), !is_in(path, &SAVED)));
+        for (path, _) in found {
+            cut_here();
+            if self.is_as_copied(&path) || is_passing(&path) && path != Path::new(WRITE_LOCK) {
                 let _ = fs::remove_file(self.from.join(&path)); // Windows: open somewhere, so it stays
                 if path == Path::new(MANIFEST) {
                     let _ = sync_dir(&self.from); // before any other
@@ -445,6 +441,17 @@ impl Copy {
         cut_here();
         let left = listed(&self.from).unwrap_or_default().into_iter();
         left.map(|(path, _)| self.from.join(path)).collect()
+    }
+
+    /// Whether the old file is the one that was copied, now. What is saved may be as long as before, and within the
+    /// same tick of the disk's clock, which is two seconds on some: it is read.
+    fn is_as_copied(&self, path: &Path) -> bool {
+        let Some(taken) = self.taken.get(path) else {
+            return false;
+        };
+        let old = self.from.join(path);
+        fs::symlink_metadata(&old).is_ok_and(|about| Found::of(&about) == taken.found)
+            && (!is_in(path, &SAVED) || digest(&old).is_ok_and(|now| now == taken.sha256))
     }
 }
 
