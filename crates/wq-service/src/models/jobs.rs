@@ -33,7 +33,8 @@ pub struct JobInfo {
     /// A code of labels.job_kinds.
     pub kind: String,
     pub state: JobState,
-    /// The data root it works on, as setup_status writes it; it stays there when another one is chosen.
+    /// The data root it works on, as setup_status writes it; it stays there when another one is chosen, and goes along
+    /// when data_relocate puts that one somewhere else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-optional" = true))]
     pub home: Option<String>,
@@ -44,6 +45,11 @@ pub struct JobInfo {
     pub data_version_name: Option<String>,
     /// Place in the queue, 1 = next to start; null unless queued.
     pub position: Option<i64>,
+    /// Whether jobs_cancel still stops it: not while it writes a version or takes another place of the data into use.
+    /// Left out once it has finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub cancellable: Option<bool>,
     /// Done, from 0 to 1.
     pub fraction: f64,
     /// A code of labels.job_stages; its template filled from params is text.

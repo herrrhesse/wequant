@@ -3,11 +3,13 @@
 use std::sync::Arc;
 
 use super::folder_check::shown;
-use super::homes;
+use super::{homes, relocate};
 use crate::error::{Closed, closed, usage};
 use crate::jobs::{self, Queue, job_info};
 use crate::json::{JsonValue, Object};
-use crate::models::{ErrorBody, ErrorDetail, JobInfo, JobList, JobRef, JobStartRequest, JobState, JobsListRequest};
+use crate::models::{
+    ErrorBody, ErrorDetail, JobInfo, JobKind, JobList, JobRef, JobStartRequest, JobState, JobsListRequest,
+};
 use crate::operations::{self, Answer, Operation, not_ported};
 use crate::types::Exit;
 use crate::{Context, pyjson, validate};
@@ -22,6 +24,9 @@ pub fn jobs_start(request: JobStartRequest, context: &Context) -> Answer<JobInfo
         .map_or(operations::ported as jobs::Find, |queue| queue.find);
     let operation = find(kind).ok_or_else(|| not_ported(kind))?;
     let queue = queue(context)?;
+    if request.kind == JobKind::DataRelocate {
+        relocate::not_given(context)?;
+    }
     let request = checked(operation, request.request)?;
     let (home, _) = homes::home(context)?;
     let named = shown(&home);

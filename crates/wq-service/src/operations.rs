@@ -110,6 +110,7 @@ operations! {
     data_index_bars: IndexBarsRequest => IndexBars = ops::index_bars::data_index_bars;
     data_update: UpdateRequest => UpdateResult = ops::update::data_update;
     data_use_home: UseHomeRequest => HomeSwitched = ops::homes::data_use_home;
+    data_relocate: RelocateRequest => Relocated = ops::relocate::data_relocate;
     setup_status: SetupStatusRequest => SetupStatus = ops::homes::setup_status;
     setup_save: SetupSaveRequest => SetupStatus = ops::homes::setup_save;
     data_build_estimate: BuildEstimateRequest => BuildEstimate = ops::build::data_build_estimate;
@@ -208,7 +209,6 @@ pub const UNTYPED: &[&str] = &[
     "data_pin_version",
     "data_export",
     "data_import",
-    "data_relocate",
     "fs_places",
     "fs_list",
     "fs_mkdir",

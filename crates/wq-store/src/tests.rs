@@ -30,6 +30,8 @@ thread_local! {
     /// Makes every sync_dir of the thread fail, as some network drives do.
     pub(crate) static NO_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// A path's end whose rename is refused to the thread, after it was done or not at all.
+    /// The disk gives no file a second name.
+    pub(crate) static NO_LINKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(crate) static REFUSED: std::cell::Cell<Option<(&'static str, bool)>> = const { std::cell::Cell::new(None) };
     /// How many more files the thread's clean-ups delete before they stop, as if the power went.
     static LIVES: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };

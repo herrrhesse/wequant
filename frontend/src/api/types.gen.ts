@@ -96,6 +96,7 @@ export interface ServiceModels {
   FolderCheckRequest?: FolderCheckRequest;
   FolderOut?: FolderOut;
   FolderRequest?: FolderRequest;
+  FolderSize?: FolderSize;
   FormatRequest?: FormatRequest;
   Formatted?: Formatted;
   FormattedFormula?: FormattedFormula;
@@ -149,6 +150,7 @@ export interface ServiceModels {
   Labels?: Labels;
   LabelsRequest?: LabelsRequest;
   LayerState?: LayerState;
+  LeftFile?: LeftFile;
   LevelCounts?: LevelCounts;
   Listing?: Listing;
   Made?: Made;
@@ -287,6 +289,7 @@ export interface ServiceModels {
   UnreadablePool?: UnreadablePool;
   UnreadableStrategy?: UnreadableStrategy;
   UnreadableVersion?: UnreadableVersion;
+  UnusedCopy?: UnusedCopy;
   UpdateRequest?: UpdateRequest;
   UpdateResult?: UpdateResult;
   UsageRequest?: UsageRequest;
@@ -1394,6 +1397,21 @@ export interface StorageUsage {
    * All of it.
    */
   free: number;
+  /**
+   * The whole data root, the downloads and what the user put there too: what data_relocate takes along. In
+   * storage_usage's answer; left out where that cannot be counted: a folder does not list, or something is a link.
+   */
+  folder?: FolderSize | null;
+}
+/**
+ * How much a folder holds (the App's own model).
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "FolderSize".
+ */
+export interface FolderSize {
+  files: number;
+  bytes: number;
 }
 /**
  * Clean up now: versions, runs over the limit and panels, as cleanup keeps them.
@@ -2951,13 +2969,14 @@ export interface FolderCheck {
   path: string;
   /**
    * missing, empty and unfinished_build (a first build that a data_build goes on with): data_use_home takes it with
-   * empty_ok; app_data: data_use_home takes it; python_data, incomplete and other: data_use_home refuses it
+   * empty_ok; app_data: data_use_home takes it; unused_copy (made by data_relocate and never used, see copy):
+   * data_use_home takes it once it is whole; python_data, incomplete and other: data_use_home refuses it
    * (python_data_root, data_root_incomplete, not_empty).
    */
-  kind: "missing" | "empty" | "app_data" | "python_data" | "incomplete" | "unfinished_build" | "other";
+  kind: "missing" | "empty" | "app_data" | "python_data" | "incomplete" | "unfinished_build" | "unused_copy" | "other";
   /**
-   * Why data_use_home refuses the folder, as its refusal says it: for python_data, incomplete and other; null
-   * otherwise.
+   * Why data_use_home refuses the folder, as its refusal says it: for python_data, incomplete, other and an
+   * unused_copy that is not whole; null otherwise.
    */
   why: string | null;
   /**
@@ -2965,9 +2984,13 @@ export interface FolderCheck {
    */
   free_bytes: number | null;
   /**
-   * Bytes the folder's files take, for app_data; null otherwise or when unknown.
+   * Bytes the folder's files take, for app_data and unused_copy; null otherwise or when unknown.
    */
   data_bytes: number | null;
+  /**
+   * The last trading day of the data, for app_data and a whole unused_copy; left out otherwise.
+   */
+  last_day?: string | null;
   /**
    * The folder holds folders.
    */
@@ -2988,6 +3011,10 @@ export interface FolderCheck {
    * For unfinished_build: what the list of stocks was to be called; left out also when none was given.
    */
   pool_name?: string | null;
+  /**
+   * For unused_copy: whose it is, and how far it came; left out otherwise.
+   */
+  copy?: UnusedCopy | null;
 }
 /**
  * A file of a data root that does not read, and what that stops.
@@ -3004,6 +3031,26 @@ export interface UnreadableFile {
    * What it stops and what to do, in Chinese.
    */
   hint: string;
+}
+/**
+ * A copy of a data root that was never used.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "UnusedCopy".
+ */
+export interface UnusedCopy {
+  /**
+   * The data root it was copied from.
+   */
+  from: string;
+  /**
+   * That is the data root in use now: data_relocate into this folder goes on with the copy.
+   */
+  of_current: boolean;
+  /**
+   * Every file was copied and compared.
+   */
+  whole: boolean;
 }
 /**
  * Look at a folder before choosing it as the data root.
@@ -3803,7 +3850,8 @@ export interface JobInfo {
   kind: string;
   state: "queued" | "running" | "succeeded" | "failed" | "cancelled";
   /**
-   * The data root it works on, as setup_status writes it; it stays there when another one is chosen.
+   * The data root it works on, as setup_status writes it; it stays there when another one is chosen, and goes along
+   * when data_relocate puts that one somewhere else.
    */
   home?: string | null;
   /**
@@ -3821,6 +3869,11 @@ export interface JobInfo {
    * Place in the queue, 1 = next to start; null unless queued.
    */
   position: number | null;
+  /**
+   * Whether jobs_cancel still stops it: not while it writes a version or takes another place of the data into use.
+   * Left out once it has finished.
+   */
+  cancellable?: boolean | null;
   /**
    * Done, from 0 to 1.
    */
@@ -3947,6 +4000,24 @@ export interface Relocated {
    * After a move, files of the old folder that could not be removed (the data is safe in the new one).
    */
   left_behind: string[];
+  /**
+   * The files of left_behind, each with how it compares with the new place; left out without any.
+   */
+  left_files?: LeftFile[];
+}
+/**
+ * A file that a move left at the old place (the App's own model).
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "LeftFile".
+ */
+export interface LeftFile {
+  path: string;
+  /**
+   * same: the new place has the same, and the old one could not be deleted, or a power cut came first; not_copied:
+   * the new place does not have it; changed: one of the two was changed since it was copied.
+   */
+  why: "same" | "not_copied" | "changed";
 }
 /**
  * The version made from the user's files.

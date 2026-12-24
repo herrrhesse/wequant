@@ -29,14 +29,19 @@ use crate::types::Exit;
 /// The data versions kept, each with its roles, and what is wrong with one that cannot be used.
 pub fn data_versions(_: KeptVersionsRequest, context: &Context) -> Answer<KeptVersions> {
     let (home, _) = home(context)?;
-    let mut m = manifest(&home)?;
+    settled(&home, |m| kept_versions(&home, m))
+}
+
+/// What read finds by manifest.json, once that is the same before and after: a version it read of may go meanwhile.
+fn settled<T>(home: &Path, mut read: impl FnMut(&Manifest) -> T) -> Answer<T> {
+    let mut m = manifest(home)?;
     loop {
-        let found = kept_versions(&home, &m);
-        let since = manifest(&home)?;
+        let found = read(&m);
+        let since = manifest(home)?;
         if since == m {
             return Ok(found);
         }
-        m = since; // a new version came meanwhile, and one read here may have gone
+        m = since;
     }
 }
 
@@ -317,6 +322,33 @@ fn busy() -> ErrorBody {
         Exit::Locked,
         "store_busy",
         "a background job of this data has not finished".into(),
-        "有更新、补历史或扩大范围的任务还没有做完，排队的也算。请等它做完，或者先取消它".into(),
+        "有更新、补历史、扩大范围或者换位置的任务还没有做完，排队的也算。请等它做完，或者先取消它".into(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::files::tests::folder;
+
+    /// An update that ends meanwhile may delete a version that was read of.
+    #[test]
+    fn what_is_read_while_a_version_is_committed_is_read_again() {
+        let root = folder("versions-settled");
+        std::fs::create_dir_all(&root).unwrap();
+        let commit = |id: u64| {
+            let manifest = serde_json::to_string(&Manifest::new(id, id.checked_sub(1))).unwrap();
+            std::fs::write(root.join("manifest.json"), manifest).unwrap();
+        };
+        commit(5);
+        let mut reads = 0;
+        let found = settled(&root, |m| {
+            reads += 1;
+            if reads == 1 {
+                commit(6);
+            }
+            m.current
+        });
+        assert_eq!((found, reads), (Ok(6), 2));
+    }
 }

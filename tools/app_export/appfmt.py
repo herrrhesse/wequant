@@ -402,6 +402,12 @@ def _remembered(root: Path, before: dict | None, after: dict) -> dict:
 # ------------------------------------------------------------ writing
 
 
+def in_use(root: Path) -> None:
+    """Take away the mark of a copy (crates/wq-store's relocate), under the write lock: what is written from now on is
+    never copied over."""
+    (root / "relocating.json").unlink(missing_ok=True)
+
+
 class Writer:
     """The single writer of an App data directory, as crates/wq-store's Writer: holds the write lock until commit or
     close, cleans up what an interrupted commit left, keeps the versions the manifest's roles name (current, previous,
@@ -418,6 +424,7 @@ class Writer:
         try:  # a directory it cannot read (another format) is left as it is, unlocked
             self.manifest = read_manifest(self.root)
             self.base = read_version(self.root, self.manifest["current"]) if self.manifest else None
+            in_use(self.root)
             collect(self.root, self.manifest)
         except BaseException:
             self.close()

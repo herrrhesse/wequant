@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::error::{At, Error, Result};
+use crate::relocate;
 
 pub(crate) const WRITE_LOCK: &str = ".lock";
 pub(crate) const READERS: &str = "readers";
@@ -17,8 +18,16 @@ pub struct WriteLock {
 }
 
 impl WriteLock {
-    /// Take the lock of root, waiting up to timeout; Error::Locked when another writer keeps it.
+    /// Take the lock of root to write there, waiting up to timeout; Error::Locked when another writer keeps it. What
+    /// was copied there counts as used from now on: no copy goes over it (crate::relocate).
     pub fn acquire(root: &Path, timeout: Duration) -> Result<WriteLock> {
+        let lock = WriteLock::take(root, timeout)?;
+        relocate::in_use(root)?;
+        Ok(lock)
+    }
+
+    /// As [`WriteLock::acquire`], but only to keep writers out.
+    pub(crate) fn take(root: &Path, timeout: Duration) -> Result<WriteLock> {
         let path = root.join(WRITE_LOCK);
         let file = open_rw(&path)?;
         let deadline = Instant::now() + timeout;

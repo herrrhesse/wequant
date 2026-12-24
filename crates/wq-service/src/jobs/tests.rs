@@ -103,6 +103,15 @@ fn fresh(name: &str) -> (PathBuf, Context) {
     (base, app)
 }
 
+/// The same App, with the data root as its default: data_relocate is refused where it is named.
+fn unnamed(app: Context) -> Context {
+    Context {
+        default_home: app.home.clone(),
+        home: None,
+        ..app
+    }
+}
+
 fn queue(app: &Context) -> &Arc<Queue> {
     app.jobs.as_ref().unwrap()
 }
@@ -284,6 +293,7 @@ fn a_failed_job_answers_as_its_operation_does_and_says_why() {
 #[test]
 fn a_job_whose_operation_panics_fails_and_the_next_one_runs() {
     let (_, app) = fresh("jobs-panic");
+    let app = unnamed(app);
     let (id, next) = (start(&app, "data_relocate"), start(&app, "data_update"));
     let job = ended(&app, id);
     assert_eq!(
@@ -385,6 +395,37 @@ fn closing_interrupts_every_job_and_takes_no_more() {
     assert!(queue(&app).unfinished().is_empty());
     let refused = call_in(&app, "jobs_start", json!({"kind": "data_update"})).unwrap_err();
     assert_eq!(refused["detail"][0]["hint"], CLOSING);
+}
+
+/// A page offers to cancel it only while that does something, and hears of each change.
+#[test]
+fn a_job_can_be_cancelled_until_it_writes_a_version_or_is_to_stop() {
+    let _alone = LISTENS.lock().unwrap_or_else(PoisonError::into_inner);
+    let told: Arc<Mutex<Vec<JobInfo>>> = Arc::default();
+    let heard = told.clone();
+    events::listen(Box::new(move |job| {
+        if job.home.as_deref() == Some("cancellable") {
+            heard.lock().unwrap().push(job.clone());
+        }
+    }));
+    let (_, app) = fresh("jobs-cancellable");
+    let waits = start(&app, "data_build");
+    let writes = queue(&app).submit(&COMMITS, Object::new(), app.clone(), "cancellable".into());
+    let writes = writes.unwrap().id;
+    assert_eq!(at(&app, waits, "build_stocks")["cancellable"], json!(true));
+    assert_eq!(cancel(&app, waits)["cancellable"], json!(false));
+    until(&app, writes, |_| {
+        told.lock().unwrap().iter().any(|job| job.stage == "done")
+    });
+    events::stop_listening();
+
+    let mut told = told.lock().unwrap().clone();
+    told.sort_by_key(|job| job.seq);
+    let mut cancellable: Vec<Option<bool>> = told.iter().map(|job| job.cancellable).collect();
+    cancellable.dedup();
+    assert_eq!(cancellable, [Some(true), Some(false), Some(true), None]);
+    let at_once = |job: &JobInfo| job.cancellable == Some(false) && job.stage != "own_commit";
+    assert!(told.iter().any(at_once), "only its next stage tells");
 }
 
 /// Its 0.8 seconds outlast the 0.5 a job is given to stop, which start anew once it is written.
@@ -659,7 +700,7 @@ fn a_stage_says_how_far_it_is_and_how_long_it_takes() {
 }
 
 /// Kept by a test that listens: the listener is the process's.
-static LISTENS: Mutex<()> = Mutex::new(());
+pub(crate) static LISTENS: Mutex<()> = Mutex::new(());
 
 #[test]
 fn every_change_is_told_and_success_only_once_the_result_can_be_read() {
@@ -1034,6 +1075,7 @@ fn history_goes_on_after_the_last_of_several_updates() {
 #[test]
 fn an_update_goes_ahead_of_waiting_history_and_of_no_other_job() {
     let (_, app) = fresh("jobs-ahead");
+    let app = unnamed(app);
     let build = start(&app, "data_build");
     at(&app, build, "build_stocks");
     let (relocation, history, last) = (

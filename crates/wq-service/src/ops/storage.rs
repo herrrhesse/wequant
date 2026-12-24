@@ -9,14 +9,15 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use wq_store::Error;
+use wq_store::relocate::size;
 
 use super::data::{damaged, incomplete};
 use super::homes::home;
 use crate::error::{Closed, closed, not_written, usage};
 use crate::folders::{self, Holds};
 use crate::models::{
-    Cleanup, CleanupRequest, ErrorBody, ErrorDetail, SettingsOut, SettingsRequest, SettingsUpdate, StorageUsage,
-    UsageRequest,
+    Cleanup, CleanupRequest, ErrorBody, ErrorDetail, FolderSize, SettingsOut, SettingsRequest, SettingsUpdate,
+    StorageUsage, UsageRequest,
 };
 use crate::operations::Answer;
 use crate::root_settings::{self, NotChanged};
@@ -68,7 +69,14 @@ pub fn settings_update(request: SettingsUpdate, context: &Context) -> Answer<Set
 /// How much the current data and the other versions take, the archive's limit, and what a clean-up would free.
 pub fn storage_usage(_: UsageRequest, context: &Context) -> Answer<StorageUsage> {
     let (home, _) = home(context)?;
-    used(&home, "没有统计")
+    let folder = size(&home).ok().map(|(files, bytes)| FolderSize {
+        files: files as i64,
+        bytes: bytes as i64,
+    });
+    Ok(StorageUsage {
+        folder,
+        ..used(&home, "没有统计")?
+    })
 }
 
 /// Remove what no version needs any more (only count with dry_run, by the same list); the usage before and after.
@@ -108,6 +116,7 @@ fn used(home: &Path, undone: &str) -> Answer<StorageUsage> {
         free_cache: 0,
         free_runs: 0,
         free,
+        folder: None,
     })
 }
 
