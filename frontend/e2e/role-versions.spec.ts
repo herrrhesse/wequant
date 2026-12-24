@@ -37,6 +37,8 @@ interface Given {
   status?: { version: KeptVersion; from: RolledBackFrom | null } | "broken";
   /** There are days to update. */
   due?: boolean;
+  /** The data status is answered this many ms later: after everything else, so nothing else draws the page again. */
+  statusLast?: number;
 }
 const BROKEN = "这里的数据版本记录读不出来。〔后端〕";
 
@@ -56,6 +58,7 @@ async function app(page: Page, given: Given, jobs: Job[] = []) {
     return r.fulfill({ json: { ...NOTHING, ...given.would } });
   });
   await page.route("**/api/data_status", async (r) => {
+    if (given.statusLast) await new Promise((ok) => setTimeout(ok, given.statusLast));
     if (given.status === "broken") return r.fulfill({ status: 422, json: refusal(2, "USAGE", "data_root_incomplete", BROKEN) });
     const status = await (await r.fetch()).json();
     const { version: v, from } = given.status ?? { version: NOW, from: null };
@@ -168,8 +171,10 @@ test("what an update cut short did is not said of the data gone back to; that th
   Object.assign(jobs[0]!, { state: "succeeded", stage: "done", fraction: 1, ended_at: "2026-12-24T10:00:00Z" });
   await expect(bar.getByText(LEFT, { exact: true })).toBeVisible();
   await button(page, WATCHED, "退回到这一版").click();
+  given.statusLast = 1000;
   await question(page).getByRole("button", { name: "退回到 20261218.1" }).click();
   await expect(notice(page)).toBeVisible();
+  given.statusLast = 0;
   for (const at of ["", "#/"]) {
     if (at) await page.goto(at);
     await expect(update).toBeEnabled();

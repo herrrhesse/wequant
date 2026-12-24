@@ -11,7 +11,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { useAppBackend } from "../api/app";
 import { unread, useCall, useCallMutation } from "../api/client";
-import { current, finished, isOver, justEnded, useJob, useJobs, useOver, useOwnJob, useReadAgain, useReadEachPiece, useStoppedFor } from "../api/jobs";
+import { current, finished, useJob, useJobs, useJustEnded, useOver, useOwnJob, useReadAgain, useReadEachPiece, useStoppedFor } from "../api/jobs";
 import { about, fillYears } from "./JobBar";
 import { useNewDays } from "../api/newDays";
 import type { JobInfo, UpdateResult } from "../api/types.gen";
@@ -41,11 +41,11 @@ function heldBy(own: JobInfo | null, elsewhere: JobInfo[]): string {
   return "";
 }
 
-/** The newest update of these jobs, when it is one that ended since the page was loaded, did something and left days to
+/** The newest update of these jobs, when it did something and is news: it ended since the page was loaded and left days to
  * be had. One that failed or was cancelled with nothing saved is said only where it was started. */
-function updatedLast(jobs: JobInfo[]): JobInfo | null {
+function updatedLast(jobs: JobInfo[], news: (update: JobInfo) => boolean): JobInfo | null {
   const newest = jobs.filter((j) => j.kind === "data_update").reduce<JobInfo | null>((a, j) => (!a || j.id > a.id ? j : a), null);
-  return newest?.state === "succeeded" && justEnded(newest) && !isOver(newest) ? newest : null;
+  return newest?.state === "succeeded" && news(newest) ? newest : null;
 }
 
 export function StatusBar({ right }: { right?: ReactNode }) {
@@ -75,8 +75,9 @@ export function StatusBar({ right }: { right?: ReactNode }) {
   const left = useStoppedFor(jobs.data?.jobs, here);
   const s = status.data;
   const gone = s?.rolled_back_from ?? null;
-  useOver(mine, s?.update_due, gone?.id ?? null);
-  const cut = s?.update_due ? updatedLast(mine) : null;
+  const justEnded = useJustEnded();
+  const isOver = useOver(mine, s?.update_due, gone?.id ?? null);
+  const cut = s?.update_due ? updatedLast(mine, (j) => justEnded(j) && !isOver(j)) : null;
   const job = useOwnJob(s?.update_due && started && isOver(started) ? null : started, running?.id ?? left?.update.id ?? cut?.id ?? null, here) ?? running;
   useReadEachPiece(job);
   const result = useCall("jobs_result", job?.state === "succeeded" && job.kind === "data_update" ? { id: job.id } : null);

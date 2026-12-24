@@ -75,6 +75,9 @@ test("a version that does not read says when it goes, and can only lose the user
   assert.match(sentencesOf(used, broken)[1]!, /^也可能只是暂时读不到.*还是不行，就退回到下面的一版。$/);
   assert.match(sentencesOf(used, list([used]))[1]!, /可以先关掉 WeQuant 再打开看看。$/);
   assert.deepEqual(broken.versions.map((v) => actionsOf(v, broken).map((a) => a.label)), [["退回到这一版"], ["退回到这一版"], []]);
+  // Neither reads: the mark stays too, until there are data in use that do.
+  const marked = bad(["reliable"], { reliable_by: "user" });
+  assert.deepEqual(actionsOf(marked, list([marked, used])), []);
 });
 
 test("why there is no reliable version: one reason, and only then", () => {
