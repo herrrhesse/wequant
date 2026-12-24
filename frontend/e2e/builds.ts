@@ -15,6 +15,11 @@ interface Apps {
   fresh: string;
   /** Opens the App, or opens it again once it is closed. home: the folder in use at first, data when not given. */
   open: (home?: string) => ReturnType<typeof openApp>;
+  /** The stand-in ends, and what is open cannot reach it any more. */
+  cutOff: () => Promise<unknown>;
+  /** Another one in its place, for what is opened from then on, with the same market; until: the last day it has prices
+   * of, one of the last five it trades on, today when not given. */
+  another: (until?: string) => Promise<void>;
 }
 /** source: whether this wq is told of the stand-in; without, it is told of no server at all. stocks: how many the market
  * has, a third of them in each index: so many that a job can be stopped halfway. */
@@ -25,14 +30,20 @@ export const test = base.extend<{ source: boolean; stocks: number; apps: Apps }>
     const own = ownFolder(`build-${info.testId}`);
     const [data, fresh] = [join(own, "data"), join(own, "新的数据")];
     cpSync(process.env.WQ_RUST_APP_FRESH ?? "", data, { recursive: true });
-    const market = await standIn("--stocks", `${stocks}`);
+    const start = (until?: string) => standIn("--stocks", `${stocks}`, ...(until ? ["--until", until] : []));
+    let market = await start();
+    const cutOff = () => market.end();
+    const another = async (until?: string) => {
+      await cutOff();
+      market = await start(until);
+    };
     const opened: Awaited<ReturnType<typeof openApp>>[] = [];
     const open = async (home = data) => {
       const app = await openApp(own, { home: opened.length ? undefined : home, source: source ? market.address : null });
       opened.push(app);
       return app;
     };
-    await use({ own, data, fresh, open });
+    await use({ own, data, fresh, open, cutOff, another });
     await page.goto("about:blank"); // what it still asks for would be refused once the App is closed, and Chrome logs that
     for (const app of opened) await app.close();
     await market.end();
