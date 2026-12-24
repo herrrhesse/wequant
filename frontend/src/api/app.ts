@@ -1,5 +1,5 @@
 // Which backend answers: the desktop app's (Rust) or the Python version's. They have the same operations, but the app
-// decides on data problems by itself: it has none that wait for the user.
+// decides on data problems by itself, so none wait for the user, and it keeps the data versions by their roles.
 import { unread, useCall } from "./client";
 import { IPC } from "./transport";
 

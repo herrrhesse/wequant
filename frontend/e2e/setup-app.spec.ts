@@ -10,6 +10,7 @@
 // WQ_SHOTS=<folder> saves a screenshot of each case there.
 import type { Page } from "@playwright/test";
 import { join } from "node:path";
+import { noVersions } from "./backend";
 import { expect, test, withApi } from "./fixtures";
 import { doesNotNeed } from "./notNeeded";
 
@@ -58,6 +59,7 @@ interface Seen {
 
 /** The fake app, before the page's scripts: a first run whose data folder is HOME, not made yet. */
 async function fakeApp(page: Page, setup: Setup) {
+  await noVersions(page);
   await page.addInitScript(
     ({ setup, home }) => {
       localStorage.setItem("wequant.transport", "ipc");

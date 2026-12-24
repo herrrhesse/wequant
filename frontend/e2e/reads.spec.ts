@@ -3,7 +3,7 @@
 // taken from the page itself, so a read added later has to be named here too, with where its failure is said or why it
 // need not be.
 import type { APIRequestContext, Page, Route } from "@playwright/test";
-import { asPython } from "./backend";
+import { asApp, asPython } from "./backend";
 import { expect, test, withApi } from "./fixtures";
 
 test.skip(!withApi, "needs the API");
@@ -32,6 +32,8 @@ interface Read {
   name: string;
   /** The page needs a run of each of the first n strategies. */
   runs?: 1 | 2;
+  /** As the desktop app has the page; else as the Python version has it, which reads one more: the data problems. */
+  app?: true;
   at: (ids: Ids) => string;
   /** What is opened on the page. */
   act?: (page: Page) => Promise<void>;
@@ -88,6 +90,13 @@ const PAGES: Read[] = [
     silent: { formula_vocab: "a column is then shown by its code", fs_list: "the disk's free space is left out", folder_check: "the disk's free space is left out" },
   },
   {
+    name: "数据 in the App",
+    app: true,
+    at: () => "#/data",
+    says: { data_versions: part("版本历史") },
+    silent: Object.fromEntries(["storage_usage", "storage_cleanup", "data_issues", "data_calendar", "data_delistings", "formula_vocab", "fs_list", "folder_check"].map((op) => [op, "said as in the Python version, above"])),
+  },
+  {
     name: "个股",
     runs: 1,
     at: (x) => `#/stock/600030.SH?run=${x.run}`,
@@ -119,7 +128,7 @@ for (const p of PAGES) {
     // In the test, not before all of them: e2e/ops.json then lists these operations for it (fixtures.ts).
     if (p.runs) ids.run = await backtest(request, ids.own);
     if (p.runs === 2) ids.otherRun = await backtest(request, ids.other);
-    await asPython(page); // which reads one more, the data problems
+    await (p.app ? asApp(page) : asPython(page));
     await page.addInitScript((id) => localStorage.setItem("wequant.follow", JSON.stringify([id])), ids.own);
     const asked = new Set<string>();
     page.on("request", (r) => {
@@ -144,7 +153,7 @@ for (const p of PAGES) {
       expect((await none(page)).filter((x) => !usual.has(x) && !/没有(读|算)出来/.test(x)), op).toEqual([]);
       // Nor empty brackets where a name would be.
       await expect(page.locator("main"), op).not.toContainText("（）");
-      await page.unroute(`**/api/${op}`);
+      await page.unroute(`**/api/${op}`, fail); // not what makes it the one version or the other
     }
   });
 }
