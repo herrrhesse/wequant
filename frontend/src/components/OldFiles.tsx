@@ -6,6 +6,7 @@ import { useCall } from "../api/client";
 import { newest, useJobs } from "../api/jobs";
 import type { JobInfo, LeftFile, Relocated } from "../api/types.gen";
 import { closedMoves, closeMove } from "../local";
+import { toLookAt } from "../pages/data/place";
 import { href, useRoute } from "../router";
 
 /** The move whose files in the old folder are still to be said, while the data are where it took them. */
@@ -23,7 +24,7 @@ export function OldFiles() {
   const left = useOldFiles();
   if (useRoute().page === "data" || !left) return null;
   const { job, moved, files } = left;
-  const look = files.filter((f) => f.why !== "same").length;
+  const look = files.filter(toLookAt).length;
   return (
     <section className="old-version" aria-label="旧位置还有文件">
       <strong>

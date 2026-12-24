@@ -105,11 +105,16 @@ export function placeOf(facts: Facts): Place {
   }
 }
 
+/** Whether a file that a move left in the old folder is to be looked at before it is deleted: also one with a reason that
+ * is not known here. */
+export const toLookAt = ({ why }: LeftFile): boolean => why !== "same" && why !== "half_written";
+
 /** Of the files a move left in the old folder: those to be looked at first (look), then those that can be deleted. */
 export function leftBehind(files: readonly LeftFile[]): { text: string; look: boolean; paths: string[] }[] {
-  const of = (same: boolean) => files.filter((f) => (f.why === "same") === same).map((f) => f.path);
+  const of = (part: (file: LeftFile) => boolean) => files.filter(part).map((f) => f.path);
   return [
-    { text: "，新位置里没有，或者和那里的不同：请先看一下再删", look: true, paths: of(false) },
-    { text: "，新位置里都有一样的，可以放心删掉", look: false, paths: of(true) },
+    { text: "，新位置里没有，或者和那里的不同：请先看一下再删", look: true, paths: of(toLookAt) },
+    { text: "，新位置里都有一样的，可以放心删掉", look: false, paths: of((f) => f.why === "same") },
+    { text: "，是没有存完的临时文件，可以放心删掉", look: false, paths: of((f) => f.why === "half_written") },
   ].filter((part) => part.paths.length > 0);
 }

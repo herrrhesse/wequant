@@ -160,6 +160,7 @@ test("a copy, the default: how far it is, stopped until it switches, and then ev
 test("a move uses the new folder before it has deleted the old files: the page has it by then, and says at the end what is left and why", async ({ page }) => {
   const world = new World(page);
   world.result.left_files = [
+    { path: `${OLD}\\pools\\.wequant-12.3.tmp`, why: "half_written" },
     { path: `${OLD}\\grid\\close\\2026.bin`, why: "same" },
     { path: `${OLD}\\我的笔记.txt`, why: "not_copied" },
     { path: `${OLD}\\strategies\\s-1\\meta.json`, why: "changed" },
@@ -192,9 +193,9 @@ test("a move uses the new folder before it has deleted the old files: the page h
   await page.goto("#/data");
   await expect(card(page)).toContainText(`数据已移动到 ${NEW}`);
   const left = card(page).getByRole("group");
-  await expect(left.locator("summary")).toHaveText(["旧位置可能还有 2 个文件，新位置里没有，或者和那里的不同：请先看一下再删", "旧位置可能还有 1 个文件，新位置里都有一样的，可以放心删掉"]);
+  await expect(left.locator("summary")).toHaveText(["旧位置可能还有 2 个文件，新位置里没有，或者和那里的不同：请先看一下再删", "旧位置可能还有 1 个文件，新位置里都有一样的，可以放心删掉", "旧位置可能还有 1 个文件，是没有存完的临时文件，可以放心删掉"]);
   await expect(left.first().getByRole("listitem")).toHaveText([`${OLD}\\我的笔记.txt`, `${OLD}\\strategies\\s-1\\meta.json`]);
-  await expect(left.last().getByRole("listitem")).toHaveCount(0); // folded
+  for (const folded of [left.nth(1), left.last()]) await expect(folded.getByRole("listitem")).toHaveCount(0);
   await go(page, "知道了").click();
   await expect(left).toHaveCount(0);
   await expect(card(page)).toContainText(`数据已移动到 ${NEW}`);
@@ -250,18 +251,18 @@ test("files left in the old folder are said on every page after WeQuant is opene
   const world = new World(page);
   world.jobs = [job(9, "data_relocate", { state: "succeeded", request: { to: OLD, mode: "move" }, fraction: 1 })];
   const files = (n: number, why: LeftFile["why"]) => Array.from({ length: n }, (_, i): LeftFile => ({ path: `C:\\旧的\\${why}-${i}.wequant-moved`, why }));
-  world.result = { previous: "C:\\旧的", left_files: [...files(312, "same"), ...files(2, "changed")] };
+  world.result = { previous: "C:\\旧的", left_files: [...files(312, "same"), ...files(2, "changed"), ...files(1, "half_written")] };
   await world.open("#/strategy?view=list");
   const said = page.getByRole("region", { name: "旧位置还有文件" });
   await expect(said).toContainText(`数据已经移动到 ${OLD}`);
-  await expect(said).toContainText("旧位置 C:\\旧的 可能还有 314 个文件，其中 2 个请先看一下再删。");
+  await expect(said).toContainText("旧位置 C:\\旧的 可能还有 315 个文件，其中 2 个请先看一下再删。");
   await said.getByRole("link", { name: "去数据页看是哪些 ›" }).click();
   const left = card(page).getByRole("group");
-  await expect(left.locator("summary")).toContainText(["可能还有 2 个文件", "可能还有 312 个文件"]);
+  await expect(left.locator("summary")).toContainText(["可能还有 2 个文件", "可能还有 312 个文件", "可能还有 1 个文件"]);
   await expect(said).toHaveCount(0); // the card says it here
-  await left.last().locator("summary").click();
-  await expect(left.last().getByRole("listitem")).toHaveCount(5);
-  await expect(left.last()).toContainText("这里只列了前 5 个。");
+  await left.nth(1).locator("summary").click();
+  await expect(left.nth(1).getByRole("listitem")).toHaveCount(5);
+  await expect(left.nth(1)).toContainText("这里只列了前 5 个。");
   await go(page, "知道了").click();
   await expect(left).toHaveCount(0);
   for (const hash of ["#/data", "#/strategy?view=list"]) {

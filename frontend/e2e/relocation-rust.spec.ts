@@ -138,16 +138,18 @@ test("moved to another disk, with a file that the system does not let go: the da
   try {
     const before = contents(data);
     await open();
+    const half = join(kept, ".wequant-12.3.tmp"); // what a program that ended while it saved leaves: not copied
+    writeFileSync(half, "存到一");
     chmodSync(kept, 0o555);
     await start(to, "移过去");
     await expect(said(page)).toContainText(`数据已移动到 ${to}（${Object.keys(before).length} 个文件，`, SOON);
-    await expect(said(page)).toContainText("旧位置可能还有 1 个文件");
-    await expect(said(page).locator(".left-files .path")).toHaveText(join(kept, "备份.bin"));
+    await expect(said(page).locator("summary")).toHaveText(["旧位置可能还有 1 个文件，新位置里都有一样的，可以放心删掉", "旧位置可能还有 1 个文件，是没有存完的临时文件，可以放心删掉"]);
+    await expect(said(page).locator(".left-files .path")).toHaveText([join(kept, "备份.bin"), half]);
     expect(contents(to)).toEqual(before);
-    expect(Object.keys(contents(data))).toEqual([join("我的备份", "备份.bin")]);
+    expect(Object.keys(contents(data)).sort()).toEqual([join("我的备份", ".wequant-12.3.tmp"), join("我的备份", "备份.bin")]);
     await page.goto(`${new URL(page.url()).origin}/#/`);
     const notice = page.getByRole("region", { name: "旧位置还有文件" });
-    await expect(notice).toContainText(`旧位置 ${data} 可能还有 1 个文件。`);
+    await expect(notice).toContainText(`旧位置 ${data} 可能还有 2 个文件。`);
     await page.goto(`${new URL(page.url()).origin}/#/data`);
     await card(page).getByRole("button", { name: "知道了" }).click();
     await expect(card(page)).not.toContainText("旧位置可能还有");

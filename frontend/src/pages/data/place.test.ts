@@ -111,11 +111,13 @@ test("data that cannot be used: why, as the backend says it", () => {
 });
 
 test("files left in the old folder: first those to be looked at, a reason yet to come among them, then those that can be deleted", () => {
-  const [look, same] = leftBehind([{ path: "a", why: "same" }, { path: "b", why: "changed" }, { path: "c", why: "not_copied" }, { path: "d", why: "later" as "same" }]);
+  const [look, same, half] = leftBehind([{ path: "e", why: "half_written" }, { path: "a", why: "same" }, { path: "b", why: "changed" }, { path: "c", why: "not_copied" }, { path: "d", why: "later" as "same" }]);
   assert.deepEqual([look!.look, look!.paths], [true, ["b", "c", "d"]]);
   assert.match(look!.text, /请先看一下再删/);
   assert.deepEqual([same!.look, same!.paths], [false, ["a"]]);
-  assert.match(same!.text, /可以放心删掉/);
+  assert.match(same!.text, /新位置里都有一样的，可以放心删掉/);
+  assert.deepEqual([half!.look, half!.paths], [false, ["e"]]);
+  assert.match(half!.text, /没有存完的临时文件，可以放心删掉/);
   assert.equal(leftBehind([{ path: "a", why: "same" }]).length, 1);
   assert.deepEqual(leftBehind([]), []);
 });
