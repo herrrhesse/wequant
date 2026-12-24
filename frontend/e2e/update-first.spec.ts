@@ -89,20 +89,31 @@ test("from the click on, the update cannot be started a second time, also before
   // The job is started and listed, and no news of it comes: neither its events, nor what the page asks for instead.
   for (const url of [/\/api\/jobs\/\d+\/events\?/, "**/api/jobs_show"]) await page.route(url, () => undefined);
   await update(page).evaluate((button) => {
-    const seen = { usable: 0 };
-    Object.assign(window, { __seen: seen });
+    // Timers come late, as on a busy machine: whatever takes the button away only then leaves it for several frames.
+    const timer = window.setTimeout.bind(window);
+    Object.assign(window, { setTimeout: (run: () => void, ms = 0) => timer(run, ms + 100) });
+    // Each frame drawn since the click that still had the button to click, and whether jobs_start had answered by then.
+    const usable: string[] = [];
+    Object.assign(window, { __usable: usable });
+    let [frame, answered] = [0, false];
+    const real = window.fetch;
+    window.fetch = (...asked) =>
+      real(...asked).finally(() => {
+        answered ||= String(asked[0]).endsWith("/jobs_start");
+      });
     const look = () => {
+      frame++;
       const buttons = [...document.querySelectorAll<HTMLButtonElement>(".statusbar button")];
-      if (buttons.some((b) => b.textContent === "更新到今天" && !b.disabled)) seen.usable++;
+      if (buttons.some((b) => b.textContent === "更新到今天" && !b.disabled)) usable.push(`frame ${frame}, ${answered ? "answered" : "not answered yet"}`);
       requestAnimationFrame(look);
     };
-    button.addEventListener("click", () => requestAnimationFrame(() => requestAnimationFrame(look)));
+    button.addEventListener("click", () => requestAnimationFrame(look));
   });
   await update(page).click();
   await expect(going(page)).toBeVisible();
   await expect(update(page)).toHaveCount(0);
   await page.waitForTimeout(500);
-  expect(await page.evaluate(() => (window as unknown as { __seen: { usable: number } }).__seen.usable)).toBe(0);
+  expect(await page.evaluate(() => (window as unknown as { __usable: string[] }).__usable)).toEqual([]);
   await expect(bar(page).getByRole("button", { name: "取消" })).toBeEnabled();
   expect(started).toEqual([{ kind: "data_update", request: {} }]);
 });
