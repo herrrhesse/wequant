@@ -31,6 +31,10 @@ const EVENTS = /^\/api\/jobs\/(\d+)\/events$/;
 const FINAL = ["succeeded", "failed", "cancelled"];
 /** How often a followed job is asked for, in ms. */
 const TICK = 100;
+/** How long a connection that is not used stays, in ms: longer than any test. Playwright's route.fetch and page.request
+ * keep theirs for good, whatever the answer says; one that this end closes just as it is used again fails the test with
+ * ECONNRESET. Node's own 5 seconds (and one more) are a usual pause in a test. */
+const IDLE = 600_000;
 
 /** An ErrorBody of one detail, as the guard's refusals and wq's own. */
 export function errorBody(name, exit, code, message, hint = null) {
@@ -200,6 +204,7 @@ export function bridge(cfg) {
       send(res, status, body, name);
     });
   });
+  server.keepAliveTimeout = IDLE;
   void wq.gone.then(() => server.emit("wq-ended"));
   return Object.assign(server.on("close", wq.close), { kill: wq.kill });
 }
