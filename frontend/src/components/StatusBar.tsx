@@ -10,7 +10,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { useAppBackend } from "../api/app";
 import { unread, useCall, useCallMutation } from "../api/client";
-import { current, finished, justEnded, useJob, useJobs, useOwnJob, useReadAgain, useReadEachPiece, useStoppedFor } from "../api/jobs";
+import { current, finished, justEnded, leftNothing, useCaughtUp, useJob, useJobs, useOwnJob, useReadAgain, useReadEachPiece, useStoppedFor } from "../api/jobs";
 import { about, fillYears } from "./JobBar";
 import type { JobInfo, UpdateResult } from "../api/types.gen";
 import { localTime } from "../format";
@@ -38,10 +38,11 @@ function heldBy(own: JobInfo | null, elsewhere: JobInfo[]): string {
   return "";
 }
 
-/** The newest update of these jobs, when it is one that ended since the page was loaded and did something. */
+/** The newest update of these jobs, when it is one that ended since the page was loaded, did something and left days to
+ * be had. One that failed or was cancelled with nothing saved is said only where it was started. */
 function updatedLast(jobs: JobInfo[]): JobInfo | null {
   const newest = jobs.filter((j) => j.kind === "data_update").reduce<JobInfo | null>((a, j) => (!a || j.id > a.id ? j : a), null);
-  return newest?.state === "succeeded" && justEnded(newest) ? newest : null;
+  return newest?.state === "succeeded" && justEnded(newest) && !leftNothing(newest) ? newest : null;
 }
 
 export function StatusBar({ right }: { right?: ReactNode }) {
@@ -55,6 +56,9 @@ export function StatusBar({ right }: { right?: ReactNode }) {
   const setup = useCall("setup_status", {});
   const running = current(mine.filter((j) => j.kind === "data_update"));
   const [started, setStarted] = useState<JobInfo | null>(null);
+  // Set by the click itself: begin.isPending is drawn a frame later, more on a busy machine, and a second click would
+  // start a second update.
+  const [asking, setAsking] = useState(false);
   // Data filling in behind, one at a time on BaoStock: the earlier history (after a first build, or started on the data
   // page), more stocks (扩大数据范围), or what a first build still adds once its data can be used; the running one before
   // one waiting its turn.
@@ -62,12 +66,13 @@ export function StatusBar({ right }: { right?: ReactNode }) {
   const followed = useOwnJob(null, filling?.id ?? null, here);
   useReadEachPiece(followed);
   const fill = finished(followed) ? null : followed;
-  // An update that ended is said where it was started; with something that stopped for it, or days still to be had (it
-  // was cut short after a part was saved, say), on every page.
+  // An update that ended is said where it was started, until there are new days to update; with something that stopped
+  // for it, or days still to be had (it was cut short after a part was saved, say), on every page.
   const left = useStoppedFor(jobs.data?.jobs, here);
   const s = status.data;
+  useCaughtUp(mine, s?.update_due);
   const cut = s?.update_due ? updatedLast(mine) : null;
-  const job = useOwnJob(started, running?.id ?? left?.update.id ?? cut?.id ?? null, here);
+  const job = useOwnJob(s?.update_due && started && leftNothing(started) ? null : started, running?.id ?? left?.update.id ?? cut?.id ?? null, here);
   useReadEachPiece(job);
   const result = useCall("jobs_result", job?.state === "succeeded" && job.kind === "data_update" ? { id: job.id } : null);
   const out = result.data && "status" in result.data ? (result.data as UpdateResult) : null;
@@ -173,14 +178,15 @@ export function StatusBar({ right }: { right?: ReactNode }) {
           <button
             type="button"
             className="btn acc"
-            disabled={begin.isPending || held !== ""}
+            disabled={asking || held !== ""}
             title={held || (inTheWay && `${brief(inTheWay)}会先停下，更新完自动接着${inTheWay.kind === "data_extend" ? "做" : "补"}`)}
-            onClick={() =>
-              begin.mutateAsync({ kind: "data_update", request: {} }).then(
-                setStarted,
-                () => undefined,
-              )
-            }
+            onClick={() => {
+              setAsking(true);
+              begin
+                .mutateAsync({ kind: "data_update", request: {} })
+                .then(setStarted, () => undefined)
+                .finally(() => setAsking(false));
+            }}
           >
             更新到今天
           </button>
