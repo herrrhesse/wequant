@@ -1,18 +1,21 @@
 // The data status strip under the top bar, on every page: the local latest trading day, the data version's display
 // name, how many data problems wait for a decision and "更新到今天" (a background job with progress and cancel).
-// The button shows only when the backend says an update is due (data status update_due). While an older data
+// The button shows only when the backend says an update is due (data status update_due). In the desktop app the update
+// goes before history that is filling in, which stops for it and goes on by itself. While an older data
 // version is in use, a notice above the strip says so and goes back to the newest in one click. Jobs are the data folder
 // in use's; one going on in another folder has a line of its own.
-import { CARRIES_ON, DOWNLOADS, jobView } from "../api/jobstate";
+import { CARRIES_ON, givesWay, jobView } from "../api/jobstate";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { unread, useCall, useCallMutation } from "../api/client";
-import { finished, useJob, useJobs, useOwnJob, useReadAgain, useReadEachPiece } from "../api/jobs";
+import { current, finished, useJob, useJobs, useOwnJob, useReadAgain, useReadEachPiece, useStoppedFor } from "../api/jobs";
 import { about, fillYears } from "./JobBar";
 import type { JobInfo, UpdateResult } from "../api/types.gen";
 import { localTime } from "../format";
+import { useRunningSeconds } from "../hooks";
 import { Help } from "./Help";
 import { LabelsFailed, Problem, ReadFailed, ReadFailedLine } from "./Problem";
+import { shortPath } from "./paths";
 import { StopJob } from "./StopJob";
 import { useLabels, type LabelBook } from "../labels";
 import { href } from "../router";
@@ -20,6 +23,18 @@ import { tx, weekday } from "../text";
 
 /** Data filling in behind, and what each is called here. */
 const FILLS: Record<string, string> = { data_build: "首次建库", data_backfill: "后台补齐历史", data_extend: "扩大数据范围" };
+/** What gives way to an update, in the sentences that say so. */
+const brief = (job: JobInfo) => (job.kind === "data_extend" ? "扩大范围" : "后台补齐");
+
+/** Why an update cannot start now, "" when it can: BaoStock takes one connection at a time, and not everything that
+ * downloads stops for an update. own: what fills in behind here. */
+function heldBy(own: JobInfo | null, elsewhere: JobInfo[]): string {
+  const there = (kind: string) => elsewhere.some((j) => j.kind === kind && !finished(j));
+  if (own && !givesWay(own)) return own.home == null ? "后台正在下载数据，BaoStock 一次只允许一个连接；暂停后再更新" : "正在首次建库，建好后再更新";
+  if (there("data_build")) return "另一个数据文件夹正在首次建库，等它做完或暂停后再更新";
+  if (there("data_update")) return "另一个数据文件夹正在更新，等它做完再更新";
+  return "";
+}
 
 export function StatusBar({ right }: { right?: ReactNode }) {
   const L = useLabels();
@@ -30,23 +45,27 @@ export function StatusBar({ right }: { right?: ReactNode }) {
   useReadAgain(jobs.data?.jobs, here);
   const labels = useCall("labels", {});
   const setup = useCall("setup_status", {});
-  const running = mine.find((j) => j.kind === "data_update" && !finished(j)) ?? null;
-  const [jobId, setJobId] = useState<number | null>(null);
+  const running = current(mine.filter((j) => j.kind === "data_update"));
+  const [started, setStarted] = useState<JobInfo | null>(null);
   // Data filling in behind, one at a time on BaoStock: the earlier history (after a first build, or started on the data
   // page), more stocks (扩大数据范围), or what a first build still adds once its data can be used; the running one before
   // one waiting its turn.
-  const fills = mine.filter((j) => j.kind in FILLS && !finished(j));
-  const filling = fills.find((j) => j.state === "running") ?? fills[0] ?? null;
-  const fill = useOwnJob(null, filling?.id ?? null, here);
-  useReadEachPiece(fill);
-  const job = useOwnJob(jobId, running?.id ?? null, here);
+  const filling = current(mine.filter((j) => j.kind in FILLS));
+  const followed = useOwnJob(null, filling?.id ?? null, here);
+  useReadEachPiece(followed);
+  const fill = finished(followed) ? null : followed;
+  // An update that ended is said where it was started; with something that stopped for it, on every page.
+  const left = useStoppedFor(jobs.data?.jobs, here);
+  const job = useOwnJob(started, running?.id ?? left?.update.id ?? null, here);
   const result = useCall("jobs_result", job?.state === "succeeded" && job.kind === "data_update" ? { id: job.id } : null);
   const out = result.data && "status" in result.data ? (result.data as UpdateResult) : null;
   const begin = useCallMutation("jobs_start", ["jobs_list"]);
   const s = status.data;
   const active = jobView(job).active;
   const canUpdate = !!s && !active && s.update_due === true;
-  const downloading = (!!fill && !finished(fill)) || elsewhere.some((j) => DOWNLOADS.includes(j.kind) && !finished(j));
+  const held = heldBy(fill, elsewhere);
+  // What an update stops, or is stopping: here or in another folder.
+  const inTheWay = (fill ? [fill, ...elsewhere] : elsewhere).find((j) => givesWay(j) && j.state === "running");
   const back = useCallMutation("data_use_version", []);
   return (
     <>
@@ -103,7 +122,7 @@ export function StatusBar({ right }: { right?: ReactNode }) {
         {active && job && (
           <>
             <span className="small sub" role="status" aria-label="正在更新">
-              正在更新 · {L.stage(job.stage, job.params) || job.text}
+              {job.state === "queued" && inTheWay ? <Stopping job={inTheWay} /> : `正在更新 · ${L.stage(job.stage, job.params) || job.text}`}
               {job.eta_seconds != null && job.eta_seconds > 0 ? `，预计还要${about(job.eta_seconds)}` : ""}
             </span>
             <span className="progress status-progress">
@@ -113,12 +132,12 @@ export function StatusBar({ right }: { right?: ReactNode }) {
             <StopJob key={job.id} job={job} label="取消" className="btn sm ghost" />
           </>
         )}
-        {fill && !finished(fill) && (
+        {fill && (
           <span className="row nowrap" role="status" aria-label={FILLS[fill.kind]}>
             <span className="small sub">
               {FILLS[fill.kind]}
               {fill.kind === "data_extend" && fill.params.name ? ` ${fill.params.name}` : ""}
-              {fillYears(fill) ? ` ${fillYears(fill)}` : ""} · {fill.state === "queued" ? L.stage("queued", { position: fill.position ?? "" }) : L.stage(fill.stage, fill.params) || fill.text}
+              {fillYears(fill) ? ` ${fillYears(fill)}` : ""} · {L.stage(fill.stage, fill.stage === "queued" ? { position: fill.position ?? "" } : fill.params) || fill.text}
             </span>
             <span className="progress status-progress">
               <span style={{ width: `${Math.round(fill.fraction * 100)}%` }} />
@@ -130,15 +149,24 @@ export function StatusBar({ right }: { right?: ReactNode }) {
         {!active && out && (out.status === "rejected" ? <Rejected out={out} /> : <span className={out.ok ? "small ok" : "small warn-text"}>{out.text}</span>)}
         {!active && result.isError && <Problem error={result.error} />}
         {!active && job && job.kind === "data_update" && job.state === "failed" && <UpdateFailed job={job} L={L} />}
+        {!active &&
+          job?.id === left?.update.id &&
+          left?.stopped
+            .filter((j) => mine.includes(j))
+            .map((j) => (
+              <a key={j.id} className="link small" href={href.dataScope()}>
+                {brief(j)}也停下了，去数据页继续 ›
+              </a>
+            ))}
         {canUpdate && (
           <button
             type="button"
             className="btn acc"
-            disabled={begin.isPending || downloading}
-            title={downloading ? "后台正在下载数据，BaoStock 一次只允许一个连接；暂停后再更新" : undefined}
+            disabled={begin.isPending || held !== ""}
+            title={held || (inTheWay && `${brief(inTheWay)}会先停下，更新完自动接着${inTheWay.kind === "data_extend" ? "做" : "补"}`)}
             onClick={() =>
               begin.mutateAsync({ kind: "data_update", request: {} }).then(
-                (j) => setJobId(j.id),
+                setStarted,
                 () => undefined,
               )
             }
@@ -150,26 +178,38 @@ export function StatusBar({ right }: { right?: ReactNode }) {
         {canUpdate && begin.isError && <Problem error={begin.error} />}
         {right}
       </div>
-      <Elsewhere jobs={elsewhere} />
+      <Elsewhere jobs={elsewhere} halted={active ? undefined : left?.stopped.find((j) => elsewhere.includes(j))} />
     </section>
     </>
   );
 }
 
+/** An update that waits for this job to stop, which saves what it has first: with every stock of the market that takes up
+ * to half a minute, so after a while it says so. */
+function Stopping({ job }: { job: JobInfo }) {
+  const seconds = useRunningSeconds(true);
+  return (
+    <>
+      正在停下{brief(job)}，马上开始更新{seconds >= 5 && "（正在保存已补上的部分）"}
+    </>
+  );
+}
+
 /** Jobs of any kind going on in another data folder, one line: the one running (or next to run), its folder, how far it
- * is and a button that stops it; how many more wait. Paused from here, it is carried on from its own folder. */
-function Elsewhere({ jobs }: { jobs: JobInfo[] }) {
+ * is and a button that stops it; how many more wait. Paused from here, it is carried on from its own folder; so is the
+ * one that stopped for an update here and did not go on (halted). */
+function Elsewhere({ jobs, halted }: { jobs: JobInfo[]; halted: JobInfo | undefined }) {
   const L = useLabels();
-  const left = jobs.filter((j) => !finished(j)).sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
-  const at = left[0] ?? null;
+  const at = current(jobs);
+  const waiting = jobs.filter((j) => !finished(j)).length - 1;
   const live = useJob(at?.id ?? null);
   const job = live ?? at;
   const [stopped, setStopped] = useState<number | null>(null);
   const paused = jobs.find((j) => j.id === stopped && j.state === "cancelled");
   const name = (j: JobInfo) => L.name("job_kinds", j.kind);
   const folder = (j: JobInfo) => (
-    <span className="path" translate="no">
-      {j.home}
+    <span className="path" translate="no" title={j.home ?? undefined}>
+      {shortPath(j.home ?? "")}
     </span>
   );
   return (
@@ -177,11 +217,15 @@ function Elsewhere({ jobs }: { jobs: JobInfo[] }) {
       {job && !finished(job) && (
         <span className="row small sub status-elsewhere" role="status" aria-label="另一个数据文件夹的任务">
           <span>
-            {job.state === "queued" ? `另一个数据文件夹的${name(job)}在排队` : `另一个数据文件夹正在${name(job)} · ${Math.round(job.fraction * 100)}%`}
+            {job.stage === "queued"
+              ? `另一个数据文件夹的${name(job)}在排队`
+              : job.state === "queued"
+                ? `另一个数据文件夹的${name(job)} · ${L.stage(job.stage, job.params) || job.text}`
+                : `另一个数据文件夹正在${name(job)} · ${Math.round(job.fraction * 100)}%`}
           </span>
           {folder(job)}
           <StopJob key={job.id} job={job} label={CARRIES_ON.includes(job.kind) ? "暂停" : "取消"} className="btn sm ghost" onStop={() => setStopped(job.id)} />
-          {left.length > 1 && <span>还有 {left.length - 1} 个在等</span>}
+          {waiting > 0 && <span>还有 {waiting} 个在等</span>}
         </span>
       )}
       {paused && (
@@ -189,6 +233,13 @@ function Elsewhere({ jobs }: { jobs: JobInfo[] }) {
           <span>
             {paused.kind === "data_build" ? "已暂停。要继续，请在数据页的“更改位置”里选 " : CARRIES_ON.includes(paused.kind) ? "已暂停。要继续，请先在数据页改用 " : `已取消${name(paused)}：`}
             {folder(paused)}
+          </span>
+        </span>
+      )}
+      {halted && (
+        <span className="row small sub status-elsewhere" role="status" aria-label="另一个数据文件夹停下的任务">
+          <span>
+            {name(halted)}也停下了。要继续，请先在数据页改用 {folder(halted)}
           </span>
         </span>
       )}

@@ -1,5 +1,6 @@
 //! data backfill (wequant/service/build.py): the years before the data's first day (wq_data::backfill), as one
-//! background job. Each piece is a version of its own; whatever stops the job leaves those that are there.
+//! background job. Each piece is a version of its own; whatever stops the job leaves those that are there. Stopped for
+//! an update to go first ([`crate::jobs`]), it is run again after that and answers the pieces of every run.
 
 use std::time::Instant;
 
@@ -31,13 +32,15 @@ pub fn data_backfill(request: BackfillRequest, context: &Context) -> Answer<Back
     drop(store);
     let since = floor.as_ref().map_or(oldest, |floor| epoch_days(floor.date));
     let mut started = Instant::now();
-    let mut segments = Vec::new();
+    let mut segments = context.progress.added();
     let added = |piece| {
         let began = std::mem::replace(&mut started, Instant::now());
-        segments.push(BuildResult {
+        let segment = BuildResult {
             seconds: tenths(began.elapsed()),
             ..segment(piece)
-        });
+        };
+        context.progress.add(segment.clone());
+        segments.push(segment);
     };
     let (source, now, job) = (update::source(context), update::now(context), Job::of(context));
     backfill(&home, source, since, now, job, added).map_err(|failure| failed(&home, failure, "补历史"))?;

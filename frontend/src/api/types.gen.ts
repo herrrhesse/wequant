@@ -1156,6 +1156,10 @@ export interface BuildEstimate {
    * About how much more the earlier years take that a data_backfill after the build adds, estimated as bytes.
    */
   history_bytes?: number | null;
+  /**
+   * About how long that data_backfill takes, in seconds. Only where there are earlier years.
+   */
+  history_seconds?: number | null;
 }
 /**
  * What a data root holds bars for: every SH/SZ stock (all), or the stocks that were members of some offered
@@ -1897,6 +1901,11 @@ export interface ScopeStatus {
    * backfill stops at the latest of them.
    */
   member_floors: BackfillFloor[];
+  /**
+   * Given, and true, where data_backfill has no earlier history to add: the data goes back to 2000 or to the first
+   * member list (backfill_floor), or each stock of the list it holds was listed since its first day.
+   */
+  no_earlier?: boolean | null;
 }
 /**
  * Stocks of a scope that have bars from since on.
@@ -5286,6 +5295,11 @@ export interface ScopeStatus1 {
    * backfill stops at the latest of them.
    */
   member_floors: BackfillFloor[];
+  /**
+   * Given, and true, where data_backfill has no earlier history to add: the data goes back to 2000 or to the first
+   * member list (backfill_floor), or each stock of the list it holds was listed since its first day.
+   */
+  no_earlier?: boolean | null;
 }
 /**
  * A strategy (inline or saved) on one decision day.

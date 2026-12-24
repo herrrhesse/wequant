@@ -134,9 +134,12 @@ pub fn theirs(code: &str) -> String {
 }
 
 impl Stock {
+    pub fn is_listed(&self, t: usize) -> bool {
+        self.listed.is_none_or(|first| t >= first) && self.delisted.is_none_or(|last| t <= last)
+    }
+
     pub fn has_row(&self, t: usize) -> bool {
-        let listed = self.listed.is_none_or(|first| t >= first) && self.delisted.is_none_or(|last| t <= last);
-        listed && !self.absent.contains(&t)
+        self.is_listed(t) && !self.absent.contains(&t)
     }
 
     /// The close of day t in fen, moving a little every day and halved on each event's.

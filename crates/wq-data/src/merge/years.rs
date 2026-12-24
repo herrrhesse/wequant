@@ -109,3 +109,72 @@ impl<T: GridElement> Cells<T> for Years<T> {
         cells.set(row - year.days.start, col, value);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use wq_source::Table;
+    use wq_store::date::parse_iso;
+    use wq_store::scope::Scope;
+
+    use super::*;
+    use crate::merge::{HISTORY_FIELDS, Histories, HistoryInput, commit};
+
+    /// A version of 600000.SH, whose open is 10 yuan on the first of the days and 0.1 more on each one after it.
+    fn version(root: &std::path::Path, days: &[&str]) -> Store {
+        let table = |fields: &[&str], rows: Vec<Vec<String>>| Table {
+            fields: fields.iter().map(|field| field.to_string()).collect(),
+            rows,
+        };
+        let basic = ["sh.600000", "浦发银行", "1999-11-10", "", "1", "1"].map(String::from);
+        let bar = |(n, day): (usize, &&str)| {
+            let cell = |field: &&str| match *field {
+                "date" => day.to_string(),
+                "code" => "sh.600000".into(),
+                "open" | "high" | "low" | "close" | "preclose" => format!("{:.4}", 10.0 + n as f64 / 10.0),
+                "tradestatus" => "1".into(),
+                "isST" => "0".into(),
+                _ => "1000".into(),
+            };
+            HISTORY_FIELDS.iter().map(cell).collect()
+        };
+        let input = HistoryInput {
+            client: "test".into(),
+            stock_basic: table(
+                &["code", "code_name", "ipoDate", "outDate", "type", "status"],
+                vec![basic.into()],
+            ),
+            index_bars: Default::default(),
+            members: Default::default(),
+        };
+        let scope = Scope::new(false, &[], &["600000.SH".into()]).unwrap();
+        let dates: Vec<i32> = days.iter().map(|day| parse_iso(day).unwrap()).collect();
+        let mut histories = Histories::first_build(root, &scope, &dates, input).unwrap();
+        let rows = table(&HISTORY_FIELDS, days.iter().enumerate().map(bar).collect());
+        histories.stock("600000.SH", &rows).unwrap();
+        commit(root, histories.finish(&Default::default()).unwrap(), None).unwrap();
+        Store::open(root).unwrap()
+    }
+
+    /// 2023 comes before the two years of the base, which are not loaded.
+    #[test]
+    fn a_year_behind_a_new_one_still_has_the_base_s_cells() {
+        let root = std::env::temp_dir().join(format!("wq-data-years-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let store = version(&root, &["2024-12-30", "2024-12-31", "2025-01-02"]);
+        let new = ["2023-12-28", "2023-12-29"].map(|day| parse_iso(day).unwrap());
+        let calendar = [&new[..], store.calendar()].concat();
+        let onto = Onto {
+            rows: &[2, 3, 4],
+            calendar: &calendar,
+            cols: 1,
+        };
+        let open = Years::<i32>::laid(&store, "open", onto).unwrap();
+        let loaded: Vec<bool> = open.parts().iter().map(Option::is_some).collect();
+        assert_eq!(loaded, [true, false, false]);
+        let opens = [2, 3, 4].map(|row| open.get(row, 0));
+        assert_eq!(opens, [10_000, 10_100, 10_200]);
+        drop(store);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

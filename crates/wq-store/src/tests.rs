@@ -1013,6 +1013,35 @@ fn a_version_must_hold_every_file_and_field() {
     assert!(read_manifest(dir.path()).unwrap().is_none());
 }
 
+/// The day before the first one, and another digit in the last code: axes as good as those written.
+#[test]
+fn a_version_whose_days_or_codes_are_not_what_was_written_does_not_open() {
+    let dir = fresh("axes-changed");
+    let store = Store::open(dir.path()).unwrap();
+    let (day, code) = (store.calendar()[0], store.codes().last().unwrap().clone());
+    drop(store);
+    let mut other = code.clone().into_bytes();
+    other[5] ^= 1;
+    for (axis, was, is) in [
+        (
+            "axis/calendar",
+            day.to_le_bytes().to_vec(),
+            (day - 1).to_le_bytes().to_vec(),
+        ),
+        ("axis/codes", code.into_bytes(), other),
+    ] {
+        let path = dir.path().join(role(dir.path(), axis));
+        let written = fs::read(&path).unwrap();
+        let mut bytes = written.clone();
+        let at = bytes.windows(was.len()).position(|part| part == was).unwrap();
+        bytes[at..at + was.len()].copy_from_slice(&is);
+        fs::write(&path, bytes).unwrap();
+        let refused = Store::open(dir.path()).unwrap_err();
+        assert_eq!(refused.path(), Some(&*path), "{refused}");
+        fs::write(&path, written).unwrap();
+    }
+}
+
 // ------------------------------------------------------------ the validator against damage
 
 /// A committed sample in a fresh folder.

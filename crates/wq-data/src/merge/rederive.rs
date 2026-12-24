@@ -25,6 +25,7 @@ pub fn is_current(store: &Store) -> Result<bool> {
 
 /// The plan of store's version rederived; Stop::Overrides when the overrides file cannot be used.
 pub fn rederive(store: &Store) -> Result<Plan> {
+    store.check_sources()?;
     let overrides = Loaded::read(store.root()).map_err(|e| Stop::Overrides { problem: e.0 })?;
     let (calendar, axis) = (store.calendar().to_vec(), store.codes().to_vec());
     let every: Vec<usize> = (0..calendar.len()).collect();

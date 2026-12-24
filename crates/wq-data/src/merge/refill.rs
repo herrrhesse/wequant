@@ -55,6 +55,7 @@ impl<'a> Refill<'a> {
     /// A refill of days (each once, in order) of store's version by BaoStock client; a Stop when the overrides file
     /// cannot be used, there is no day or one is not in the version's calendar.
     pub fn begin(store: &'a Store, client: &str, days: &[i32]) -> Result<Refill<'a>> {
+        store.check_sources()?;
         let overrides = Loaded::read(store.root()).map_err(|e| Stop::Overrides { problem: e.0 })?;
         let mut days = days.to_vec();
         days.sort_unstable();

@@ -177,7 +177,7 @@ export function SourceStep(props: {
             </div>
             {estimate.data && scope && (
               <span className="small sub" role="status" aria-label="预计耗时">
-                合计约 {show(estimate.data.stocks)} 只股票、{show(estimate.data.days)} 个交易日，预计
+                合计约 {show(estimate.data.stocks)} 只股票、{show(estimate.data.days)} 个交易日，首次建库预计
                 {about(estimate.data.seconds)}
                 {downloaded(estimate.data)}
               </span>
@@ -189,7 +189,7 @@ export function SourceStep(props: {
               checked={backfill}
               onChange={(e) => props.setBackfill(e.target.checked)}
             />
-            建好后在后台补齐到 {stopYear(buildStop)} 年（可以随时暂停）
+            建好后在后台补齐到 {stopYear(buildStop)} 年（{estimate.data?.history_seconds != null && `${about(estimate.data.history_seconds)}，`}可以随时暂停）
           </label>
           {backfill && buildStop && (
             <span className="tiny muted" role="note" aria-label="补齐能补到哪天">

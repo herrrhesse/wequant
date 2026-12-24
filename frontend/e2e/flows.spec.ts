@@ -5,6 +5,7 @@ import type { APIRequestContext, Locator, Page, Route } from "@playwright/test";
 import type { CodeCheck, CodeIssue, ErrorDetail } from "../src/api/types.gen";
 import { expect, rust, test, withApi } from "./fixtures";
 import { doesNotNeed } from "./notNeeded";
+import { type Job, replay } from "./replayJobs";
 
 // Locally a run stops at its first failure; on CI every test runs, so one failure does not hide the ones after it
 // (a failed test's worker restarts and beforeAll runs again for the rest).
@@ -1345,7 +1346,7 @@ test.describe("first-run setup", () => {
     await expect(page.getByLabel("数据文件夹")).toHaveText(EMPTY_HOME);
     await expect(page.getByRole("button", { name: /用 BaoStock 新建/ })).toHaveAttribute("aria-pressed", "true");
     await page.getByRole("group", { name: "建最近几年" }).getByRole("button", { name: "1 年" }).click();
-    await expect(page.getByRole("status", { name: "预计耗时" })).toContainText(/合计约 [\d,]+ 只股票、[\d,]+ 个交易日，预计(约|不到)/);
+    await expect(page.getByRole("status", { name: "预计耗时" })).toContainText(/合计约 [\d,]+ 只股票、[\d,]+ 个交易日，首次建库预计(约|不到)/);
     await page.getByRole("button", { name: "下一步" }).click();
     const build = page.getByRole("status", { name: "用 BaoStock 建最近 1 年的数据" });
     await expect(build).toContainText("正在下载 600000.SH 的行情（已完成 120/5566 只）");
@@ -1714,6 +1715,36 @@ test("data scope: where an index's member list ends, the history backfill says w
   const card = page.getByRole("region", { name: "数据范围" });
   await expect(card.getByRole("note", { name: "补齐历史停在这里" })).toContainText("沪深300的成分名单最早到 2005-04-08，更早的历史补不了");
   await expect(card.getByRole("button", { name: /补齐更早的历史/ })).toHaveCount(0);
+});
+
+test("data scope: where the backend knows that nothing is earlier, the data page says so and offers nothing, whatever became of the last backfill; where a member list ends, still why", async ({ page }) => {
+  // Only the App says so (no_earlier): answered in the browser.
+  let more: object = {};
+  await page.route("**/api/data_status", async (r) => {
+    const res = await r.fetch();
+    const body = await res.json();
+    return r.fulfill({ response: res, json: { ...body, scope: { ...body.scope, first_date: "2016-09-19", backfill_floor: null, ...more } } });
+  });
+  const jobs: Job[] = [{ id: 71, kind: "data_backfill", state: "cancelled" }];
+  await replay(page, jobs);
+  await page.goto("#/data");
+  const card = page.getByRole("region", { name: "数据范围" });
+  const button = card.getByRole("button", { name: /补齐/ });
+  await expect(card).toContainText("数据从 2016-09-19 开始。补齐已暂停，已经补上的部分保留。");
+  await expect(button).toBeEnabled();
+  more = { no_earlier: true };
+  for (const state of ["cancelled", "failed", "succeeded"] as const) {
+    jobs[0]!.state = state;
+    await page.reload();
+    await expect(card.getByText("数据从 2016-09-19 开始，更早的历史已经补齐。", { exact: true })).toBeVisible();
+    await expect(button).toHaveCount(0);
+    await expect(card.getByRole("alert")).toHaveCount(0);
+    await expect(card).not.toContainText("暂停");
+  }
+  more = { no_earlier: true, backfill_floor: { index: "000300.SH", name: "沪深300", date: "2006-01-04" } };
+  await page.reload();
+  await expect(card.getByRole("note", { name: "补齐历史停在这里" })).toContainText("沪深300的成分名单最早到 2006-01-04，更早的历史补不了");
+  await expect(card).not.toContainText("已经补齐");
 });
 
 test("a blank draft (no factor yet) is not sent from picks or backtest: they say what is missing, with the way back; no 4xx on the way", async ({ page }) => {

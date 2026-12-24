@@ -7,12 +7,12 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use wq_service::Context;
 use wq_service::jobs::Queue;
-use wq_source::fake::FakeServer;
+use wq_source::fake::{Answers, FakeServer};
 
 use super::{call, folder};
 
 /// The market's stocks are 600000.SH to 600005.SH and 002000.SZ to 002005.SZ, the first four of CSI 300.
-const STOCKS: usize = 12;
+pub const STOCKS: usize = 12;
 
 /// An empty data root and a server; the time is Saturday 2026-01-10, so that the last day has a version of its own.
 pub struct Setup {
@@ -23,10 +23,14 @@ pub struct Setup {
 
 impl Setup {
     pub fn new(test: &str) -> Setup {
+        Setup::answered(test, wq_data::fake::made_up(STOCKS))
+    }
+
+    pub fn answered(test: &str, answers: Answers) -> Setup {
         let base = folder(test);
         fs::create_dir_all(&base).unwrap();
         let (home, settings) = (base.join("data"), base.join("settings.json"));
-        let server = FakeServer::answering(wq_data::fake::made_up(STOCKS));
+        let server = FakeServer::answering(answers);
         let mut context = Context {
             home: Some(home.clone()),
             jobs: Some(Queue::beside(&settings)),

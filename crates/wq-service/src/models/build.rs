@@ -68,6 +68,10 @@ pub struct BuildEstimate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-optional" = true))]
     pub history_bytes: Option<i64>,
+    /// About how long that data_backfill takes, in seconds. Only where there are earlier years.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub history_seconds: Option<i64>,
 }
 
 /// A first build of an empty data root from BaoStock: the last `years` years of a scope.

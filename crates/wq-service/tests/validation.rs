@@ -133,7 +133,8 @@ fn an_int_beyond_any_float_is_never_read_as_nothing() {
     assert_eq!(exit, Exit::Ok);
 }
 
-/// The codes of a labels answer's issue_kinds, error_codes, exits, version_reasons, warnings and code_issues.
+/// The codes of a labels answer's issue_kinds, error_codes, exits, version_reasons, warnings, code_issues and
+/// job_stages.
 fn codes(answer: &str) -> Vec<String> {
     let labels: Value = serde_json::from_str(answer).unwrap();
     [
@@ -143,6 +144,7 @@ fn codes(answer: &str) -> Vec<String> {
         "version_reasons",
         "warnings",
         "code_issues",
+        "job_stages",
     ]
     .iter()
     .flat_map(|key| labels[key].as_array().unwrap().clone())
@@ -154,7 +156,8 @@ fn app_only_codes() -> impl Iterator<Item = &'static str> {
     let listed = app_only::ERROR_CODES
         .iter()
         .chain(app_only::VERSION_REASONS)
-        .chain(app_only::WARNINGS);
+        .chain(app_only::WARNINGS)
+        .chain(app_only::JOB_STAGES);
     listed.map(|(code, _)| *code).chain(app_only::issue_kinds())
 }
 

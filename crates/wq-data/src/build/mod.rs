@@ -298,7 +298,7 @@ impl Build<'_> {
         [
             ("build_calendar", CALENDAR_SECONDS),
             ("build_indexes", INDEX_SECONDS),
-            ("build_stocks", stocks * history_seconds(self.plan.years)),
+            ("build_stocks", stocks * history_seconds(self.plan.years.into())),
             ("build_factors", stocks * FACTOR_SECONDS),
             ("build_merge", stocks * days * MERGE_SECONDS),
             ("build_commit", stocks * days * MERGE_SECONDS),

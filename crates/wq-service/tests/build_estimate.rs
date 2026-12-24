@@ -81,13 +81,13 @@ fn the_history_s_disk_space_is_of_the_years_a_backfill_adds() {
     let near = |found: i64, kept: i64| (kept..kept * 3 / 2).contains(&found);
     let list = history(listed(1_000));
     assert!(near(list, per_day(1_000, 2000.0)), "{list}");
-    // 440 members in 5 years, 331 in one: 27 new ones a year for 16 years more, each with the build's 5 years too
+    // 931 stocks were ever members, 440 of them in the build's 5 years: the others get those as well
     let built = |stocks: i64| stocks * 5 * YEAR * 97;
     let csi300 = history(json!({"indexes": ["000300.SH"]}));
-    let expected = per_day(440 + 16 * 27, 2006.01) + built(16 * 27);
+    let expected = per_day(931, 2006.01) + built(931 - 440);
     assert!(near(csi300, expected), "{csi300}");
     let both = history(json!({"indexes": ["000300.SH", "000905.SH"]}));
-    let expected = per_day(1_176 + 15 * 71, 2007.04) + built(15 * 71);
+    let expected = per_day(2_018, 2007.04) + built(2_018 - 1_176);
     assert!(near(both, expected), "{both}");
     let mut with_list = listed(1_000);
     with_list["indexes"] = json!(["000300.SH"]);
@@ -115,6 +115,7 @@ fn a_clock_before_the_history_s_first_day_leaves_no_years_to_it() {
     );
     let history = found["history_bytes"].as_i64().unwrap();
     assert!((0..50_000_000).contains(&history), "{history}");
+    assert_eq!(found["history_seconds"], Value::Null);
 }
 
 #[test]
@@ -126,4 +127,36 @@ fn fewer_years_built_leave_more_to_the_history() {
         let less = of(fewer, "history_bytes") - of(more, "history_bytes");
         assert!((less - 2 * year).abs() <= year / YEAR, "{less}");
     }
+}
+
+/// The hours the downloads of each piece take by the real member lists and listing days of 2026-11, stock by stock, at
+/// the measured speeds (1.05 s a history and 0.95 s a year of it, 0.51 s a factor table). The estimate is not below
+/// them, nor more than a quarter above: the indexes and the merges come on top.
+#[test]
+fn the_history_s_time_is_that_of_the_real_market_s_stocks() {
+    let both = json!({"indexes": ["000300.SH", "000905.SH"]});
+    for (scope, hours) in [
+        (json!({"indexes": ["000300.SH"]}), [4.8, 4.6, 4.3]),
+        (json!({"indexes": ["000905.SH"]}), [9.1, 8.6, 7.7]),
+        (both, [9.9, 9.3, 8.3]),
+        (json!({"all": true}), [23.0, 19.5, 16.4]),
+    ] {
+        for (years, hours) in [1, 3, 5].into_iter().zip(hours) {
+            let found = size(json!({"years": years, "scope": scope}), "history_seconds") as f64 / 3600.0;
+            assert!(
+                (hours..hours * 1.25).contains(&found),
+                "{scope} {years}: {found}, not {hours}"
+            );
+        }
+    }
+}
+
+/// Before the 5 years since 2021-12-24: 5 to the end of 2016, 3 times 5 more and 2. A stock's days of a piece are one
+/// request.
+#[test]
+fn each_stock_of_a_list_is_asked_for_once_in_each_piece_of_five_years() {
+    let of = |count: usize| size(json!({"years": 5, "scope": listed(count)}), "history_seconds");
+    let more = (of(2_000) - of(1_000)) as f64;
+    let downloads = 1_000.0 * (4.0 * 5.8 + 2.95);
+    assert!((downloads..downloads * 1.03).contains(&more), "{more}, not {downloads}");
 }

@@ -34,6 +34,8 @@ interface Setup {
   need: number | null;
   /** Its history_bytes: what the earlier history takes more; none when not given. */
   history?: number;
+  /** Its history_seconds: how long that takes; not said when not given. */
+  historySeconds?: number;
   /** Stocks downloaded before, as the estimate says; its own number when not given. */
   already?: number;
   /** The same two of the folders where they are others. */
@@ -105,8 +107,8 @@ async function fakeApp(page: Page, setup: Setup) {
           const { home: folder, ...asked } = request; // Python takes no folder
           seen.estimates.push(folder);
           const { setup } = w.__wqFake as { setup: Setup };
-          const { need, history, already } = { ...setup, ...setup.there?.[folder as string] };
-          return { ...JSON.parse(await http("data_build_estimate", asked)), bytes: need, history_bytes: history ?? null, ...(already === undefined ? {} : { already }) };
+          const { need, history, historySeconds, already } = { ...setup, ...setup.there?.[folder as string] };
+          return { ...JSON.parse(await http("data_build_estimate", asked)), bytes: need, history_bytes: history ?? null, history_seconds: historySeconds, ...(already === undefined ? {} : { already }) };
         },
         ...(setup.data ? { data_status: async (request: object) => ({ ...JSON.parse(await http("data_status", request)), home: status.home }) } : {}),
         ...(setup.jobs ? { jobs_list: () => ({ jobs: setup.jobs }), jobs_show: ({ id }: { id?: unknown }) => setup.jobs!.find((j) => j.id === id) } : {}),
@@ -215,7 +217,7 @@ test("App 首次启动: the Python version's data folder cannot be used: the bac
 test("App 首次启动: stocks downloaded before are said with the estimate, and when they are not downloaded again; none, nothing is said", async ({ page }) => {
   await open(page, { already: 120 });
   const estimate = page.getByRole("status", { name: "预计耗时" });
-  await expect(estimate).toContainText(/，预计.+；上次已经下载了 120 只股票，不用重下$/);
+  await expect(estimate).toContainText(/，首次建库预计.+；上次已经下载了 120 只股票，不用重下$/);
   // The other years are asked about again, now with none.
   await page.evaluate(() => {
     (window as unknown as { __wqFake: { setup: Setup } }).__wqFake.setup.already = 0;
@@ -223,6 +225,20 @@ test("App 首次启动: stocks downloaded before are said with the estimate, and
   await page.getByRole("button", { name: "1 年", exact: true }).click();
   await expect(estimate).toContainText("预计");
   await expect(estimate).not.toContainText("已经下载");
+});
+
+test("App 首次启动: how long the earlier history takes is said where it is asked for, apart from the build's own time; not known, only that it can be paused", async ({ page }) => {
+  await open(page, { historySeconds: 35_280 });
+  const history = page.getByRole("checkbox", { name: /^建好后在后台补齐到/ });
+  await expect(page.getByRole("status", { name: "预计耗时" })).toContainText(/个交易日，首次建库预计(约|不到)/);
+  await expect(history).toHaveAccessibleName(/^建好后在后台补齐到 \d{4} 年（约 10 小时，可以随时暂停）$/);
+  for (const [years, seconds, said] of [["1 年", 1200, "（约 20 分钟，可以随时暂停）"], ["5 年", undefined, "年（可以随时暂停）"]] as const) {
+    await page.evaluate((value) => {
+      (window as unknown as { __wqFake: { setup: Setup } }).__wqFake.setup.historySeconds = value;
+    }, seconds);
+    await page.getByRole("button", { name: years, exact: true }).click();
+    await expect(history).toHaveAccessibleName(new RegExp(`${said}$`));
+  }
 });
 
 test("App 首次启动: what a build cut short left counts for the folder chosen alone, not for the one in use", async ({ page }) => {

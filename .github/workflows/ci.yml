@@ -79,7 +79,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: The toolchain rust-toolchain.toml names
@@ -91,8 +91,8 @@ jobs:
       # The client as the released app has it: it may reach BaoStock, its tests still do not.
       - run: cargo clippy -p wq-source --all-targets --features real-server -- -D warnings
       # The test fixtures of tools/fixtures, generated rather than committed (D20), are kept between runs until the
-      # Python version or anything a generator may import changes; tools/tests/test_fixtures.py holds these paths and
-      # the key to its registry.
+      # Python version or anything a generator may import changes: all of tools but the two folders none imports.
+      # tools/tests/test_fixtures.py holds these paths and the key to its registry.
       - name: The test fixtures, from the cache
         id: fixtures
         uses: actions/cache@v4
@@ -111,7 +111,7 @@ jobs:
             crates/wq-service/tests/fixtures
             crates/wq-service/tests/library-fixtures
             crates/wq-store/tests/fixtures/demo-small
-          key: fixtures-${{ runner.os }}-${{ hashFiles('uv.lock', 'tools/**', 'tests/**/*.py', 'wequant/**') }}
+          key: fixtures-${{ runner.os }}-${{ hashFiles('uv.lock', 'tools/**', '!tools/desktop/**', '!tools/tests/**', 'tests/**/*.py', 'wequant/**') }}
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.12"

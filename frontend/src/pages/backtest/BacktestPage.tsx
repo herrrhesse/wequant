@@ -7,7 +7,7 @@ import { commandOf, modelDefaults, useCall, useCallMutation } from "../../api/cl
 import { INDEX_CHOICES, indexName } from "../../components/IndexSeg";
 import { NEWEST_RUNS, noRunOf } from "../../runs/latest";
 import { NO_BENCHMARK, PRICE_NAMES, runName, SETTING_NAMES } from "../../runs/compare";
-import { finished, useJobs, useOwnJob } from "../../api/jobs";
+import { current, useJobs, useOwnJob } from "../../api/jobs";
 import { jobView } from "../../api/jobstate";
 import type { BacktestRequest, DataSpec, ErrorBody, ExecutionSpec, JobInfo, RunRow } from "../../api/types.gen";
 import { Choice } from "../../components/Choice";
@@ -264,7 +264,7 @@ function failure(L: LabelBook, job: JobInfo): string {
 function Running({ started, names }: { started: number | null; names: Map<string, string> }) {
   const L = useLabels();
   const { here, mine } = useJobs();
-  const live = mine.find((j) => j.kind === "backtest" && !finished(j)) ?? null;
+  const live = current(mine.filter((j) => j.kind === "backtest"));
   // Keep following the job seen running here, so its end (cancelled, failed) stays on the card.
   const [followed, setFollowed] = useState<number | null>(null);
   useEffect(() => {

@@ -5,7 +5,7 @@
 // reason, where an index's member list ends.
 import { useEffect, useRef, useState } from "react";
 import { useCall, useCallMutation } from "../../api/client";
-import { finished, useJobs, useOwnJob } from "../../api/jobs";
+import { current, finished, useJobs, useOwnJob } from "../../api/jobs";
 import type { BackfillFloor, DataScope, ExtendEstimate, JobInfo } from "../../api/types.gen";
 import { historyStop, stopNote, stopYear } from "../../components/history";
 import { useScopes } from "../../components/IndexSeg";
@@ -28,7 +28,7 @@ export function fillLabel(job: JobInfo, back = "2000"): string {
 function goingOrStopped(jobs: JobInfo[], kind: string): number | null {
   const own = jobs.filter((j) => j.kind === kind);
   const newest = own.reduce<JobInfo | null>((a, j) => (!a || j.id > a.id ? j : a), null);
-  return own.find((j) => !finished(j))?.id ?? (newest?.state === "cancelled" || newest?.state === "failed" ? newest.id : null);
+  return current(own)?.id ?? (newest?.state === "cancelled" || newest?.state === "failed" ? newest.id : null);
 }
 
 const month = (d: string) => d.slice(0, 7);
@@ -37,22 +37,21 @@ function useExtendEstimate(scope: DataScope | null) {
   return useCall("data_extend_estimate", scope ? { scope } : null);
 }
 
-export function ScopeCard({ first, open }: { first: string | null; open?: boolean }) {
+export function ScopeCard({ first, open, show: shown }: { first: string | null; open?: boolean; show?: boolean }) {
   const status = useCall("data_status", {});
   const scope = status.data?.scope ?? null;
   const { here, mine } = useJobs();
-  const [jobId, setJobId] = useState<number | null>(null);
-  const job = useOwnJob(jobId, goingOrStopped(mine, "data_extend"), here);
+  const [started, setStarted] = useState<JobInfo | null>(null);
+  const job = useOwnJob(started, goingOrStopped(mine, "data_extend"), here);
   const [choosing, setChoosing] = useState(!!open);
   const begin = useCallMutation("jobs_start", ["jobs_list"]);
   const ref = useRef<HTMLElement>(null);
   const active = !!job && !finished(job);
-  // Opened by a link (去扩大数据范围), also while this page is already showing.
+  // Opened by a link (去扩大数据范围; 去数据页继续 only shows the card), also while this page is already showing.
   useEffect(() => {
-    if (!open) return;
-    setChoosing(true);
-    ref.current?.scrollIntoView({ block: "start" });
-  }, [open]);
+    if (open) setChoosing(true);
+    if (open || shown) ref.current?.scrollIntoView({ block: "start" });
+  }, [open, shown]);
   // An extension to carry on, as the data says: the widest layer does not reach back to the data's first day (the
   // narrowest layer's since). The backend carries on from where it stopped, whatever happened to the job (the queue
   // keeps only the newest jobs, a restart forgets them). A paused job is a fallback only when nothing was committed.
@@ -67,7 +66,7 @@ export function ScopeCard({ first, open }: { first: string | null; open?: boolea
   const start = async (s: DataScope, poolName: string | null) => {
     const j = await begin.mutateAsync({ kind: "data_extend", request: { scope: s, pool_name: poolName } });
     setChoosing(false);
-    setJobId(j.id);
+    setStarted(j);
   };
 
   return (
@@ -117,9 +116,9 @@ export function ScopeCard({ first, open }: { first: string | null; open?: boolea
           </button>
         </div>
       )}
-      {job?.state === "succeeded" && job.id === jobId && !wider && <span className="small ok b">数据范围已经扩大，所有页面已经换成新的数据。</span>}
+      {job?.state === "succeeded" && job.id === started?.id && !wider && <span className="small ok b">数据范围已经扩大，所有页面已经换成新的数据。</span>}
       {job?.state === "failed" && !whole && <JobProblem job={job} />}
-      <History first={scope?.first_date ?? first} floor={scope?.backfill_floor ?? null} floors={scope?.member_floors ?? []} />
+      <History first={scope?.first_date ?? first} floor={scope?.backfill_floor ?? null} floors={scope?.member_floors ?? []} done={!!scope?.no_earlier} />
     </section>
   );
 }
@@ -204,19 +203,19 @@ function Extend({ since, busy, error, onStart, onCancel }: { since: string | nul
 }
 
 /** The earlier history (back to 2000) filling in behind: its progress and pause, or a button to start or carry on; where
- * an index's member list ends, the backend's reason instead. */
-function History({ first, floor, floors }: { first: string | null; floor: BackfillFloor | null; floors: BackfillFloor[] }) {
+ * an index's member list ends, the backend's reason instead. done: the backend knows that nothing is earlier. */
+function History({ first, floor, floors, done }: { first: string | null; floor: BackfillFloor | null; floors: BackfillFloor[]; done: boolean }) {
   const L = useLabels();
   const { here, mine } = useJobs();
-  const [jobId, setJobId] = useState<number | null>(null);
-  const job = useOwnJob(jobId, goingOrStopped(mine, "data_backfill"), here);
+  const [started, setStarted] = useState<JobInfo | null>(null);
+  const job = useOwnJob(started, goingOrStopped(mine, "data_backfill"), here);
   const begin = useCallMutation("jobs_start", ["jobs_list"]);
   const active = !!job && !finished(job);
   // Data downloaded by index goes back to its member lists only: said before the button is pressed.
   const stop = historyStop(floors);
   const back = stopYear(stop);
-  const missing = !!first && (stop ? first > stop.stop.date : first.slice(0, 4) > "2000") && !floor;
-  if (!active && !missing && !floor && job?.state !== "succeeded") return null;
+  const missing = !!first && (stop ? first > stop.stop.date : first.slice(0, 4) > "2000") && !floor && !done;
+  if (!active && !missing && !floor && !done && job?.state !== "succeeded") return null;
   return (
     <div className="col tight">
       {job && active ? (
@@ -230,8 +229,11 @@ function History({ first, floor, floors }: { first: string | null; floor: Backfi
       ) : (
         <div className="row">
           <span className="small sub">
-            {/* A backfill that ended before the year it could go back to is not known to have got all there is. */}
-            {job?.state === "succeeded"
+            {/* A backfill that ended before the year it could go back to is not known to have got all there is, unless the
+                backend says so. */}
+            {done
+              ? `数据从 ${first} 开始，更早的历史已经补齐。`
+              : job?.state === "succeeded"
               ? missing
                 ? `这次补完了，数据从 ${first} 开始。`
                 : "更早的历史已经补齐。"
@@ -244,7 +246,7 @@ function History({ first, floor, floors }: { first: string | null; floor: Backfi
               disabled={begin.isPending}
               onClick={() =>
                 begin.mutateAsync({ kind: "data_backfill", request: {} }).then(
-                  (j) => setJobId(j.id),
+                  setStarted,
                   () => undefined,
                 )
               }

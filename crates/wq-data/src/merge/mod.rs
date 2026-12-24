@@ -127,6 +127,7 @@ pub struct Plan {
 
 /// The merge of raw into store's version, of the stocks its data scope holds; reads only.
 pub fn plan(store: &Store, raw: &RawInput, params: &Params) -> Result<Plan> {
+    store.check_sources()?;
     let source = format!("baostock@{}", raw.client);
     let overrides = Loaded::read(store.root()).map_err(|e| Stop::Overrides { problem: e.0 })?;
     let days = days::check(store.calendar(), &params.days)?;

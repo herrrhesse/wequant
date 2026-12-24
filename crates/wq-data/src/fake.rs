@@ -25,11 +25,16 @@ pub fn after(store: &Store, days: usize) -> Result<Answers> {
 
 /// The answers of a market of so many stocks, at most 6000; one in eight was listed on some day of 2016 to 2025.
 pub fn made_up(stocks: usize) -> Answers {
-    Market::made_up(stocks).answers()
+    made_up_until(stocks, parse_iso("2099-12-31").expect("a day"))
+}
+
+/// The answers of [`made_up`] before the market has rows of the days after last; its calendar has them.
+pub fn made_up_until(stocks: usize, last: i32) -> Answers {
+    Market::made_up(stocks, last).answers()
 }
 
 struct Market {
-    /// The trading days of the data, and those the market has rows of.
+    /// The calendar has the days of both, the market rows of the second's alone.
     known: Vec<i32>,
     days: Vec<i32>,
     stocks: Vec<Quoted>,
@@ -75,7 +80,7 @@ impl Market {
         })
     }
 
-    fn made_up(stocks: usize) -> Market {
+    fn made_up(stocks: usize, last: i32) -> Market {
         let day = |text| parse_iso(text).expect("a day");
         let numbers = |boards: [usize; 3]| boards.into_iter().flat_map(|board| board * 1000..(board + 1) * 1000);
         let shanghai = numbers([600, 601, 603]).map(|n| format!("sh.{n:06}"));
@@ -102,8 +107,8 @@ impl Market {
             close,
         };
         Market {
-            known: Vec::new(),
-            days: weekdays(day("1990-12-19")..=day("2099-12-31")).collect(),
+            known: weekdays(day("1990-12-19")..=day("2099-12-31")).collect(),
+            days: weekdays(day("1990-12-19")..=last).collect(),
             members: BTreeMap::from([
                 (CSI300.into(), codes(&stocks[..large])),
                 (CSI500.into(), codes(&stocks[large..large + small])),

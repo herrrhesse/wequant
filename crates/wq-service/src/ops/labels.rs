@@ -1046,6 +1046,7 @@ pub const JOB_STAGES: &[Entry] = &[
         "回测中",
         "正在回测 {day}：第 {done}/{total} 个交易日，总资产 {equity:,.2f} 元",
     ),
+    ("giving_way", "先做更新", "先更新到今天，做完接着{what}"),
     ("cancelling", "取消中", "正在取消，没做完的部分不会保存"),
     ("done", "已完成", "已完成"),
     ("failed", "失败", "失败：{reason}"),

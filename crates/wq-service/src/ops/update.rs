@@ -37,6 +37,13 @@ pub fn data_update(_: UpdateRequest, context: &Context) -> Answer<UpdateResult> 
     let (home, _) = home(context)?;
     open(&home, None)?;
     let outcome = update(&home, source(context), now(context), Job::of(context));
+    let failure = outcome
+        .as_ref()
+        .map_or_else(Some, |outcome| outcome.unfinished.as_ref());
+    if let Some(Failure::Source(wq_source::Error::TakenOver)) = failure {
+        // history that went on now would only take the login back
+        context.progress.bar(source_failed(wq_source::Error::TakenOver));
+    }
     result(&home, outcome.map_err(|failure| failed(&home, failure, "更新一次"))?)
 }
 

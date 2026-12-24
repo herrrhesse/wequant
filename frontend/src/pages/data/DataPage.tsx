@@ -133,7 +133,7 @@ export function DataPage({ route }: { route: DataRoute }) {
         </summary>
         <DelistingsSection />
       </details>
-      <ScopeCard first={calendar.data?.first ?? null} open={route.extend} />
+      <ScopeCard first={calendar.data?.first ?? null} open={route.extend} show={route.scope} />
       <Location
         calendar={
           calendar.data ? (

@@ -4,8 +4,11 @@
 
 mod market;
 
+use std::collections::BTreeMap;
+use std::fs;
+
 use serde_json::{Value, json};
-use wq_data::merge::{Histories, MergeError, RawInput, Stop};
+use wq_data::merge::{self, Histories, MergeError, RawInput, Refill, Stop};
 use wq_store::date::parse_iso;
 use wq_store::read_version;
 use wq_store::scope::Scope;
@@ -350,4 +353,37 @@ fn days_that_no_stock_has_a_row_for_are_not_added() {
     assert!(earlier.is_empty());
     let stopped = earlier.finish(&market.factors(DAYS - 1)).err();
     assert!(matches!(stopped, Some(MergeError::Stop(Stop::NoBars))), "{stopped:?}");
+}
+
+/// A closing price of the first day is changed: before the merges begin, and once a backfill has its histories. An
+/// update is tested with every file, in tests/update.rs.
+#[test]
+fn no_merge_is_made_from_a_file_that_is_not_what_was_written() {
+    let market = market();
+    let home = Home::built(&market, &index(), 3..12);
+    let store = home.store();
+    let path = home.root.join(&store.doc().grid["close"].blocks[0].path);
+    let earlier = || {
+        let days = [0, 1, 2];
+        Histories::earlier(&store, &market.dates(&days), market.input(&days, 3))
+    };
+    let backfill = earlier().unwrap();
+
+    let mut bytes = fs::read(&path).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    fs::write(&path, bytes).unwrap();
+    let every = Scope::every_stock();
+    let widening = Histories::widening(&store, (&every, "更多"), market.days[3], (market.basic(), CLIENT));
+    for (merge, refused) in [
+        ("a backfill", earlier().err()),
+        ("a backfill's end", backfill.finish(&BTreeMap::new()).err()),
+        ("a wider scope", widening.err()),
+        ("a refill", Refill::begin(&store, CLIENT, &[market.days[11]]).err()),
+        ("a rederive", merge::rederive(&store).err()),
+    ] {
+        let Some(MergeError::Store(error)) = refused else {
+            panic!("{merge}: {refused:?}");
+        };
+        assert_eq!(error.path(), Some(&*path), "{merge}: {error}");
+    }
 }

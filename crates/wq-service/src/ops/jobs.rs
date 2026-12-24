@@ -5,7 +5,7 @@ use std::sync::Arc;
 use super::folder_check::shown;
 use super::homes;
 use crate::error::{Closed, closed, usage};
-use crate::jobs::{self, Job, Queue, job_info};
+use crate::jobs::{self, Queue, job_info};
 use crate::json::{JsonValue, Object};
 use crate::models::{ErrorBody, ErrorDetail, JobInfo, JobList, JobRef, JobStartRequest, JobState, JobsListRequest};
 use crate::operations::{self, Answer, Operation, not_ported};
@@ -41,10 +41,9 @@ pub fn jobs_list(_: JobsListRequest, context: &Context) -> Answer<JobList> {
     };
     let (home, _) = homes::in_use(context)?;
     let home = shown(&home);
-    let found = queue
+    let (unfinished, finished) = queue
         .list()
         .map_err(|error| closed(Closed::folder(queue.folder(), error), vec![]))?;
-    let (finished, unfinished): (Vec<Job>, Vec<Job>) = found.into_iter().partition(Job::is_finished);
     let finished = finished.iter().rev().filter(|job| job.home == home);
     Ok(JobList {
         jobs: unfinished.iter().chain(finished).map(job_info).collect(),

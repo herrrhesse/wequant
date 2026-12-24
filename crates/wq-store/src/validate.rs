@@ -7,6 +7,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
+use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 
 use crate::check::{CHECKS, read_check};
@@ -15,6 +16,7 @@ use crate::date;
 use crate::delistings::{self, Delisting};
 use crate::dtype::{Code, DType, GridElement, code_bytes, code_str};
 use crate::encode::hex;
+use crate::error::{self, At, format_error};
 use crate::fields::{
     self, FIELDS, FieldSpec, LIMITED, NA_I32, NA_I64, NO_BAR, PRECLOSE_NONE, PRECLOSE_SOURCED, TRADED, Values,
 };
@@ -937,6 +939,18 @@ fn source_agrees(preclose: i32, source: i8) -> bool {
 fn valid_code(code: &Code) -> bool {
     let text = code_str(code);
     code_bytes(text).is_some_and(|b| b == *code)
+}
+
+/// An error for the first of files, each a path and its sha256, that is gone or not what was written.
+pub(crate) fn unchanged(root: &Path, files: &[(&str, &str)]) -> error::Result<()> {
+    let checked = files.par_iter().map(|(rel, sha256)| {
+        let path = root.join(rel);
+        match hash_file(&path).at(&path)? == *sha256 {
+            true => Ok(()),
+            false => Err(format_error(&path, "changed since it was written")),
+        }
+    });
+    checked.collect::<Vec<_>>().into_iter().collect()
 }
 
 pub(crate) fn hash_file(path: &Path) -> std::io::Result<String> {

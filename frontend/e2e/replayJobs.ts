@@ -10,16 +10,19 @@ export interface Job {
   fraction?: number;
   stage?: string;
   params?: Record<string, string | number>;
+  text?: string;
   position?: number | null;
   request?: object;
   error?: object | null;
   ended_at?: string | null;
 }
-const info = (j: Job) => ({
-  state: "running", request: {}, data_version: null, data_version_name: null, position: null, fraction: 0.4, stage: "start", params: {}, text: "", error: null,
+const info = (j?: Job) => ({
+  state: "running", request: {}, data_version: null, data_version_name: null, position: null, fraction: 0.4, stage: j?.state === "queued" ? "queued" : "start", params: {}, text: "", error: null,
   created_at: "2026-12-14T10:00:00", started_at: "2026-12-14T10:00:01", ended_at: null, seq: 1, ...j,
 });
 export const refusal = (exit: number, name: string, code: string, hint: string) => ({ exit, name, message: code, detail: [{ code, message: code, loc: [], path: [], position: null, hint }], complete: true });
+/** A history or widening that stops for an update, or waits for it: the stage, as the backend says it. */
+export const givingWay = (what: "补" | "扩大") => ({ stage: "giving_way", params: { what }, text: `先更新到今天，做完接着${what}` });
 export const UNREADABLE = "记录结果的文件坏了或读不了。任务本身已经做完，不用重做；更新或建库的数据以数据页为准";
 export const unreadable = { status: 404, json: refusal(3, "NOT_FOUND", "job_result_unreadable", UNREADABLE) };
 export const ANOTHER = "另一个 WeQuant 正在运行后台任务，请等它做完，或者到那个窗口里操作";

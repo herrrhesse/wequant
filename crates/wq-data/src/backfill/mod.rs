@@ -5,6 +5,7 @@
 //! costs a request a piece, and its factor table one in all ([`factors`]).
 
 mod factors;
+mod size;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -16,18 +17,17 @@ use wq_source::{Config, Query, Table};
 use wq_store::date::{days_from_civil, iso, timestamp, year_of};
 use wq_store::{Store, TradingDays};
 
-use crate::downloads::{Downloads, FACTOR_SECONDS, INDEX_SECONDS, MERGE_SECONDS, history_seconds};
+use crate::downloads::Downloads;
 use crate::merge::{self, HISTORY_FIELDS, Histories, HistoryInput, MergeError, Plan, Stop, Wanted, to_baostock};
-use crate::update::pace::{Expected, Pace};
+use crate::update::pace::Pace;
 use crate::update::source;
 use crate::update::{self, Failure, Result, Watch, calendar, part, patiently};
 
 use factors::Events;
+pub use size::{Size, ahead};
 
 /// The years of one piece. Fewer would cost more requests, more would hold more of them in memory.
 pub const YEARS: i32 = 5;
-/// A stock's days in a year, for how long a merge of them takes.
-const TRADING_DAYS: usize = 243;
 
 /// A piece that was added.
 #[derive(Clone, Debug, PartialEq)]
@@ -265,34 +265,4 @@ impl Backfill<'_> {
 /// The first day of the piece that ends on a day: the first of January some years before.
 fn first_of(last: i32) -> i32 {
     days_from_civil(year_of(last) - YEARS + 1, 1, 1)
-}
-
-/// How much work a piece is.
-struct Size {
-    /// The stocks to ask for, and those of them that need a factor table.
-    stocks: usize,
-    new: usize,
-    /// Its trading days, those left after it, and those of the version before it.
-    days: usize,
-    left: usize,
-    held: usize,
-}
-
-impl Size {
-    /// The stages ahead; the days left are taken to cost as much each as these.
-    fn expected(&self) -> [Expected; 6] {
-        let years = self.days.div_ceil(TRADING_DAYS) as u32;
-        let stocks = self.stocks as f64 * history_seconds(years);
-        let factors = self.new as f64 * FACTOR_SECONDS;
-        let merge = (self.stocks * (self.days + self.held)) as f64 * MERGE_SECONDS;
-        let left = self.left as f64 / self.days as f64;
-        [
-            ("build_indexes", INDEX_SECONDS),
-            ("build_stocks", stocks),
-            ("build_factors", factors),
-            ("build_merge", merge),
-            ("build_commit", merge),
-            ("later", left * (INDEX_SECONDS + stocks + factors + 2.0 * merge)),
-        ]
-    }
 }

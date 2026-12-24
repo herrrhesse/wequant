@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::fields;
 use crate::scope::DataScope;
 
 /// manifest.json's format. 2: marks (the candidate and reliable versions), ruled_out and last_id.
@@ -226,5 +227,16 @@ impl VersionDoc {
             .values()
             .flat_map(|g| g.blocks.iter().map(|b| (b.path.as_str(), b.sha256.as_str(), b.bytes)));
         whole.chain(blocks).collect()
+    }
+
+    /// The files a merge makes the next version from, as (path, sha256): the tables and every field not derived.
+    pub fn sources(&self) -> Vec<(&str, &str)> {
+        let tables = self.files.values().map(|f| (f.path.as_str(), f.sha256.as_str()));
+        let derived = |name: &str| fields::spec(name).is_some_and(|field| field.derived);
+        let grids = self.grid.iter().filter(|(name, _)| !derived(name));
+        let blocks = grids.flat_map(|(_, grid)| &grid.blocks);
+        tables
+            .chain(blocks.map(|b| (b.path.as_str(), b.sha256.as_str())))
+            .collect()
     }
 }
