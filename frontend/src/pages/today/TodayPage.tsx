@@ -1,8 +1,10 @@
 // The today page: fixed blocks top to bottom (the data status strip, followed strategies, recent backtests, data
-// problems waiting for a decision). "自定义" on the status strip picks which blocks show; kept in this browser.
+// problems waiting for a decision, which the desktop app has none of). "自定义" on the status strip picks which blocks
+// show; kept in this browser.
 // Index quotes come from data index bars: the latest close, its change and the last 60 trading days.
 import { Stock } from "../../components/Stock";
 import { useState } from "react";
+import { useAppBackend } from "../../api/app";
 import { useCall } from "../../api/client";
 import type { ScreenRow, StrategyInfo } from "../../api/types.gen";
 import { StatusBar } from "../../components/StatusBar";
@@ -21,7 +23,8 @@ import { tt } from "./text";
 export function TodayPage() {
   const [custom, setCustom] = useState(false);
   const show = todayShow.use();
-  const pending = useCall("data_resolve_list", { status: "proposed", limit: 3 });
+  const app = useAppBackend();
+  const pending = useCall("data_resolve_list", app === false ? { status: "proposed", limit: 3 } : null);
   const hasIssues = (pending.data?.total ?? 0) > 0;
   // A failed read of them is said in their block: it would otherwise read as none waiting.
   const issuesShown = show.issues && (hasIssues || pending.isError);
@@ -46,13 +49,15 @@ export function TodayPage() {
                     ["index", tt.index.title, ""],
                     ["issues", tt.issues.title, tt.issues.onlyWhen],
                   ] as const
-                ).map(([k, label, note]) => (
-                  <label key={k} className="check pop-row">
-                    <input type="checkbox" checked={show[k]} onChange={() => set(k)} />
-                    {label}
-                    {note && <span className="push tiny muted">{note}</span>}
-                  </label>
-                ))}
+                )
+                  .filter(([k]) => k !== "issues" || !app)
+                  .map(([k, label, note]) => (
+                    <label key={k} className="check pop-row">
+                      <input type="checkbox" checked={show[k]} onChange={() => set(k)} />
+                      {label}
+                      {note && <span className="push tiny muted">{note}</span>}
+                    </label>
+                  ))}
                 <button type="button" className="btn sm push" onClick={() => setCustom(false)}>
                   {tt.done}
                 </button>
