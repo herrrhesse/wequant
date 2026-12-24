@@ -148,6 +148,10 @@ export function useReadEachPiece(job: JobInfo | null) {
 let ended: Set<number> | null = null;
 let past: ReadonlySet<number> | null = null;
 
+/** Whether the job ended since the page was loaded (WeQuant opened): what it did is still to be said, also to a user who
+ * was on another page meanwhile. */
+export const justEnded = (job: JobInfo) => finished(job) && past !== null && !past.has(job.id);
+
 /** When a job of the data folder in use has ended, in any way, every page reads the data again: each part it committed is
  * a new data version. From the list, which is read again whenever a job followed ends and on every page: so it is
  * noticed on whatever page the user is by then. Not for the jobs that had ended before, nor for a backtest, which
