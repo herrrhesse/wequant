@@ -2,10 +2,10 @@
 //! folder is the data root (folder_check, data_use_home, setup_status, setup_save), what data it holds (data_status,
 //! data_calendar, data_index_bars, data_securities, data_bars, data_issues, data_delistings), the indicators it has
 //! days for (expr_indicators), what it takes on disk (storage_usage, storage_cleanup) and its settings (settings_*),
-//! what a first build would take (data_build_estimate), the jobs that download data (data_build, data_update,
-//! data_backfill) and the queue they run in (jobs_*), the saved strategies and a strategy's check against them, the
-//! stock pools and the data's scope (strategy_*), the stock pools themselves (pools_*), and the lists that stay empty
-//! while the App has nothing to put in them (runs_list, data_resolve_list).
+//! what a first build or more stocks would take (data_build_estimate, data_extend_estimate), the jobs that download
+//! data (data_build, data_update, data_backfill, data_extend) and the queue they run in (jobs_*), the saved strategies
+//! and a strategy's check against them, the stock pools and the data's scope (strategy_*), the stock pools themselves
+//! (pools_*), and the lists that stay empty while the App has nothing to put in them (runs_list, data_resolve_list).
 
 pub mod backfill;
 pub mod bars;
@@ -16,6 +16,7 @@ pub mod code_reference;
 pub mod data;
 pub mod delistings;
 pub mod expr;
+pub mod extend;
 pub mod folder_check;
 pub mod formula;
 pub mod formula_vocab;
@@ -34,6 +35,7 @@ pub mod runs;
 pub mod schedule;
 pub mod scopes;
 pub mod securities;
+pub(crate) mod segments;
 pub mod status;
 pub mod storage;
 pub mod strategies;

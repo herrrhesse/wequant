@@ -100,6 +100,8 @@ pub struct Market {
     pub garbled: Option<&'static str>,
     /// And that of this stock's factor table.
     pub misfactored: Option<&'static str>,
+    /// The server says that this stock was listed on this day.
+    pub mislisted: Option<(&'static str, usize)>,
 }
 
 pub fn stock(code: &'static str) -> Stock {
@@ -226,10 +228,12 @@ impl Market {
     pub fn basic(&self) -> Table {
         let date = |t: Option<usize>, none: &str| t.map_or(none.to_string(), |t| iso(self.days[t]));
         let rows = self.stocks.iter().map(|stock| {
+            let said = self.mislisted.filter(|(code, _)| *code == stock.code);
+            let listed = said.map(|(_, day)| day).or(stock.listed);
             let texts = [
                 ("code", theirs(stock.code)),
                 ("code_name", format!("名{}", &stock.code[..6])),
-                ("ipoDate", date(stock.listed, "2001-01-01")),
+                ("ipoDate", date(listed, "2001-01-01")),
                 ("outDate", date(stock.delisted, "")),
                 ("type", "1".into()),
                 ("status", "1".into()),
@@ -612,6 +616,7 @@ pub fn market() -> Market {
         misnamed: None,
         garbled: None,
         misfactored: None,
+        mislisted: None,
     }
 }
 

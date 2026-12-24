@@ -183,7 +183,7 @@ fn newer(scope: &Scope, securities: &[Option<Security>], first: i32) -> bool {
     a_list && scope.stocks.iter().all(|code| newer.contains(code.as_str()))
 }
 
-fn layer_out(layer: &Layer) -> ScopeLayer {
+pub(super) fn layer_out(layer: &Layer) -> ScopeLayer {
     let DataScope { all, indexes, stocks } = scope_out(&layer.scope);
     ScopeLayer {
         all,

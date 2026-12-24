@@ -327,14 +327,11 @@ fn a_request_is_checked_when_the_job_is_started_its_errors_under_request() {
 
 #[test]
 fn a_kind_the_app_does_not_do_yet_is_not_ported_with_a_queue_and_without() {
-    let (_, app) = fresh("jobs-kinds");
-    let without = Context {
-        jobs: None,
-        ..app.clone()
-    };
-    for app in [&app, &without] {
+    let (base, app) = fresh("jobs-kinds");
+    for jobs in [Some(Queue::beside(&base.join("settings.json"))), None] {
+        let app = Context { jobs, ..app.clone() };
         assert_eq!(
-            code(call_in(app, "jobs_start", json!({"kind": "data_extend"}))),
+            code(call_in(&app, "jobs_start", json!({"kind": "data_own_import"}))),
             "not_ported"
         );
     }

@@ -7,72 +7,16 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::sync::Arc;
 
-use market::server::{Exchange, Listener, StopsAt, asked};
+use market::server::*;
 use market::*;
 use wq_data::backfill::{Size, ahead};
 use wq_data::update::Failure;
-use wq_source::fake::Received;
 use wq_source::{Query, RawCache};
 use wq_store::date::{iso, parse_iso, year_of};
 use wq_store::scope::Scope;
 
-const FACTOR_TABLES: &str = "query_adjust_factor";
-const EVENTS: &str = "query_daily_adjust_factor";
-const HISTORIES: &str = "query_history_k_data_plus";
 /// The last day of most builds; a year before it are two trading days.
 const T: usize = 17;
-
-fn quiet() -> Arc<Listener> {
-    Arc::default()
-}
-
-/// Built of the last year before the evening of day t.
-fn built<'a>(exchange: &'a Exchange, scope: &Scope, t: usize) -> Home<'a> {
-    let home = Home::empty(&exchange.market);
-    let done = exchange.build_at(&home, exchange.evening(t), &asked(1, scope), quiet());
-    assert_eq!(done.unwrap().version, Some(1));
-    home
-}
-
-fn key(request: &Received) -> String {
-    format!("{} {}", request.method(), request.fields.join(" "))
-}
-
-/// How often each request about one stock or one day's events was sent, of those from the n-th on.
-fn sent(exchange: &Exchange, from: usize) -> BTreeMap<String, usize> {
-    let mut sent = BTreeMap::new();
-    for request in &exchange.server.requests()[from..] {
-        let of_a_stock = |field: &String| field.starts_with("sh.6") || field.starts_with("sz.");
-        if request.method() == EVENTS || request.fields.iter().any(of_a_stock) {
-            *sent.entry(key(request)).or_default() += 1;
-        }
-    }
-    sent
-}
-
-/// The first day of each of a stock's histories that the requests are for, in the order they were sent.
-fn histories(requests: &[Received]) -> Vec<(String, String)> {
-    let of_a_stock = requests.iter().filter(|request| request.method() == HISTORIES);
-    let fields = of_a_stock.map(|request| {
-        let find = |is: fn(&&String) -> bool| request.fields.iter().find(is).cloned();
-        (
-            find(|field| field.starts_with("sh.") || field.starts_with("sz.")).unwrap(),
-            find(|field| parse_iso(field).is_some()).unwrap(),
-        )
-    });
-    fields
-        .filter(|(code, _)| code.starts_with("sh.6") || code.starts_with("sz."))
-        .collect()
-}
-
-fn about<'a>(sent: &'a BTreeMap<String, usize>, method: &str) -> Vec<&'a str> {
-    let of = |key: &&String| key.split(' ').next() == Some(method);
-    sent.keys().filter(of).map(String::as_str).collect()
-}
-
-fn so_far(exchange: &Exchange) -> usize {
-    exchange.server.requests().len()
-}
 
 #[test]
 fn the_earlier_years_come_five_at_a_time_from_the_newest_back_and_make_the_build_of_all() {

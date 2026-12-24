@@ -1,11 +1,11 @@
-//! How much work the pieces of a backfill are: of one that runs, and of one that is only thought of.
+//! How much work a backfill's pieces are: of one that runs, and of one that is only thought of.
 
 use super::first_of;
 use crate::downloads::{FACTOR_SECONDS, INDEX_SECONDS, MERGE_SECONDS, history_seconds};
 use crate::update::pace::Expected;
 
 /// A stock's days in a year, for how long its history and a merge of it take.
-const TRADING_DAYS: usize = 243;
+pub const TRADING_DAYS: usize = 243;
 
 /// How much work a piece is.
 #[derive(Clone, Debug, PartialEq)]
@@ -14,14 +14,14 @@ pub struct Size {
     pub stocks: usize,
     pub new: usize,
     /// Its trading days, those left after it, and those of the version before it.
-    pub(super) days: usize,
-    pub(super) left: usize,
-    pub(super) held: usize,
+    pub(crate) days: usize,
+    pub(crate) left: usize,
+    pub(crate) held: usize,
 }
 
 impl Size {
     /// The stages ahead; the days left are taken to cost as much each as these.
-    pub(super) fn expected(&self) -> [Expected; 6] {
+    pub(crate) fn expected(&self) -> [Expected; 6] {
         let history = |days: usize| history_seconds(days as f64 / TRADING_DAYS as f64);
         let (new, known) = (self.new as f64, (self.stocks - self.new) as f64);
         let stocks = known * history(self.days) + new * history(self.days + self.held);

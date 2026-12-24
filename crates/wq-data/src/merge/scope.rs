@@ -90,11 +90,12 @@ pub struct Wanted {
 }
 
 /// The histories the data lacks once it owes now what it owed before: each stock's days from its new first day to the
-/// day before the first bar it has (bars; none: to the last day). In the order of BaoStock's codes, without those
-/// stock_basic says were not listed at any time in them.
+/// day before the first bar it has (none: to the last day). In the order of BaoStock's codes, without those
+/// stock_basic says were not listed at any time in them; where the stock has a bar before its listing date, that date
+/// is wrong and says nothing.
 pub fn owed(
     (before, now): (&HashMap<String, i32>, &HashMap<String, i32>),
-    bars: &HashMap<&str, i32>,
+    first_bar: impl Fn(&str) -> Option<i32>,
     days: &[i32],
     basic: &Table,
 ) -> Vec<Wanted> {
@@ -107,9 +108,7 @@ pub fn owed(
         .iter()
         .filter(|(code, from)| before.get(*code).is_none_or(|held| *from < held))
         .filter_map(|(code, &from)| {
-            let end = bars
-                .get(code.as_str())
-                .map_or(days.len(), |&bar| days.partition_point(|&d| d < bar));
+            let end = first_bar(code).map_or(days.len(), |bar| days.partition_point(|&d| d < bar));
             let lacking = days[..end].get(days.partition_point(|&d| d < from)..)?;
             Some(Wanted {
                 code: code.clone(),
@@ -119,7 +118,8 @@ pub fn owed(
         })
         .filter(|w| {
             let (from, until) = listed.get(to_baostock(&w.code).as_str()).copied().unwrap_or_default();
-            from <= iso(w.last).as_str() && (until.is_empty() || until >= iso(w.first).as_str())
+            let traded_before = first_bar(&w.code).is_some_and(|bar| from > iso(bar).as_str());
+            (from <= iso(w.last).as_str() || traded_before) && (until.is_empty() || until >= iso(w.first).as_str())
         })
         .collect();
     wanted.sort_by_key(|w| to_baostock(&w.code));
@@ -230,8 +230,8 @@ mod tests {
     fn lacking(stocks: &[(&str, Option<i32>, Option<i32>)], basic: &Table) -> Vec<(String, i32, i32)> {
         let now = stocks.iter().map(|s| (s.0.to_string(), 12)).collect();
         let before = stocks.iter().filter_map(|s| Some((s.0.to_string(), s.1?))).collect();
-        let bars = stocks.iter().filter_map(|s| Some((s.0, s.2?))).collect();
-        let found = owed((&before, &now), &bars, &[10, 12, 14, 16, 18], basic);
+        let first_bar = |code: &str| stocks.iter().find(|s| s.0 == code)?.2;
+        let found = owed((&before, &now), first_bar, &[10, 12, 14, 16, 18], basic);
         found.into_iter().map(|w| (w.code, w.first, w.last)).collect()
     }
 
@@ -273,5 +273,15 @@ mod tests {
         stocks.push(("600004.SH", None, Some(16)));
         let asked: Vec<String> = lacking(&stocks, &basic).into_iter().map(|(code, ..)| code).collect();
         assert_eq!(asked, ["600000.SH", "600002.SH", "600005.SH"]); // stock_basic says nothing of 600005.SH
+    }
+
+    #[test]
+    fn a_listing_date_after_the_stock_s_first_bar_says_nothing() {
+        let basic = basic(&[
+            ("sh.600000", "1970-01-17", "", "1"),
+            ("sh.600001", "1970-01-17", "", "1"),
+        ]);
+        let stocks = [("600000.SH", None, Some(14)), ("600001.SH", None, Some(16))];
+        assert_eq!(lacking(&stocks, &basic), [("600000.SH".to_string(), 12, 12)]); // listed on 16
     }
 }

@@ -25,6 +25,7 @@ mod rederive;
 mod refill;
 mod scope;
 mod securities;
+mod shares;
 pub(crate) mod snapshot;
 #[cfg(test)]
 mod tests;
@@ -71,6 +72,7 @@ pub use members::days_to_ask;
 pub use rederive::{is_current, rederive};
 pub use refill::Refill;
 pub use scope::Wanted;
+pub use shares::{Share, is_held, shares};
 
 /// The raw answers a merge reads, as wq-source gives them.
 #[derive(Debug, Clone, Default)]
