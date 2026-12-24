@@ -158,18 +158,19 @@ test.describe("days to come", () => {
     return day.toISOString().slice(0, 10);
   }
 
-  /** The data page of one year of 沪深300 that ends some days ago, when BaoStock had no more, though it has now. */
-  async function behindByDays(page: Page, { fresh, open, another }: { fresh: string; open: (home?: string) => Promise<{ url: string; close: () => Promise<unknown> }>; another: (until?: string) => Promise<void> }) {
+  /** The data page of one year of 沪深300 that ends some days ago, when BaoStock had no more, though it has now: the
+   * first of those days' prices once go is called. */
+  async function behindByDays(page: Page, { fresh, open, another }: { fresh: string; open: (home?: string) => Promise<{ url: string; close: () => Promise<unknown> }>; another: (until?: string, holdAt?: string) => Promise<() => void> }) {
     await another(daysAgo(3));
     const first = await open();
     await build(page, first.url, fresh, { then: "nothing" });
     await page.goto("about:blank");
     await first.close();
-    await another();
+    const go = await another(undefined, daysAgo(2));
     const app = await open();
     await page.goto(`${app.url}#/data`);
     await expect(bar(page)).toContainText(daysAgo(3));
-    return app;
+    return { ...app, go };
   }
 
   /** Each thing the status bar says of the history from now on. */
@@ -188,10 +189,12 @@ test.describe("days to come", () => {
   }
 
   test("an update started while the history fills in goes first: the history says that it waits, goes on by itself from where it was, and both are done", async ({ page, apps }) => {
-    await behindByDays(page, apps);
+    const { go } = await behindByDays(page, apps);
     await firstPiece(page);
     const said = await listen(page);
     await button(page).click();
+    await expect(inBar(page)).toContainText(WAITS); // an update of so few days would be over before it is seen
+    go();
     await expect(bar(page)).toContainText(/更新完成：新增 \d+ 个交易日，数据到 \d{4}-\d\d-\d\d/, DONE);
     await expect(button(page)).toHaveCount(0); // nothing is due
     await expect(ended(page)).toContainText(`数据从 ${FLOOR} 开始。`, DONE);
