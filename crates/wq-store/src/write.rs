@@ -344,9 +344,6 @@ impl Writer {
                 }
             });
         }
-        if (self.until.0)() {
-            return Err(Error::Stopped);
-        }
         unchanged(&self.root, &kept)?;
         self.put_blocks::<T>(name, blocks);
         Ok(())

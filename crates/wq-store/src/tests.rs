@@ -691,6 +691,28 @@ fn a_year_is_carried_over_only_with_the_base_s_days() {
     }
 }
 
+/// A day or a stock too many, in the whole field and in one year; and a year too few.
+#[test]
+fn a_field_of_other_days_or_codes_is_not_put() {
+    let dir = TempDir::new("other-shape");
+    let sample = Sample::new(23);
+    let (days, codes) = (sample.calendar.len(), sample.codes.len());
+    let mut writer = Writer::begin(dir.path()).unwrap();
+    writer.put_calendar(&sample.calendar).unwrap();
+    writer.put_codes(&sample.codes).unwrap();
+    let ranges = year_ranges(&sample.calendar).into_iter();
+    let years: Vec<Matrix<i32>> = ranges.map(|(_, days)| Matrix::filled(days.len(), codes, 1)).collect();
+    let parts: Vec<_> = years.iter().map(Some).collect();
+    writer.put_years("open", &parts).unwrap();
+    let refused = |done| assert!(matches!(done, Err(Error::Invalid(_))), "{done:?}");
+    refused(writer.put_years("open", &parts[..parts.len() - 1]));
+    for (more_days, more_codes) in [(1, 0), (0, 1)] {
+        refused(writer.put_field("open", &Matrix::filled(days + more_days, codes + more_codes, 1)));
+        let other = Matrix::filled(years[0].rows() + more_days, codes + more_codes, 1);
+        refused(writer.put_years("open", &[&[Some(&other)], &parts[1..]].concat()));
+    }
+}
+
 #[test]
 fn only_the_current_and_previous_versions_stay() {
     let dir = TempDir::new("keep2");
