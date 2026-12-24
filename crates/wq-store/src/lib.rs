@@ -29,6 +29,7 @@ pub mod preclose;
 pub mod pytext;
 pub mod pyunicode;
 mod read;
+pub mod relocate;
 pub mod roles;
 pub mod scope;
 #[cfg(feature = "test-clock")]
