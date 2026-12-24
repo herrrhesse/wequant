@@ -57,6 +57,7 @@ const test = base.extend<{ big: boolean; moving: Moving }>({
     await page.goto("about:blank"); // which would ask on
     for (const app of opened) await app.close();
     await market.end();
+    if (info.status === info.expectedStatus) rmSync(own, { recursive: true, force: true }); // up to 200 MB
   },
 });
 
