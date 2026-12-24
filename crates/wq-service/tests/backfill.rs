@@ -125,6 +125,42 @@ fn a_backfill_to_a_year_ends_there_and_the_next_one_to_it_adds_nothing() {
     assert_eq!(setup.server.connections(), connections);
 }
 
+/// 600005.SH is a member of CSI 500, whose lists begin a year later. The data has it from 2022 on alone, those of CSI
+/// 300 from 2017.
+#[test]
+fn a_backfill_goes_back_to_the_first_member_list_of_the_stocks_the_oldest_years_are_of() {
+    let with_csi500 = |query: &Query| {
+        let mut answer = wq_data::fake::made_up(STOCKS)(query);
+        if let Query::Zz500Stocks { date } = query {
+            answer.rows.push([date, "sh.600005", ""].map(String::from).into());
+        }
+        answer
+    };
+    let setup = Setup::answered("backfill-two-layers", Box::new(with_csi500));
+    setup.ask("data_build", json!({"years": 1, "scope": {"indexes": ["000300.SH"]}}));
+    setup.ask("data_backfill", json!({"oldest": 2017}));
+    setup
+        .server
+        .fault(Fault::new(HISTORIES, Action::Stall).with_field("2021-12-31"));
+    let id = setup.start_job("data_extend", json!({"scope": {"indexes": ["000905.SH"]}}));
+    waited(|| setup.ask("jobs_show", id.clone())["params"]["first_year"] == 2017); // its second piece
+    setup.ask("jobs_cancel", id.clone());
+    waited(|| !setup.ask("jobs_show", id.clone())["ended_at"].is_null());
+    let layers = setup.ask("data_status", json!({}))["scope"]["layers"].clone();
+    let labels = [&layers[0], &layers[1]].map(|layer| (&layer["label"], &layer["since"]));
+    let expected = [("沪深300 + 中证500", "2022-01-03"), ("沪深300", "2017-01-02")];
+    assert_eq!(
+        labels.map(|(label, since)| (label.as_str().unwrap(), since.as_str().unwrap())),
+        expected
+    );
+    let done = setup.ask("data_backfill", json!({}));
+    assert_eq!(
+        done["floor"],
+        json!({"index": "000300.SH", "name": "沪深300", "date": "2006-01-04"})
+    );
+    assert_eq!(setup.ask("data_status", json!({}))["scope"]["first_date"], "2006-01-04");
+}
+
 #[test]
 fn a_backfill_that_ends_after_the_first_member_list_does_not_name_it() {
     let setup = built("backfill-after-floor", json!({"indexes": ["000300.SH"]}));

@@ -7,8 +7,9 @@ use std::time::Duration;
 
 use wq_data::backfill::{Added, backfill};
 use wq_data::build::{self, Asked, build};
+use wq_data::extend::extend;
 use wq_data::update::{Failure, Outcome, Step, Watch, update};
-use wq_source::fake::{Answer, FakeServer};
+use wq_source::fake::{Answer, FakeServer, Received};
 use wq_source::{Query, Table};
 use wq_store::date::{iso, parse_iso};
 
@@ -97,6 +98,33 @@ impl Exchange {
     /// All of them, with nobody to stop it.
     pub fn backfill(&self, home: &Home, t: usize) -> Vec<Added> {
         let (pieces, done) = self.backfill_for(home, (0, t), Arc::<Listener>::default());
+        done.unwrap();
+        pieces
+    }
+
+    /// The scope's stocks added in the evening of day t, for someone who hears it; the pieces added.
+    pub fn extend_for(
+        &self,
+        home: &Home,
+        (scope, t): (&Scope, usize),
+        watch: Arc<dyn Watch>,
+    ) -> (Vec<Added>, Result<(), Failure>) {
+        let mut pieces = Vec::new();
+        let added = |piece| pieces.push(piece);
+        let done = extend(
+            &home.root,
+            self.server.config(),
+            (scope, "更多"),
+            self.evening(t),
+            watch,
+            added,
+        );
+        (pieces, done)
+    }
+
+    /// All of them, with nobody to stop it.
+    pub fn extend(&self, home: &Home, scope: &Scope, t: usize) -> Vec<Added> {
+        let (pieces, done) = self.extend_for(home, (scope, t), quiet());
         done.unwrap();
         pieces
     }
@@ -263,4 +291,60 @@ impl Market {
         let rows = days.map(|day| vec![iso(day), i32::from(trades(day)).to_string()]);
         table(&["calendar_date", "is_trading_day"], rows.collect())
     }
+}
+
+pub const FACTOR_TABLES: &str = "query_adjust_factor";
+pub const EVENTS: &str = "query_daily_adjust_factor";
+pub const HISTORIES: &str = "query_history_k_data_plus";
+
+pub fn quiet() -> Arc<Listener> {
+    Arc::default()
+}
+
+/// Built of the last year before the evening of day t.
+pub fn built<'a>(exchange: &'a Exchange, scope: &Scope, t: usize) -> Home<'a> {
+    let home = Home::empty(&exchange.market);
+    let done = exchange.build_at(&home, exchange.evening(t), &asked(1, scope), quiet());
+    assert_eq!(done.unwrap().version, Some(1));
+    home
+}
+
+pub fn key(request: &Received) -> String {
+    format!("{} {}", request.method(), request.fields.join(" "))
+}
+
+/// How often each request about one stock or one day's events was sent, of those from the n-th on.
+pub fn sent(exchange: &Exchange, from: usize) -> BTreeMap<String, usize> {
+    let mut sent = BTreeMap::new();
+    for request in &exchange.server.requests()[from..] {
+        let of_a_stock = |field: &String| field.starts_with("sh.6") || field.starts_with("sz.");
+        if request.method() == EVENTS || request.fields.iter().any(of_a_stock) {
+            *sent.entry(key(request)).or_default() += 1;
+        }
+    }
+    sent
+}
+
+/// The first day of each of a stock's histories that the requests are for, in the order they were sent.
+pub fn histories(requests: &[Received]) -> Vec<(String, String)> {
+    let of_a_stock = requests.iter().filter(|request| request.method() == HISTORIES);
+    let fields = of_a_stock.map(|request| {
+        let find = |is: fn(&&String) -> bool| request.fields.iter().find(is).cloned();
+        (
+            find(|field| field.starts_with("sh.") || field.starts_with("sz.")).unwrap(),
+            find(|field| parse_iso(field).is_some()).unwrap(),
+        )
+    });
+    fields
+        .filter(|(code, _)| code.starts_with("sh.6") || code.starts_with("sz."))
+        .collect()
+}
+
+pub fn about<'a>(sent: &'a BTreeMap<String, usize>, method: &str) -> Vec<&'a str> {
+    let of = |key: &&String| key.split(' ').next() == Some(method);
+    sent.keys().filter(of).map(String::as_str).collect()
+}
+
+pub fn so_far(exchange: &Exchange) -> usize {
+    exchange.server.requests().len()
 }

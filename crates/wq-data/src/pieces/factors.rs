@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use wq_source::{Query, Table};
 use wq_store::date::iso;
 
-use super::Backfill;
+use super::Pieces;
 use crate::downloads::FACTOR_SECONDS;
 use crate::merge::{Wanted, check_factors, to_baostock};
 use crate::update::Result;
@@ -35,9 +35,9 @@ impl Events {
     }
 }
 
-impl Backfill<'_> {
+impl Pieces<'_> {
     /// Each stock's factor table as of the last day of the version, which trades on the days of calendar.
-    pub fn factors(&mut self, stocks: &[Wanted], calendar: &[i32]) -> Result<BTreeMap<String, Table>> {
+    pub(super) fn factors(&mut self, stocks: &[Wanted], calendar: &[i32]) -> Result<BTreeMap<String, Table>> {
         let last = calendar[calendar.len() - 1];
         let since = |as_of: i32| {
             calendar[calendar.partition_point(|&day| day <= as_of)..]

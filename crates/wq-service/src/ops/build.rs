@@ -32,6 +32,8 @@ use crate::{Context, Exit};
 const TRADING_DAYS: i64 = 243;
 /// What the pool of a scope's stocks is called unless the request says.
 const POOL_NAME: &str = "首次建库名单";
+/// What a user whose list has only stocks of the Beijing exchange is told.
+const NO_DATA: &str = "名单里都是北京的股票，BaoStock 没有它们的数据，建不了库：请加上沪深的股票，或者选一个指数";
 
 /// SH/SZ stocks listed in the last 1, 3 and 5 years (stock_basic, 2026-11-14), and ever since 2000.
 const ALL_STOCKS: [i64; 4] = [5_250, 5_330, 5_418, 5_566];
@@ -48,9 +50,9 @@ const UNLISTED_A_YEAR: f64 = 0.02;
 /// The first day a backfill reaches back to, without an index whose member lists start later.
 const OLDEST: &str = "2000-01-01";
 /// A stock's day as BaoStock sends it, compressed: 36 bytes measured (2026-12-11).
-const BYTES_PER_REPLY_ROW: i64 = 40;
+pub(super) const BYTES_PER_REPLY_ROW: i64 = 40;
 /// A stock's factor history and the unfilled ends of its two files.
-const BYTES_PER_STOCK: i64 = 8_192;
+pub(super) const BYTES_PER_STOCK: i64 = 8_192;
 /// What does not grow with the stocks: lists of stocks and members, the indexes' bars, the version's own tables.
 const BYTES_FIXED: i64 = 20_000_000;
 
@@ -119,15 +121,18 @@ pub fn data_build(request: BuildRequest, context: &Context) -> Answer<BuildResul
                 scope: scope_of(&request.scope),
                 pool_name: request.pool_name,
             };
-            if !asked.scope.stocks.is_empty()
-                && asked.scope.indexes.is_empty()
-                && without_data(&asked.scope).len() == asked.scope.stocks.len()
-            {
-                return Err(no_data(&asked.scope));
-            }
+            not_only_without_data(&asked.scope, NO_DATA)?;
             let clock = || update::now(context);
             let mut pool = Ok(None);
-            let save = |was: Option<&Before>| pool = saved_pool(&home, &built_of(was, &asked), context);
+            let save = |was: Option<&Before>| {
+                let built = built_of(was, &asked);
+                pool = saved_pool(
+                    &home,
+                    &built.scope,
+                    built.pool_name.as_deref().unwrap_or(POOL_NAME),
+                    context,
+                );
+            };
             let outcome = build(&home, update::source(context), &asked, clock, Job::of(context), save);
             let outcome = outcome.map_err(|failure| failed(&home, failure, "建库"))?;
             made(&home, &asked, outcome, pool)?
@@ -151,13 +156,18 @@ fn unlocated(mut failure: ErrorBody) -> ErrorBody {
     failure
 }
 
-fn no_data(scope: &Scope) -> ErrorBody {
-    let message = format!("BaoStock has no data of the {} stocks listed", scope.stocks.len());
+/// Refuses a list whose every stock is of the Beijing exchange, with what the user is told then.
+pub(super) fn not_only_without_data(scope: &Scope, hint: &str) -> Answer<()> {
+    let listed = scope.stocks.len();
+    if listed == 0 || !scope.indexes.is_empty() || without_data(scope).len() < listed {
+        return Ok(());
+    }
+    let message = format!("BaoStock has no data of the {listed} stocks listed");
     let detail = ErrorDetail {
-        hint: Some("名单里都是北京的股票，BaoStock 没有它们的数据，建不了库：请加上沪深的股票，或者选一个指数".into()),
+        hint: Some(hint.into()),
         ..ErrorDetail::new("no_data", message.clone(), vec!["scope".into(), "stocks".into()])
     };
-    ErrorBody::new(Exit::NotFound, message, vec![detail], true)
+    Err(ErrorBody::new(Exit::NotFound, message, vec![detail], true))
 }
 
 fn exists(home: &Path) -> Answer<BuildResult> {
@@ -254,7 +264,7 @@ fn completed(was: &Before, asked: &Asked) -> Option<String> {
 }
 
 /// The stocks the user listed that the data has no bar of.
-fn missing(scope: &Scope, data: &Data) -> Option<String> {
+pub(super) fn missing(scope: &Scope, data: &Data) -> Option<String> {
     let missing: Vec<&String> = scope
         .stocks
         .iter()
@@ -288,19 +298,18 @@ fn later(home: &Path, since: Option<Result<wq_data::update::Outcome, Failure>>) 
 }
 
 /// The id of the pool the scope's list is saved as, None without a list; what to say where it is not saved.
-fn saved_pool(home: &Path, asked: &Asked, context: &Context) -> Result<Option<String>, String> {
-    if asked.scope.stocks.is_empty() {
+pub(super) fn saved_pool(home: &Path, scope: &Scope, name: &str, context: &Context) -> Result<Option<String>, String> {
+    if scope.stocks.is_empty() {
         return Ok(None);
     }
-    let name = asked.pool_name.as_deref().unwrap_or(POOL_NAME);
-    let saved = pools::save(home, name, asked.scope.stocks.clone(), None, context);
+    let saved = pools::save(home, name, scope.stocks.clone(), None, context);
     saved.map(|pool| Some(pool.id)).map_err(|refusal| {
         let hint = refusal.detail.into_iter().next().and_then(|detail| detail.hint);
         format!("名单没有存成股票池「{name}」：{}", hint.unwrap_or(refusal.message))
     })
 }
 
-fn scope_of(scope: &DataScope) -> Scope {
+pub(super) fn scope_of(scope: &DataScope) -> Scope {
     let indexes: Vec<String> = scope.indexes.iter().map(|index| index.as_str().to_string()).collect();
     let stocks: Vec<String> = scope.stocks.iter().map(|code| code.0.clone()).collect();
     Scope::new(scope.all, &indexes, &stocks).expect("the request's checks are the scope's")
@@ -335,7 +344,7 @@ fn bytes(stocks: i64, days: i64) -> i64 {
 }
 
 /// A stock's day in the version's grids.
-fn bytes_per_cell() -> i64 {
+pub(super) fn bytes_per_cell() -> i64 {
     let cell: usize = FIELDS.iter().map(|field| field.dtype.size()).sum();
     cell as i64
 }
@@ -392,13 +401,26 @@ fn history_days(scope: &Scope, years: Years, now: &str) -> (i32, i32) {
     (day(&oldest_day(scope)), first)
 }
 
-/// How many SH/SZ stocks were listed by a day, as many more each day from one year of LISTED to the next.
-fn listed_by(day: i32) -> f64 {
+/// How many SH/SZ stocks had been listed by a day.
+pub(super) fn listed_by(day: i32) -> f64 {
+    let years = (0..).step_by(5).map(f64::from);
     let since = day - parse_iso("2000-12-31").expect("a date");
-    let at = (f64::from(since) / 365.25 / 5.0).clamp(0.0, 5.0);
-    let from = (at as usize).min(LISTED.len() - 2);
-    let [low, high] = [from, from + 1].map(|n| LISTED[n] as f64);
-    low + (high - low) * (at - from as f64)
+    along(years.zip(LISTED), f64::from(since) / 365.25)
+}
+
+/// How many were listed at some time from a day to the last one.
+pub(super) fn listed_since(first: i32, last: i32) -> f64 {
+    let since_2000 = 26.9; // on 2026-11-14
+    let years = [1.0, 3.0, 5.0, since_2000];
+    along(years.into_iter().zip(ALL_STOCKS), f64::from(last - first) / 365.25)
+}
+
+/// The count at a number of years, on the line through those measured; before the first and after the last, theirs.
+fn along(measured: impl Iterator<Item = (f64, i64)>, years: f64) -> f64 {
+    let points: Vec<(f64, f64)> = measured.map(|(at, count)| (at, count as f64)).collect();
+    let next = points.partition_point(|(at, _)| *at < years).clamp(1, points.len() - 1);
+    let [(from, low), (to, high)] = [points[next - 1], points[next]];
+    low + (high - low) * ((years - from) / (to - from)).clamp(0.0, 1.0)
 }
 
 #[cfg(test)]
@@ -417,5 +439,14 @@ mod tests {
         assert_eq!(of(false, &["000300.SH"]), "2006-01-04");
         assert_eq!(of(false, &["000905.SH"]), "2007-01-15");
         assert_eq!(of(false, &["000300.SH", "000905.SH"]), "2007-01-15");
+    }
+
+    #[test]
+    fn a_count_is_on_the_line_between_those_measured_and_the_nearest_one_beside_them() {
+        let at = |years| along([(1.0, 10), (3.0, 20), (4.0, 50)].into_iter(), years);
+        assert_eq!(
+            [0.0, 1.0, 2.0, 3.0, 3.5, 4.0, 9.0].map(at),
+            [10.0, 10.0, 15.0, 20.0, 35.0, 50.0, 50.0]
+        );
     }
 }

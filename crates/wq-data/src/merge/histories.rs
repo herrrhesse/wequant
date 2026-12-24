@@ -112,7 +112,7 @@ pub fn first_stocks(scope: &Scope, days: &[i32], input: &HistoryInput) -> Result
         since: first,
     }];
     let due = due(&layers, last, &input.stock_basic, &spans);
-    let stocks = owed((&HashMap::new(), &due), &HashMap::new(), days, &input.stock_basic);
+    let stocks = owed((&HashMap::new(), &due), |_| None, days, &input.stock_basic);
     Ok(stocks.into_iter().map(|stock| stock.code).collect())
 }
 
@@ -250,12 +250,12 @@ impl<'a> Histories<'a> {
         let last = self.days[self.days.len() - 1];
         let (before, now) = (due(held, on, basic, spans), due(layers, last, basic, spans));
         let securities = self.store.map(Store::securities).transpose()?.unwrap_or_default();
-        let bars = securities
+        let bars: HashMap<&str, i32> = securities
             .iter()
             .flatten()
             .filter_map(|s| Some((s.code.as_str(), parse_iso(&s.first_date)?)))
             .collect();
-        self.stocks = owed((&before, &now), &bars, &self.days, basic);
+        self.stocks = owed((&before, &now), |code| bars.get(code).copied(), &self.days, basic);
         self.column = self
             .stocks
             .iter()

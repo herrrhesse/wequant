@@ -42,9 +42,10 @@ use crate::error::not_written;
 use crate::files::{NotWritten, failure};
 use crate::json::{JsonValue, Object};
 use crate::lock::{Lock, NotLocked};
-use crate::models::{BuildResult, ErrorBody, JobInfo, JobState};
+use crate::models::{ErrorBody, JobInfo, JobState};
 use crate::operations::{self, Answer, Operation};
 use crate::ops::listing::Listing;
+use crate::ops::segments::Segment;
 use crate::types::{Exit, Params};
 use crate::{Context, events};
 
@@ -102,7 +103,7 @@ struct Entry {
     committing: bool,
     /// How much was done, and the versions added, when it last gave way.
     before: f64,
-    added: Vec<BuildResult>,
+    added: Vec<Segment>,
     /// Why the jobs that gave way to it do not go on after it.
     bars: Option<ErrorBody>,
 }

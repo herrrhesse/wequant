@@ -55,13 +55,19 @@ pub fn ahead(store: &Store, raw: &RawInput, days: &[i32]) -> Result<Ahead> {
         }
     }
     let new = first_rows.iter().map(|(code, &day)| (code.as_str(), day));
-    let bars = new
+    let bars: HashMap<&str, i32> = new
         .chain(securities.iter().filter_map(|(&code, &first)| Some((code, first?))))
         .collect();
     let (calendar, _) = days::merged(store.calendar(), &days);
     Ok(Ahead {
         factors: factors.into_iter().collect(),
-        joining: owed((&on(since), &on(last)), &bars, &calendar, basic).len(),
+        joining: owed(
+            (&on(since), &on(last)),
+            |code| bars.get(code).copied(),
+            &calendar,
+            basic,
+        )
+        .len(),
     })
 }
 

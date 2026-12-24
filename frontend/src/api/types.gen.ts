@@ -2758,6 +2758,10 @@ export interface ExtendEstimate {
    * The day the added stocks reach back to: the data's first day.
    */
   since: string;
+  /**
+   * About how much more of the disk the data takes with them, the downloads included.
+   */
+  bytes?: number | null;
 }
 /**
  * What a data root holds bars for: every SH/SZ stock (all), or the stocks that were members of some offered
@@ -2830,6 +2834,11 @@ export interface ExtendResult {
    */
   added: number;
   pool_id: string | null;
+  /**
+   * What there is to say besides, in Chinese: listed stocks BaoStock has no data of, a stock pool that was not
+   * saved, versions that brought no stock and only made the scope wider; left out without any.
+   */
+  text?: string;
 }
 /**
  * One enabled factor of a scored stock.
