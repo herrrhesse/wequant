@@ -29,8 +29,14 @@ const STOPPING: &str = "WeQuant 正在停下后台任务…";
 /// How long the event loop may take over what waits in it (Shown::settle).
 const SETTLE_MAX: Duration = Duration::from_secs(5);
 
-/// The kinds of job that go on where they stopped; the others start again.
+/// The kinds of job that keep what they downloaded; data_relocate keeps what it copied, and the others start again.
 const PAUSED: [&str; 3] = ["data_build", "data_backfill", "data_extend"];
+/// What closing does to the jobs of each sort, and what comes of it.
+const SAID: [(&str, &str); 3] = [
+    ("暂停", "已经下载的部分保留，下次打开后可以继续"),
+    ("停下", "数据仍在原来的位置，下次可以接着做"),
+    ("停下", "下次要重新开始"),
+];
 
 /// How far closing the window has come, and the jobs it waits for.
 pub struct Closing {
@@ -171,23 +177,23 @@ impl<R: Runtime> Shown for Window<R> {
 
 /// What the dialog says of the unfinished jobs, given their kinds in queue order.
 fn words(kinds: &[String]) -> String {
-    let (paused, stopped): (Vec<&String>, Vec<&String>) = kinds.iter().partition(|kind| PAUSED.contains(&&***kind));
-    let (paused, stopped) = (names(&paused), names(&stopped));
-    let all = [paused.clone(), stopped.clone()].concat().join("、");
-    // Of one sort, the jobs are named once.
-    let them = |names: &[String]| match (paused.is_empty() || stopped.is_empty(), names.len()) {
-        (false, _) => names.join("、"),
-        (true, 1) => "它".to_owned(),
-        (true, _) => "它们".to_owned(),
+    let sort = |kind: &str| match kind {
+        kind if PAUSED.contains(&kind) => 0,
+        "data_relocate" => 1,
+        _ => 2,
     };
-    let mut words = format!("还有后台任务没有做完：{all}。");
-    if !paused.is_empty() {
-        let them = them(&paused);
-        words += &format!("关闭会暂停{them}，已经下载的部分保留，下次打开后可以继续。");
-    }
-    if !stopped.is_empty() {
-        let them = them(&stopped);
-        words += &format!("关闭会停下{them}，下次要重新开始。");
+    let of = |n| names(&kinds.iter().filter(|kind| sort(kind) == n).collect::<Vec<_>>());
+    let sorts = [0, 1, 2].map(of);
+    let alone = sorts.iter().filter(|names| !names.is_empty()).count() == 1; // then they are named once
+    let mut words = format!("还有后台任务没有做完：{}。", sorts.concat().join("、"));
+    for (names, (stops, then)) in sorts.iter().zip(SAID) {
+        let them = match (alone, names.len()) {
+            (_, 0) => continue,
+            (false, _) => names.join("、"),
+            (true, 1) => "它".to_owned(),
+            (true, _) => "它们".to_owned(),
+        };
+        words += &format!("关闭会{stops}{them}，{then}。");
     }
     words
 }
@@ -349,12 +355,19 @@ mod tests {
     }
 
     #[test]
+    fn data_on_its_way_stays_where_it_was_and_goes_on_later() {
+        assert_eq!(
+            said(&["data_relocate"]),
+            "还有后台任务没有做完：更换数据目录。关闭会停下它，数据仍在原来的位置，下次可以接着做。"
+        );
+    }
+
+    #[test]
     fn any_other_job_is_stopped_and_starts_again() {
         for (kind, name) in [
             ("backtest", "回测"),
             ("data_update", "每日更新"),
             ("data_own_import", "导入自备数据"),
-            ("data_relocate", "更换数据目录"),
             ("a_kind_to_come", "a_kind_to_come"),
         ] {
             let words = format!("还有后台任务没有做完：{name}。关闭会停下它，下次要重新开始。");
@@ -373,9 +386,10 @@ mod tests {
             "还有后台任务没有做完：回测。关闭会停下它，下次要重新开始。"
         );
         assert_eq!(
-            said(&["backtest", "data_backfill", "data_update"]),
-            "还有后台任务没有做完：补齐历史、回测、每日更新。\
-             关闭会暂停补齐历史，已经下载的部分保留，下次打开后可以继续。关闭会停下回测、每日更新，下次要重新开始。"
+            said(&["backtest", "data_backfill", "data_relocate", "data_update"]),
+            "还有后台任务没有做完：补齐历史、更换数据目录、回测、每日更新。\
+             关闭会暂停补齐历史，已经下载的部分保留，下次打开后可以继续。\
+             关闭会停下更换数据目录，数据仍在原来的位置，下次可以接着做。关闭会停下回测、每日更新，下次要重新开始。"
         );
     }
 }

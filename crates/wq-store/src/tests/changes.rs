@@ -216,6 +216,8 @@ fn a_dry_run_answers_what_the_change_does_and_writes_nothing() {
         (Action::MarkBad, 1),
     ] {
         let sim = four("dry");
+        let mark = serde_json::json!({"format": 1, "from": "/elsewhere"}); // never used yet: a change counts as use
+        fs::write(sim.root().join(crate::relocate::MARK), mark.to_string()).unwrap();
         let before = on_the_disk(sim.root());
         let seen = sim.manifest().state();
         let asked = |dry_run| Change {

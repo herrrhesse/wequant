@@ -407,7 +407,10 @@ pub(crate) fn rewrite(
     write: bool,
     edit: impl FnOnce(&mut Manifest) -> Result<Advanced>,
 ) -> Result<Changed> {
-    let _lock = WriteLock::acquire(root, Duration::ZERO)?;
+    let _lock = match write {
+        true => WriteLock::acquire(root, Duration::ZERO)?,
+        false => WriteLock::take(root, Duration::ZERO)?,
+    };
     in_place(root)?;
     let mut manifest = read_manifest(root)?.ok_or_else(|| uncommitted(root))?;
     let advanced = edit(&mut manifest)?;

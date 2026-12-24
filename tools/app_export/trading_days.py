@@ -75,6 +75,7 @@ def main(argv: list[str] | None = None) -> int:
         if not taken:
             raise appfmt.Locked(f"{args.app / '.lock'} is held by another writer")
         appfmt.in_place(args.app)
+        appfmt.in_use(args.app)
         print(put(found, args.app))
     return 0
 

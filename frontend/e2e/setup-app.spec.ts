@@ -43,6 +43,8 @@ interface Setup {
   there?: Record<string, { already: number; need: number }>;
   /** HOME holds data: no first run. */
   data?: boolean;
+  /** What the setup had saved when it was left. */
+  saved?: object;
   /** The jobs listed, in place of the backend's. */
   jobs?: { id: number }[];
 }
@@ -66,7 +68,7 @@ async function fakeApp(page: Page, setup: Setup) {
       const seen = { checks: [] as string[], uses: [] as unknown[], saves: [] as unknown[], starts: [] as unknown[], dialogs: 0, http: [] as string[], estimates: [] as unknown[] };
       const w = window as unknown as Record<string, unknown>;
       w.__wqFake = { setup, seen };
-      let status = { home, home_source: "default", has_data: !!setup.data, needs_setup: !setup.data, setup: {} as Record<string, unknown> };
+      let status = { home, home_source: "default", has_data: !!setup.data, needs_setup: !setup.data, setup: (setup.saved ?? {}) as Record<string, unknown> };
       const refusal = (code: string, hint: string) => ({ exit: 2, name: "USAGE", message: code, detail: [{ code, message: code, hint }], complete: true });
       let token: Promise<string> | null = null;
       /** `wequant serve`'s answer as its text; an error's text is thrown. */
@@ -195,14 +197,33 @@ test("App 首次启动: the default folder, not made yet, says it will be made; 
   await expect(page.getByRole("note", { name: "磁盘空间" })).toHaveCount(0);
   await expect(nextButton(page)).toBeEnabled();
   await shot(page, "1-default-folder-missing");
-  await page.getByRole("button", { name: /导入自己的数据/ }).click();
   await nextButton(page).click();
-  await expect(page.getByRole("list", { name: "步骤" }).locator('[aria-current="step"]')).toContainText("选择文件夹");
+  await expect.poll(async () => (await seen(page)).starts.length).toBe(1); // the build, in that folder
   const s = await seen(page);
   expect(s.uses).toEqual([{ path: HOME, empty_ok: true }]);
-  expect(s.saves.at(-1)).toMatchObject({ step: "import_folder", source: "import", home: HOME });
   expect(s.http.filter((op) => op.startsWith("fs_"))).toEqual([]);
 });
+
+test("App 首次启动: the user's own data cannot be imported yet, so that is not there to choose, nor spoken of", async ({ page }) => {
+  await open(page);
+  const setup = page.getByRole("region", { name: "首次启动" });
+  await expect(setup.locator(".setup-sources:not(.scope-cards)").getByRole("button")).toHaveText([/^用 BaoStock 新建/, /^使用已有的数据/]);
+  await expect(setup).toContainText("可以用 BaoStock 新建，也可以直接用电脑上已有的 WeQuant 数据；");
+  await expect(setup).not.toContainText(/导入(?!一份名单)/);
+});
+
+for (const step of ["import_folder", "import_check", "import"])
+  for (const data of [false, true])
+    test(`App 首次启动: left at ${step} by a version that offered it, ${data ? "with" : "without"} data: it starts over at the first step`, async ({ page }) => {
+      await fakeApp(page, { folders: data ? { [HOME]: { kind: "app_data" } } : FOLDERS, dialog: { pick: null }, need: 3 * GB, data, saved: { step, source: "import", import_path: "D:\\我的数据", home: HOME } });
+      await page.goto("#/setup");
+      const steps = page.getByRole("list", { name: "步骤" }).getByRole("button");
+      await expect(steps).toHaveText(data ? [/位置和来源/, /准备好了/] : [/位置和来源/, /建最近 3 年/, /补全更早的历史/, /准备好了/]);
+      await expect(steps.first()).toHaveAttribute("aria-current", "step");
+      await expect(page.getByRole("button", { name: data ? /^使用已有的数据/ : /^用 BaoStock 新建/ })).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByLabel("数据文件夹")).toHaveText(HOME);
+      expect((await seen(page)).http).not.toContain("data_own_check");
+    });
 
 test("App 首次启动: the Python version's data folder cannot be used: the backend's reason, and no 下一步", doesNotNeed("data_build_estimate"), async ({ page }) => {
   await open(page);
@@ -391,10 +412,6 @@ test("App 首次启动: a folder where a build was cut short goes on as it was a
   await expect(facts(page)).toContainText("119.00 GB");
   await expect(years(page, 5)).toHaveAttribute("aria-pressed", "true");
   await expect(stocks(page, /^沪深全部/)).toHaveAttribute("aria-pressed", "true");
-  await page.getByRole("button", { name: /^导入自己的数据/ }).click();
-  await expect(blocked(page)).toHaveText("这里上次建库没有做完，不能导入到这里：请选“用 BaoStock 新建”接着建，或者换一个空的文件夹。");
-  await expect(resumes(page)).toHaveCount(0);
-  await expect(nextButton(page)).toBeDisabled();
   await page.getByRole("button", { name: /^使用已有的数据/ }).click();
   await expect(blocked(page)).toHaveText("这里上次建库没有做完，还没有能用的数据：请选“用 BaoStock 新建”接着建，或者换一个文件夹。");
   await expect(page.getByRole("button", { name: "使用这份数据" })).toBeDisabled();

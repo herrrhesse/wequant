@@ -761,6 +761,11 @@ pub const ERROR_CODES: &[Entry] = &[
         "在程序自己的目录里",
         "这个文件夹在 WeQuant 自己的目录里，卸载或更新时可能被一起删掉：请换一个位置",
     ),
+    (
+        "home_is_given",
+        "打开时指定了数据文件夹",
+        "这次打开时已经指定了数据文件夹，换了位置，下次打开还是会去找原来的",
+    ),
     ("not_a_setting", "不是可改的设置", "这一项由 App 自己决定，不能改"),
     (
         "versions_changed",
@@ -1116,9 +1121,14 @@ pub const JOB_STAGES: &[Entry] = &[
         "正在复制数据（已复制 {done_mb}/{total_mb} MB）",
     ),
     (
+        "relocate_compare",
+        "核对数据",
+        "正在核对复制好的数据（已核对 {done_mb}/{total_mb} MB）",
+    ),
+    (
         "relocate_switch",
         "切换目录",
-        "复制完成并核对无误，正在改用新的数据目录",
+        "正在切换到新的数据文件夹，这时保存要等一下",
     ),
     ("relocate_remove", "删除旧目录", "正在删除旧位置的数据"),
 ];

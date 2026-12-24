@@ -62,7 +62,7 @@ export function SourceStep(props: {
   // Building and importing go into an empty or new folder (the backend switches to it, making it when missing); a
   // folder with WeQuant data is used as it is (folder.ts).
   const unfinished = ctx.job?.kind === "data_build" && ctx.job.state !== "succeeded";
-  const view = folderView({ check: here.check, source, current, hasData: status.has_data, unfinished, space: buildSpace(estimate.data), years, backfill });
+  const view = folderView({ check: here.check, source, current, hasData: status.has_data, unfinished, space: buildSpace(estimate.data), years, imports: ctx.imports, backfill });
   // What the build cut short there was asked for is chosen again, once for each folder chosen: the user may change it.
   const { found } = ctx;
   useEffect(() => {
@@ -144,7 +144,7 @@ export function SourceStep(props: {
       )}
       <span className="b">数据从哪里来</span>
       <div className="list-grid setup-sources">
-        {SOURCES.map((o) => (
+        {SOURCES.filter((o) => o.source !== "import" || ctx.imports).map((o) => (
           <button
             key={o.source}
             type="button"

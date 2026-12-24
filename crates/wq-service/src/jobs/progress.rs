@@ -15,6 +15,11 @@ use crate::types::{Exit, Params};
 pub struct Progress(pub(super) Option<(Arc<Queue>, i64)>);
 
 impl Progress {
+    /// Whether the operation runs as a job.
+    pub(crate) fn is_job(&self) -> bool {
+        self.0.is_some()
+    }
+
     /// The operation is at a stage (a code of labels.job_stages, with the params of its sentence), fraction of the
     /// whole done. A param eta_seconds is the time left (JobInfo.eta_seconds).
     pub fn report(&self, stage: &str, fraction: f64, params: Params) {
@@ -38,6 +43,11 @@ impl Progress {
             }
         };
         if stopped { Err(interrupted()) } else { Ok(()) }
+    }
+
+    /// Whether the job is to stop because WeQuant closes: what it has done so far may stay for the next time.
+    pub(crate) fn is_closing(&self) -> bool {
+        self.0.as_ref().is_some_and(|(queue, id)| queue.is_closing(*id))
     }
 
     /// The operation writes a version until the answer is dropped: from here on the job is not stopped, and WeQuant

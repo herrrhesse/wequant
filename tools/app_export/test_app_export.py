@@ -313,6 +313,16 @@ def test_a_linked_folder_is_never_written_to_or_cleaned_up(app, tmp_path, name):
     assert _files(outside) == before
 
 
+def test_a_copy_that_is_written_to_is_never_copied_over(app):
+    """crates/wq-store's relocate copies over a folder with its mark; one left as it was found keeps it."""
+    _put(app, "relocating.json")
+    with appfmt.exclusive(app / ".lock"), pytest.raises(appfmt.Locked):
+        appfmt.Writer(app)
+    assert (app / "relocating.json").exists()
+    appfmt.Writer(app).close()
+    assert not (app / "relocating.json").exists()
+
+
 def test_versions_without_a_manifest_are_never_cleaned_up(app):
     (app / "manifest.json").unlink()
     _refuses(app, "no manifest.json")

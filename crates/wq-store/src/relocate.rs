@@ -19,6 +19,11 @@ use crate::lock::{READERS, WRITE_LOCK, WriteLock};
 use crate::read::{MANIFEST, VERSIONS, parse_format};
 use crate::write::{sync_dir, write_atomic};
 
+mod old_place;
+
+pub use old_place::{Left, Why, bring_along, end_move, left_behind};
+use old_place::{remove_bare, take_away};
+
 /// In a folder that a copy goes into, until the data is used from there: what has it can be copied over.
 pub const MARK: &str = "relocating.json";
 const MARK_FORMAT: u32 = 1;
@@ -26,6 +31,9 @@ const MARK_FORMAT: u32 = 1;
 const SAVED: [&str; 4] = ["strategies", "pools", "overrides", "settings.json"];
 /// Beside [`DATA_DIRS`] and [`SAVED`], what WeQuant writes.
 const WRITTEN: [&str; 5] = [VERSIONS, "checks", "raw", "build.json", "trading_days.json"];
+/// What a data directory has that is written with the lock, the most telling first: what is saved without it can be at
+/// a place that the data has left.
+const TELLING: [&str; 7] = [MANIFEST, VERSIONS, "build.json", "axis", "grid", "meta", "issues"];
 /// Bytes copied or compared between two looks at the host.
 const CHUNK: usize = 1 << 20;
 
@@ -34,8 +42,12 @@ pub trait Host {
     /// Called before files are copied, with the bytes that are not there yet; false stops as [`Host::going_on`] does.
     fn has_room(&mut self, bytes: u64) -> bool;
 
-    /// Called after every piece of a file; false stops the copy, and what it has made goes.
+    /// Called after every piece of a file; false stops the copy.
     fn going_on(&mut self, step: Step) -> bool;
+
+    /// Asked where it stopped or failed: whether what was copied stays, marked, for the next copy to go on with; else
+    /// it goes.
+    fn keeps_copy(&mut self) -> bool;
 
     /// Note where the data goes, do last while nothing is saved at the old place, and use the new place from then on
     /// where last answers true; else forget the note. Both are on the disk before the next step: last gives the folder
@@ -66,8 +78,8 @@ pub struct Relocated {
     pub bytes: u64,
     /// The folder has another place now, and nothing was copied.
     pub renamed: bool,
-    /// Of a move: the files still at the old place, which were not copied, have changed since or could not be deleted.
-    pub left_behind: Vec<PathBuf>,
+    /// Of a move: the files still at the old place.
+    pub left_behind: Vec<Left>,
 }
 
 /// A file as a folder lists it.
@@ -89,12 +101,11 @@ struct Mark {
 }
 
 /// Put the data directory from in to, a new or empty folder or an unfinished copy of it: moving, by its name alone
-/// where the system can. An error or a stop leaves from as it was, and nothing of the copy but what could not be
-/// deleted, still marked.
+/// where the system can. An error or a stop leaves from as it was, and nothing of the copy, unless the host keeps it,
+/// but what could not be deleted, still marked.
 pub fn relocate(from: &Path, to: &Path, moving: bool, host: &mut dyn Host) -> Result<Relocated> {
     check(from, to)?;
     let mut lock = Some(WriteLock::acquire(from, Duration::ZERO)?);
-    in_use(from)?;
     let (files, bytes) = size(from)?;
     let mut done = Relocated {
         files,
@@ -108,7 +119,8 @@ pub fn relocate(from: &Path, to: &Path, moving: bool, host: &mut dyn Host) -> Re
     if moving && copy_of(to)?.is_none() {
         let there = to.exists();
         let switched = host.switch(&mut || rename(from, to, &mut lock));
-        if switched.is_err() && is_gone(from) {
+        if switched.is_err() && whereabouts(from, to) == to {
+            bring_along(from, to); // the old name is free again
             let _ = fs::rename(to, from); // else whereabouts finds it
         }
         if there && !to.exists() {
@@ -116,13 +128,16 @@ pub fn relocate(from: &Path, to: &Path, moving: bool, host: &mut dyn Host) -> Re
         }
         done.renamed = switched?;
         if done.renamed {
+            done.left_behind = bring_along(from, to);
             return Ok(done);
         }
     }
     let mut copy = Copy::begin(from, to)?;
     let copied = copy.most(host);
     if let Err(error) = copied.and_then(|()| host.switch(&mut || copy.rest().map(|()| true))) {
-        let _ = copy.undo(); // what stays is marked
+        if !host.keeps_copy() {
+            let _ = copy.undo(); // what stays is marked
+        }
         return Err(error);
     }
     let _ = in_use(to); // else the caller does, once it knows how the switch ended
@@ -133,11 +148,15 @@ pub fn relocate(from: &Path, to: &Path, moving: bool, host: &mut dyn Host) -> Re
     Ok(done)
 }
 
-/// Which of the two is in use, where a switch noted them and was cut short: to once the folder has its name. Not an
-/// unfinished copy, though from is gone: its disk may be back later.
+/// Which of the two is in use, where a switch noted them and was cut short: to once the folder has its name, also where
+/// another program has saved something at the old place since. Not an unfinished copy, though from is gone: its disk
+/// may be back later.
 pub fn whereabouts<'a>(from: &'a Path, to: &'a Path) -> &'a Path {
-    let renamed = is_gone(from) && matches!((is_blank(to), copy_of(to)), (Ok(false), Ok(None)));
-    if renamed { to } else { from }
+    let filled = matches!((is_blank(to), copy_of(to)), (Ok(false), Ok(None)));
+    let gone = |root: &Path, name: &str| is_gone(&root.join(name));
+    let telling = TELLING.iter().find(|name| !(gone(from, name) && gone(to, name)));
+    let left = is_gone(from) || telling.is_some_and(|name| gone(from, name));
+    if filled && left { to } else { from }
 }
 
 fn check(from: &Path, to: &Path) -> Result<()> {
@@ -169,9 +188,22 @@ pub fn obstacle(from: &Path, to: &Path) -> Result<Option<Obstacle>> {
     Ok((!free).then_some(Obstacle::NotEmpty))
 }
 
-/// Take away the mark of a copy that is whole: the data is used from there, and never copied over from now on.
+/// Before root is chosen, or anything is saved there without the write lock: what was copied there counts as used, and
+/// is never copied over from now on. Error::Locked while a copy goes on there.
+pub fn begin_use(root: &Path) -> Result<()> {
+    match is_gone(&root.join(MARK)) {
+        true => Ok(()),
+        false => WriteLock::acquire(root, Duration::ZERO).map(|_| ()),
+    }
+}
+
+/// Take away the mark of a copy, for who knows that none goes on there: it has the write lock, or has just copied it.
 pub fn in_use(root: &Path) -> Result<()> {
-    remove(&root.join(MARK))?;
+    let mark = root.join(MARK);
+    if is_gone(&mark) {
+        return Ok(());
+    }
+    remove(&mark)?;
     let _ = sync_dir(root); // some network drives cannot
     Ok(())
 }
@@ -228,7 +260,7 @@ fn cleared(to: &Path) -> Result<bool> {
     if !to.exists() {
         return Ok(true);
     }
-    drop(WriteLock::acquire(to, Duration::ZERO)?);
+    drop(WriteLock::take(to, Duration::ZERO)?);
     if !is_blank(to).at(to)? {
         return Ok(false);
     }
@@ -253,7 +285,7 @@ struct Copy {
 impl Copy {
     fn begin(from: &Path, to: &Path) -> Result<Copy> {
         let made = made_folders(to).at(to)?;
-        let lock = WriteLock::acquire(to, Duration::ZERO)?;
+        let lock = WriteLock::take(to, Duration::ZERO)?;
         check(from, to)?; // now that no other WeQuant can take the folder
         let copy = Copy {
             from: from.into(),
@@ -423,35 +455,30 @@ impl Copy {
 
     /// Delete the old files that are still as they were copied, manifest.json first: the folder is no data directory
     /// any more. Then what another program may still save there. What stays.
-    fn clear(self, lock: Option<WriteLock>) -> Vec<PathBuf> {
+    fn clear(self, lock: Option<WriteLock>) -> Vec<Left> {
         let mut found = listed(&self.from).unwrap_or_default();
         found.sort_by_key(|(path, _)| (path != Path::new(MANIFEST), !is_in(path, &SAVED)));
         for (path, _) in found {
             cut_here();
-            if self.is_as_copied(&path) || is_passing(&path) && path != Path::new(WRITE_LOCK) {
-                let _ = fs::remove_file(self.from.join(&path)); // Windows: open somewhere, so it stays
+            let old = self.from.join(&path);
+            let goes = match self.taken.get(&path) {
+                Some(taken) if is_in(&path, &SAVED) => {
+                    take_away(&old, taken.sha256); // its time tells too little: some disks count in two seconds
+                    false
+                }
+                Some(taken) => fs::symlink_metadata(&old).is_ok_and(|about| Found::of(&about) == taken.found),
+                None => is_passing(&path) && path != Path::new(WRITE_LOCK),
+            };
+            if goes {
+                let _ = fs::remove_file(&old); // Windows: open somewhere, so it stays
                 if path == Path::new(MANIFEST) {
                     let _ = sync_dir(&self.from); // before any other
                 }
             }
         }
         drop(lock);
-        let _ = fs::remove_file(self.from.join(WRITE_LOCK));
-        remove_empty(&self.from);
-        cut_here();
-        let left = listed(&self.from).unwrap_or_default().into_iter();
-        left.map(|(path, _)| self.from.join(path)).collect()
-    }
-
-    /// Whether the old file is the one that was copied, now. What is saved may be as long as before, and within the
-    /// same tick of the disk's clock, which is two seconds on some: it is read.
-    fn is_as_copied(&self, path: &Path) -> bool {
-        let Some(taken) = self.taken.get(path) else {
-            return false;
-        };
-        let old = self.from.join(path);
-        fs::symlink_metadata(&old).is_ok_and(|about| Found::of(&about) == taken.found)
-            && (!is_in(path, &SAVED) || digest(&old).is_ok_and(|now| now == taken.sha256))
+        remove_bare(&self.from);
+        left_behind(&self.from, &self.to)
     }
 }
 
@@ -461,6 +488,22 @@ impl Found {
             bytes: about.len(),
             modified: about.modified().ok(),
         }
+    }
+
+    /// Whether it was written after the file at path for certain, both on one disk, which rounds their times alike: of
+    /// two that are equal either may be the later one, and a time still to come is of a clock that was set back.
+    fn is_newer_than(&self, path: &Path) -> bool {
+        let there = fs::metadata(path).and_then(|about| about.modified()).ok();
+        let times = self.modified.zip(there);
+        times.is_some_and(|(ours, there)| ours > there && ours <= SystemTime::now())
+    }
+
+    /// Whether the two are as long and of the same time, to the two seconds that some disks count in.
+    fn is_like(&self, other: &Found) -> bool {
+        let apart = |a: SystemTime, b: SystemTime| a.duration_since(b).or_else(|_| b.duration_since(a));
+        let near = self.modified.zip(other.modified);
+        let near = near.is_some_and(|(a, b)| apart(a, b).is_ok_and(|apart| apart <= Duration::from_secs(2)));
+        self.bytes == other.bytes && near
     }
 }
 

@@ -10,6 +10,16 @@ use super::*;
 #[allow(unused_imports)]
 use crate::types::*;
 
+/// Move or copy the data root to a new or empty folder, then use it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct RelocateRequest {
+    pub to: String,
+    /// move: the old folder is removed once the copy is checked and in use; copy: it stays.
+    pub mode: RelocateMode,
+}
+
 /// A data root moved or copied and in use.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -25,6 +35,30 @@ pub struct Relocated {
     pub seconds: f64,
     /// After a move, files of the old folder that could not be removed (the data is safe in the new one).
     pub left_behind: Vec<String>,
+    /// The files of left_behind, each with how it compares with the new place; left out without any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("x-optional" = true))]
+    pub left_files: Vec<LeftFile>,
+}
+
+/// A file that a move left at the old place (the App's own model).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct LeftFile {
+    pub path: String,
+    /// same: the new place has the same, and the old one could not be deleted, or a power cut came first; not_copied:
+    /// the new place does not have it; changed: one of the two was changed since it was copied.
+    pub why: LeftWhy,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+pub enum LeftWhy {
+    Same,
+    NotCopied,
+    Changed,
 }
 
 /// Read and write another data root from now on.

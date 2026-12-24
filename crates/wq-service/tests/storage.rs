@@ -113,7 +113,13 @@ fn a_clean_up_removes_what_no_version_needs_and_nothing_else() {
         "current": current, "versions": 0, "cache": 0, "runs": 0, "runs_limit": 2_i64 << 30, "keep_versions": null,
         "free_versions": sum(&going), "free_cache": 0, "free_runs": 0, "free": sum(&going),
     });
-    assert_eq!(call(&context, "storage_usage", &json!({})), used);
+    let mut usage = call(&context, "storage_usage", &json!({}));
+    let folder = usage.as_object_mut().unwrap().remove("folder");
+    let passes = |name: &str| name.starts_with("readers/") || LEFT_BEHIND[..2].contains(&name);
+    let goes_along: Vec<_> = before.iter().filter(|(name, _)| !passes(name)).collect();
+    let bytes: usize = goes_along.iter().map(|(_, bytes)| bytes.len()).sum();
+    assert_eq!(folder, Some(json!({"files": goes_along.len(), "bytes": bytes})));
+    assert_eq!(usage, used);
     let nothing = json!({"before": used, "after": used, "files_removed": 0, "runs_removed": [], "panels_removed": 0});
     assert_eq!(call(&context, "storage_cleanup", &json!({"dry_run": true})), nothing);
     assert_eq!(files(&home), before, "neither writes anything");

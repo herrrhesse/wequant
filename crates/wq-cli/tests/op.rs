@@ -20,19 +20,26 @@ fn folder(name: &str) -> PathBuf {
 
 /// `wq op name args` in base, for a user whose home folder is base/user, without $WEQUANT_HOME: exit code, answer.
 fn wq(base: &Path, name: &str, args: &[&OsStr], request: &Value) -> (i32, Value) {
+    answer(&mut command(base, name, args), request)
+}
+
+fn command(base: &Path, name: &str, args: &[&OsStr]) -> Command {
     let user = base.join("user");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_wq"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_wq"));
+    command
         .arg("op")
         .arg(name)
         .args(args)
         .current_dir(base)
         .env("HOME", &user)
         .env("USERPROFILE", &user)
-        .env_remove("WEQUANT_HOME")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
+        .env_remove("WEQUANT_HOME");
+    command
+}
+
+fn answer(command: &mut Command, request: &Value) -> (i32, Value) {
+    let piped = command.stdin(Stdio::piped()).stdout(Stdio::piped());
+    let mut child = piped.spawn().unwrap();
     let mut stdin = child.stdin.take().unwrap();
     stdin.write_all(request.to_string().as_bytes()).unwrap();
     drop(stdin);
@@ -80,6 +87,28 @@ fn without_a_settings_file_nothing_is_remembered() {
     assert_eq!(exit, 0);
     assert_eq!(found["home"], json!(base.join("user").join("WeQuant")));
     assert_eq!(found["home_source"], "default");
+}
+
+/// Else data_relocate would put the old data over what was saved (wq_store::relocate).
+#[test]
+fn a_copy_counts_as_used_whether_the_argument_or_the_environment_names_it() {
+    for by_argument in [true, false] {
+        let base = folder("copy");
+        let copy = base.join("copy");
+        let mark = copy.join("relocating.json");
+        fs::create_dir_all(&copy).unwrap();
+        fs::write(&mark, json!({"format": 1, "from": base.join("old")}).to_string()).unwrap();
+        let mut saves = match by_argument {
+            true => command(&base, "settings_update", &["--home".as_ref(), copy.as_os_str()]),
+            false => command(&base, "settings_update", &[]),
+        };
+        if !by_argument {
+            saves.env("WEQUANT_HOME", &copy);
+        }
+        let (exit, answered) = answer(&mut saves, &json!({"runs_limit_gb": 9.0}));
+        assert_eq!((exit, copy.join("settings.json").exists()), (0, true), "{answered}");
+        assert!(!mark.exists(), "by an argument: {by_argument}");
+    }
 }
 
 #[test]

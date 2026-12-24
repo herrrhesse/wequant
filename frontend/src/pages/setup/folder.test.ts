@@ -11,7 +11,7 @@ const check = (kind: FolderCheck["kind"], more: Partial<FolderCheck> = {}): Fold
 /** The space of a build of so many GB, and of the earlier history after it. */
 const build = (gb: number, history: number | null = null) => ({ build: gb * GB, history: history === null ? null : history * GB });
 const view = (c: FolderCheck | null, more: Partial<Parameters<typeof folderView>[0]> = {}) =>
-  folderView({ check: c, source: "baostock", current: false, hasData: false, unfinished: false, space: null, years: 3, backfill: false, ...more });
+  folderView({ check: c, source: "baostock", current: false, hasData: false, unfinished: false, space: null, years: 3, imports: true, backfill: false, ...more });
 
 test("a missing folder, the default included, is made on the next step: no block, and the step switches to it first", () => {
   const v = view(check("missing"), { current: true });
@@ -34,6 +34,13 @@ test("building or importing needs a new or empty folder: the backend's reason fo
   assert.match(view(check("empty"), { current: true, hasData: true }).blocked, /已经有数据/);
   assert.equal(view(check("empty")).blocked, "");
   assert.equal(view(check("empty"), { source: "import" }).blocked, "");
+});
+
+test("where nothing can be imported, only building is said to need an empty folder", () => {
+  for (const kind of ["other", "app_data"] as const) {
+    assert.match(view(check(kind)).blocked, /新建或导入需要一个空的文件夹/);
+    assert.match(view(check(kind), { imports: false }).blocked, /已经有.*[。；]新建需要一个空的文件夹/);
+  }
 });
 
 test("using data that is there needs the desktop app's data", () => {

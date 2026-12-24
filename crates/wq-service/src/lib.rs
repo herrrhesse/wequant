@@ -177,6 +177,11 @@ fn respond(
     if !operation.ported {
         return Err(operations::not_ported(name));
     }
+    let gate = context.jobs.as_ref().map(|queue| queue.gate.enter(name));
+    let _inside = gate.transpose()?;
+    if jobs::gate::saves_unlocked(name) {
+        ops::homes::begin_use(context)?;
+    }
     (operation.run)(request, context)
 }
 

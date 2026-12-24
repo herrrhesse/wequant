@@ -5,6 +5,7 @@ use std::path::Path;
 
 use wq_source::{Config, FetchOptions, Query, RawCache, Session, Table};
 use wq_store::date::{parse_iso, parse_timestamp};
+use wq_store::relocate;
 use wq_store::version::Rollback;
 
 use super::Failure;
@@ -38,6 +39,7 @@ impl Source {
         }
         let manifest = wq_store::read_manifest(root)?;
         let went_back = manifest.iter().flat_map(|m| m.rollbacks_of(m.current)).cloned();
+        relocate::begin_use(root)?; // the answers are kept without the write lock
         let files = RawCache::in_data_dir(root);
         files.sweep();
         Ok(Source {
@@ -175,6 +177,18 @@ mod tests {
             rows: vec![vec!["sh.600000".into()]],
             blank_when_empty: false,
         }))
+    }
+
+    /// Else a move would put the data it was copied from over what is downloaded there.
+    #[test]
+    fn a_copy_counts_as_used_from_the_first_download_on() {
+        let root = std::env::temp_dir().join(format!("wq-download-copy-{}", std::process::id()));
+        let mark = root.join(relocate::MARK);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(&mark, r#"{"format": 1, "from": "/data"}"#).unwrap();
+        Source::open(&root, server().config()).ok().unwrap();
+        assert!(!mark.exists());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     /// The user went back to a version whose last day is January 8th, at noon on the 20th.

@@ -6,6 +6,7 @@
 // nothing written. The backend remembers the step, so a closed browser comes back where it was.
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
+import { useOffered } from "../../api/app";
 import { unread, useCall, useCallMutation } from "../../api/client";
 import type { FolderCheck } from "../../api/folderCheck";
 import { finished, useOwnJob } from "../../api/jobs";
@@ -46,10 +47,11 @@ function stepName(step: Step, years: Years): string {
 /** folder: the one a link here names for a new build (接着建 on the data page). It only fills in the first step. */
 export function SetupPage({ folder }: { folder: string | null }) {
   const status = useCall("setup_status", {});
+  const imports = useOffered("data_own_check");
   return (
     <main className="page">
       <LabelsFailed />
-      {status.isPending && !unread(status) && <p className="note">{tx.app.loading}</p>}
+      {((status.isPending && !unread(status)) || (status.data && imports === null)) && <p className="note">{tx.app.loading}</p>}
       {unread(status) && (
         <section className="card setup" aria-label="首次启动">
           <div className="col tight">
@@ -66,13 +68,15 @@ export function SetupPage({ folder }: { folder: string | null }) {
         </section>
       )}
       {status.isError && status.data && <Problem error={status.error} />}
-      {status.data && <Wizard status={status.data} named={folder} />}
+      {status.data && imports !== null && <Wizard status={status.data} named={folder} imports={imports} />}
     </main>
   );
 }
 
 export interface Ctx {
   status: SetupStatus;
+  /** The user's own data can be imported. */
+  imports: boolean;
   source: Source;
   years: Years;
   backfill: boolean;
@@ -97,11 +101,13 @@ export interface Ctx {
   built: BuildResult | null;
 }
 
-function Wizard({ status, named }: { status: SetupStatus; named: string | null }) {
+function Wizard({ status, named, imports }: { status: SetupStatus; named: string | null; imports: boolean }) {
   const client = useQueryClient();
   const saved = status.setup;
-  const savedStep = !named && STEPS.includes(saved.step as Step) ? (saved.step as Step) : "source";
-  const [source, setSource] = useState<Source>(named ? "baostock" : (saved.source ?? (status.has_data ? "existing" : "baostock")));
+  // Left in the middle of an import that is not offered here: it starts over, as if no source had been chosen.
+  const left = saved.source === "import" && !imports;
+  const savedStep = !named && !left && STEPS.includes(saved.step as Step) ? (saved.step as Step) : "source";
+  const [source, setSource] = useState<Source>(named ? "baostock" : ((left ? null : saved.source) ?? (status.has_data ? "existing" : "baostock")));
   const [years, setYears] = useState<Years>(saved.years ?? 3);
   const [backfill, setBackfill] = useState(saved.backfill ?? true);
   const [folder, setFolder] = useState(named ?? saved.home ?? status.home);
@@ -193,7 +199,7 @@ function Wizard({ status, named }: { status: SetupStatus; named: string | null }
 
   // What the user does next takes away what was said of a result that did not read.
   const ctx: Ctx = {
-    status, source, years, backfill, folder, importPath, pick, buildRequest, job, stop, goOn, found, built,
+    status, imports, source, years, backfill, folder, importPath, pick, buildRequest, job, stop, goOn, found, built,
     switched: (home, before) => setPrevious((kept) => (status.has_data ? before : home === kept ? null : kept)),
     go: (next, patch) => {
       setBuilt(null);
@@ -213,7 +219,7 @@ function Wizard({ status, named }: { status: SetupStatus; named: string | null }
       <div className="col tight">
         <span className="small muted">首次启动 · {SOURCE_NAMES[source]}</span>
         <h1 className="setup-title">先把本地数据准备好</h1>
-        <span className="small sub">数据存在你自己的电脑上。可以用 BaoStock 新建，也可以导入你已有的数据，或者直接用电脑上已有的 WeQuant 数据；任何一步都可以回到前面改。</span>
+        <span className="small sub">数据存在你自己的电脑上。可以用 BaoStock 新建，{imports ? "也可以导入你已有的数据，或者" : "也可以"}直接用电脑上已有的 WeQuant 数据；任何一步都可以回到前面改。</span>
         {status.has_data && step !== "ready" && (
           <span className="small note">
             现在的数据文件夹里已经有数据，重新运行向导不会删除它。<a href={href.data()}>回到数据页 ›</a>

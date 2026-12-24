@@ -10,7 +10,10 @@ use super::*;
 use serde_json::json;
 
 use crate::WriteLock;
-use crate::relocate::{Host, MARK, Obstacle, Relocated, Step, in_use, obstacle, relocate, size, whereabouts};
+use crate::relocate::{
+    Host, Left, MARK, Obstacle, Relocated, Step, Why, bring_along, copy_of, end_move, in_use, left_behind, obstacle,
+    relocate, size, whereabouts,
+};
 
 thread_local! {
     /// How many more steps the thread takes before the power goes.
@@ -67,6 +70,8 @@ struct App<'a> {
     room: bool,
     /// Done after last, told what that answered, before the new place is in use; an error is the settings'.
     meanwhile: Box<dyn FnMut(bool) -> crate::Result<()> + 'a>,
+    /// Whether it wants to go on with a copy that is stopped.
+    keeps: bool,
 }
 
 impl Host for App<'_> {
@@ -77,6 +82,10 @@ impl Host for App<'_> {
 
     fn going_on(&mut self, step: Step) -> bool {
         (self.on)(step)
+    }
+
+    fn keeps_copy(&mut self) -> bool {
+        self.keeps
     }
 
     fn switch(&mut self, last: &mut dyn FnMut() -> crate::Result<bool>) -> crate::Result<bool> {
@@ -137,6 +146,7 @@ impl World {
             asked: Vec::new(),
             room: true,
             meanwhile: Box::new(|_| Ok(())),
+            keeps: false,
         }
     }
 
@@ -179,6 +189,11 @@ const EVERY_WAY: [How; 3] = [How::Copy, How::Move, How::MoveByCopy];
 fn put(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
+}
+
+fn dated(path: &Path, time: std::time::SystemTime) {
+    let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+    file.set_modified(time).unwrap();
 }
 
 /// Every file of root but the passing ones, with its text.
@@ -235,7 +250,7 @@ fn the_data_is_at_the_new_place_whole_and_a_move_leaves_nothing() {
             (done.files, done.bytes),
             (FILES.len() + 1, FILES.map(|(_, text)| text.len() as u64).iter().sum())
         );
-        assert_eq!(done.left_behind, [] as [PathBuf; 0]);
+        assert_eq!(done.left_behind, []);
         assert_eq!(world.from().exists(), how == How::Copy);
         if how == How::Copy {
             let mut after = files_of(&world.from());
@@ -271,6 +286,13 @@ fn cut_short_anywhere_one_place_is_whole_and_in_use_and_doing_it_again_ends_it()
                 if world.in_use() == from {
                     world.go(how).unwrap();
                     assert_eq!((world.in_use(), held(&to)), (to, whole()), "{at}");
+                } else if how != How::Copy {
+                    let left = end_move(&from, &to);
+                    let known = |left: &Left| {
+                        left.why == Why::Same && FILES.iter().any(|(path, _)| from.join(path) == left.path)
+                    };
+                    assert!(left.iter().all(known), "{at}: {left:?}");
+                    assert_eq!(from.exists(), !left.is_empty(), "{at}: {left:?}");
                 }
                 steps += 1;
             }
@@ -309,6 +331,28 @@ fn a_copy_that_is_stopped_leaves_both_places_as_they_were() {
         }
         assert!(pieces > 2 * FILES.len() as i32, "{pieces}");
     }
+}
+
+/// As when WeQuant is closed: the next copy asks for room for what is missing alone.
+#[test]
+fn a_copy_that_is_stopped_and_kept_goes_on() {
+    let world = World::new("kept");
+    let mut left = 8;
+    let mut app = world.app(Box::new(move |_| {
+        left -= 1;
+        left > 0
+    }));
+    app.keeps = true;
+    let stopped = world.go_by(How::Copy, &mut app).unwrap_err();
+    assert!(matches!(stopped, Error::Stopped), "{stopped}");
+    assert_eq!((held(&world.from()), world.in_use()), (whole(), world.from()));
+    assert_eq!(copy_of(&world.to()).unwrap(), Some(world.from()));
+    assert!(!world.to().join("manifest.json").exists());
+
+    let mut again = world.app(Box::new(|_| true));
+    world.go_by(How::Copy, &mut again).unwrap();
+    assert!(again.asked[0] < app.asked[0], "{:?} {:?}", again.asked, app.asked);
+    assert_eq!((held(&world.to()), world.in_use()), (whole(), world.to()));
 }
 
 #[test]
@@ -383,44 +427,266 @@ fn a_copy_that_has_its_manifest_is_whole() {
 
 /// At every step once the new place is in use: a strategy as long as the one that was copied and of the same time, as
 /// a coarse clock has it, and a new one.
+/// The text of a file below root, also under the name it has while it is deleted.
+fn texts(root: &Path, path: &str) -> Vec<String> {
+    let names = [path.to_string(), format!("{path}.wequant-moved")];
+    let texts = names.iter().map(|name| fs::read_to_string(root.join(name)));
+    texts.filter_map(Result::ok).collect()
+}
+
 #[test]
 fn what_is_saved_at_the_old_place_while_it_is_deleted_is_never_lost() {
     let saved = [
         ("strategies/s-1/1.json", "STRATEGY"),
         ("strategies/s-9/1.json", "a new one"),
     ];
-    for step in 0.. {
-        let world = World::new("saved-late");
-        let (from, settings) = (world.from(), world.dir.path().join("settings"));
-        let time = fs::metadata(from.join(saved[0].0)).unwrap().modified().unwrap();
-        let in_use = json!([world.to()]).to_string();
-        let (steps, old) = (Rc::new(Cell::new(0)), from.clone());
-        let taken = steps.clone();
-        MEANWHILE.set(Some(Box::new(move || {
-            if fs::read_to_string(&settings).unwrap() != in_use {
-                return;
+    for links in [true, false] {
+        for step in 0.. {
+            let world = World::new("saved-late");
+            let (from, settings) = (world.from(), world.dir.path().join("settings"));
+            let time = fs::metadata(from.join(saved[0].0)).unwrap().modified().unwrap();
+            let in_use = json!([world.to()]).to_string();
+            let (steps, old) = (Rc::new(Cell::new(0)), from.clone());
+            let taken = steps.clone();
+            MEANWHILE.set(Some(Box::new(move || {
+                if fs::read_to_string(&settings).unwrap() != in_use {
+                    return;
+                }
+                if taken.replace(taken.get() + 1) == step {
+                    saved.iter().for_each(|(path, text)| put(&old.join(path), text));
+                    let file = fs::OpenOptions::new().write(true).open(old.join(saved[0].0)).unwrap();
+                    file.set_modified(time).unwrap();
+                }
+            })));
+            NO_LINKS.set(!links);
+            let done = world.go(How::MoveByCopy).unwrap();
+            NO_LINKS.set(false);
+            MEANWHILE.set(None);
+            if steps.get() <= step {
+                assert!(step > FILES.len(), "every file was deleted: {step}");
+                break;
             }
-            if taken.replace(taken.get() + 1) == step {
-                saved.iter().for_each(|(path, text)| put(&old.join(path), text));
-                let file = fs::OpenOptions::new().write(true).open(old.join(saved[0].0)).unwrap();
-                file.set_modified(time).unwrap();
+            for (path, text) in saved {
+                let told = done
+                    .left_behind
+                    .iter()
+                    .any(|left| left.path.starts_with(from.join(path).parent().unwrap()));
+                let kept = told && texts(&from, path).iter().any(|there| there == text);
+                assert!(
+                    kept || fs::read_to_string(world.to().join(path)).unwrap() == text,
+                    "{path} at step {step}, links: {links}"
+                );
             }
-        })));
-        let done = world.go(How::MoveByCopy).unwrap();
-        MEANWHILE.set(None);
-        if steps.get() <= step {
-            assert!(step > FILES.len(), "every file was deleted: {step}");
-            break;
-        }
-        for (path, text) in saved {
-            let (old, new) = (from.join(path), world.to().join(path));
-            let left = done.left_behind.contains(&old) && fs::read_to_string(old).unwrap() == text;
-            assert!(
-                left || fs::read_to_string(new).unwrap() == text,
-                "{path} at step {step}"
-            );
         }
     }
+}
+
+/// And the data is found though the folder it has left is there again.
+#[test]
+fn what_another_program_keeps_saving_is_never_lost_where_the_power_goes() {
+    let path = "strategies/s-1/1.json";
+    let but_that = |mut files: Files| {
+        files.remove(path);
+        files.remove(&format!("{path}.wequant-moved"));
+        files
+    };
+    for how in EVERY_WAY {
+        for steps in 0.. {
+            let world = World::new("keeps-saving");
+            let (from, to) = (world.from(), world.to());
+            let (last, file) = (Rc::new(Cell::new(0)), from.join(path));
+            let count = last.clone();
+            let start = std::time::SystemTime::now() - Duration::from_secs(3600);
+            MEANWHILE.set(Some(Box::new(move || {
+                count.set(count.get() + 1);
+                put(&file, &count.get().to_string());
+                dated(&file, start + Duration::from_secs(count.get()));
+            })));
+            let ended = cut_after(steps, || world.go(how)).is_some();
+            MEANWHILE.set(None);
+            let last = last.get().to_string();
+            let found = [texts(&from, path), texts(&to, path)].concat();
+            assert!(
+                found.contains(&last),
+                "{how:?} after {steps} steps: {last} is not in {found:?}"
+            );
+            let used = world.in_use();
+            assert_eq!(but_that(held(&used)), but_that(whole()), "{how:?} after {steps} steps");
+            if how == How::Move && used == to {
+                assert_eq!(bring_along(&from, &to), [], "after {steps} steps");
+                assert_eq!(
+                    (texts(&to, path), from.exists()),
+                    (vec![last], false),
+                    "after {steps} steps"
+                );
+            }
+            if ended {
+                break;
+            }
+        }
+    }
+}
+
+/// Of the two only one has what WeQuant writes with its lock. A first build that is not done has no manifest.json, and
+/// damaged data may have even less.
+#[test]
+fn data_with_a_new_name_is_found_though_something_was_saved_at_the_old_place_since() {
+    for (n, data) in ["manifest.json", "versions/2.json", "build.json", "axis/codes.0.bin"]
+        .iter()
+        .enumerate()
+    {
+        let dir = TempDir::new(&format!("relocate-found-{n}"));
+        let (one, other) = (dir.path().join("one"), dir.path().join("other"));
+        put(&one.join(data), "data");
+        for root in [&one, &other] {
+            put(&root.join("strategies/s-1/1.json"), "saved");
+        }
+        assert_eq!(whereabouts(&other, &one), one, "{data}");
+        assert_eq!(whereabouts(&one, &other), one, "{data}");
+    }
+}
+
+/// What has another name already is not lost to the next one.
+#[test]
+fn a_file_that_cannot_get_its_name_back_keeps_the_other_one_and_is_told() {
+    let world = World::new("no-links");
+    let (from, to) = (world.from(), world.to());
+    let (meta, one) = (
+        from.join("strategies/s-1/meta.json"),
+        from.join("strategies/s-1/1.json"),
+    );
+    let aside = |path: &Path| PathBuf::from(format!("{}.wequant-moved", path.display()));
+    let (file, other) = (meta.clone(), aside(&one));
+    MEANWHILE.set(Some(Box::new(move || {
+        if !file
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("manifest.json")
+            .exists()
+            && file.exists()
+        {
+            fs::write(&file, "saved late").unwrap();
+            fs::write(&other, "an earlier one").unwrap();
+        }
+    })));
+    NO_LINKS.set(true);
+    let done = world.go(How::MoveByCopy).unwrap();
+    NO_LINKS.set(false);
+    MEANWHILE.set(None);
+    let left = [
+        (one.clone(), Why::Same),
+        (aside(&one), Why::Changed),
+        (aside(&meta), Why::Changed),
+    ];
+    assert_eq!(done.left_behind, left.map(|(path, why)| Left { path, why }));
+    let texts = [&aside(&one), &aside(&meta)].map(|path| fs::read_to_string(path).unwrap());
+    assert_eq!(texts, ["an earlier one", "saved late"]);
+    assert_eq!(held(&to), whole());
+}
+
+#[test]
+fn an_old_place_that_is_written_again_is_left_alone() {
+    let dir = TempDir::new("relocate-written");
+    let (from, to) = (dir.path().join("old"), dir.path().join("new"));
+    fs::create_dir_all(from.join("axis")).unwrap();
+    let writer = WriteLock::acquire(&from, Duration::ZERO).unwrap();
+    assert_eq!(end_move(&from, &to), []);
+    assert!(from.join(".lock").exists() && from.join("axis").exists());
+    drop(writer);
+    end_move(&from, &to);
+    assert!(!from.exists());
+}
+
+/// What the new place has as well is not kept twice, whatever its time.
+#[test]
+fn of_what_was_saved_at_the_old_place_nothing_stays_that_the_new_one_has() {
+    for links in [true, false] {
+        let world = World::new("same");
+        let (from, to) = (world.from(), world.to());
+        fs::rename(&from, world.dir.path().join("gone")).unwrap();
+        put(&from.join("pools/same"), "both");
+        put(&to.join("pools/same"), "both");
+        dated(&from.join("pools/same"), std::time::UNIX_EPOCH);
+        // the power went as this one was about to be deleted
+        put(&from.join("pools/other.wequant-moved"), "saved last");
+        put(&from.join("settings.json.wequant-moved"), "limit");
+        let mine = "我的/x.wequant-moved"; // the user's, called so by chance
+        put(&from.join(mine), "notes");
+        NO_LINKS.set(!links);
+        let left = bring_along(&from, &to);
+        NO_LINKS.set(false);
+        let (path, why) = (from.join(mine), Why::NotCopied);
+        assert_eq!(left, [Left { path, why }], "links: {links}");
+        assert_eq!(held(&from), Files::from([(mine.into(), "notes".into())]));
+        let there = [
+            ("pools/other", "saved last"),
+            ("pools/same", "both"),
+            ("settings.json", "limit"),
+        ];
+        assert_eq!(held(&to), there.map(|(path, text)| (path.into(), text.into())).into());
+    }
+}
+
+/// Not where the two are of one time, which some disks count in two seconds, nor by a time still to come: the clock was
+/// set back.
+#[test]
+fn what_was_saved_at_the_old_place_goes_over_another_file_only_where_it_is_newer_for_certain() {
+    let world = World::new("newer");
+    let (from, to) = (world.from(), world.to());
+    fs::rename(&from, world.dir.path().join("gone")).unwrap();
+    let now = std::time::SystemTime::now();
+    let (day, tick) = (Duration::from_secs(86_400), Duration::from_nanos(100));
+    let there = now - day;
+    let cases = [
+        ("a", there + tick, true),
+        ("b", there, false),
+        ("c", there - tick, false),
+        ("d", now + day, false),
+    ];
+    for (name, time, _) in cases {
+        for (root, text, time) in [(&to, "new place", there), (&from, "old place", time)] {
+            let path = root.join("pools").join(name);
+            put(&path, text);
+            dated(&path, time);
+        }
+    }
+    let left = bring_along(&from, &to);
+    for (name, time, goes) in cases {
+        let (old, new) = (from.join("pools").join(name), to.join("pools").join(name));
+        let text = if goes { "old place" } else { "new place" };
+        assert_eq!(fs::read_to_string(&new).unwrap(), text, "{name}");
+        let told = left.iter().any(|left| left.path == old && left.why == Why::Changed);
+        assert_eq!((told, old.exists()), (!goes, !goes), "{name}");
+        let kept = if goes { time } else { there };
+        assert_eq!(fs::metadata(&new).unwrap().modified().unwrap(), kept, "{name}");
+    }
+}
+
+#[test]
+fn what_was_saved_at_the_old_place_goes_along_and_nothing_else_does() {
+    let world = World::new("along");
+    let (from, to) = (world.from(), world.to());
+    let old = from.clone();
+    let mut app = world.app(Box::new(|_| true));
+    app.meanwhile = Box::new(move |_| {
+        for path in ["strategies/s-9/1.json", "axis/codes.0.bin"] {
+            put(&old.join(path), "late");
+        }
+        Ok(())
+    });
+    let done = world.go_with(How::Move, app).unwrap();
+    assert!(done.renamed);
+    let mut there = whole();
+    there.insert("strategies/s-9/1.json".into(), "late".into());
+    assert_eq!(held(&to), there);
+    let path = from.join("axis/codes.0.bin");
+    let why = Why::Changed;
+    assert_eq!(done.left_behind, [Left { path, why }]);
+    assert!(!from.join("strategies").exists());
 }
 
 /// The folder is no data directory any more, then nothing is there that another program saves over.
@@ -514,7 +780,7 @@ fn what_changes_during_the_copy_is_copied_as_it_is_at_the_switch() {
         files.extend(text.map(|text| (path.to_string(), text.to_string())));
     }
     assert_eq!(held(&world.to()), files);
-    assert_eq!(done.left_behind, [] as [PathBuf; 0]);
+    assert_eq!(done.left_behind, []);
 }
 
 /// By another WeQuant that still has the old place open: it comes along, unless the same was saved at the new place.
@@ -542,11 +808,68 @@ fn what_is_saved_at_the_old_place_during_the_switch_is_never_lost() {
     assert_eq!(there["strategies/s-3/1.json"], "new and late");
     assert_eq!(there["settings.json"], "limit at the new place");
     assert_eq!(there["pools/p-1.json"], "pool at the new place");
-    let mut left = done.left_behind;
-    left.sort();
     let kept = ["pools/p-1.json", "settings.json", "我的/笔记.txt"];
-    assert_eq!(left, kept.map(|path| from.join(path)));
+    let kept = kept.map(|path| Left {
+        path: from.join(path),
+        why: Why::Changed,
+    });
+    assert_eq!(done.left_behind, kept);
     assert_eq!(fs::read_to_string(from.join("我的/笔记.txt")).unwrap(), "late notes");
+}
+
+/// Also what a disk that counts in two seconds made of the time, and what was saved, whatever its time says.
+#[test]
+fn each_file_left_at_the_old_place_is_told_from_the_new_one() {
+    let world = World::new("left");
+    let (from, to) = (world.from(), world.to());
+    let time = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    let of = |path: &Path, text: &str, seconds: u64| {
+        put(path, text);
+        let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(time + Duration::from_secs(seconds)).unwrap();
+    };
+    let cases = [
+        ("axis/codes.0.bin", ("codes", 2), Some(("codes", 0)), Why::Same),
+        (
+            "grid/close/2025.0.bin",
+            ("prices", 0),
+            Some(("prices", 3)),
+            Why::Changed,
+        ),
+        (
+            "raw/baostock/k/a.bsr",
+            ("answer", 0),
+            Some(("answers", 0)),
+            Why::Changed,
+        ),
+        ("raw/baostock/k/b.bsr", ("answer", 0), None, Why::NotCopied),
+        ("manifest.json", ("manifest", 0), Some(("manifest", 99)), Why::Same),
+        ("settings.json", ("limit", 0), Some(("LIMIT", 0)), Why::Changed),
+        (
+            "strategies/s-1/1.json",
+            ("strategy", 0),
+            Some(("strategy", 99)),
+            Why::Same,
+        ),
+        ("settings.json.wequant-moved", ("limit", 0), None, Why::Changed),
+    ];
+    fs::remove_dir_all(&from).unwrap();
+    for (path, (old, at), new, _) in cases {
+        of(&from.join(path), old, at);
+        if let Some((new, at)) = new {
+            of(&to.join(path), new, at);
+        }
+    }
+    put(&from.join(".lock"), "");
+    let mut expected = cases.map(|(path, _, _, why)| (from.join(path), why)).to_vec();
+    expected.sort();
+    let mut found: Vec<_> = left_behind(&from, &to)
+        .into_iter()
+        .map(|left| (left.path, left.why))
+        .collect();
+    found.sort();
+    assert_eq!(found, expected);
+    assert_eq!(left_behind(&world.dir.path().join("nothing"), &to), []);
 }
 
 #[test]
@@ -554,9 +877,15 @@ fn a_switch_that_fails_leaves_the_old_place_whole_and_in_use() {
     for how in EVERY_WAY {
         let world = World::new("settings");
         let mut app = world.app(Box::new(|_| true));
-        app.meanwhile = Box::new(|_| Err(Error::Invalid("the settings cannot be written".into())));
+        let late = world.from().join("strategies/s-9/1.json");
+        app.meanwhile = Box::new(move |_| {
+            put(&late, "saved meanwhile");
+            Err(Error::Invalid("the settings cannot be written".into()))
+        });
         world.go_with(how, app).unwrap_err();
-        assert_eq!(held(&world.from()), whole(), "{how:?}");
+        let mut there = whole();
+        there.insert("strategies/s-9/1.json".into(), "saved meanwhile".into());
+        assert_eq!(held(&world.from()), there, "{how:?}");
         assert_eq!(world.in_use(), world.from());
         assert!(!world.to().exists(), "{how:?}");
         fs::create_dir_all(world.to()).unwrap();

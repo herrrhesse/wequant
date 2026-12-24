@@ -95,6 +95,20 @@ pub struct StorageUsage {
     pub free_runs: i64,
     /// All of it.
     pub free: i64,
+    /// The whole data root, the downloads and what the user put there too: what data_relocate takes along. In
+    /// storage_usage's answer; left out where that cannot be counted: a folder does not list, or something is a link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub folder: Option<FolderSize>,
+}
+
+/// How much a folder holds (the App's own model).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct FolderSize {
+    pub files: i64,
+    pub bytes: i64,
 }
 
 /// Clean up now: versions, runs over the limit and panels, as cleanup keeps them.

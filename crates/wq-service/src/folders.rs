@@ -8,6 +8,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
 use wq_data::build::{Before, unfinished};
+use wq_store::relocate::copy_of;
 use wq_store::version::{MANIFEST_FORMAT, VERSION_FORMAT};
 
 use crate::files::{BadName, bad_on_windows};
@@ -31,6 +32,8 @@ pub enum Holds {
     Incomplete(Incomplete),
     /// A first build cut short, which the next one goes on with.
     UnfinishedBuild(Before),
+    /// A copy of the data root named that was cut short, which the next copy of that one goes on with.
+    UnfinishedCopy(PathBuf),
     Other,
 }
 
@@ -60,6 +63,7 @@ impl Holds {
             Holds::PythonData => FolderKind::PythonData,
             Holds::Incomplete(_) => FolderKind::Incomplete,
             Holds::UnfinishedBuild(_) => FolderKind::UnfinishedBuild,
+            Holds::UnfinishedCopy(_) => FolderKind::UnusedCopy,
             Holds::Other => FolderKind::Other,
         }
     }
@@ -86,6 +90,12 @@ impl Holds {
             }
             Holds::Incomplete(Incomplete::NoRecords) => {
                 "这里有数据文件，但没有版本记录，打不开：有备份的话，请先恢复 manifest.json 和 versions 文件夹；没有就选一个空文件夹重新建库".to_string()
+            }
+            Holds::UnfinishedCopy(from) => {
+                let from = from.display();
+                format!(
+                    "上次换位置没有做完，这里的数据不全，还不能用；原来的数据在 {from}。把 {from} 的数据再换到这里一次，就会接着做；不要了，可以自己删掉这个文件夹"
+                )
             }
             Holds::Other => "这个文件夹里有别的文件，没有 WeQuant 数据：请选一个空文件夹，或者新建一个".to_string(),
         };
@@ -170,20 +180,27 @@ pub fn protected<'a>(folder: &Path, protected: &'a [PathBuf]) -> Option<&'a Path
 }
 
 fn within(inner: &Path, outer: &Path, fold_case: bool) -> bool {
-    let parts = |path: &Path| -> Vec<String> {
-        lexical(path)
-            .components()
-            .map(|c| {
-                let part = c.as_os_str().to_string_lossy();
-                if fold_case {
-                    part.to_lowercase()
-                } else {
-                    part.into_owned()
-                }
-            })
-            .collect()
-    };
-    parts(inner).starts_with(&parts(outer))
+    parts(inner, fold_case).starts_with(&parts(outer, fold_case))
+}
+
+/// Whether both name one folder, as [`protected`] compares them: D:\Data is d:\data, as a user may choose it later.
+pub(crate) fn same(one: &str, other: &str) -> bool {
+    let [one, other] = [one, other].map(|path| parts(Path::new(path), cfg!(windows)));
+    one == other
+}
+
+fn parts(path: &Path, fold_case: bool) -> Vec<String> {
+    lexical(path)
+        .components()
+        .map(|c| {
+            let part = c.as_os_str().to_string_lossy();
+            if fold_case {
+                part.to_lowercase()
+            } else {
+                part.into_owned()
+            }
+        })
+        .collect()
 }
 
 /// Why it cannot be told what a folder holds.
@@ -215,6 +232,11 @@ pub fn holds(folder: &Path) -> Result<Holds, Untold> {
     let manifest = folder.join("manifest.json");
     if manifest.is_file() {
         return Ok(of_manifest(folder, &fs::read(&manifest)?));
+    }
+    match copy_of(folder) {
+        Ok(Some(from)) => return Ok(Holds::UnfinishedCopy(from)),
+        Err(wq_store::Error::Io { path, source }) => return Err(Untold::File(path, source)),
+        Ok(None) | Err(_) => {} // a damaged mark: what else is there tells
     }
     if python_versions(folder) {
         return Ok(Holds::PythonData);
@@ -336,6 +358,19 @@ mod tests {
         assert!(within(Path::new("/home/a/.config/io.x/data"), outer, false));
         assert!(!within(Path::new("/home/a/.config/io.x2"), outer, false));
         assert!(!within(Path::new("/home/a/.config"), outer, false));
+    }
+
+    #[test]
+    fn one_folder_is_known_however_it_is_written() {
+        for written in ["/home/a/data/", "/home/a/./data", "/home/b/../a/data/."] {
+            assert!(same(written, "/home/a/data"), "{written}");
+        }
+        for other in ["/home/a/data2", "/home/a", "/home/a/data/raw"] {
+            assert!(!same(other, "/home/a/data"), "{other}");
+        }
+        for (one, other) in [("/home/a/Data", "/home/a/data"), (r"D:\a/data", r"d:\a\data")] {
+            assert_eq!(same(one, other), cfg!(windows), "{one}");
+        }
     }
 
     #[test]

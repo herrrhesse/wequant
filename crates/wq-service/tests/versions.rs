@@ -204,6 +204,11 @@ fn a_version_that_cannot_be_used_is_listed_with_what_is_wrong_and_can_be_left() 
             "{said}"
         );
         assert_eq!(
+            said.contains("今日页都用不了"),
+            of_the_record,
+            "without it nothing opens: {said}"
+        );
+        assert_eq!(
             said.contains("清理"),
             of_the_record,
             "old files wait only for a record: {said}"

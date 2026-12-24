@@ -67,13 +67,13 @@ fn ask(
     asked(config).map_err(|error| if closes() { closing() } else { unlisted(error, patience) })
 }
 
-/// The refusal while a job is there: every kind the App runs downloads.
+/// The refusal while a job is there: nearly every kind the App runs downloads.
 fn busy() -> ErrorBody {
     refused(
         Exit::Locked,
         "store_busy",
-        "a background job is using BaoStock".into(),
-        "正在下载数据，BaoStock 一次只能给一个任务用：等它做完，再来加名单".into(),
+        "a background job may be using BaoStock".into(),
+        "有后台任务正在做，BaoStock 一次只能给一个任务用：等它做完，再来加名单".into(),
     )
 }
 

@@ -50,9 +50,9 @@ pub fn app_data(dir: &Path, listed: &[&str], written: &[&str]) -> u64 {
         derived: Value::Null,
         scope: None,
         calendar: CalendarInfo {
-            days: 0,
-            first: None,
-            last: None,
+            days: 1,
+            first: Some("2026-12-11".into()),
+            last: Some("2026-12-11".into()),
         },
         codes: 0,
         files: listed.iter().map(|path| (path.to_string(), entry(path))).collect(),

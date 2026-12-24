@@ -24,16 +24,21 @@ pub struct FolderCheck {
     /// The folder as every data root is written: ~ expanded, absolute, no "." or "..", no separator at the end.
     pub path: String,
     /// missing, empty and unfinished_build (a first build that a data_build goes on with): data_use_home takes it with
-    /// empty_ok; app_data: data_use_home takes it; python_data, incomplete and other: data_use_home refuses it
+    /// empty_ok; app_data: data_use_home takes it; unused_copy (made by data_relocate and never used, see copy):
+    /// data_use_home takes it once it is whole; python_data, incomplete and other: data_use_home refuses it
     /// (python_data_root, data_root_incomplete, not_empty).
     pub kind: FolderKind,
-    /// Why data_use_home refuses the folder, as its refusal says it: for python_data, incomplete and other; null
-    /// otherwise.
+    /// Why data_use_home refuses the folder, as its refusal says it: for python_data, incomplete, other and an
+    /// unused_copy that is not whole; null otherwise.
     pub why: Option<String>,
     /// Free bytes on the folder's disk (a missing folder's nearest existing parent's); null when unknown.
     pub free_bytes: Option<i64>,
-    /// Bytes the folder's files take, for app_data; null otherwise or when unknown.
+    /// Bytes the folder's files take, for app_data and unused_copy; null otherwise or when unknown.
     pub data_bytes: Option<i64>,
+    /// The last trading day of the data, for app_data and a whole unused_copy; left out otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub last_day: Option<String>,
     /// The folder holds folders.
     pub has_dirs: bool,
     /// For app_data: files beside the versions that do not read, which stop some operations only; left out without any.
@@ -52,6 +57,23 @@ pub struct FolderCheck {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-optional" = true))]
     pub pool_name: Option<String>,
+    /// For unused_copy: whose it is, and how far it came; left out otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub copy: Option<UnusedCopy>,
+}
+
+/// A copy of a data root that was never used.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct UnusedCopy {
+    /// The data root it was copied from.
+    pub from: String,
+    /// That is the data root in use now: data_relocate into this folder goes on with the copy.
+    pub of_current: bool,
+    /// Every file was copied and compared.
+    pub whole: bool,
 }
 
 /// A file of a data root that does not read, and what that stops.
@@ -75,5 +97,6 @@ pub enum FolderKind {
     PythonData,
     Incomplete,
     UnfinishedBuild,
+    UnusedCopy,
     Other,
 }

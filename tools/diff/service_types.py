@@ -275,13 +275,14 @@ def cases() -> list[Case]:
     found += [Case(op, json.dumps(r).encode()) for op, r in requests]
     found += _deep_cases()
     found += _formula_cases()
-    found += [Case("nothing", b"{}"), Case("data_relocate", b'{"anything": 1}', UNTYPED)]
+    found += [Case("nothing", b"{}"), Case("data_check", b'{"anything": 1}', UNTYPED)]
     found += [  # refused only: an accepted body would run the operation, which writes the user's settings or data
         Case("setup_status", b'{"x": 1}'),
         Case("setup_save", b'{"years": 2}'),
         Case("setup_save", b'{"source": "web", "job_id": "x"}'),
         Case("setup_save", b'{"clear": 2}'),
         *(Case("data_build", body) for body in (b'{"years": 2}', b'{"scope": {}}', b'{"pool_name": ""}', b'{"x": 1}')),
+        *(Case("data_relocate", body) for body in (b'{"to": "/x"}', b'{"to": "/x", "mode": "link"}', b'{"to": 1}')),
         *(Case("data_backfill", body) for body in (b'{"oldest": 1989}', b'{"oldest": "x"}', b'{"x": 1}')),
         *(
             Case(operation, body)
