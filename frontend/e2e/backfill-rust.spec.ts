@@ -142,3 +142,93 @@ test("stocks listed later than the history could go back to: at the end the page
   await expect(card(page).getByText(/^数据从 2016-\d\d-\d\d 开始，更早的历史已经补齐。$/)).toBeVisible();
   await expect(card(page).getByRole("button", { name: /补齐/ })).toHaveCount(0);
 });
+
+test.describe("days to come", () => {
+  const button = (page: Page) => bar(page).getByRole("button", { name: "更新到今天" });
+  const going = (page: Page) => bar(page).getByRole("status", { name: "正在更新" });
+  const WAITS = "先更新到今天，做完接着补";
+
+  /** The day n trading days ago: the made-up market trades on every weekday. */
+  function daysAgo(n: number): string {
+    const day = new Date(Date.now() + 8 * 3_600_000); // its days are Shanghai's
+    for (let left = n; left > 0; ) {
+      day.setUTCDate(day.getUTCDate() - 1);
+      if (day.getUTCDay() % 6 !== 0) left--;
+    }
+    return day.toISOString().slice(0, 10);
+  }
+
+  /** The data page of one year of 沪深300 that ends some days ago, when BaoStock had no more, though it has now. */
+  async function behindByDays(page: Page, { fresh, open, another }: { fresh: string; open: (home?: string) => Promise<{ url: string; close: () => Promise<unknown> }>; another: (until?: string) => Promise<void> }) {
+    await another(daysAgo(3));
+    const first = await open();
+    await build(page, first.url, fresh, { then: "nothing" });
+    await page.goto("about:blank");
+    await first.close();
+    await another();
+    const app = await open();
+    await page.goto(`${app.url}#/data`);
+    await expect(bar(page)).toContainText(daysAgo(3));
+    return app;
+  }
+
+  /** Each thing the status bar says of the history from now on. */
+  async function listen(page: Page) {
+    await bar(page).evaluate((element) => {
+      const said: string[] = [];
+      Object.assign(window, { __said: said });
+      const look = () => {
+        const text = element.querySelector('[aria-label="后台补齐历史"]')?.textContent;
+        if (text && text !== said.at(-1)) said.push(text);
+      };
+      new MutationObserver(look).observe(element, { subtree: true, childList: true, characterData: true });
+      look();
+    });
+    return () => page.evaluate(() => (window as unknown as { __said: string[] }).__said);
+  }
+
+  test("an update started while the history fills in goes first: the history says that it waits, goes on by itself from where it was, and both are done", async ({ page, apps }) => {
+    await behindByDays(page, apps);
+    await firstPiece(page);
+    const said = await listen(page);
+    await button(page).click();
+    await expect(bar(page)).toContainText(/更新完成：新增 \d+ 个交易日，数据到 \d{4}-\d\d-\d\d/, DONE);
+    await expect(button(page)).toHaveCount(0); // nothing is due
+    await expect(ended(page)).toContainText(`数据从 ${FLOOR} 开始。`, DONE);
+    await expect(bar(page)).not.toContainText(daysAgo(3));
+    await expect(inBar(page)).toHaveCount(0);
+    await expect(bar(page)).not.toContainText(/失败|停下了/);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    const all = await said();
+    const wait = all.findIndex((text) => text.includes(WAITS));
+    expect(wait, all.join("\n")).toBeGreaterThan(0);
+    expect(all.slice(wait).some((text) => /后台补齐历史 \d{4}–\d{4} 年/.test(text)), all.join("\n")).toBe(true);
+    const done = all.map((text) => Number(/(\d+)%/.exec(text)?.[1]));
+    expect(done).toEqual([...done].sort((a, b) => a - b)); // never back
+  });
+
+  test("the App closed while the history waits for the update: opened again neither goes on by itself, and each does when asked to", async ({ page, apps }) => {
+    const app = await behindByDays(page, apps);
+    await firstPiece(page);
+    // BaoStock does not answer any more: the update tries for some seconds.
+    await apps.cutOff();
+    await button(page).click();
+    await expect(inBar(page)).toContainText(WAITS);
+    await expect(inCard(page)).toContainText(WAITS);
+    await expect(going(page)).toBeVisible();
+    await page.goto("about:blank");
+    await app.close();
+    await apps.another();
+    const { url } = await apps.open();
+    await page.goto(`${url}#/data`);
+    await expect(card(page)).toContainText("补齐已暂停，已经补上的部分保留。");
+    await expect(button(page)).toBeEnabled();
+    await expect(going(page)).toHaveCount(0);
+    await expect(inBar(page)).toHaveCount(0);
+    await expect(bar(page)).not.toContainText(/失败|停下了/);
+    await button(page).click();
+    await expect(bar(page)).toContainText(/更新完成：新增 \d+ 个交易日/, DONE);
+    await card(page).getByRole("button", { name: "继续补齐" }).click();
+    await expect(ended(page)).toContainText(`数据从 ${FLOOR} 开始。`, DONE);
+  });
+});

@@ -112,6 +112,7 @@ for (const [kind, said, on] of [
   ["data_extend", "扩大范围也停下了，去数据页继续 ›", "继续扩大"],
 ] as const)
   test(`another program took the login: the update fails, ${kind} does not go on, and every page says both until it is carried on`, doesNotNeed("screen", "runs_show"), async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 420 }); // the card is below what the data page shows at first
     const HERE = await homeOf(page);
     const jobs: Job[] = [{ id: 71, kind, home: HERE, request: kind === "data_extend" ? { scope: { all: false, indexes: [], stocks: ["600000.SH"] }, pool_name: "名单" } : {} }];
     await open(page, jobs);
@@ -132,6 +133,7 @@ for (const [kind, said, on] of [
     // The data page, at the card that says why and carries it on.
     await expect(page).toHaveURL(/#\/data\?scope=1$/);
     await expect(card(page)).toBeInViewport({ ratio: 0.5 });
+    expect(await card(page).evaluate((element) => element.getBoundingClientRect().top + scrollY - innerHeight)).toBeGreaterThan(0);
     await expect(card(page).getByRole("alert")).toContainText(TAKEN);
     await card(page).getByRole("button", { name: on }).click();
     await expect(card(page).locator(".job-bar")).toContainText("40%");
