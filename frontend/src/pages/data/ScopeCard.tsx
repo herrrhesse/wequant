@@ -5,8 +5,10 @@
 // reason, where an index's member list ends.
 import { useEffect, useRef, useState } from "react";
 import { useCall, useCallMutation } from "../../api/client";
-import { current, finished, useJobs, useOwnJob } from "../../api/jobs";
-import type { BackfillFloor, DataScope, ExtendEstimate, JobInfo } from "../../api/types.gen";
+import { size } from "../../api/files";
+import { useFolderCheck } from "../../api/folders";
+import { current, finished, justEnded, useJobs, useOwnJob } from "../../api/jobs";
+import type { BackfillFloor, DataScope, ExtendEstimate, ExtendResult, JobInfo } from "../../api/types.gen";
 import { historyStop, stopNote, stopYear } from "../../components/history";
 import { useScopes } from "../../components/IndexSeg";
 import { about, fillYears, JobBar } from "../../components/JobBar";
@@ -23,12 +25,12 @@ export function fillLabel(job: JobInfo, back = "2000"): string {
   return `后台补齐更早的历史（到 ${back} 年）${years ? ` · 正在补 ${years}` : ""}`;
 }
 
-/** The jobs of a kind to show: the one going, and the newest if it was paused or failed (why, and carrying on, are in this
- * card, never in the status bar). */
-function goingOrStopped(jobs: JobInfo[], kind: string): number | null {
+/** The job of a kind to show: the one going, else the newest if it was paused or failed (why, and carrying on, are in this
+ * card, never in the status bar), or is done, where that is still said (done). */
+function goingOrStopped(jobs: JobInfo[], kind: string, done: (job: JobInfo) => boolean = () => false): number | null {
   const own = jobs.filter((j) => j.kind === kind);
   const newest = own.reduce<JobInfo | null>((a, j) => (!a || j.id > a.id ? j : a), null);
-  return current(own)?.id ?? (newest?.state === "cancelled" || newest?.state === "failed" ? newest.id : null);
+  return current(own)?.id ?? (newest && (newest.state !== "succeeded" || done(newest)) ? newest.id : null);
 }
 
 const month = (d: string) => d.slice(0, 7);
@@ -42,7 +44,7 @@ export function ScopeCard({ first, open, show: shown }: { first: string | null; 
   const scope = status.data?.scope ?? null;
   const { here, mine } = useJobs();
   const [started, setStarted] = useState<JobInfo | null>(null);
-  const job = useOwnJob(started, goingOrStopped(mine, "data_extend"), here);
+  const job = useOwnJob(started, goingOrStopped(mine, "data_extend", justEnded), here);
   const [choosing, setChoosing] = useState(!!open);
   const begin = useCallMutation("jobs_start", ["jobs_list"]);
   const ref = useRef<HTMLElement>(null);
@@ -98,7 +100,7 @@ export function ScopeCard({ first, open, show: shown }: { first: string | null; 
         </div>
       )}
       {status.isError && <Problem error={status.error} />}
-      {choosing && scope && !whole && <Extend since={scope.first_date} busy={begin.isPending} error={begin.error} onStart={start} onCancel={() => { setChoosing(false); begin.reset(); }} />}
+      {choosing && scope && !whole && <Extend home={status.data?.home ?? null} since={scope.first_date} busy={begin.isPending} error={begin.error} onStart={start} onCancel={() => { setChoosing(false); begin.reset(); }} />}
       {job && active && (
         <JobBar job={job} label={fillLabel(job)}>
           <StopJob key={job.id} job={job} label="暂停" className="btn sm soft" />
@@ -116,10 +118,32 @@ export function ScopeCard({ first, open, show: shown }: { first: string | null; 
           </button>
         </div>
       )}
-      {job?.state === "succeeded" && job.id === started?.id && !wider && <span className="small ok b">数据范围已经扩大，所有页面已经换成新的数据。</span>}
+      {job?.state === "succeeded" && !choosing && <Widened id={job.id} whole={!wider} />}
       {job?.state === "failed" && !whole && <JobProblem job={job} />}
       <History first={scope?.first_date ?? first} floor={scope?.backfill_floor ?? null} floors={scope?.member_floors ?? []} done={!!scope?.no_earlier} />
     </section>
+  );
+}
+
+/** What a widening that is done came to, with the backend's words for what it has to say besides (stocks it has no data
+ * of, say). One that brought no days is not said to have changed the data: there was nothing to fetch, or the data only took
+ * note of the scope (the app's, as a version without days). whole: no layer of the data is left to fill in, else that is
+ * said above. */
+function Widened({ id, whole }: { id: number; whole: boolean }) {
+  const result = useCall("jobs_result", { id });
+  const out = result.data && "layers" in result.data ? (result.data as ExtendResult) : null;
+  if (result.isError) return <Problem error={result.error} />;
+  if (!out) return null;
+  return (
+    <div className="col tight">
+      {out.segments.some((s) => s.days > 0) && whole && <span className="small ok b">数据范围已经扩大，所有页面已经换成新的数据。</span>}
+      {out.status === "covered" && !out.text && <span className="small sub">这次没有要下载的股票。</span>}
+      {out.text && (
+        <span className="small sub" role="note" aria-label="这次扩大的说明">
+          {out.text}
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -134,7 +158,7 @@ function JobProblem({ job }: { job: JobInfo }) {
 }
 
 /** Choosing what to add: each choice with the backend's count of new stocks and time, or 已在数据里. */
-function Extend({ since, busy, error, onStart, onCancel }: { since: string | null; busy: boolean; error: unknown; onStart: (s: DataScope, poolName: string | null) => Promise<void>; onCancel: () => void }) {
+function Extend({ home, since, busy, error, onStart, onCancel }: { home: string | null; since: string | null; busy: boolean; error: unknown; onStart: (s: DataScope, poolName: string | null) => Promise<void>; onCancel: () => void }) {
   const { name } = useScopes();
   const [pick, setPick] = useState<Pick>({ ...DEFAULT_PICK, choice: "all", poolName: "扩大范围名单" });
   const all = useExtendEstimate({ all: true, indexes: [], stocks: [] });
@@ -143,25 +167,32 @@ function Extend({ since, busy, error, onStart, onCancel }: { since: string | nul
   const byIndex: Record<string, ExtendEstimate | undefined> = { "000300.SH": hs300.data, "000905.SH": zz500.data };
   const scope = scopeOf(pick);
   const total = useExtendEstimate(scope);
-  // Nothing to fetch (in the data already, or no stock to add): not offered, and no time shown.
-  const nothing = (e: ExtendEstimate | undefined) => !!e && (e.covered || e.stocks === 0);
-  const cost = (e: ExtendEstimate | undefined) => (!e ? " " : e.covered ? "已在数据里" : e.stocks === 0 ? "没有要补的股票" : `要补约 ${show(e.stocks)} 只 · 预计${about(e.seconds)}`);
+  const free = useFolderCheck(home).check?.free_bytes ?? null;
+  // In the data already: not offered. No stock to fetch now though not covered (one not listed yet, say): offered, as
+  // the data then takes note of it, which on a big one may take minutes (a new version is written); no room shown.
+  const covered = (e: ExtendEstimate | undefined) => !!e?.covered;
+  const cost = (e: ExtendEstimate | undefined) => (!e ? " " : e.covered ? "已在数据里" : e.stocks === 0 ? "现在没有要下载的" : `要补约 ${show(e.stocks)} 只 · 预计${about(e.seconds)}`);
   const toggle = (ix: (typeof SCOPE_INDEXES)[number]) => {
     const on = pick.choice === "indexes" ? pick.indexes : [];
     setPick({ ...pick, choice: "indexes", indexes: on.includes(ix) ? on.filter((i) => i !== ix) : [...on, ix] });
   };
+  // Only the app estimates the space (bytes): what is there more once it is done. On the way the version before and the
+  // one being written are both there, up to 1.7 times as much as measured, so twice is asked for. Nothing to fetch: 0.
+  const need = total.data?.bytes ?? null;
+  const room = need === null ? "" : `，要占约 ${size(need)} 的硬盘${free === null ? "" : `（还有 ${size(free)} 可用）`}`;
+  const spare = (need ?? 0) * 2;
   const problem = all.error ?? hs300.error ?? zz500.error ?? total.error;
   return (
     <div className="inner col" aria-label="扩大数据范围">
       <span className="b">要补进来哪些股票</span>
       <div className="list-grid setup-sources scope-cards" role="group" aria-label="要补进来的股票">
-        <button type="button" className="inner tpl-card" aria-pressed={pick.choice === "all"} disabled={nothing(all.data)} onClick={() => setPick({ ...pick, choice: "all" })}>
+        <button type="button" className="inner tpl-card" aria-pressed={pick.choice === "all"} disabled={covered(all.data)} onClick={() => setPick({ ...pick, choice: "all" })}>
           <span className="b">{name(null)}</span>
           <span className="small sub">沪深两市的全部股票</span>
           <span className="small scope-cost">{cost(all.data)}</span>
         </button>
         {SCOPE_INDEXES.map((ix) => (
-          <button key={ix} type="button" className="inner tpl-card" aria-pressed={pick.choice === "indexes" && pick.indexes.includes(ix)} disabled={nothing(byIndex[ix])} onClick={() => toggle(ix)}>
+          <button key={ix} type="button" className="inner tpl-card" aria-pressed={pick.choice === "indexes" && pick.indexes.includes(ix)} disabled={covered(byIndex[ix])} onClick={() => toggle(ix)}>
             <span className="b">{name(ix)}</span>
             <span className="small sub">数据期间当过成分股的全部股票</span>
             <span className="small scope-cost">{cost(byIndex[ix])}</span>
@@ -180,8 +211,13 @@ function Extend({ since, busy, error, onStart, onCancel }: { since: string | nul
           {total.data.covered
             ? "选的股票都已经在数据里，不用再下载。"
             : total.data.stocks === 0
-              ? "选的范围里没有要补的股票。"
-            : `要补约 ${show(total.data.stocks)} 只股票的数据，补到 ${total.data.since ?? since}，预计${about(total.data.seconds)}。从最近的年份往前补，每补完一段就能用上。`}
+              ? `现在没有要下载的，点一下只把范围记下来${total.data.seconds >= 60 ? `，预计${about(total.data.seconds)}；` : "，"}以后上市了，更新时会收进来。`
+              : `要补约 ${show(total.data.stocks)} 只股票的数据，补到 ${total.data.since ?? since}，预计${about(total.data.seconds)}${room}。从最近的年份往前补，每补完一段就能用上。`}
+        </span>
+      )}
+      {free !== null && free < spare && (
+        <span className="small warn-text" role="note" aria-label="磁盘空间">
+          所在磁盘只剩 {size(free)}，空间可能不够：扩大的时候新旧两份数据会同时在，最好留出约 {size(spare)}。可以先腾出一些空间，或者少选一些股票。
         </span>
       )}
       {error !== null && error !== undefined && <Problem error={error} />}
@@ -192,7 +228,7 @@ function Extend({ since, busy, error, onStart, onCancel }: { since: string | nul
         <button
           type="button"
           className="btn acc"
-          disabled={!scope || !total.data || nothing(total.data) || busy || (pick.choice === "stocks" && !pick.poolName.trim())}
+          disabled={!scope || !total.data || covered(total.data) || busy || (pick.choice === "stocks" && !pick.poolName.trim())}
           onClick={() => scope && void onStart(scope, pick.choice === "stocks" ? pick.poolName.trim() : null).catch(() => undefined)}
         >
           开始扩大
