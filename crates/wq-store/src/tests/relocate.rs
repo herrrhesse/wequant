@@ -1,7 +1,7 @@
 //! Moving and copying a data directory: whatever happens, one place is whole and is the one in use.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::rc::Rc;
 use std::time::Duration;
@@ -11,8 +11,8 @@ use serde_json::json;
 
 use crate::WriteLock;
 use crate::relocate::{
-    Host, Left, MARK, Obstacle, Relocated, Step, Why, bring_along, copy_of, end_move, in_use, left_behind, obstacle,
-    relocate, size, whereabouts,
+    Host, Left, MARK, Obstacle, Relocated, Step, Why, begin_use, bring_along, copy_of, end_move, in_use, left_behind,
+    obstacle, relocate, size, whereabouts,
 };
 
 thread_local! {
@@ -70,6 +70,7 @@ struct App<'a> {
     room: bool,
     /// Done after last, told what that answered, before the new place is in use; an error is the settings'.
     meanwhile: Box<dyn FnMut(bool) -> crate::Result<()> + 'a>,
+    let_in: Box<dyn FnMut() + 'a>,
     /// Whether it wants to go on with a copy that is stopped.
     keeps: bool,
 }
@@ -98,6 +99,11 @@ impl Host for App<'_> {
         }
         cut();
         done
+    }
+
+    fn let_in(&mut self) {
+        (self.let_in)();
+        cut();
     }
 }
 
@@ -146,6 +152,7 @@ impl World {
             asked: Vec::new(),
             room: true,
             meanwhile: Box::new(|_| Ok(())),
+            let_in: Box::new(|| {}),
             keeps: false,
         }
     }
@@ -167,12 +174,17 @@ impl World {
 
     /// The place in use once the App is opened again.
     fn in_use(&self) -> PathBuf {
-        let text = fs::read(self.dir.path().join("settings")).unwrap();
-        let places: Vec<PathBuf> = serde_json::from_slice(&text).unwrap();
-        match &places[..] {
-            [from, to] => whereabouts(from, to).into(),
-            _ => places[0].clone(),
-        }
+        named_by(&self.dir.path().join("settings"))
+    }
+}
+
+/// The place in use for whoever reads the settings now.
+fn named_by(settings: &Path) -> PathBuf {
+    let text = fs::read(settings).unwrap();
+    let places: Vec<PathBuf> = serde_json::from_slice(&text).unwrap();
+    match &places[..] {
+        [from, to] => whereabouts(from, to).into(),
+        _ => places[0].clone(),
     }
 }
 
@@ -196,18 +208,27 @@ fn dated(path: &Path, time: std::time::SystemTime) {
     file.set_modified(time).unwrap();
 }
 
+/// Every file of root with its text; none where root is not there.
+fn every_file(root: &Path) -> Files {
+    if !root.exists() {
+        return Files::new();
+    }
+    let text = |bytes| String::from_utf8(bytes).unwrap();
+    files_of(root)
+        .into_iter()
+        .map(|(path, bytes)| (crate::clean::relative(Path::new(""), &path), text(bytes)))
+        .collect()
+}
+
+/// What the store writes before it gives the file its name.
+fn half_written(path: &str) -> bool {
+    path.strip_prefix("tmp/").is_some_and(crate::clean::is_temporary)
+}
+
 /// Every file of root but the passing ones, with its text.
 fn held(root: &Path) -> Files {
-    let mut files: Files = files_of(root)
-        .into_iter()
-        .map(|(path, bytes)| {
-            (
-                crate::clean::relative(Path::new(""), &path),
-                String::from_utf8(bytes).unwrap(),
-            )
-        })
-        .collect();
-    files.retain(|path, _| path != ".lock" && !PASSING.contains(&path.as_str()));
+    let mut files = every_file(root);
+    files.retain(|path, _| path != ".lock" && !PASSING.contains(&path.as_str()) && !half_written(path));
     files
 }
 
@@ -216,7 +237,7 @@ fn whole() -> Files {
 }
 
 /// Ends with the power going after so many steps; None where it was done before.
-fn cut_after(steps: usize, work: impl FnOnce() -> crate::Result<Relocated>) -> Option<Relocated> {
+fn cut_after<T>(steps: usize, work: impl FnOnce() -> crate::Result<T>) -> Option<T> {
     STEPS.set(Some(steps));
     let done = catch_unwind(AssertUnwindSafe(work));
     STEPS.set(None);
@@ -529,6 +550,79 @@ fn what_another_program_keeps_saving_is_never_lost_where_the_power_goes() {
 
 /// Of the two only one has what WeQuant writes with its lock. A first build that is not done has no manifest.json, and
 /// damaged data may have even less.
+/// Another program saves over and over, each time where it found the data some steps ago, and is told whether it did.
+#[test]
+fn what_was_saved_is_never_written_over_by_an_older_one() {
+    let path = "strategies/s-1/1.json";
+    let number = |root: &Path| {
+        let numbers = texts(root, path).into_iter().filter_map(|text| text.parse().ok());
+        numbers.max().unwrap_or(0_u64)
+    };
+    for (how, behind) in EVERY_WAY
+        .into_iter()
+        .flat_map(|how| (1..10).map(move |steps| (how, steps)))
+    {
+        let world = World::new("written-over");
+        let (from, to, settings) = (world.from(), world.to(), world.dir.path().join("settings"));
+        let (saved, seen) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let (last, at_new, there) = (saved.clone(), seen.clone(), to.clone());
+        let mut places = VecDeque::from(vec![from.clone(); behind]);
+        let start = std::time::SystemTime::now() - Duration::from_secs(3600);
+        MEANWHILE.set(Some(Box::new(move || {
+            assert!(number(&there) >= at_new.get(), "{how:?}, {behind} steps behind");
+            let place = places.pop_front().unwrap();
+            if begin_use(&place).is_ok() {
+                last.set(last.get() + 1);
+                put(&place.join(path), &last.get().to_string());
+                dated(&place.join(path), start + Duration::from_secs(last.get()));
+            }
+            at_new.set(number(&there));
+            places.push_back(named_by(&settings));
+        })));
+        world.go(how).unwrap();
+        MEANWHILE.set(None);
+        assert!(number(&to) >= seen.get(), "{how:?}, {behind} steps behind");
+        assert_eq!(
+            number(&to).max(number(&from)),
+            saved.get(),
+            "{how:?}, {behind} steps behind"
+        );
+        let there = every_file(&to).into_keys();
+        let left: Vec<String> = there
+            .filter(|path| half_written(path) && !PASSING.contains(&path.as_str()))
+            .collect();
+        assert!(left.is_empty(), "{how:?}, {behind} steps behind: {left:?}");
+    }
+}
+
+/// What is saved from then on finds what was saved before, and nothing is copied over it.
+#[test]
+fn saves_go_on_once_the_new_place_has_everything() {
+    for how in EVERY_WAY {
+        let world = World::new("let-in");
+        let (from, to, let_in) = (world.from(), world.to(), Cell::new(0));
+        let an_hour_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
+        dated(&from.join("settings.json"), an_hour_ago);
+        let mut app = world.app(Box::new(|_| true));
+        app.meanwhile = Box::new(|switched| {
+            if switched {
+                put(&from.join("pools/p-1.json"), "saved late");
+                put(&from.join("settings.json"), "late limit");
+            }
+            Ok(())
+        });
+        app.let_in = Box::new(|| {
+            let_in.set(let_in.get() + 1);
+            let there = held(&to);
+            let late = [&there["pools/p-1.json"], &there["settings.json"]];
+            assert_eq!(late, ["saved late", "late limit"], "{how:?}");
+            assert_eq!(copy_of(&to).unwrap(), None, "{how:?}");
+        });
+        world.go_with(how, app).unwrap();
+        assert_eq!(let_in.get(), 1, "{how:?}");
+    }
+}
+
 #[test]
 fn data_with_a_new_name_is_found_though_something_was_saved_at_the_old_place_since() {
     for (n, data) in ["manifest.json", "versions/2.json", "build.json", "axis/codes.0.bin"]
@@ -594,14 +688,48 @@ fn an_old_place_that_is_written_again_is_left_alone() {
     let (from, to) = (dir.path().join("old"), dir.path().join("new"));
     fs::create_dir_all(from.join("axis")).unwrap();
     let writer = WriteLock::acquire(&from, Duration::ZERO).unwrap();
-    assert_eq!(end_move(&from, &to), []);
-    assert!(from.join(".lock").exists() && from.join("axis").exists());
+    let half = from.join("tmp/12-0-34.tmp"); // it goes on with this one
+    put(&half, "passing");
+    let left = [(half.clone(), Why::HalfWritten)].map(|(path, why)| Left { path, why });
+    assert_eq!(end_move(&from, &to), left);
+    assert!(from.join(".lock").exists() && from.join("axis").exists() && half.exists());
     drop(writer);
     end_move(&from, &to);
     assert!(!from.exists());
 }
 
 /// What the new place has as well is not kept twice, whatever its time.
+/// Else the folder would stay for a file that nobody knows of. The power may go once more meanwhile.
+#[test]
+fn what_was_never_saved_goes_from_the_old_place_of_a_move_and_nothing_else_does() {
+    let saved = [("settings.json.wequant-moved", "limit"), ("我的/笔记.txt", "notes")];
+    for others in [&[][..], &saved] {
+        for steps in 0.. {
+            let world = World::new("half-written");
+            let (from, to) = (world.from(), world.to());
+            fs::remove_dir_all(&from).unwrap();
+            for path in PASSING.iter().filter(|path| **path != MARK) {
+                put(&from.join(path), "passing");
+            }
+            for (path, text) in others {
+                put(&from.join(path), text);
+            }
+            let done = cut_after(steps, || Ok(end_move(&from, &to)));
+            let left = end_move(&from, &to);
+            let named = |(path, text): &(&str, &str)| (path.replace(".wequant-moved", ""), text.to_string());
+            let kept: Files = others.iter().map(named).collect();
+            assert_eq!(every_file(&from), kept, "{steps}");
+            assert_eq!(from.exists(), !others.is_empty(), "{steps}");
+            let left: Vec<_> = left.into_iter().map(|left| (left.path, left.why)).collect();
+            let told: Vec<_> = kept.keys().map(|path| (from.join(path), Why::NotCopied)).collect();
+            assert_eq!(left, told, "{steps}");
+            if done.is_some() {
+                break;
+            }
+        }
+    }
+}
+
 #[test]
 fn of_what_was_saved_at_the_old_place_nothing_stays_that_the_new_one_has() {
     for links in [true, false] {
@@ -800,6 +928,7 @@ fn what_is_saved_at_the_old_place_during_the_switch_is_never_lost() {
         put(&from.join("pools/p-1.json"), "late pool");
         put(&to.join("pools/p-1.json"), "pool at the new place");
         put(&from.join("我的/笔记.txt"), "late notes");
+        put(&from.join("trading_days.json"), "late days");
         Ok(())
     });
     let done = world.go_with(How::MoveByCopy, app).unwrap();
@@ -808,7 +937,8 @@ fn what_is_saved_at_the_old_place_during_the_switch_is_never_lost() {
     assert_eq!(there["strategies/s-3/1.json"], "new and late");
     assert_eq!(there["settings.json"], "limit at the new place");
     assert_eq!(there["pools/p-1.json"], "pool at the new place");
-    let kept = ["pools/p-1.json", "settings.json", "我的/笔记.txt"];
+    assert_eq!(there["trading_days.json"], "days", "it is written with the lock");
+    let kept = ["pools/p-1.json", "settings.json", "trading_days.json", "我的/笔记.txt"];
     let kept = kept.map(|path| Left {
         path: from.join(path),
         why: Why::Changed,
@@ -852,6 +982,8 @@ fn each_file_left_at_the_old_place_is_told_from_the_new_one() {
             Why::Same,
         ),
         ("settings.json.wequant-moved", ("limit", 0), None, Why::Changed),
+        ("pools/.wequant-12.3.tmp", ("pool", 0), None, Why::HalfWritten),
+        ("tmp/12-0-34.tmp", ("prices", 0), None, Why::HalfWritten),
     ];
     fs::remove_dir_all(&from).unwrap();
     for (path, (old, at), new, _) in cases {
@@ -860,7 +992,9 @@ fn each_file_left_at_the_old_place_is_told_from_the_new_one() {
             of(&to.join(path), new, at);
         }
     }
-    put(&from.join(".lock"), "");
+    for lock in [".lock", ".settings.lock", "readers/2.lock"] {
+        put(&from.join(lock), "");
+    }
     let mut expected = cases.map(|(path, _, _, why)| (from.join(path), why)).to_vec();
     expected.sort();
     let mut found: Vec<_> = left_behind(&from, &to)
