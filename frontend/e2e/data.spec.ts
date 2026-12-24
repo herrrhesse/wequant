@@ -5,7 +5,7 @@
 // checked is what the page sends and says. Synthetic values only (D20).
 import type { Locator, Page, Route } from "@playwright/test";
 import { asApp, asPython } from "./backend";
-import { expect, test, withApi } from "./fixtures";
+import { expect, rust, test, withApi } from "./fixtures";
 import { doesNotNeed } from "./notNeeded";
 
 test.skip(!withApi, "needs the API");
@@ -713,19 +713,19 @@ test.describe("存储 refused", () => {
   test("存储位置 without the usage: the disk's free space alone, no dot before it", async ({ page }) => {
     const facts = region(page, "存储位置").locator(".card-head .small.muted");
     await page.goto("#/data");
-    await expect(facts).toHaveText(/^数据、版本和回测存档共 .+ · 缓存 .+ · 所在磁盘还有 .+ 可用$/);
+    await expect(facts).toHaveText(rust ? /^共 .+，下载的原始数据也算在内 · 所在磁盘还有 .+ 可用$/ : /^数据、版本和回测存档共 .+ · 缓存 .+ · 所在磁盘还有 .+ 可用$/);
     await page.route("**/api/storage_usage", refuse(422, "data_root_incomplete", "〔后端〕读不出来"));
     await page.reload();
     await expect(facts).toHaveText(/^所在磁盘还有 .+ 可用$/);
   });
 });
 
-test("存储位置: the trading calendar's span and how many days; a failed status read is said and 更改位置… is greyed; 重新运行首次启动向导 opens the setup", async ({ page, request }) => {
+test("存储位置: the trading calendar's span and how many days; a failed status read is said, and 更改位置… is greyed but in the App, which may leave such data; 重新运行首次启动向导 opens the setup", async ({ page, request }) => {
   const cal = (await (await request.post("api/data_calendar", { data: {} })).json()) as { first: string; last: string; dates: string[] };
   await page.goto("#/data");
   const card = region(page, "存储位置");
   await expect(card).toContainText(`交易日历 ${cal.first} 至 ${cal.last}，共 ${cal.dates.length.toLocaleString("en-US")} 个交易日`);
-  await expect(card).toContainText(/数据、版本和回测存档共 [\d.]+ (KB|MB|GB) · 缓存/);
+  await expect(card).toContainText(rust ? /共 [\d.]+ (KB|MB|GB)，下载的原始数据也算在内/ : /数据、版本和回测存档共 [\d.]+ (KB|MB|GB) · 缓存/);
   await expect(card.getByRole("button", { name: "更改位置…" })).toBeEnabled();
   await card.getByRole("link", { name: "重新运行首次启动向导 ›" }).click();
   await expect(page).toHaveURL(/#\/setup$/);
@@ -733,7 +733,7 @@ test("存储位置: the trading calendar's span and how many days; a failed stat
   await page.goto("#/data");
   await page.reload();
   await expect(card.getByRole("alert")).toBeVisible();
-  await expect(card.getByRole("button", { name: "更改位置…" })).toBeDisabled();
+  await expect(card.getByRole("button", { name: "更改位置…" })).toBeEnabled({ enabled: rust });
 });
 
 test("更新到今天: shown only when the backend says an update is due; one that cannot start is said beside it, and nothing starts", async ({ page }) => {
