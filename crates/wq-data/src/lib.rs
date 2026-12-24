@@ -8,12 +8,16 @@ pub mod derive;
 
 mod downloads;
 
+pub mod extend;
+
 #[cfg(feature = "fake")]
 pub mod fake;
 
 pub mod listing;
 
 pub mod merge;
+
+mod pieces;
 
 pub mod update;
 

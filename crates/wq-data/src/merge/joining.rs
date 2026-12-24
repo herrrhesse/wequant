@@ -42,7 +42,13 @@ pub(super) fn mark(source: &mut Value, since: i32, held: &Held) {
     let bars: HashMap<&str, i32> = first_bars
         .filter_map(|(code, rows)| Some((code.as_str(), held.calendar[*rows.first()?])))
         .collect();
-    if !owed((&on(since), &on(last)), &bars, held.calendar, basic).is_empty() {
+    let lacking = owed(
+        (&on(since), &on(last)),
+        |code| bars.get(code).copied(),
+        held.calendar,
+        basic,
+    );
+    if !lacking.is_empty() {
         carry(source, Some(since));
     }
 }
