@@ -10,7 +10,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { useAppBackend } from "../api/app";
 import { unread, useCall, useCallMutation } from "../api/client";
-import { current, finished, useJob, useJobs, useOwnJob, useReadAgain, useReadEachPiece, useStoppedFor } from "../api/jobs";
+import { current, finished, justEnded, useJob, useJobs, useOwnJob, useReadAgain, useReadEachPiece, useStoppedFor } from "../api/jobs";
 import { about, fillYears } from "./JobBar";
 import type { JobInfo, UpdateResult } from "../api/types.gen";
 import { localTime } from "../format";
@@ -38,6 +38,12 @@ function heldBy(own: JobInfo | null, elsewhere: JobInfo[]): string {
   return "";
 }
 
+/** The newest update of these jobs, when it is one that ended since the page was loaded and did something. */
+function updatedLast(jobs: JobInfo[]): JobInfo | null {
+  const newest = jobs.filter((j) => j.kind === "data_update").reduce<JobInfo | null>((a, j) => (!a || j.id > a.id ? j : a), null);
+  return newest?.state === "succeeded" && justEnded(newest) ? newest : null;
+}
+
 export function StatusBar({ right }: { right?: ReactNode }) {
   const L = useLabels();
   const client = useQueryClient();
@@ -56,13 +62,16 @@ export function StatusBar({ right }: { right?: ReactNode }) {
   const followed = useOwnJob(null, filling?.id ?? null, here);
   useReadEachPiece(followed);
   const fill = finished(followed) ? null : followed;
-  // An update that ended is said where it was started; with something that stopped for it, on every page.
+  // An update that ended is said where it was started; with something that stopped for it, or days still to be had (it
+  // was cut short after a part was saved, say), on every page.
   const left = useStoppedFor(jobs.data?.jobs, here);
-  const job = useOwnJob(started, running?.id ?? left?.update.id ?? null, here);
+  const s = status.data;
+  const cut = s?.update_due ? updatedLast(mine) : null;
+  const job = useOwnJob(started, running?.id ?? left?.update.id ?? cut?.id ?? null, here);
+  useReadEachPiece(job);
   const result = useCall("jobs_result", job?.state === "succeeded" && job.kind === "data_update" ? { id: job.id } : null);
   const out = result.data && "status" in result.data ? (result.data as UpdateResult) : null;
   const begin = useCallMutation("jobs_start", ["jobs_list"]);
-  const s = status.data;
   const active = jobView(job).active;
   const canUpdate = !!s && !active && s.update_due === true;
   const held = heldBy(fill, elsewhere);
