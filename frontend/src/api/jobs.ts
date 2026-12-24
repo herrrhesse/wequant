@@ -6,11 +6,11 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useCall } from "./client";
 import { call, withToken } from "./http";
-import { finished, isHere } from "./jobstate";
+import { current, finished, isHere, stoppedFor } from "./jobstate";
 import { IPC, ipc } from "./transport";
 import type { JobInfo } from "./types.gen";
 
-export { finished };
+export { current, finished };
 
 /** The job's latest state: the stream while it runs. When the stream breaks, jobs_show (which reads a new token if the
  * server restarted) tells the state and the stream reopens with the token now current; a stream that breaks again
@@ -114,9 +114,11 @@ export function useJobs() {
 }
 
 /** The job a part of a page shows: the one started there, else the one found in the list. A job started before another
- * data folder was chosen goes on in its own folder, and is not this one's. */
-export function useOwnJob(started: number | null, found: number | null, here: string | null): JobInfo | null {
-  const first = useJob(started);
+ * data folder was chosen goes on in its own folder, and is not this one's. started: also as jobs_start answered it,
+ * which is what is shown until its first news: at no moment does the job seem not to be there, to be started again. */
+export function useOwnJob(started: JobInfo | number | null, found: number | null, here: string | null): JobInfo | null {
+  const answered = typeof started === "number" ? null : started;
+  const first = useJob(answered?.id ?? (started as number | null)) ?? answered;
   const left = first !== null && !isHere(first, here);
   const second = useJob(started === null || left ? found : null);
   return started === null || left ? second : first;
@@ -142,8 +144,9 @@ export function useReadEachPiece(job: JobInfo | null) {
   }, [id, year, client]);
 }
 
-/** The jobs known to have ended since the page was loaded; null: none listed yet. */
+/** The jobs known to have ended, and those of them that had before the page was loaded; null: none listed yet. */
 let ended: Set<number> | null = null;
+let past: ReadonlySet<number> | null = null;
 
 /** When a job of the data folder in use has ended, in any way, every page reads the data again: each part it committed is
  * a new data version. From the list, which is read again whenever a job followed ends and on every page: so it is
@@ -156,7 +159,12 @@ export function useReadAgain(jobs: JobInfo[] | undefined, here: string | null) {
     const before = ended;
     const now = jobs.filter(finished);
     ended = new Set([...(before ?? []), ...now.map((j) => j.id)]);
+    past ??= ended;
     if (before && now.some((j) => !before.has(j.id) && isHere(j, here) && j.kind !== "backtest"))
       readAgain(client);
   }, [jobs, here, client]);
 }
+
+/** The update that ended since the page was loaded and the jobs that stopped for it and did not go on, on every page
+ * (jobstate.ts). */
+export const useStoppedFor = (jobs: JobInfo[] | undefined, here: string | null) => (jobs && past ? stoppedFor(jobs, here, past) : null);

@@ -46,7 +46,7 @@ async function folders(page: Page, HERE: string, THERE: string) {
 }
 
 const PICKER = ["fs_list", "fs_places"] as const;
-test("a history filling in in another folder has its own line, with the folder and how far it is; no card of this folder takes it for its own, and no update starts beside it; paused there, it says where to carry on", async ({ page }) => {
+test("a history filling in in another folder has its own line, with the folder and how far it is; no card of this folder takes it for its own; paused there, it says where to carry on", async ({ page }) => {
   const jobs: Job[] = [
     { id: 71, kind: "data_backfill", home: OLD, params: { first_year: 2017, last_year: 2019 } },
     { id: 72, kind: "backtest", home: OLD, state: "queued", position: 1 },
@@ -63,9 +63,6 @@ test("a history filling in in another folder has its own line, with the folder a
   await expect(page.getByRole("status", { name: "扩大数据范围", exact: true })).toHaveCount(0);
   await expect(scope(page)).toContainText("有日线的股票");
   await expect(scope(page).locator(".job-bar")).toHaveCount(0);
-  const update = page.getByRole("button", { name: "更新到今天" });
-  await expect(update).toBeDisabled();
-  await expect(update).toHaveAttribute("title", /BaoStock 一次只允许一个连接/);
   // Paused: the next one's turn; the note says where the paused one is carried on, and nothing offers to do it here.
   await line.getByRole("button", { name: "暂停" }).click();
   await expect(stopped(page)).toHaveText(`已暂停。要继续，请先在数据页改用 ${OLD}`);
@@ -73,7 +70,6 @@ test("a history filling in in another folder has its own line, with the folder a
   await expect(line).toContainText("另一个数据文件夹的回测在排队");
   await expect(line).toContainText("还有 1 个在等");
   await expect(scope(page)).not.toContainText("已暂停");
-  await expect(update).toBeDisabled(); // the widening still waits there
   // What loses its work when stopped is cancelled, not paused, and is not carried on.
   await line.getByRole("button", { name: "取消" }).click();
   await expect(stopped(page)).toHaveText(`已取消回测：${OLD}`);
@@ -81,25 +77,28 @@ test("a history filling in in another folder has its own line, with the folder a
   await expect(line).not.toContainText("在等");
   await line.getByRole("button", { name: "暂停" }).click();
   await expect(line).toHaveCount(0);
-  await expect(update).toBeEnabled();
 });
 
-test("no update starts here while another folder downloads, whatever the job; one that downloads nothing does not hold it", async ({ page }) => {
+test("no update starts here while another folder is built or updated, and the button says so; the history and the widening there stop for it, and what downloads nothing does not hold it", async ({ page }) => {
   const jobs: Job[] = [{ id: 71, kind: "data_build", home: OLD }];
   await replay(page, jobs);
   await updateDue(page);
   const update = page.getByRole("button", { name: "更新到今天" });
   // From page to page: each reads the jobs again.
-  for (const [kind, said, hash] of [["data_build", "首次建库", "#/"], ["data_update", "每日更新", "#/data"], ["data_backfill", "补齐历史", "#/"], ["data_extend", "扩大数据范围", "#/data"]] as const) {
+  for (const [kind, said, hash, title] of [
+    ["data_build", "首次建库", "#/", "另一个数据文件夹正在首次建库，等它做完或暂停后再更新"],
+    ["data_backfill", "补齐历史", "#/data", "后台补齐会先停下，更新完自动接着补"],
+    ["data_update", "每日更新", "#/", "另一个数据文件夹正在更新，等它做完再更新"],
+    ["data_extend", "扩大数据范围", "#/data", "扩大范围会先停下，更新完自动接着做"],
+    ["backtest", "回测", "#/", null],
+  ] as const) {
     jobs[0]!.kind = kind;
     await page.goto(hash);
     await expect(elsewhere(page)).toContainText(`另一个数据文件夹正在${said} · 40%`);
-    await expect(update).toBeDisabled();
+    await expect(update).toBeEnabled({ enabled: !(kind === "data_build" || kind === "data_update") });
+    if (title === null) await expect(update).not.toHaveAttribute("title");
+    else await expect(update).toHaveAttribute("title", title);
   }
-  jobs[0]!.kind = "backtest";
-  await page.goto("#/");
-  await expect(elsewhere(page)).toContainText("另一个数据文件夹正在回测 · 40%");
-  await expect(update).toBeEnabled();
 });
 
 test("a build in another folder is said too, on every page, and paused it says where it is carried on; what this folder's own build still adds has its place in the bar, and no update starts beside it", doesNotNeed("screen", "runs_show"), async ({ page }) => {
@@ -117,6 +116,7 @@ test("a build in another folder is said too, on every page, and paused it says w
   await expect(own).toContainText("7%");
   await expect(elsewhere(page)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "更新到今天" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "更新到今天" })).toHaveAttribute("title", "正在首次建库，建好后再更新");
 });
 
 test("a job that ends while another page is open: the pages read the data again, once, whether anything there follows it or not; a backtest's end leaves the data as it is", async ({ page }) => {
@@ -205,13 +205,13 @@ test("a history started here goes on in its folder when another one is chosen: t
   await location.getByRole("button", { name: "切换过去" }).click();
   await expect(location.locator(".loc-path")).toHaveText(THERE);
   // The page is the same one, and it was its own card that started the job; it now shows the new folder's, paused there.
-  await expect(elsewhere(page).locator(".path")).toHaveText(HERE);
+  await expect(elsewhere(page).locator(".path")).toHaveAttribute("title", HERE); // too long, maybe, to be shown whole
   await expect(scope(page)).toContainText("补齐已暂停，已经补上的部分保留。");
   await expect(scope(page).getByRole("button", { name: "继续补齐" })).toBeEnabled();
   await expect(scope(page).locator(".job-bar")).toHaveCount(0);
   await expect(page.getByRole("status", { name: "后台补齐历史" })).toHaveCount(0);
   await elsewhere(page).getByRole("button", { name: "暂停" }).click();
-  await expect(stopped(page)).toContainText(HERE);
+  await expect(stopped(page).locator(".path")).toHaveAttribute("title", HERE);
   // Back in its folder, with nothing left to do anywhere else.
   await use(HERE);
   await expect(staying).toHaveCount(0);
