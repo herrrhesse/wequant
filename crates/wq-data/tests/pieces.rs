@@ -9,7 +9,7 @@ use std::fs;
 
 use serde_json::{Value, json};
 use wq_data::merge::{self, Histories, MergeError, RawInput, Refill, Stop};
-use wq_store::date::parse_iso;
+use wq_store::date::{iso, parse_iso};
 use wq_store::read_version;
 use wq_store::scope::Scope;
 
@@ -212,6 +212,27 @@ fn an_update_after_the_pieces_makes_the_build_of_all_days() {
             &whole,
             &format!("the index from day {cut}, all days, the list, the last day"),
         );
+    }
+}
+
+/// The lists name some six stocks each, where 沪深300 has 300: each list is told of once, on the day it counts from,
+/// however often it is read.
+#[test]
+fn a_list_of_the_wrong_size_is_told_the_same_however_the_data_came() {
+    let market = monthly();
+    let expected = [0, 9, 18].map(|t| iso(market.days[t]));
+    let whole = Home::built(&market, &index(), 0..DAYS);
+    let daily = Home::built(&market, &index(), 0..1);
+    (1..DAYS).for_each(|day| daily.update(day));
+    let pieces = Home::built(&market, &index(), 12..20);
+    pieces.backfill(6);
+    pieces.backfill(0);
+    pieces.update(DAYS - 1);
+    for (home, how) in [(whole, "one build"), (daily, "day by day"), (pieces, "in pieces")] {
+        let mut issues = home.store().issues().unwrap();
+        issues.retain(|issue| issue.kind == "member_count_off");
+        let days: Vec<String> = issues.into_iter().map(|issue| issue.date).collect();
+        assert_eq!(days, expected, "{how}");
     }
 }
 

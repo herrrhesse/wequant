@@ -3,7 +3,7 @@
 //! as flags.json and a test holds the two equal.
 
 /// (kind, table, action) of every row the App's merge adds to data_issues.
-pub const KINDS: [(&str, &str, &str); 23] = [
+pub const KINDS: [(&str, &str, &str); 24] = [
     ("code_malformed", "bars", "row_dropped"),
     ("duplicate_row", "bars", "duplicate_dropped"),
     ("duplicate_row", "bars", "row_dropped"),
@@ -21,6 +21,7 @@ pub const KINDS: [(&str, &str, &str); 23] = [
     ("index_row_malformed", "index_bars", "row_dropped"),
     ("invalid_member_code", "index_members", "span_dropped"),
     ("members_unusable", "index_members", "spans_kept"),
+    ("member_count_off", "index_members", "flagged"),
     ("price_differs", "bars", "flagged"),
     ("volume_differs", "bars", "flagged"),
     ("amount_differs", "bars", "flagged"),
@@ -76,9 +77,10 @@ pub const INDEX_NUMBER: Check = check(
 );
 pub const MEMBER_CODE: Check = check("invalid_member_code", "code", &["code"]);
 pub const MEMBERS_DATE: Check = check("members_unusable", "date", &["updateDate"]);
+pub const MEMBER_COUNT: Check = check("member_count_off", "count", &["members", "nominal"]);
 
 /// Every check, in the order flags.json lists them.
-pub const CHECKS: [Check; 27] = [
+pub const CHECKS: [Check; 28] = [
     CODE,
     STOCK,
     UNIQUE,
@@ -106,6 +108,7 @@ pub const CHECKS: [Check; 27] = [
     INDEX_NUMBER,
     MEMBER_CODE,
     MEMBERS_DATE,
+    MEMBER_COUNT,
 ];
 
 /// The table and action a kind's rows carry; the first entry for a kind with two actions.
