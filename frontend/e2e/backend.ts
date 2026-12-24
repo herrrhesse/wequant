@@ -1,0 +1,13 @@
+// A page takes the backend for the desktop app's or for the Python version's by its settings (src/api/app.ts). These
+// tell it to be one of the two whichever answers, so that what only one of them has is tested against both.
+import type { Page } from "@playwright/test";
+
+const told = (page: Page, keep: (real: number | null) => number | null) =>
+  page.route("**/api/settings_show", async (route) => {
+    const res = await route.fetch();
+    const real = (await res.json()) as { keep_versions: number | null };
+    await route.fulfill({ response: res, json: { ...real, keep_versions: keep(real.keep_versions) } });
+  });
+
+export const asApp = (page: Page) => told(page, () => null);
+export const asPython = (page: Page) => told(page, (real) => real ?? 5);

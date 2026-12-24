@@ -1,0 +1,12 @@
+// Which backend answers: the desktop app's (Rust) or the Python version's. They have the same operations, but the app
+// decides on data problems by itself: it has none that wait for the user.
+import { unread, useCall } from "./client";
+import { IPC } from "./transport";
+
+/** Whether the desktop app's backend answers; null until it is known. Inside the app always; over HTTP the settings
+ * tell, which have a number of data versions to keep only in Python (where they do not read, it is taken for that). */
+export function useAppBackend(): boolean | null {
+  const settings = useCall("settings_show", IPC ? null : {});
+  if (IPC) return true;
+  return settings.data ? settings.data.keep_versions === null : unread(settings) ? false : null;
+}

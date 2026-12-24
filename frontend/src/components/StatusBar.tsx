@@ -1,5 +1,6 @@
 // The data status strip under the top bar, on every page: the local latest trading day, the data version's display
-// name, how many data problems wait for a decision and "更新到今天" (a background job with progress and cancel).
+// name, how many data problems wait for a decision (none ever in the desktop app: not asked, not said) and "更新到今天"
+// (a background job with progress and cancel).
 // The button shows only when the backend says an update is due (data status update_due). In the desktop app the update
 // goes before history that is filling in, which stops for it and goes on by itself. While an older data
 // version is in use, a notice above the strip says so and goes back to the newest in one click. Jobs are the data folder
@@ -7,6 +8,7 @@
 import { CARRIES_ON, givesWay, jobView } from "../api/jobstate";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
+import { useAppBackend } from "../api/app";
 import { unread, useCall, useCallMutation } from "../api/client";
 import { current, finished, useJob, useJobs, useOwnJob, useReadAgain, useReadEachPiece, useStoppedFor } from "../api/jobs";
 import { about, fillYears } from "./JobBar";
@@ -40,7 +42,7 @@ export function StatusBar({ right }: { right?: ReactNode }) {
   const L = useLabels();
   const client = useQueryClient();
   const status = useCall("data_status", {});
-  const pending = useCall("data_resolve_list", { status: "proposed", limit: 1 });
+  const pending = useCall("data_resolve_list", useAppBackend() === false ? { status: "proposed", limit: 1 } : null);
   const { list: jobs, here, mine, elsewhere } = useJobs();
   useReadAgain(jobs.data?.jobs, here);
   const labels = useCall("labels", {});

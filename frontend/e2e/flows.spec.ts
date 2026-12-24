@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { APIRequestContext, Locator, Page, Route } from "@playwright/test";
 import type { CodeCheck, CodeIssue, ErrorDetail } from "../src/api/types.gen";
+import { asPython } from "./backend";
 import { expect, rust, test, withApi } from "./fixtures";
 import { doesNotNeed } from "./notNeeded";
 import { type Job, replay } from "./replayJobs";
@@ -311,7 +312,7 @@ test("backtest orders: the pager says it is reading until the first page comes; 
 
 test("data: the page opens with its sections", async ({ page }) => {
   await page.goto("#/data");
-  await expect(page.getByRole("region", { name: "数据问题" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "导入时的改动" })).toBeVisible();
   await expect(page.getByRole("region", { name: "存储位置" })).toContainText("交易日历");
   // The demo home holds every stock from its first day: nothing to widen, said in small print instead of a button.
   const scope = page.getByRole("region", { name: "数据范围" });
@@ -475,6 +476,7 @@ test("backtest results follow the chosen strategy: its latest run, or an empty s
 });
 
 test("empty pages say what to do next, and their buttons go there", async ({ page }) => {
+  await asPython(page); // for the data page's problems to decide on, which the App has not
   await page.route("**/api/runs_list", (r) => r.fulfill({ json: { total: 0, offset: 0, limit: 100, rows: [] } }));
   await page.goto("#/");
   await page.getByRole("region", { name: "最近的回测" }).getByRole("link", { name: "去回测" }).click();
