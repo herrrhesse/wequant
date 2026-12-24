@@ -1,5 +1,6 @@
 //! The daily update (wequant.data.update and build.join): the trading days that closed after the data's last one,
-//! asked of BaoStock and committed as one version, then the history of the stocks those days brought in, as another.
+//! asked of BaoStock and committed as one version (as several where they are many: [`days`]), then the history of the
+//! stocks those days brought in, as another.
 //!
 //! A day costs two requests, its rows and its adjustment events; the calendar, the stocks' names and dates, each
 //! index's bars and its member lists cost one or a few an update, a stock with an event or new to the data one more.
@@ -7,11 +8,13 @@
 //! or not at all, and what comes after a committed one no longer fails the update ([`Outcome::unfinished`]).
 
 pub(crate) mod calendar;
+mod days;
+mod factors;
 pub(crate) mod pace;
 pub(crate) mod source;
 
 use std::any::Any;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -20,26 +23,24 @@ use serde_json::json;
 use wq_source::protocol::PACKAGE_VERSION;
 use wq_source::{Config, Pause, Query, Table};
 use wq_store::date::{iso, timestamp};
-use wq_store::scope::held;
 use wq_store::{Options, Store, TradingDays, Writer};
 
 use crate::derive::overrides::Loaded;
-use crate::merge::{self, Day, Histories, MergeError, Params, Plan, RawInput, Stop};
+use crate::merge::{self, Histories, MergeError, Plan, Stop};
 
 use pace::{Expected, Pace};
-use source::{INDEXES, Source};
+use source::Source;
 
 pub use calendar::{is_due, today};
+pub use days::MOST_DAYS;
 pub use pace::Step;
 
-/// One day's rows of every stock (59.8 s, BaoStock's probe of 2026-11-14).
-const SECONDS_PER_DAY: f64 = 60.0;
 /// One stock's days (0.3 to 1.5 s, the same probe).
 const SECONDS_PER_STOCK: f64 = 0.8;
 /// One stock's factor table.
 const FACTOR_SECONDS: f64 = 0.5;
-/// Stocks with an adjustment event on a trading day (21 over the year to 2026-11-06).
-const FACTORS_PER_DAY: f64 = 20.0;
+/// The stocks' names, two member lists and two indexes' bars.
+const INDEXES_SECONDS: f64 = 5.0;
 const MERGE: Expected = ("update_merge", 10.0);
 const COMMIT: Expected = ("update_commit", 5.0);
 /// How long a write waits for another writer, a clean-up say.
@@ -120,14 +121,22 @@ pub struct Outcome {
     pub recomputed: bool,
     /// Why BaoStock's answers were not used; nothing was committed then.
     pub rejected: Option<String>,
-    /// What kept the update, its days committed, from the new stocks' history: the next one goes on with it.
+    /// What kept the update, some days committed, from the days left or the new stocks' history: the next one goes on
+    /// with them.
     pub unfinished: Option<Failure>,
+    /// How many closed trading days were still to be added then.
+    pub left: usize,
     /// The requests sent, logins included.
     pub requests: u64,
 }
 
 /// Bring root's data up to now (seconds since 1970). A session waits as watch says, whatever config does.
 pub fn update(root: &Path, config: Config, now: i64, watch: Arc<dyn Watch>) -> Result<Outcome> {
+    update_by(MOST_DAYS, root, config, now, watch)
+}
+
+/// An update that adds at most so many days a version.
+pub fn update_by(most: usize, root: &Path, config: Config, now: i64, watch: Arc<dyn Watch>) -> Result<Outcome> {
     let store = Store::open(root)?;
     usable_overrides(root)?;
     let config = told(config, &watch);
@@ -136,6 +145,7 @@ pub fn update(root: &Path, config: Config, now: i64, watch: Arc<dyn Watch>) -> R
     let mut job = Update {
         root,
         now,
+        most,
         source: Source::open(root, config)?,
         pace,
         watch,
@@ -232,6 +242,8 @@ pub(crate) fn go_on(watch: &dyn Watch) -> Result<()> {
 struct Update<'a> {
     root: &'a Path,
     now: i64,
+    /// The most days a version adds.
+    most: usize,
     source: Source,
     pace: Pace,
     watch: Arc<dyn Watch>,
@@ -273,134 +285,6 @@ impl Update<'_> {
         let latest = calendar::latest(self.now);
         let after = calendar.after(last).iter().copied();
         Ok(after.take_while(|&day| day <= latest).collect())
-    }
-
-    /// The due days BaoStock has, as one version.
-    fn add(&mut self, store: Store, due: &[i32]) -> Result<()> {
-        let mut raw = RawInput {
-            client: PACKAGE_VERSION.into(),
-            ..RawInput::default()
-        };
-        let days = match listed_alone(&store, due.len())? {
-            None => self.by_day(&store, due, &mut raw)?,
-            Some(stocks) => self.by_stock(&stocks, due, &mut raw)?,
-        };
-        self.outcome.waiting = due.get(days.len()).copied();
-        let Some(&last) = days.last() else {
-            return Ok(());
-        };
-        raw.stock_basic = Some(self.basic()?);
-        for (index, list) in INDEXES {
-            let asked = merge::days_to_ask(store.calendar().last().copied(), &days);
-            let lists = asked
-                .into_iter()
-                .map(|day| Ok((day, self.source.get(list(&iso(day)))?)));
-            raw.members.insert(index.into(), lists.collect::<Result<_>>()?);
-        }
-        let ahead = merge::ahead(&store, &raw, &days)?;
-        let factors = ahead.factors.len() as f64 * FACTOR_SECONDS;
-        self.pace.plan(&rest(factors, ahead.joining));
-        for (done, code) in ahead.factors.iter().enumerate() {
-            let progress = json!({"done": done, "total": ahead.factors.len()});
-            self.pace
-                .at("update_factors", part(done, ahead.factors.len()), progress);
-            raw.factors.insert(code.clone(), self.factors(code, last)?);
-        }
-        self.pace.at("update_indexes", 0.0, json!({}));
-        for (index, _) in INDEXES {
-            let first = merge::index_lacks(&store, index)?.first().copied().unwrap_or(days[0]);
-            let bars = source::bars(index, &merge::INDEX_FIELDS, &iso(first), &iso(last));
-            raw.index_bars.insert(index.into(), self.source.get(bars)?);
-        }
-        self.go_on()?;
-        self.pace.at("update_merge", 0.0, json!({}));
-        let params = Params {
-            factor_codes: ahead.factors,
-            days,
-        };
-        let plan = merge::plan(&store, raw, &params)?;
-        let (issues, indexes, behind) = (
-            plan.added.clone(),
-            plan.index_bars_added(&store)?,
-            plan.indexes_behind(),
-        );
-        drop(store);
-        self.commit(plan)?;
-        self.outcome.days = params.days;
-        self.outcome.issues = issues;
-        self.outcome.indexes = indexes;
-        self.outcome.indexes_behind = behind;
-        Ok(())
-    }
-
-    /// Every stock's rows of each due day and its adjustment events, up to the first day BaoStock has no row of; the
-    /// days it has.
-    fn by_day(&mut self, store: &Store, due: &[i32], raw: &mut RawInput) -> Result<Vec<i32>> {
-        let factors = due.len() as f64 * FACTORS_PER_DAY * FACTOR_SECONDS;
-        let days = due.len() as f64 * SECONDS_PER_DAY;
-        self.pace
-            .plan(&[&[("update_snapshot", days)], &rest(factors, 0)[..]].concat());
-        let mut rows = Rows {
-            days: due.len(),
-            expected: self.usual_rows(store),
-            fetched: 0,
-        };
-        for (n, &day) in due.iter().enumerate() {
-            self.go_on()?;
-            let (text, pace) = (iso(day), &mut self.pace);
-            rows.say(pace, (n, &text), 0, false);
-            let on_page = &mut |found| rows.say(pace, (n, &text), found, false);
-            let snapshot = self.source.paged(Query::daily_snapshot(&text), on_page)?;
-            if snapshot.is_empty() {
-                return Ok(due[..n].to_vec());
-            }
-            let read = Day::read(day, &snapshot, PACKAGE_VERSION).map_err(|stop| {
-                self.source.refuse(&Query::daily_snapshot(&text));
-                MergeError::Stop(stop)
-            })?;
-            rows.say(&mut self.pace, (n, &text), snapshot.len(), true);
-            raw.snapshots.insert(day, read);
-            raw.daily_factors
-                .insert(day, self.source.get(Query::daily_adjust_factor(&text))?);
-        }
-        Ok(due.to_vec())
-    }
-
-    /// The rows a day usually has: the last day's, else the stocks BaoStock listed, else the data's.
-    fn usual_rows(&self, store: &Store) -> usize {
-        let last = store.calendar()[store.calendar().len() - 1];
-        let kept = [Query::daily_snapshot(&iso(last)), Query::stock_basic()];
-        let found = kept.iter().find_map(|query| self.source.kept(query));
-        found.map_or(store.codes().len(), |table| table.len())
-    }
-
-    /// Each stock's rows over the due days, and the adjustment events of the days up to the last one with a row; those
-    /// days.
-    fn by_stock(&mut self, stocks: &[String], due: &[i32], raw: &mut RawInput) -> Result<Vec<i32>> {
-        let factors = due.len() as f64 * FACTORS_PER_DAY * FACTOR_SECONDS;
-        let seconds = stocks.len() as f64 * SECONDS_PER_STOCK;
-        self.pace
-            .plan(&[&[("update_stocks", seconds)], &rest(factors, 0)[..]].concat());
-        let (first, last) = (iso(due[0]), iso(due[due.len() - 1]));
-        for (done, code) in stocks.iter().enumerate() {
-            self.go_on()?;
-            let progress = json!({"code": code, "done": done, "total": stocks.len()});
-            self.pace.at("update_stocks", part(done, stocks.len()), progress);
-            let bars = source::bars(code, &merge::HISTORY_FIELDS, &first, &last);
-            raw.histories.insert(code.clone(), self.source.get(bars)?);
-        }
-        let dates = raw
-            .histories
-            .values()
-            .flat_map(|table| &table.rows)
-            .filter_map(|row| row.first());
-        let reached = dates.max().cloned().unwrap_or_default();
-        let days: Vec<i32> = due.iter().copied().filter(|&day| iso(day) <= reached).collect();
-        for &day in &days {
-            let events = self.source.get(Query::daily_adjust_factor(&iso(day)))?;
-            raw.daily_factors.insert(day, events);
-        }
-        Ok(days)
     }
 
     /// The history of the stocks the data owes some days before their first bar, as a version of its own.
@@ -481,20 +365,8 @@ impl Update<'_> {
     }
 }
 
-/// The stocks of a data scope that is lists alone, where to ask for each one's days costs less than for every stock's
-/// on each day; None otherwise.
-fn listed_alone(store: &Store, days: usize) -> Result<Option<Vec<String>>> {
-    let layers = held(store.doc()).map_err(wq_store::Error::Invalid)?;
-    let lists = layers
-        .iter()
-        .all(|layer| !layer.scope.all && layer.scope.indexes.is_empty());
-    let stocks: BTreeSet<String> = layers.into_iter().flat_map(|layer| layer.scope.stocks).collect();
-    let cheaper = stocks.len() as f64 * SECONDS_PER_STOCK < days as f64 * SECONDS_PER_DAY;
-    Ok((lists && cheaper).then(|| stocks.into_iter().collect()))
-}
-
-/// The stages after the days' rows: factor tables that take some seconds, then a join of some stocks.
-fn rest(factors: f64, joiners: usize) -> Vec<Expected> {
+/// The stages after some days' rows: factor tables that take some seconds, the later days, then a join of some stocks.
+fn rest(factors: f64, later: f64, joiners: usize) -> Vec<Expected> {
     let join = if joiners == 0 {
         0.0
     } else {
@@ -502,9 +374,10 @@ fn rest(factors: f64, joiners: usize) -> Vec<Expected> {
     };
     vec![
         ("update_factors", factors),
-        ("update_indexes", 5.0), // the stocks' names, two member lists and two indexes' bars
+        ("update_indexes", INDEXES_SECONDS),
         MERGE,
         COMMIT,
+        ("later", later),
         ("update_join", join),
     ]
 }
@@ -516,38 +389,4 @@ fn joining(stocks: usize) -> [Expected; 3] {
 
 pub(crate) fn part(done: usize, total: usize) -> f64 {
     done as f64 / total.max(1) as f64
-}
-
-/// The days' stage counted in rows: those of the days done, and those a day is expected to have (as many as the day
-/// before it) until its last page is in.
-struct Rows {
-    days: usize,
-    expected: usize,
-    fetched: usize,
-}
-
-impl Rows {
-    /// Day n (from 0) has some rows so far; all of them once it is done.
-    fn say(&mut self, pace: &mut Pace, (n, day): (usize, &str), rows: usize, done: bool) {
-        let usual = if done { rows } else { rows.max(self.expected) };
-        let of_day = if done {
-            1.0
-        } else {
-            (part(rows, self.expected)).min(1.0)
-        };
-        let params = json!({
-            "day": day,
-            "day_n": n + 1,
-            "days": self.days,
-            "day_rows": rows,
-            "day_total": usual,
-            "rows": self.fetched + rows,
-            "rows_total": self.fetched + usual * (self.days - n),
-        });
-        pace.at("update_snapshot", (n as f64 + of_day) / self.days as f64, params);
-        if done {
-            self.fetched += rows;
-            self.expected = rows;
-        }
-    }
 }

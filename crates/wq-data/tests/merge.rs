@@ -254,8 +254,8 @@ fn run(root: &Path, step: &Step) -> Result<u64, MergeError> {
     merge::commit(root, plan, Some(STAMP.into()))
 }
 
-/// The plan of a merge of days. As in the reference, the days are looked at before their answers: one that does not read
-/// is told of where the merge misses it.
+/// The plan of a merge of days. As in the reference, the days are looked at before their answers: one that does not
+/// read is told of where the merge misses it.
 fn planned(store: &Store, step: &Step) -> Result<merge::Plan, MergeError> {
     let (mut raw, mut unread) = (step.raw.clone(), None);
     for (&day, answer) in &step.daily {
