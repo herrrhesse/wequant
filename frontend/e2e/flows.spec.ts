@@ -1318,11 +1318,13 @@ test.describe("first-run setup", () => {
       expect(started.slice(before)).toEqual([asked]);
     };
     await pauseAndGoBack(page);
-    // An import does not go in among the downloads.
-    await page.getByRole("button", { name: /^导入自己的数据/ }).click();
-    await expect(page.getByRole("note", { name: "不能继续的原因" })).toContainText(rust ? "这里上次建库没有做完，不能导入到这里" : "这个文件夹里已经有别的文件");
-    await expect(page.getByRole("button", { name: "下一步" })).toBeDisabled();
-    await page.getByRole("button", { name: /^用 BaoStock 新建/ }).click();
+    if (!rust) {
+      // An import does not go in among the downloads. The app has none to choose (src/api/later.ts).
+      await page.getByRole("button", { name: /^导入自己的数据/ }).click();
+      await expect(page.getByRole("note", { name: "不能继续的原因" })).toContainText("这个文件夹里已经有别的文件");
+      await expect(page.getByRole("button", { name: "下一步" })).toBeDisabled();
+      await page.getByRole("button", { name: /^用 BaoStock 新建/ }).click();
+    }
     await carriesOn(page, starts);
 
     await pauseAndGoBack(page);
@@ -1438,9 +1440,11 @@ test.describe("first-run setup", () => {
     // Python's estimate takes no folder: it is not told of one.
     expect(estimates.length).toBeGreaterThan(0);
     if (!rust) expect(estimates.filter((e) => "home" in e)).toEqual([]);
+    const kept = page.waitForResponse((r) => r.url().endsWith("/api/setup_save") && r.request().postDataJSON().step === "build");
     await page.getByRole("button", { name: "下一步" }).click();
     const build = page.getByRole("status", { name: "用 BaoStock 建最近 5 年的数据" });
     await expect(build).toBeVisible();
+    await kept; // else the reload below may come before it
     expect(starts.at(-1)).toEqual({ kind: "data_build", request: { years: 5, scope: { all: false, indexes: [], stocks: ["600519.SH", "000001.SZ", "600036.SH"] }, pool_name: "首次建库名单" } });
     // After a reload, going back shows the same choice: it comes from the build's own request.
     await page.reload();
@@ -1578,7 +1582,7 @@ test("the history backfill shows in the status bar and on the data page, waits f
   await expect(page).toHaveURL(/#\/setup$/);
   await expect(page.getByText("现在的数据文件夹里已经有数据，重新运行向导不会删除它")).toBeVisible();
   await page.getByRole("button", { name: /用 BaoStock 新建/ }).click();
-  await expect(page.getByText("这个文件夹里已经有数据；新建或导入需要一个空的文件夹")).toBeVisible();
+  await expect(page.getByText(`这个文件夹里已经有数据；${rust ? "新建" : "新建或导入"}需要一个空的文件夹`)).toBeVisible();
   await expect(page.getByRole("button", { name: "下一步" })).toBeDisabled();
 });
 

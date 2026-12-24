@@ -799,6 +799,7 @@
   "data_build_estimate",
   "fs_list",
   "labels",
+  "settings_show",
   "setup_save",
   "setup_status",
   "strategy_templates"
@@ -808,6 +809,7 @@
   "data_status",
   "fs_list",
   "labels",
+  "settings_show",
   "setup_save",
   "setup_status"
  ],
@@ -815,6 +817,7 @@
   "data_build_estimate",
   "fs_list",
   "labels",
+  "settings_show",
   "setup_save",
   "setup_status"
  ],
@@ -931,6 +934,7 @@
  "failed-reads.spec.ts › 首次启动 › a folder fs_list does not find is one to make, and one it fails to read is said: folder_check is not asked where there is fs_list": [
   "fs_list",
   "labels",
+  "settings_show",
   "setup_status"
  ],
  "fixtures.spec.ts › a test that sets a route while the page is asking still sees every answer": [
@@ -1579,6 +1583,7 @@
   "jobs_show",
   "jobs_start",
   "labels",
+  "settings_show",
   "setup_save",
   "setup_status"
  ],
@@ -1590,6 +1595,7 @@
   "jobs_show",
   "jobs_start",
   "labels",
+  "settings_show",
   "setup_save",
   "setup_status"
  ],
@@ -1602,6 +1608,7 @@
   "jobs_show",
   "jobs_start",
   "labels",
+  "settings_show",
   "setup_save",
   "setup_status",
   "strategy_templates"
@@ -1610,6 +1617,7 @@
   "data_build_estimate",
   "fs_list",
   "labels",
+  "settings_show",
   "setup_save",
   "setup_status"
  ],
@@ -1617,6 +1625,7 @@
   "data_build_estimate",
   "fs_list",
   "labels",
+  "settings_show",
   "setup_save",
   "setup_status"
  ],
@@ -1685,6 +1694,7 @@
   "jobs_start",
   "labels",
   "pools_parse",
+  "settings_show",
   "setup_save",
   "setup_status"
  ],
