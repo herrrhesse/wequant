@@ -5,7 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::{Entry, Queue};
-use crate::models::{BuildResult, ErrorBody};
+use crate::models::ErrorBody;
+use crate::ops::segments::Segment;
 use crate::types::{Exit, Params};
 
 /// An operation's link to the job it runs as. The default is no job's, of an operation asked directly: nobody hears
@@ -50,11 +51,11 @@ impl Progress {
 
     /// The job has added a version. [`Progress::added`] tells them all, also those from before the job gave way to an
     /// update and its operation was run again.
-    pub(crate) fn add(&self, version: BuildResult) {
+    pub(crate) fn add(&self, version: Segment) {
         self.keep(|entry| entry.added.push(version));
     }
 
-    pub(crate) fn added(&self) -> Vec<BuildResult> {
+    pub(crate) fn added(&self) -> Vec<Segment> {
         let mut added = Vec::new();
         self.keep(|entry| added.clone_from(&entry.added));
         added

@@ -146,6 +146,49 @@ pub struct BackfillResult {
     pub floor: Option<BackfillFloor>,
 }
 
+/// How long adding scope to the data's widest layer will take.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct ExtendEstimateRequest {
+    /// What to add: an index, every stock or a list.
+    pub scope: DataScope,
+}
+
+/// An extension's size and expected time; sends no request.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct ExtendEstimate {
+    /// The widest layer's scope once extended.
+    pub scope: DataScope,
+    /// Nothing to fetch: the data holds it already from its first day, or holds every stock it picks.
+    pub covered: bool,
+    /// Stocks to fetch: those new to the data and those it holds only from a later day.
+    pub stocks: i64,
+    pub requests: i64,
+    pub seconds: i64,
+    /// The day the added stocks reach back to: the data's first day.
+    pub since: Date,
+    /// About how much more of the disk the data takes with them, the downloads included.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub bytes: Option<i64>,
+}
+
+/// Add scope to the data's widest layer, newest years first, SEGMENT_YEARS years a version, back to its first day;
+/// the same request again carries on a stopped extension.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct ExtendRequest {
+    pub scope: DataScope,
+    /// The stock pool the added stocks are saved as (default 扩大范围名单); unused without stocks.
+    #[serde(default)]
+    #[schemars(length(min = 1))]
+    pub pool_name: Option<String>,
+}
+
 /// The segments added, newest first, and the layers after them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -158,4 +201,9 @@ pub struct ExtendResult {
     /// Stocks with bars now that had none before.
     pub added: i64,
     pub pool_id: Option<String>,
+    /// What there is to say besides, in Chinese: listed stocks BaoStock has no data of, a stock pool that was not
+    /// saved, versions that brought no stock and only made the scope wider; left out without any.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[schemars(extend("x-optional" = true))]
+    pub text: String,
 }
