@@ -594,7 +594,9 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          version an earlier update left without a check is checked. Once the days are a version nothing fails the \
          update: where the new members' history did not come, or the job was stopped, it has succeeded and its text \
          says that the days are saved, what is left, why, and that the next update goes on with it; Python fails \
-         (UNREACHABLE, INTERRUPTED, INTERNAL)",
+         (UNREACHABLE, INTERRUPTED, INTERNAL). More than 250 new days come as several versions, each committed before \
+         the next one's days are asked for; cut short among them, the update has succeeded too, and its text says up \
+         to which day the data are, how many days are left and why",
     ),
     (
         "first_build",

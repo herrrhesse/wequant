@@ -120,7 +120,8 @@ fn result(home: &Path, outcome: Outcome) -> Answer<UpdateResult> {
         requests: outcome.requests as i64,
         joined: outcome.joined as i64,
     };
-    let sentences = [vec![update_text(&result)], more(home, outcome)].concat();
+    let whole = (outcome.left == 0).then(|| update_text(&result));
+    let sentences: Vec<String> = whole.into_iter().chain(more(home, outcome)).collect();
     result.text = sentences.join("。");
     Ok(result)
 }
@@ -143,12 +144,19 @@ pub(super) fn more(home: &Path, outcome: Outcome) -> Vec<String> {
             "{name}最后一天的日线 BaoStock 还没有给，更新下一个交易日时会再取"
         ));
     }
-    if let Some(failure) = outcome.unfinished {
-        more.push(format!(
-            "新的交易日已经存好，但新调入成分股的历史还没有补完：{}",
-            why(home, failure)
-        ));
-        more.push("下次更新会接着补".to_string());
+    let Some(failure) = outcome.unfinished else {
+        return more;
+    };
+    let why = why(home, failure);
+    match (outcome.days.last(), outcome.left) {
+        (Some(&last), left @ 1..) => more.push(format!(
+            "已经更新到 {}，后面还有 {left} 个交易日没有更新（{why}），再更新一次会从那里接着",
+            day_of(last)
+        )),
+        _ => {
+            more.push(format!("新的交易日已经存好，但新调入成分股的历史还没有补完：{why}"));
+            more.push("下次更新会接着补".to_string());
+        }
     }
     more
 }
@@ -356,5 +364,22 @@ mod tests {
         assert!(told[2].contains(&causes[0]), "{told:?}");
         assert_eq!(BTreeSet::from(causes).len(), 5);
         assert!(more(home, Outcome::default()).is_empty());
+    }
+
+    #[test]
+    fn an_update_that_ended_among_its_days_names_the_last_one_and_how_many_are_left() {
+        for left in [1, 2] {
+            let ended = Outcome {
+                days: vec![20_000],
+                left,
+                unfinished: Some(Failure::Stopped),
+                ..Outcome::default()
+            };
+            let told = more(Path::new("/data"), ended).concat();
+            assert!(
+                told.contains("2024-10-04") && told.contains(&format!(" {left} ")),
+                "{told}"
+            );
+        }
     }
 }

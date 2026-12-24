@@ -8,12 +8,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use common::market::{STOCKS, Setup, waited};
 use common::{call, copy, detail};
 use serde_json::{Value, json};
 use wq_service::Context;
 use wq_service::jobs::Queue;
 use wq_source::Query;
-use wq_source::fake::{Answers, FakeServer};
+use wq_source::fake::{Action, Answer, Answers, FakeServer, Fault};
 use wq_store::Store;
 
 const OVERRIDES: &str = "overrides/delisting.toml";
@@ -264,6 +265,80 @@ fn an_update_is_due_while_the_data_lacks_the_history_of_new_members() {
         version["source"]["joining_since"] = json!("2025-12-01")
     });
     assert_eq!(demo.ask("data_status")["update_due"], true);
+}
+
+/// The data of a build on 2026-01-10 and a year without an update: 296 weekdays up to Monday 2027-03-01, of which a
+/// version adds 250 at most. BaoStock's answers are the made-up market's, but what other says.
+fn long_ago(test: &str, other: impl Fn(&Query) -> Option<Answer> + Send + Sync + 'static) -> Setup {
+    let market = wq_data::fake::made_up(STOCKS);
+    let answers = move |query: &Query| other(query).unwrap_or_else(|| market(query));
+    let mut setup = Setup::answered(test, Box::new(answers));
+    let build = json!({"years": 1, "scope": {"indexes": ["000300.SH"]}});
+    assert_eq!(setup.ask("data_build", build)["status"], "built");
+    setup.context.fresh.now = || "2027-03-01T11:00:00+00:00".into();
+    setup
+}
+
+fn ended(setup: &Setup, id: &Value) -> Value {
+    waited(|| !setup.ask("jobs_show", id.clone())["ended_at"].is_null());
+    let job = setup.ask("jobs_show", id.clone());
+    assert_eq!(job["state"], "succeeded", "{job}");
+    setup.ask("jobs_result", id.clone())
+}
+
+/// Cancelled, or the window closed, while it waits for a day of its second version.
+#[test]
+fn a_long_update_stopped_on_the_way_says_up_to_which_day_the_data_are_and_what_is_left() {
+    for (test, closed) in [("update-long-cancel", false), ("update-long-close", true)] {
+        let setup = long_ago(test, |_| None);
+        let snapshots = "query_daily_history_k_AStock";
+        setup
+            .server
+            .fault(Fault::new(snapshots, Action::Stall).with_field("2027-01-05"));
+        let id = setup.start_job("data_update", json!({}));
+        waited(|| setup.ask("jobs_show", id.clone())["params"]["day"] == "2027-01-05");
+        match closed {
+            true => drop(setup.context.jobs.as_ref().unwrap().stop_all()),
+            false => drop(setup.ask("jobs_cancel", id.clone())),
+        }
+        let done = ended(&setup, &id);
+        assert_eq!(
+            (&done["status"], done["days"].as_array().unwrap().len()),
+            (&json!("updated"), 250)
+        );
+        assert_eq!(
+            done["text"],
+            "已经更新到 2026-12-25，后面还有 46 个交易日没有更新（任务中途停下了），再更新一次会从那里接着"
+        );
+        assert_eq!(setup.ask("data_status", json!({}))["update_due"], true);
+        if !closed {
+            let id = setup.start_job("data_update", json!({}));
+            assert_eq!(
+                ended(&setup, &id)["text"],
+                "更新完成：新增 46 个交易日，数据到 2027-03-01"
+            );
+        }
+    }
+}
+
+/// The rows of 2027-01-05 are those of the day before.
+#[test]
+fn a_long_update_given_bad_rows_on_the_way_says_so_with_the_days_it_has() {
+    let market = wq_data::fake::made_up(STOCKS);
+    let setup = long_ago("update-long-rejected", move |query| match query {
+        Query::DailyHistoryKAStock { date } if date == "2027-01-05" => {
+            Some(market(&Query::daily_snapshot("2027-01-04")))
+        }
+        _ => None,
+    });
+    let done = setup.ask("data_update", json!({}));
+    let text = done["text"].as_str().unwrap();
+    let (kept, left) = (
+        "已经更新到 2026-12-25，后面还有 46 个交易日没有更新（",
+        "），再更新一次会从那里接着",
+    );
+    assert!(text.starts_with(kept) && text.ends_with(left), "{text}");
+    assert!(text.contains("2027-01-04"), "{text}");
 }
 
 fn edit_version(home: &Path, edit: impl Fn(&mut Value)) {

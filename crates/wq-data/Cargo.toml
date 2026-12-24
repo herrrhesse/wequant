@@ -23,5 +23,6 @@ wq-source = { path = "../wq-source" }
 wq-store = { path = "../wq-store" }
 
 [dev-dependencies]
+# Its own fake, so that its tests run alone too.
+wq-data = { path = ".", features = ["fake"] }
 wq-service = { path = "../wq-service" }
-wq-source = { path = "../wq-source", features = ["fake"] }

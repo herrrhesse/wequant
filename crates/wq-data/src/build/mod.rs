@@ -340,7 +340,7 @@ impl Build<'_> {
         if rows.is_empty() {
             return Ok(false);
         }
-        merge::check_snapshot(day, &rows).map_err(MergeError::Stop)?;
+        merge::Day::read(day, &rows, PACKAGE_VERSION).map_err(MergeError::Stop)?;
         Ok(true)
     }
 

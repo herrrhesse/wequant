@@ -71,6 +71,18 @@ pub struct Day {
     pub issues: Vec<Issue>,
 }
 
+impl Day {
+    /// The answer to this client about a day read; a Stop when it cannot be used at all.
+    pub fn read(day: i32, answer: &Table, client: &str) -> Result<Day, Stop> {
+        read(day, Some(answer), &super::source(client))
+    }
+
+    /// The stocks with a row.
+    pub fn codes(&self) -> impl Iterator<Item = &str> {
+        self.rows.iter().map(|row| row.code.as_str())
+    }
+}
+
 /// The snapshot of day read; a Stop when it cannot be used at all.
 pub fn read(day: i32, table: Option<&Table>, source: &str) -> Result<Day, Stop> {
     let table = table.filter(|t| !t.is_empty()).ok_or(Stop::SnapshotMissing { day })?;
