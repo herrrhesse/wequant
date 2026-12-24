@@ -9,10 +9,11 @@
 // An answer of not_ported carries the header x-wq-not-ported (the operation, or the method and path), so the e2e
 // fixtures see it without reading the body. For tests only: no TLS, nothing cached.
 //
-//   node scripts/wq-bridge.mjs --wq <wq binary> [--home <dir>] --port <port> [--static <dist>] [-- <more wq flags>]
+//   node scripts/wq-bridge.mjs --wq <wq binary> [--home <dir>] [--exports <dir>] --port <port> [--static <dist>] [-- <more wq flags>]
 //   WEQUANT_TOKEN: the token (default: a new random one)
 // Without --home, wq takes the data root as the App does: $WEQUANT_HOME, else the one the settings file names (pass
-// --settings after --), else WeQuant in the home folder; the first-run setup is tested that way.
+// --settings after --), else WeQuant in the home folder; the tests run it so, since a data root given with --home is
+// one the pages do not let the user change. --exports then names the root whose exports are downloaded.
 import { spawn } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createReadStream, existsSync, realpathSync, statSync } from "node:fs";
@@ -30,6 +31,10 @@ const EVENTS = /^\/api\/jobs\/(\d+)\/events$/;
 const FINAL = ["succeeded", "failed", "cancelled"];
 /** How often a followed job is asked for, in ms. */
 const TICK = 100;
+/** How long a connection that is not used stays, in ms: longer than any test. Playwright's route.fetch and page.request
+ * keep theirs for good, whatever the answer says; one that this end closes just as it is used again fails the test with
+ * ECONNRESET. Node's own 5 seconds (and one more) are a usual pause in a test. */
+const IDLE = 600_000;
 
 /** An ErrorBody of one detail, as the guard's refusals and wq's own. */
 export function errorBody(name, exit, code, message, hint = null) {
@@ -58,12 +63,13 @@ function parseArgs(argv) {
     const i = own.indexOf(flag);
     return i < 0 ? undefined : own[i + 1];
   };
-  return { wq: get("--wq"), home: get("--home"), port: Number(get("--port")), dist: get("--static"), extra };
+  return { wq: get("--wq"), home: get("--home"), exports: get("--exports"), port: Number(get("--port")), dist: get("--static"), extra };
 }
 
 /** `wq serve-stdin`: ask(name, request) resolves to the HTTP answer of an operation, whichever is answered first;
- * close() is the App's window closing, after which wq stops its jobs and ends. Once wq has ended, every question not
- * answered, and every later one, is answered 500 with how it ended. */
+ * close() is the App's window closing, after which wq stops its jobs and ends; kill() is a power cut, or sends wq another
+ * signal, and is false once there is no wq. Once wq has ended,
+ * every question not answered, and every later one, is answered 500 with how it ended. */
 function serveStdin(cfg) {
   const home = cfg.home ? ["--home", cfg.home] : [];
   const [program, ...first] = [cfg.wq].flat();
@@ -98,6 +104,7 @@ function serveStdin(cfg) {
         child.stdin.write(`${JSON.stringify({ id, name, body: request })}\n`);
       }),
     close: () => child.stdin.end(),
+    kill: (signal = "SIGKILL") => child.kill(signal),
     gone,
   };
 }
@@ -180,8 +187,9 @@ export function bridge(cfg) {
     const upload = method === "PUT" && /^\/api\/imports\/[^/]+$/.test(url.pathname);
     if (!["GET", "HEAD", "OPTIONS"].includes(method) && kind !== "application/json" && !upload)
       return send(res, 415, errorBody("USAGE", 2, "wrong_content_type", `Content-Type '${kind}' is not application/json`));
-    const download = method === "GET" && cfg.home ? DOWNLOAD.exec(url.pathname) : null;
-    if (download) return serveExport(res, cfg.home, download[1]);
+    const root = cfg.exports ?? cfg.home;
+    const download = method === "GET" && root ? DOWNLOAD.exec(url.pathname) : null;
+    if (download) return serveExport(res, root, download[1]);
     const followed = method === "GET" ? EVENTS.exec(url.pathname) : null;
     if (followed) return follow(res, wq, Number(followed[1]));
     const name = OPERATION.exec(url.pathname)?.[1];
@@ -196,14 +204,15 @@ export function bridge(cfg) {
       send(res, status, body, name);
     });
   });
+  server.keepAliveTimeout = IDLE;
   void wq.gone.then(() => server.emit("wq-ended"));
-  return server.on("close", wq.close);
+  return Object.assign(server.on("close", wq.close), { kill: wq.kill });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const cfg = parseArgs(process.argv.slice(2));
   if (!cfg.wq || !cfg.port) {
-    console.error("usage: node scripts/wq-bridge.mjs --wq <wq> [--home <dir>] --port <port> [--static <dist>] [-- <wq flags>]");
+    console.error("usage: node scripts/wq-bridge.mjs --wq <wq> [--home <dir>] [--exports <dir>] --port <port> [--static <dist>] [-- <wq flags>]");
     process.exit(2);
   }
   cfg.dist = resolve(cfg.dist ?? resolve(fileURLToPath(import.meta.url), "../../dist"));

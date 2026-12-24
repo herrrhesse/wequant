@@ -89,6 +89,17 @@ after(async () => {
   rmSync(base, { recursive: true, force: true });
 });
 
+test("a connection is not closed between two requests of one test", async () => {
+  const kept = await new Promise<string>((ok, fail) => {
+    const asked = request({ host: "127.0.0.1", port, path: "/api/token", headers: { connection: "keep-alive" }, agent: false }, (res) => {
+      ok(res.headers["keep-alive"] as string);
+      res.destroy();
+    });
+    asked.on("error", fail).end();
+  });
+  assert.ok(Number(/^timeout=(\d+)/.exec(kept)?.[1]) > 240, kept); // the longest test's time, in seconds
+});
+
 test("a download is a file of exports/ and nothing else", async () => {
   const { token } = JSON.parse((await get("/api/token")).text) as { token: string };
   const asked = (name: string) => get(`/api/exports/${name}?token=${encodeURIComponent(token)}`);

@@ -1,21 +1,25 @@
 // 存储位置: the data folder's path and the free space on its disk; "更改位置…" browses for a folder, then copies (the
 // default; the old folder stays as it is) or moves the data there (a background job with progress and cancel; the
 // backend checks the folder and the space and switches only after the copy checks out) or switches to a WeQuant data
-// folder already there. After a switch every page reads the new folder at once: all cached answers are dropped. The
-// old folder of a copy is the user's to delete: no delete button here.
+// folder already there; in the desktop app MoveTo.tsx, which knows more of the folder chosen. After a switch every page
+// reads the new folder at once: all cached answers are dropped. The old folder of a copy is the user's to delete: no
+// delete button here.
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { useCall, useCallMutation } from "../../api/client";
+import { useAppBackend } from "../../api/app";
+import { unread, useCall, useCallMutation } from "../../api/client";
 import { size } from "../../api/files";
-import { current, finished, useJob, useJobs } from "../../api/jobs";
-import type { JobInfo, Relocated } from "../../api/types.gen";
+import { current, finished, newest, useJob, useJobs, useJustEnded } from "../../api/jobs";
 import { useFolderCheck } from "../../api/folders";
+import type { JobInfo, Relocated } from "../../api/types.gen";
 import { FolderPicker, FolderProblem } from "../../components/FolderPicker";
 import { join } from "../../components/paths";
 import { Problem, ReadFailed } from "../../components/Problem";
 import { StopJob } from "../../components/StopJob";
 import { useLabels } from "../../labels";
+import { useOldFiles } from "../../components/OldFiles";
 import { href } from "../../router";
+import { CutShort, MoveLine, MoveTo } from "./MoveTo";
 
 type Mode = "move" | "copy" | "use";
 const MODES: { mode: Mode; label: string; desc: string; go: string }[] = [
@@ -29,15 +33,25 @@ const SUB = "wequant-data";
 export function Location({ calendar }: { calendar?: React.ReactNode }) {
   const L = useLabels();
   const client = useQueryClient();
+  const app = useAppBackend() === true;
   const status = useCall("data_status", {});
-  const home = status.data?.home ?? null;
+  const setup = useCall("setup_status", {}).data;
+  // Also while they are asked again: what is shown for them does not come and go.
+  const broken = status.isError || unread(status);
+  // The app may leave data that do not read for others that do.
+  const home = (app && broken ? setup?.home : undefined) ?? status.data?.home ?? null;
+  const given = app && (setup?.home_source === "argument" || setup?.home_source === "environment");
   const here = useFolderCheck(home);
   const usage = useCall("storage_usage", {});
-  const { mine, elsewhere } = useJobs();
+  const { mine } = useJobs();
   const running = current(mine.filter((j) => j.kind === "data_relocate"));
   // The one started here is followed on once done, when the folder in use is another than the one it worked on.
   const [jobId, setJobId] = useState<number | null>(null);
-  const job = useJob(jobId ?? running?.id ?? null);
+  // The newest one: one that ended while the user was on another page still has its result to say, as what it left behind.
+  const last = newest(mine, "data_relocate");
+  const justEnded = useJustEnded();
+  const oldFiles = useOldFiles();
+  const job = useJob(jobId ?? running?.id ?? (app && last && justEnded(last) ? last.id : null) ?? oldFiles?.job.id ?? null);
   const result = useCall("jobs_result", job?.state === "succeeded" && job.kind === "data_relocate" ? { id: job.id } : null);
   const moved = result.data && "previous" in result.data ? (result.data as Relocated) : null;
   // After a copy, the old folder as the backend sees it now (its size, with the cache that was not copied).
@@ -52,8 +66,32 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
   const at = here.check?.path ?? home ?? "";
   // What a move or copy takes: the cache is not copied (it is rebuilt when used).
   const total = usage.data ? usage.data.current + usage.data.versions + usage.data.runs : null;
+  const whole = usage.data?.folder ?? null;
   const active = !!job && !finished(job);
+  // Closing WeQuant or a power cut stopped it, and nothing was moved since. Where the data are there by now, CutShort sees it.
+  const cut = app && last?.state === "cancelled" && last.stage === "interrupted" ? last : null;
   const busy = active || begin.isPending || useHome.isPending;
+  const again = () => {
+    setChosen(null);
+    setPicking(true);
+  };
+  const cancel = () => {
+    setChosen(null);
+    begin.reset();
+    useHome.reset();
+  };
+  const go = async (m: Mode, to: string) => {
+    if (m === "use") {
+      const r = await useHome.mutateAsync({ path: to });
+      setChosen(null);
+      setDone(`已切换到 ${r.home}`);
+      void client.invalidateQueries();
+      return;
+    }
+    const j = await begin.mutateAsync({ kind: "data_relocate", request: { to, mode: m } });
+    setChosen(null);
+    setJobId(j.id);
+  };
 
   return (
     <section className="card" aria-label="存储位置">
@@ -64,7 +102,7 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
         </span>
         <span className="small muted">
           {[
-            usage.data && `数据、版本和回测存档共 ${size(total)} · 缓存 ${size(usage.data.cache)}`,
+            whole ? `共 ${size(whole.bytes)}，下载的原始数据也算在内` : usage.data && `数据、版本和回测存档共 ${size(total)} · 缓存 ${size(usage.data.cache)}`,
             here.check?.free_bytes != null && `所在磁盘还有 ${size(here.check.free_bytes)} 可用`,
           ]
             .filter(Boolean)
@@ -73,7 +111,7 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
         <button
           type="button"
           className="btn push"
-          disabled={busy || !home || chosen !== null}
+          disabled={busy || !home || given || chosen !== null}
           onClick={() => {
             setDone("");
             setPicking(true);
@@ -82,8 +120,29 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
           更改位置…
         </button>
       </div>
+      {given && (
+        <span className="small sub" role="note" aria-label="不能更改位置">
+          数据位置是启动 WeQuant 时指定的，在这里改不了。
+        </span>
+      )}
       <ReadFailed of={[status, usage]} />
-      {chosen !== null && !active && (
+      {cut && chosen === null && <CutShort key={cut.id} job={cut} home={at} busy={busy || given} onGo={go} />}
+      {chosen !== null && !active && app && (
+        <MoveTo
+          chosen={chosen}
+          current={at}
+          here={here}
+          last={broken ? null : (status.data?.last_trade_date ?? null)}
+          broken={broken}
+          need={whole?.bytes ?? null}
+          busy={busy}
+          error={begin.error ?? useHome.error}
+          onBack={again}
+          onCancel={cancel}
+          onGo={go}
+        />
+      )}
+      {chosen !== null && !active && !app && (
         <Confirm
           chosen={chosen}
           current={at}
@@ -92,32 +151,16 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
           setMode={setMode}
           busy={busy}
           error={begin.error ?? useHome.error}
-          building={elsewhere.filter((j) => j.kind === "data_build" && !finished(j)).map((j) => j.home!)}
           staying={mine.some((j) => !finished(j) && j.home != null)}
-          onBack={() => {
-            setChosen(null);
-            setPicking(true);
-          }}
-          onCancel={() => {
-            setChosen(null);
-            begin.reset();
-            useHome.reset();
-          }}
-          onGo={async (m, to) => {
-            if (m === "use") {
-              const r = await useHome.mutateAsync({ path: to });
-              setChosen(null);
-              setDone(`已切换到 ${r.home}`);
-              void client.invalidateQueries();
-              return;
-            }
-            const j = await begin.mutateAsync({ kind: "data_relocate", request: { to, mode: m } });
-            setChosen(null);
-            setJobId(j.id);
-          }}
+          onBack={again}
+          onCancel={cancel}
+          onGo={go}
         />
       )}
-      {job && <JobLine job={job} moved={moved} home={at} left={old.check?.data_bytes ?? null} />}
+      {/* One that did not start from CutShort. */}
+      {cut && chosen === null && begin.isError && <Problem error={begin.error} />}
+      {job && app && <MoveLine job={job} moved={moved} home={at} />}
+      {job && !app && <JobLine job={job} moved={moved} home={at} left={old.check?.data_bytes ?? null} />}
       {result.isError && (
         <div className="col tight">
           <span role="status" className="small ok b">
@@ -177,8 +220,6 @@ function Confirm(props: {
   error: unknown;
   /** The folder in use has jobs not finished, which stay with it (the desktop app's; the Python version refuses). */
   staying: boolean;
-  /** The other folders a first build runs in, or waits to. */
-  building: string[];
   onBack: () => void;
   onCancel: () => void;
   onGo: (m: Mode, to: string) => Promise<void>;
@@ -203,34 +244,6 @@ function Confirm(props: {
       : isHome
         ? `这个文件夹里已经有一份 WeQuant 数据${check.data_bytes !== null ? `（${size(check.data_bytes)}）` : ""}，可以直接改用它。`
         : `需要约 ${size(total)}（缓存不复制，用到时会重算）${free}。${dest !== chosen ? `这个文件夹里已有别的文件夹，数据会放进里面新建的 ${SUB} 文件夹。` : ""}${check.why ? check.why : ""}`;
-  // A first build that was cut short there, or that still runs in its folder: nothing to use yet, and no place for
-  // other data. The setup goes on with it; it changes nothing before the user goes on there (router.ts).
-  if (check?.kind === "unfinished_build")
-    return (
-      <div className="inner loc-confirm">
-        <span className="b path" translate="no">
-          {check.path}
-        </span>
-        <span className="small sub" role="note" aria-label="没有建完">
-          {props.building.includes(check.path)
-            ? "这里正在首次建库，还没有能用的数据。建好以后再来选它，就能直接改用。"
-            : "这里上次建库没有做完，还没有能用的数据。可以接着建，现在的数据不会动。"}
-        </span>
-        <div className="row">
-          <button type="button" className="btn soft" onClick={props.onBack}>
-            ‹ 重新选位置
-          </button>
-          <button type="button" className="btn soft" onClick={props.onCancel}>
-            取消
-          </button>
-          {!props.building.includes(check.path) && (
-            <a className="btn acc" href={href.setup(check.path)}>
-              接着建
-            </a>
-          )}
-        </div>
-      </div>
-    );
   return (
     <div className="inner loc-confirm">
       <span className="b">
