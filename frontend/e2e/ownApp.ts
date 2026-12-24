@@ -77,8 +77,15 @@ export async function heldLine(source: string, ...words: string[]) {
 /** From now on it is this time for the Apps with this clock, open or not: "2026-01-05T11:00:00+00:00". */
 export const setClock = (clock: string, time: string) => writeFileSync(clock, time);
 
+/** Where wq is slowed, it runs this long at a time at most, or until it has written so many bytes, and then stands still
+ * for a while (ms). */
+const [MOMENT, PIECE, STILL] = [50, 1024 ** 2, 100];
+
 /** Opens the App: its address, and how to close it, which stops its jobs first; kill ends it at once, as a power cut
- * does. home: the data folder its settings name, where they have none yet; source: the stand-in's address, null for a wq
+ * does. slow lets wq run a moment at a time only, and no more once what it writes has the size `until`, so that a test
+ * finds a job halfway however fast the computer is; closed then, wq goes on slowly to its end. Not on Windows, which has
+ * no such signals.
+ * home: the data folder its settings name, where they have none yet; source: the stand-in's address, null for a wq
  * that is told of none; clock: a file with the time it is for the App (setClock), the computer's without. */
 export async function openApp(own: string, { home, source, clock }: { home?: string; source: string | null; clock?: string }) {
   if (source !== null && !/^127\.0\.0\.1:\d+$/.test(source)) throw new Error(`no stand-in for BaoStock on this computer: '${source}'`);
@@ -92,8 +99,30 @@ export async function openApp(own: string, { home, source, clock }: { home?: str
   const extra = ["--settings", settings, ...(source === null ? [] : ["--baostock", source]), ...(clock ? ["--clock", clock] : [])];
   const server = bridge({ wq: env("WQ_RUST_WQ"), dist: resolve("dist"), port, extra }).listen(port, "127.0.0.1");
   await new Promise((ok) => server.once("listening", ok));
+  let written: (() => number) | null = null;
+  /** Resolves once wq stands still for good; size: of what it writes. */
+  const slow = (size = written ?? (() => 0), until = Infinity) => {
+    written = size;
+    clearTimeout(next);
+    return new Promise<void>((ok) => {
+      const turn = () => {
+        if (!server.kill("SIGSTOP")) return; // it has ended
+        const before = size();
+        if (before >= until) return ok();
+        next = setTimeout(() => {
+          const end = performance.now() + MOMENT;
+          server.kill("SIGCONT");
+          while (performance.now() < end && size() < before + PIECE); // nothing else here can make it longer
+          turn();
+        }, STILL);
+      };
+      turn();
+    });
+  };
+  let next: ReturnType<typeof setTimeout> | undefined;
   let closed: Promise<unknown> | null = null;
   const close = () => {
+    if (written) void slow();
     closed ??= new Promise((ok) => {
       server.once("wq-ended", ok);
       server.close();
@@ -105,5 +134,5 @@ export async function openApp(own: string, { home, source, clock }: { home?: str
     server.kill();
     return close();
   };
-  return { url: `http://127.0.0.1:${port}/`, close, kill };
+  return { url: `http://127.0.0.1:${port}/`, close, kill, slow };
 }

@@ -63,7 +63,8 @@ function parseArgs(argv) {
 }
 
 /** `wq serve-stdin`: ask(name, request) resolves to the HTTP answer of an operation, whichever is answered first;
- * close() is the App's window closing, after which wq stops its jobs and ends; kill() is a power cut. Once wq has ended,
+ * close() is the App's window closing, after which wq stops its jobs and ends; kill() is a power cut, or sends wq another
+ * signal, and is false once there is no wq. Once wq has ended,
  * every question not answered, and every later one, is answered 500 with how it ended. */
 function serveStdin(cfg) {
   const home = cfg.home ? ["--home", cfg.home] : [];
@@ -99,7 +100,7 @@ function serveStdin(cfg) {
         child.stdin.write(`${JSON.stringify({ id, name, body: request })}\n`);
       }),
     close: () => child.stdin.end(),
-    kill: () => child.kill("SIGKILL"),
+    kill: (signal = "SIGKILL") => child.kill(signal),
     gone,
   };
 }

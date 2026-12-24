@@ -13,6 +13,8 @@ import { openApp, ownFolder, standIn } from "./ownApp";
 /** Another disk than the tests' own, there on Linux: moving to it copies every file. */
 const OTHER_DISK = "/dev/shm";
 const otherDisk = () => existsSync(OTHER_DISK) && statSync(OTHER_DISK).dev !== statSync(process.env.WQ_E2E_SCRATCH ?? "").dev;
+/** The user's own file in there. It is the last one to be copied. */
+const OWN_FILE = join("我的备份", "备份.bin");
 const BIG = 96 * 1024 ** 2;
 
 interface Moving {
@@ -31,7 +33,7 @@ const test = base.extend<{ big: boolean; moving: Moving }>({
     const data = join(own, "data");
     cpSync(process.env.WQ_RUST_APP_FRESH ?? "", data, { recursive: true });
     mkdirSync(join(data, "我的备份"));
-    writeFileSync(join(data, "我的备份", "备份.bin"), randomBytes(big ? BIG : 1000));
+    writeFileSync(join(data, OWN_FILE), randomBytes(big ? BIG : 1000));
     const market = await standIn(process.env.WQ_RUST_APP_FRESH ?? "", "--days", "2");
     const opened: Awaited<ReturnType<typeof openApp>>[] = [];
     let pick = "";
@@ -79,8 +81,6 @@ const contents = (folder: string) =>
       .map((path) => [path.slice(folder.length + 1), createHash("sha256").update(readFileSync(path)).digest("hex")]),
   );
 
-/** Waits until some of it is copied, and not all. */
-const halfway = (page: Page, verb: "复制" | "移动") => expect(card(page).getByRole("status", { name: `正在${verb}数据` })).toContainText(/已复制 [1-9]\d*\/\d+ MB/, SOON);
 
 test("copied: every page has the data at the new place, the old one stays as it was, and an update then saves at the new one", async ({ page, moving: { data, to, open, start } }) => {
   const before = contents(data);
@@ -162,13 +162,25 @@ test("moved to another disk, with a file that the system does not let go: the da
 
 test.describe("halfway", () => {
   test.use({ big: true });
+  test.skip(process.platform === "win32", "wq cannot be made to stand still there");
 
-  test("cancelled: the data is where it was, and nothing at the new place", async ({ page, moving: { data, to, open, start } }) => {
-    const before = contents(data);
-    await open();
+  /** Starts a copy that the page shows, and has wq stand still once a quarter of the big file is there. */
+  const halfway = async (page: Page, app: Awaited<ReturnType<Moving["open"]>>, { to, start }: Moving) => {
+    const there = () => statSync(join(to, OWN_FILE), { throwIfNoEntry: false })?.size ?? 0;
+    const still = app.slow(there, BIG / 4);
     await start(to, "复制过去，旧位置保留");
-    await halfway(page, "复制");
+    await expect(card(page).getByRole("status", { name: "正在复制数据" })).toContainText(/已复制 \d+\/98 MB/, SOON);
+    await still;
+    expect(there()).toBeLessThan(BIG);
+  };
+
+  test("cancelled: the data is where it was, and nothing at the new place", async ({ page, moving }) => {
+    const { data, to, open } = moving;
+    const before = contents(data);
+    const app = await open();
+    await halfway(page, app, moving);
     await card(page).getByRole("button", { name: "取消" }).click();
+    void app.slow();
     await expect(card(page).getByRole("status").filter({ hasText: "已取消" })).toHaveText(`已取消，数据仍在 ${data}，没有动过。`, SOON);
     await expect(where(page)).toHaveText(data);
     expect(contents(data)).toEqual(before);
@@ -176,11 +188,11 @@ test.describe("halfway", () => {
   });
 
   for (const how of ["closed", "cut off"] as const)
-    test(`the App ${how}: opened again, the data is where it was; 接着做 goes on with what was copied`, async ({ page, moving: { data, to, open, start } }) => {
+    test(`the App ${how}: opened again, the data is where it was; 接着做 goes on with what was copied`, async ({ page, moving }) => {
+      const { data, to, open } = moving;
       const before = contents(data);
       const first = await open();
-      await start(to, "复制过去，旧位置保留");
-      await halfway(page, "复制");
+      await halfway(page, first, moving);
       await page.goto("about:blank");
       await (how === "closed" ? first.close() : first.kill());
       expect(existsSync(to)).toBe(true);
