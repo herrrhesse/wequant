@@ -15,6 +15,8 @@ use std::time::Duration;
 /// program has open.
 const PAUSES: [u64; 6] = [50, 100, 200, 400, 800, 1600];
 
+/// How a temporary file's name begins.
+const TEMPORARY: &str = ".wequant-";
 /// Characters some system refuses in a file name, beside the control characters.
 const UNSAFE: &str = r#"<>:"/\|?*"#;
 /// Names Windows keeps for devices; COM and LPT with a digit from 1 to 9 too.
@@ -153,6 +155,22 @@ fn removed(path: &Path, done: io::Result<()>) -> Result<(), NotWritten> {
     }
 }
 
+/// Refuse a folder of the data root home that is a link out of it (wequant/data/files.py check_inside): OutsideRoot's
+/// message.
+pub fn check_inside(home: &Path, folder: &Path) -> Result<(), String> {
+    let (Ok(found), Ok(root)) = (fs::canonicalize(folder), fs::canonicalize(home)) else {
+        return Ok(()); // no folder yet: it is made in the data root
+    };
+    match found.starts_with(root) {
+        true => Ok(()),
+        false => Err(format!(
+            "{} resolves outside the data root {}; refusing to write or delete there",
+            folder.display(),
+            home.display()
+        )),
+    }
+}
+
 /// Whether error says that nothing is there, or nothing in it as it is no folder.
 pub fn is_absent(error: &io::Error) -> bool {
     matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
@@ -192,7 +210,7 @@ pub fn prepare(path: &Path, bytes: &[u8]) -> Result<Prepared, NotWritten> {
     make_folder(folder).map_err(|error| failed(folder_failure(error)))?;
     let prepared = Prepared {
         path: path.to_path_buf(),
-        temporary: folder.join(format!(".wequant-{}.tmp", unique())), // short: name may be as long as they get
+        temporary: folder.join(format!("{TEMPORARY}{}.tmp", unique())), // short: name may be as long as they get
     };
     write_new(&prepared.temporary, bytes).map_err(|error| failed(failure(error)))?;
     Ok(prepared)
@@ -264,6 +282,12 @@ pub fn make_folder(folder: &Path) -> io::Result<()> {
         true => Ok(()), // a bare file name's: the working folder
         false => fs::create_dir_all(folder),
     }
+}
+
+/// Whether name is that of a file prepared here.
+pub fn is_temporary(name: &OsStr) -> bool {
+    let name = name.to_string_lossy();
+    name.starts_with(TEMPORARY) && name.ends_with(".tmp")
 }
 
 /// Different for every write of this process and any other that runs.

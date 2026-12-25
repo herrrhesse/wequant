@@ -101,7 +101,8 @@ pub const ISSUE_ACTIONS: &[(&str, &str)] = &[
     ),
     (
         "spans_kept",
-        "Python's merge stops at a member list that is empty or whose date does not read; the App does without it",
+        "Python's merge stops at a member list whose date does not read; with an empty one it goes on without members \
+         for those days and says nothing. The App does without the list and keeps the one before",
     ),
 ];
 

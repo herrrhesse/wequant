@@ -32,7 +32,7 @@ pub(crate) fn cut() {
 }
 
 /// The files of a data directory as the tests need them: some of each kind, and two the user put there.
-const FILES: [(&str, &str); 11] = [
+const FILES: [(&str, &str); 12] = [
     ("manifest.json", "manifest"),
     ("versions/2.json", "version"),
     ("axis/codes.0.bin", "codes"),
@@ -42,6 +42,7 @@ const FILES: [(&str, &str); 11] = [
     ("strategies/s-1/meta.json", "name"),
     ("strategies/s-1/1.json", "strategy"),
     ("settings.json", "limit"),
+    ("runs/00112233aabbccdd.wqrun", "record"),
     ("我的/笔记.txt", "notes"),
     ("tmp/keep.txt", "kept"),
 ];
@@ -834,8 +835,13 @@ fn of_the_old_files_the_manifest_goes_first_and_what_is_saved_next() {
     MEANWHILE.set(None);
     let gone = gone.borrow();
     assert_eq!(gone[0], "manifest.json");
-    let saved = ["settings.json", "strategies/s-1/1.json", "strategies/s-1/meta.json"];
-    assert_eq!(BTreeSet::from_iter(&gone[1..4]), BTreeSet::from_iter(&saved));
+    let saved = [
+        "settings.json",
+        "strategies/s-1/1.json",
+        "strategies/s-1/meta.json",
+        "runs/00112233aabbccdd.wqrun",
+    ];
+    assert_eq!(BTreeSet::from_iter(&gone[1..5]), BTreeSet::from_iter(&saved));
     assert_eq!(gone.len(), FILES.len());
 }
 
@@ -888,6 +894,8 @@ fn what_changes_during_the_copy_is_copied_as_it_is_at_the_switch() {
             put(&from.join("strategies/s-2/1.json"), "new strategy");
             put(&from.join("我的/笔记.txt"), "NOTES");
             put(&from.join("raw/baostock/k/b.bsr"), "answer b");
+            put(&from.join("runs/99887766ffeeddcc.wqrun"), "new record");
+            fs::remove_file(from.join("runs/00112233aabbccdd.wqrun")).unwrap(); // over the archive's limit
             fs::remove_file(from.join("trading_days.json")).unwrap();
             fs::remove_file(from.join("我的/旧.txt")).unwrap();
         }
@@ -899,6 +907,8 @@ fn what_changes_during_the_copy_is_copied_as_it_is_at_the_switch() {
         ("strategies/s-2/1.json", Some("new strategy")),
         ("我的/笔记.txt", Some("NOTES")),
         ("raw/baostock/k/b.bsr", Some("answer b")),
+        ("runs/99887766ffeeddcc.wqrun", Some("new record")),
+        ("runs/00112233aabbccdd.wqrun", None),
         ("raw/baostock/k/a.bsr", None),
         ("trading_days.json", None),
     ];
@@ -1251,16 +1261,15 @@ fn a_copy_that_goes_on_stops_at_the_first_no() {
     }
 }
 
-/// A strategy deleted since does not come back, and what the user has put into the half-made copy stays.
+/// A strategy or a record deleted since does not come back, and what the user has put into the half-made copy stays.
 #[test]
 fn a_copy_that_goes_on_has_what_the_data_has_now_and_the_user_s_own() {
     for (how, stopped) in [(How::Copy, false), (How::Copy, true), (How::Move, false)] {
         let world = World::new("goes-on-changed");
         assert!(cut_after(SOME, || world.go(How::Copy)).is_none());
-        put(
-            &world.to().join("strategies/s-9/1.json"),
-            "copied before it was deleted",
-        );
+        for deleted in ["strategies/s-9/1.json", "runs/99887766ffeeddcc.wqrun"] {
+            put(&world.to().join(deleted), "copied before it was deleted");
+        }
         put(&world.to().join("mine.txt"), "the user's");
         if stopped {
             put(&world.to().join("tmp/7-0-7.tmp"), "half-written by the copy cut short");
