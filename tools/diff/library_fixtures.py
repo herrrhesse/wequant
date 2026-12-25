@@ -624,6 +624,10 @@ def _run_cases(home: str, root: Path) -> list[dict]:
     found = []
     for case in _asked(run_fixtures.asked(root)):
         python = _python(case, root)
+        if json.loads(python).get("name") == "INTERNAL":
+            with run_fixtures.mended():
+                found += _cases(home, root, [case], differs="INTERNAL")
+            continue
         if run_fixtures.beyond_64_bits(case.operation, json.loads(python)):
             refusal = _refusal("out_of_range", BEYOND_TEXT, ["strategy", "top_n"], RUN_BEYOND_HINT, complete=False)
             found.append(_row(case, refusal, "out_of_range", home))

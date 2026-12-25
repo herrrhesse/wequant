@@ -1,17 +1,19 @@
 """Backtests that Python runs and records on synthetic data, for what the App makes of the records an export converts
 (tools.app_export.runs): both engines, every sell rule, every reason to sell but a full account, every rule for
 delistings, weights cut to their limit, a run without a benchmark, one that buys nothing, one on anomalous data,
-backups, and settings the App would refuse to run with; for the lists a saved strategy's, a pinned one, some of the
-same time, one whose data version is gone, two from before version names were noted (one of them on that version), and
-one with a warning of the service's.
+backups, holdings a sell rule keeps though they have no score, and settings the App would refuse to run with; for the
+lists a saved strategy's, a pinned one, some of the same time, one whose data version is gone, two from before version
+names were noted (one of them on that version), and one with a warning of the service's.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 import polars as pl
 
@@ -23,6 +25,7 @@ from wequant.runs import Archive, Run
 from wequant.runs.archive import RUNS
 from wequant.runs.causes import CAUSES, with_causes
 from wequant.runs.record import PROVENANCE
+from wequant.service import runs as service_runs
 from wequant.storage import settings
 
 MOMENTUM = {"name": "mom20", "expr": ["DIV", "adj_close", ["REF", "adj_close", 20]]}
@@ -45,6 +48,7 @@ DEMO = {
     },
     "rules": CHOSEN | {"period": "month", "sell": {"mode": "rules", "trailing_stop": 0.05, "sell_when": WEEKLY}},
 }
+KEPT = {"factors": [GAIN], "top_n": 5, "period": "day", "sell": {"min_hold_days": 10}}  # without a score too
 DEMO = {name: {"strategy": strategy, **WINDOW} for name, strategy in DEMO.items()}
 DEMO["buffered"]["benchmark"] = None
 DEMO["stops"]["data"] = {"anomalies": "exclude_day"}
@@ -53,6 +57,7 @@ SAVED = {"saved": {"id": "demo-momentum"}, **SHORT}  # demo's library has its co
 DEMO |= {"pinned": SAVED, "unnamed": SAVED | {"cash": 5e5}, "old data": SAVED | {"data_version": 1}}
 DEMO["same time"] = SAVED | {"cash": 2.5e5, "data": {"anomalies": "exclude_day", "exclude_suspicious": True}}
 DEMO["unnamed old data"] = DEMO["unnamed"] | {"data_version": 1}
+DEMO |= {"kept": {"strategy": KEPT, **SHORT}, "kept by score": {"strategy": KEPT | {"weighting": "score"}, **SHORT}}
 EVERY = {"strategy": {"factors": [{"name": "price", "expr": "close"}], "top_n": 14, "period": "day"}}
 LEAVERS = {rule: EVERY | {"execution": {"delisting": rule}, "benchmark": None} for rule in DELISTING}
 MARKET = {"market": {"strategy": CHOSEN, **SHORT}}  # on data without most of it: a warning of the service's own
@@ -65,13 +70,13 @@ ONLY_PYTHON = {  # one for each of the App's limits (wq_core::account::execution
 }
 MARKET |= {name: MARKET["market"] | changes for name, changes in ONLY_PYTHON.items()}
 FORMS = {"demo": DEMO, "leavers": LEAVERS, "csi300": MARKET}
-TIMES = [f"2025-12-{day:02d}T0{day % 7}:30:00+00:00" for day in (3, 1, 9, 5, 7, 2, 8, 4, 6, 6, 6)]  # some at once
+TIMES = [f"2025-12-{day:02d}T0{day % 7}:30:00+00:00" for day in (3, 1, 9, 5, 7, 2, 8, 4, 6, 6, 6, 1, 2)]  # some at once
 UNSEEN = {"exit_slots", "unrecorded"}  # tested by hand in wq-core (backtest::causes)
 UNKNOWN = ["0123456789abcdef", "../strategies"]
 
 KINDS = {"filled", "partial", "rejected", "cash", "lot", "no_bar", "limit_up", "write_down", "exit", "target", "backup"}
 KINDS |= {"buy", "keep", "sell", "wait", "universe", "filter", "no_score", "rank", "signal", "fill", "valuation"}
-KINDS |= {"stop_loss", "take_profit", "trailing_stop", "max_hold", "sell_formula", "capped"}
+KINDS |= {"stop_loss", "take_profit", "trailing_stop", "max_hold", "sell_formula", "capped", "unscored", "unweighted"}
 
 
 def save(homes: dict[str, Path], context: Callable[[Path], service.Context]) -> None:
@@ -153,13 +158,29 @@ def _parts(home: Path, ids: list[str]) -> list[tuple[str, dict]]:
 
 def _days(run: Run, placed: pl.DataFrame) -> list[dt.date]:
     """The run's base day and last day, the first day of an order of each cause and the first of each kind of decision
-    about a stock."""
+    about a stock, and the first a sell rule keeps one without a score."""
     kinds = run.detail.filter(pl.col("held") | (pl.col("action") != "none")).unique(
         ["action", "sell_kind"], keep="first"
     )
     firsts = [placed.unique("cause", keep="first")["date"], kinds["date"], run.picks["date"].head(1)]
+    firsts.append(_unscored(run)["date"].head(1))
     ends = [run.ledger.daily["date"][0], run.ledger.daily["date"][-1]]
     return sorted({*ends, *(day for column in firsts for day in column)})
+
+
+def _unscored(run: Run) -> pl.DataFrame:
+    """The targets a sell rule keeps though they have no score that day."""
+    return run.picks.filter(pl.col("score").is_nan())
+
+
+def mended() -> mock._patch:
+    """Python with its runs_day mended, which fails (INTERNAL) on a day with such a target: no score is null."""
+    row = service_runs.DecisionRow
+
+    def without_nan(score: float | None, **others: object) -> service_runs.DecisionRow:
+        return row(score=None if score is None or math.isnan(score) else score, **others)
+
+    return mock.patch.object(service_runs, "DecisionRow", without_nan)
 
 
 def of_the_app(operation: str, answer: dict, home: Path) -> None:
@@ -226,4 +247,7 @@ def _kinds(run: Run) -> set[str]:
     columns += [run.picks["role"], run.detail["action"], run.detail["sell_kind"], run.anomalies["channel"]]
     columns += [] if run.exits is None else [run.exits["rule"]]
     found = {str(value) for column in columns for value in column.unique() if value is not None}
-    return found | ({"capped"} if (run.picks["raw_weight"] > run.picks["weight"]).any() else set())
+    found |= {"capped"} if (run.picks["raw_weight"] > run.picks["weight"]).any() else set()
+    unscored = _unscored(run)
+    found |= {"unweighted"} if unscored["weight"].null_count() else set()
+    return found | ({"unscored"} if unscored.height else set())

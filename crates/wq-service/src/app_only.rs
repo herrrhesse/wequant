@@ -900,6 +900,11 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     ),
     (
         "INTERNAL",
+        "runs day on a day with a target that has no score, a holding a sell rule keeps, fails Python, which archives \
+         that as NaN: the App answers, its score is null",
+    ),
+    (
+        "INTERNAL",
         "strategy schedule from an anchor beyond the days estimated (400 after the last known one) fails Python: the App \
          answers with no day, as both do where a long interval has none",
     ),
