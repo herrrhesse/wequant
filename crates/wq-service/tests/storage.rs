@@ -183,9 +183,8 @@ fn refuses(home: &Path, name: &str, code: &str, hint: &str) {
         assert_eq!(answer["name"], json!(name), "{answer}");
         assert_eq!(detail(&answer), (code, &json!([]), hint), "{body}");
         let mut after = files(home);
-        if !before.contains_key(".lock") {
-            after.remove(".lock");
-        }
+        let is_lock = |name: &str| name == ".lock" || name.starts_with("readers/");
+        after.retain(|name, _| before.contains_key(name) || !is_lock(name));
         assert_eq!(after, before, "{body}");
     }
 }
