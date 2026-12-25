@@ -126,16 +126,20 @@ def test_a_record_has_the_fee_rules_python_shows_unless_they_have_changed_since(
 
 
 def test_the_digest_is_of_every_stock_looked_at_in_the_documented_bytes(made):
-    home, (_, run) = made
+    home, _ = made
+    risen = {"name": "risen", "expr": {"text": "C > REF(C, 455)"}}  # no answer before a stock has that many days
+    form = FORM | {"strategy": FORM["strategy"] | {"filters": [risen]}, "start": "2024-10-01"}
+    run = run_form(form, store=Store(home))
     whole = hashlib.sha256()
     flag = {None: -1, False: 0, True: 1}
     verdicts = run.detail.columns[2 : run.detail.columns.index("scored")]
+    assert set(run.detail[verdicts[-1]]) == set(flag)
     for row in run.detail.iter_rows(named=True):
         flags = [flag[row[name]] for name in [*verdicts, "scored"]]
         day = (row["date"] - dt.date(1970, 1, 1)).days
         rank = -1 if row["rank"] is None else row["rank"]
         whole.update(struct.pack(f"<i16s{len(flags)}bi", day, row["code"].encode(), *flags, rank))
-    about = _document(runs.record(run, Archive(home / "runs").notes(run.id)), "run.json")
+    about = _document(runs.record(run, {"code_version": "1", "created_at": ""}), "run.json")
     assert about["detail"] == {"rows": run.detail.height, "sha256": whole.hexdigest()}
 
 

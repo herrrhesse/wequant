@@ -1,6 +1,7 @@
 """Backtests that Python runs and records on synthetic data, for what the App makes of the records an export converts
 (tools.app_export.runs): both engines, every sell rule, every reason to sell but a full account, every rule for
-delistings, a run without a benchmark, one that buys nothing, one on anomalous data, and backups.
+delistings, weights cut to their limit, a run without a benchmark, one that buys nothing, one on anomalous data, and
+backups.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ CHOSEN = {"factors": [MOMENTUM], "top_n": 5}
 WINDOW = {"start": "2023-06-01", "end": "2024-12-31"}
 DEMO = {
     "pool": {"pool": {"exclude_st": True, "boards": ["main"]}, "filters": [EITHER]},
-    "gain": {"factors": [GAIN], "top_n": 8, "filters": [RISING], "max_weight": 0.2, "band": 0.05, "backups": 3},
+    "gain": {"factors": [GAIN], "top_n": 8, "filters": [RISING], "max_weight": 0.12, "band": 0.05, "backups": 3},
     "buffered": CHOSEN | {"hold_rank": 12, "period": "day", "every": 3},
     "nothing": CHOSEN | {"filters": [{"name": "never", "expr": {"text": "C < 0"}}]},
     "stops": CHOSEN
@@ -45,7 +46,7 @@ LEAVERS = {rule: EVERY | {"execution": {"delisting": rule}, "benchmark": None} f
 
 KINDS = {"filled", "partial", "rejected", "cash", "lot", "no_bar", "limit_up", "write_down", "exit", "target", "backup"}
 KINDS |= {"buy", "keep", "sell", "wait", "universe", "filter", "no_score", "rank", "signal", "fill", "valuation"}
-KINDS |= {"stop_loss", "take_profit", "trailing_stop", "max_hold", "sell_formula"}
+KINDS |= {"stop_loss", "take_profit", "trailing_stop", "max_hold", "sell_formula", "capped"}
 
 
 def write(out: Path, homes: dict[str, Path], scratch: Path) -> None:
@@ -99,4 +100,5 @@ def _kinds(run: Run) -> set[str]:
     columns = [run.ledger.orders["status"], run.ledger.orders["reason"], run.ledger.delisted["treatment"]]
     columns += [run.picks["role"], run.detail["action"], run.detail["sell_kind"], run.anomalies["channel"]]
     columns += [] if run.exits is None else [run.exits["rule"]]
-    return {str(value) for column in columns for value in column.unique() if value is not None}
+    found = {str(value) for column in columns for value in column.unique() if value is not None}
+    return found | ({"capped"} if (run.picks["raw_weight"] > run.picks["weight"]).any() else set())
