@@ -80,7 +80,7 @@ test("paused halfway, the data there was is used again as it was; the folder the
   expect(contents(data)).toEqual(before);
 });
 
-test("the App closed during a build: opened again, the setup is where it was, says that it is paused, and goes on", async ({ page, apps: { fresh, open } }) => {
+test("the App closed during a build: opened again, the setup is where it was, says that it is paused, and goes on; the data page then says that the market's indexes have too few members", async ({ page, apps: { fresh, open } }) => {
   const first = await open();
   await halfway(page, first.url, fresh);
   await page.goto("about:blank");
@@ -93,6 +93,12 @@ test("the App closed during a build: opened again, the setup is where it was, sa
   await expect(building(page)).toBeVisible();
   await expect(page.getByRole("heading", { name: "准备好了" })).toBeVisible(DONE);
   expect((await statusOf(page, url)).home).toBe(fresh);
+  // A third of its 800 stocks in each index.
+  await page.goto(`${url}#/data`);
+  const changes = page.getByRole("region", { name: "导入时的改动" });
+  await expect(changes).toContainText(/\d 条是指数成分名单的问题/);
+  await changes.getByRole("button", { name: /导入时的改动/ }).click();
+  for (const [index, nominal] of [["000300.SH", 300], ["000905.SH", 500]]) await expect(changes.getByRole("row", { name: `${index}` }).first()).toContainText(`成分名单只数不对 · 实际 266 只，应有 ${nominal} 只`);
 });
 
 test("the user's own list where there is no data at all: read against BaoStock's list, with nothing in the folder before the build; the data then holds those stocks alone, and the list is a stock pool", async ({ page, apps: { fresh, open } }) => {

@@ -143,8 +143,11 @@ interface Asked {
   end?: string;
   limit: number;
 }
-const issue = (code: string, kind: string, date = "2024-03-01") => ({ table: "bars", code, date, kind, action: "own_kept", detail: null, source: "" });
+const issue = (code: string, kind: string, date = "2024-03-01") => ({ table: "bars", code, date, kind, action: "own_kept", detail: null as string | null, source: "" });
 type Issue = ReturnType<typeof issue>;
+/** One about an index's member list, with what its detail has. */
+const list = (code: string, kind: string, date: string, detail: object | null): Issue => ({ ...issue(code, kind, date), table: "index_members", action: "flagged", detail: detail && JSON.stringify(detail) });
+const FEW = { check: "count", members: 296, nominal: 300 };
 
 /** data_issues over these rows, as the backends answer: the matching ones counted by kind, the first of them listed in
  * the order of their codes, dates and kinds. */
@@ -228,6 +231,78 @@ test("导入时的改动 whose errors of one kind do not read: said, with the ot
   await expect(card.getByRole("alert")).toBeVisible();
   await expect(card.locator("tbody tr td:first-child")).toContainText(["600010.SH", "000001.SZ"]);
   await expect(card.locator(".badge.level-error")).toHaveCount(1);
+});
+
+/** The labels with the two kinds about member lists, which only the desktop app's updates find: the Python version has no
+ * words for them. */
+const listLabels = (page: Page) =>
+  changed(page, "labels", (labels) => {
+    const known = labels.issue_kinds as { code: string }[];
+    const kind = (code: string, label: string) => ({ code, label, help: `${label}的说明`, table: "index_members", level: "suspicious", state: false, anomaly: null });
+    const added = [kind("members_unusable", "成分名单没用上"), kind("member_count_off", "成分名单只数不对")];
+    return { issue_kinds: [...known, ...added.filter((a) => known.every((k) => k.code !== a.code))] };
+  });
+
+test("导入时的改动 about an index's member list: how many is said beside the title, not as a warning; unfolded they come after the errors, the days without members first, each with what its detail has, and the index is no link to a stock", async ({ page }) => {
+  await asApp(page);
+  await listLabels(page);
+  const asked = await issues(page, [
+    list("000300.SH", "member_count_off", "2024-01-31", FEW),
+    list("000300.SH", "members_unusable", "2024-03-01", { check: "empty", kept: true, last: "2024-03-05" }),
+    list("000300.SH", "members_unusable", "2024-04-01", { check: "date", updateDate: "x" }), // as an older version wrote it
+    list("000905.SH", "members_unusable", "2024-01-02", { check: "date", kept: false, last: "2024-01-04", updateDate: "x" }),
+    issue("000001.SZ", "limit_breach"),
+    issue("600030.SH", "price_mismatch"),
+  ]);
+  await page.goto("#/data");
+  const card = region(page, "导入时的改动");
+  const fold = card.getByRole("button", { name: /导入时的改动/ });
+  await expect(fold).toContainText("6 条，其中 1 条是错误，4 条是指数成分名单的问题展开 ▸");
+  await expect(card.locator(".warn-text")).toHaveText("1 条是错误");
+  const why = card.getByText("成分名单只数不对的，名单照样用了，可能是 BaoStock 给的名单不准，不用你处理。");
+  await expect(why).toHaveCount(0);
+  await fold.click();
+  await expect(why).toBeVisible();
+  const cells = (n: number) => card.locator(`tbody tr td:nth-child(${n})`);
+  await expect(cells(1)).toHaveText(["600030.SH", /^000905\.SH 中证 ?500$/, /^000300\.SH 沪深 ?300$/, /^000300\.SH/, /^000300\.SH/, "000001.SZ"]);
+  await expect(cells(2)).toHaveText(["2024-03-01", "2024-01-02", "2024-01-31", "2024-03-01", "2024-04-01", "2024-03-01"]);
+  await expect(cells(3)).toHaveText([
+    /^错误 价格不一致/,
+    "成分名单没用上 · 2024-01-02 到 2024-01-04，名单里的更新日期读不出来，这段时间没有成分股",
+    "成分名单只数不对 · 实际 296 只，应有 300 只",
+    "成分名单没用上 · 2024-03-01 到 2024-03-05，名单是空的，沿用上一份名单",
+    "成分名单没用上 · 名单里的更新日期读不出来",
+    /^[^·]+$/,
+  ]);
+  await expect(card.locator(".badge")).toHaveCount(1);
+  await expect(card.locator("tbody a")).toHaveText(["600030.SH", "000001.SZ"]);
+  // In a narrow window what a row says may take two lines, not its code or date.
+  await page.setViewportSize({ width: 760, height: 800 });
+  const lines = (n: number) => cells(n).evaluateAll((all) => all.map((td) => { const text = document.createRange(); text.selectNodeContents(td); return new Set([...text.getClientRects()].map((r) => Math.round(r.bottom / 10))).size; }));
+  expect(Math.max(...(await lines(3)))).toBeGreaterThan(1);
+  expect(await lines(2)).toEqual([1, 1, 1, 1, 1, 1]);
+  expect(asked.filter((q) => q.kind)).toEqual([]);
+});
+
+test("导入时的改动 about member lists beyond the first 200 rows: asked for by kind once they are to be seen, and listed first; without a count that is off, nothing is said of one", async ({ page }) => {
+  await asApp(page);
+  await listLabels(page);
+  const empty = list("000300.SH", "members_unusable", "2024-03-01", { check: "empty", kept: true, last: "2024-03-01" });
+  const asked = await issues(page, [...NOTED, { ...empty, code: "000905.SH" }]);
+  await page.goto("#/data");
+  const card = region(page, "导入时的改动");
+  const fold = card.getByRole("button", { name: /导入时的改动/ });
+  await expect(fold).toContainText("251 条，其中 1 条是指数成分名单的问题展开 ▸");
+  await expect(card.locator(".warn-text")).toHaveCount(0);
+  expect(asked.filter((q) => q.kind)).toEqual([]);
+  await fold.click();
+  const rows = card.locator("tbody tr");
+  await expect(rows).toHaveCount(201);
+  await expect(rows.first()).toContainText("成分名单没用上 · 名单是空的，沿用上一份名单");
+  await expect(card.locator(".badge")).toHaveCount(0);
+  await expect(card).toContainText("这里只列出 201 条。");
+  await expect(card).not.toContainText("名单照样用了");
+  expect(asked.flatMap((q) => q.kind ?? [])).toEqual(["members_unusable"]);
 });
 
 test("the App has no data problems to decide on: no card, no count in the status bar, no block to choose on 今日, and they are not asked for", async ({ page }) => {
