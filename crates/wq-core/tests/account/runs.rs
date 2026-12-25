@@ -21,7 +21,7 @@ pub fn root() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/account-fixtures")
 }
 
-fn read(name: &str) -> Json {
+pub fn read(name: &str) -> Json {
     let path = root().join(name);
     let text = fs::read(&path).unwrap_or_else(|error| {
         panic!(
@@ -34,15 +34,15 @@ fn read(name: &str) -> Json {
 
 // ------------------------------------------------------------ reading the fixture
 
-fn float(bits: &Json) -> f64 {
+pub fn float(bits: &Json) -> f64 {
     f64::from_bits(bits.as_u64().expect("a float's bits"))
 }
 
-fn floats(found: &Json) -> Vec<f64> {
+pub fn floats(found: &Json) -> Vec<f64> {
     found.as_array().unwrap().iter().map(float).collect()
 }
 
-fn index(found: &Json) -> usize {
+pub fn index(found: &Json) -> usize {
     usize::try_from(found.as_u64().unwrap()).unwrap()
 }
 
@@ -68,7 +68,7 @@ fn orders(call: &Json) -> Vec<(usize, f64)> {
 // ------------------------------------------------------------ what Rust answers, as the fixture writes Python's
 
 /// A float's bits, every NaN the same.
-fn bits(x: f64) -> Json {
+pub fn bits(x: f64) -> Json {
     json!(if x.is_nan() { f64::NAN.to_bits() } else { x.to_bits() })
 }
 
@@ -77,7 +77,7 @@ fn bits_of(values: &[f64]) -> Json {
 }
 
 /// The fixture's NaNs written as bits writes them.
-fn plain(found: &Json) -> Json {
+pub fn plain(found: &Json) -> Json {
     match found {
         Json::Array(items) => items.iter().map(plain).collect(),
         Json::Object(fields) => fields

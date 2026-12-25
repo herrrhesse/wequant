@@ -19,7 +19,8 @@ import { WarningList } from "./shared";
 
 type Tab = "periods" | "holdings" | "orders" | "risks" | "info";
 
-export function ResultView({ id, day, nameOf }: { id: string; day: string | null; nameOf: NameOf }) {
+/** onAgain: the job of a new run with this one's settings. */
+export function ResultView({ id, day, nameOf, onAgain }: { id: string; day: string | null; nameOf: NameOf; onAgain: (job: number) => void }) {
   const ui = useUi();
   const show = useCall("runs_show", { id });
   const run = show.data;
@@ -113,7 +114,7 @@ export function ResultView({ id, day, nameOf }: { id: string; day: string | null
           )}
           {tab === "info" && (
             <>
-              <Rerun id={run.id} />
+              <Rerun run={run} onStarted={onAgain} />
               {ui.dev && <Info run={run} command={commandOf("runs_show", { id: run.id })} />}
               {ui.dev && <Report id={run.id} />}
             </>

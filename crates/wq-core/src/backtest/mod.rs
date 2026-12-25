@@ -4,7 +4,7 @@
 use wq_store::pytext::repr_str;
 
 use crate::account::execution::{Execution, check_cash, limit_cash};
-use crate::analytics::metrics::MetricSpec;
+use crate::analytics::MetricSpec;
 use crate::canonical::canonical;
 use crate::expr::Value;
 use crate::strategy::errors::SpecError;

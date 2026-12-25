@@ -16,6 +16,7 @@ import { t } from "../../i18n";
 import { lb } from "../../labels";
 import { href } from "../../router";
 import { useUi } from "../../ui";
+import { sameSettings } from "../../runs/again";
 import { around, metricShown, percent, shares } from "../../runs/display";
 import { ChainView } from "../../components/ChainView";
 import { named } from "../../runs/compare";
@@ -238,6 +239,7 @@ export function Orders({ run }: { run: RunDetail }) {
   const [offset, setOffset] = useState(0);
   const request: Request<"runs_orders"> = { id: run.id, status: filter.status === "rejected" ? "rejected" : null, limit: ORDERS_PAGE, offset };
   const page = useCall("runs_orders", request, { placeholderData: (prev) => prev });
+  const failed = page.isError && !page.data;
   const total = page.data?.total ?? 0;
   // Selection only: the page's backend rows with that reason (runs orders filters by status, not by reason).
   const rows = useMemo(() => (page.data?.rows ?? []).filter((o) => !filter.reason || o.reason === filter.reason), [page.data, filter.reason]);
@@ -321,31 +323,36 @@ export function Orders({ run }: { run: RunDetail }) {
         </label>
       </div>
       {page.error && <Problem error={page.error} />}
-      <div className="cond-row">
-        <span className="note" aria-label={r.ordersPager}>
-          {!page.data
-            ? t.app.loading
-            : filter.reason
-              ? r.ordersPageReason(offset + 1, Math.min(offset + ORDERS_PAGE, total), total, rows.length, lb().name("order_reasons", filter.reason), counts.rejected_by_reason[filter.reason] ?? counts.forced[filter.reason] ?? 0)
-              : r.ordersPage(offset + 1, Math.min(offset + ORDERS_PAGE, total), total)}
-        </span>
-        <button type="button" className="cmd" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - ORDERS_PAGE))}>
-          {r.prevPage}
-        </button>
-        <button type="button" className="cmd" disabled={!page.data || offset + ORDERS_PAGE >= total} onClick={() => setOffset(offset + ORDERS_PAGE)}>
-          {r.nextPage}
-        </button>
-      </div>
-      <div className={page.isPlaceholderData ? "pending" : undefined}>
-        <VirtualTable
-          rows={rows}
-          columns={columns}
-          rowKey={(o, i) => `${o.date}/${o.code}/${o.side}/${i}`}
-          onRow={(o) => (location.hash = href.stock(o.code, { date: o.date, run: run.id, from: "run" }))}
-          height={420}
-          label={r.orders}
-        />
-      </div>
+      {/* A page that did not read shows none of its own, only the way back to the one before. */}
+      {!(failed && offset === 0) && (
+        <div className="cond-row">
+          <span className="note" aria-label={r.ordersPager}>
+            {!page.data
+              ? !failed && t.app.loading
+              : filter.reason
+                ? r.ordersPageReason(offset + 1, Math.min(offset + ORDERS_PAGE, total), total, rows.length, lb().name("order_reasons", filter.reason), counts.rejected_by_reason[filter.reason] ?? counts.forced[filter.reason] ?? 0)
+                : r.ordersPage(offset + 1, Math.min(offset + ORDERS_PAGE, total), total)}
+          </span>
+          <button type="button" className="cmd" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - ORDERS_PAGE))}>
+            {r.prevPage}
+          </button>
+          <button type="button" className="cmd" disabled={!page.data || offset + ORDERS_PAGE >= total} onClick={() => setOffset(offset + ORDERS_PAGE)}>
+            {r.nextPage}
+          </button>
+        </div>
+      )}
+      {!failed && (
+        <div className={page.isPlaceholderData ? "pending" : undefined}>
+          <VirtualTable
+            rows={rows}
+            columns={columns}
+            rowKey={(o, i) => `${o.date}/${o.code}/${o.side}/${i}`}
+            onRow={(o) => (location.hash = href.stock(o.code, { date: o.date, run: run.id, from: "run" }))}
+            height={420}
+            label={r.orders}
+          />
+        </div>
+      )}
     </Card>
   );
 }
@@ -603,7 +610,32 @@ function RunExplain({ id, date, code }: { id: string; date: string; code: string
   );
 }
 
-export function Rerun({ id }: { id: string }) {
+/** 重跑核对, or, once the data the run read is gone, a new run with the same settings; onStarted: its job. */
+export function Rerun({ run, onStarted }: { run: RunDetail; onStarted: (job: number) => void }) {
+  return run.rerunnable ? <Check id={run.id} /> : <Again run={run} onStarted={onStarted} />;
+}
+
+function Again({ run, onStarted }: { run: RunDetail; onStarted: (job: number) => void }) {
+  const begin = useCallMutation("jobs_start", ["jobs_list"]);
+  const start = () =>
+    void begin.mutateAsync({ kind: "backtest", request: { ...sameSettings(run) } }).then(
+      (job) => onStarted(job.id),
+      () => undefined, // said below
+    );
+  return (
+    <Card title={r.rerun}>
+      <span className="note">{r.noRerun}</span>
+      <div className="cond-row">
+        <button type="button" className="cmd" disabled={begin.isPending} onClick={start}>
+          {r.againButton}
+        </button>
+      </div>
+      {begin.isError && <Problem error={begin.error} />}
+    </Card>
+  );
+}
+
+function Check({ id }: { id: string }) {
   const ui = useUi();
   const rerun = useCallMutation("runs_rerun");
   const seconds = useRunningSeconds(rerun.isPending);

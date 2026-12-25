@@ -5,6 +5,7 @@ mod common;
 
 mod delisting;
 mod golden;
+mod metrics;
 mod orders;
 mod runs;
 mod targets;

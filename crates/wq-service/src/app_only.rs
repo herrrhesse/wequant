@@ -105,6 +105,13 @@ pub const ISSUE_ACTIONS: &[(&str, &str)] = &[
     ),
 ];
 
+/// Why only the App leaves a run's metric out.
+pub const METRIC_REASONS: &[(&str, &str)] = &[(
+    "too_large",
+    "a metric no float holds, such as the annual return of a day of +10% at 10,000 periods a year, fails Python's \
+     whole backtest: the App leaves that one out and gives the others",
+)];
+
 /// Version reasons only the App writes.
 pub const VERSION_REASONS: &[(&str, &str)] = &[
     (
@@ -836,6 +843,12 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     ),
     (
         "INTERNAL",
+        "a backtest whose account is worth exactly 0 one day (all its cash spent, its last holding delisted without a \
+         recovery) fails Python: the App gives its result, -100% in all, and counts every later day's return, turnover \
+         and share in stocks as 0 (wq_core::analytics)",
+    ),
+    (
+        "INTERNAL",
         "strategy schedule from an anchor beyond the days estimated (400 after the last known one) fails Python: the App \
          answers with no day, as both do where a long interval has none",
     ),
@@ -1057,6 +1070,7 @@ fn python_labels(mut answer: JsonValue) -> JsonValue {
         let codes = |items: &[(&'static str, &str)]| items.iter().map(|(code, _)| *code).collect::<Vec<_>>();
         drop_codes(object, "issue_kinds", &issue_kinds().collect::<Vec<_>>());
         drop_codes(object, "issue_actions", &codes(ISSUE_ACTIONS));
+        drop_codes(object, "metric_reasons", &codes(METRIC_REASONS));
         drop_codes(object, "error_codes", &codes(ERROR_CODES));
         drop_codes(object, "version_reasons", &codes(VERSION_REASONS));
         drop_codes(object, "warnings", &codes(WARNINGS));

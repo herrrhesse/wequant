@@ -1,15 +1,18 @@
 //! Request bodies the Python version answered (fixtures/service_cases.json): the Rust version answers each with the
 //! same bytes, its static operations included; a request Python accepts for an operation not ported yet gets
 //! not_ported. The cases marked "expected" differ for the reason they give. The labels answer is compared without the
-//! issue kinds and actions, error codes, version reasons and warnings only the App has and its own words, a build's
-//! estimate without its two fields only the App has (wq_service::app_only), and Python's has none of them. Both answer
-//! in an empty data root. The fixture is generated, not committed (D20): `uv run python -m tools.fixtures service`.
+//! issue kinds and actions, metric reasons, error codes, version reasons and warnings only the App has and its own
+//! words, a build's estimate without its two fields only the App has (wq_service::app_only), and Python's has none of
+//! them. Both answer in an empty data root. The fixture is generated, not committed (D20):
+//! `uv run python -m tools.fixtures service`.
 
 mod common;
 
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
+use wq_core::account::{Day, Ledger};
+use wq_core::analytics::{MetricSpec, Reason, Records, compute_metrics};
 use wq_service::jobs::Queue;
 use wq_service::{Context, Exit, app_only, call_body};
 
@@ -133,34 +136,46 @@ fn an_int_beyond_any_float_is_never_read_as_nothing() {
     assert_eq!(exit, Exit::Ok);
 }
 
-/// The codes of a labels answer's issue_kinds, issue_actions, error_codes, exits, version_reasons, warnings,
-/// code_issues and job_stages.
-fn codes(answer: &str) -> Vec<String> {
+/// The tables of a labels answer that can have codes of the App's own.
+const TABLES: [&str; 9] = [
+    "issue_kinds",
+    "issue_actions",
+    "metric_reasons",
+    "error_codes",
+    "exits",
+    "version_reasons",
+    "warnings",
+    "code_issues",
+    "job_stages",
+];
+
+/// The codes of a labels answer's TABLES, each with its table.
+fn codes(answer: &str) -> Vec<(&'static str, String)> {
     let labels: Value = serde_json::from_str(answer).unwrap();
-    [
-        "issue_kinds",
-        "issue_actions",
-        "error_codes",
-        "exits",
-        "version_reasons",
-        "warnings",
-        "code_issues",
-        "job_stages",
-    ]
-    .iter()
-    .flat_map(|key| labels[key].as_array().unwrap().clone())
-    .map(|entry| entry["code"].as_str().unwrap().to_string())
-    .collect()
+    let of_table = |table| {
+        let entries = labels[table].as_array().unwrap().clone();
+        entries
+            .into_iter()
+            .map(move |entry| (table, entry["code"].as_str().unwrap().to_string()))
+    };
+    TABLES.into_iter().flat_map(of_table).collect()
 }
 
-fn app_only_codes() -> impl Iterator<Item = &'static str> {
-    let listed = app_only::ERROR_CODES
-        .iter()
-        .chain(app_only::ISSUE_ACTIONS)
-        .chain(app_only::VERSION_REASONS)
-        .chain(app_only::WARNINGS)
-        .chain(app_only::JOB_STAGES);
-    listed.map(|(code, _)| *code).chain(app_only::issue_kinds())
+/// The codes only the App has, each with its table.
+fn app_only_codes() -> impl Iterator<Item = (&'static str, String)> {
+    let registers = [
+        ("issue_actions", app_only::ISSUE_ACTIONS),
+        ("metric_reasons", app_only::METRIC_REASONS),
+        ("error_codes", app_only::ERROR_CODES),
+        ("version_reasons", app_only::VERSION_REASONS),
+        ("warnings", app_only::WARNINGS),
+        ("job_stages", app_only::JOB_STAGES),
+    ];
+    let listed =
+        |(table, items): (_, &'static [(&'static str, &str)])| items.iter().map(move |(code, _)| (table, *code));
+    let kinds = app_only::issue_kinds().map(|kind| ("issue_kinds", kind));
+    let codes = registers.into_iter().flat_map(listed).chain(kinds);
+    codes.map(|(table, code)| (table, code.to_string()))
 }
 
 #[test]
@@ -172,7 +187,7 @@ fn python_has_none_of_the_app_s_codes_and_reasons() {
         .expect("the fixture answers labels {}");
     let python = codes(labels["python"].as_str().unwrap());
     for code in app_only_codes() {
-        assert!(!python.iter().any(|c| c == code), "{code}");
+        assert!(!python.contains(&code), "{code:?}");
     }
 }
 
@@ -181,7 +196,7 @@ fn every_app_only_code_and_reason_is_one_the_app_gives() {
     let (answer, _) = call_body(&Context::default(), "labels", b"{}");
     let rust = codes(&answer);
     for code in app_only_codes() {
-        assert!(rust.iter().any(|c| c == code), "{code}");
+        assert!(rust.contains(&code), "{code:?}");
     }
 }
 
@@ -194,7 +209,7 @@ fn every_answer_only_the_app_gives_has_a_code_python_gives_too() {
         .expect("the fixture answers labels {}");
     let python = codes(labels["python"].as_str().unwrap());
     for (code, _) in app_only::DIFFERENT_ANSWERS {
-        assert!(python.iter().any(|c| c == code), "{code}");
+        assert!(python.iter().any(|(_, c)| c == code), "{code}");
     }
 }
 
@@ -221,21 +236,51 @@ fn labels_gives_each_app_issue_kind_its_wq_store_table_class_and_level() {
     }
 }
 
+/// The labels answer's table has exactly one name for code.
+fn assert_named(table: &str, code: &str) {
+    let (answer, _) = call_body(&Context::default(), "labels", b"{}");
+    let labels: Value = serde_json::from_str(&answer).unwrap();
+    let entries = labels[table].as_array().unwrap().iter();
+    let names: Vec<&str> = entries
+        .filter(|entry| entry["code"] == code)
+        .map(|entry| entry["label"].as_str().unwrap())
+        .collect();
+    assert!(names.len() == 1 && !names[0].is_empty(), "{table} {code}: {names:?}");
+}
+
 /// What the merge writes to data_issues is shown by the names labels gives.
 #[test]
 fn labels_names_the_kind_and_the_action_of_every_row_the_merge_adds() {
-    let (answer, _) = call_body(&Context::default(), "labels", b"{}");
-    let labels: Value = serde_json::from_str(&answer).unwrap();
-    let named = |table: &str, code: &str| {
-        let entries = labels[table].as_array().unwrap().iter();
-        let names: Vec<&str> = entries
-            .filter(|entry| entry["code"] == code)
-            .map(|entry| entry["label"].as_str().unwrap())
-            .collect();
-        assert!(names.len() == 1 && !names[0].is_empty(), "{table} {code}: {names:?}");
-    };
     for (kind, _, action) in wq_data::merge::flags::KINDS {
-        named("issue_kinds", kind);
-        named("issue_actions", action);
+        assert_named("issue_kinds", kind);
+        assert_named("issue_actions", action);
+    }
+}
+
+/// A run's metrics are shown by the names labels gives: each metric, its unit, and why it has no value.
+#[test]
+fn labels_names_every_metric_its_unit_and_why_it_has_none() {
+    let day = |row| Day {
+        row,
+        equity: 1.0,
+        cash: 1.0,
+        bought: 0.0,
+        sold: 0.0,
+    };
+    let ledger = Ledger {
+        daily: vec![day(0), day(1)],
+        ..Ledger::default()
+    };
+    let run = Records {
+        dates: &[0, 1],
+        ledger: &ledger,
+        benchmark: None,
+    };
+    for (name, metric) in compute_metrics(&run, &MetricSpec::default()).unwrap() {
+        assert_named("metrics", name);
+        assert_named("units", metric.unit.name());
+    }
+    for reason in Reason::ALL {
+        assert_named("metric_reasons", reason.name());
     }
 }

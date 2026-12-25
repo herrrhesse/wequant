@@ -6,6 +6,8 @@ Run: uv run python -m tools.fixtures account
 runs.json: random runs on small markets drawn from a fixed seed, no store behind them: stocks that do not trade for a
 while, stand at a limit, go ex-date or leave the market, odd lots, cash that runs out, orders in several calls and
 batches toward target weights. A few hold hundreds of stocks, so numpy's summation order shows.
+metrics.json: the metrics.json text and the day, year and month views Python gives longer random accounts, and accounts
+whose metrics have no value (EDGES), against a benchmark that may lack days or be absent.
 golden/: the store of tests/account/golden.py in the App format, for the hand-computed run the Rust test repeats.
 delistings/: a store with every way a stock leaves the market (LEAVERS) in the App format; delistings.json holds the
 day, approximation and kind Python gives each on several panels, and a run on each panel under every delisting rule.
@@ -21,6 +23,7 @@ import datetime as dt
 import gc
 import json
 import math
+import os
 import tempfile
 from pathlib import Path
 
@@ -33,6 +36,8 @@ from tests.frames import table_frame
 from tools.app_export.export import export
 from tools.app_export.fixture import STAMP, STAMPED, keep
 from wequant.account import Account, Execution, Target, trade_target
+from wequant.account.ledger import rebalance_orders
+from wequant.analytics import MetricSpec, compute_metrics, daily_view, metrics_json, period_view
 from wequant.data.delistings import DELISTINGS, OVERRIDES
 from wequant.data.store import Store
 from wequant.panel import load_panel
@@ -51,6 +56,7 @@ STEPS = (1, 1, 1, 1, 1.25, 2, 0.5, 1.0625, 1.1, 1.0329)  # factor changes; the l
 KINDS = ("forced", "merger", "suspension", "unknown")
 RULES = ("auto", "write_down", "sell_at_last_close", "hold")
 LEDGER = ("daily", "positions", "orders", "delisted")
+MEASURED = 120  # random accounts whose metrics are compared
 
 
 def write(out: Path) -> None:
@@ -60,6 +66,7 @@ def write(out: Path) -> None:
     runs = [_run(rng, int(rng.integers(1, 6))) for _ in range(RUNS)]
     runs += [_run(rng, int(rng.integers(140, 320))) for _ in range(WIDE)]
     _save(out / "runs.json", {"columns": _columns(), "runs": runs})
+    _save(out / "metrics.json", {"runs": _measured_runs(np.random.default_rng(SEED + 1))})
     with tempfile.TemporaryDirectory(prefix="wq-account-fixture-", ignore_cleanup_errors=True) as scratch:
         scratch = Path(scratch)
         golden.build_store(scratch / "golden")
@@ -118,11 +125,12 @@ def _execution(rng: np.random.Generator) -> Execution:
     )
 
 
-def _market(rng: np.random.Generator, stocks: int) -> FakePanel:
+def _market(rng: np.random.Generator, stocks: int, days: int | None = None) -> FakePanel:
     """Prices in whole 厘, spells without trading, limits at the price, beyond it, absent or unknown, factor changes on
-    any day, and stocks that leave the market after their last bar."""
+    any day, and stocks that leave the market after their last bar. Of 4 to 14 weekdays, or of days trading days with
+    holidays between them and fewer factor changes."""
     start = STARTS[rng.integers(0, len(STARTS))]
-    dates = _weekdays(start, int(rng.integers(4, 15)))
+    dates = _weekdays(start, int(rng.integers(4, 15))) if days is None else _trading_days(rng, start, days)
     shape = (len(dates), stocks)
     names = [str(rng.choice(list(BOARDS)[: 3 if start.year > 2019 else 2])) for _ in range(stocks)]
     codes = [str(rng.choice(BOARDS[board])).format(j) for j, board in enumerate(names)]
@@ -133,7 +141,7 @@ def _market(rng: np.random.Generator, stocks: int) -> FakePanel:
     tick = 1 if rng.random() < 0.3 else 10  # 厘: a fund's tick, a stock's
     prices = [np.maximum(np.rint(level * drift * rng.uniform(0.97, 1.03, shape) / tick), 1) * tick for _ in range(2)]
     open_, close = (np.where(traded, price / 1000, np.nan) for price in prices)
-    steps = np.where(rng.random(shape) < 0.25, rng.choice(STEPS, shape), 1.0)
+    steps = np.where(rng.random(shape) < (0.25 if days is None else 0.004), rng.choice(STEPS, shape), 1.0)
     steps[0] = rng.choice([1.0, 1.7], stocks)
     amount = np.where(traded & (rng.random(shape) < 0.95), rng.integers(1, 10**11, shape) / 100, np.nan)
     factor, (up, down) = np.cumprod(steps, axis=0), _limits(rng, open_, close)
@@ -143,6 +151,15 @@ def _market(rng: np.random.Generator, stocks: int) -> FakePanel:
 def _weekdays(start: dt.date, count: int) -> list[str]:
     days = (start + dt.timedelta(n) for n in range(2 * count + 4))
     return [day.isoformat() for day in days if day.weekday() < 5][:count]
+
+
+def _trading_days(rng: np.random.Generator, start: dt.date, count: int) -> list[str]:
+    """count weekdays from start or up to 200 days after it, without single days and stretches of up to 40 days."""
+    days = _weekdays(start + dt.timedelta(int(rng.integers(0, 200))), 2 * count + 60)
+    kept = rng.random(len(days)) >= 0.03
+    for first in rng.integers(0, len(days), count // 100 + 1).tolist():
+        kept[first : first + int(rng.integers(3, 30))] = False
+    return [day for day, keep_it in zip(days, kept) if keep_it][:count]
 
 
 def _traded(rng: np.random.Generator, shape: tuple[int, int]) -> np.ndarray:
@@ -356,6 +373,125 @@ def _ledger(account: Account) -> dict:
             columns.append(values)
         found[name] = [list(row) for row in zip(*columns)]
     return found
+
+
+# ---------------------------------------------------------------- the metrics of a run
+
+EDGES = {  # name: the closes of the one stock, bought with all the cash on the first run day; None: never bought
+    "one run day": [10.0, 10.0],
+    "flat": None,
+    "falling to the end": [10.0 - 0.05 * t for t in range(150)],
+    "rising to the end": [10.0 + 0.05 * t for t in range(150)],
+    "two equal falls": [10.0, 10.0, 11.0, 9.0, 11.0, 9.0, 12.0],
+}
+BENCHMARKS = ("none", "whole", "no first day", "no last day", "gaps", "two days", "the account's own")
+
+
+def _measured_runs(rng: np.random.Generator) -> list[dict]:
+    """EDGES and random accounts, each against no benchmark, a whole one, or one without some of its days."""
+    runs = []
+    for name, closes in EDGES.items():
+        for benchmark in BENCHMARKS:
+            runs.append({"name": f"{name}, benchmark {benchmark}", **_measured(rng, _held(closes), benchmark)})
+    while len(runs) < MEASURED + len(BENCHMARKS) * len(EDGES):
+        days = int(rng.integers(30, 700) if rng.random() < 0.7 else rng.integers(2, 30))
+        account = _traded_account(rng, _market(rng, int(rng.integers(1, 6)), days))
+        if account.ledger().daily["equity"].min() <= 0:  # Python fails: the Rust tests say what the App answers
+            continue
+        benchmark = str(rng.choice(BENCHMARKS))
+        runs.append({"name": f"account {len(runs)}", **_measured(rng, account, benchmark)})
+    return runs
+
+
+def _held(closes: list[float] | None) -> Account:
+    """An account that buys one stock on its first run day and keeps it."""
+    prices = [[close] for close in closes or [10.0] * 60]
+    panel = FakePanel(_weekdays(dt.date(2023, 12, 1), len(prices)), ["600000.SH"], ["main"], prices, prices)
+    account = Account(panel, 100_000.0, panel.dates[0])
+    for t in range(1, len(prices)):
+        account.begin(t)
+        if closes and t == 1:
+            account.trade([0], [1e12])
+        account.end()
+    return account
+
+
+def _traded_account(rng: np.random.Generator, panel: FakePanel) -> Account:
+    """An account that sends random orders on all, some or few of its days."""
+    base = int(rng.integers(0, len(panel.dates) - 1)) if rng.random() < 0.2 else 0
+    account = Account(panel, round(float(10 ** rng.uniform(3, 8)), 2), panel.dates[base], _execution(rng))
+    often = rng.choice([1.0, 0.2, 0.02])
+    for t in range(base + 1, len(panel.dates)):
+        account.begin(t)
+        if rng.random() < often:
+            cols = rng.integers(0, len(panel.codes), int(rng.integers(1, 5))).tolist()
+            account.trade(cols, [_quantity(rng, account) for _ in cols])
+        account.end()
+    return account
+
+
+def _measured(rng: np.random.Generator, account: Account, benchmark: str) -> dict:
+    """The account's ledger, its benchmark's closes, and the metrics and views Python makes of them."""
+    ledger, dates = account.ledger(), pl.Series("date", account.panel.dates)
+    daily, closes = ledger.daily, None
+    if benchmark != "none":
+        closes = _closes(rng, benchmark, daily["equity"].to_numpy())
+        daily = daily.with_columns(pl.Series("benchmark", closes).fill_nan(None))
+    spec = MetricSpec(
+        periods_per_year=int(rng.choice([242, 242, 252, 12, 1])),
+        risk_free_rate=float(rng.choice([0.0, 0.02, 0.0175, -0.005])),
+        tail_fraction=float(rng.choice([0.05, 0.05, 0.29, 0.0, 0.7, 0.999])),
+    )
+    metrics = compute_metrics(daily, dates, spec, ledger.positions, rebalance_orders(ledger.orders))
+    return {
+        "dates": _days(account.panel.dates),
+        "ledger": _ledger(account),
+        "benchmark": None if closes is None else _bits(closes),
+        "spec": [spec.periods_per_year, *_bits([spec.risk_free_rate, spec.tail_fraction])],
+        "metrics": metrics_json(metrics, spec).decode(),
+        "days": _rows(_day_view(daily, ledger.positions)),
+        "years": _rows(period_view(daily, "year")),
+        "months": _rows(period_view(daily, "month")),
+    }
+
+
+def _closes(rng: np.random.Generator, benchmark: str, equity: np.ndarray) -> np.ndarray:
+    """An index's closes on the days of equity, NaN where it has none; the account's own is equity at another scale, so
+    that only rounding tells their returns apart."""
+    if benchmark == "the account's own":
+        return equity / 7
+    days = len(equity)
+    closes = np.round(3000 * np.cumprod(1 + rng.normal(0, 0.012, days)), 3)
+    first, last = int(rng.integers(1, days)), int(rng.integers(1, days))
+    missing = {
+        "whole": np.zeros(days, dtype=bool),
+        "no first day": np.arange(days) < first,
+        "no last day": np.arange(days) >= last,
+        "gaps": rng.random(days) < rng.choice([0.05, 0.5, 0.95]),
+        "two days": ~np.isin(np.arange(days), [0, days - 1]),
+    }[benchmark]
+    return np.where(missing, np.nan, closes)
+
+
+def _day_view(daily: pl.DataFrame, positions: pl.DataFrame) -> pl.DataFrame:
+    """daily_view with the holdings of each day added row by row: polars adds a larger table in blocks, whose number
+    depends on the machine, and so does the last bit of Python's sum."""
+    os.environ["POLARS_NO_PARTITION"] = "1"
+    try:
+        return daily_view(daily, positions)
+    finally:
+        del os.environ["POLARS_NO_PARTITION"]
+
+
+def _rows(frame: pl.DataFrame) -> list[list]:
+    """A view row by row: a date as its days since 1970, a float as its bits."""
+    columns = []
+    for column in frame:
+        if column.dtype == pl.Float64:
+            columns.append([None if v is None else _bits([v])[0] for v in column.to_list()])
+        else:
+            columns.append((column.cast(pl.Int32) if column.dtype == pl.Date else column).to_list())
+    return [list(row) for row in zip(*columns)]
 
 
 # ---------------------------------------------------------------- a store of stocks that left the market

@@ -36,7 +36,8 @@ export function BacktestPage({ route }: { route: BacktestRoute }) {
   const list = useCall("strategy_list", EVERY);
   const names = useMemo(() => strategyNames(list.data), [list.data]);
   const nameOf: NameOf = (r) => runName(r.saved_as, names);
-  const [started, setStarted] = useState<number | null>(null);
+  // The job started here last; again: with the settings of the run shown, not from the form.
+  const [started, setStarted] = useState<{ id: number; again: boolean } | null>(null);
   // The draft's content hash tells which runs were made from it (runs record the hash of what they ran).
   const draft = readPageDraft();
   // A draft not complete yet is not sent (the backend would refuse it); it has no runs either.
@@ -60,11 +61,11 @@ export function BacktestPage({ route }: { route: BacktestRoute }) {
   return (
     <main className="page">
       <StatusBar />
-      <NewBacktest use={route.use} chosen={chosen ?? ""} onChoose={choose} onStarted={setStarted} />
-      <Running started={started} names={names} />
+      <NewBacktest use={route.use} chosen={chosen ?? ""} onChoose={choose} onStarted={(id) => setStarted({ id, again: false })} />
+      <Running started={started?.id ?? null} again={started?.again ? started.id : null} names={names} />
       {runs.isError && <Problem error={runs.error} />}
       {route.cmp.length >= 2 && <Compare ids={route.cmp} nameOf={nameOf} />}
-      {id && <ResultView key={id} id={id} day={route.day} nameOf={nameOf} />}
+      {id && <ResultView key={id} id={id} day={route.day} nameOf={nameOf} onAgain={(job) => setStarted({ id: job, again: true })} />}
       {!id && runs.isSuccess && (
         <section className="card" aria-label="回测结果">
           <div className="empty">{chosen ? `${noRunOf(runs.data)}，设好日期和资金后点开始回测。` : noneReads ? tx.unreadable.all : "还没有策略。先在策略页写一个策略，再回来回测。"}</div>
@@ -244,11 +245,11 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
   );
 }
 
-/** The name of the strategy a backtest job runs. */
-function jobName(job: JobInfo, names: Map<string, string>): string {
+/** The name of the strategy a backtest job runs; draft: that one not saved is the strategy page's. */
+function jobName(job: JobInfo, names: Map<string, string>, draft: boolean): string {
   const saved = (job.request as { saved?: { id?: string } }).saved;
   if (saved?.id) return names.get(saved.id) ?? "已保存的策略";
-  return DRAFT_NAME;
+  return draft ? DRAFT_NAME : runName([], names);
 }
 
 /** Why a job failed, in words a user reads: the error's Chinese labels, else the stage sentence. */
@@ -260,8 +261,8 @@ function failure(L: LabelBook, job: JobInfo): string {
 }
 
 /** The backtest job in progress (or just ended): progress, time used and cancel; when it succeeds, its result opens, or
- * its strategy's latest run when what the job answered does not read. */
-function Running({ started, names }: { started: number | null; names: Map<string, string> }) {
+ * its strategy's latest run when what the job answered does not read. again: the job that repeats a run's settings. */
+function Running({ started, again, names }: { started: number | null; again: number | null; names: Map<string, string> }) {
   const L = useLabels();
   const { here, mine } = useJobs();
   const live = current(mine.filter((j) => j.kind === "backtest"));
@@ -280,11 +281,17 @@ function Running({ started, names }: { started: number | null; names: Map<string
     const out = result.data;
     if (!job || opened.current === job.id || !(result.isError || (out && "run_id" in out))) return;
     opened.current = job.id;
-    const use = (job.request as { saved?: { id?: string } }).saved?.id ?? "draft";
+    const use = (job.request as { saved?: { id?: string } }).saved?.id ?? (job.id === again ? null : "draft");
     location.hash = href.backtest(out && "run_id" in out ? { run: out.run_id, use } : { use });
-  }, [result.data, result.isError, job]);
+  }, [result.data, result.isError, job, again]);
+  // It was started far down the page.
+  const card = useRef<HTMLElement>(null);
+  const seen = !!job && job.id === again;
+  useEffect(() => {
+    if (seen) card.current?.scrollIntoView({ block: "center" });
+  }, [seen]);
   if (!job || job.kind !== "backtest") return null;
-  const name = jobName(job, names);
+  const name = jobName(job, names, job.id !== again);
   if (job.state === "succeeded")
     return result.isError ? (
       <section className="card" aria-label="回测做完了">
@@ -293,7 +300,7 @@ function Running({ started, names }: { started: number | null; names: Map<string
       </section>
     ) : null;
   return (
-    <section className={`card running ${job.state}`} aria-label="正在回测">
+    <section ref={card} className={`card running ${job.state}`} aria-label="正在回测">
       {view.active ? (
         <>
           <div className="row">

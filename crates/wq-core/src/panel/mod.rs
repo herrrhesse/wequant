@@ -19,6 +19,7 @@ use wq_store::{Matrix, Security, Store, views};
 pub use anomalies::{AnomalyCell, EXCLUDABLE};
 pub use delistings::Delisted;
 pub use error::{PanelError, Result};
+pub(crate) use periods::starts;
 pub use periods::{Period, PeriodView, period_ends, weekday};
 
 /// The raw bar fields, in Python's RAW_FIELDS order.
