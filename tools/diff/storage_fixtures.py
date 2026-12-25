@@ -179,7 +179,8 @@ def _over_damage() -> list[Sequence]:
         found.append(Sequence(f"settings saved over {name}", steps, {"settings.json": data}, after=after))
     before = {"settings.json": b"{", "settings.damaged-1.json": b"an earlier one"}
     after = PYTHON_S_FILE | {"settings.damaged-2.json": b"{"}
-    return [*found, Sequence("settings saved over a second damaged file", [_update()], before, after=after)]
+    steps = [_update(runs_limit_gb=3)]
+    return [*found, Sequence("settings saved over a second damaged file", steps, before, after=after)]
 
 
 def _no_setting() -> Sequence:

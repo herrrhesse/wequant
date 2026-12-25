@@ -512,6 +512,50 @@ fn a_pin_keeps_the_runs_that_a_list_which_does_not_read_does_name() {
     assert_eq!(ids(&known.home), [id.clone(), named.clone()]);
 }
 
+/// Which runs were pinned before is lost with the file: saving anything over it does not say that they may go.
+#[test]
+fn once_the_settings_were_damaged_no_run_is_cleaned_up_until_the_limit_is_set() {
+    let known = known("runs-settings-lost");
+    let all = ids(&known.home);
+    let ask = |operation: &str, body: Value| call(&context(&known.home), operation, &body);
+    let limit = || {
+        let written = fs::read(known.home.join("settings.json")).unwrap();
+        serde_json::from_slice::<Value>(&written).unwrap()["runs_limit_gb"].clone()
+    };
+    for (operation, body) in [
+        ("settings_update", json!({})),
+        ("runs_pin", json!({"id": known.id, "pinned": false})),
+        ("runs_pin", json!({"id": known.id})),
+    ] {
+        set(&known.home, "{\"runs_limit_gb\": 9.0, \"pinned_");
+        let hint = ask(operation, body)["problem_hints"][0].clone();
+        assert!(hint.is_string(), "{operation}");
+        ask("runs_pin", json!({"id": all[4]})); // over a file that reads by now
+        assert_eq!(limit(), Value::Null, "{operation}");
+        let cleaned = ask("storage_cleanup", json!({}));
+        assert_eq!(
+            (&cleaned["runs_removed"], &cleaned["after"]["runs_kept"]),
+            (&json!([]), &hint),
+            "{operation}"
+        );
+    }
+    let settings = ask("settings_update", json!({"runs_limit_gb": 1e-9}));
+    assert_eq!(settings["problems"], json!([]));
+    let cleaned = ask("storage_cleanup", json!({}));
+    assert_eq!(cleaned["runs_removed"].as_array().unwrap().len(), all.len() - 2);
+}
+
+/// No pin of it is known, so there is none to take off.
+#[test]
+fn deleting_a_run_leaves_damaged_settings_as_they_are() {
+    let known = known("runs-delete-settings-lost");
+    let damaged = format!("{{\"pinned_runs\": [\"{}\"", known.id);
+    set(&known.home, &damaged);
+    let deleted = call(&context(&known.home), "runs_delete", &json!({"id": known.id}));
+    assert_eq!(deleted["id"], json!(known.id));
+    assert_eq!(fs::read_to_string(known.home.join("settings.json")).unwrap(), damaged);
+}
+
 /// A run may be pinned just then.
 #[cfg(unix)]
 #[test]

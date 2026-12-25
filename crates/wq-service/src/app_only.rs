@@ -723,13 +723,15 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     (
         "bad_file",
         "settings.json, written by settings update. Of a file that is no JSON object Python keeps nothing: the App \
-         renames it to settings.damaged-1.json (2, 3 … while taken) first, and saves nothing where it cannot. A wrong \
-         value of a setting that is not being set stays, where Python replaces it by the default. What is no setting \
-         stays too, after the settings and as it was written, where Python drops it: a newer WeQuant's setting is not \
-         lost by saving with an older one. keep_versions, version_in_use and pinned_versions mean nothing to the App, \
-         so none of their values is a problem. Nothing is cleaned up, as every commit does it. A runs_limit_gb no float \
-         holds (Infinity, 1 and 400 zeros) fails settings show, storage usage and cleanup in Python (INTERNAL): the App \
-         reads the default and says so (problems). A runs_limit of 2**63 bytes or more is 2**63 - 1 in the App",
+         renames it to settings.damaged-1.json (2, 3 … while taken) first, and saves nothing where it cannot. The new \
+         file's runs_limit_gb is null until the user sets it, so no run is cleaned up; Python writes the default. A \
+         wrong value of a setting that is not being set stays, where Python replaces it by the default. What is no \
+         setting stays too, after the settings and as it was written, where Python drops it: a newer WeQuant's \
+         setting is not lost by saving with an older one. keep_versions, version_in_use and pinned_versions mean \
+         nothing to the App, so none of their values is a problem. Nothing is cleaned up, as every commit does it. A \
+         runs_limit_gb no float holds (Infinity, 1 and 400 zeros) fails settings show, storage usage and cleanup in \
+         Python (INTERNAL): the App reads the default and says so (problems). A runs_limit of 2**63 bytes or more is \
+         2**63 - 1 in the App",
     ),
     (
         "bad_file",

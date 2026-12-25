@@ -173,7 +173,7 @@ pub fn load(home: &Path) -> Result<Loaded, Closed> {
     Ok(object(&bytes).unwrap_or_else(|why| Loaded {
         problems: vec![Problem {
             text: format!("{FILE} is not {why}; every setting reads as its default"),
-            hint: format!("{FILE} 读不出来，现在每一项都按默认值，也不清理回测存档；下次保存设置时，原来的文件会改名保留，不会被覆盖"),
+            hint: format!("{FILE} 读不出来，现在每一项都按默认值，也不清理回测存档；下次保存设置时，原来的文件会改名保留，上限和保留的回测存档都要重新设置"),
         }],
         damaged: true,
         ..Loaded::default()
@@ -181,11 +181,15 @@ pub fn load(home: &Path) -> Result<Loaded, Closed> {
 }
 
 /// Write home's settings as change leaves them. A file that is no JSON object is kept beside the new one
-/// (files::Prepared::put_beside_damaged): what the user pinned may still be read in it.
+/// (files::Prepared::put_beside_damaged): what the user pinned may still be read in it. The new one has no limit until
+/// the user sets it, so that no run goes that was pinned.
 pub fn change(home: &Path, now: &str, change: impl FnOnce(&mut Settings)) -> Result<(), NotChanged> {
     load(home)?; // refused before a lock file is made
     let _lock = lock(home, now)?;
     let mut found = load(home)?;
+    if found.damaged {
+        found.settings.set(LIMIT, PyValue::Null); // unless change sets it
+    }
     change(&mut found.settings);
     let prepared = files::prepare(&home.join(FILE), found.settings.text().as_bytes())?;
     match found.damaged {
@@ -234,6 +238,12 @@ fn object(bytes: &[u8]) -> Result<Loaded, String> {
 fn problem(key: &str, value: &PyValue) -> Option<Problem> {
     let (what, default, hint) = match key {
         LIMIT => match limit(value).err()? {
+            what if matches!(value, PyValue::Null) => (
+                what,
+                "2.0",
+                "原来的 settings.json 读不出来，已经改名保留，上限和保留的回测存档都要重新设置：请先把要留的回测重新保留，再设置一次上限；\
+                 在那以前不清理回测存档",
+            ),
             what @ TOO_LARGE => (
                 what,
                 "2.0",

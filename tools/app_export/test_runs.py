@@ -133,6 +133,17 @@ def test_app_settings_that_do_not_read_are_not_written_over(made, home, app):
     assert first in found["said"]
 
 
+def test_a_limit_the_app_waits_for_is_not_filled_in(made, home, app):
+    """The App writes null after its settings.json was damaged, and cleans up no run until the user sets a limit."""
+    first, second = (run.id for run in made[1][:2])
+    settings.change(home, lambda now: {"pinned_runs": (first,), "runs_limit_gb": 5})
+    waiting = json.dumps({"runs_limit_gb": None, "pinned_runs": [second]})
+    (app / "settings.json").write_text(waiting, "utf-8")
+    said = _put(home, app)["said"]
+    assert (app / "settings.json").read_text("utf-8") == waiting
+    assert first in said and "5 GB" in said
+
+
 def test_a_run_from_before_names_were_noted_gets_the_name_of_its_version_while_that_is_kept(made, home, app):
     kept, (run, _) = made
     shutil.copytree(kept / "manifests", home / "manifests")
