@@ -14,7 +14,7 @@ import { WarningNote } from "../../components/WarningText";
 import { pct } from "../../format";
 import { useLabels } from "../../labels";
 import { href, type Route } from "../../router";
-import { unreadableName, unreadableOf } from "../../strategy/unreadable";
+import { byNewer, countOf, unreadableName, unreadableOf } from "../../strategy/unreadable";
 import { tx } from "../../text";
 import { useUi } from "../../ui";
 import { stepName } from "../strategy/Preview";
@@ -65,7 +65,7 @@ export function PicksPage({ route }: { route: PicksRoute }) {
   const unlisted = archivedIn
     ? tx.archivedOption(archivedIn.name)
     : unreadableIn
-      ? tx.unreadable.option(unreadableName(unreadableIn))
+      ? tx.unreadable.option(unreadableName(unreadableIn), byNewer(unreadableIn))
       : list.isPending
         ? tx.app.loading
         : list.isError
@@ -108,7 +108,7 @@ export function PicksPage({ route }: { route: PicksRoute }) {
         <StatusBar />
         <section className="card" aria-label="选股设置">
           <div className="empty">
-            <span>{unreadable.length > 0 ? tx.unreadable.all : "还没有策略。先在策略页新建一个策略，这里就能看到它在某一天选出的股票。"}</span>
+            <span>{unreadable.length > 0 ? tx.unreadable.all(...countOf(unreadable)) : "还没有策略。先在策略页新建一个策略，这里就能看到它在某一天选出的股票。"}</span>
             <a className="btn push" href={unreadable.length > 0 ? href.strategy(null, true) : href.newStrategy()}>
               {unreadable.length > 0 ? tx.unreadable.why : "去策略页新建"}
             </a>

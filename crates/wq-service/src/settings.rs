@@ -146,10 +146,11 @@ mod tests {
     use std::fs;
 
     use super::*;
-    use crate::files::tests::folder;
+    use crate::files::tests::{Folder, folder};
 
-    /// The settings with a note of a way to a folder that holds data, or not yet; the note's two places.
-    fn noted(name: &str, there: bool) -> (std::path::PathBuf, [String; 2]) {
+    /// The settings with a note of a way to a folder that holds data, or not yet; the note's two places, and the folder
+    /// of them all.
+    fn noted(name: &str, there: bool) -> (std::path::PathBuf, [String; 2], Folder) {
         let base = folder(&format!("settings-{name}"));
         let places = ["old", "new"].map(|name| base.join(name).to_string_lossy().into_owned());
         if there {
@@ -163,7 +164,7 @@ mod tests {
             renamed: true,
         };
         begin_moving(&file, &moving).unwrap();
-        (file, places)
+        (file, places, base)
     }
 
     fn name_home(file: &Path, home: &str) {
@@ -176,7 +177,7 @@ mod tests {
 
     #[test]
     fn a_note_tells_of_the_data_in_use_alone() {
-        let (file, [old, new]) = noted("in-use", true);
+        let (file, [old, new], _base) = noted("in-use", true);
         name_home(&file, &old);
         assert_eq!(configured_home(&file), Some(new));
         name_home(&file, "another");
@@ -186,14 +187,14 @@ mod tests {
     /// Else the default would be taken for the user's choice.
     #[test]
     fn data_at_the_default_place_that_stays_there_is_not_named() {
-        let (file, _) = noted("default", false);
+        let (file, _, _base) = noted("default", false);
         settled(&file).unwrap();
         assert_eq!((configured_home(&file), moving(&file)), (None, None));
     }
 
     #[test]
     fn a_folder_that_is_chosen_ends_the_way_of_the_last_one() {
-        let (file, [old, _]) = noted("chosen", true);
+        let (file, [old, _], _base) = noted("chosen", true);
         use_home(&file, &old).unwrap();
         assert_eq!((configured_home(&file), moving(&file)), (Some(old), None));
     }

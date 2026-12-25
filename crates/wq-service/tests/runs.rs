@@ -7,15 +7,18 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
 use wq_core::canonical::digest;
+use wq_service::Context;
 use wq_service::json::{JsonValue, form_of};
-use wq_service::runs::{Archive, NotRead, NotSaved};
+use wq_service::runs::{Archive, Listed, NotRead, NotSaved, Seen, Summary};
 use wq_store::record_bytes;
 
 mod common;
 
-use common::folder;
+use common::{call, folder};
 
 type Parts = Vec<(&'static str, Vec<u8>)>;
+/// Files by name, each with why it does not read.
+type Others = Vec<(String, &'static str)>;
 
 fn text(value: &Value) -> Vec<u8> {
     value.to_string().into_bytes()
@@ -57,8 +60,13 @@ fn path_of(home: &Path, id: &str) -> PathBuf {
 }
 
 /// The ids that read, and the names that do not with their kind.
-fn listed(archive: &Archive) -> (Vec<String>, Vec<(String, &'static str)>) {
-    let found = archive.listed().unwrap();
+fn listed(archive: &Archive) -> (Vec<String>, Others) {
+    let (runs, others) = told(&archive.listed().unwrap());
+    (runs.into_iter().map(|(id, _)| id).collect(), others)
+}
+
+/// The runs that read, each with the time it was made, and the files that do not with their kind.
+fn told(found: &Listed) -> (Vec<(String, String)>, Others) {
     let kind = |why: &NotRead| match why {
         NotRead::Unknown(_) => "unknown",
         NotRead::Damaged(..) => "damaged",
@@ -66,9 +74,12 @@ fn listed(archive: &Archive) -> (Vec<String>, Vec<(String, &'static str)>) {
         NotRead::Misnamed(_) => "misnamed",
         NotRead::Closed(_) => "closed",
     };
-    let runs = found.runs.iter().map(|run| run.about.id.clone()).collect();
+    let runs = found
+        .runs
+        .iter()
+        .map(|run| (run.about.id.clone(), run.made.created_at.clone()));
     let others = found.unreadable.iter().map(|file| (file.file.clone(), kind(&file.why)));
-    (runs, others.collect())
+    (runs.collect(), others.collect())
 }
 
 #[test]
@@ -118,6 +129,7 @@ fn runs_are_listed_oldest_first_and_each_other_file_with_why_it_does_not_read() 
         fs::write(file(name), bytes).unwrap();
     }
     fs::create_dir(file("0123456789abcdef")).unwrap(); // Python's
+    fs::create_dir(file("0000000000000006.wqrun")).unwrap();
     let mut others = vec![
         ("0000000000000001.wqrun".to_string(), "damaged"),
         ("0000000000000002.wqrun".to_string(), "newer"),
@@ -148,6 +160,25 @@ fn a_run_the_system_does_not_let_be_read_is_told_as_closed() {
     assert_eq!(listed(&archive), (vec![], vec![(format!("{id}.wqrun"), "closed")]));
     assert_eq!(archive.listed().unwrap().bytes(), fs::metadata(&path).unwrap().len());
     assert!(matches!(archive.open(&id), Err(NotRead::Closed(_))));
+}
+
+/// Neither its length nor its time tells that it reads by now.
+#[cfg(unix)]
+#[test]
+fn a_run_the_system_lets_be_read_again_is_listed_at_once() {
+    use std::os::unix::fs::PermissionsExt;
+    let (home, seen) = (folder("runs-reopened"), Seen::new());
+    let archive = Archive::new(&home);
+    write_at(&home, 1, 5, 9, SystemTime::now() - HOUR);
+    let list = || {
+        let (runs, others) = told(&archive.listed_again(&seen, SystemTime::now()).unwrap());
+        (runs.len(), others.iter().map(|(_, why)| *why).collect::<Vec<_>>())
+    };
+    let set_mode = |mode| fs::set_permissions(home.join("runs"), fs::Permissions::from_mode(mode)).unwrap();
+    set_mode(0o444); // it tells the names, and nothing of the files
+    let closed = list();
+    set_mode(0o755); // before any check: the next run of this test empties the folder
+    assert_eq!((closed, list()), ((0, vec!["closed"]), (1, vec![])));
 }
 
 /// An id is 16 lowercase hexadecimal digits: another name leads to no file, though there is one, in the folder or out
@@ -313,4 +344,129 @@ fn a_run_reads_whatever_number_or_depth_its_strategy_has() {
         archive.save(&id, &parts).unwrap();
         assert!(archive.open(&id).is_ok(), "{:?}", archive.open(&id).err());
     }
+}
+
+/// Write the record n, made on that day, as if at that time; its length depends on bytes only.
+fn write_at(home: &Path, n: u32, day: u32, bytes: usize, time: SystemTime) {
+    let (id, parts) = run(n, day, bytes);
+    fs::create_dir_all(home.join("runs")).unwrap();
+    fs::write(path_of(home, &id), record_bytes(&parts).unwrap()).unwrap();
+    set_time(&path_of(home, &id), time);
+}
+
+fn set_time(path: &Path, time: SystemTime) {
+    File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+}
+
+const HOUR: Duration = Duration::from_secs(60 * 60);
+
+/// Shown by a file changed with its length and time kept, which nothing but another program does: the list has what
+/// it read before, and all that opens the run, or deletes the oldest ones, reads the file.
+#[test]
+fn a_file_with_the_same_length_and_time_is_not_read_again_for_the_list_only() {
+    let home = folder("runs-seen");
+    let archive = Archive::new(&home);
+    let old = SystemTime::now() - HOUR;
+    let context = Context {
+        home: Some(home.clone()),
+        ..Context::default()
+    };
+    let days = || {
+        let answer = call(&context, "runs_list", &json!({}));
+        let rows = answer["rows"].as_array().unwrap().clone();
+        rows.iter().map(|row| row["created_at"].clone()).collect::<Vec<_>>()
+    };
+    let id = run(1, 5, 9).0;
+    let made = |run: &Summary| run.made.created_at.clone();
+    let read = || {
+        let opened = made(&archive.open(&id).unwrap().summary);
+        [opened, made(&archive.listed().unwrap().runs[0])]
+    };
+    let (before, after) = ("2026-01-06T00:00:00+00:00", "2026-01-08T00:00:00+00:00");
+    write_at(&home, 1, 5, 9, old);
+    assert_eq!((days(), read()), (vec![json!(before)], [before; 2].map(String::from)));
+    write_at(&home, 1, 7, 9, old);
+    assert_eq!((days(), read()), (vec![json!(before)], [after; 2].map(String::from)));
+}
+
+#[test]
+fn a_file_written_moments_ago_is_read_again() {
+    let home = folder("runs-fresh");
+    let archive = Archive::new(&home);
+    let written = SystemTime::now() - HOUR;
+    let made = |seen: &Seen, now: SystemTime| told(&archive.listed_again(seen, now).unwrap()).0[0].1.clone();
+    for (after, read_again) in [(-1, true), (1, true), (2, true), (60, false)] {
+        let seen = Seen::new();
+        let now = match after {
+            -1 => written - HOUR, // the clock was set back, or the drive's is ahead
+            after => written + Duration::from_secs(after as u64),
+        };
+        write_at(&home, 1, 5, 9, written);
+        let first = made(&seen, now);
+        write_at(&home, 1, 7, 9, written);
+        assert_eq!(made(&seen, now) != first, read_again, "{after} seconds after");
+    }
+}
+
+#[test]
+fn a_record_of_one_data_root_is_not_taken_for_another_s() {
+    let seen = Seen::new();
+    let written = SystemTime::now() - HOUR;
+    for (name, day) in [("runs-one", 5), ("runs-other", 7)] {
+        let home = folder(name);
+        write_at(&home, 1, day, 9, written);
+        let listed = Archive::new(&home).listed_again(&seen, SystemTime::now()).unwrap();
+        let made = format!("2026-01-{:02}T00:00:00+00:00", day + 1);
+        assert_eq!(listed.runs[0].made.created_at, made, "{name}");
+    }
+}
+
+/// Whatever became of the files since.
+#[test]
+fn the_list_of_seen_records_is_that_of_every_file_read() {
+    let home = folder("runs-changing");
+    let archive = Archive::new(&home);
+    let seen = Seen::new();
+    let base = SystemTime::now() - 1000 * HOUR;
+    let mut random = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut below = |n: u64| {
+        random ^= random << 13;
+        random ^= random >> 7;
+        random ^= random << 17;
+        random % n
+    };
+    let mut lengths = [0; 6];
+    let mut not_empty = 0;
+    for step in 0..600_u32 {
+        let (n, day) = (below(6) as usize, below(28) as u32);
+        let path = path_of(&home, &run(n as u32, 0, 0).0);
+        let later = base + step * Duration::from_secs(1);
+        match below(5) {
+            // another record of the run, at another time
+            0 | 1 => write_at(&home, n as u32, day, lengths[n], later),
+            // or of another length, at any time
+            2 => {
+                lengths[n] += 8;
+                let time = fs::metadata(&path).and_then(|about| about.modified()).unwrap_or(later);
+                write_at(&home, n as u32, day, lengths[n], time);
+            }
+            // damaged, its length kept
+            3 if path.exists() => {
+                let mut bytes = fs::read(&path).unwrap();
+                bytes[70] ^= 1;
+                fs::write(&path, bytes).unwrap();
+                set_time(&path, later);
+            }
+            _ => drop(fs::remove_file(&path)),
+        }
+        let found = told(&archive.listed_again(&seen, SystemTime::now()).unwrap());
+        assert_eq!(found, told(&archive.listed().unwrap()), "after step {step}");
+        not_empty += usize::from(!found.0.is_empty() && !found.1.is_empty());
+    }
+    assert!(not_empty > 100, "{not_empty}");
 }

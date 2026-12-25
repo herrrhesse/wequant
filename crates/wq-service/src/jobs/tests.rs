@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Barrier, Mutex, mpsc};
 
@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::record::KEPT;
 use super::*;
 use crate::call_in;
-use crate::files::tests::folder;
+use crate::files::tests::{Folder, folder};
 use crate::models::SetupSaveRequest;
 
 type Run = fn(JsonValue, &Context) -> Result<String, ErrorBody>;
@@ -97,7 +97,7 @@ fn app(base: &Path, patience: (u64, u64)) -> Context {
 }
 
 /// The App in a folder of the test's own.
-fn fresh(name: &str) -> (PathBuf, Context) {
+fn fresh(name: &str) -> (Folder, Context) {
     let base = folder(name);
     let app = app(&base, (5_000, 5_000));
     (base, app)
@@ -192,7 +192,7 @@ fn a_job_works_on_the_data_root_in_use_when_it_was_started() {
 /// The result is the operation's text as it is, its keys in its order.
 #[test]
 fn a_result_is_the_text_its_operation_gives() {
-    let (_, app) = fresh("jobs-text");
+    let (_base, app) = fresh("jobs-text");
     let id = start(&app, "data_update");
     ended(&app, id);
     let (text, _) = crate::call_text(&app, "jobs_result", json!({"id": id}));
@@ -202,7 +202,7 @@ fn a_result_is_the_text_its_operation_gives() {
 
 #[test]
 fn jobs_run_one_at_a_time_and_the_others_wait_numbered_in_the_order_they_came() {
-    let (_, app) = fresh("jobs-order");
+    let (_base, app) = fresh("jobs-order");
     let ids = [(); 3].map(|()| start(&app, "data_build"));
     at(&app, 1, "build_stocks");
     let row = |id, state: &str, position| (id, state.to_string(), position);
@@ -228,7 +228,7 @@ fn jobs_run_one_at_a_time_and_the_others_wait_numbered_in_the_order_they_came() 
 
 #[test]
 fn a_running_job_that_is_cancelled_says_so_until_it_has_stopped() {
-    let (_, app) = fresh("jobs-cancel");
+    let (_base, app) = fresh("jobs-cancel");
     let id = start(&app, "data_backfill");
     at(&app, id, "build_merge");
     assert_eq!(outcome(&cancel(&app, id)), ("running", "cancelling"));
@@ -240,7 +240,7 @@ fn a_running_job_that_is_cancelled_says_so_until_it_has_stopped() {
 /// A page that cancels a build may start the next one at once.
 #[test]
 fn a_job_started_while_a_cancelled_one_still_stops_waits_for_it() {
-    let (_, app) = fresh("jobs-again");
+    let (_base, app) = fresh("jobs-again");
     let slow = start(&app, "data_backfill");
     at(&app, slow, "build_merge");
     cancel(&app, slow);
@@ -253,7 +253,7 @@ fn a_job_started_while_a_cancelled_one_still_stops_waits_for_it() {
 
 #[test]
 fn a_queued_job_that_is_cancelled_never_starts() {
-    let (_, app) = fresh("jobs-never");
+    let (_base, app) = fresh("jobs-never");
     let (first, second) = (start(&app, "data_build"), start(&app, "data_update"));
     let job = cancel(&app, second);
     assert_eq!(
@@ -267,7 +267,7 @@ fn a_queued_job_that_is_cancelled_never_starts() {
 
 #[test]
 fn only_a_job_that_succeeds_ends_with_all_of_it_done() {
-    let (_, app) = fresh("jobs-fraction");
+    let (_base, app) = fresh("jobs-fraction");
     let cancelled = start(&app, "data_build");
     at(&app, cancelled, "build_stocks");
     cancel(&app, cancelled);
@@ -279,7 +279,7 @@ fn only_a_job_that_succeeds_ends_with_all_of_it_done() {
 
 #[test]
 fn a_failed_job_answers_as_its_operation_does_and_says_why() {
-    let (_, app) = fresh("jobs-failed");
+    let (_base, app) = fresh("jobs-failed");
     let id = start(&app, "backtest");
     let job = ended(&app, id);
     assert_eq!(
@@ -292,7 +292,7 @@ fn a_failed_job_answers_as_its_operation_does_and_says_why() {
 
 #[test]
 fn a_job_whose_operation_panics_fails_and_the_next_one_runs() {
-    let (_, app) = fresh("jobs-panic");
+    let (_base, app) = fresh("jobs-panic");
     let app = unnamed(app);
     let (id, next) = (start(&app, "data_relocate"), start(&app, "data_update"));
     let job = ended(&app, id);
@@ -306,7 +306,7 @@ fn a_job_whose_operation_panics_fails_and_the_next_one_runs() {
 
 #[test]
 fn an_unfinished_job_has_no_result_and_an_unknown_one_is_named() {
-    let (_, app) = fresh("jobs-none");
+    let (_base, app) = fresh("jobs-none");
     let id = start(&app, "data_build");
     assert_eq!(code(call_in(&app, "jobs_result", json!({"id": id}))), "job_unfinished");
     for operation in ["jobs_show", "jobs_cancel", "jobs_result"] {
@@ -382,7 +382,7 @@ fn without_a_queue_there_are_no_jobs() {
 
 #[test]
 fn closing_interrupts_every_job_and_takes_no_more() {
-    let (_, app) = fresh("jobs-closing");
+    let (_base, app) = fresh("jobs-closing");
     let (running, queued) = (start(&app, "data_build"), start(&app, "data_update"));
     at(&app, running, "build_stocks");
     assert_eq!(queue(&app).unfinished().len(), 2);
@@ -408,7 +408,7 @@ fn a_job_can_be_cancelled_until_it_writes_a_version_or_is_to_stop() {
             heard.lock().unwrap().push(job.clone());
         }
     }));
-    let (_, app) = fresh("jobs-cancellable");
+    let (_base, app) = fresh("jobs-cancellable");
     let waits = start(&app, "data_build");
     let writes = queue(&app).submit(&COMMITS, Object::new(), app.clone(), "cancellable".into());
     let writes = writes.unwrap().id;
@@ -452,6 +452,7 @@ fn closing_gives_up_on_a_job_that_does_not_stop_in_time() {
     let asked = Instant::now();
     assert!(!queue(&app).stop_all());
     assert!(asked.elapsed() < Duration::from_millis(900), "{:?}", asked.elapsed());
+    ended(&app, id); // until then it writes in the folder
 }
 
 #[test]
@@ -463,16 +464,17 @@ fn closing_waits_no_longer_for_a_job_that_goes_on_after_its_version() {
     });
     let base = folder("jobs-after-commit");
     let app = app(&base, (50, 5_000));
-    let job = queue(&app).submit(&GOES_ON, Object::new(), app.clone(), "data".into());
-    at(&app, job.unwrap().id, "own_commit");
+    let id = submit(&app, &GOES_ON);
+    at(&app, id, "own_commit");
     let asked = Instant::now();
     assert!(!queue(&app).stop_all());
     assert!(asked.elapsed() < Duration::from_millis(1_100), "{:?}", asked.elapsed());
+    ended(&app, id); // until then it writes in the folder
 }
 
 #[test]
 fn a_job_that_was_cancelled_stays_so_when_the_app_closes() {
-    let (_, app) = fresh("jobs-cancel-close");
+    let (_base, app) = fresh("jobs-cancel-close");
     let id = start(&app, "data_backfill");
     at(&app, id, "build_merge");
     cancel(&app, id);
@@ -482,7 +484,7 @@ fn a_job_that_was_cancelled_stays_so_when_the_app_closes() {
 
 #[test]
 fn a_job_that_is_to_stop_writes_no_version() {
-    let (_, app) = fresh("jobs-no-commit");
+    let (_base, app) = fresh("jobs-no-commit");
     static STARTED: Mutex<Option<mpsc::Sender<bool>>> = Mutex::new(None);
     static LATE: Operation = operation("backtest", |_, context| {
         let stopped = context.progress.wait(Duration::from_secs(60)).is_err();
@@ -516,7 +518,7 @@ fn cancel_running(app: &Context, id: i64) {
 
 #[test]
 fn an_idle_queue_closes_for_an_update_and_opens_again() {
-    let (_, app) = fresh("jobs-idle");
+    let (_base, app) = fresh("jobs-idle");
     let id = start(&app, "data_build");
     assert!(!queue(&app).close_if_idle());
     cancel(&app, id);
@@ -530,6 +532,7 @@ fn an_idle_queue_closes_for_an_update_and_opens_again() {
     );
     queue(&app).reopen();
     assert_eq!(start(&app, "data_update"), 3);
+    ended(&app, 3);
 }
 
 /// The record of a job, as a WeQuant that was killed leaves it.
@@ -690,7 +693,7 @@ fn a_result_is_kept_while_the_app_is_open_and_after_that_its_file_has_to_read() 
 
 #[test]
 fn a_stage_says_how_far_it_is_and_how_long_it_takes() {
-    let (_, app) = fresh("jobs-stage");
+    let (_base, app) = fresh("jobs-stage");
     let id = start(&app, "data_build");
     let job = at(&app, id, "build_stocks");
     assert_eq!((&job["fraction"], &job["eta_seconds"]), (&json!(0.25), &json!(30.0)));
@@ -775,7 +778,7 @@ fn a_start_waits_while_another_wequant_marks_interrupted_jobs() {
             thread::sleep(Duration::from_millis(100));
             drop(marking);
         });
-        start(&app, "data_update");
+        ended(&app, start(&app, "data_update"));
     });
 }
 
@@ -792,7 +795,7 @@ fn a_start_that_fails_does_not_keep_another_wequant_out() {
     let refused = call_in(&app, "jobs_start", json!({"kind": "data_update"}));
     mode(0o755);
     if refused.is_err() {
-        start(&other, "data_update"); // root writes anywhere
+        ended(&other, start(&other, "data_update")); // root writes anywhere
     }
 }
 
@@ -802,7 +805,7 @@ fn busy() -> ErrorBody {
 
 #[test]
 fn a_job_started_while_an_operation_has_the_queue_runs_after_it() {
-    let (_, app) = fresh("jobs-between");
+    let (_base, app) = fresh("jobs-between");
     let between = queue(&app).between_jobs(busy).unwrap();
     let (first, second) = (start(&app, "data_update"), start(&app, "data_update"));
     thread::sleep(Duration::from_millis(200));
@@ -858,7 +861,7 @@ fn an_operation_has_the_queue_only_while_there_is_no_job() {
 fn closing_waits_for_the_operation_that_has_the_queue_and_that_hears_it() {
     let ways: [fn(&Queue) -> bool; 2] = [Queue::stop_all, Queue::close_if_idle];
     for (n, close) in ways.into_iter().enumerate() {
-        let (_, app) = fresh(&format!("jobs-between-closing-{n}"));
+        let (_base, app) = fresh(&format!("jobs-between-closing-{n}"));
         let between = queue(&app).between_jobs(busy).unwrap();
         thread::scope(|scope| {
             let ended = scope.spawn(|| {
@@ -962,11 +965,11 @@ fn submit(app: &Context, operation: &'static Operation) -> i64 {
 }
 
 /// The App and a job that adds history, half done, in a folder of the test's own.
-fn adding_history(name: &str) -> (PathBuf, Context, i64) {
+fn adding_history(name: &str) -> (Folder, Context, i64) {
     let (base, app) = fresh(name);
     let id = submit(&app, &EXTENDS);
     until(&app, id, |job| job["fraction"] == 0.5);
-    (base.join("data"), app, id)
+    (base, app, id)
 }
 
 /// Every change of the job is heard: it never starts anew, and what the next run does is the rest of its progress.
@@ -980,7 +983,7 @@ fn history_gives_way_to_an_update_and_goes_on_after_it_where_it_was() {
             heard.lock().unwrap().push(job.clone());
         }
     }));
-    let (_, app) = fresh("jobs-gives-way");
+    let (_base, app) = fresh("jobs-gives-way");
     let history = queue(&app).submit(&EXTENDS, Object::new(), app.clone(), "told".into());
     let id = history.unwrap().id;
     until(&app, id, |job| job["fraction"] == 0.5);
@@ -1016,7 +1019,7 @@ fn history_gives_way_to_an_update_and_goes_on_after_it_where_it_was() {
 
 #[test]
 fn a_job_that_goes_on_started_when_it_first_did() {
-    let (_, app) = fresh("jobs-first-start");
+    let (_base, app) = fresh("jobs-first-start");
     let live = Live::default();
     let job = queue(&app).first_record(&live, "data_extend", "data".into(), Object::new());
     let first = Some("2026-01-12T01:00:00+00:00".to_string());
@@ -1031,7 +1034,7 @@ fn a_job_that_goes_on_started_when_it_first_did() {
 /// By number it would be the first.
 #[test]
 fn history_that_waits_is_listed_behind_the_updates_it_waits_for() {
-    let (_, app, history) = adding_history("jobs-way-listed");
+    let (_base, app, history) = adding_history("jobs-way-listed");
     let updates = [(); 2].map(|()| submit(&app, &UPDATES));
     until(&app, updates[0], |job| job["state"] == "running");
     let expected = [
@@ -1046,10 +1049,10 @@ fn history_that_waits_is_listed_behind_the_updates_it_waits_for() {
 /// Another WeQuant reads the records alone.
 #[test]
 fn the_record_of_history_that_gave_way_says_that_it_waits() {
-    let (runs, app, id) = adding_history("jobs-way-record");
+    let (base, app, id) = adding_history("jobs-way-record");
     submit(&app, &UPDATES);
     until(&app, id, |job| job["state"] == "queued");
-    let record = fs::read(runs.with_file_name(format!("jobs/{id}.json"))).unwrap();
+    let record = fs::read(base.join(format!("jobs/{id}.json"))).unwrap();
     let record: Value = serde_json::from_slice(&record).unwrap();
     assert_eq!(outcome(&record), ("queued", "giving_way"));
     queue(&app).stop_all();
@@ -1057,7 +1060,7 @@ fn the_record_of_history_that_gave_way_says_that_it_waits() {
 
 #[test]
 fn history_goes_on_after_the_last_of_several_updates() {
-    let (runs, app, id) = adding_history("jobs-two-updates");
+    let (base, app, id) = adding_history("jobs-two-updates");
     let updates = [(); 2].map(|()| start(&app, "data_update"));
     let row = |id, state: &str, position| (id, state.to_string(), position);
     let waiting = [
@@ -1069,12 +1072,12 @@ fn history_goes_on_after_the_last_of_several_updates() {
     ended(&app, id);
     let ends = [updates[0], updates[1], id].map(|id| show(&app, id)["ended_at"].as_str().unwrap().to_string());
     assert!(ends.is_sorted(), "{ends:?}");
-    assert_eq!(runs_of(&runs), 2);
+    assert_eq!(runs_of(&base.join("data")), 2);
 }
 
 #[test]
 fn an_update_goes_ahead_of_waiting_history_and_of_no_other_job() {
-    let (_, app) = fresh("jobs-ahead");
+    let (_base, app) = fresh("jobs-ahead");
     let app = unnamed(app);
     let build = start(&app, "data_build");
     at(&app, build, "build_stocks");
@@ -1096,7 +1099,7 @@ fn an_update_goes_ahead_of_waiting_history_and_of_no_other_job() {
 #[test]
 fn history_that_gives_way_and_is_cancelled_does_not_go_on() {
     for waits in [false, true] {
-        let (runs, app, id) = adding_history(&format!("jobs-way-cancelled-{waits}"));
+        let (base, app, id) = adding_history(&format!("jobs-way-cancelled-{waits}"));
         let update = submit(&app, &UPDATES);
         if waits {
             until(&app, id, |job| job["state"] == "queued");
@@ -1111,14 +1114,14 @@ fn history_that_gives_way_and_is_cancelled_does_not_go_on() {
         assert_eq!(at(&app, update, "start")["state"], "running");
         cancel(&app, update);
         ended(&app, update);
-        assert_eq!(runs_of(&runs), 1);
+        assert_eq!(runs_of(&base.join("data")), 1);
     }
 }
 
 #[test]
 fn closing_interrupts_history_that_gives_way_and_it_can_go_on() {
     for waits in [false, true] {
-        let (runs, app, id) = adding_history(&format!("jobs-way-closed-{waits}"));
+        let (base, app, id) = adding_history(&format!("jobs-way-closed-{waits}"));
         submit(&app, &UPDATES);
         if waits {
             until(&app, id, |job| job["state"] == "queued");
@@ -1127,7 +1130,7 @@ fn closing_interrupts_history_that_gives_way_and_it_can_go_on() {
         let job = show(&app, id);
         assert_eq!(outcome(&job), ("cancelled", "interrupted"));
         assert_ne!(job["params"]["more"], "");
-        assert_eq!(runs_of(&runs), 1);
+        assert_eq!(runs_of(&base.join("data")), 1);
     }
 }
 
@@ -1138,7 +1141,7 @@ fn history_does_not_go_on_after_an_update_that_bars_it() {
         context.progress.bar(failure_of_a_backtest());
         Ok("{}".into())
     });
-    let (runs, app, id) = adding_history("jobs-barred");
+    let (base, app, id) = adding_history("jobs-barred");
     let (other, last) = (submit(&app, &EXTENDS), start(&app, "data_build"));
     let update = submit(&app, &BARS);
     for history in [id, other] {
@@ -1148,7 +1151,7 @@ fn history_does_not_go_on_after_an_update_that_bars_it() {
     }
     assert_eq!(show(&app, update)["state"], "succeeded");
     at(&app, last, "build_stocks");
-    assert_eq!(runs_of(&runs), 1);
+    assert_eq!(runs_of(&base.join("data")), 1);
     queue(&app).stop_all();
 }
 
@@ -1159,7 +1162,7 @@ fn history_that_is_all_there_before_it_could_stop_is_done() {
         let _ = context.progress.wait(Duration::from_secs(60));
         Ok("{}".into())
     });
-    let (_, app) = fresh("jobs-way-done");
+    let (_base, app) = fresh("jobs-way-done");
     let id = submit(&app, &LAST_PIECE);
     at(&app, id, "build_merge");
     let update = start(&app, "data_update");

@@ -26,6 +26,25 @@ export const st = {
   newOne: "新建",
   // A saved strategy that does not open: the heading over the backend's reason.
   openFailed: "打不开这个策略",
+  // Where its newest version does not open and others do; newer: a newer WeQuant saved that one, which is not damaged.
+  older: {
+    can: (newer: boolean) =>
+      newer
+        ? "也可以先用以前保存的版本：在修改历史里选一个。保存以后，这个策略就用它，更新版本存的那一版不会动。"
+        : "以前保存的版本还能打开：在修改历史里选一个，保存以后就接着用它。",
+    // asCopy: only a newer WeQuant opens this strategy, so nothing can be saved in it here.
+    left: (asCopy: boolean) => `上次在编辑页里的内容也还留着，可以接着编辑，${asCopy ? "再用「另存为」存成新的策略" : "保存以后就是新的一版"}。`,
+    goOn: "接着编辑",
+    of: (at: string) => `${at} 保存的版本`,
+    open: "打开这一版",
+    ask: "上次在编辑页里的内容还没有保存，打开这一版会换掉它。",
+    yes: "换掉，打开这一版",
+    no: "不换",
+    opened: (at: string) => `打开的是 ${at} 保存的版本，还没有保存。保存以后，这个策略就用它；打不开的那一版不会动。`,
+    noted: "还没有保存的版本",
+    resumed: (asCopy: boolean) =>
+      `这是上次在编辑页里的内容，还没有保存。${asCopy ? "这个策略要更新 WeQuant 以后才能改，现在请用「另存为」存成新的策略。" : "保存以后，这个策略就用它；打不开的那一版不会动。"}`,
+  },
   listUnread: "已保存的策略没有读出来，所以没有打开任何一个。",
   backtest: "回测",
   backtestTitle: "打开回测页，用当前策略设置日期和资金后开始回测",
@@ -318,6 +337,8 @@ export const st = {
     runsUnread: "回测记录没有读出来，不知道这些策略最近的回测。",
     unreadableLabel: "读不出来的策略",
     unreadable: (n: number) => `有 ${n} 个策略读不出来，文件还在，没有被删除`,
+    newerLabel: "更新版本的 WeQuant 保存的策略",
+    newer: (n: number) => `有 ${n} 个策略是更新版本的 WeQuant 保存的，没有坏，更新 WeQuant 以后就能看`,
   },
   // Strategy files (F12, S4.10): exporting several, importing with a preview, one of several into the code window.
   files: {
@@ -346,7 +367,7 @@ export const st = {
     errors: (n: number) => `${n} 个错误`,
     renamed: (name: string) => `已有同名，改为 ${name}`,
     nameTaken: "已有同名，导入时会加编号",
-    nameTakenUnreadable: "已有同名，那个策略现在读不出来",
+    nameTakenUnreadable: (newer: boolean) => (newer ? "已有同名，那个策略要更新 WeQuant 才能看" : "已有同名，那个策略现在读不出来"),
     inLibrary: (names: string) => `库里已经有：${names}`,
     at: (line: number, col: number) => `第 ${line} 行第 ${col} 列`,
     openInCode: "在代码窗口打开",

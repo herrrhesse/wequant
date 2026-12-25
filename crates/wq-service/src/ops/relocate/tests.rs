@@ -16,7 +16,7 @@ use wq_store::relocate::MARK;
 use wq_store::version::{Manifest, VERSION_FORMAT};
 
 use super::*;
-use crate::files::tests::{REFUSED, folder};
+use crate::files::tests::{Folder, REFUSED, folder};
 use crate::jobs::gate::SAVES;
 use crate::jobs::tests::LISTENS;
 use crate::json::JsonValue;
@@ -63,7 +63,7 @@ const HOWS: [How; 3] = [How::Renamed, How::Copied, How::Moved];
 
 /// The App of one user: its settings, the data root it was given at first, and the place this goes to.
 struct World {
-    base: PathBuf,
+    base: Folder,
     whole: BTreeMap<PathBuf, Vec<u8>>,
 }
 
@@ -718,7 +718,7 @@ fn what_stops_it_at_the_last_moment_leaves_no_note() {
     for how in [How::Copied, How::Moved] {
         let world = World::new("last-moment");
         let (app, linked) = (world.open(), world.from().join("strategies"));
-        let (base, link) = (world.base.clone(), linked.clone());
+        let (base, link) = (world.base.to_path_buf(), linked.clone());
         MEANWHILE.set(Some(Box::new(move || {
             let _ = std::os::unix::fs::symlink(&base, &link);
         })));
@@ -1025,10 +1025,10 @@ fn while_another_wequant_has_jobs_its_switch_is_left_to_it() {
 fn another_folder_is_not_chosen_while_the_one_in_use_is_to_go_somewhere_else() {
     let world = World::new("chosen");
     let app = world.open_with(find);
-    let other = World::new("other").from();
+    let other = World::new("other");
     let first = queued(&app, "data_build");
     let moves = world.start(&app, How::Copied);
-    let choose = || call_in(&app, "data_use_home", json!({"path": other}));
+    let choose = || call_in(&app, "data_use_home", json!({"path": other.from()}));
     assert_eq!(code(&choose().unwrap_err()), "store_busy");
     call_in(&app, "jobs_cancel", json!({"id": moves})).unwrap();
     assert_eq!(choose().unwrap()["previous"], json!(world.from()));
@@ -1142,7 +1142,7 @@ fn a_place_that_cannot_take_the_data_is_refused_with_why() {
     let whose = shown(&another.from());
     let cases = [
         (from.join("inside"), "inside", vec![]),
-        (base.clone(), "inside", vec![]),
+        (base.to_path_buf(), "inside", vec![]),
         (base.join("notes"), "not_empty", vec![]),
         (base.join("file"), "not_empty", vec![]),
         (another.from(), "not_empty", vec!["2026-12-11", "直接改用"]),
@@ -1231,7 +1231,7 @@ fn a_file_that_does_not_read_or_a_link_stops_it_and_is_named() {
     }
     may_read(0o644);
     let link = world.from().join("raw/linked");
-    symlink(&world.base, &link).unwrap();
+    symlink(&*world.base, &link).unwrap();
     refused(How::Copied, "outside_data_root", &link);
     fs::remove_file(&link).unwrap();
     let real = world.base.join("real");

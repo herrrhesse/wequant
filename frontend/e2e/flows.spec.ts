@@ -862,7 +862,7 @@ test.describe("a saved strategy that does not open", () => {
     // Python's answer for a version file changed by hand; the App's for a strategy a newer WeQuant saved.
     const changed = { code: "hash_mismatch", message: `${saved.id}@1 was changed after it was saved: its hash is no longer 0123456789abcdef`, loc: [], path: [], position: null, hint: null };
     const newer = `${saved.id} was saved by a newer WeQuant: its meta.json has format 2, this version reads format 1; update WeQuant to read it`;
-    const newerDetail = { code: "bad_file", message: newer, loc: ["id"], path: [], position: null, hint: "这个策略是用更新版本的 WeQuant 保存的，请先把 WeQuant 更新到最新版再打开" };
+    const newerDetail = { code: "saved_by_newer", message: newer, loc: ["id"], path: [], position: null, hint: "这个策略是用更新版本的 WeQuant 保存的，它没有坏：把 WeQuant 更新到最新版就能看" };
     let detail: ErrorDetail = changed;
     await page.route("**/api/strategy_show", (route) => route.fulfill({ status: 422, json: { exit: 2, name: "USAGE", message: detail.message, detail: [detail], complete: true } }));
     await page.goto(`#/strategy?id=${saved.id}`);
@@ -2585,18 +2585,20 @@ const indeterminate = (box: Locator) => box.evaluate((x: HTMLInputElement) => x.
 /** strategy_list with the App's own field: saved strategies whose files do not read (absent when there are none). */
 const UNREADABLE = [
   { id: "s-lost", name: "读不出来的动量", code: "hash_mismatch", hint: "〔后端〕版本 1、2 的文件都读不出来。" },
-  { id: "s-newer", name: null, code: "bad_file", hint: "〔后端〕这个策略是用更新版本的 WeQuant 保存的。" },
+  { id: "s-newer", name: null, code: "saved_by_newer", hint: "〔后端〕这个策略是用更新版本的 WeQuant 保存的，它没有坏。" },
 ];
 
-test("我的策略: strategies whose files do not read are named under the list with the backend's reason and no buttons; with none, nothing is said", async ({ page, request }) => {
+test("我的策略: strategies whose files do not read are named under the list with the backend's reason and no buttons, those a newer WeQuant saved apart as not damaged; with none, nothing is said", async ({ page, request }) => {
   const saved = await (await request.post("api/strategy_save", { data: { strategy: spec, name: `e2e-unreadable-${STAMP}` } })).json();
   const list = listRegion(page);
   const block = page.getByRole("region", { name: "读不出来的策略" });
+  const newer = page.getByRole("region", { name: "更新版本的 WeQuant 保存的策略" });
   const row = list.locator(".strategy-item", { hasText: saved.name });
   // The answer as it is, without the field.
   await page.goto("#/strategy?view=list");
   await expect(row).toBeVisible();
   await expect(block).toHaveCount(0);
+  await expect(newer).toHaveCount(0);
   await expect(page.getByText("读不出来")).toHaveCount(0);
   // With the field, beside the strategies that read.
   await page.route("**/api/strategy_list", async (route) => {
@@ -2604,12 +2606,11 @@ test("我的策略: strategies whose files do not read are named under the list 
     await route.fulfill({ json: { ...body, unreadable: UNREADABLE } });
   });
   await page.reload();
-  await expect(block.getByRole("heading")).toHaveText("有 2 个策略读不出来，文件还在，没有被删除");
-  const items = block.getByRole("listitem");
-  await expect(items).toHaveCount(2);
-  await expect(items.nth(0)).toHaveText(`读不出来的动量${UNREADABLE[0]!.hint}`);
-  await expect(items.nth(1)).toHaveText(`s-newer${UNREADABLE[1]!.hint}`);
-  await expect(block.locator("a, button, input, select")).toHaveCount(0);
+  await expect(block.getByRole("heading")).toHaveText("有 1 个策略读不出来，文件还在，没有被删除");
+  await expect(block.getByRole("listitem")).toHaveText([`读不出来的动量${UNREADABLE[0]!.hint}`]);
+  await expect(newer.getByRole("heading")).toHaveText("有 1 个策略是更新版本的 WeQuant 保存的，没有坏，更新 WeQuant 以后就能看");
+  await expect(newer.getByRole("listitem")).toHaveText([`s-newer${UNREADABLE[1]!.hint}`]);
+  for (const b of [block, newer]) await expect(b.locator("a, button, input, select")).toHaveCount(0);
   // Under the list, and no part of it: neither counted nor chosen with 全选.
   await expect(row).toBeVisible();
   expect((await block.boundingBox())!.y).toBeGreaterThan((await list.locator(".list-grid").boundingBox())!.y);
@@ -2621,7 +2622,8 @@ test("我的策略: strategies whose files do not read are named under the list 
   await page.unroute("**/api/strategy_list");
   await page.route("**/api/strategy_list", (r) => r.fulfill({ json: { rows: [], unreadable: UNREADABLE } }));
   await page.reload();
-  await expect(items).toHaveCount(2);
+  await expect(block.getByRole("listitem")).toHaveCount(1);
+  await expect(newer.getByRole("listitem")).toHaveCount(1);
   await expect(page.getByText("还没有保存过策略")).toHaveCount(0);
 });
 
@@ -2651,17 +2653,17 @@ test.describe("a saved strategy whose files do not read, on the other pages", ()
   const hint = "〔后端〕这个策略的版本文件都读不出来。";
 
   /** A saved strategy left out of strategy_list as the App leaves it (with `only`, every other one too), and refused. */
-  async function unreadable(page: Page, { id, name }: { id: string; name: string }, only = false) {
+  async function unreadable(page: Page, { id, name }: { id: string; name: string }, only = false, code = "hash_mismatch") {
     await page.route("**/api/strategy_list", async (route) => {
       const body = await (await route.fetch()).json();
       const rows = only ? [] : (body.rows as { id: string }[]).filter((s) => s.id !== id);
-      await route.fulfill({ json: { ...body, rows, unreadable: [{ id, name, code: "hash_mismatch", hint }] } });
+      await route.fulfill({ json: { ...body, rows, unreadable: [{ id, name, code, hint }] } });
     });
     for (const op of ["strategy_show", "screen"])
       await page.route(`**/api/${op}`, async (route) => {
         const asked = route.request().postDataJSON() as { id?: string; saved?: { id?: string } };
         if ((asked.id ?? asked.saved?.id) !== id) return route.fallback();
-        const detail = [{ code: "hash_mismatch", message: "none of its version files can be read: 1", loc: [], path: [], position: null, hint }];
+        const detail = [{ code, message: "none of its version files can be read: 1", loc: [], path: [], position: null, hint }];
         await route.fulfill({ status: 422, json: { name: "USAGE", exit: 2, message: "refused", detail, complete: true } });
       });
   }
@@ -2694,6 +2696,33 @@ test.describe("a saved strategy whose files do not read, on the other pages", ()
     await page.goto("#/strategy");
     await expect(page.getByText("打不开这个策略")).toBeVisible();
     await expect(page.getByText(hint)).toBeVisible();
+  });
+
+  test("今日, 回测 and 选股 name one a newer WeQuant saved as needing the update, not as damaged; alone, it is said so too", async ({ page, request }) => {
+    const own = await ownStrategy(request, "e2e-newer", 5);
+    const { id, name } = own;
+    await page.route("**/api/runs_list", (r) => r.fulfill({ json: { total: 0, offset: 0, limit: 100, rows: [] } }));
+    await unreadable(page, own, false, "saved_by_newer");
+    await page.addInitScript((id) => {
+      localStorage.setItem("wequant.follow", JSON.stringify([id]));
+      localStorage.setItem("wequant.strategy.last", id);
+    }, id);
+    const shown = () => page.getByLabel("策略", { exact: true }).evaluate((x: HTMLSelectElement) => x.selectedOptions[0]?.textContent);
+    const said = `${name}（要更新 WeQuant）`;
+    await page.goto("#/");
+    await expect(page.getByRole("region", { name: "我关注的策略" }).getByText(said, { exact: true })).toBeVisible();
+    await page.goto(`#/backtest?use=${id}`);
+    await expect.poll(shown).toBe(said);
+    await page.goto(`#/picks?id=${id}`);
+    await expect.poll(shown).toBe(said);
+    await expect(page.locator("main")).not.toContainText("（读不出来）");
+    await page.unroute("**/api/strategy_list");
+    await unreadable(page, own, true, "saved_by_newer");
+    for (const [hash, block] of [["#/picks", "选股设置"], ["#/backtest", "回测结果"]] as const) {
+      await page.goto(hash);
+      await page.reload();
+      await expect(page.getByRole("region", { name: block })).toContainText("已保存的策略都是更新版本的 WeQuant 保存的，没有坏，更新 WeQuant 以后就能看。");
+    }
   });
 
   test("with no other strategy: 选股 and 回测 say that none reads and lead to 我的策略, which 策略 opens on", async ({ page }) => {
@@ -2734,12 +2763,12 @@ test("回测: a run's strategy that is not in 我的策略 any more is chosen as
   expect(await startedStrategy(page)).toBe(other);
 });
 
-test("导入: a name that a strategy whose files do not read has is said to be taken; one without a name is not compared", async ({ page }) => {
+test("导入: a name that a strategy whose files do not read has is said to be taken, by one a newer WeQuant saved as such; one without a name is not compared", async ({ page }) => {
   const [lost, free] = [`e2e-import-lost-${STAMP}`, `e2e-import-free-${STAMP}`];
   await page.route("**/api/strategy_list", async (route) => {
     const body = await (await route.fetch()).json();
     const row = { code: "hash_mismatch", hint: "〔后端〕读不出来。" };
-    await route.fulfill({ json: { ...body, unreadable: [{ ...row, id: "s-lost", name: lost }, { ...row, id: "s-nameless", name: null }] } });
+    await route.fulfill({ json: { ...body, unreadable: [{ ...row, id: "s-lost", name: lost }, { ...row, id: "s-nameless", name: null }, { ...row, id: "s-newer", name: `${lost}-新`, code: "saved_by_newer" }] } });
   });
   await page.goto("#/strategy?view=list");
   const file = JSON.stringify([{ name: lost, strategy: { ...spec, top_n: 12 } }, { name: free, strategy: { ...spec, top_n: 13 } }]);
@@ -2752,6 +2781,8 @@ test("导入: a name that a strategy whose files do not read has is said to be t
   await expect(rows.nth(0)).not.toContainText(said);
   await rows.nth(1).getByLabel("第 2 个策略的名字").fill(lost);
   await expect(rows.nth(1)).toContainText(said);
+  await rows.nth(1).getByLabel("第 2 个策略的名字").fill(`${lost}-新`);
+  await expect(rows.nth(1)).toContainText("已有同名，那个策略要更新 WeQuant 才能看");
   await rows.nth(1).getByLabel("第 2 个策略的名字").fill("");
   await expect(rows.nth(1)).not.toContainText(said);
 });

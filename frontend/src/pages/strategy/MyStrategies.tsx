@@ -8,7 +8,7 @@ import { useCall, useCallMutation } from "../../api/client";
 import { exportFile } from "../../api/files";
 import { FileButton } from "../../components/FileButton";
 import { Problem, ReadFailed } from "../../components/Problem";
-import type { RunRow, StrategyInfo } from "../../api/types.gen";
+import type { RunRow, StrategyInfo, UnreadableStrategy } from "../../api/types.gen";
 import { StatusBar } from "../../components/StatusBar";
 import { WarningNote } from "../../components/WarningText";
 import { localTime, pct } from "../../format";
@@ -17,7 +17,7 @@ import { href } from "../../router";
 import { NEWEST_RUNS, noRunOf } from "../../runs/latest";
 import { activeOf, archivedOf, EVERY } from "../../strategy/archived";
 import { askImport, setImported, useDragging, useDropTargetOf, useImported } from "../../strategy/fileDrop";
-import { unreadableName, unreadableOf } from "../../strategy/unreadable";
+import { byNewer, unreadableName, unreadableOf } from "../../strategy/unreadable";
 import { readForImport } from "./StrategyFiles";
 import { st } from "./text";
 import { forgetLast } from "./useSave";
@@ -212,19 +212,8 @@ export function MyStrategies() {
             )}
           </>
         )}
-        {unreadable.length > 0 && (
-          <section className="inner unreadable" aria-label={st.list.unreadableLabel}>
-            <h3 className="small b warn-text">{st.list.unreadable(unreadable.length)}</h3>
-            <ul>
-              {unreadable.map((u) => (
-                <li key={u.id}>
-                  <span className="b">{unreadableName(u)}</span>
-                  <span className="small sub">{u.hint}</span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
+        <Unreadable label={st.list.unreadableLabel} head={st.list.unreadable} strategies={unreadable.filter((u) => !byNewer(u))} />
+        <Unreadable label={st.list.newerLabel} head={st.list.newer} strategies={unreadable.filter(byNewer)} />
       </section>
     </main>
   );
@@ -280,5 +269,23 @@ function CodeTag() {
     <span className="tag code-tag" title="代码策略：只在代码窗口里编辑">
       {st.code.tag}
     </span>
+  );
+}
+
+/** Strategies that do not open, each with the backend's reason; nothing without any. */
+function Unreadable({ label, head, strategies }: { label: string; head: (n: number) => string; strategies: UnreadableStrategy[] }) {
+  if (strategies.length === 0) return null;
+  return (
+    <section className="inner unreadable" aria-label={label}>
+      <h3 className="small b warn-text">{head(strategies.length)}</h3>
+      <ul>
+        {strategies.map((u) => (
+          <li key={u.id}>
+            <span className="b">{unreadableName(u)}</span>
+            <span className="small sub">{u.hint}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

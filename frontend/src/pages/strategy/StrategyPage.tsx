@@ -5,19 +5,20 @@ import { SellCard } from "./SellCard";
 import { formulaTexts } from "../../strategy/formula";
 import { keepPreviousData } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { commandOf, useCall } from "../../api/client";
+import { commandOf, useCall, unread } from "../../api/client";
 import { ApiError, notPorted } from "../../api/http";
-import type { StrategySpec, Warning } from "../../api/types.gen";
+import type { SavedStrategy, StrategySpec, Warning } from "../../api/types.gen";
 import { Problem, ReadFailedLine } from "../../components/Problem";
 import { StatusBar } from "../../components/StatusBar";
 import { SCOPE_WARNINGS } from "../../components/WarningText";
+import { localTime } from "../../format";
 import { useDebounced } from "../../hooks";
 import { useLabels } from "../../labels";
 import { follows, setFollow } from "../../local";
 import { href, type Route } from "../../router";
 import { strategyLoc } from "../../strategy/locate";
 import { activeOf, EVERY } from "../../strategy/archived";
-import { PAGE_DRAFT as DRAFT, mendedDraft } from "../../strategy/pageDraft";
+import { PAGE_DRAFT as DRAFT, mendedDraft, writePageDraft } from "../../strategy/pageDraft";
 import { blank } from "../../strategy/model";
 import { shownName } from "../../strategy/savedName";
 import { unreadableOf } from "../../strategy/unreadable";
@@ -25,7 +26,7 @@ import { useUi } from "../../ui";
 import { Archived } from "./Archived";
 import { FactorsCard, FiltersCard, ScopeCard, TradeCard } from "./Editor";
 import { ErrPlaces, OtherErrors, type Err } from "./ErrText";
-import { History } from "./History";
+import { History, OlderVersions, refusalOf } from "./History";
 import { MyStrategies } from "./MyStrategies";
 import { Notes, openedNow } from "./Notes";
 import { draftGeneration, leftOver, NewStrategy, startCodeDraft } from "./NewStrategy";
@@ -167,8 +168,17 @@ function Loader({ id }: { id: string | null }) {
   const { id: savedId = null, n } = saved.data ?? {};
   const generation = draftGeneration();
   const draft = useMemo(() => storedDraft(savedId), [savedId, n, generation]);
+  // What to go on with where the newest version does not open: until one is saved that does.
+  const [instead, setInstead] = useState<Instead | null>(null);
+  if (instead && saved.isSuccess) setInstead(null);
+  // A failed read is asked again by itself (the window come back to, a job that ended) and is pending meanwhile. What
+  // stands for the strategy stays until it is read: put in its place anew, the editor would have lost what was typed.
+  const [failure, setFailure] = useState<unknown>(null);
+  if (saved.error && saved.error !== failure) setFailure(saved.error);
+  const failed = saved.isError || (unread(saved) && failure !== null);
+  if (id && failed && instead) return <InsteadEditor {...instead} />;
+  if (id && failed) return <main className="page"><StatusBar /><OpenFailed error={saved.error ?? failure} id={id} onInstead={setInstead} /></main>;
   if (id && saved.isPending) return <main className="page"><StatusBar /></main>;
-  if (id && saved.isError) return <main className="page"><StatusBar /><OpenFailed error={saved.error} /></main>;
   const origin = saved.data ? { id: saved.data.id, name: saved.data.name, n: saved.data.n } : null;
   // What reading the saved version said (strategy_show's warnings), for the editor to show while it shows that version.
   const opened = saved.data?.warnings ?? NONE;
@@ -188,22 +198,94 @@ function Loader({ id }: { id: string | null }) {
 
 const NONE: Warning[] = [];
 
-/** A saved strategy that does not open (changed by hand, saved by a newer WeQuant, gone): why, and the ways on, as the
- * strategy remembered last opens here each time until another one is opened. head: what failed, if it is not that. */
-function OpenFailed({ error, head }: { error: unknown; head?: string }) {
+/** origin: the strategy with its newest version, which does not open; what the editor has in its place: an older
+ * version, or the draft left in the browser. asCopy: it can be saved as another strategy only. */
+interface Instead {
+  origin: Origin;
+  asCopy: boolean;
+  from: SavedStrategy | NonNullable<ReturnType<typeof storedDraft>>;
+}
+
+/** The editor on what stands for a version that does not open: not saved, whatever the backend knows of its content. */
+function InsteadEditor({ origin, asCopy, from }: Instead) {
+  const older = "saved_at" in from;
+  const [initial] = useState(() => (older ? null : from));
+  const said = older ? st.older.opened(localTime(from.saved_at)) : st.older.resumed(asCopy);
+  const warnings = older ? from.warnings : NONE;
+  if (typeof from.code === "string") return <CodeEditor origin={origin} savedCode={from.code} initial={initial && { code: from.code, name: initial.name }} opened={warnings} instead={said} />;
   return (
-    <section className="card">
-      {head && <span className="b">{head}</span>}
-      <Problem error={error} head={head ? undefined : st.openFailed} />
-      <div className="row">
-        <a className="btn soft" href={href.strategy(null, true)}>
-          {st.mine}
-        </a>
-        <a className="btn soft" href={href.newStrategy()}>
-          {st.newOne}
-        </a>
-      </div>
-    </section>
+    <ErrPlaces>
+      <Editor origin={origin} savedSpec={older ? from.strategy : from.spec} opened={warnings} instead={said} />
+    </ErrPlaces>
+  );
+}
+
+/** A saved strategy that does not open (changed by hand, saved by a newer WeQuant, gone): why, and the ways on, as the
+ * strategy remembered last opens here each time until another one is opened: of the strategy itself (id) an older
+ * version, and what the browser still has of it. head: what failed, if it is not that. */
+function OpenFailed({ error, head, id, onInstead }: { error: unknown; head?: string; id?: string; onInstead?: (instead: Instead) => void }) {
+  const L = useLabels();
+  // What there is instead, only where the newest version was refused: any other failure may pass.
+  const refused = refusalOf(error, L);
+  const versions = useCall("strategy_versions", id && refused !== null ? { id } : null);
+  const [history, setHistory] = useState(false);
+  const [ask, setAsk] = useState<SavedStrategy | null>(null);
+  const [draft] = useState(() => (id ? storedDraft(id) : null));
+  const newest = versions.data?.rows.find((r) => r.current);
+  const bad = new Set(versions.data?.unreadable?.map((u) => u.n));
+  const older = !!newest && versions.data!.rows.some((r) => !r.current && !bad.has(r.n));
+  const newer = error instanceof ApiError && !!error.body.detail?.some((d) => d.code === "saved_by_newer");
+  // With no version that opens, a strategy a newer WeQuant saved takes no new one either.
+  const asCopy = newer && !older;
+  const go = (from: Instead["from"]) => {
+    const origin = { id: versions.data!.id, name: versions.data!.name, n: newest!.n };
+    if ("saved_at" in from) writePageDraft({ id: origin.id, spec: from.strategy, name: origin.name, ...(typeof from.code === "string" ? { code: from.code } : {}) });
+    onInstead?.({ origin, asCopy, from });
+  };
+  return (
+    <>
+      <section className="card" aria-label={head ?? st.openFailed}>
+        {head && <span className="b">{head}</span>}
+        <Problem error={error} head={head ? undefined : st.openFailed} />
+        {older && <span className="small">{st.older.can(newer)}</span>}
+        {newest && draft && <span className="small">{st.older.left(asCopy)}</span>}
+        <div className="row wrap">
+          {older && (
+            <button type="button" className="btn" aria-pressed={history} onClick={() => setHistory(!history)}>
+              {st.historyBtn}
+            </button>
+          )}
+          {newest && draft && (
+            <button type="button" className="btn soft" onClick={() => go(draft)}>
+              {st.older.goOn}
+            </button>
+          )}
+          <a className="btn soft" href={href.strategy(null, true)}>
+            {st.mine}
+          </a>
+          <a className="btn soft" href={href.newStrategy()}>
+            {st.newOne}
+          </a>
+        </div>
+      </section>
+      {history && id && refused !== null && (
+        <OlderVersions id={id} refused={refused} onClose={() => setHistory(false)} onOpen={(v) => (draft ? setAsk(v) : go(v))}>
+          {(v) =>
+            ask?.n === v.n && (
+              <div className="row wrap" role="alertdialog" aria-label={st.older.ask}>
+                <span className="small b">{st.older.ask}</span>
+                <button type="button" className="btn sm" onClick={() => go(v)}>
+                  {st.older.yes}
+                </button>
+                <button type="button" className="btn sm soft" onClick={() => setAsk(null)}>
+                  {st.older.no}
+                </button>
+              </div>
+            )
+          }
+        </OlderVersions>
+      )}
+    </>
   );
 }
 
@@ -224,7 +306,8 @@ function storedDraft(id: string | null): { spec: StrategySpec; name: string; cod
   }
 }
 
-function Editor({ origin, savedSpec, opened }: { origin: Origin | null; savedSpec: StrategySpec; opened: Warning[] }) {
+/** instead: what this is in place of a newest version that does not open, for as long as it is not saved. */
+function Editor({ origin, savedSpec, opened, instead }: { origin: Origin | null; savedSpec: StrategySpec; opened: Warning[]; instead?: string }) {
   const ui = useUi();
   const L = useLabels();
   const [initial] = useState(() => storedDraft(origin?.id ?? null));
@@ -301,7 +384,7 @@ function Editor({ origin, savedSpec, opened }: { origin: Origin | null; savedSpe
   // Only the check of exactly these settings tells it: the one before says 已保存 of settings just changed. Until it is
   // there they are compared as written.
   const told = spec === settled && !check.isPlaceholderData ? check.data : undefined;
-  const dirty = told ? !origin || !told.saved_as.some((s) => s.id === origin.id && s.n === origin.n) || name !== origin.name || textsChanged : name !== origin?.name || JSON.stringify(spec) !== JSON.stringify(savedSpec);
+  const dirty = instead ? true : told ? !origin || !told.saved_as.some((s) => s.id === origin.id && s.n === origin.n) || name !== origin.name || textsChanged : name !== origin?.name || JSON.stringify(spec) !== JSON.stringify(savedSpec);
   const state = errors.length ? "errors" : !origin ? "never" : dirty ? "dirty" : "saved";
   // A file dropped on the page would start a new strategy in place of these changes: it asks first.
   useUnsavedMark(!!origin && dirty);
@@ -384,6 +467,11 @@ function Editor({ origin, savedSpec, opened }: { origin: Origin | null; savedSpe
         </div>
         <OtherErrors errors={errors} />
         <Notes warnings={warnings} />
+        {instead && (
+          <span role="note" aria-label={st.older.noted} className="small b">
+            {instead}
+          </span>
+        )}
         {origin && <Archived id={origin.id} />}
         {note && (
           <span role="status" className="ok small b">

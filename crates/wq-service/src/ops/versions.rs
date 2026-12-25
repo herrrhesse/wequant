@@ -335,7 +335,6 @@ mod tests {
     #[test]
     fn what_is_read_while_a_version_is_committed_is_read_again() {
         let root = folder("versions-settled");
-        std::fs::create_dir_all(&root).unwrap();
         let commit = |id: u64| {
             let manifest = serde_json::to_string(&Manifest::new(id, id.checked_sub(1))).unwrap();
             std::fs::write(root.join("manifest.json"), manifest).unwrap();

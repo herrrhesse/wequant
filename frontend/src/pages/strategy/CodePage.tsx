@@ -60,8 +60,9 @@ interface Origin {
   name: string;
 }
 
-/** opened: what reading the saved version said (strategy_show's warnings), shown while it holds (openedNow). */
-export function CodeEditor({ origin, savedCode, initial, opened }: { origin: Origin | null; savedCode: string; initial: { code: string; name: string } | null; opened: Warning[] }) {
+/** opened: what reading the saved version said (strategy_show's warnings), shown while it holds (openedNow). instead:
+ * what this is in place of a newest version that does not open, for as long as it is not saved. */
+export function CodeEditor({ origin, savedCode, initial, opened, instead }: { origin: Origin | null; savedCode: string; initial: { code: string; name: string } | null; opened: Warning[]; instead?: string }) {
   const [text, setText] = useState(initial?.code ?? savedCode);
   const [typed, setName] = useState(initial?.name ?? origin?.name ?? st.newName);
   const name = shownName(typed, origin);
@@ -126,7 +127,7 @@ export function CodeEditor({ origin, savedCode, initial, opened }: { origin: Ori
   }, [origin, good, name, text, known, nErr]);
 
   // Saved exactly as written: any change of the text is a change (the backend stores a new version for it).
-  const dirty = !origin || text !== savedCode || name !== origin.name;
+  const dirty = !!instead || !origin || text !== savedCode || name !== origin.name;
   const state = known && nErr ? "errors" : !origin ? "never" : dirty ? "dirty" : "saved";
   const why = stale || !shown ? st.code.checking : nErr > 0 ? st.code.cannotSave(nErr) : null;
 
@@ -205,6 +206,11 @@ export function CodeEditor({ origin, savedCode, initial, opened }: { origin: Ori
           </div>
         </div>
         <Notes warnings={openedNow(opened, text === savedCode)} />
+        {instead && (
+          <span role="note" aria-label={st.older.noted} className="small b">
+            {instead}
+          </span>
+        )}
         {origin && <Archived id={origin.id} />}
         {note && (
           <span role="status" className="small b">

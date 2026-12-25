@@ -31,7 +31,7 @@ impl Record {
             let same = match name {
                 MADE => true,
                 RUN => same_days(&self.summary, &other.summary),
-                METRICS => same_metrics(&self.summary, &other.summary),
+                METRICS => same_metrics(self, other),
                 "picks" if !equal => same_picks(&self.picks()?, &other.picks()?),
                 _ => equal,
             };
@@ -60,16 +60,17 @@ fn same_days(one: &Summary, other: &Summary) -> bool {
     of(one) == of(other)
 }
 
-fn same_metrics(one: &Summary, other: &Summary) -> bool {
+fn same_metrics(one: &Record, other: &Record) -> bool {
     let metrics = one.inputs.get("description").and_then(|run| run.get("metrics"));
     let rate = metrics.and_then(|metrics| metrics.get("risk_free_rate"));
     let without_risk_free = matches!(rate, Some(Value::Float(rate)) if *rate == 0.0);
     let is_rounded = |name: &str| ANNUAL.contains(&name) || name == SHARPE && !without_risk_free;
+    let (one, other) = (&one.summary.metrics, &other.summary.metrics);
     let same = |(name, metric): (&String, &MetricOut)| {
-        let found = other.metrics.get(name);
+        let found = other.get(name);
         found.is_some_and(|found| found == metric || is_rounded(name) && is_near(metric, found))
     };
-    one.metrics.len() == other.metrics.len() && one.metrics.iter().all(same)
+    one.len() == other.len() && one.iter().all(same)
 }
 
 fn is_near(one: &MetricOut, other: &MetricOut) -> bool {
