@@ -1,5 +1,5 @@
 // Pieces the screen and backtest pages share: warnings (code + backend text) and anomaly uses.
-import type { AnomalyUse, Warning } from "../../api/types.gen";
+import type { AnomalyUse, RunRow, Warning } from "../../api/types.gen";
 import { t } from "../../i18n";
 import { Stock } from "../../components/Stock";
 import { WarningText } from "../../components/WarningText";
@@ -8,6 +8,24 @@ import { lb } from "../../labels";
 import { named } from "../../runs/compare";
 
 const r = t.runs;
+
+/** What the desktop app marks a run with, beside its name: from the Python version, by rules changed since. */
+export function RunMarks({ run }: { run: Pick<RunRow, "from_python" | "outdated"> }) {
+  return (
+    <>
+      {run.from_python && (
+        <span className="tag run-mark" title={r.fromPythonTip}>
+          {r.fromPython}
+        </span>
+      )}
+      {run.outdated && (
+        <span className="tag run-mark" title={r.outdatedTip}>
+          {r.outdated}
+        </span>
+      )}
+    </>
+  );
+}
 
 export function WarningList({ warnings, empty }: { warnings: Warning[]; empty: string }) {
   if (!warnings.length) return <span className="note">{empty}</span>;

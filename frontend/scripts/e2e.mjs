@@ -373,7 +373,7 @@ try {
     const home = { HOME: userHome, USERPROFILE: userHome, WEQUANT_HOME: "" };
     start("bridge-empty", bridgeCmd(null, emptyPort, emptySettingsFile, own), root, { ...settingsOf(emptySettings), ...home });
     empty = `http://127.0.0.1:${emptyPort}/`;
-    Object.assign(rustEnv, { WQ_RUST_WQ: cfg.wq, WQ_RUST_APP_HOME: app, WQ_RUST_APP_FRESH: fresh, WQ_RUST_USER_HOME: userHome, WQ_RUST_SETTINGS_EMPTY: emptySettingsFile, WQ_RUST_PROTECTED: own.join(delimiter) });
+    Object.assign(rustEnv, { WQ_UV: cfg.uv, WQ_RUST_WQ: cfg.wq, WQ_RUST_APP_HOME: app, WQ_RUST_APP_FRESH: fresh, WQ_RUST_USER_HOME: userHome, WQ_RUST_SETTINGS_EMPTY: emptySettingsFile, WQ_RUST_PROTECTED: own.join(delimiter) });
     for (const s of SCOPED) {
       const made = scopedHome(s);
       if (!made) continue;

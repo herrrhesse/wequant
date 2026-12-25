@@ -1,6 +1,8 @@
-// The result of a run (回测), where flows.spec.ts does not go: its orders do not read, or the data it was made with is
-// gone, which the desktop app keeps for a few days only. The runs are real ones; what is wrong with them is posed.
+// The runs (回测), where flows.spec.ts does not go: orders that do not read, a run whose data is gone, which the desktop
+// app keeps for a few days only, and what the app alone says of a record. The runs are real ones; what is wrong with them
+// is posed. runs-rust.spec.ts has the app's own answers.
 import type { APIRequestContext, Page } from "@playwright/test";
+import { asApp } from "./backend";
 import { expect, test, withApi } from "./fixtures";
 import { replay } from "./replayJobs";
 
@@ -76,6 +78,21 @@ test("a run whose data is gone cannot be checked: 运行信息 says so and offer
   }
 });
 
+test("a new run with a run's settings is of the strategy as it was then, though a second version of it was saved since", async ({ page, request }) => {
+  await shown(page, { rerunnable: false });
+  // With its dates, as the page asks for a run: without them the same run has another id.
+  const { run, saved } = await runOf(request, 9, true, { start: "2024-02-01", end: "2024-10-31" });
+  const { strategy } = await ask<{ strategy: object }>(request, "strategy_show", { id: saved });
+  expect(await ask(request, "strategy_save", { id: saved, strategy: { ...strategy, top_n: 10 } })).toMatchObject({ id: saved, n: 2 });
+  await page.goto(`#/backtest?run=${run}`);
+  await expect(page.getByText("这次回测之后策略改过，结果按回测时的策略。")).toBeVisible();
+  await page.getByRole("tab", { name: "运行信息" }).click();
+  await page.getByRole("button", { name: "用这些设置新跑一次" }).click();
+  // The first version's run is the one there was; the second's would be another.
+  await expect(page).toHaveURL(/use=/, { timeout: 90_000 });
+  await expect(page).toHaveURL(new RegExp(`#/backtest\\?use=${saved}&run=${run}$`));
+});
+
 test("a new run with a run's settings is brought into view while it goes on, by the strategy's name; refused, the reason is said beside the button", async ({ page, request }) => {
   await shown(page, { rerunnable: false });
   const saved = await runOf(request, 7, true);
@@ -100,4 +117,99 @@ test("a new run with a run's settings is brought into view while it goes on, by 
   await open(saved.run);
   await again.click();
   await expect(page.getByRole("region", { name: "重跑核对" }).getByRole("alert")).toBeVisible();
+});
+
+/** runs_list's real answer with this done to it. */
+const listed = (page: Page, change: (list: { rows: { id: string }[] }) => object) =>
+  page.route("**/api/runs_list", async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, json: change(await res.json()) });
+  });
+
+test("a record by old rules is marked so, in the list and over its result, and 运行信息 says that this is no fault; one of the Python version's is that first", async ({ page, request }) => {
+  await asApp(page);
+  const { run } = await runOf(request, 11, false);
+  const row = page.getByRole("region", { name: "运行记录" }).locator("tbody tr[aria-selected=true] td");
+  const heading = page.getByRole("region", { name: "回测结果" }).getByRole("heading").first();
+  const card = page.getByRole("region", { name: "重跑核对" });
+  for (const { fields, marks, why, short } of [
+    { fields: { outdated: true }, marks: "按旧规则算的", why: "这次回测之后，WeQuant 的算法改过了，重跑的结果会和原来的不同，这不是出错，所以不再核对；", short: "否（之后算法改过）" },
+    { fields: { outdated: true, from_python: true }, marks: "Python 版按旧规则算的", why: "这条记录是从 Python 版转来的，", short: "否（从 Python 版转来的）" },
+  ]) {
+    await page.unrouteAll();
+    await asApp(page);
+    await shown(page, { rerunnable: false, ...fields });
+    await listed(page, (list) => ({ ...list, rows: list.rows.map((r) => (r.id === run ? { ...r, rerunnable: false, ...fields } : r)) }));
+    await page.goto("about:blank");
+    await page.goto(`#/backtest?run=${run}`);
+    await expect(heading).toHaveText(`未保存的策略${marks}`);
+    await expect(row.nth(1)).toHaveText(`未保存的策略${marks}当前显示`);
+    await expect(row.nth(1).getByText("按旧规则算的")).toHaveAttribute("title", "这次回测之后算法改过：和新的回测比较时，差别可能来自算法");
+    await page.getByRole("tab", { name: "运行信息" }).click();
+    await expect(card).toContainText(why);
+    await expect(card.getByRole("button")).toHaveText(["用这些设置新跑一次"]);
+    await page.getByRole("button", { name: "开发者模式" }).click();
+    await expect(page.getByRole("region", { name: "运行信息", exact: true })).toContainText(`可重跑${short}`);
+    await page.getByRole("button", { name: "开发者模式：开" }).click();
+  }
+});
+
+test("a run without the name of its data version: deleted in the Python version, only not known in the app", async ({ page, request }) => {
+  const { run } = await runOf(request, 12, false);
+  const row = page.getByRole("region", { name: "运行记录" }).locator("tbody tr[aria-selected=true] td");
+  const result = page.getByRole("region", { name: "回测结果" });
+  const nameless = async () => {
+    await shown(page, { data_version_name: null });
+    await listed(page, (list) => ({ ...list, rows: list.rows.map((r) => ({ ...r, data_version_name: null })) }));
+  };
+  await nameless();
+  await page.goto(`#/backtest?run=${run}`);
+  await expect(row.nth(6)).toHaveText("数据版本已清理");
+  await expect(result).toContainText("· 数据版本 已清理 ·");
+  await page.unrouteAll();
+  await asApp(page);
+  await nameless();
+  await page.reload();
+  await expect(row.nth(6)).toHaveText("不知道");
+  await expect(result).toContainText("· 数据版本 不知道 ·");
+});
+
+test("compare: two runs alike in settings and strategy differ in the data they read and in the rules they are by, and are then not said to be alike", async ({ page, request }) => {
+  await asApp(page);
+  const settings = { start: "2024-02-01", end: "2024-10-31" };
+  const [a, b] = [await runOf(request, 13, false, settings), await runOf(request, 13, false, { ...settings, cash: 2_000_000 })];
+  let fields: object = {};
+  await page.route("**/api/runs_show", async (route) => {
+    const res = await route.fetch();
+    const run = (await res.json()) as { id: string };
+    await route.fulfill({ response: res, json: { ...run, cash: 1_000_000, ...(run.id === a.run ? fields : {}) } });
+  });
+  const cmp = page.getByRole("region", { name: "比较" });
+  const alike = cmp.getByText("两次的设置和策略都一样");
+  await page.goto(`#/backtest?run=${a.run}&cmp=${a.run},${b.run}`);
+  await expect(alike).toBeVisible();
+  fields = { from_python: true, outdated: true, rerunnable: false };
+  await page.reload();
+  await expect(cmp.getByRole("region", { name: "设置不同" }).locator("tbody tr")).toHaveText([/^数据版本Python 版的 (\S+)\1$/, "算法旧规则新规则"]);
+  await expect(alike).toHaveCount(0);
+});
+
+test("records that do not read are listed by size and file, with the day only where it is known; no strategy is then said never to have been run", async ({ page }) => {
+  const id = "0123456789abcdef";
+  const unreadable = [
+    { file: `${id}.wqrun`, id, code: "hash_mismatch", bytes: 3_400_000, modified_at: null, hint: "磁盘读不出这个文件" },
+    { file: "一个很长很长的文件名-一个很长很长的文件名-一个很长很长的文件名-一个很长很长的文件名.wqrun", id: null, code: "bad_name", bytes: 900, modified_at: "2026-01-05T03:00:00+00:00", hint: "文件名和里面的回测记录对不上" },
+  ];
+  await listed(page, () => ({ total: 0, offset: 0, limit: 500, rows: [], unreadable }));
+  await page.setViewportSize({ width: 420, height: 800 });
+  await page.goto("#/backtest");
+  const records = page.getByRole("region", { name: "运行记录" });
+  await expect(records.locator("summary")).toHaveText("有 2 条记录读不出来");
+  await records.locator("summary").click();
+  const items = records.getByRole("listitem");
+  await expect(items.nth(0)).toHaveText(`3.2 MB · ${id}.wqrun磁盘读不出这个文件`);
+  await expect(items.nth(1)).toHaveText(/^2026-01-05 \d\d:00 存的 · 1 KB · 一个很长.*\.wqrun文件名和里面的回测记录对不上$/);
+  await expect(records).not.toContainText("还没有回测过");
+  // Nothing of a long name is cut off in a narrow window.
+  expect(await records.locator("details").evaluate((x) => [x, ...x.querySelectorAll("*")].every((y) => y.scrollWidth <= y.clientWidth + 1 || getComputedStyle(y).display === "inline"))).toBe(true);
 });

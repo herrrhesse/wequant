@@ -20,7 +20,8 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
-from tools.app_export import appfmt, preclose, runs, trading_days
+from tools.app_export import appfmt, library, preclose, runs, trading_days
+from tools.diff.__main__ import WQ
 from wequant.data.delistings import OVERRIDES, classify, delisted, parse_overrides
 from wequant.data.store import Store, tables_digest, version_name
 from wequant.panel.cache import FORMAT as PANEL_FORMAT
@@ -48,6 +49,7 @@ def export(
     code_version_as: str | None = None,
     as_of: str | None = None,
     preclose_sources: pl.DataFrame | None = None,
+    wq: Path | None = None,
 ) -> dict:
     """Commit the home's version (current by default) as a new version of out, with the home's scope key when it has
     one and the version's name in the home (another of its day when a version of out has that name, appfmt.new_name);
@@ -61,7 +63,8 @@ def export(
     versions of different days costs (tools.app_export.retention). preclose_sources (code, date, preclose_source)
     gives derived precloses their source codes where the home's own rule cannot tell (tools.app_merge.preclose).
     The home's published trading calendar goes with it (trading_days.put), and with the whole of its newest version its
-    backtest records (runs.put). Returns what was written."""
+    saved strategies and stock pools (library.put, which has the program wq read the copies) and its backtest records
+    (runs.put). Returns what was written."""
     if as_of is not None:
         if codes is not None or end is not None:
             raise ValueError("as_of cuts the codes and the days itself")
@@ -143,11 +146,13 @@ def export(
         home_name = version_name(manifest)
         made = writer.commit(REASON, params, source, _derived(digest), created_at, scope, home_name)
         calendar_said = trading_days.put(published, Path(out))
-        records = runs.put(Path(home), Path(out)) if whole and version is None else None
+        newest = whole and version is None
+        saved = library.put(Path(home), Path(out), wq) if newest else None
+        records = runs.put(Path(home), Path(out)) if newest else None
     differ = _differences(src, sources)
     named = {"name": appfmt.read_version(out, made)["name"], "home_name": home_name}
     counts = {"days": hi - lo, "codes": len(axis)}
-    said = {"trading_days": calendar_said, "runs": records, "preclose_differences": differ}
+    said = {"trading_days": calendar_said, "library": saved, "runs": records, "preclose_differences": differ}
     return {"version": made, **named, **counts, "seconds": timings, **said}
 
 
@@ -330,6 +335,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--start", help="first day of a subset, YYYY-MM-DD")
     parser.add_argument("--end", help="last day of a subset, YYYY-MM-DD")
     parser.add_argument("--created-at", help="the version's timestamp (default: now)")
+    parser.add_argument("--wq", type=Path, default=WQ, help="the App's command, which checks the copied strategies")
     args = parser.parse_args(argv)
     if args.out.resolve().is_relative_to(args.home.resolve()):
         parser.error("--out must not be inside the home")
@@ -348,6 +354,7 @@ def main(argv: list[str] | None = None) -> int:
             start=args.start,
             end=args.end,
             created_at=args.created_at,
+            wq=args.wq,
         )
     done["total_seconds"] = round(time.perf_counter() - began, 1)
     print(json.dumps(done, indent=1, ensure_ascii=False))

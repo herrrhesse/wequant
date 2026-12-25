@@ -1,5 +1,6 @@
 // Chinese text of the screen (选股) and backtest (回测) pages.
 import type { ExecutionSpec } from "../api/types.gen";
+import type { NoRerun } from "../runs/records";
 
 
 
@@ -127,7 +128,8 @@ export const runs = {
     rerunnable: "可重跑",
   },
   yes: "是",
-  no: "否（数据版本已删除）",
+  /** 可重跑: no, and why (runs/records.ts). */
+  noShort: { python: "否（从 Python 版转来的）", outdated: "否（之后算法改过）", gone: "否（数据版本已清掉）" } satisfies Record<NoRerun, string>,
   pickTwo: "勾选两条运行查看对比",
   pickedMax: "本轮只做两条运行的对比",
   diffTitle: "两次运行的差别",
@@ -240,8 +242,22 @@ export const runs = {
   rerunNote: "按存档的输入再算一次，和原来的结果逐字节比对。",
   identical: "逐字节一致",
   different: (n: number) => (n > 0 ? `和原来的结果有 ${n} 处不一致，打开开发者模式可以看具体差异` : "和原来的结果不一致，打开开发者模式可以看具体差异"),
-  noRerun: "当时用的那份数据已经清掉了，不能再核对；这条记录仍然能看。想再跑，可以用同样的设置，在现在的数据上新跑一次。",
+  noRerun: {
+    python: "这条记录是从 Python 版转来的，桌面版没有它当时用的数据，所以不能重跑核对；这条记录仍然能看。想再跑，可以用同样的设置，在现在的数据上新跑一次。",
+    outdated: "这次回测之后，WeQuant 的算法改过了，重跑的结果会和原来的不同，这不是出错，所以不再核对；这条记录仍然能看。想看新算法的结果，可以用同样的设置新跑一次。",
+    gone: "当时用的那份数据已经清掉了，不能再核对；这条记录仍然能看。想再跑，可以用同样的设置，在现在的数据上新跑一次。",
+  } satisfies Record<NoRerun, string>,
   againButton: "用这些设置新跑一次",
+  /** Marks beside a run's name, with what each means on hover. */
+  fromPython: "Python 版",
+  fromPythonTip: "从 Python 版转来的记录",
+  outdated: "按旧规则算的",
+  outdatedTip: "这次回测之后算法改过：和新的回测比较时，差别可能来自算法",
+  /** Files among the records that do not open; not 坏了, as some of them are sound. */
+  unreadable: (n: number) => `有 ${n} 条记录读不出来`,
+  unreadableList: "读不出来的记录",
+  unreadableIn: "这些文件在",
+  unreadableSaved: (when: string) => `${when} 存的`,
   report: "报告",
   reportShow: "查看报告",
   reportHide: "收起报告",
@@ -273,6 +289,10 @@ export const problem = {
     jobs_start: "没有开始",
     jobs_cancel: "没有停下",
     jobs_result: "任务做完了，结果读不出来",
+    runs_list: "回测记录读不出来",
+    runs_show: "这条回测记录打不开",
+    runs_report: "报告读不出来",
+    runs_diff: "没有比较",
     pools_parse: "名单没有加入",
     pools_save: "没有保存",
     pools_delete: "没有删除",

@@ -16,6 +16,7 @@ import { cnDate, tx, weekday } from "../../text";
 import { pct, tone } from "../../format";
 import { st } from "../strategy/text";
 import { runName } from "../../runs/compare";
+import { unreadableRuns } from "../../runs/records";
 import { activeOf, EVERY } from "../../strategy/archived";
 import { strategyNames, unreadableName, unreadableOf } from "../../strategy/unreadable";
 import { tt } from "./text";
@@ -212,6 +213,7 @@ function RecentRuns() {
   const runs = useCall("runs_list", { limit: 5 });
   const list = useCall("strategy_list", EVERY);
   const names = strategyNames(list.data);
+  const unreadable = unreadableRuns(runs.data).length > 0;
   return (
     <section className="card" aria-label={tt.runs.title}>
       <div className="card-head">
@@ -225,9 +227,9 @@ function RecentRuns() {
       <ReadFailed of={[runs, list]} />
       {runs.data && runs.data.rows.length === 0 && (
         <div className="empty">
-          <span>{tt.runs.none}</span>
+          <span>{unreadable ? tt.runs.unreadable : tt.runs.none}</span>
           <a className="btn push" href={href.backtest()}>
-            {tt.runs.go}
+            {unreadable ? tt.runs.why : tt.runs.go}
           </a>
         </div>
       )}

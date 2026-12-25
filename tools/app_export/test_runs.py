@@ -99,6 +99,23 @@ def test_records_beyond_the_limit_all_stay_and_the_size_and_the_limit_are_told(h
     assert "已经超过上限" not in _put(home, app)["said"]
 
 
+def test_the_size_limit_comes_along_unless_the_app_has_settings_of_its_own(home, app):
+    settings.change(home, lambda now: {"runs_limit_gb": 5})
+    found = _put(home, app)
+    assert settings.load(app)[0].runs_limit_gb == found["limit_gb"] == 5
+    settings.change(app, lambda now: {"runs_limit_gb": 3})
+    found = _put(home, app)
+    assert settings.load(app)[0].runs_limit_gb == found["limit_gb"] == 3
+    assert "Python 版设的上限是 5 GB" in found["said"]
+
+
+@pytest.mark.parametrize("limit", ["1e999", "1" + "0" * 400])
+def test_a_size_limit_the_app_cannot_read_stays_behind_and_is_told(home, app, limit):
+    (home / "settings.json").write_text(f'{{"runs_limit_gb": {limit}}}', "utf-8")
+    assert "上限太大" in _put(home, app)["said"]
+    assert not (app / "settings.json").exists()
+
+
 def test_a_pinned_run_is_pinned_in_the_app_too_beside_those_pinned_there(made, home, app):
     first = made[1][0].id
     settings.change(home, lambda now: {"pinned_runs": (first, "0123456789abcdef")})  # the other is gone
@@ -160,14 +177,18 @@ def test_the_digest_is_of_every_stock_looked_at_in_the_documented_bytes(made):
     assert about["detail"] == {"rows": run.detail.height, "sha256": whole.hexdigest()}
 
 
-def test_an_export_of_the_whole_home_takes_its_records_along(made, tmp_path):
+def test_an_export_of_the_whole_home_takes_its_records_and_saved_strategies_along(made, tmp_path):
     home, found = made
     said = export(home, tmp_path / "app", cache=tmp_path / "cache")
     assert said["runs"]["converted"] == 2
+    assert list(said["library"]["strategies"]["copied"]) == [
+        path.name for path in sorted((home / "strategies").iterdir())
+    ]
     assert set(_records(tmp_path / "app")) == {run.id for run in found}
 
 
-def test_an_export_of_an_old_version_leaves_the_records(made, tmp_path):
+def test_an_export_of_an_old_version_leaves_them(made, tmp_path):
     home, _ = made
     said = export(home, tmp_path / "app", version=1, cache=tmp_path / "cache")
-    assert said["runs"] is None and not (tmp_path / "app" / "runs").exists()
+    assert said["runs"] is said["library"] is None
+    assert not (tmp_path / "app" / "runs").exists() and not (tmp_path / "app" / "strategies").exists()
