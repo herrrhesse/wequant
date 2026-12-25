@@ -346,7 +346,8 @@ mod tests {
     /// A rename has given each file its name before its folder is synced: failing there takes no version back.
     #[test]
     fn a_folder_that_cannot_be_synced_fails_no_save() {
-        let library = Library::new(folder("no-sync"));
+        let root = folder("no-sync");
+        let library = Library::new(root.to_path_buf());
         NO_SYNC.set(true);
         for k in 1..=3 {
             assert!(save(&library, "s1", k).unwrap().1);
@@ -356,14 +357,14 @@ mod tests {
         let entry = library.entry("s1").unwrap();
         assert_eq!((entry.versions.len(), entry.rebuilt, entry.archived), (3, 0, true));
         assert!(library.unreadable(&entry).is_empty());
-        fs::remove_dir_all(&library.root).unwrap();
     }
 
     /// Whichever of its files a save cannot put, the others it made go, what was there stays, and no temporary file is
     /// left. A code file a power cut left without its version stays too, with either text.
     #[test]
     fn a_save_that_stops_half_way_deletes_only_what_it_made() {
-        let library = Library::new(folder("half-saved"));
+        let root = folder("half-saved");
+        let library = Library::new(root.to_path_buf());
         let damaged = b"{\"name\": \"\xe5\x8a\xa8".to_vec();
         for (id, extra) in [
             ("plain", None),
@@ -393,26 +394,26 @@ mod tests {
             let (entry, created) = save(&library, id, 2).unwrap();
             assert_eq!((entry.current().n, created), (2, true), "{id}");
         }
-        fs::remove_dir_all(&library.root).unwrap();
     }
 
     /// A newer WeQuant may keep its versions in files this one does not know.
     #[test]
     fn a_newer_meta_json_without_a_version_file_is_not_replaced() {
-        let library = Library::new(folder("newer"));
+        let root = folder("newer");
+        let library = Library::new(root.to_path_buf());
         fs::create_dir(library.root.join("s1")).unwrap();
         fs::write(library.meta("s1"), r#"{"format": 2, "name": "动量"}"#).unwrap();
         let before = files(&library, "s1");
         let error = save(&library, "s1", 1).unwrap_err();
         assert!(matches!(error, NotSaved::Refused(NotRead::Newer(_))), "{error:?}");
         assert_eq!(files(&library, "s1"), before);
-        fs::remove_dir_all(&library.root).unwrap();
     }
 
     /// Another program puts a version's file there while the save runs: it stays.
     #[test]
     fn a_version_file_that_is_there_is_never_replaced() {
-        let library = Library::new(folder("taken"));
+        let root = folder("taken");
+        let library = Library::new(root.to_path_buf());
         let (entry, _) = save(&library, "s1", 1).unwrap();
         fs::write(library.file("s1", 2), "theirs").unwrap();
         let before = files(&library, "s1");
@@ -424,6 +425,5 @@ mod tests {
         let error = library.add(&entry, 2, &content).unwrap_err();
         assert!(matches!(error.why, files::Why::Taken), "{error}");
         assert_eq!(files(&library, "s1"), before);
-        fs::remove_dir_all(&library.root).unwrap();
     }
 }
