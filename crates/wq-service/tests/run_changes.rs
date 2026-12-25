@@ -267,6 +267,11 @@ fn two_records_of_a_run_are_the_same_but_for_the_last_digits_of_some_numbers() {
             picks(|pick| pick.raw_weight = pick.raw_weight.map(|x| x * MORE)),
             &["picks"],
         ),
+        (
+            "a pick more",
+            Box::new(|path| with_tables(path, |found| drop(found.picks.pop()))),
+            &["picks"],
+        ),
         ("a rank", picks(|pick| pick.rank += 1), &["picks"]),
         (
             "the cash of a day",

@@ -100,3 +100,29 @@ fn is_close(a: f64, b: f64) -> bool {
     let finite = a.is_finite() && b.is_finite();
     a.to_bits() == b.to_bits() || finite && apart <= (RELATIVE * a.abs().max(b.abs())).max(ABSOLUTE)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// On both sides of either limit, whichever number comes first; what is no number is only itself.
+    #[test]
+    fn numbers_are_close_within_a_billionth_or_near_0_a_trillionth() {
+        const BIG: f64 = 1e6;
+        for (a, b, expected) in [
+            (BIG, BIG * (1.0 + 0.9e-9), true),
+            (BIG, BIG * (1.0 + 1.1e-9), false),
+            (-BIG, BIG, false),
+            (0.0, 0.9e-12, true),
+            (0.0, 1.1e-12, false),
+            (-0.4e-12, 0.5e-12, true),
+            (0.0, -0.0, true),
+            (f64::NAN, f64::NAN, true),
+            (f64::NAN, 0.0, false),
+            (f64::INFINITY, f64::INFINITY, true),
+            (f64::INFINITY, f64::MAX, false),
+        ] {
+            assert_eq!((is_close(a, b), is_close(b, a)), (expected, expected), "{a} and {b}");
+        }
+    }
+}
