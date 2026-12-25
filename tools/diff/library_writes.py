@@ -38,11 +38,11 @@ NOT_UTF8 = b'{"top_n": "\xff"}\n'
 CUT_SHORT = b'{"format": 1, "versions": ['
 LARGEST = 2**63 - 1
 ALL_LOST = "这个策略的版本文件都读不出来，打不开"
-UNREADABLE = "这个策略的第 {n} 版读不出来，打不开。可以在「我的策略」里打开其他版本"
+UNREADABLE = "这个策略的第 {n} 版读不出来，打不开。可以在「修改历史」里打开其他版本"
 NO_HISTORY = "第 {n} 版读不出来，没法连历史一起导出；可以只导出当前版本"
 FROM_FORM = "s1 is a strategy saved from the form: code is saved as a new strategy"
 AS_CODE = "s1 is a strategy written as code: it is saved from the code window only"
-NEWER = "这个策略是用更新版本的 WeQuant 保存的，请先把 WeQuant 更新到最新版再打开"
+NEWER = "这个策略是用更新版本的 WeQuant 保存的，它没有坏：把 WeQuant 更新到最新版就能看"
 
 Files = dict[str, bytes]
 
@@ -379,7 +379,7 @@ def _other_damage() -> list[Sequence]:
     all_lost = _refused("hash_mismatch", message, [], ALL_LOST)
     newer = _strategy("s1", FORM, format=2)
     refused = _refused(
-        "bad_file",
+        "saved_by_newer",
         "s1 was saved by a newer WeQuant: its meta.json has format 2, this version reads format 1; update WeQuant to "
         "read it",
         ["id"],
@@ -423,9 +423,9 @@ def _other_damage() -> list[Sequence]:
         Sequence(
             "a newer format is left alone",
             [
-                _save(FORM, "bad_file", refused, id="s1"),
-                _archive("s1", "bad_file", refused),
-                _export("s1", differs="bad_file", answer=_at_ids(refused, 0)),
+                _save(FORM, "saved_by_newer", refused, id="s1"),
+                _archive("s1", "saved_by_newer", refused),
+                _export("s1", differs="saved_by_newer", answer=_at_ids(refused, 0)),
             ],
             newer,
         ),

@@ -4843,8 +4843,8 @@ export interface UnreadablePool {
    */
   file: string;
   /**
-   * bad_file: it is damaged, or a newer WeQuant saved it; bad_name: WeQuant gives no pool such a file name; no_access
-   * and file_in_use: the system does not let it be read now.
+   * bad_file: it is damaged; saved_by_newer: it is sound, and reads once WeQuant is updated; bad_name: WeQuant gives
+   * no pool such a file name; no_access and file_in_use: the system does not let it be read now.
    */
   code: string;
   /**
@@ -6222,8 +6222,8 @@ export interface UnreadableStrategy {
    */
   name: string | null;
   /**
-   * hash_mismatch: none of its version files reads; bad_file: a newer WeQuant saved it; no_access and file_in_use: the
-   * system does not let its folder be read now.
+   * hash_mismatch: none of its version files reads; saved_by_newer: it is sound, and reads once WeQuant is updated;
+   * no_access and file_in_use: the system does not let its folder be read now.
    */
   code: string;
   /**
@@ -6348,7 +6348,7 @@ export interface VersionInfo1 {
   mode: "form" | "code";
 }
 /**
- * A saved version whose file does not read (the App's own model).
+ * A saved version that does not open: damaged, or a newer WeQuant's (the App's own model).
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
  * via the `definition` "UnreadableVersion".

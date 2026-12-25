@@ -230,9 +230,9 @@ BROKEN = {
     for id in (NO_NAME, NOT_JSON, CODES_TEXT, NO_FORMAT, NOT_UTF8)
 } | {
     NEWER: (
-        "bad_file",
+        "saved_by_newer",
         "saved by a newer WeQuant: a stock pool of format 2",
-        "这个股票池是用更新版本的 WeQuant 保存的，请先把 WeQuant 更新到最新版再打开",
+        "这个股票池是用更新版本的 WeQuant 保存的，它没有坏：把 WeQuant 更新到最新版就能看",
     )
 }
 MISNAMED = "文件名 “{name}” 不是 WeQuant 的写法，没有当作股票池：不要了就把它删掉"
@@ -283,7 +283,7 @@ def sequences() -> list[Sequence]:
     refused = [{"name": " \u3000\x1f"}, {"name": ""}, {"name": "a", "codes": ["600519"]}, {"codes": []}]
     refused += [{"name": "a", "codes": codes[:1] * 2}, {"name": "a", "id": GONE}, {"name": " ", "id": GONE}, {}]
     damaged = {f"pools/{SAME}.json": b'{"format": 1', "pools/other.txt": b"x"}
-    broken = refusal(NOT_JSON).replace(NOT_JSON, SAME)
+    newer = _files({"id": SAME, "name": "新版的", "codes": codes, "format": 2})
     ids = [Step(f"pools_{op}", {"id": id}, "unknown_pool", unknown(id)) for id in IDS for op in ("show", "delete")]
     return [
         Sequence("a new pool, shown and listed", written),
@@ -299,16 +299,16 @@ def sequences() -> list[Sequence]:
         Sequence("no index's members without data", [Step("pools_from_index", {"index": "000300.SH"})]),
         Sequence("no pool", [by_id(op, GONE) for op in ("show", "delete", "export")]),
         Sequence("ids WeQuant gives no pool are looked for nowhere", ids, old),
-        Sequence(
-            "a damaged pool is neither written over nor deleted",
-            [
-                Step(f"pools_{op}", {"id": SAME} | body, "bad_file", broken)
-                for op, body in (("show", {}), ("delete", {}), ("export", {}), ("save", {"name": "a"}))
-            ],
-            damaged,
-            after=damaged,
-        ),
+        Sequence("a damaged pool is neither written over nor deleted", _refused_as(NOT_JSON), damaged, after=damaged),
+        Sequence("nor is one a newer WeQuant saved", _refused_as(NEWER), newer, after=newer),
     ]
+
+
+def _refused_as(id: str) -> list[Step]:
+    """All that opens, changes or exports the pool SAME, whose file is as the damaged home's id."""
+    answer = refusal(id).replace(id, SAME)
+    asked = (("show", {}), ("delete", {}), ("export", {}), ("save", {"name": "a"}))
+    return [Step(f"pools_{op}", {"id": SAME} | body, BROKEN[id][0], answer) for op, body in asked]
 
 
 def written() -> str:

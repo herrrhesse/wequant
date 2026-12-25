@@ -1,0 +1,221 @@
+STRATEGY_VERSION 2
+meta.json format 1
+StrategySpec.universe {"anyOf":[{"type":"string"},{"items":{"$ref":"#/$defs/JsonValue"},"type":"array"},{"$ref":"#/$defs/FormulaSpec"}],"default":["NOT","exchange@BJ"],"x-check":"expr_form"}
+StrategySpec.filters {"default":[],"items":{"anyOf":[{"$ref":"#/$defs/ConditionSpec"},{"$ref":"#/$defs/GroupSpec"}],"x-check":"filter"},"type":"array"}
+StrategySpec.factors {"default":[],"items":{"$ref":"#/$defs/FactorSpec"},"type":"array"}
+StrategySpec.top_n {"default":null,"anyOf":[{"type":"integer","minimum":1},{"type":"null"}]}
+StrategySpec.backups {"default":0,"minimum":0,"type":"integer"}
+StrategySpec.period {"default":"week","enum":["day","week","month"],"type":"string"}
+StrategySpec.every {"default":1,"minimum":1,"type":"integer"}
+StrategySpec.weighting {"default":"equal","enum":["equal","score","formula"],"type":"string"}
+StrategySpec.formula {"anyOf":[{"type":"string"},{"items":{"$ref":"#/$defs/JsonValue"},"type":"array"},{"$ref":"#/$defs/FormulaSpec"},{"type":"null"}],"default":null,"x-check":"expr_form"}
+StrategySpec.band {"default":null,"anyOf":[{"type":"number","minimum":0},{"type":"null"}]}
+StrategySpec.anchor {"default":null,"x-check":"iso_date","anyOf":[{"type":"string","format":"date"},{"type":"null"}]}
+StrategySpec.hold_rank {"default":null,"anyOf":[{"type":"integer","minimum":1},{"type":"null"}]}
+StrategySpec.max_weight {"default":null,"anyOf":[{"type":"number","exclusiveMinimum":0,"exclusiveMaximum":1},{"type":"null"}]}
+StrategySpec.pool {"$ref":"#/$defs/PoolSpec","default":{"index":null,"boards":null,"exclude_st":false,"exclude_delisting":false,"min_list_days":null,"stocks":null}}
+StrategySpec.sell {"$ref":"#/$defs/SellSpec","default":{"mode":"rebalance","stop_loss":null,"take_profit":null,"trailing_stop":null,"max_hold_days":null,"sell_when":null,"keep_when":null,"keep_over_stops":false,"min_hold_days":null,"cooldown_days":0}}
+FormulaSpec requires ["text"]
+FormulaSpec.text {"maxLength":20000,"type":"string"}
+FormulaSpec.period {"default":"day","enum":["day","week","month"],"type":"string"}
+FormulaSpec.tree {"$ref":"#/$defs/JsonValue","default":null}
+ConditionSpec requires ["name","expr"]
+ConditionSpec.name {"minLength":1,"type":"string"}
+ConditionSpec.expr {"anyOf":[{"type":"string"},{"items":{"$ref":"#/$defs/JsonValue"},"type":"array"},{"$ref":"#/$defs/FormulaSpec"}],"x-check":"expr_form"}
+ConditionSpec.enabled {"default":true,"type":"boolean"}
+GroupSpec requires ["name","conditions"]
+GroupSpec.name {"minLength":1,"type":"string"}
+GroupSpec.conditions {"items":{"$ref":"#/$defs/ConditionSpec"},"minItems":1,"type":"array"}
+GroupSpec.mode {"default":"all","enum":["all","any"],"type":"string"}
+GroupSpec.enabled {"default":true,"type":"boolean"}
+FactorSpec requires ["name","expr"]
+FactorSpec.name {"minLength":1,"type":"string"}
+FactorSpec.expr {"anyOf":[{"type":"string"},{"items":{"$ref":"#/$defs/JsonValue"},"type":"array"},{"$ref":"#/$defs/FormulaSpec"}],"x-check":"expr_form"}
+FactorSpec.prefer {"default":"high","enum":["high","low"],"type":"string"}
+FactorSpec.weight {"default":1.0,"exclusiveMinimum":0,"type":"number"}
+FactorSpec.enabled {"default":true,"type":"boolean"}
+PoolSpec.index {"default":null,"anyOf":[{"type":"string","enum":["000300.SH","000905.SH","000906.SH","000852.SH","000985.SH"]},{"type":"null"}]}
+PoolSpec.boards {"default":null,"anyOf":[{"type":"array","items":{"enum":["main","chinext","star"],"type":"string"},"minItems":1},{"type":"null"}]}
+PoolSpec.exclude_st {"default":false,"type":"boolean"}
+PoolSpec.exclude_delisting {"default":false,"type":"boolean"}
+PoolSpec.min_list_days {"default":null,"anyOf":[{"type":"integer","minimum":2},{"type":"null"}]}
+PoolSpec.stocks {"anyOf":[{"$ref":"#/$defs/StocksSpec"},{"type":"null"}],"default":null}
+SellSpec.mode {"default":"rebalance","enum":["rebalance","rules"],"type":"string"}
+SellSpec.stop_loss {"default":null,"anyOf":[{"type":"number","exclusiveMinimum":0,"exclusiveMaximum":1},{"type":"null"}]}
+SellSpec.take_profit {"default":null,"anyOf":[{"type":"number","exclusiveMinimum":0},{"type":"null"}]}
+SellSpec.trailing_stop {"default":null,"anyOf":[{"type":"number","exclusiveMinimum":0,"exclusiveMaximum":1},{"type":"null"}]}
+SellSpec.max_hold_days {"default":null,"anyOf":[{"type":"integer","minimum":1},{"type":"null"}]}
+SellSpec.sell_when {"anyOf":[{"$ref":"#/$defs/ConditionSpec"},{"type":"null"}],"default":null}
+SellSpec.keep_when {"anyOf":[{"$ref":"#/$defs/ConditionSpec"},{"type":"null"}],"default":null}
+SellSpec.keep_over_stops {"default":false,"type":"boolean"}
+SellSpec.min_hold_days {"default":null,"anyOf":[{"type":"integer","minimum":1},{"type":"null"}]}
+SellSpec.cooldown_days {"default":0,"minimum":0,"type":"integer"}
+StocksSpec requires ["codes"]
+StocksSpec.codes {"items":{"type":"string","x-check":"code"},"minItems":1,"type":"array","x-check":"distinct"}
+StocksSpec.pool_id {"default":null,"anyOf":[{"type":"string","minLength":1},{"type":"null"}]}
+StocksSpec.pool_name {"default":null,"anyOf":[{"type":"string","minLength":1},{"type":"null"}]}
+field ("open", Num)
+field ("high", Num)
+field ("low", Num)
+field ("close", Num)
+field ("preclose", Num)
+field ("volume", Num)
+field ("amount", Num)
+field ("adj_open", Num)
+field ("adj_high", Num)
+field ("adj_low", Num)
+field ("adj_close", Num)
+field ("adj_preclose", Num)
+field ("factor", Num)
+field ("limit_up_price", Num)
+field ("limit_down_price", Num)
+field ("limit_up", Bool)
+field ("limit_down", Bool)
+field ("limit_locked", Bool)
+field ("limit_known", Bool)
+field ("st", Bool)
+field ("st_known", Bool)
+field ("list_days", Num)
+field ("delisting", Bool)
+family ("board", Bool, ["main", "chinext", "star", "bse"])
+family ("exchange", Bool, ["SH", "SZ", "BJ"])
+family ("member", Bool, ["000300.SH", "000905.SH", "000906.SH", "000852.SH", "000985.SH"])
+operator ("REF", [S, Count(0)], Same)
+operator ("MA", [S, Count(1)], Num)
+operator ("EMA", [S, Count(1)], Num)
+operator ("SMA", [S, Count(1), W], Num)
+operator ("WMA", [S, Count(1)], Num)
+operator ("SUM", [S, Count(0)], Num)
+operator ("HHV", [S, Count(0)], Num)
+operator ("LLV", [S, Count(0)], Num)
+operator ("HHVBARS", [S, Count(0)], Num)
+operator ("LLVBARS", [S, Count(0)], Num)
+operator ("STD", [S, Count(2)], Num)
+operator ("STDP", [S, Count(1)], Num)
+operator ("AVEDEV", [S, Count(1)], Num)
+operator ("SLOPE", [S, Count(2)], Num)
+operator ("COUNT", [C, Count(0)], Num)
+operator ("EVERY", [C, Count(1)], Bool)
+operator ("EXIST", [C, Count(1)], Bool)
+operator ("TS_RANK", [S, Count(1)], Num)
+operator ("CORR", [S, S, Count(2)], Num)
+operator ("CROSS", [S, X], Bool)
+operator ("BARSLAST", [C], Num)
+operator ("BARSCOUNT", [S], Num)
+operator ("VALUEWHEN", [C, S], Same)
+operator ("CS_RANK", [S], Num)
+operator ("CS_PCT", [S], Num)
+operator ("CS_ZSCORE", [S], Num)
+operator ("CS_DEMEAN", [S], Num)
+operator ("GT", [X, X], Bool)
+operator ("GE", [X, X], Bool)
+operator ("LT", [X, X], Bool)
+operator ("LE", [X, X], Bool)
+operator ("EQ", [X, X], Bool)
+operator ("AND", [C, C], Bool)
+operator ("OR", [C, C], Bool)
+operator ("NOT", [C], Bool)
+operator ("IF", [C, X, X], Same)
+operator ("BETWEEN", [X, X, X], Bool)
+operator ("MAX", [X, X], Num)
+operator ("MIN", [X, X], Num)
+operator ("ABS", [X], Num)
+operator ("DIV", [X, X], Num)
+operator ("LN", [X], Num)
+operator ("ADD", [X, X], Num)
+operator ("SUB", [X, X], Num)
+operator ("MUL", [X, X], Num)
+period ("WEEK", "week")
+period ("MONTH", "month")
+period field "adj_close"
+period field "adj_high"
+period field "adj_low"
+period field "adj_open"
+period field "adj_preclose"
+period field "amount"
+period field "close"
+period field "high"
+period field "low"
+period field "open"
+period field "preclose"
+period field "volume"
+formula word ABS
+formula word ADJ_CLOSE
+formula word ADJ_HIGH
+formula word ADJ_LOW
+formula word ADJ_OPEN
+formula word ADJ_PRECLOSE
+formula word AMO
+formula word AMOUNT
+formula word AND
+formula word AVEDEV
+formula word BARSCOUNT
+formula word BARSLAST
+formula word BETWEEN
+formula word BOARD
+formula word C
+formula word CLOSE
+formula word CODES
+formula word CORR
+formula word COUNT
+formula word CROSS
+formula word CS_DEMEAN
+formula word CS_PCT
+formula word CS_RANK
+formula word CS_ZSCORE
+formula word DELISTING
+formula word EMA
+formula word EVERY
+formula word EXCHANGE
+formula word EXIST
+formula word EXPMA
+formula word FACTOR
+formula word H
+formula word HHV
+formula word HHVBARS
+formula word HIGH
+formula word IF
+formula word IFF
+formula word L
+formula word LIMIT_DOWN
+formula word LIMIT_DOWN_PRICE
+formula word LIMIT_KNOWN
+formula word LIMIT_LOCKED
+formula word LIMIT_UP
+formula word LIMIT_UP_PRICE
+formula word LIST_DAYS
+formula word LLV
+formula word LLVBARS
+formula word LN
+formula word LOW
+formula word MA
+formula word MAX
+formula word MEMBER
+formula word MIN
+formula word MONTH
+formula word NOT
+formula word O
+formula word OPEN
+formula word OR
+formula word PRECLOSE
+formula word RAW_CLOSE
+formula word RAW_HIGH
+formula word RAW_LOW
+formula word RAW_OPEN
+formula word RAW_PRECLOSE
+formula word RAW_VOLUME
+formula word REF
+formula word SLOPE
+formula word SMA
+formula word ST
+formula word STD
+formula word STDP
+formula word ST_KNOWN
+formula word SUM
+formula word TS_RANK
+formula word V
+formula word VALUEWHEN
+formula word VOL
+formula word VOLUME
+formula word WEEK
+formula word WMA

@@ -14,7 +14,7 @@ use crate::app_only::SAVED_BEYOND_HINT;
 use crate::code;
 use crate::error::{closed, not_written, usage};
 use crate::json;
-use crate::library::{Content, Entry, Library, NotRead, NotSaved, meta_unreadable, read_warnings};
+use crate::library::{Content, Entry, Fault, Library, NotRead, NotSaved, meta_unreadable, read_warnings};
 use crate::models::{
     ArchiveRequest, ErrorBody, ErrorDetail, SaveRequest, SavedStrategy, SavedVersion, ShowRequest, StrategyCheck,
     StrategyInfo, StrategyList, StrategyListRequest, StrategyRequest, StrategySpec, StrategySummary,
@@ -195,7 +195,7 @@ fn unreadable_strategy((id, name, why): (String, Option<String>, NotRead)) -> Un
     }
 }
 
-/// One strategy's versions, oldest first, and which of its files do not read.
+/// One strategy's versions, oldest first, and which of them do not open.
 pub fn strategy_versions(request: VersionsRequest, context: &Context) -> Answer<StrategyVersions> {
     let (home, _) = home(context)?;
     let library = library(&home);
@@ -210,10 +210,18 @@ pub fn strategy_versions(request: VersionsRequest, context: &Context) -> Answer<
         current: v.n == current,
         mode: library.mode(&entry.id, v.n),
     };
-    let unreadable = library.unreadable(&entry).into_iter().map(|n| UnreadableVersion {
-        n,
-        hint: format!("第 {n} 版的文件读不出来，打不开"),
-    });
+    let unreadable = library
+        .unreadable(&entry)
+        .into_iter()
+        .map(|(n, fault)| UnreadableVersion {
+            n,
+            hint: match fault {
+                Fault::Damaged => format!("第 {n} 版的文件读不出来，打不开"),
+                Fault::Newer => {
+                    format!("第 {n} 版是用更新版本的 WeQuant 保存的，它没有坏：把 WeQuant 更新到最新版就能看")
+                }
+            },
+        });
     Ok(StrategyVersions {
         rows: entry.versions.iter().map(row).collect(),
         unreadable: unreadable.collect(),
@@ -231,7 +239,7 @@ pub fn strategy_show(request: ShowRequest, context: &Context) -> Answer<SavedStr
     let refuse = |why| located(why, &[]);
     let (entry, version, strategy) = library.load(&request.id, request.n).map_err(refuse)?;
     fits_a_request(&strategy, &[])?;
-    let code = library.code(&entry, version.n).map_err(refuse)?;
+    let code = library.code(&entry, &version).map_err(refuse)?;
     let mut warnings = read_warnings(&entry, &version, &strategy);
     warnings.extend(scope_warnings(&strategy, &home));
     let (pool_drift, pool_unreadable) = pool_drift(&strategy, &home);
@@ -316,7 +324,7 @@ pub(crate) fn located(error: NotRead, loc: &[&str]) -> ErrorBody {
             let detail = ErrorDetail::new(code, message.clone(), under(field));
             ErrorBody::new(Exit::NotFound, message, vec![detail], true)
         }
-        NotRead::Newer(message) => usage(vec![ErrorDetail::new("bad_file", message, under("id"))], true),
+        NotRead::Newer(message) => usage(vec![ErrorDetail::new("saved_by_newer", message, under("id"))], true),
         NotRead::Spec(error) => usage(spec_details(&error.into(), loc), true),
         NotRead::Form(error) => refused(error, loc),
         NotRead::Closed(what) => closed(what, under("id")),
