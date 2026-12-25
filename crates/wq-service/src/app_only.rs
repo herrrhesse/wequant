@@ -68,6 +68,12 @@ pub const ERROR_CODES: &[(&str, &str)] = &[
         "jobs_result of a job done before WeQuant was opened, whose result file does not read (DIFFERENT_ANSWERS, \
          INTERNAL)",
     ),
+    (
+        "saved_by_newer",
+        "a run's record that a newer WeQuant wrote (runs_list's unreadable, runs_show, _report and _diff): it is sound \
+         and reads once the App is updated, so a page must tell it from a damaged one (bad_file), which it offers to \
+         delete",
+    ),
 ];
 
 /// Warnings only the App gives.
@@ -86,6 +92,11 @@ pub const WARNINGS: &[(&str, &str)] = &[
         "pool_unreadable",
         "a strategy's stock pool whose file is damaged, a newer WeQuant's or not let be read fails Python (INTERNAL); \
          the App says why it cannot compare the list with it, never that the pool is gone (wq_service::pools)",
+    ),
+    (
+        "fees_unknown",
+        "runs_show of a run whose record has no fee rules, as Python ran it by another rule table than the export's: \
+         Python shows the rules it has now as those of the run, the App none (fees is empty) and says so",
     ),
 ];
 
@@ -220,6 +231,25 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
         "a meta.json the system does not let be read fails Python (INTERNAL): the App lists the versions from their \
          files and says why their notes and the strategy's name are missing",
     ),
+    (
+        "RunsPage",
+        "unreadable",
+        "a run that does not read fails Python's whole list (INTERNAL): the App lists the others and names it, as \
+         runs_show refuses it; total does not count it",
+    ),
+    (
+        "RunRow",
+        "from_python",
+        "a run converted from the Python version, which has only its own",
+    ),
+    (
+        "RunRow",
+        "outdated",
+        "Python runs a run again whatever rules it was computed by, and shows what differs: the App says that they \
+         have changed since, and does not offer to (rerunnable is false)",
+    ),
+    ("RunDetail", "from_python", "as RunRow's"),
+    ("RunDetail", "outdated", "as RunRow's"),
     (
         "SettingsOut",
         "problem_hints",
@@ -472,8 +502,9 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          code (unknown_version, version_not_kept, exit 3); the App refuses it at that field with exit 2, before it \
          checks the strategy as a whole. Where Python's own bounds refuse the integer, the App answers the same; a \
          version number that fits 64 bits and is not there gets Python's answer. Strategy code-check and \
-         import-preview say so at the integer in the text. A strategy with a version file numbered 2**63 - 1 takes no \
-         new version (no later number fits 64 bits)",
+         import-preview say so at the integer in the text. A run of such a strategy is listed, reported and compared \
+         as any other; only runs_show, whose answer has the strategy in it, refuses it so. A strategy with a version \
+         file numbered 2**63 - 1 takes no new version (no later number fits 64 bits)",
     ),
     (
         "exists",
@@ -504,8 +535,8 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          show the strategy read its version files (meta_unreadable). A stock pool's file the user may not read or \
          delete, and a pools folder that is not listed or not written to, are refused the same way: nothing is \
          changed, and pools_list says which file (unreadable). A settings.json the user may not read is refused so by \
-         settings show, settings update, storage usage and storage cleanup, where Python says that another program has \
-         it open (file_in_use)",
+         settings show, settings update, storage usage, storage cleanup, runs list and runs show, where \
+         Python says that another program has it open (file_in_use)",
     ),
     (
         "store_busy",
@@ -678,6 +709,20 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
         "data update with a mistake in overrides/delisting.toml, which Python updates without reading: the App \
          classifies the delisted stocks as it writes a version, so it stops before it connects, with the sentence of \
          overrides_pending; so it does with no_access or file_in_use where the system does not let the file be read",
+    ),
+    (
+        "bad_file",
+        "a run that does not read (a file damaged or missing, another run than its folder says) fails Python's runs \
+         list whichever is asked for, and its runs show, report and diff (INTERNAL): the App lists the others and \
+         names it (FIELDS, unreadable), and refuses it with bad_file, with bad_name where the file has another run \
+         than its name says, or with no_access or file_in_use where the system does not let it be read",
+    ),
+    (
+        "version_not_kept",
+        "a run converted from the Python version cannot be run again in the App, which does not have the data it read: \
+         runs list and show say so (rerunnable is false, FIELDS from_python), where Python runs it again while it has \
+         its data version. runs report of a run whose data version is gone names that as the run noted it, where \
+         Python has its number only",
     ),
     (
         "source_unreachable",
@@ -916,6 +961,10 @@ pub const HINTS: &[(&str, Option<&str>, &str, &str)] = &[
 
 /// The hint of an integer beyond 64 bits in a saved strategy, which the App cannot open to have it made smaller.
 pub const SAVED_BEYOND_HINT: &str = "这个策略里保存的数太大，打不开；请新建一个策略，把这个数填小一些";
+
+/// So of an archived run: the list has it, and its report and its differences from another run are answered.
+pub const RUN_BEYOND_HINT: &str =
+    "这次回测的设置里有一个数太大，桌面版打不开；记录没有坏，可以用 Python 版（wequant）看";
 
 /// Hints of the errors only the App gives that name a part of the message, in hints::FORMATS' form; they come first
 /// too.

@@ -42,8 +42,10 @@ import tempfile
 from pathlib import Path
 
 import polars as pl
+from pydantic_core import to_json
 
 from tools import demo_home
+from tools.app_export import appfmt, runs
 from tools.app_export.export import export
 from tools.app_export.fixture import STAMP, STAMPED, keep
 from tools.diff import (
@@ -85,6 +87,7 @@ BEYOND_HINT = "这个数太大了，请改小一些"
 BELOW_TEXT = "Input should be greater than or equal to -9223372036854775808"
 BELOW_HINT = "这个数太小了，请改大一些"
 SAVED_BEYOND_HINT = "这个策略里保存的数太大，打不开；请新建一个策略，把这个数填小一些"
+RUN_BEYOND_HINT = "这次回测的设置里有一个数太大，桌面版打不开；记录没有坏，可以用 Python 版（wequant）看"
 WRITTEN = int(dt.datetime.fromisoformat(STAMP).timestamp())  # version file n's time: n minutes later (saved_at)
 # why each home's first version was made, by the Python home and the App's alike (params by name, the order the App
 # writes them in); None: written before reasons
@@ -126,7 +129,7 @@ LONG_BREAK = tuple(dt.date(2006, 6, day) for day in range(3, 31))
 
 
 def write(out: Path) -> None:
-    """Write the fixture into out: homes/<name>/ (App data roots), records/ (backtest records, run_fixtures),
+    """Write the fixture into out: homes/<name>/ (App data roots), records/ (what is in their runs, run_fixtures),
     cases.json, writes.json, pastes.json, listing.json and words.json."""
     with tempfile.TemporaryDirectory(prefix="wq-library-fixture-", ignore_cleanup_errors=True) as scratch:
         scratch = Path(scratch)
@@ -187,8 +190,6 @@ def write(out: Path) -> None:
         cases += _mended("leavers", leavers, trial_fixtures.failing_of_leavers())
         _install(_app(leavers, scratch / "leavers-app"), leavers, out / "homes" / "leavers")
 
-        run_fixtures.write(out / "records", {"demo": demo, "leavers": leavers}, scratch / "records")
-
         for n in (1, 3):
             name = f"untraded-{n}"
             untraded = read_fixtures.leavers(scratch / name, untraded=n)
@@ -247,6 +248,14 @@ def write(out: Path) -> None:
             _install(csi300_app, demo, out / "homes" / name)
             reason = code_fixtures.UNREADABLE[name].format(broken(out / "homes" / name))
             cases += [_row(*found, name) for found in code_fixtures.unreadable(bare, reason)]
+
+        with_runs = {"demo": demo, "csi300": csi300, "leavers": leavers}
+        run_fixtures.save(with_runs, _context)
+        run_fixtures.write(out / "records", with_runs)
+        for name, home in with_runs.items():
+            with appfmt.writing(out / "homes" / name):
+                runs.put(home, out / "homes" / name)
+            cases += _run_cases(name, home)
         gc.collect()
     writes = json.dumps(library_writes.rows(), indent=1, ensure_ascii=False)
     (out / "writes.json").write_text(writes + "\n", "utf-8", newline="\n")
@@ -610,6 +619,20 @@ def _mended(home: str, root: Path, requests: list[tuple[str, dict]]) -> list[dic
         return _cases(home, root, asked, differs="no_data")
 
 
+def _run_cases(home: str, root: Path) -> list[dict]:
+    """Python's answers about its runs, or as the App must give them once the runs are converted."""
+    found = []
+    for case in _asked(run_fixtures.asked(root)):
+        python = _python(case, root)
+        if run_fixtures.beyond_64_bits(case.operation, json.loads(python)):
+            refusal = _refusal("out_of_range", BEYOND_TEXT, ["strategy", "top_n"], RUN_BEYOND_HINT, complete=False)
+            found.append(_row(case, refusal, "out_of_range", home))
+            continue
+        answer = _with(python, lambda value, case=case: run_fixtures.of_the_app(case.operation, value, root))
+        found.append(_row(case, answer, "version_not_kept" if answer != python else None, home))
+    return found
+
+
 # The damaged home: each strategy id or pool id, what the App finds, and what its twin holds instead.
 TWIN_SAME = SHORT | {"top_n": 12}  # meta-not-json, meta-no-versions and meta-newer hold it
 
@@ -784,7 +807,7 @@ def _with(answer: str, change: callable) -> str:
     """A JSON answer changed by change, in the bytes the service writes."""
     value = json.loads(answer)
     change(value)
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    return to_json(value).decode()
 
 
 def _refusal(code: str, message: str, loc: list[str], hint: str, complete: bool = True) -> str:

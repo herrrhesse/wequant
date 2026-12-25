@@ -53,6 +53,32 @@ pub struct RunsPage {
     pub offset: i64,
     pub limit: i64,
     pub rows: Vec<RunRow>,
+    /// Files of the runs folder the App cannot open as a run, by name, whatever page or strategy is asked for; total
+    /// does not count them. Left out when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("x-optional" = true))]
+    pub unreadable: Vec<UnreadableRun>,
+}
+
+/// A run's file the App cannot open (the App's own model).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct UnreadableRun {
+    /// Its name in the runs folder, such as 0123456789abcdef.wqrun.
+    pub file: String,
+    /// The run it would be; null: its name is none of a run.
+    pub id: Option<String>,
+    /// bad_file: it is damaged; saved_by_newer: it is sound, and reads once WeQuant is updated; bad_name: it holds
+    /// another run than its name says, as a copy does; no_access, file_in_use and hash_mismatch: the system does not
+    /// let it be read now, or the disk does not give it. Only one with bad_file and an id is to be deleted from a page.
+    pub code: String,
+    /// Its size.
+    pub bytes: i64,
+    /// When the file was written, UTC; null: the system does not say.
+    pub modified_at: Option<String>,
+    /// Why, in one Chinese sentence for the user.
+    pub hint: String,
 }
 
 /// One archived run.
@@ -82,6 +108,15 @@ pub struct RunRow {
     pub rerunnable: bool,
     /// Kept by the archive's size limit, and so is its store version by version cleanup.
     pub pinned: bool,
+    /// Converted from the Python version, whose data the App does not have. It is the first reason why rerunnable is
+    /// false, outdated the second; without either, the run's store version is not kept any more. Left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[schemars(extend("x-optional" = true))]
+    pub from_python: bool,
+    /// Computed by rules that have changed since: run again, it would come out otherwise. Left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[schemars(extend("x-optional" = true))]
+    pub outdated: bool,
 }
 
 /// One archived run.
@@ -120,6 +155,15 @@ pub struct RunDetail {
     pub rerunnable: bool,
     /// Kept by the archive's size limit, and so is its store version by version cleanup.
     pub pinned: bool,
+    /// Converted from the Python version, whose data the App does not have. It is the first reason why rerunnable is
+    /// false, outdated the second; without either, the run's store version is not kept any more. Left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[schemars(extend("x-optional" = true))]
+    pub from_python: bool,
+    /// Computed by rules that have changed since: run again, it would come out otherwise. Left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[schemars(extend("x-optional" = true))]
+    pub outdated: bool,
     pub strategy: StrategySpec,
     pub execution: ExecutionSpec,
     pub data: DataSpec,

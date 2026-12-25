@@ -5,22 +5,24 @@
 //! is gone, and only the user removes it: Python's archive answers INTERNAL to every question while it has such a run.
 
 use std::collections::HashSet;
+use std::fmt::Display;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use indexmap::IndexMap;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use wq_core::canonical::digest;
+use wq_core::expr::Value;
 use wq_core::record::Tables;
-use wq_store::pytext::repr_str;
 use wq_store::{Error, RECORD_FORMAT, RUNS, RecordFile, record_bytes};
 
 use crate::error::Closed;
 use crate::files::{self, NotWritten, is_absent};
-use crate::json::{JsonValue, form_of, of_form};
-use crate::models::{FeeRule, Warning};
+use crate::json::of_form;
+use crate::models::{FeeRule, MetricOut, Warning};
 use crate::pyjson;
 use crate::types::Date;
 
@@ -28,12 +30,10 @@ const EXTENSION: &str = ".wqrun";
 /// No record takes this long to write: a temporary file older than it was left by a crash or a power cut.
 const STALE: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// run.json: what was run, which decides the results, and what the record says of itself.
+/// run.json: what the record says of itself, beside what was run (Summary::inputs).
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct About {
     pub id: String,
-    /// What the id is the digest of.
-    pub inputs: JsonValue,
     /// The panel's first day, on which the strategy's schedule counts.
     pub anchor: Date,
     pub start: Date,
@@ -83,13 +83,33 @@ pub enum Origin {
     Python,
 }
 
+/// What the App reads of a run's inputs, whichever program ran it; the rest of them only makes the id.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Ran {
+    pub engine: String,
+    /// The algorithms it used, each with its version.
+    pub versions: IndexMap<String, i64>,
+    /// What its data are known by: of the App's runs the version file's sha256 (wq_store::Store::digest).
+    pub data_key: String,
+}
+
+/// metrics.json, of which the answers take the metrics.
+#[derive(Deserialize)]
+struct Metrics {
+    metrics: IndexMap<String, MetricOut>,
+}
+
 /// What a list shows of a run.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Summary {
     pub about: About,
+    /// What was run, which decides the results: the id is its digest. Kept exactly: an int may be of any size.
+    pub inputs: Value,
+    pub ran: Ran,
+    pub strategy_hash: String,
     pub made: Made,
-    /// The metrics.json text, as it was computed.
-    pub metrics: String,
+    /// In the order they were computed in.
+    pub metrics: IndexMap<String, MetricOut>,
     /// Of the whole file.
     pub bytes: u64,
 }
@@ -137,17 +157,34 @@ impl From<NotWritten> for NotSaved {
     }
 }
 
-/// The records of a data root: those that read, oldest first, and the others by file name with their bytes and why.
-/// None is open: there may be more than the system lets a program open at once.
+/// The records of a data root: those that read, oldest first, and the others by file name. None is open: there may be
+/// more than the system lets a program open at once.
 #[derive(Debug, Default)]
 pub struct Listed {
     pub runs: Vec<Summary>,
-    pub unreadable: Vec<(String, u64, NotRead)>,
+    pub unreadable: Vec<Unread>,
+}
+
+/// A file among the records that is not read as one.
+#[derive(Debug)]
+pub struct Unread {
+    pub file: String,
+    pub bytes: u64,
+    /// When it was written; None where the system does not say.
+    pub modified: Option<SystemTime>,
+    pub why: NotRead,
+}
+
+impl Unread {
+    /// The run it would be, by its name.
+    pub fn id(&self) -> Option<&str> {
+        self.file.strip_suffix(EXTENSION).filter(|id| is_id(id))
+    }
 }
 
 impl Listed {
     pub fn bytes(&self) -> u64 {
-        let unreadable = self.unreadable.iter().map(|(_, bytes, _)| bytes);
+        let unreadable = self.unreadable.iter().map(|file| &file.bytes);
         self.runs.iter().map(|run| &run.bytes).chain(unreadable).sum()
     }
 
@@ -173,17 +210,28 @@ impl Record {
     /// The record at path.
     pub fn read(path: &Path) -> Result<Record, NotRead> {
         let file = RecordFile::open(path).map_err(|error| not_read(path, error))?;
-        let about: About = document(&file, "run.json")?;
-        let (made, metrics) = (document(&file, "made.json")?, text(&file, "metrics.json")?);
+        let run = json(&file, "run.json")?;
+        let about: About = typed(&file, "run.json", &run)?;
+        let made = document(&file, "made.json")?;
+        let Metrics { metrics } = document(&file, "metrics.json")?;
         if path.file_name() != Some(file_name(&about.id).as_ref()) {
             return Err(NotRead::Misnamed(path.to_path_buf()));
         }
-        if digest(&form_of(&about.inputs)) != about.id {
+        let without = |what: &str| damaged(&file, format!("run.json: a run without {what}"));
+        let inputs = run.get("inputs").ok_or_else(|| without("inputs"))?;
+        if digest(inputs) != about.id {
             let why = "its id is not the digest of its inputs";
             return Err(NotRead::Damaged(path.to_path_buf(), why.into()));
         }
+        let ran = typed(&file, "run.json: inputs", inputs)?;
+        let strategy = inputs
+            .get("description")
+            .and_then(|description| description.get("strategy"));
         let summary = Summary {
+            strategy_hash: digest(strategy.ok_or_else(|| without("a strategy"))?),
             about,
+            inputs: inputs.clone(),
+            ran,
             made,
             metrics,
             bytes: file.bytes(),
@@ -198,6 +246,16 @@ impl Record {
     /// The engine's warnings, in its order.
     pub fn warnings(&self) -> Result<Vec<Warning>, NotRead> {
         document(&self.file, "warnings.json")
+    }
+
+    /// Why a table of the record does not read.
+    pub fn not_read(&self, error: Error) -> NotRead {
+        not_read(self.file.path(), error)
+    }
+
+    /// That the record is not as WeQuant writes one: in what.
+    pub fn damaged(&self, why: impl Display) -> NotRead {
+        damaged(&self.file, why.to_string())
     }
 
     /// What the account did, what was decided and why.
@@ -223,11 +281,16 @@ impl Archive {
     /// Every record; refused when the folder of them all is not listed.
     pub fn listed(&self) -> Result<Listed, NotRead> {
         let mut found = Listed::default();
-        for (name, bytes) in self.files()? {
-            match Record::read(&self.root.join(&name)) {
+        for (file, bytes, modified) in self.files()? {
+            match Record::read(&self.root.join(&file)) {
                 Ok(run) => found.runs.push(run.summary),
                 Err(NotRead::Unknown(_)) => {} // deleted meanwhile
-                Err(why) => found.unreadable.push((name, bytes, why)),
+                Err(why) => found.unreadable.push(Unread {
+                    file,
+                    bytes,
+                    modified,
+                    why,
+                }),
             }
         }
         found
@@ -238,10 +301,13 @@ impl Archive {
 
     /// The archived run id.
     pub fn open(&self, id: &str) -> Result<Record, NotRead> {
-        match is_id(id) {
-            true => Record::read(&self.path(id)),
-            false => Err(unknown(id)),
+        if !is_id(id) {
+            return Err(self.unknown(id));
         }
+        Record::read(&self.path(id)).map_err(|why| match why {
+            NotRead::Unknown(_) => self.unknown(id),
+            why => why,
+        })
     }
 
     /// Save a run's parts under its id, over the record that is there.
@@ -256,18 +322,22 @@ impl Archive {
     pub fn delete(&self, id: &str) -> Result<(), NotSaved> {
         let path = self.path(id);
         if !is_id(id) || files::is_free(&path) {
-            return Err(unknown(id).into());
+            return Err(self.unknown(id).into());
         }
         files::check_inside(&self.home, &self.root).map_err(NotSaved::Outside)?;
         Ok(files::remove(&path)?)
+    }
+
+    fn unknown(&self, id: &str) -> NotRead {
+        NotRead::Unknown(format!("no run {id} in {}", self.root.display()))
     }
 
     fn path(&self, id: &str) -> PathBuf {
         self.root.join(file_name(id))
     }
 
-    /// The name and the bytes of each record file, by name; none without a folder.
-    fn files(&self) -> Result<Vec<(String, u64)>, NotRead> {
+    /// The name of each record file, its bytes and when it was written, by name; none without a folder.
+    fn files(&self) -> Result<Vec<(String, u64, Option<SystemTime>)>, NotRead> {
         let listed = fs::read_dir(&self.root).and_then(|items| items.collect::<io::Result<Vec<_>>>());
         let items = match listed {
             Ok(items) => items,
@@ -278,8 +348,10 @@ impl Archive {
         for item in items {
             let name = item.file_name().to_string_lossy().into_owned();
             match fs::metadata(item.path()) {
-                Ok(about) if about.is_file() && name.ends_with(EXTENSION) => files.push((name, about.len())),
-                Err(error) if !is_absent(&error) && name.ends_with(EXTENSION) => files.push((name, 0)),
+                Ok(about) if about.is_file() && name.ends_with(EXTENSION) => {
+                    files.push((name, about.len(), about.modified().ok()));
+                }
+                Err(error) if !is_absent(&error) && name.ends_with(EXTENSION) => files.push((name, 0, None)),
                 _ => {}
             }
         }
@@ -309,16 +381,20 @@ fn is_id(id: &str) -> bool {
     id.len() == 16 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn unknown(id: &str) -> NotRead {
-    NotRead::Unknown(format!("no run {}", repr_str(id)))
-}
-
-/// Read as a saved strategy is: serde_json's reader stops at 128 levels, and a formula can have more.
-fn document<T: DeserializeOwned>(file: &RecordFile, name: &str) -> Result<T, NotRead> {
+/// Read as a saved strategy is: serde_json's reader rounds an int beyond 64 bits, which gives the inputs another id,
+/// and stops at 128 levels, which a formula can go beyond.
+fn json(file: &RecordFile, name: &str) -> Result<Value, NotRead> {
     let text = text(file, name)?;
     let value = pyjson::loads_file(&text).ok_or_else(|| damaged(file, format!("{name} is no JSON")))?;
-    T::deserialize(of_form(&pyjson::form(&value)))
-        .map_err(|why: serde::de::value::Error| damaged(file, format!("{name}: {why}")))
+    Ok(pyjson::form(&value))
+}
+
+fn typed<T: DeserializeOwned>(file: &RecordFile, name: &str, value: &Value) -> Result<T, NotRead> {
+    T::deserialize(of_form(value)).map_err(|why: serde::de::value::Error| damaged(file, format!("{name}: {why}")))
+}
+
+fn document<T: DeserializeOwned>(file: &RecordFile, name: &str) -> Result<T, NotRead> {
+    typed(file, name, &json(file, name)?)
 }
 
 fn text(file: &RecordFile, name: &str) -> Result<String, NotRead> {
@@ -333,10 +409,7 @@ fn damaged(file: &RecordFile, why: String) -> NotRead {
 
 fn not_read(path: &Path, error: Error) -> NotRead {
     match error {
-        Error::Io { source, .. } if is_absent(&source) => NotRead::Unknown(format!(
-            "no run {}",
-            repr_str(&path.file_stem().unwrap_or_default().to_string_lossy())
-        )),
+        Error::Io { source, .. } if is_absent(&source) => NotRead::Unknown(format!("no {}", path.display())),
         Error::Io { source, .. } => NotRead::Closed(Closed::file(path, source)),
         Error::OtherFormat { found, .. } if found > u64::from(RECORD_FORMAT) => {
             NotRead::Newer(path.to_path_buf(), found)
