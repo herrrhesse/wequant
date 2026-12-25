@@ -101,7 +101,7 @@ def member_spans(
         current = spans.filter((pl.col("index_code") == stored_as(index)) & (pl.col("end_date") == before))
         found = unusable(index, rows, days[-1])
         kept = not current.is_empty()
-        issues += unlisted(index, days[-1], found | {"kept": kept}, days[-1], source) if found else []
+        issues += unlisted(index, days[0], found | {"kept": kept}, days[-1], source) if found else []
         return member_rows(spans, stored_as(index), current["code"].to_list(), before, before, days), issues
     issues += member_count(index, min(listed, days[-1]), members, source)
     return member_rows(spans, stored_as(index), sorted(members), listed, before, days), issues
@@ -131,8 +131,8 @@ def unusable(index: str, rows: list[dict], day: dt.date) -> dict | None:
 
 
 def unlisted(index: str, day: dt.date, found: dict, last: dt.date, source: str) -> list[dict]:
-    """The issue of the days from day to last without a usable list: found of the first asked for on them, and kept,
-    whether they have the members of an earlier one."""
+    """The issue of the days from day, the first after the last usable list, to last: found of the first list that was
+    not usable, and kept, whether they have the members of an earlier one."""
     detail = checked("members_unusable", found["check"], found | {"last": last.isoformat()})
     return [issue("members_unusable", "spans_kept", index, day, detail, source)]
 

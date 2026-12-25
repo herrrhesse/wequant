@@ -261,6 +261,14 @@ fn an_empty_member_list_changes_nothing_once_the_next_one_is_there() {
     late.join();
     assert_same(&late, &whole(&index()), "day by day, the new members' history last");
 
+    let several = lacking(&[16]);
+    let home = Home::built(&several, &index(), 0..14);
+    home.update(16);
+    assert_eq!(unlisted(&home), [(14, 16, true)]);
+    home.update(17); // its list is dated day 14
+    let whole_until = Home::built(&market(), &index(), 0..18).holds();
+    assert_same(&home, &whole_until, "three days at once, the last without a list");
+
     let wider = Home::built(&daily, &list(), 0..1);
     (1..DAYS).for_each(|day| wider.update(day));
     wider.extend(&index(), 0);
@@ -293,7 +301,8 @@ fn unlisted(home: &Home) -> Vec<(usize, usize, bool)> {
         .collect()
 }
 
-/// The lists as of days 12 and 13 are empty. The version begins on day 13, the next list is dated day 14.
+/// The lists as of days 12 and 13 are empty. The version begins on day 13, the next list is dated day 14; the days
+/// brought last have lists as of days 6 and 7, so nothing is sure from day 8 on.
 #[test]
 fn days_without_a_list_stay_one_row_as_earlier_days_are_brought() {
     let lacking = Market {
@@ -308,7 +317,7 @@ fn days_without_a_list_stay_one_row_as_earlier_days_are_brought() {
     let third = unlisted(&home);
     assert_eq!(
         [first, second, third],
-        [[(13, 13, false)], [(12, 13, false)], [(12, 13, true)]]
+        [[(13, 13, false)], [(12, 13, false)], [(8, 13, true)]]
     );
 }
 

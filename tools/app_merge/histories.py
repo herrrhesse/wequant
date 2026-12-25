@@ -46,7 +46,7 @@ from tools.app_merge.reference import (
 )
 from tools.app_merge.screen import Screened, _row, _unique
 from wequant.data.build import _reason, _through
-from wequant.data.indexes import OFFERED, stored_as
+from wequant.data.indexes import MEMBERS_SINCE, OFFERED, stored_as
 from wequant.data.members import spans_from_lists
 from wequant.data.merge.plan import apply_merge, plan_merge
 from wequant.data.raw import BaoStockRaw
@@ -300,7 +300,8 @@ def _spans(
     once. A version that begins without a usable list has none of its days told anew (crates/wq-data's members.rs)."""
     spans, issues, seen = [pl.DataFrame(schema=TABLES["index_members"].schema)], [], set()
     for index in OFFERED:
-        lists, begun = {}, None  # begun: the first day without a usable list, and what was wrong
+        # sure: the last day with a usable list; begun: the first of days after it, where the next is none, and why
+        lists, sure, begun = {}, dt.date.min, None
         for day in [*days, *([after] if after else [])]:
             if (path := raw.members(index, day)).exists():
                 rows = _rows(_table(path, tables.MEMBER_FIELDS))
@@ -311,10 +312,12 @@ def _spans(
                     counts = min(listed, day)
                     lists[counts] = members
                     issues += _unlisted(index, begun, [d for d in days if d < counts], source)
-                    begun = None
+                    sure, begun = day, None
                 elif found := tables.unusable(index, rows, day):
                     kept = bool(lists) and bool(lists[max(lists)])
-                    begun = begun or (day, found | {"kept": kept})
+                    unsure = [d for d in days if d > sure and d >= min(day, MEMBERS_SINCE[index])]
+                    if unsure and begun is None:
+                        begun = unsure[0], found | {"kept": kept}
         issues += _unlisted(index, begun, days, source)
         for day, members in lists.items():
             issues += tables.member_count(index, day, members, source) if day <= days[-1] else []

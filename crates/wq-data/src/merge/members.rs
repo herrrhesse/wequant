@@ -41,13 +41,14 @@ pub struct Span {
     pub end: i32,
 }
 
-/// Days of an index without a usable list, from the first asked for as of one of them to the day before the next usable
-/// one counts: the members of the last list before are taken for theirs.
+/// Days of an index that no usable list is sure of: from the one after the last day whose list was usable (not from the
+/// first day whose was not, as the days between are not asked for) to the one before the next usable list counts. The
+/// members of the list before are taken for theirs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unlisted {
     first: i32,
     last: i32,
-    /// The text of the date that is none in the first of the lists; None: it was empty.
+    /// The text of the date that is none in the first list that was not usable; None: it was empty.
     date: Option<String>,
 }
 
@@ -184,20 +185,12 @@ pub fn earlier(
     let (mut spans, mut issues, mut gone, mut seen) = (Vec::new(), Vec::new(), Vec::new(), HashSet::new());
     for (index, asked) in lists {
         let (first, row) = Unlisted::first(stored, index, calendar).unzip();
-        let end = first.as_ref().map(|first| first.last);
-        let (dated, found, mut unlisted) = dated(index, asked, days, (None, end), &mut seen, source);
-        if end.is_some() && unlisted.last().map(|days| days.last) == end {
-            gone.extend(row.cloned());
-        } else {
-            unlisted.extend(first); // it may have members now
-        }
-        let over = over(
-            stored_as(index),
-            &dated,
-            &[days, unlisted_first(stored, index, calendar)].concat(),
-        );
+        let days = [days, unlisted_first(stored, index, calendar)].concat();
+        let (dated, mut found, unlisted) = dated(index, asked, &days, (None, first), &mut seen, source);
+        let over = over(stored_as(index), &dated, &days);
+        found.extend(unlisted.iter().map(|days| days.issue(index, &over, source)));
+        gone.extend(row.filter(|row| found.iter().all(|i| i.key() != row.key())).cloned());
         issues.extend(found);
-        issues.extend(unlisted.iter().map(|days| days.issue(index, &over, source)));
         spans.extend(over);
     }
     spans.sort();
@@ -214,40 +207,39 @@ fn unlisted_first<'a>(issues: &[Issue], index: &str, calendar: &'a [i32]) -> &'a
 /// The members of each usable list of index, by the day the list counts from: its date, or the day it was asked for as
 /// of, where that is before it. Those that count from one of days, or from before them, have their size checked.
 ///
-/// The lists' issues, and the days without a usable one: days begin with those that are open, and where they end
-/// without one it goes on to the day end.
+/// The lists' issues, and the days that no usable list is sure of: days begin with those of open, and end with those of
+/// end.
 fn dated(
     index: &str,
     asked: &BTreeMap<i32, Table>,
     days: &[i32],
-    (mut open, end): (Option<Unlisted>, Option<i32>),
+    (mut open, end): (Option<Unlisted>, Option<Unlisted>),
     seen: &mut HashSet<String>,
     source: &str,
 ) -> (BTreeMap<i32, BTreeSet<String>>, Vec<Issue>, Vec<Unlisted>) {
     let (mut dated, mut issues, mut unlisted) = (BTreeMap::new(), Vec::new(), Vec::new());
-    for (&first, list) in asked {
-        match read(index, list, first, seen, source, &mut issues) {
+    let last = days.last().copied().unwrap_or_default();
+    let mut sure = i32::MIN; // the last day whose list was usable
+    let unsure = |sure: i32, asked: i32, date: Option<String>| {
+        let from = since(index).min(asked).max(sure + 1); // the index has no list before since
+        let first = *days.iter().find(|&&day| day >= from)?;
+        Some(Unlisted { first, last, date })
+    };
+    for (&day, list) in asked {
+        match read(index, list, day, seen, source, &mut issues) {
             List::Of(listed, members) => {
-                let from = listed.min(first);
+                let from = listed.min(day);
                 let last = days[..days.partition_point(|&day| day < from)].last();
                 unlisted.extend(open.take().zip(last).map(|(open, &last)| Unlisted { last, ..open }));
                 dated.insert(from, members);
+                sure = sure.max(day);
             }
-            List::Unusable(date) => {
-                open.get_or_insert(Unlisted {
-                    first,
-                    last: first,
-                    date,
-                });
-            }
+            List::Unusable(date) => open = open.or_else(|| unsure(sure, day, date)),
             List::NoneYet => {}
         }
     }
-    let last = days.last().copied().unwrap_or_default();
-    unlisted.extend(open.map(|open| Unlisted {
-        last: end.unwrap_or(last),
-        ..open
-    }));
+    open = open.or_else(|| end.and_then(|end| unsure(sure, end.first, end.date)));
+    unlisted.extend(open.map(|open| Unlisted { last, ..open }));
     unlisted.retain(|days| days.first <= days.last);
     let sizes = dated.range(..=last).map(|(&from, members)| (from, members.len()));
     issues.extend(sizes.filter_map(|(from, members)| off(index, from, members, source)));
@@ -318,6 +310,12 @@ pub fn of<'a>(spans: &'a [Span], indexes: &'a [String], (first, last): (i32, i32
     spans.iter().filter(named).filter(current).map(|s| s.code.as_str())
 }
 
+/// The first day index has a list; that of an index not known here is before every day.
+fn since(index: &str) -> i32 {
+    let known = MEMBERS_SINCE.into_iter().find(|(i, _)| *i == index);
+    known.and_then(|(_, first)| parse_iso(first)).unwrap_or(i32::MIN)
+}
+
 /// What a member list says.
 enum List {
     /// Its newest date and its stocks.
@@ -345,9 +343,7 @@ fn read(
         listed = listed.max(Some(date));
     }
     let Some(listed) = listed else {
-        let since = MEMBERS_SINCE.into_iter().find(|(i, _)| *i == index);
-        let since = since.and_then(|(_, first)| parse_iso(first));
-        return if since.is_some_and(|first| day < first) {
+        return if day < since(index) {
             List::NoneYet
         } else {
             List::Unusable(None)
@@ -451,6 +447,9 @@ pub fn table(spans: &[Span]) -> wq_store::Result<TableData> {
         .column("start", &spans.iter().map(|s| s.start).collect::<Vec<_>>())?
         .column("end", &spans.iter().map(|s| s.end).collect::<Vec<_>>())
 }
+
+#[cfg(test)]
+mod empty_lists;
 
 #[cfg(test)]
 mod tests {
@@ -607,228 +606,6 @@ mod tests {
         }
     }
 
-    /// Trading days when 中证500 has lists, from October 14th 2024 on.
-    const LISTED: [i32; 6] = [20_010, 20_011, 20_012, 20_013, 20_014, 20_015];
-
-    /// Its lists then: the day each is dated and its stocks.
-    const PUBLISHED: [(i32, &[&str]); 3] = [
-        (20_010, &["sh.600000", "sh.600001"]),
-        (20_012, &["sh.600000", "sh.600002"]),
-        (20_013, &["sh.600001", "sh.600002"]),
-    ];
-
-    /// What BaoStock says as of day, where it gives an empty list on the days of a mask, the first of LISTED its lowest
-    /// bit.
-    fn answer(day: i32, empty: usize) -> Table {
-        let (dated, codes) = PUBLISHED.into_iter().rfind(|(dated, _)| *dated <= day).unwrap();
-        list(
-            dated,
-            if empty >> (day - LISTED[0]) & 1 == 1 {
-                &[]
-            } else {
-                codes
-            },
-        )
-    }
-
-    fn asked(days: &[i32], empty: usize) -> BTreeMap<i32, Table> {
-        days.iter().map(|&day| (day, answer(day, empty))).collect()
-    }
-
-    /// A version's members and their issues, made by pieces of LISTED.
-    struct Pieces {
-        calendar: Vec<i32>,
-        spans: Vec<Span>,
-        issues: Vec<Issue>,
-        empty: usize,
-    }
-
-    impl Pieces {
-        fn built(days: &[i32], empty: usize) -> Pieces {
-            let lists = BTreeMap::from([("000905.SH".to_string(), asked(days, empty))]);
-            let (spans, issues) = from_lists(&lists, days, "");
-            let calendar = days.to_vec();
-            Pieces {
-                calendar,
-                spans,
-                issues,
-                empty,
-            }
-        }
-
-        /// All of them, built from the one at base on: later ones are updates, earlier ones backfills.
-        fn of(pieces: &[&[i32]], base: usize, empty: usize) -> Pieces {
-            let mut home = Pieces::built(pieces[base], empty);
-            pieces[base + 1..].iter().for_each(|days| home.updated(days));
-            pieces[..base].iter().rev().for_each(|days| home.backfilled(days));
-            home
-        }
-
-        fn updated(&mut self, days: &[i32]) {
-            let open = Unlisted::open(&self.issues, "000905.SH", &self.calendar);
-            let (open, row) = open.map(|(open, row)| (open, row.clone())).unzip();
-            self.issues.retain(|issue| Some(issue) != row.as_ref());
-            let lists = asked(days, self.empty);
-            let spans = std::mem::take(&mut self.spans);
-            let on = (&self.calendar[..], days);
-            let (spans, issues) = merge(spans, ("000905.SH", &lists), on, open, &mut HashSet::new(), "");
-            self.spans = spans;
-            self.issues.extend(issues);
-            self.calendar.extend(days);
-        }
-
-        fn backfilled(&mut self, days: &[i32]) {
-            let calendar = &self.calendar;
-            let lists = asked(&[days, &calendar[..1]].concat(), self.empty);
-            let lists = BTreeMap::from([("000905.SH".to_string(), lists)]);
-            let found = earlier(&lists, days, (calendar, &self.issues), "");
-            let stored = std::mem::take(&mut self.spans);
-            self.spans = with_earlier(stored, found.spans, (days[days.len() - 1], calendar), &self.issues);
-            let told = |row: &Issue| found.gone.contains(row) || found.issues.iter().any(|i| i.key() == row.key());
-            self.issues.retain(|row| !told(row));
-            self.issues.extend(found.issues);
-            self.calendar = [days, &self.calendar].concat();
-        }
-
-        /// The first and the last day of each run without a usable list, and what its row says of an earlier list.
-        fn unlisted(&self) -> Vec<(i32, i32, bool)> {
-            let kept = |row: &Issue| row.detail.as_ref().unwrap().contains(r#""kept": true"#);
-            let found = Unlisted::of(&self.issues, "000905.SH");
-            let mut found: Vec<_> = found.map(|(days, row)| (days.first, days.last, kept(row))).collect();
-            found.sort();
-            found
-        }
-    }
-
-    /// LISTED cut into pieces, a cut before each day but the first whose bit is set.
-    fn cut(cuts: usize) -> Vec<&'static [i32]> {
-        let at = (1..LISTED.len()).filter(|i| cuts >> (i - 1) & 1 == 1);
-        let at: Vec<usize> = std::iter::once(0).chain(at).chain([LISTED.len()]).collect();
-        at.windows(2).map(|w| &LISTED[w[0]..w[1]]).collect()
-    }
-
-    /// The spans of members, a day's by its place in LISTED.
-    fn spans_of(members: &[&[&str]]) -> Vec<(String, i32, i32)> {
-        let mut spans: Vec<(String, i32, i32)> = Vec::new();
-        for (&day, codes) in LISTED.iter().zip(members) {
-            for code in codes.iter().map(|code| from_baostock(code).unwrap()) {
-                match spans.iter_mut().find(|(c, _, end)| *c == code && *end == day - 1) {
-                    Some(span) => span.2 = day,
-                    None => spans.push((code, day, day)),
-                }
-            }
-        }
-        spans.sort();
-        spans
-    }
-
-    fn is_empty(day: i32, empty: usize) -> bool {
-        empty >> (day - LISTED[0]) & 1 == 1
-    }
-
-    /// The day the list is dated that BaoStock has as of day.
-    fn dated_on(day: i32) -> i32 {
-        PUBLISHED.iter().rfind(|(dated, _)| *dated <= day).unwrap().0
-    }
-
-    /// The first day from day on whose list is not empty.
-    fn next_given(day: i32, empty: usize) -> Option<i32> {
-        (day..=LISTED[5]).find(|&day| !is_empty(day, empty))
-    }
-
-    /// Whether a version from first on says less of the days before it than its lists did: the list as of its first day
-    /// was empty and the next one is dated before that day. Which day it counts from is known no more.
-    fn forgets(first: i32, empty: usize) -> bool {
-        let dated = next_given(first, empty)
-            .filter(|_| is_empty(first, empty))
-            .map(dated_on);
-        dated.is_some_and(|dated| dated < first && (dated..first).all(|day| is_empty(day, empty)))
-    }
-
-    /// Calls check with the members and issues of every way to have LISTED in pieces, whatever lists are empty, but for
-    /// those where a version forgets a list.
-    fn in_all_ways(check: impl Fn(usize, Pieces, &str)) {
-        for (empty, cuts) in (0..1 << LISTED.len()).flat_map(|e| (0..1 << (LISTED.len() - 1)).map(move |c| (e, c))) {
-            let pieces = cut(cuts);
-            let known = pieces[1..].iter().take_while(|days| !forgets(days[0], empty)).count();
-            for base in 0..=known {
-                let how = format!("empty {empty:06b}, {pieces:?} from {base}");
-                check(empty, Pieces::of(&pieces, base, empty), &how);
-            }
-        }
-    }
-
-    /// On each day the members are those of the last list dated up to it that BaoStock ever gave: a list whose days all
-    /// had an empty answer is not known, and none is before the first.
-    #[test]
-    fn whatever_lists_are_empty_the_pieces_have_the_members_of_one_build() {
-        in_all_ways(|empty, home, how| {
-            let given = |dated: i32| {
-                LISTED
-                    .into_iter()
-                    .any(|day| dated_on(day) == dated && !is_empty(day, empty))
-            };
-            let on = |day: i32| PUBLISHED.into_iter().rfind(|(dated, _)| *dated <= day && given(*dated));
-            let members = LISTED.map(|day| on(day).map_or(&[][..], |(_, codes)| codes));
-            let found: Vec<_> = home.spans.iter().map(|s| (s.code.clone(), s.start, s.end)).collect();
-            assert_eq!(found, spans_of(&members), "{how}");
-        });
-    }
-
-    /// The days without a usable list are told of once for each run of them: it ends where a later list tells of the
-    /// days from there on. They have the members of an earlier list unless they are the first of all.
-    #[test]
-    fn a_run_of_days_without_a_usable_list_is_told_of_once() {
-        in_all_ways(|empty, home, how| {
-            let begins = |day: i32| is_empty(day, empty) && (day == LISTED[0] || !is_empty(day - 1, empty));
-            let runs = LISTED.into_iter().filter(|&day| begins(day)).map(|first| {
-                let next = next_given(first, empty).map(dated_on);
-                (first, next.map_or(LISTED[5], |dated| dated - 1))
-            });
-            let runs = runs.filter(|(first, last)| first <= last);
-            let expected: Vec<_> = runs.map(|(first, last)| (first, last, first != LISTED[0])).collect();
-            assert_eq!(home.unlisted(), expected, "{how}");
-        });
-    }
-
-    /// The case in_all_ways leaves out. The third list is dated the 13th, but the lists as of the 13th and the 14th are
-    /// empty; the version begins on the 14th. Its spans do not say from which day on that list counts, so the days
-    /// brought later have the members of the list before up to the 13th. One build has the new ones on that day.
-    #[test]
-    fn a_known_difference_a_list_from_before_a_version_that_began_without_one_counts_from_its_first_day() {
-        let empty = 0b01_1000;
-        let first = LISTED[4];
-        assert!(forgets(first, empty));
-        let of = |code: &str, start: i32, end: i32| (code.to_string(), LISTED[start as usize], LISTED[end as usize]);
-        let spans = |home: Pieces| -> Vec<_> { home.spans.into_iter().map(|s| (s.code, s.start, s.end)).collect() };
-        let one_build = [
-            of("600000.SH", 0, 2),
-            of("600001.SH", 0, 1),
-            of("600001.SH", 3, 5),
-            of("600002.SH", 2, 5),
-        ];
-        assert_eq!(spans(Pieces::built(&LISTED, empty)), one_build);
-        let backfilled = [
-            of("600000.SH", 0, 3),
-            of("600001.SH", 0, 1),
-            of("600001.SH", 4, 5),
-            of("600002.SH", 2, 5),
-        ];
-        let home = Pieces::of(&[&LISTED[..4], &LISTED[4..]], 1, empty);
-        assert_eq!(home.unlisted(), [(LISTED[3], LISTED[3], true)]);
-        assert_eq!(spans(home), backfilled);
-    }
-
-    /// BaoStock has a list as of the version's first day after all.
-    #[test]
-    fn days_that_get_members_with_an_earlier_list_are_said_to_have_them() {
-        let mut home = Pieces::built(&LISTED[2..4], 0b00_1100);
-        assert_eq!(home.unlisted(), [(LISTED[2], LISTED[3], false)]);
-        home.empty = 0;
-        home.backfilled(&LISTED[..2]);
-        assert_eq!(home.unlisted(), [(LISTED[2], LISTED[3], true)]);
-    }
-
     /// 600001.SH was taken for a member from the 11th on. The list of the 13th is dated the 11th and does not name it.
     #[test]
     fn a_span_begun_on_days_without_a_usable_list_goes_where_a_later_list_tells_otherwise() {
@@ -847,8 +624,8 @@ mod tests {
     #[test]
     fn an_empty_list_is_told_of_from_the_day_the_index_has_its_first_one() {
         for (index, days) in [
-            ("000300.SH", ["2006-01-03", "2006-01-04", "2006-01-05"]),
-            ("000905.SH", ["2007-01-12", "2007-01-15", "2007-01-16"]),
+            ("000300.SH", ["2006-01-03", "2006-01-04"]),
+            ("000905.SH", ["2007-01-12", "2007-01-15"]),
         ] {
             let dates = days.map(|day| parse_iso(day).unwrap());
             let empty = dates.map(|day| (day, list(day, &[]))).into();

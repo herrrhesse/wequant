@@ -265,14 +265,15 @@ fn an_update_counts_the_problems_of_all_its_versions() {
     assert!(state.iter().any(|kind| expected.contains_key(*kind)), "{expected:?}");
 }
 
-/// The update asks for the lists as of January's first trading day, the fourteenth, and of its last day. A run of days
-/// without one goes over several versions, and is one row and one problem. 中证500 has none at all here, so no members.
+/// The update, of the sixth day and those after, asks for the lists as of January's first trading day, the fourteenth,
+/// and of its last day. The days from the last one with a list on are one row and one problem, over several versions.
+/// 中证500 has no list at all here, so no members.
 #[test]
 fn empty_member_lists_are_told_of_alike_in_however_many_versions() {
     for (unlisted, told) in [
-        (vec![13], (13, 17)),
-        (vec![DAYS - 1], (23, 23)),
-        (vec![13, DAYS - 1], (13, 23)),
+        (vec![13], (5, 17)),
+        (vec![DAYS - 1], (14, 23)),
+        (vec![13, DAYS - 1], (5, 23)),
     ] {
         let exchange = Exchange::of(Market { unlisted, ..market() });
         let home = before(&exchange, &index());
@@ -288,7 +289,7 @@ fn empty_member_lists_are_told_of_alike_in_however_many_versions() {
             .iter()
             .map(|row| (row.code.clone(), row.date.clone(), row.detail.clone().unwrap()))
             .collect();
-        assert_eq!(found, [row(CSI300, told, true), row("000905.SH", (13, 23), false)]);
+        assert_eq!(found, [row(CSI300, told, true), row("000905.SH", (5, 23), false)]);
         let whole = all_of(&home);
         for most in [1, 4, 9] {
             let (home, how) = (before(&exchange, &index()), format!("{most} days a version, {told:?}"));
