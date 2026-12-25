@@ -281,7 +281,7 @@ fn two_records_of_a_run_are_the_same_but_for_the_last_digits_of_some_numbers() {
         ),
         (
             "a pick more",
-            Box::new(|path| with_tables(path, |found| drop(found.picks.pop()))),
+            Box::new(|path| with_tables(path, |found| found.picks.truncate(found.picks.len() - 1))),
             &["picks"],
         ),
         ("a rank", picks(|pick| pick.rank += 1), &["picks"]),
