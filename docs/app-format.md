@@ -352,6 +352,14 @@ strategies/ 和 pools/ 是用户文件，不属于任何版本，清理和校验
   - 求和照 numpy 的 `add.reduceat` 的次序：第一天的值加上其余几天的 pairwise 和（少于 8 个从 -0.0 逐个加，否则 8 路累加、两两合并、再加零头），所以和 Python 逐位相同。
   - Python 从整个日历的缓存里取大多数周期，panel 从周期中间开始时再用自己的日子重算第一个；它取到的每个周期和 panel 自己的日子完全相同，所以 App 全部用 panel 自己的日子合成，结果逐位相同（测试在九个 panel 上比较，包括从周中、月中开始的）。
 
+### 回测的指标和视图
+
+`wq_core::analytics` 从一次回测的账户记录算出 `metrics.json` 和每日、每年、每月的视图，和 Python 的 `wequant.analytics` 逐位相同。求和照 numpy 的 pairwise 次序，标准差照 `np.std`，分位数照 `np.percentile`。不同的只有这几处：
+
+- **数太大**：一个指标大到浮点数存不下时，它没有值，原因是 `too_large`，其他指标照常。Python 整个回测失败。
+- **净值正好是 0**：照常算，总收益是 -100%；之后每天的收益、换手和仓位都是 0。Python 整个回测失败。
+- **每日的持仓市值**：总是按持仓的次序逐只加，用 Kahan 求和，和 polars 分组求和不分块时相同。表大时 polars 会分块，块数随电脑而变，所以 Python 的最后一位也会变；App 的不会。
+
 ## 其他文件
 
 ### axis/calendar、axis/codes
