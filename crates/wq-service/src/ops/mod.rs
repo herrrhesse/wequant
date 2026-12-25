@@ -6,8 +6,8 @@
 //! what a first build or more stocks would take (data_build_estimate, data_extend_estimate), the jobs that download
 //! data (data_build, data_update, data_backfill, data_extend) and the queue they run in (jobs_*), the saved strategies
 //! and a strategy's check against them, the stock pools and the data's scope (strategy_*), the stock pools themselves
-//! (pools_*), the archived backtests (runs_list, runs_show, runs_report, runs_diff), and a list that stays empty while
-//! the App has nothing to put in it (data_resolve_list).
+//! (pools_*), the archived backtests but running one again (runs_*), and a list that stays empty while the App has
+//! nothing to put in it (data_resolve_list).
 
 pub mod backfill;
 pub mod bars;
@@ -17,6 +17,7 @@ pub mod code;
 pub mod code_reference;
 pub mod data;
 pub mod delistings;
+mod exports;
 pub mod expr;
 pub mod extend;
 pub mod folder_check;

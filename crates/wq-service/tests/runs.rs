@@ -180,11 +180,23 @@ fn a_damaged_run_can_be_deleted_and_saved_over() {
         fs::write(path_of(&home, &id), "nothing").unwrap();
         match replaced {
             true => archive.save(&id, &parts).unwrap(),
-            false => archive.delete(&id).unwrap(),
+            false => assert_eq!(archive.delete(&id).unwrap(), 7),
         }
         assert_eq!(archive.open(&id).is_ok(), replaced);
         assert_eq!(listed(&archive).0.len(), usize::from(replaced));
     }
+}
+
+/// Another program may have saved it since it was looked for.
+#[test]
+fn a_run_made_elsewhere_is_added_only_where_none_of_it_is() {
+    let home = folder("runs-added");
+    let (archive, (id, parts)) = (Archive::new(&home), run(1, 0, 9));
+    let whole = record_bytes(&parts).unwrap();
+    archive.add(&id, &whole).unwrap();
+    assert_eq!(archive.open(&id).unwrap().whole().unwrap(), whole);
+    assert!(matches!(archive.add(&id, b"another"), Err(NotSaved::Failed(_))));
+    assert_eq!(fs::read(path_of(&home, &id)).unwrap(), whole);
 }
 
 /// Three runs of 1,000 bytes and more, each a day older than the next, and a damaged file as large.
@@ -203,8 +215,8 @@ fn the_oldest_runs_that_are_not_spared_go_until_the_rest_is_within_the_limit() {
     assert_eq!(listed.bytes(), 4 * each);
     let over = |limit: u64, spared: &[&String]| {
         let spared: HashSet<String> = spared.iter().map(|id| (*id).clone()).collect();
-        let found = listed.over(limit, &spared).into_iter();
-        found.map(|(id, bytes)| (id.to_string(), bytes)).collect::<Vec<_>>()
+        assert_eq!(archive.over(limit, &spared).unwrap(), listed.over(limit, &spared));
+        listed.over(limit, &spared)
     };
     let gone = |ids: &[&String]| ids.iter().map(|id| ((*id).clone(), each)).collect::<Vec<_>>();
     assert_eq!(over(4 * each, &[]), gone(&[]));

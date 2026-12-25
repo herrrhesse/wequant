@@ -4,6 +4,8 @@
 //! As with the pools (pools.rs), a record that is damaged, a newer WeQuant's or closed to the App is told from one that
 //! is gone, and only the user removes it: Python's archive answers INTERNAL to every question while it has such a run.
 
+mod compare;
+
 use std::collections::HashSet;
 use std::fmt::Display;
 use std::fs;
@@ -26,7 +28,11 @@ use crate::models::{FeeRule, MetricOut, Warning};
 use crate::pyjson;
 use crate::types::Date;
 
-const EXTENSION: &str = ".wqrun";
+pub const EXTENSION: &str = ".wqrun";
+/// The documents of a record.
+const RUN: &str = "run.json";
+const MADE: &str = "made.json";
+const METRICS: &str = "metrics.json";
 /// No record takes this long to write: a temporary file older than it was left by a crash or a power cut.
 const STALE: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -178,7 +184,7 @@ pub struct Unread {
 impl Unread {
     /// The run it would be, by its name.
     pub fn id(&self) -> Option<&str> {
-        self.file.strip_suffix(EXTENSION).filter(|id| is_id(id))
+        self.file.strip_suffix(EXTENSION).filter(|id| is_run_id(id))
     }
 }
 
@@ -190,7 +196,7 @@ impl Listed {
 
     /// The oldest runs to remove, with their bytes, until all are within limit bytes: never one of spared, nor one that
     /// does not read, though they count (wequant/storage/retention.py runs_over).
-    pub fn over(&self, limit: u64, spared: &HashSet<String>) -> Vec<(&str, u64)> {
+    pub fn over(&self, limit: u64, spared: &HashSet<String>) -> Vec<(String, u64)> {
         let mut left = self.bytes();
         let mut doomed = Vec::new();
         for run in &self.runs {
@@ -198,7 +204,7 @@ impl Listed {
                 break;
             }
             if !spared.contains(&run.about.id) {
-                doomed.push((run.about.id.as_str(), run.bytes));
+                doomed.push((run.about.id.clone(), run.bytes));
                 left -= run.bytes;
             }
         }
@@ -207,17 +213,14 @@ impl Listed {
 }
 
 impl Record {
-    /// The record at path.
-    pub fn read(path: &Path) -> Result<Record, NotRead> {
+    /// The record at path, whatever its name.
+    pub fn open(path: &Path) -> Result<Record, NotRead> {
         let file = RecordFile::open(path).map_err(|error| not_read(path, error))?;
-        let run = json(&file, "run.json")?;
-        let about: About = typed(&file, "run.json", &run)?;
-        let made = document(&file, "made.json")?;
-        let Metrics { metrics } = document(&file, "metrics.json")?;
-        if path.file_name() != Some(file_name(&about.id).as_ref()) {
-            return Err(NotRead::Misnamed(path.to_path_buf()));
-        }
-        let without = |what: &str| damaged(&file, format!("run.json: a run without {what}"));
+        let run = json(&file, RUN)?;
+        let about: About = typed(&file, RUN, &run)?;
+        let made = document(&file, MADE)?;
+        let Metrics { metrics } = document(&file, METRICS)?;
+        let without = |what: &str| damaged(&file, format!("{RUN}: a run without {what}"));
         let inputs = run.get("inputs").ok_or_else(|| without("inputs"))?;
         if digest(inputs) != about.id {
             let why = "its id is not the digest of its inputs";
@@ -237,6 +240,28 @@ impl Record {
             bytes: file.bytes(),
         };
         Ok(Record { summary, file })
+    }
+
+    /// The record at path, a file of the archive: its name is the run's id.
+    fn archived(path: &Path) -> Result<Record, NotRead> {
+        let record = Record::open(path)?;
+        match path.file_name() == Some(file_name(&record.summary.about.id).as_ref()) {
+            true => Ok(record),
+            false => Err(NotRead::Misnamed(path.to_path_buf())),
+        }
+    }
+
+    /// The bytes of the whole file, each of its parts checked.
+    pub fn whole(&self) -> Result<Vec<u8>, NotRead> {
+        let mut parts = Vec::new();
+        for part in self.file.parts() {
+            parts.push((part.name.as_str(), self.part(&part.name)?.unwrap_or_default()));
+        }
+        record_bytes(&parts).map_err(|why| self.damaged(why))
+    }
+
+    fn part(&self, name: &str) -> Result<Option<Vec<u8>>, NotRead> {
+        self.file.part(name).map_err(|error| self.not_read(error))
     }
 
     pub fn path(&self) -> &Path {
@@ -278,11 +303,30 @@ impl Archive {
         }
     }
 
+    /// Whether there is a file of the run id, whether it reads or not.
+    pub fn has(&self, id: &str) -> bool {
+        is_run_id(id) && !files::is_free(&self.path(id))
+    }
+
+    /// Of all records, those that do not read too.
+    pub fn bytes(&self) -> Result<u64, NotRead> {
+        Ok(self.files()?.iter().map(|(_, bytes, _)| bytes).sum())
+    }
+
+    /// The oldest runs to remove, with their bytes, until the archive is within limit bytes (Listed::over). No record
+    /// is opened while it is.
+    pub fn over(&self, limit: u64, spared: &HashSet<String>) -> Result<Vec<(String, u64)>, NotRead> {
+        match self.bytes()? <= limit {
+            true => Ok(Vec::new()),
+            false => Ok(self.listed()?.over(limit, spared)),
+        }
+    }
+
     /// Every record; refused when the folder of them all is not listed.
     pub fn listed(&self) -> Result<Listed, NotRead> {
         let mut found = Listed::default();
         for (file, bytes, modified) in self.files()? {
-            match Record::read(&self.root.join(&file)) {
+            match Record::archived(&self.root.join(&file)) {
                 Ok(run) => found.runs.push(run.summary),
                 Err(NotRead::Unknown(_)) => {} // deleted meanwhile
                 Err(why) => found.unreadable.push(Unread {
@@ -301,10 +345,10 @@ impl Archive {
 
     /// The archived run id.
     pub fn open(&self, id: &str) -> Result<Record, NotRead> {
-        if !is_id(id) {
+        if !is_run_id(id) {
             return Err(self.unknown(id));
         }
-        Record::read(&self.path(id)).map_err(|why| match why {
+        Record::archived(&self.path(id)).map_err(|why| match why {
             NotRead::Unknown(_) => self.unknown(id),
             why => why,
         })
@@ -313,19 +357,32 @@ impl Archive {
     /// Save a run's parts under its id, over the record that is there.
     pub fn save(&self, id: &str, parts: &[(&str, Vec<u8>)]) -> Result<(), NotSaved> {
         let bytes = record_bytes(parts).expect("the parts of a record have names of their own");
-        files::check_inside(&self.home, &self.root).map_err(NotSaved::Outside)?;
+        self.check_inside()?;
         self.sweep();
         Ok(files::write(&self.path(id), &bytes)?)
     }
 
-    /// Remove the archived run id, whether it reads or not.
-    pub fn delete(&self, id: &str) -> Result<(), NotSaved> {
-        let path = self.path(id);
-        if !is_id(id) || files::is_free(&path) {
+    /// Save a record made elsewhere (Record::whole) under its id; one that is there stays as it is.
+    pub fn add(&self, id: &str, whole: &[u8]) -> Result<(), NotSaved> {
+        self.check_inside()?;
+        Ok(files::prepare(&self.path(id), whole)?.put_new()?)
+    }
+
+    /// Remove the archived run id, whether it reads or not: the bytes it took.
+    pub fn delete(&self, id: &str) -> Result<u64, NotSaved> {
+        if !self.has(id) {
             return Err(self.unknown(id).into());
         }
-        files::check_inside(&self.home, &self.root).map_err(NotSaved::Outside)?;
-        Ok(files::remove(&path)?)
+        self.check_inside()?;
+        let path = self.path(id);
+        let bytes = fs::metadata(&path).map_or(0, |about| about.len());
+        files::remove(&path)?;
+        Ok(bytes)
+    }
+
+    /// Refuses where nothing may be written or deleted: another program's files may be there.
+    pub fn check_inside(&self) -> Result<(), NotSaved> {
+        files::check_inside(&self.home, &self.root).map_err(NotSaved::Outside)
     }
 
     fn unknown(&self, id: &str) -> NotRead {
@@ -377,7 +434,7 @@ fn file_name(id: &str) -> String {
 }
 
 /// 16 lowercase hexadecimal digits.
-fn is_id(id: &str) -> bool {
+pub fn is_run_id(id: &str) -> bool {
     id.len() == 16 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 

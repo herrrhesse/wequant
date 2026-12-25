@@ -14,8 +14,8 @@ use crate::types::Exit;
 /// How long an operation waits before it is refused: a page that waits longer looks as if it had stopped.
 const PATIENCE: Duration = Duration::from_secs(10);
 
-/// What saves the user's own in the data root, without its write lock.
-pub(crate) const SAVES: [&str; 7] = [
+/// What saves the user's own in the data root, or deletes it, without its write lock.
+pub(crate) const SAVES: [&str; 11] = [
     "strategy_save",
     "strategy_archive",
     "strategy_import",
@@ -23,9 +23,13 @@ pub(crate) const SAVES: [&str; 7] = [
     "pools_delete",
     "pools_import",
     "settings_update",
+    "runs_pin",
+    "runs_delete",
+    "runs_import",
+    "storage_cleanup",
 ];
 /// What else changes the data root, or queues a job that does.
-const CHANGES: [&str; 4] = ["storage_cleanup", "data_version_change", "data_use_home", "jobs_start"];
+const CHANGES: [&str; 3] = ["data_version_change", "data_use_home", "jobs_start"];
 /// What opens nothing in the data root: a page follows the job with it, and cancels it. And what changes the place.
 const FREE: [&str; 5] = ["jobs_list", "jobs_show", "jobs_cancel", "jobs_result", "data_relocate"];
 
@@ -170,8 +174,8 @@ mod tests {
 
     /// What saves with the write lock, which nobody gets while the data goes to its new place.
     const WITH_THE_LOCK: [&str; 4] = ["data_update", "data_build", "data_backfill", "data_extend"];
-    /// What saves nothing in the data root, or a new file no copy goes over (strategy_export).
-    const READS: [&str; 49] = [
+    /// What saves nothing in the data root, or a new file no copy goes over (strategy_export, runs_export).
+    const READS: [&str; 50] = [
         "data_status",
         "data_calendar",
         "data_securities",
@@ -215,6 +219,7 @@ mod tests {
         "runs_orders",
         "runs_day",
         "runs_anomalies",
+        "runs_export",
         "storage_usage",
         "settings_show",
         "labels",

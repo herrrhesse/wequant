@@ -279,6 +279,12 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
         "Python counts what the versions read: the App says how much data_relocate takes along, the downloads included",
     ),
     (
+        "StorageUsage",
+        "runs_kept",
+        "Python cleans up by the defaults while settings.json does not say which runs are to stay; the App removes \
+         none then, and says why",
+    ),
+    (
         "BuildResult",
         "text",
         "what a page says of a build besides its status: listed stocks BaoStock has no data of, the days since that \
@@ -371,7 +377,7 @@ pub const DIFFERENT_FIELDS: &[(&str, &str, &str)] = &[
         "settings_show",
         "keep_versions",
         "null: the App keeps versions by their roles, no number to set (NULLABLE). The setting stays in settings.json as \
-         the Python version left it, and settings_update answers the same",
+         the Python version left it, and settings_update and runs_pin answer the same",
     ),
     (
         "settings_show",
@@ -406,6 +412,14 @@ pub const DIFFERENT_FIELDS: &[(&str, &str, &str)] = &[
         "versions",
         "bytes of the App's files; a version no longer kept that is still read counts here, not as free",
     ),
+    ("storage_usage", "cache", "0: the App keeps no panels on disk"),
+    ("storage_usage", "free_cache", "0, as cache"),
+    (
+        "storage_usage",
+        "runs",
+        "bytes of the App's records, one file a run in another format; those that do not read count too",
+    ),
+    ("storage_usage", "free_runs", "bytes of the App's records, as runs"),
     (
         "storage_usage",
         "keep_versions",
@@ -420,15 +434,30 @@ pub const DIFFERENT_FIELDS: &[(&str, &str, &str)] = &[
     (
         "storage_usage",
         "free",
-        "the App's free_versions: it keeps no panels on disk and no archive of runs yet",
+        "the App's free_versions and free_runs: it keeps no panels on disk",
     ),
     ("storage_cleanup", "before", "as storage_usage's fields"),
     ("storage_cleanup", "after", "as storage_usage's fields"),
+    (
+        "runs_delete",
+        "bytes",
+        "of the App's one file; Python's are several, in another format",
+    ),
+    (
+        "runs_export",
+        "bytes",
+        "the App's file is the record itself, Python's a zip of several files and the strategy",
+    ),
 ];
 
 /// Answers the App gives where the Python version answers otherwise, each by its error code with why; by the exit
 /// INTERNAL where Python fails and the App has a result.
 pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
+    (
+        "unknown_run",
+        "runs pin of a run that is deleted, by a clean-up say, while the settings' lock is waited for: Python pins it \
+         and answers as if it were kept; the App looks again under the lock, and leaves the settings as they are",
+    ),
     (
         "not_a_choice",
         "a number of years beyond 64 bits (2**63) in data build, data build-estimate and setup save: Python cannot \
@@ -508,21 +537,23 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     ),
     (
         "exists",
-        "strategy export to a path that is a folder fails Python (INTERNAL): the App refuses it with exists at path, \
-         asking for a file name after it",
+        "strategy export and runs export to a path that is a folder fail Python (INTERNAL): the App refuses it with \
+         exists at path, asking for a file name after it",
     ),
     (
         "bad_name",
-        "strategy export to a file name the system does not take (too long, empty, with characters it forbids) fails \
-         Python (INTERNAL), or on Windows writes elsewhere (a:b into a stream of a, NUL nowhere): the App refuses it \
-         with bad_name at path. So it does, on Windows, with a data folder of such a name in its path before anything \
-         is made (data use-home and folder_check at path, setup save at its field, every other operation as USAGE), \
-         where Python fails (INTERNAL) or uses another place; setup status then says that the setup is needed",
+        "strategy export and runs export to a file name the system does not take (too long, empty, with characters it \
+         forbids) fail Python (INTERNAL), or on Windows write elsewhere (a:b into a stream of a, NUL nowhere): the App \
+         refuses it with bad_name at path. So it does, on Windows, with a data folder of such a name in its path \
+         before anything is made (data use-home and folder_check at path, setup save at its field, every other \
+         operation as USAGE), where Python fails (INTERNAL) or uses another place; setup status then says that the \
+         setup is needed",
     ),
     (
         "no_directory",
-        "strategy save, archive, import and export into a folder that is missing and cannot be made (a file in its way, a \
-         drive that is gone) fail Python (INTERNAL): the App names the file with no_directory, at path for an export",
+        "strategy save, archive, import and export, runs import and export into a folder that is missing and cannot be \
+         made (a file in its way, a drive that is gone) fail Python (INTERNAL): the App names the file with \
+         no_directory, at path for an export",
     ),
     (
         "no_access",
@@ -540,8 +571,9 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     ),
     (
         "store_busy",
-        "settings update while another program changes the settings, and storage cleanup while one writes the data, fail \
-         Python (INTERNAL, StoreLocked): the App refuses with LOCKED, and nothing is changed or deleted",
+        "settings update, runs pin and a storage cleanup that removes runs while another program changes the settings, \
+         and storage cleanup while one writes the data, fail Python (INTERNAL, StoreLocked): the App refuses with \
+         LOCKED, and nothing is changed or deleted",
     ),
     (
         "store_busy",
@@ -590,8 +622,8 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     ),
     (
         "no_space",
-        "strategy save, archive, import and export on a full disk fail Python (INTERNAL): the App names the file with \
-         no_space, at path for an export",
+        "strategy save, archive, import and export, runs pin, import and export on a full disk fail Python (INTERNAL): \
+         the App names the file with no_space, at path for an export",
     ),
     (
         "trial_failed",
@@ -696,13 +728,15 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     (
         "bad_file",
         "settings.json, written by settings update. Of a file that is no JSON object Python keeps nothing: the App \
-         renames it to settings.damaged-1.json (2, 3 … while taken) first, and saves nothing where it cannot. A wrong \
-         value of a setting that is not being set stays, where Python replaces it by the default. What is no setting \
-         stays too, after the settings and as it was written, where Python drops it: a newer WeQuant's setting is not \
-         lost by saving with an older one. keep_versions, version_in_use and pinned_versions mean nothing to the App, \
-         so none of their values is a problem. Nothing is cleaned up, as every commit does it. A runs_limit_gb no float \
-         holds (Infinity, 1 and 400 zeros) fails settings show, storage usage and cleanup in Python (INTERNAL): the App \
-         reads the default and says so (problems). A runs_limit of 2**63 bytes or more is 2**63 - 1 in the App",
+         renames it to settings.damaged-1.json (2, 3 … while taken) first, and saves nothing where it cannot. The new \
+         file's runs_limit_gb is null until the user sets it, so no run is cleaned up; Python writes the default. A \
+         wrong value of a setting that is not being set stays, where Python replaces it by the default. What is no \
+         setting stays too, after the settings and as it was written, where Python drops it: a newer WeQuant's \
+         setting is not lost by saving with an older one. keep_versions, version_in_use and pinned_versions mean \
+         nothing to the App, so none of their values is a problem. Nothing is cleaned up, as every commit does it. A \
+         runs_limit_gb no float holds (Infinity, 1 and 400 zeros) fails settings show, storage usage and cleanup in \
+         Python (INTERNAL): the App reads the default and says so (problems). A runs_limit of 2**63 bytes or more is \
+         2**63 - 1 in the App",
     ),
     (
         "bad_file",
@@ -713,9 +747,28 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     (
         "bad_file",
         "a run that does not read (a file damaged or missing, another run than its folder says) fails Python's runs \
-         list whichever is asked for, and all that open it (INTERNAL): the App lists the others and \
-         names it (FIELDS, unreadable), and refuses it with bad_file, with bad_name where the file has another run \
-         than its name says, or with no_access or file_in_use where the system does not let it be read",
+         list whichever is asked for, storage usage and cleanup, and all that open it (INTERNAL): the App lists the \
+         others and names it (FIELDS, unreadable), and refuses it with bad_file, with bad_name where the file has \
+         another run than its name says, or with no_access or file_in_use where the system does not let it be read. It \
+         counts for the archive's limit, and only runs delete removes it",
+    ),
+    (
+        "bad_file",
+        "settings.json with a limit of the archive or pinned runs that do not read: Python cleans the runs up by the \
+         defaults, the App removes none, whoever asks, and says why (FIELDS, runs_kept). Of such a list of pinned \
+         runs, runs pin keeps those it does name; Python drops them all",
+    ),
+    (
+        "bad_file",
+        "runs import: the App's export is the record as it is, so it refuses a file of Python's, a zip, and says how \
+         that version's runs come along. A run that is here with the same results but for the last digits of some \
+         numbers, computed on another computer (wq_service::runs::Record::differs_from), is the same to it; Python \
+         refuses that too",
+    ),
+    (
+        "version_not_kept",
+        "a pinned run keeps its data version from every clean-up in Python; the App keeps versions by their roles, so \
+         the run stays and can be looked at, but not run again once its version is gone",
     ),
     (
         "version_not_kept",

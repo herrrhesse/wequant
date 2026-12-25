@@ -1399,6 +1399,11 @@ export interface StorageUsage {
    */
   free: number;
   /**
+   * Why no run is cleaned up, in Chinese: settings.json does not say which are to stay. Left out where it does, and
+   * without runs.
+   */
+  runs_kept?: string | null;
+  /**
    * The whole data root, the downloads and what the user put there too: what data_relocate takes along. In
    * storage_usage's answer; left out where that cannot be counted: a folder does not list, or something is a link.
    */

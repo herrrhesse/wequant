@@ -1,9 +1,9 @@
 //! settings show | update and storage usage | cleanup (wequant/service/storage.py) for the App: what a data root takes
-//! on disk, and removing what no version needs any more.
+//! on disk, and removing what no version needs any more and the oldest runs beyond the archive's limit.
 //!
 //! The App keeps versions by their roles, at most four (wq_store::roles), and cleans up at each commit: keep_versions
-//! is null in its answers and no setting of its own, and changing a setting deletes nothing. It keeps no archive of runs
-//! and no panels on disk yet, so both take 0 bytes and a clean-up removes none.
+//! is null in its answers and no setting of its own, and changing a setting deletes nothing. It keeps no panels on disk
+//! yet, so they take 0 bytes and a clean-up removes none.
 
 use std::io::ErrorKind;
 use std::path::Path;
@@ -13,24 +13,26 @@ use wq_store::relocate::size;
 
 use super::data::{damaged, incomplete};
 use super::homes::home;
-use crate::error::{Closed, closed, not_written, usage};
+use super::runs::{located, not_saved};
+use crate::error::{Closed, closed, not_deleted, not_written, usage};
 use crate::folders::{self, Holds};
+use crate::lock::Lock;
 use crate::models::{
     Cleanup, CleanupRequest, ErrorBody, ErrorDetail, FolderSize, SettingsOut, SettingsRequest, SettingsUpdate,
     StorageUsage, UsageRequest,
 };
 use crate::operations::Answer;
-use crate::root_settings::{self, NotChanged};
+use crate::root_settings::{self, Loaded, NotChanged};
+use crate::runs::Archive;
 use crate::{Context, Exit};
 
-const GB: f64 = (1u64 << 30) as f64;
 const NOT_CLEANED: &str = "没有清理";
 
 /// The data root's settings and why any value reads as its default.
 // TODO: once data_use_version and data_pin_version are ported, version_in_use and pinned_versions say what they set.
 pub fn settings_show(_: SettingsRequest, context: &Context) -> Answer<SettingsOut> {
     let (home, _) = home(context)?;
-    let found = root_settings::load(&home).map_err(|what| closed(what, vec![]))?;
+    let found = settings(&home)?;
     let (problems, problem_hints) = found.problems.into_iter().map(|p| (p.text, p.hint)).unzip();
     Ok(SettingsOut {
         runs_limit_gb: found.settings.runs_limit_gb(),
@@ -43,8 +45,7 @@ pub fn settings_show(_: SettingsRequest, context: &Context) -> Answer<SettingsOu
     })
 }
 
-/// Set the run archive's limit.
-// TODO: with the run archive, a lower limit removes the oldest runs that are not pinned, as Python's does.
+/// Set the run archive's limit. Runs beyond a lower one go when the next is saved, or at a clean-up.
 pub fn settings_update(request: SettingsUpdate, context: &Context) -> Answer<SettingsOut> {
     if request.keep_versions.is_some() {
         let detail = ErrorDetail {
@@ -58,15 +59,27 @@ pub fn settings_update(request: SettingsUpdate, context: &Context) -> Answer<Set
         return Err(usage(vec![detail], true));
     }
     let (home, _) = home(context)?;
-    root_settings::change(&home, request.runs_limit_gb, &(context.fresh.now)()).map_err(|why| match why {
-        NotChanged::Closed(what) => closed(what, vec![]),
-        NotChanged::Locked(message) => busy(message, "另一个程序正在保存设置，请再试一次；设置没有改动"),
-        NotChanged::Failed(error) => not_written(&error, vec![]),
-    })?;
+    root_settings::change(&home, &(context.fresh.now)(), |settings| {
+        if let Some(limit) = request.runs_limit_gb {
+            settings.set_runs_limit_gb(limit);
+        }
+        Ok(())
+    })
+    .map_err(|why| not_changed(why, "设置没有改动"))?;
     settings_show(SettingsRequest {}, context)
 }
 
-/// How much the current data and the other versions take, the archive's limit, and what a clean-up would free.
+/// Why the settings were not changed, or their lock not taken: undone is what was not done.
+pub(super) fn not_changed(why: NotChanged, undone: &str) -> ErrorBody {
+    match why {
+        NotChanged::Closed(what) => closed(what, vec![]),
+        NotChanged::Locked(message) => busy(message, &format!("另一个程序正在保存设置，请再试一次；{undone}")),
+        NotChanged::Failed(error) => not_written(&error, vec![]),
+        NotChanged::Refused(why) => why,
+    }
+}
+
+/// How much the current data, the other versions and the runs take, the runs' limit, and what a clean-up would free.
 pub fn storage_usage(_: UsageRequest, context: &Context) -> Answer<StorageUsage> {
     let (home, _) = home(context)?;
     let folder = size(&home).ok().map(|(files, bytes)| FolderSize {
@@ -79,45 +92,89 @@ pub fn storage_usage(_: UsageRequest, context: &Context) -> Answer<StorageUsage>
     })
 }
 
-/// Remove what no version needs any more (only count with dry_run, by the same list); the usage before and after.
+/// Remove what no version needs any more and the oldest runs beyond the archive's limit (only count with dry_run); the
+/// usage before and after.
 pub fn storage_cleanup(request: CleanupRequest, context: &Context) -> Answer<Cleanup> {
     let (home, _) = home(context)?;
     let refused = |error| not_done(&home, error, NOT_CLEANED);
     let list = wq_store::removable(&home).map_err(refused)?; // a preview is refused as the clean-up is
     let before = used(&home, NOT_CLEANED)?;
     let nothing = before.current == 0 && list.is_empty(); // no lock file is made in a folder without data
+    let archive = Archive::new(&home);
+    let clean_runs = !request.dry_run && before.free_runs > 0;
+    // what refuses to have runs deleted does it before any file is
+    let _settings = clean_runs.then(|| hold_pins(&home, &archive, context)).transpose()?;
     let files_removed = match request.dry_run || nothing {
         true => 0,
         false => wq_store::gc(&home).map_err(refused)?.count(),
+    };
+    let runs_removed = match clean_runs {
+        true => delete_beyond_limit(&home, &archive)?,
+        false => Vec::new(),
     };
     Ok(Cleanup {
         before,
         after: used(&home, NOT_CLEANED)?,
         files_removed: files_removed as i64,
-        runs_removed: Vec::new(),
+        runs_removed,
         panels_removed: 0,
     })
+}
+
+/// The settings' lock, so that no run is pinned while runs are deleted; refused where none may be deleted.
+fn hold_pins(home: &Path, archive: &Archive, context: &Context) -> Answer<Lock> {
+    archive.check_inside().map_err(|why| not_saved(why, not_deleted))?;
+    let lock = root_settings::lock(home, &(context.fresh.now)());
+    lock.map_err(|why| not_changed(why, "没有删除任何文件"))
+}
+
+/// Remove the oldest runs beyond the archive's limit: their ids.
+fn delete_beyond_limit(home: &Path, archive: &Archive) -> Answer<Vec<String>> {
+    let mut deleted = Vec::new();
+    for (id, _) in beyond_limit(archive, &settings(home)?)? {
+        archive.delete(&id).map_err(|why| not_saved(why, not_deleted))?;
+        deleted.push(id);
+    }
+    Ok(deleted)
 }
 
 // TODO: the raw layer's downloads (raw/baostock) are counted and shown too, once a build and a backfill make many; a
 // clean-up leaves them, as they would have to be downloaded again.
 fn used(home: &Path, undone: &str) -> Answer<StorageUsage> {
-    let found = root_settings::load(home).map_err(|what| closed(what, vec![]))?;
+    let (found, archive) = (settings(home)?, Archive::new(home));
     let bytes = wq_store::usage(home).map_err(|error| not_done(home, error, undone))?;
-    let free = bytes.free.iter().map(|(_, bytes)| *bytes as i64).sum();
+    let free_versions: i64 = bytes.free.iter().map(|(_, bytes)| *bytes as i64).sum();
+    let runs = archive.bytes().map_err(|why| located(why, vec![]))? as i64;
+    let free_runs: i64 = beyond_limit(&archive, &found)?
+        .iter()
+        .map(|(_, bytes)| *bytes as i64)
+        .sum();
     Ok(StorageUsage {
         current: bytes.current as i64,
         versions: bytes.others as i64,
         cache: 0,
-        runs: 0,
-        runs_limit: (found.settings.runs_limit_gb() * GB) as i64, // at most i64's largest
+        runs,
+        runs_limit: i64::try_from(found.settings.runs_limit()).unwrap_or(i64::MAX),
         keep_versions: None,
-        free_versions: free,
+        free_versions,
         free_cache: 0,
-        free_runs: 0,
-        free,
+        free_runs,
+        free: free_versions + free_runs,
+        runs_kept: found.retention().err().filter(|_| runs > 0),
         folder: None,
     })
+}
+
+fn settings(home: &Path) -> Answer<Loaded> {
+    root_settings::load(home).map_err(|what| closed(what, vec![]))
+}
+
+/// The oldest runs beyond the archive's limit, with their bytes: none while the settings do not say which are to stay.
+fn beyond_limit(archive: &Archive, settings: &Loaded) -> Answer<Vec<(String, u64)>> {
+    match settings.retention() {
+        Ok((limit, pinned)) => archive.over(limit, &pinned).map_err(|why| located(why, vec![])),
+        Err(_) => Ok(Vec::new()),
+    }
 }
 
 /// Why nothing was counted or removed (undone). A version that stays has to read, as without its record nothing tells

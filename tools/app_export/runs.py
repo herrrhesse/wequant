@@ -63,9 +63,10 @@ def put(home: Path, app: Path) -> dict:
         made.append(run_id)
     unpinned = _pin(home, app, {*made, *there})
     total = sum(path.stat().st_size for path in folder.glob(f"*{EXTENSION}")) if folder.is_dir() else 0
-    limit = settings.load(app)[0].runs_limit_gb
+    now, problems = settings.load(app)
+    limit = now.runs_limit_gb
     found = {"converted": len(made), "there": len(there), "unreadable": unreadable, "bytes": total}
-    return found | {"limit_gb": limit, "said": _said(found, limit, unpinned) + kept_limit}
+    return found | {"limit_gb": limit, "said": _said(found, limit, _keeps_all(problems), unpinned) + kept_limit}
 
 
 def _version_names(home: Path) -> dict[int, str]:
@@ -251,10 +252,18 @@ def _pin(home: Path, app: Path, records: set[str]) -> list[str]:
     return []
 
 
-def _said(found: dict, limit_gb: float, unpinned: list[str]) -> str:
+def _keeps_all(problems: list[str]) -> bool:
+    """Whether the App deletes no run by itself, as its settings do not say which are to stay (wq_service's
+    Loaded::retention): the file does not read, or the limit or the pinned runs in it do not."""
+    return any(text.startswith((f"{settings.FILE} is not", "runs_limit_gb =", "pinned_runs =")) for text in problems)
+
+
+def _said(found: dict, limit_gb: float, keeps_all: bool, unpinned: list[str]) -> str:
     size, limit = f"{found['bytes'] / GB:.2f} GB", f"{limit_gb:g} GB"
     said = [f"转了 {found['converted']} 条回测记录；桌面版现在一共 {size}，上限 {limit}。"]
-    if found["bytes"] > limit_gb * GB:
+    if keeps_all:
+        said.append("桌面版设置里的上限或者置顶名单读不出来，重新设好以前不会自动删。")
+    elif found["bytes"] > limit_gb * GB:
         said.append("已经超过上限：下次保存回测时会从最旧的删起，置顶的不删。想都留着，请先把上限调高。")
     if found["there"]:
         said.append(f"{found['there']} 条那里已经有了，没有动。")
