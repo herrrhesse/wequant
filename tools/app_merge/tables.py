@@ -6,10 +6,11 @@ member_rows; around them the App's checks, as crates/wq-data's merge::{names, in
 - Index bars: rows without a close and rows of other days are not read; a date that is no date (counted on the last
   day), another code, a number that is none, or two different rows of a day drop the row (index_row_malformed /
   row_dropped), one row per index and day.
-- Member lists: an empty list changes nothing; a list with a date that is no date is not used (members_unusable /
-  spans_kept); a code that is no stock is left out (invalid_member_code / span_dropped, once per code); a list whose
-  stocks are over 1% more or fewer than the index has is used all the same (member_count_off / flagged, on the day the
-  list counts from).
+- Member lists: an empty list and one with a date that is no date are not used (members_unusable / spans_kept, one for a
+  run of days without a usable list); the members of the version's last day stay members, where wequant's update leaves
+  the days without any. An empty list from before the index's first is none at all. A code that is no stock is left
+  out (invalid_member_code / span_dropped, once per code); a list whose stocks are over 1% more or fewer than the index
+  has is used all the same (member_count_off / flagged, on the day the list counts from).
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ import polars as pl
 
 from tools.app_merge.flags import checked, issue
 from tools.app_merge.screen import NUMBER_TEXT, _code_check
-from wequant.data.indexes import stored_as
+from wequant.data.indexes import MEMBERS_SINCE, stored_as
 from wequant.data.members import member_rows
 from wequant.data.names import basic_rows, with_basic
 from wequant.data.sources.baostock import from_baostock, parse_index, to_baostock
@@ -93,20 +94,23 @@ def member_spans(
     spans: pl.DataFrame, index: str, rows: list[dict], before: dt.date, days: list[dt.date], source: str
 ) -> tuple[pl.DataFrame, list[dict]]:
     """index_members rows to upsert from the index's member list; the issues of the list (a code in two lists gives
-    the same row twice, and the store keeps one)."""
+    the same row twice, and the store keeps one). A version that ends without a usable list has its last days' members
+    told anew by the App's next list, but not here (crates/wq-data's members.rs tests it)."""
     listed, members, issues = member_list(index, rows, days[-1], source)
     if listed is None:
-        return spans.clear(), issues
+        current = spans.filter((pl.col("index_code") == stored_as(index)) & (pl.col("end_date") == before))
+        found = unusable(index, rows, days[-1])
+        kept = not current.is_empty()
+        issues += unlisted(index, days[0], found | {"kept": kept}, days[-1], source) if found else []
+        return member_rows(spans, stored_as(index), current["code"].to_list(), before, before, days), issues
     issues += member_count(index, min(listed, days[-1]), members, source)
     return member_rows(spans, stored_as(index), sorted(members), listed, before, days), issues
 
 
 def member_list(index: str, rows: list[dict], day: dt.date, source: str) -> tuple[dt.date | None, set[str], list[dict]]:
     """A member list's newest date (None: an empty list, or one not used), its stocks and its issues, on day."""
-    for row in rows:
-        if _day(row["updateDate"]) is None:
-            detail = checked("members_unusable", "date", row)
-            return None, set(), [issue("members_unusable", "spans_kept", index, day, detail, source)]
+    if not rows or unusable(index, rows, day):
+        return None, set(), []
     issues, members = [], set()
     for row in rows:
         if _code_check(row["code"]) is None:
@@ -115,6 +119,22 @@ def member_list(index: str, rows: list[dict], day: dt.date, source: str) -> tupl
             detail = checked("invalid_member_code", "code", row)
             issues.append(issue("invalid_member_code", "span_dropped", row["code"], day, detail, source))
     return max((_day(row["updateDate"]) for row in rows), default=None), members, issues
+
+
+def unusable(index: str, rows: list[dict], day: dt.date) -> dict | None:
+    """The check the list asked for as of day fails, with its text; None for one to use, and for an empty one from
+    before the index had any."""
+    wrong = [row["updateDate"] for row in rows if _day(row["updateDate"]) is None]
+    if wrong:
+        return {"check": "date", "updateDate": wrong[0]}
+    return {"check": "empty"} if not rows and day >= MEMBERS_SINCE[index] else None
+
+
+def unlisted(index: str, day: dt.date, found: dict, last: dt.date, source: str) -> list[dict]:
+    """The issue of the days from day, the first after the last usable list, to last: found of the first list that was
+    not usable, and kept, whether they have the members of an earlier one."""
+    detail = checked("members_unusable", found["check"], found | {"last": last.isoformat()})
+    return [issue("members_unusable", "spans_kept", index, day, detail, source)]
 
 
 def member_count(index: str, day: dt.date, members: set[str], source: str) -> list[dict]:

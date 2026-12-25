@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use wq_core::strategy::Strategy;
+use wq_data::merge::MEMBERS_SINCE;
 use wq_store::Store;
 use wq_store::scope::{self, LEGACY, Layer, Scope};
 
@@ -146,9 +147,6 @@ pub fn scope_label(scope: &Scope) -> String {
     }
     names.join(" + ")
 }
-
-/// The first day BaoStock lists members of each offered index (indexes.MEMBERS_SINCE).
-const MEMBERS_SINCE: [(&str, &str); 2] = [("000300.SH", "2006-01-04"), ("000905.SH", "2007-01-15")];
 
 /// The first member-list day of each index a scope names.
 pub(crate) fn member_floors(scope: &Scope) -> Vec<BackfillFloor> {

@@ -67,7 +67,7 @@ pub use histories::{Histories, HistoryInput, first_stocks};
 pub(crate) use history::{FIELDS as HISTORY_FIELDS, check_history};
 pub(crate) use indexes::FIELDS as INDEX_FIELDS;
 pub use joining::joining_since;
-pub use members::days_to_ask;
+pub use members::{MEMBERS_SINCE, days_to_ask};
 pub use rederive::{is_current, rederive};
 pub use refill::Refill;
 pub use scope::Wanted;
@@ -123,7 +123,7 @@ pub struct Plan {
     /// The digest of the overrides file the delisting kinds were derived with.
     overrides: Option<String>,
     issues: Vec<Issue>,
-    /// The merge's data_issues rows by kind, the limit check's included.
+    /// The merge's data_issues rows by kind, but those the version had; all of the adjustment and the limit checks'.
     pub added: BTreeMap<String, usize>,
 }
 
@@ -136,9 +136,10 @@ pub fn plan(store: &Store, mut raw: RawInput, params: &Params) -> Result<Plan> {
     let mut snapshots = rows_of(&mut raw, &days, &source)?;
     let raw = &raw;
     check_fields(raw.stock_basic.as_ref(), &raw.index_bars, lists(&raw.members))?;
-    let (members, member_issues) = member_spans(store, raw, &days, &source)?;
+    let mut base = Base::of(store)?;
+    let members = member_spans(store, &base.issues, raw, (&days, &source))?;
     let last_day = *days.last().expect("days to merge");
-    let kept = Kept::of(store, &members, last_day)?;
+    let kept = Kept::of(store, &members.spans, last_day)?;
     snapshots.iter_mut().for_each(|snapshot| kept.cut(snapshot));
     let (calendar, moved) = days::merged(store.calendar(), &days);
     let rows: Vec<usize> = days
@@ -198,7 +199,7 @@ pub fn plan(store: &Store, mut raw: RawInput, params: &Params) -> Result<Plan> {
     }
     let index_bars_before = indexes::stored(store)?;
     let (index_bars, index_issues) = index_bars(&index_bars_before, raw, (store.calendar(), &days), &source);
-    record.extend(index_issues.into_iter().chain(member_issues));
+    record.extend(index_issues.into_iter().chain(members.issues));
     let merged_row = |row: usize, _: usize| rows.binary_search(&row).is_ok();
     preclose::derive(
         &mut grids,
@@ -216,16 +217,16 @@ pub fn plan(store: &Store, mut raw: RawInput, params: &Params) -> Result<Plan> {
         params: json!({ "days": days.len() }),
     };
     let mut meta = json!({ "kind": "baostock", "source": source, "base_version": store.id(), "days": iso_days });
-    let before = *store.calendar().last().expect("a version has days");
     let held = joining::Held {
         layers: &layers_of(store)?,
-        members: &members,
+        members: &members.spans,
         basic: raw.stock_basic.as_ref(),
         axis: &axis,
         bar_rows: &bar_rows,
         calendar: &calendar,
     };
-    joining::mark(&mut meta, joining_since(store.doc()).unwrap_or(before), &held);
+    let since = joining_since(store.doc()).map_or(members.before, |since| since.min(members.before));
+    joining::mark(&mut meta, since, &held);
     let merged = Merged {
         calendar,
         axis,
@@ -234,12 +235,12 @@ pub fn plan(store: &Store, mut raw: RawInput, params: &Params) -> Result<Plan> {
         factors,
         bar_rows,
         index_bars,
-        members,
+        members: members.spans,
         overrides,
     };
-    let mut base = Base::of(store)?;
-    base.issues
-        .retain(|issue| !indexes::is_filled(issue, &index_bars_before, &merged.index_bars));
+    base.issues.retain(|issue| {
+        !members.gone.contains(issue) && !indexes::is_filled(issue, &index_bars_before, &merged.index_bars)
+    });
     let written = Written {
         rows: &rows,
         ranges: None,
@@ -342,6 +343,9 @@ pub(crate) fn conclude(
             col.is_some_and(|&col| written.has(row, col))
         })
     };
+    let known: HashSet<_> = base.issues.iter().map(Issue::key).collect();
+    let new = record.iter().filter(|issue| !known.contains(&issue.key()));
+    let new: Vec<String> = new.map(|issue| issue.kind.clone()).collect();
     let mut issues = assembled(base.issues, &record, state.as_deref(), &rewritten);
     let (derived, breaches) = derived(&mut grids, (&calendar, &axis), &securities, &issues, &overrides)?;
     let version = Version {
@@ -353,8 +357,9 @@ pub(crate) fn conclude(
     };
     let limits = limit::rows(&version, &breaches);
     let mut added = BTreeMap::new();
-    for issue in record.iter().chain(state.iter().flatten()).chain(&limits) {
-        *added.entry(issue.kind.clone()).or_default() += 1;
+    let again = state.iter().flatten().chain(&limits);
+    for kind in new.into_iter().chain(again.map(|issue| issue.kind.clone())) {
+        *added.entry(kind).or_default() += 1;
     }
     issues.extend(limits);
     issues.sort_by(|a, b| a.key().cmp(&b.key()));
@@ -720,23 +725,43 @@ fn index_bars(
     (bars, issues)
 }
 
-/// meta/members after the merge, each index's lists applied in turn; the lists' issues, without those of a list asked
-/// for on a later day, which the merge of that day records, and those the version has: a list may be read again.
-fn member_spans(store: &Store, raw: &RawInput, days: &[i32], source: &str) -> Result<(Vec<members::Span>, Vec<Issue>)> {
-    let before = *store.calendar().last().expect("a version has days");
-    let (mut spans, mut issues, mut seen) = (members::stored(store)?, Vec::new(), HashSet::new());
+/// meta/members after a merge.
+struct Members {
+    spans: Vec<members::Span>,
+    /// The last day whose members are as they were.
+    before: i32,
+    /// The lists' issues, without those of a list asked for on a later day: the merge of that day records them.
+    issues: Vec<Issue>,
+    /// The version's issues that hold no more: a list now tells of the days they say had none.
+    gone: Vec<Issue>,
+}
+
+/// Each index's lists applied in turn to the members of store's version, which has these issues.
+fn member_spans(store: &Store, stored: &[Issue], raw: &RawInput, (days, source): (&[i32], &str)) -> Result<Members> {
+    let calendar = store.calendar();
+    let mut kept = calendar.len();
+    let (mut spans, mut issues, mut gone) = (members::stored(store)?, Vec::new(), Vec::new());
+    let mut seen = HashSet::new();
     for (index, asked) in &raw.members {
-        let (merged, found) = members::merge(spans, (index, asked), (before, days), &mut seen, source);
+        let (open, row) = members::Unlisted::open(stored, index, calendar).unzip();
+        let (merged, found) = members::merge(spans, (index, asked), (calendar, days), open.clone(), &mut seen, source);
         spans = merged;
+        let still = members::Unlisted::open(&found, index, calendar).map(|(days, _)| days.after(calendar));
+        let since = open
+            .map(|open| open.after(calendar))
+            .filter(|since| still != Some(*since));
+        kept = kept.min(since.unwrap_or(kept)); // a list now tells of some of the days since then
+        gone.extend(row.filter(|row| found.iter().all(|i| i.key() != row.key())).cloned());
         issues.extend(found);
     }
     let last = iso(*days.last().expect("days to merge"));
     issues.retain(|issue| issue.date <= last);
-    if !issues.is_empty() {
-        let stored = store.issues()?;
-        issues.retain(|issue| !stored.contains(issue));
-    }
-    Ok((spans, issues))
+    Ok(Members {
+        spans,
+        before: kept.checked_sub(1).map_or(calendar[0] - 1, |at| calendar[at]),
+        issues,
+        gone,
+    })
 }
 
 /// Each column's ex_dates as the merge's daily factor tables list them (rows of codes off the axis or with a

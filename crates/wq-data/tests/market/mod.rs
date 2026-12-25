@@ -88,6 +88,8 @@ pub struct Market {
     pub stocks: Vec<Stock>,
     /// Each member list of 沪深300, from the day it is dated on.
     pub lists: Vec<(usize, Vec<&'static str>)>,
+    /// The days as of which the server's member list is empty.
+    pub unlisted: Vec<usize>,
     /// Asked for the rows of the first day, the server gives those of the second.
     pub mixed: Option<(usize, usize)>,
     /// The days the server has no index bar of.
@@ -250,7 +252,8 @@ impl Market {
 
     /// The member list asked for on day t: the last one dated up to it, without a row before the first.
     pub fn list(&self, t: usize) -> Table {
-        let Some((dated, codes)) = self.lists.iter().rev().find(|(dated, _)| *dated <= t) else {
+        let given = self.lists.iter().rev().filter(|_| !self.unlisted.contains(&t));
+        let Some((dated, codes)) = given.into_iter().find(|(dated, _)| *dated <= t) else {
             return table(&MEMBERS, Vec::new());
         };
         let rows = codes.iter().map(|code| {
@@ -619,6 +622,7 @@ pub fn market() -> Market {
         days,
         stocks,
         lists,
+        unlisted: Vec::new(),
         mixed: None,
         unindexed: Vec::new(),
         misquoted: Vec::new(),
