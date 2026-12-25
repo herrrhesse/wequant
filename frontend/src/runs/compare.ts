@@ -4,6 +4,7 @@ import { MODEL_DEFAULTS } from "../api/contract.gen.ts";
 import type { ConditionSpec, ExecutionSpec, RunDetail, SavedRef, SellSpec } from "../api/types.gen";
 import { runs } from "../i18n/runs.zh.ts";
 import { formulaOf } from "../strategy/formula.ts";
+import { noVersionName } from "./records.ts";
 
 /** The backtest settings by the names the 新建回测 form gives them (labels has none for these). */
 export const SETTING_NAMES = {
@@ -54,6 +55,24 @@ export function settingsDiff(a: Settings, b: Settings, w: Words): DiffRow[] {
     const [x, y] = [shown(a), shown(b)];
     return x === y ? [] : [{ name: SETTING_NAMES[key], a: x, b: y }];
   });
+}
+
+type Origin = Pick<RunDetail, "store_version" | "data_version_name" | "from_python" | "outdated">;
+
+/** What two runs differ in though their settings and strategies are alike: the data they read, and whether the rules
+ * have changed since one of them. Two versions that read the same (both deleted, say) are told apart by their numbers;
+ * a version of the Python version's is another one than the app's of the same name. app: the desktop app's runs. */
+export function recordDiff(a: Origin, b: Origin, app: boolean | null): DiffRow[] {
+  const rows: DiffRow[] = [];
+  const [na, nb] = [a.data_version_name, b.data_version_name];
+  if (a.store_version !== b.store_version || !a.from_python !== !b.from_python || (na !== null && nb !== null && na !== nb)) {
+    const shown = (r: Origin) => (r.from_python ? `Python 版的${r.data_version_name ? ` ${r.data_version_name}` : ""}` : (r.data_version_name ?? noVersionName(app)));
+    const [x, y] = [shown(a), shown(b)];
+    const number = (r: Origin) => (x === y ? `（编号 ${r.store_version}）` : "");
+    rows.push({ name: "数据版本", a: x + number(a), b: y + number(b) });
+  }
+  if (!a.outdated !== !b.outdated) rows.push({ name: "算法", a: a.outdated ? "旧规则" : "新规则", b: b.outdated ? "旧规则" : "新规则" });
+  return rows;
 }
 
 const SELL_FIELDS = ["mode", "stop_loss", "take_profit", "trailing_stop", "max_hold_days", "sell_when", "keep_when", "keep_over_stops", "min_hold_days", "cooldown_days"] as const;

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ExecutionSpec } from "../api/types.gen";
-import { runName, sellDiff, settingsDiff, type Words } from "./compare.ts";
+import { recordDiff, runName, sellDiff, settingsDiff, type Words } from "./compare.ts";
 
 const w: Words = { of: (section, code) => `${section}:${code}`, index: (code) => `指数${code}` };
 const base = {
@@ -40,6 +40,31 @@ test("退市处理: each setting has its own name, and a value without a name sh
       { name: "退市处理", a: "?", b },
     ]),
   );
+});
+
+test("two runs of different data say so: by the versions' names, by their numbers where the names read the same, and one of the Python version's as such", () => {
+  const of = (store_version: number, data_version_name: string | null, more = {}) => ({ store_version, data_version_name, ...more });
+  const diff = (a: ReturnType<typeof of>, b: ReturnType<typeof of>, app = true) => recordDiff(a, b, app).map((d) => [d.name, d.a, d.b]);
+  assert.deepEqual(diff(of(2, "20251231.2"), of(2, "20251231.2")), []);
+  assert.deepEqual(diff(of(1, "20251230.1"), of(2, "20251231.2")), [["数据版本", "20251230.1", "20251231.2"]]);
+  assert.deepEqual(diff(of(2, "20251231.2"), of(2, "20251230.1")), [["数据版本", "20251231.2", "20251230.1"]]);
+  assert.deepEqual(diff(of(1, null), of(2, "20251231.2"), false), [["数据版本", "已清理", "20251231.2"]]);
+  assert.deepEqual(diff(of(1, null), of(2, null), false), [["数据版本", "已清理（编号 1）", "已清理（编号 2）"]]);
+  assert.deepEqual(diff(of(1, null), of(1, null), false), []);
+  const python = { from_python: true };
+  assert.deepEqual(diff(of(2, "20251231.2", python), of(2, "20251231.2")), [["数据版本", "Python 版的 20251231.2", "20251231.2"]]);
+  assert.deepEqual(diff(of(2, "20251231.2", python), of(2, "20251231.2", python)), []);
+  assert.deepEqual(diff(of(1, null, python), of(2, null, python)), [["数据版本", "Python 版的（编号 1）", "Python 版的（编号 2）"]]);
+  assert.deepEqual(diff(of(1, null), of(2, "20251231.2")), [["数据版本", "不知道", "20251231.2"]]);
+  // One number and only one name: nothing says that they are two versions.
+  assert.deepEqual(diff(of(2, null), of(2, "20251231.2")), []);
+});
+
+test("two runs by different rules say so, whichever of them is by the old ones", () => {
+  const run = (outdated?: boolean) => ({ store_version: 2, data_version_name: "20251231.2", ...(outdated ? { outdated } : {}) });
+  assert.deepEqual(recordDiff(run(true), run(), true), [{ name: "算法", a: "旧规则", b: "新规则" }]);
+  assert.deepEqual(recordDiff(run(), run(true), true), [{ name: "算法", a: "新规则", b: "旧规则" }]);
+  assert.deepEqual(recordDiff(run(true), run(true), true), []);
 });
 
 test("sell rules: none differ when both are the defaults, given or not", () => {

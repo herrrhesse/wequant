@@ -10,6 +10,7 @@ import { Card } from "../../components/Card";
 import { Command } from "../../components/Command";
 import { cssVar, EChart, type ChartOption } from "../../components/EChart";
 import { VirtualTable } from "../../components/VirtualTable";
+import { WarningText } from "../../components/WarningText";
 import { localTime } from "../../format";
 import { useRunningSeconds } from "../../hooks";
 import { t } from "../../i18n";
@@ -17,6 +18,7 @@ import { lb } from "../../labels";
 import { href } from "../../router";
 import { useUi } from "../../ui";
 import { sameSettings } from "../../runs/again";
+import { noRerun, type NoRerun } from "../../runs/records";
 import { around, metricShown, percent, shares } from "../../runs/display";
 import { ChainView } from "../../components/ChainView";
 import { named } from "../../runs/compare";
@@ -26,6 +28,10 @@ import { useScopes } from "../../components/IndexSeg";
 const r = t.runs;
 const pct = (v: number | null | undefined) => (typeof v === "number" ? percent(v) : t.common.none);
 const yuan = (v: number | null | undefined) => (typeof v === "number" ? v.toLocaleString("zh-CN", { maximumFractionDigits: 2 }) : t.common.none);
+
+/** The warning of a record without the rates of its day: said where they would be, for developers only, not among the
+ * run's warnings, as it changes nothing in the result. */
+export const FEES_UNKNOWN = "fees_unknown";
 
 /** The KPIs F6 requires, in display order; others follow under 其他指标. */
 const KPIS = [
@@ -51,6 +57,8 @@ const KPIS = [
 export function Info({ run, command }: { run: RunDetail; command: string }) {
   const { name: scopeName } = useScopes();
   const ex = run.execution;
+  const why = noRerun(run);
+  const noFees = run.warnings.find((w) => w.code === FEES_UNKNOWN);
   return (
     <Card title={r.info} version={run.store_version} command={command}>
       <dl className="info-grid">
@@ -61,7 +69,7 @@ export function Info({ run, command }: { run: RunDetail; command: string }) {
         <Item k={r.cols.range} v={`${run.start} ~ ${run.end}`} />
         <Item k={r.anchor} v={run.anchor} />
         <Item k={r.cols.created} v={localTime(run.created_at)} />
-        <Item k={r.cols.rerunnable} v={run.rerunnable ? r.yes : r.no} />
+        <Item k={r.cols.rerunnable} v={why ? r.noShort[why] : r.yes} />
         <Item
           k={r.strategy}
           v={
@@ -101,6 +109,8 @@ export function Info({ run, command }: { run: RunDetail; command: string }) {
           .join(" · ")}
       </p>
       <h3 className="sub-h">{r.fees}</h3>
+      {/* No rates: not that there were none, only that the record does not have them. */}
+      {run.fees.length === 0 && <span className="note">{noFees ? <WarningText w={noFees} /> : t.common.none}</span>}
       <table className="tbl">
         <tbody>
           {run.fees.map((f) => (
@@ -610,12 +620,13 @@ function RunExplain({ id, date, code }: { id: string; date: string; code: string
   );
 }
 
-/** 重跑核对, or, once the data the run read is gone, a new run with the same settings; onStarted: its job. */
+/** 重跑核对, or, for a run that cannot be, why, and a new run with the same settings; onStarted: its job. */
 export function Rerun({ run, onStarted }: { run: RunDetail; onStarted: (job: number) => void }) {
-  return run.rerunnable ? <Check id={run.id} /> : <Again run={run} onStarted={onStarted} />;
+  const why = noRerun(run);
+  return why ? <Again run={run} why={why} onStarted={onStarted} /> : <Check id={run.id} />;
 }
 
-function Again({ run, onStarted }: { run: RunDetail; onStarted: (job: number) => void }) {
+function Again({ run, why, onStarted }: { run: RunDetail; why: NoRerun; onStarted: (job: number) => void }) {
   const begin = useCallMutation("jobs_start", ["jobs_list"]);
   const start = () =>
     void begin.mutateAsync({ kind: "backtest", request: { ...sameSettings(run) } }).then(
@@ -624,7 +635,7 @@ function Again({ run, onStarted }: { run: RunDetail; onStarted: (job: number) =>
     );
   return (
     <Card title={r.rerun}>
-      <span className="note">{r.noRerun}</span>
+      <span className="note">{r.noRerun[why]}</span>
       <div className="cond-row">
         <button type="button" className="cmd" disabled={begin.isPending} onClick={start}>
           {r.againButton}
