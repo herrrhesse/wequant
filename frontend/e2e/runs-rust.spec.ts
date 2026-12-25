@@ -15,8 +15,9 @@ const STARTS = ["2024-02-01", "2024-03-01"] as const;
 interface App {
   url: string;
   data: string;
-  /** Has the Python version run a strategy (saved, or a file) from each of these days, and converts the records. */
-  add: (strategy: string, ...starts: string[]) => void;
+  /** Has the Python version run a strategy (saved, or its JSON) from each of these days, and converts the records: their
+   * ids, by the days. */
+  add: (strategy: string, ...starts: string[]) => string[];
 }
 /** An App with the two records. One for all the tests, which put back what they change. */
 const test = base.extend<object, { app: App }>({
@@ -31,11 +32,17 @@ const test = base.extend<object, { app: App }>({
         if (r.status !== 0) throw new Error(`${args.join(" ")}: ${r.stderr || r.stdout}`);
       };
       const add: App["add"] = (strategy, ...starts) => {
-        for (const start of starts) uv("wequant", "backtest", "--strategy", strategy, "--start", start, "--end", "2024-10-31");
-        uv("python", "-m", "tools.app_export.runs", "--home", python, "--app", data);
+        const json = join(own, "strategy.json");
+        if (strategy.startsWith("{")) writeFileSync(json, strategy);
+        const ids = starts.map((start) => {
+          rmSync(join(python, "runs"), { recursive: true, force: true });
+          uv("wequant", "backtest", "--strategy", strategy.startsWith("{") ? json : strategy, "--start", start, "--end", "2024-10-31");
+          uv("python", "-m", "tools.app_export.runs", "--home", python, "--app", data);
+          return readdirSync(join(python, "runs")).find((name) => /^[0-9a-f]{16}$/.test(name))!;
+        });
+        return ids;
       };
       add("demo-momentum", ...STARTS);
-      cpSync(join(python, "strategies"), join(data, "strategies"), { recursive: true });
       const { url, close } = await openApp(own, { home: data, source: null });
       await use({ url, data, add });
       await close();
@@ -47,6 +54,15 @@ const test = base.extend<object, { app: App }>({
 test.skip(!rust, "records as wq-service reads them: against the Rust version only (WQ_BACKEND=rust)");
 // The refusals of a damaged record, and what the pages ask that is not ported yet: Chrome logs their 422.
 test.use({ allowConsole: [/status of 422/] });
+
+test.beforeEach(({ app }) => cpSync(join(app.data, "runs"), join(app.data, "..", "kept"), { recursive: true }));
+test.afterEach(({ app }) => {
+  const [runs, kept] = [join(app.data, "runs"), join(app.data, "..", "kept")];
+  if (!existsSync(kept)) return;
+  rmSync(runs, { recursive: true, force: true });
+  cpSync(kept, runs, { recursive: true });
+  rmSync(kept, { recursive: true, force: true });
+});
 
 const records = (page: Page) => page.getByRole("region", { name: "运行记录" });
 const rows = (page: Page) => records(page).locator("tbody tr");
@@ -105,6 +121,75 @@ test("a record without the rates of its day says so where they would be, for dev
   await expect(page.getByRole("region", { name: "运行信息", exact: true })).toContainText("运行期间生效的费率规则这次回测当时用的费率没有记下来，结果不受影响");
 });
 
+test("订单: every order of a record, with the stock's name and why it was placed; the rejected ones alone; a stock's own are counted on its page", async ({ page, app }) => {
+  const [run] = app.add("demo-momentum", "2023-01-03");
+  await page.goto(`${app.url}#/backtest?run=${run}`);
+  await page.getByRole("tab", { name: "订单" }).click();
+  const orders = page.getByRole("region", { name: "订单" });
+  const total = Number(/共 (\d+) 单/.exec(await orders.innerText())![1]);
+  expect(total).toBeGreaterThan(500); // more than one page
+  const pager = orders.getByLabel("订单分页");
+  await expect(pager).toHaveText(`第 1–500 条，共 ${total} 条`);
+  const first = orders.locator("tbody tr").filter({ hasText: /\d{6}/ }).first();
+  await expect(first).toContainText("2023-02-06");
+  await expect(first).toContainText(/演示\d+/);
+  await expect(first).toContainText("买");
+  await expect(first).toContainText("新进入持有名单买入（排第 1 名）");
+  await orders.getByRole("button", { name: "下一页" }).click();
+  await expect(pager).toHaveText(`第 501–${total} 条，共 ${total} 条`);
+  await expect(orders.getByRole("alert")).toHaveCount(0);
+  await orders.getByRole("button", { name: "只看被拒" }).click();
+  await expect(pager).toHaveText("第 1–1 条，共 1 条");
+  const rejected = orders.locator("tbody tr").filter({ hasText: /\d{6}/ });
+  await expect(rejected).toHaveCount(1);
+  await expect(rejected).toContainText("没成交：涨停买不进");
+  await rejected.getByRole("link").click();
+  await expect(page).toHaveURL(new RegExp(`#/stock.*run=${run}`));
+  await expect(page.getByText(/^叠加了这次回测里这只股票的 [1-9]\d* 笔订单/)).toBeVisible();
+  await expect(page.getByText("桌面版还不能做这一步")).toHaveCount(0);
+});
+
+test("用到的异常数据: the whole list is read, each use with its day and what it was used for", async ({ page, app }) => {
+  const [run] = app.add("demo-momentum", "2023-01-03");
+  await page.goto(`${app.url}#/backtest?run=${run}`);
+  const risks = page.getByRole("tab", { name: "退市与异常" });
+  await expect(risks.getByRole("img", { name: "有提示" })).toBeVisible();
+  await risks.click();
+  const card = page.getByRole("region", { name: "用到的异常数据" });
+  await expect(card).toContainText("1 只股票、1 个数据点");
+  await expect(card).toContainText("显示 3 条，共 3 条");
+  await expect(card.locator("tbody tr")).toHaveCount(3);
+  await expect(card.locator("tbody tr").filter({ hasText: "估值" })).toContainText("2023-07-17");
+  await expect(card).not.toContainText("没有读出来");
+});
+
+test("某一天: what was held, decided and traded; a target kept by a sell rule without a score or a weight is a target all the same", async ({ page, app }) => {
+  // No value for a stock that did not rise, and no selling within ten days: Python itself cannot answer for such a day.
+  const kept = (more: object) => JSON.stringify({ factors: [{ name: "三日涨幅", expr: { text: "LN(C - REF(C, 3))" } }], top_n: 5, period: "day", sell: { min_hold_days: 10 }, ...more });
+  const card = page.getByTestId("day");
+  const decided = card.locator("tr.clickable");
+  const cell = (row: ReturnType<Page["locator"]>, n: number) => row.locator("td").nth(n);
+  for (const [strategy, weight] of [[kept({}), "20.00%"], [kept({ weighting: "score" }), "—"]] as const) {
+    const [run] = app.add(strategy, "2024-09-02");
+    await page.goto(`${app.url}#/backtest?run=${run}&day=2024-09-03`);
+    await expect(card.getByRole("heading", { level: 2 })).toHaveText("某一天 · 2024-09-03");
+    await expect(card).toContainText(/权益 [\d,.]+ 元，现金 [\d,.]+ 元/);
+    const held = card.locator("table").first().locator("tbody tr");
+    await expect(held.first()).toContainText(/演示\d+/);
+    const unscored = decided.filter({ hasText: "001031" });
+    await expect(cell(unscored, 1)).toHaveText("入选");
+    for (const [n, text] of [[2, "—"], [3, "—"], [4, weight], [6, "继续持有"]] as const) await expect(cell(unscored, n)).toHaveText(text);
+    await expect(card).toContainText("点决策表里的代码查看判断链。“—”表示没有分数：不在入选名单里的持仓，存档只保留名次；按卖出规则留着的股票，当天可能算不出分数。");
+    await expect(card.getByRole("alert")).toHaveCount(0);
+  }
+  // Its ten days over, it is sold for want of a score; another for its rank.
+  await page.getByTestId("day").getByLabel("某一天").fill("2024-09-16");
+  await expect(cell(decided.filter({ hasText: "001031" }), 1)).toHaveText("没有分数");
+  await expect(cell(decided.filter({ hasText: "001031" }), 6)).toHaveText("卖出");
+  await expect(cell(decided.filter({ hasText: "600020" }), 1)).toHaveText("有分未入选");
+  await expect(card.getByRole("heading", { name: "当天的成交" })).toBeVisible();
+});
+
 test.describe("records that do not read", () => {
   const damage = (data: string) => {
     const at = (name: string) => join(data, "runs", `${name}.wqrun`);
@@ -118,15 +203,6 @@ test.describe("records that do not read", () => {
     writeFileSync(at(`${id} 副本`), whole);
     return { copy: `${id} 副本.wqrun`, size: `${Math.round(whole.length / 1024)} KB` };
   };
-  test.beforeEach(({ app }) => cpSync(join(app.data, "runs"), join(app.data, "..", "kept"), { recursive: true }));
-  test.afterEach(({ app }) => {
-    const [runs, kept] = [join(app.data, "runs"), join(app.data, "..", "kept")];
-    if (!existsSync(kept)) return;
-    rmSync(runs, { recursive: true, force: true });
-    cpSync(kept, runs, { recursive: true });
-    rmSync(kept, { recursive: true, force: true });
-  });
-
   test("they are named under the others with their size, file and reason, and where they are; one opened by its link says why it does not", async ({ page, app }) => {
     const { copy, size } = damage(app.data);
     await page.goto(`${app.url}#/backtest`);
@@ -164,12 +240,8 @@ test.describe("records that do not read", () => {
   });
 
   test("one with a number the app cannot hold is listed, and opened says that it is not damaged and where it can be seen", async ({ page, app }) => {
-    const before = files(app.data);
-    const strategy = join(app.data, "..", "big.json");
     // 2**63, the first integer beyond 64 bits: JSON.stringify would round it.
-    writeFileSync(strategy, '{"factors": [{"expr": ["DIV", "adj_close", ["REF", "adj_close", 20]], "name": "动量"}], "top_n": 9223372036854775808}');
-    app.add(strategy, "2024-09-02");
-    const [id] = files(app.data).filter((f) => !before.includes(f)).map((f) => f.replace(".wqrun", ""));
+    const [id] = app.add('{"factors": [{"expr": ["DIV", "adj_close", ["REF", "adj_close", 20]], "name": "动量"}], "top_n": 9223372036854775808}', "2024-09-02");
     await page.goto(`${app.url}#/backtest`);
     await expect(rows(page)).toHaveCount(3);
     await expect(records(page)).not.toContainText("读不出来");

@@ -225,7 +225,7 @@ export const runs = {
   nextPage: "下一页",
   rerunButton: "重跑并逐字节比对",
   rerunning: (s: number) => `重跑中 ${s} 秒`,
-  explainHint: "点决策表里的代码查看判断链",
+  explainHint: "点决策表里的代码查看判断链。",
   dayNone: (d: string) => `本地无 ${d} 这一天的 fixture`,
   dayNotDecision: "这天不是决策日",
   dayPositions: "当天收盘持仓",
@@ -236,7 +236,11 @@ export const runs = {
   sharesNote: "股数可能带小数：复权因子作用在持仓上。显示取整，悬停看原值。",
   dcols2: { code: "代码", role: "角色", rank: "名次", score: "综合分", weight: "目标权重", held: "持有中", action: "动作", sell: "卖出原因" },
   actions: { buy: "买入", keep: "继续持有", sell: "卖出", wait: "等待", none: "—" } as Record<string, string>,
-  scoreNone: "持有但不在入选名单里的股票，存档只保留名次，不保留分数",
+  /** A target can be without a score too: a sell rule still keeps it. */
+  scoreNone: "“—”表示没有分数：不在入选名单里的持仓，存档只保留名次；按卖出规则留着的股票，当天可能算不出分数。",
+  /** 角色 of a holding that is neither a target nor a backup: with a rank or without one. */
+  notPicked: "有分未入选",
+  notScored: "没有分数",
   explain: "判断链",
   rerun: "重跑核对",
   rerunNote: "按存档的输入再算一次，和原来的结果逐字节比对。",

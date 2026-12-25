@@ -530,7 +530,7 @@ export function Day({ run, day, onPick }: { run: RunDetail; day: string | null; 
               <div>
                 <h3 className="sub-h">{r.dayDecisions}</h3>
                 <span className="note">{r.explainHint}</span>
-                <span className="note">— = {r.scoreNone}</span>
+                <span className="note">{r.scoreNone}</span>
                 <table className="tbl">
                   <thead>
                     <tr>
@@ -550,7 +550,7 @@ export function Day({ run, day, onPick }: { run: RunDetail; day: string | null; 
                         <td>
                           <Stock code={d.code} name={d.name} to={href.stock(d.code, { date: shown, run: id, from: "day" })} />
                         </td>
-                        <td>{lb().name("funnel_kinds", d.role === "target" ? "targets" : d.role === "backup" ? "backups" : "scored")}</td>
+                        <td>{d.role === "none" ? (d.rank === null ? r.notScored : r.notPicked) : lb().name("funnel_kinds", d.role === "target" ? "targets" : "backups")}</td>
                         <td className="r num">{d.rank ?? "—"}</td>
                         <td className="r num">{d.score === null ? "—" : d.score.toFixed(3)}</td>
                         <td className="r num">{pct(d.weight)}</td>
