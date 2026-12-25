@@ -153,7 +153,7 @@ fn what_is_no_run_is_unknown_and_nothing_is_deleted_for_it() {
     for name in others {
         fs::write(path_of(&home, name), "the user's").unwrap();
     }
-    for name in others.into_iter().chain(["0123456789abcdef"]) {
+    for name in others.into_iter().chain(["fedcba9876543210"]) {
         assert!(matches!(archive.open(name), Err(NotRead::Unknown(_))), "{name}");
         let deleted = archive.delete(name);
         assert!(matches!(deleted, Err(NotSaved::Refused(NotRead::Unknown(_)))), "{name}");
