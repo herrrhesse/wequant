@@ -707,6 +707,29 @@ mod tests {
         assert_eq!(found, [("000905.SH", "members_unusable")]);
     }
 
+    /// The list as of the 13th has a date that is none; that of the update to the 14th is empty.
+    #[test]
+    fn days_without_a_usable_list_are_told_of_with_the_date_that_was_none_after_an_update_too() {
+        let (index, days) = ("000905.SH", &DAYS[..4]);
+        let mut undated = list(13, &["sh.600000"]);
+        undated.rows[0][0] = "2026/11/09".into();
+        let asked = BTreeMap::from([(10, list(10, &["sh.600000"])), (13, undated)]);
+        let (spans, issues) = from_lists(&BTreeMap::from([(index.to_string(), asked)]), days, "");
+        let (open, _) = Unlisted::open(&issues, index, days).unwrap();
+        let empty = BTreeMap::from([(14, list(14, &[]))]);
+        let (_, issues) = merge(
+            spans,
+            (index, &empty),
+            (days, &[14]),
+            Some(open),
+            &mut HashSet::new(),
+            "",
+        );
+        let told: Vec<_> = issues.iter().map(|i| i.detail.as_deref()).collect();
+        let detail = r#"{"check": "date", "kept": true, "last": "1970-01-15", "updateDate": "2026/11/09"}"#;
+        assert_eq!(told, [Some(detail)]);
+    }
+
     /// Up to 1% off is right, more is not, on the day the list counts from; a repeated stock counts once and what is no
     /// stock not at all. 沪深300 has 300 members, 中证500 500; how many another index has is not known here.
     #[test]
