@@ -64,19 +64,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--home", type=Path, required=True, help="the WeQuant home to read (never written)")
     parser.add_argument("--app", type=Path, required=True, help="an App data directory, exported before")
     args = parser.parse_args(argv)
-    try:
-        manifest = appfmt.read_manifest(args.app)
-    except ValueError as error:  # no JSON, the Python version's data, or of another format
-        parser.error(f"--app is no App data directory this version reads: {error}")
-    if manifest is None:
-        parser.error(f"--app is no App data directory: {args.app} has no manifest.json")
     found = published(args.home)
-    with appfmt.exclusive(args.app / ".lock") as taken:
-        if not taken:
-            raise appfmt.Locked(f"{args.app / '.lock'} is held by another writer")
-        appfmt.in_place(args.app)
-        appfmt.in_use(args.app)
-        print(put(found, args.app))
+    try:
+        with appfmt.writing(args.app):
+            print(put(found, args.app))
+    except ValueError as error:  # no JSON, the Python version's data, or of another format
+        parser.error(f"--app is no App data directory this version writes: {error}")
     return 0
 
 

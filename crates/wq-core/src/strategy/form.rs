@@ -282,6 +282,10 @@ pub(crate) trait Described: Sized {
     fn build(partial: Self::Partial) -> Read<Self>;
 }
 
+/// A description by Python's rules alone, without the App's own limits: what a record says was run, by whichever
+/// program. It is to be shown, not run: the App cannot compute with all that Python takes.
+pub(crate) struct AsRun<T>(pub(crate) T);
+
 /// The T a form describes. Unknown keys and field errors in the form's order, then missing keys, are raised at once
 /// as SpecErrors, each located in the form; the rules across fields follow, as SpecErrors of those broken.
 pub(crate) fn parse_form<T: Described>(form: &Value) -> Read<T> {

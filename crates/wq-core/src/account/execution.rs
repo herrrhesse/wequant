@@ -7,7 +7,9 @@
 
 use crate::expr::Value;
 use crate::strategy::errors::SpecError;
-use crate::strategy::form::{Described, Read, choose, float, parse_form, read_float, read_str, repr_tuple, text};
+use crate::strategy::form::{
+    AsRun, Described, Read, choose, float, parse_form, read_float, read_str, repr_tuple, text,
+};
 use wq_store::pytext::{repr_float, repr_str};
 
 /// Bump when an execution rule, a default, a reason or a status changes meaning.
@@ -83,7 +85,7 @@ impl Execution {
         }
     }
 
-    /// The checks of __post_init__, in its order, then the App's limits.
+    /// The checks of __post_init__, in its order.
     fn checked(self) -> Result<Execution, SpecError> {
         for (field, x) in [
             ("commission_rate", self.commission_rate),
@@ -131,6 +133,13 @@ impl Execution {
             );
             return Err(SpecError::at("requires", "failure_recovery", message));
         }
+        Ok(self)
+    }
+
+    /// The App's limits, which Python does not have.
+    fn within_limits(self) -> Result<Execution, SpecError> {
+        let out = |field: &str, message: String| Err(SpecError::at("out_of_range", field, message));
+        let (rate, minimum) = (self.commission_rate, self.min_commission);
         if places(rate) > MAX_RATE_PLACES {
             return out(
                 "commission_rate",
@@ -280,8 +289,28 @@ impl Described for Execution {
         Ok(())
     }
 
-    /// SpecError for a price or delisting outside its choices or a number out of range.
     fn build(p: ExecutionForm) -> Read<Execution> {
+        Ok(p.built()?.within_limits()?)
+    }
+}
+
+impl Described for AsRun<Execution> {
+    const NAME: &'static str = Execution::NAME;
+    const FIELDS: &'static [(&'static str, bool)] = Execution::FIELDS;
+    type Partial = ExecutionForm;
+
+    fn read(p: &mut ExecutionForm, field: &str, value: &Value) -> Read<()> {
+        Execution::read(p, field, value)
+    }
+
+    fn build(p: ExecutionForm) -> Read<AsRun<Execution>> {
+        Ok(AsRun(p.built()?))
+    }
+}
+
+impl ExecutionForm {
+    /// SpecError for a price or delisting outside its choices or a number out of range.
+    fn built(self) -> Result<Execution, SpecError> {
         let defaults = Execution::default();
         let pick = |field: &str, choices: &[&'static str], given: Option<String>, default: &'static str| {
             let Some(given) = given else {
@@ -292,17 +321,17 @@ impl Described for Execution {
                 SpecError::at("not_a_choice", field, message)
             })
         };
-        let price = pick("price", PRICES, p.price, defaults.price)?;
-        let delisting = pick("delisting", DELISTING, p.delisting, defaults.delisting)?;
+        let price = pick("price", PRICES, self.price, defaults.price)?;
+        let delisting = pick("delisting", DELISTING, self.delisting, defaults.delisting)?;
         let execution = Execution {
             price,
-            commission_rate: p.commission_rate.unwrap_or(defaults.commission_rate) + 0.0,
-            min_commission: p.min_commission.unwrap_or(defaults.min_commission) + 0.0,
-            slippage_bps: p.slippage_bps.unwrap_or(defaults.slippage_bps) + 0.0,
+            commission_rate: self.commission_rate.unwrap_or(defaults.commission_rate) + 0.0,
+            min_commission: self.min_commission.unwrap_or(defaults.min_commission) + 0.0,
+            slippage_bps: self.slippage_bps.unwrap_or(defaults.slippage_bps) + 0.0,
             delisting,
-            failure_recovery: p.failure_recovery.unwrap_or(defaults.failure_recovery) + 0.0,
+            failure_recovery: self.failure_recovery.unwrap_or(defaults.failure_recovery) + 0.0,
         };
-        Ok(execution.checked()?)
+        execution.checked()
     }
 }
 

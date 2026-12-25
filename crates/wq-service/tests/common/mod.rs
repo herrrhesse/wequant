@@ -10,6 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
+use wq_core::record::{Frames, Tables};
 use wq_service::json::JsonValue;
 use wq_service::{Context, app_only, call_body};
 use wq_store::version::{CalendarInfo, FileEntry, Manifest, Reason, VERSION_FORMAT, VersionDoc};
@@ -219,4 +220,20 @@ pub fn while_closed<T>(file: &Path, then: impl FnOnce() -> T) -> T {
     #[cfg(unix)]
     with_mode(0o600);
     answer
+}
+
+/// Every table of a run.
+pub fn frames(tables: Tables) -> Frames {
+    Frames {
+        ledger: tables.ledger().unwrap(),
+        benchmark: tables.benchmark().unwrap(),
+        picks: tables.picks().unwrap(),
+        funnel: tables.funnel().unwrap(),
+        verdicts: tables.verdicts().unwrap(),
+        decisions: tables.decisions().unwrap(),
+        anomalies: tables.anomalies().unwrap(),
+        exits: tables.exits().unwrap(),
+        dates: tables.dates,
+        codes: tables.codes,
+    }
 }

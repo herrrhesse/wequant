@@ -17,6 +17,7 @@ use crate::clean::{DATA_DIRS, TMP, id_of, is_blank, is_temporary, relative};
 use crate::error::{At, Error, Result, format_error};
 use crate::lock::{READERS, WRITE_LOCK, WriteLock};
 use crate::read::{MANIFEST, VERSIONS, parse_format};
+use crate::record::RUNS;
 use crate::write::{sync_dir, write_atomic};
 
 mod old_place;
@@ -28,7 +29,9 @@ use old_place::{remove_bare, take_away};
 pub const MARK: &str = "relocating.json";
 const MARK_FORMAT: u32 = 1;
 /// What is saved without the write lock, at any time: it is copied last, while nothing is saved.
-const SAVED: [&str; 4] = ["strategies", "pools", "overrides", "settings.json"];
+const SAVED: [&str; 5] = ["strategies", "pools", "overrides", "settings.json", RUNS];
+/// Of [`SAVED`], what may be gigabytes: it is copied with the data, and while nothing is saved only what came since.
+const LARGE: [&str; 1] = [RUNS];
 /// Beside [`DATA_DIRS`] and [`SAVED`], what WeQuant writes.
 const WRITTEN: [&str; 5] = [VERSIONS, "checks", "raw", "build.json", "trading_days.json"];
 /// What a data directory has that is written with the lock, the most telling first: what is saved without it can be at
@@ -322,7 +325,8 @@ impl Copy {
         if !host.has_room(missing.map(|(_, file)| file.bytes).sum()) {
             return Err(Error::Stopped);
         }
-        found.retain(|path, _| path != Path::new(MANIFEST) && !is_in(path, &SAVED));
+        let late = |path: &Path| path == Path::new(MANIFEST) || is_in(path, &SAVED) && !is_in(path, &LARGE);
+        found.retain(|path, _| !late(path));
         let mut so_far = 0;
         self.take(&found, &mut |bytes| {
             so_far += bytes;

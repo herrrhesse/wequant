@@ -8,4 +8,5 @@ pub mod expr;
 pub mod formula;
 mod numpy;
 pub mod panel;
+pub mod record;
 pub mod strategy;

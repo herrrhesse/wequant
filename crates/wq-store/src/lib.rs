@@ -29,6 +29,7 @@ pub mod preclose;
 pub mod pytext;
 pub mod pyunicode;
 mod read;
+mod record;
 pub mod relocate;
 pub mod roles;
 pub mod scope;
@@ -52,7 +53,10 @@ pub use encode::{TableData, grid_bytes, sha256_hex};
 pub use error::{Error, Refusal, Result};
 pub use first_build::{BUILD, BuildPlan, Unfinished, finish_first, unfinished};
 pub use lock::WriteLock;
-pub use read::{Block, Field, Matrix, SecuritiesDoc, Security, Store, Table, read_manifest, read_version};
+pub use read::{
+    Block, Field, Matrix, SecuritiesDoc, Security, Store, Table, read_manifest, read_version, version_digest,
+};
+pub use record::{Part, PartTable, RECORD_FORMAT, RUNS, RecordFile, record_bytes};
 pub use roles::{Advanced, Changed, advance};
 pub use trading_days::{Published, TRADING_DAYS, TradingDays};
 pub use validate::{Level, Options, Problem, Report, trouble, validate, validate_version, validate_with};

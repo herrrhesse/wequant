@@ -1,35 +1,272 @@
-//! runs list (wequant/service/runs.py) while the App runs no backtest: none, as Python answers before the first.
+//! runs list | show | report | diff (wequant/service/runs.py): what the run archive has.
+//!
+//! A run converted from the Python version answers as it does there, except that it cannot be run again: the App does
+//! not have the data it read (app_only::DIFFERENT_ANSWERS, version_not_kept).
 
+mod diff;
+mod opened;
+mod report;
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+use serde::Deserialize;
+use wq_core::analytics::Span;
+use wq_core::backtest::versions::outdated;
+use wq_core::expr::Value;
+use wq_store::date::timestamp;
+
+use self::diff::json_differences;
+use self::opened::{Opened, order_counts};
 use crate::Context;
-use crate::models::{RunsListRequest, RunsPage};
+use crate::app_only::RUN_BEYOND_HINT;
+use crate::error::{closed, usage};
+use crate::library::{self, Library, warning};
+use crate::models::{
+    ErrorBody, ErrorDetail, MetricDiff, MetricOut, Periods, RunDetail, RunDiff, RunDiffRequest, RunReport, RunRequest,
+    RunRow, RunsListRequest, RunsPage, UnreadableRun,
+};
 use crate::operations::Answer;
+use crate::ops::homes::home;
+use crate::ops::strategies;
+use crate::root_settings;
+use crate::runs::{Archive, NotRead, Origin, Summary, Unread};
+use crate::types::{Exit, Loc, MetricValue};
 
-/// The archived runs: none, since no operation the App has archives one.
-pub fn runs_list(request: RunsListRequest, _: &Context) -> Answer<RunsPage> {
+/// The archived runs, newest first, optionally of one strategy content; and the files that do not read as one, whatever
+/// is asked for.
+pub fn runs_list(request: RunsListRequest, context: &Context) -> Answer<RunsPage> {
+    let (home, _) = home(context)?;
+    let listed = Archive::new(&home).listed().map_err(|why| located(why, vec![]))?;
+    let around = Around::of(&home)?;
+    let asked = |run: &Summary| {
+        let hash = request.strategy_hash.as_ref();
+        hash.is_none_or(|hash| *hash == run.strategy_hash)
+    };
+    let mut runs: Vec<Summary> = listed.runs.into_iter().filter(asked).collect();
+    runs.sort_by(|a, b| (&b.made.created_at, &a.about.id).cmp(&(&a.made.created_at, &b.about.id)));
+    let count = |asked: i64| usize::try_from(asked).unwrap_or(usize::MAX);
+    let window = runs.iter().skip(count(request.offset)).take(count(request.limit));
     Ok(RunsPage {
-        total: 0,
+        total: runs.len() as i64,
         offset: request.offset,
         limit: request.limit,
-        rows: Vec::new(),
+        rows: window.map(|run| around.row(run)).collect(),
+        unreadable: listed.unreadable.into_iter().map(unreadable_run).collect(),
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use crate::operations::listed;
+/// One archived run: its inputs, metrics, orders, delisted holdings, anomalies, warnings, fee rules, daily rows and
+/// periods.
+pub fn runs_show(request: RunRequest, context: &Context) -> Answer<RunDetail> {
+    let (home, _) = home(context)?;
+    let refused = |why| located(why, vec!["id".into()]);
+    let run = Opened::of(&Archive::new(&home), &request.id).map_err(refused)?;
+    let row = Around::of(&home)?.row(&run.summary);
+    let mut warnings = run.warnings.clone();
+    if run.summary.about.fees.is_none() {
+        let text = "the fee rates in force were not recorded, and this version's rules are other ones";
+        warnings.push(warning("fees_unknown", text.into(), []));
+    }
+    Ok(RunDetail {
+        id: row.id,
+        engine: row.engine,
+        created_at: row.created_at,
+        code_version: row.code_version,
+        store_version: row.store_version,
+        data_version_name: row.data_version_name,
+        anchor: row.anchor,
+        start: row.start,
+        end: row.end,
+        strategy_hash: row.strategy_hash,
+        saved_as: row.saved_as,
+        total_return: row.total_return,
+        annual_return: row.annual_return,
+        sharpe: row.sharpe,
+        max_drawdown: row.max_drawdown,
+        rerunnable: row.rerunnable,
+        pinned: row.pinned,
+        from_python: row.from_python,
+        outdated: row.outdated,
+        strategy: spec("StrategySpec", &run.backtest.strategy.form(), "strategy")?,
+        execution: spec("ExecutionSpec", &run.backtest.execution.form(), "execution")?,
+        data: spec("DataSpec", &run.backtest.data.form(), "data")?,
+        cash: run.backtest.cash,
+        benchmark: run.backtest.benchmark.clone(),
+        metrics_spec: spec("MetricSpecModel", &run.backtest.metrics.form(), "metrics_spec")?,
+        versions: run.summary.ran.versions.clone(),
+        metrics: run.summary.metrics.clone(),
+        orders: order_counts(&run.ledger.orders),
+        delisted: run.delisted().map_err(refused)?,
+        anomalies: run.anomalies().map_err(refused)?,
+        warnings,
+        fees: run.summary.about.fees.clone().unwrap_or_default(),
+        daily: run.daily().map_err(refused)?,
+        periods: Periods {
+            year: run.periods(Span::Year).map_err(refused)?,
+            month: run.periods(Span::Month).map_err(refused)?,
+        },
+    })
+}
 
-    /// The operations that archive a run: a backtest, which jobs_start runs once it is ported, and the import of a run.
-    const ARCHIVERS: [&str; 2] = ["backtest", "runs_import"];
+/// The Markdown report of an archived run, as backtest attaches it with report true (F-28).
+pub fn runs_report(request: RunRequest, context: &Context) -> Answer<RunReport> {
+    let (home, _) = home(context)?;
+    let refused = |why| located(why, vec!["id".into()]);
+    let run = Opened::of(&Archive::new(&home), &request.id).map_err(refused)?;
+    let saved_as = library(&home).saved_as(&run.summary.strategy_hash);
+    let delisted = run.delisted().map_err(refused)?;
+    Ok(RunReport {
+        report: report::markdown(&run, &saved_as, &delisted),
+        id: request.id,
+    })
+}
 
-    /// Fails once one of them is ported: runs_list must then list the archive, and this test goes.
-    #[test]
-    fn the_fixed_answer_goes_with_the_first_operation_that_archives_a_run() {
-        for name in ARCHIVERS {
-            let (_, ported) = listed().into_iter().find(|(n, _)| *n == name).expect("an operation");
-            assert!(
-                !ported,
-                "{name} is ported, but runs_list still answers that there is no run"
-            );
+/// How two archived runs' inputs and metrics differ.
+pub fn runs_diff(request: RunDiffRequest, context: &Context) -> Answer<RunDiff> {
+    let (home, _) = home(context)?;
+    let archive = Archive::new(&home);
+    let open = |id: &str, field: &str| {
+        let opened = archive.open(id).map(|record| record.summary);
+        opened.map_err(|why| located(why, vec![field.into()]))
+    };
+    let (a, b) = (open(&request.a, "a")?, open(&request.b, "b")?);
+    let of_b_alone = b.metrics.iter().filter(|(name, _)| !a.metrics.contains_key(*name));
+    let differ = a.metrics.iter().chain(of_b_alone).filter_map(|(name, metric)| {
+        let (a, b) = (value(&a, name), value(&b, name));
+        (a != b).then(|| MetricDiff {
+            name: name.clone(),
+            unit: metric.unit.clone(),
+            a,
+            b,
+        })
+    });
+    Ok(RunDiff {
+        inputs: json_differences(&a.inputs, &b.inputs),
+        metrics: differ.collect(),
+        a: request.a,
+        b: request.b,
+    })
+}
+
+/// A part of what was run, as the answer has it at field.
+fn spec<'de, T: Deserialize<'de>>(name: &str, form: &Value, field: &str) -> Answer<T> {
+    strategies::model(name, form, &[field], RUN_BEYOND_HINT)
+}
+
+/// A run's metric; None without one, or for one without a value.
+fn value(run: &Summary, name: &str) -> Option<MetricValue> {
+    run.metrics.get(name).and_then(|metric| metric.value.clone())
+}
+
+/// What a run's row says beside its record: the data root's saved strategies, kept versions and pinned runs.
+struct Around {
+    saved: library::Listed,
+    /// The sha256 of each kept version's file, by the version's id: another data root has other versions of these ids.
+    kept: HashMap<i64, String>,
+    pinned: HashSet<String>,
+}
+
+impl Around {
+    /// Refused where the system does not let the settings be read: which runs are pinned is not known then.
+    fn of(home: &Path) -> Answer<Around> {
+        let settings = root_settings::load(home).map_err(|why| closed(why, vec![]))?;
+        let manifest = wq_store::read_manifest(home).ok().flatten();
+        let kept = manifest.iter().flat_map(|manifest| manifest.kept());
+        let digest = |id: u64| Some((id as i64, wq_store::version_digest(home, id).ok()?));
+        Ok(Around {
+            saved: library(home).listed().unwrap_or_default(),
+            kept: kept.filter_map(digest).collect(),
+            pinned: settings.settings.pinned_runs().into_iter().collect(),
+        })
+    }
+
+    fn row(&self, run: &Summary) -> RunRow {
+        let Summary { about, ran, made, .. } = run;
+        let headline = |name: &str| match run.metrics.get(name) {
+            Some(MetricOut {
+                value: Some(MetricValue::Float(value)),
+                ..
+            }) => Some(*value),
+            _ => None,
+        };
+        let from_python = made.from == Origin::Python;
+        let outdated = outdated(ran.versions.iter().map(|(name, version)| (name.as_str(), *version)));
+        let its_data_is_there = self.kept.get(&made.store_version) == Some(&ran.data_key);
+        RunRow {
+            id: about.id.clone(),
+            engine: ran.engine.clone(),
+            created_at: made.created_at.clone(),
+            code_version: made.code_version.clone(),
+            store_version: made.store_version,
+            data_version_name: made.store_version_name.clone(),
+            anchor: about.anchor,
+            start: about.start,
+            end: about.end,
+            strategy_hash: run.strategy_hash.clone(),
+            saved_as: self.saved.saved_as(&run.strategy_hash),
+            total_return: headline("total_return"),
+            annual_return: headline("annual_return"),
+            sharpe: headline("sharpe"),
+            max_drawdown: headline("max_drawdown"),
+            rerunnable: !from_python && !outdated && its_data_is_there,
+            pinned: self.pinned.contains(&about.id),
+            from_python,
+            outdated,
         }
+    }
+}
+
+fn library(home: &Path) -> Library {
+    Library::new(home.join("strategies"))
+}
+
+/// A file that does not read as a run, with the code and hint runs_show refuses it with.
+fn unreadable_run(found: Unread) -> UnreadableRun {
+    let id = found.id().map(str::to_string);
+    let since_1970 = |time: std::time::SystemTime| time.duration_since(std::time::UNIX_EPOCH).ok();
+    let modified_at = found.modified.and_then(since_1970);
+    let refusal = located(found.why, vec![]);
+    let detail = refusal.detail.into_iter().next().expect("a run's refusal has a detail");
+    UnreadableRun {
+        file: found.file,
+        id,
+        code: detail.code,
+        bytes: found.bytes as i64,
+        modified_at: modified_at.map(|since| timestamp(since.as_secs() as i64)),
+        hint: detail.hint.expect("a hint for every file the App cannot open"),
+    }
+}
+
+/// The archive's refusal to read as the service's, at loc.
+fn located(why: NotRead, loc: Vec<Loc>) -> ErrorBody {
+    let refused = |code: &str, path: &Path, why: &str, hint: String| {
+        let detail = ErrorDetail::new(code, format!("{}: {why}", path.display()), loc.clone());
+        let hint = Some(hint);
+        usage(vec![ErrorDetail { hint, ..detail }], true)
+    };
+    match why {
+        NotRead::Unknown(message) => {
+            let detail = ErrorDetail::new("unknown_run", message.clone(), loc);
+            ErrorBody::new(Exit::NotFound, message, vec![detail], true)
+        }
+        NotRead::Damaged(path, why) => {
+            let hint = format!(
+                "回测记录文件 {} 坏了，读不出来，没有改动它：可以用备份替换它，不要了就把它删掉",
+                path.display()
+            );
+            refused("bad_file", &path, &why, hint)
+        }
+        NotRead::Newer(path, format) => {
+            let why = format!("saved by a newer WeQuant: a run of format {format}");
+            let hint = "这条回测记录是用更新版本的 WeQuant 保存的，它没有坏：把 WeQuant 更新到最新版就能看";
+            refused("saved_by_newer", &path, &why, hint.into())
+        }
+        NotRead::Misnamed(path) => {
+            let name = path.file_name().unwrap_or_default().display();
+            let hint = format!("文件名 “{name}” 和里面的回测记录对不上，可能是复制出来的一份，没有当作回测记录");
+            refused("bad_name", &path, "it holds another run than its name says", hint)
+        }
+        NotRead::Closed(what) => closed(what, loc),
     }
 }

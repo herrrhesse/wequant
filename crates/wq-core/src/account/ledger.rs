@@ -12,6 +12,8 @@ pub enum Status {
 }
 
 impl Status {
+    pub const ALL: [Status; 3] = [Status::Filled, Status::Partial, Status::Rejected];
+
     pub fn name(self) -> &'static str {
         match self {
             Status::Filled => "filled",
@@ -39,6 +41,19 @@ pub enum Reason {
 }
 
 impl Reason {
+    pub const ALL: [Reason; 10] = [
+        Reason::NoPosition,
+        Reason::NoBar,
+        Reason::LimitUnknown,
+        Reason::LimitUp,
+        Reason::LimitDown,
+        Reason::T1,
+        Reason::Lot,
+        Reason::Cash,
+        Reason::DelistWriteDown,
+        Reason::DelistExit,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Reason::NoPosition => "no_position",

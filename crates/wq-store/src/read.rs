@@ -76,6 +76,11 @@ pub fn read_version(root: &Path, id: u64) -> Result<VersionDoc> {
     read_version_digest(root, id).map(|(doc, _)| doc)
 }
 
+/// The sha256 of versions/<id>.json of root ([`Store::digest`]), if the App reads it.
+pub fn version_digest(root: &Path, id: u64) -> Result<String> {
+    read_version_digest(root, id).map(|(_, digest)| digest)
+}
+
 /// versions/<id>.json of root, and the sha256 of the file.
 fn read_version_digest(root: &Path, id: u64) -> Result<(VersionDoc, String)> {
     let path = version_path(root, id);

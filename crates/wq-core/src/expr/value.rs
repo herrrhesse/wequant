@@ -17,6 +17,14 @@ pub enum Value {
 }
 
 impl Value {
+    /// A dict's value under key.
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        let Value::Dict(pairs) = self else {
+            return None;
+        };
+        pairs.iter().find(|(name, _)| name == key).map(|(_, value)| value)
+    }
+
     /// repr(value), as Python writes it; built without recursion, as a form may nest a thousand levels.
     pub fn repr(&self) -> String {
         enum Part<'a> {

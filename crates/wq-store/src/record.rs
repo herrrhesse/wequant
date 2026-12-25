@@ -1,0 +1,335 @@
+//! The file of one backtest record, runs/<id>.wqrun (docs/app-format.md, 回测记录): named parts behind a directory that
+//! has the sha256 of each, so that a page reads, and checks, only the parts it shows. What the parts hold is for
+//! wq_core::record and wq-service to know.
+//!
+//! ```text
+//! offset size  field
+//!  0      8    magic "WQRUN\0\0\0"
+//!  8      2    u16 record format (1)
+//! 10      6    zero
+//! 16      8    u64 parts
+//! 24      8    u64 bytes of the file
+//! 32     32    sha256 of the 32 bytes above and the directory
+//! 64           the directory, 64 bytes a part: name (16 bytes ASCII, zero-padded), u64 offset, u64 bytes, sha256
+//! ```
+//! Then the parts in the directory's order, each on a multiple of 8 and padded with zeros to one.
+
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+
+use sha2::{Digest as _, Sha256};
+
+use crate::dtype::Element;
+use crate::error::{At, Error, Result, format_error};
+use crate::header::{ColumnInfo, Header, align8, table_directory};
+
+/// The folder of a data directory that has the records.
+pub const RUNS: &str = "runs";
+/// The record format this version writes. It goes on reading every older one: a record is never made again.
+pub const RECORD_FORMAT: u16 = 1;
+
+const MAGIC: [u8; 8] = *b"WQRUN\0\0\0";
+/// The header, and each entry of the directory.
+const ENTRY: usize = 64;
+const NAME: usize = 16;
+
+/// The bytes of a record file with these parts, in this order.
+pub fn record_bytes(parts: &[(&str, Vec<u8>)]) -> Result<Vec<u8>> {
+    let mut directory = Vec::with_capacity(parts.len() * ENTRY);
+    let mut end = (ENTRY + parts.len() * ENTRY) as u64;
+    for (i, (name, bytes)) in parts.iter().enumerate() {
+        let taken = parts[..i].iter().any(|(other, _)| other == name);
+        if name.is_empty() || name.len() > NAME || !name.bytes().all(|b| b.is_ascii_graphic()) || taken {
+            return Err(Error::Invalid(format!("{name:?} is no name for a record's part")));
+        }
+        let mut entry = [0; ENTRY];
+        entry[..name.len()].copy_from_slice(name.as_bytes());
+        entry[16..24].copy_from_slice(&end.to_le_bytes());
+        entry[24..32].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
+        entry[32..].copy_from_slice(&Sha256::digest(bytes));
+        directory.extend_from_slice(&entry);
+        end = align8(end + bytes.len() as u64);
+    }
+    let mut out = Vec::with_capacity(end as usize);
+    out.extend_from_slice(&MAGIC);
+    out.extend_from_slice(&RECORD_FORMAT.to_le_bytes());
+    out.extend_from_slice(&[0; 6]);
+    out.extend_from_slice(&(parts.len() as u64).to_le_bytes());
+    out.extend_from_slice(&end.to_le_bytes());
+    let sha256 = Sha256::new().chain_update(&out).chain_update(&directory).finalize();
+    out.extend_from_slice(&sha256);
+    out.extend_from_slice(&directory);
+    for (_, bytes) in parts {
+        out.extend_from_slice(bytes);
+        out.resize(align8(out.len() as u64) as usize, 0);
+    }
+    Ok(out)
+}
+
+/// A part, as the directory has it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Part {
+    pub name: String,
+    pub bytes: u64,
+    pub sha256: [u8; 32],
+    offset: u64,
+}
+
+/// An open record: its directory is read and checked, each part when it is asked for. It stays the same record though
+/// another takes its place meanwhile.
+#[derive(Debug)]
+pub struct RecordFile {
+    path: PathBuf,
+    file: File,
+    parts: Vec<Part>,
+    bytes: u64,
+}
+
+impl RecordFile {
+    pub fn open(path: &Path) -> Result<RecordFile> {
+        let mut file = File::open(path).at(path)?;
+        let damaged = |what: String| format_error(path, what);
+        let length = file.metadata().at(path)?.len();
+        let head = read(&mut file, path, 0, ENTRY as u64)?;
+        if head[..8] != MAGIC {
+            return Err(damaged("is no backtest record".into()));
+        }
+        let format = u16::from_le_bytes([head[8], head[9]]);
+        if format != RECORD_FORMAT {
+            return Err(Error::OtherFormat {
+                path: path.to_path_buf(),
+                what: "backtest record",
+                found: u64::from(format),
+                reads: u32::from(RECORD_FORMAT),
+            });
+        }
+        let (count, bytes) = (u64_at(&head, 16), u64_at(&head, 24));
+        let directory = read(&mut file, path, ENTRY as u64, count.saturating_mul(ENTRY as u64))?;
+        let sha256 = Sha256::new()
+            .chain_update(&head[..32])
+            .chain_update(&directory)
+            .finalize();
+        if sha256[..] != head[32..] {
+            return Err(damaged(
+                "its directory does not have the sha256 its header names".into(),
+            ));
+        }
+        if length != bytes {
+            return Err(damaged(format!("{length} bytes, its header names {bytes}")));
+        }
+        let parts = directory.as_chunks().0.iter().map(part_of).collect();
+        let path = path.to_path_buf();
+        Ok(RecordFile {
+            path,
+            file,
+            parts,
+            bytes,
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The whole file's length.
+    pub fn bytes(&self) -> u64 {
+        self.bytes
+    }
+
+    pub fn parts(&self) -> &[Part] {
+        &self.parts
+    }
+
+    /// The part called name, as long as it has the sha256 the directory names; None where the record has none.
+    pub fn part(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        let Some(part) = self.parts.iter().find(|part| part.name == name) else {
+            return Ok(None);
+        };
+        let bytes = read(&mut &self.file, &self.path, part.offset, part.bytes)?;
+        match Sha256::digest(&bytes)[..] == part.sha256 {
+            true => Ok(Some(bytes)),
+            false => Err(self.damaged(format!("its part {name} does not have the sha256 its directory names"))),
+        }
+    }
+
+    /// The table called name; None where the record has none.
+    pub fn table(&self, name: &str) -> Result<Option<PartTable>> {
+        let Some(bytes) = self.part(name)? else { return Ok(None) };
+        let failed = |why: String| self.damaged(format!("its table {name}: {why}"));
+        let header = Header::decode(&bytes).map_err(failed)?;
+        let columns = table_directory(&bytes, &header).map_err(failed)?;
+        Ok(Some(PartTable {
+            name: name.to_string(),
+            path: self.path.clone(),
+            rows: header.rows as usize, // no more than the bytes that are there
+            columns,
+            bytes,
+        }))
+    }
+
+    /// That the content is not what a record has.
+    pub fn damaged(&self, why: impl Into<String>) -> Error {
+        format_error(&self.path, why)
+    }
+}
+
+/// A table of a record, in memory.
+#[derive(Debug)]
+pub struct PartTable {
+    name: String,
+    path: PathBuf,
+    rows: usize,
+    columns: Vec<ColumnInfo>,
+    bytes: Vec<u8>,
+}
+
+impl PartTable {
+    pub fn rows(&self) -> usize {
+        self.rows
+    }
+
+    pub fn has(&self, column: &str) -> bool {
+        self.columns.iter().any(|c| c.name == column)
+    }
+
+    pub fn column<T: Element>(&self, name: &str) -> Result<Vec<T>> {
+        let column = self.columns.iter().find(|c| c.name == name && c.dtype == T::DTYPE);
+        let column = column.ok_or_else(|| self.damaged(format!("has no column {name} of {}", T::DTYPE.name())))?;
+        let from = column.offset as usize;
+        let values = self.bytes[from..from + self.rows * size_of::<T>()].chunks_exact(size_of::<T>());
+        Ok(values.map(bytemuck::pod_read_unaligned).collect())
+    }
+
+    /// That the content is not what this table has.
+    pub fn damaged(&self, why: impl std::fmt::Display) -> Error {
+        format_error(&self.path, format!("its table {} {why}", self.name))
+    }
+}
+
+/// bytes of file from offset; a file that ends before them is damaged.
+fn read(mut file: impl Read + Seek, path: &Path, offset: u64, bytes: u64) -> Result<Vec<u8>> {
+    let mut found = Vec::new();
+    file.seek(SeekFrom::Start(offset)).at(path)?;
+    file.take(bytes).read_to_end(&mut found).at(path)?;
+    match found.len() as u64 == bytes {
+        true => Ok(found),
+        false => Err(format_error(path, "ends in the middle")),
+    }
+}
+
+fn part_of(entry: &[u8; ENTRY]) -> Part {
+    let name = entry[..NAME].split(|&b| b == 0).next().unwrap_or_default();
+    Part {
+        name: String::from_utf8_lossy(name).into_owned(),
+        offset: u64_at(entry, 16),
+        bytes: u64_at(entry, 24),
+        sha256: entry[32..ENTRY].try_into().expect("32 bytes"),
+    }
+}
+
+fn u64_at(bytes: &[u8], at: usize) -> u64 {
+    u64::from_le_bytes(bytes[at..at + 8].try_into().expect("8 bytes"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::TableData;
+    use crate::tests::TempDir;
+
+    fn some_record() -> Vec<u8> {
+        let days = TableData::new(3).column("date", &[5i32, 6, 9]).unwrap().bytes();
+        record_bytes(&[
+            ("run.json", b"{\"id\":1}!".to_vec()),
+            ("daily", days),
+            ("empty", Vec::new()),
+        ])
+        .unwrap()
+    }
+
+    /// What a reader of every part gets.
+    fn read_whole(path: &Path) -> Result<Vec<Vec<u8>>> {
+        let file = RecordFile::open(path)?;
+        let parts = file.parts().iter();
+        parts.map(|part| file.part(&part.name).map(Option::unwrap)).collect()
+    }
+
+    #[test]
+    fn any_byte_that_changes_is_found_by_who_reads_its_part() {
+        let (dir, record) = (TempDir::new("record"), some_record());
+        let path = dir.path().join("a.wqrun");
+        fs::write(&path, &record).unwrap();
+        let whole = read_whole(&path).unwrap();
+        let mut unseen = Vec::new();
+        for at in 0..record.len() {
+            let mut bytes = record.clone();
+            bytes[at] ^= 0x81;
+            fs::write(&path, bytes).unwrap();
+            match read_whole(&path) {
+                Err(Error::Format { .. } | Error::OtherFormat { .. }) => {}
+                Err(error) => panic!("byte {at}: {error}"),
+                Ok(parts) => {
+                    assert_eq!(parts, whole, "byte {at}");
+                    unseen.push(at);
+                }
+            }
+        }
+        let first = 4 * ENTRY + 9; // the end of run.json, which has 9 bytes
+        assert_eq!(
+            unseen,
+            Vec::from_iter(first..first + 7),
+            "only what fills up to a multiple of 8"
+        );
+    }
+
+    #[test]
+    fn a_record_that_is_not_as_long_as_it_says_is_damaged() {
+        let (dir, record) = (TempDir::new("record"), some_record());
+        let path = dir.path().join("a.wqrun");
+        let longer = [&record[..], b"!"].concat();
+        for bytes in (0..record.len()).map(|length| &record[..length]).chain([&longer[..]]) {
+            fs::write(&path, bytes).unwrap();
+            let found = RecordFile::open(&path).map(|file| file.bytes());
+            assert!(
+                matches!(found, Err(Error::Format { .. })),
+                "{} bytes: {found:?}",
+                bytes.len()
+            );
+        }
+    }
+
+    #[test]
+    fn a_record_of_a_newer_wequant_is_told_from_a_damaged_one() {
+        let (dir, mut record) = (TempDir::new("record"), some_record());
+        record[8] = 2;
+        let path = dir.path().join("a.wqrun");
+        fs::write(&path, record).unwrap();
+        let found = RecordFile::open(&path).map(|file| file.bytes());
+        assert!(
+            matches!(found, Err(Error::OtherFormat { found: 2, reads: 1, .. })),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn an_open_record_stays_the_one_it_was_when_another_takes_its_place() {
+        let dir = TempDir::new("record");
+        let (path, other) = (dir.path().join("a.wqrun"), dir.path().join("b"));
+        fs::write(&path, some_record()).unwrap();
+        fs::write(&other, record_bytes(&[("run.json", b"another".to_vec())]).unwrap()).unwrap();
+        let file = RecordFile::open(&path).unwrap();
+        fs::rename(&other, &path).unwrap();
+        assert_eq!(file.part("run.json").unwrap().unwrap(), b"{\"id\":1}!");
+    }
+
+    #[test]
+    fn each_part_needs_a_name_of_its_own_that_the_directory_can_hold() {
+        for name in ["", "a-name-of-17-char", "价格", "a name", "twice"] {
+            let made = record_bytes(&[("twice", Vec::new()), (name, Vec::new())]);
+            assert!(matches!(made, Err(Error::Invalid(_))), "{name:?}");
+        }
+    }
+}

@@ -17,7 +17,7 @@ use wq_store::pytext::{repr_float, repr_str};
 
 #[test]
 fn every_strategy_reads_as_python_reads_it() {
-    compare("strategies.json", |form| {
+    compare("strategies.json", true, |form| {
         Strategy::from_form(form).map(|strategy| {
             let shares: Vec<Json> = weight_shares(&strategy)
                 .into_iter()
@@ -37,7 +37,7 @@ fn every_strategy_reads_as_python_reads_it() {
 
 #[test]
 fn every_execution_reads_and_costs_as_python_says() {
-    compare("executions.json", |form| {
+    compare("executions.json", true, |form| {
         Execution::from_form(form).map(|execution| {
             let costs = execution.costs();
             let costs: Vec<Json> = values()
@@ -53,8 +53,16 @@ fn every_execution_reads_and_costs_as_python_says() {
 
 #[test]
 fn every_backtest_reads_as_python_reads_it() {
-    compare("backtests.json", |form| {
+    compare("backtests.json", true, |form| {
         Backtest::from_form(form).map(|backtest| (backtest.form(), json!({"key": backtest.key()})))
+    });
+}
+
+/// A record says what was run, and Python runs what the App would refuse to: its description reads all the same.
+#[test]
+fn a_backtest_that_was_run_reads_as_in_python_beyond_the_apps_limits_too() {
+    compare("backtests.json", false, |form| {
+        Backtest::as_run(form).map(|backtest| (backtest.form(), json!({"key": backtest.key()})))
     });
 }
 
@@ -82,8 +90,8 @@ fn values() -> impl Iterator<Item = i64> {
 }
 
 /// Reads each case's form with read, which gives the canonical form and the other answers by name, and compares them
-/// with Python's.
-fn compare(name: &str, read: impl Fn(&Value) -> Result<(Value, Json), FormError>) {
+/// with Python's; with limits, a case beyond the App's own must be refused.
+fn compare(name: &str, limits: bool, read: impl Fn(&Value) -> Result<(Value, Json), FormError>) {
     let cases = fixture(name);
     let cases = cases.as_array().unwrap();
     let mut differences = Vec::new();
@@ -92,7 +100,7 @@ fn compare(name: &str, read: impl Fn(&Value) -> Result<(Value, Json), FormError>
         let found = read(&form);
         let difference = if case.get("recursion").is_some() {
             too_deep(&found) // Python overflows its stack (INTERNAL); the App refuses (app_only::DIFFERENT_ANSWERS)
-        } else if let Some(place) = case.get("app_limit") {
+        } else if let Some(place) = case.get("app_limit").filter(|_| limits) {
             let place = place.as_array().unwrap().iter();
             let place: Vec<Key> = place.map(|key| key.as_str().unwrap().into()).collect();
             beyond_limit(case, &place, &found)

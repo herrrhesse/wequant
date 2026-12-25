@@ -34,6 +34,20 @@ pub fn repr(value: &JsonValue) -> String {
     }
 }
 
+/// A number's digits with a comma between each three before the point.
+pub fn grouped(number: &str) -> String {
+    let whole = number.find('.').unwrap_or(number.len());
+    let mut out = String::new();
+    for (at, c) in number.char_indices() {
+        let left = whole.saturating_sub(at);
+        if at > 0 && left > 0 && left % 3 == 0 && !out.ends_with('-') {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// re's \w for a str pattern: a letter or a number of any script (str.isalnum()) or an underscore.
 pub fn is_word(c: char) -> bool {
     static WORD: OnceLock<Regex> = OnceLock::new();

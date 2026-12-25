@@ -195,17 +195,7 @@ impl PoolBook {
 
     /// Refuse a pools folder that a link leads out of the data root (files.check_inside).
     fn check_inside(&self) -> Result<(), NotSaved> {
-        let (Ok(root), Ok(home)) = (fs::canonicalize(&self.root), fs::canonicalize(&self.home)) else {
-            return Ok(()); // no folder yet: it is made in the data root
-        };
-        if root.starts_with(home) {
-            return Ok(());
-        }
-        Err(NotSaved::Outside(format!(
-            "{} resolves outside the data root {}; refusing to write or delete there",
-            self.root.display(),
-            self.home.display()
-        )))
+        files::check_inside(&self.home, &self.root).map_err(NotSaved::Outside)
     }
 }
 

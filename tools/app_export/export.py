@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
-from tools.app_export import appfmt, preclose, trading_days
+from tools.app_export import appfmt, preclose, runs, trading_days
 from wequant.data.delistings import OVERRIDES, classify, delisted, parse_overrides
 from wequant.data.store import Store, tables_digest, version_name
 from wequant.panel.cache import FORMAT as PANEL_FORMAT
@@ -60,7 +60,8 @@ def export(
     index spans up to then (spans still open end there), index bars and issues up to then. For measuring what keeping
     versions of different days costs (tools.app_export.retention). preclose_sources (code, date, preclose_source)
     gives derived precloses their source codes where the home's own rule cannot tell (tools.app_merge.preclose).
-    The home's published trading calendar goes with it (trading_days.put). Returns what was written."""
+    The home's published trading calendar goes with it (trading_days.put), and with the whole of its newest version its
+    backtest records (runs.put). Returns what was written."""
     if as_of is not None:
         if codes is not None or end is not None:
             raise ValueError("as_of cuts the codes and the days itself")
@@ -142,10 +143,11 @@ def export(
         home_name = version_name(manifest)
         made = writer.commit(REASON, params, source, _derived(digest), created_at, scope, home_name)
         calendar_said = trading_days.put(published, Path(out))
+        records = runs.put(Path(home), Path(out)) if whole and version is None else None
     differ = _differences(src, sources)
     named = {"name": appfmt.read_version(out, made)["name"], "home_name": home_name}
     counts = {"days": hi - lo, "codes": len(axis)}
-    said = {"trading_days": calendar_said, "preclose_differences": differ}
+    said = {"trading_days": calendar_said, "runs": records, "preclose_differences": differ}
     return {"version": made, **named, **counts, "seconds": timings, **said}
 
 
@@ -348,7 +350,7 @@ def main(argv: list[str] | None = None) -> int:
             created_at=args.created_at,
         )
     done["total_seconds"] = round(time.perf_counter() - began, 1)
-    print(json.dumps(done, indent=1))
+    print(json.dumps(done, indent=1, ensure_ascii=False))
     return 0
 
 

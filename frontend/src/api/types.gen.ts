@@ -287,6 +287,7 @@ export interface ServiceModels {
   UnreadableDataVersion?: UnreadableDataVersion;
   UnreadableFile?: UnreadableFile;
   UnreadablePool?: UnreadablePool;
+  UnreadableRun?: UnreadableRun;
   UnreadableStrategy?: UnreadableStrategy;
   UnreadableVersion?: UnreadableVersion;
   UnusedCopy?: UnusedCopy;
@@ -5209,6 +5210,15 @@ export interface RunDetail {
    * Kept by the archive's size limit, and so is its store version by version cleanup.
    */
   pinned: boolean;
+  /**
+   * Converted from the Python version, whose data the App does not have. It is the first reason why rerunnable is
+   * false, outdated the second; without either, the run's store version is not kept any more. Left out when false.
+   */
+  from_python?: boolean;
+  /**
+   * Computed by rules that have changed since: run again, it would come out otherwise. Left out when false.
+   */
+  outdated?: boolean;
   strategy: StrategySpec;
   execution: ExecutionSpec2;
   data: DataSpec1;
@@ -5323,6 +5333,15 @@ export interface RunRow {
    * Kept by the archive's size limit, and so is its store version by version cleanup.
    */
   pinned: boolean;
+  /**
+   * Converted from the Python version, whose data the App does not have. It is the first reason why rerunnable is
+   * false, outdated the second; without either, the run's store version is not kept any more. Left out when false.
+   */
+  from_python?: boolean;
+  /**
+   * Computed by rules that have changed since: run again, it would come out otherwise. Left out when false.
+   */
+  outdated?: boolean;
 }
 /**
  * Archived runs, newest first.
@@ -5349,6 +5368,45 @@ export interface RunsPage {
   offset: number;
   limit: number;
   rows: RunRow[];
+  /**
+   * Files of the runs folder the App cannot open as a run, by name, whatever page or strategy is asked for; total
+   * does not count them. Left out when there is none.
+   */
+  unreadable?: UnreadableRun[];
+}
+/**
+ * A run's file the App cannot open (the App's own model).
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "UnreadableRun".
+ */
+export interface UnreadableRun {
+  /**
+   * Its name in the runs folder, such as 0123456789abcdef.wqrun.
+   */
+  file: string;
+  /**
+   * The run it would be; null: its name is none of a run.
+   */
+  id: string | null;
+  /**
+   * bad_file: it is damaged; saved_by_newer: it is sound, and reads once WeQuant is updated; bad_name: it holds
+   * another run than its name says, as a copy does; no_access, file_in_use and hash_mismatch: the system does not
+   * let it be read now, or the disk does not give it. Only one with bad_file and an id is to be deleted from a page.
+   */
+  code: string;
+  /**
+   * Its size.
+   */
+  bytes: number;
+  /**
+   * When the file was written, UTC; null: the system does not say.
+   */
+  modified_at: string | null;
+  /**
+   * Why, in one Chinese sentence for the user.
+   */
+  hint: string;
 }
 /**
  * Save a strategy as a new version of a strategy id (or a new strategy): exactly one of strategy and code.

@@ -3,6 +3,9 @@
 
 use std::path::Path;
 
+use serde::Deserialize;
+use serde::de::value::Error as Mismatch;
+use wq_core::expr::Value;
 use wq_core::strategy::summary::{Part, sentence, summary};
 use wq_core::strategy::{FormError, Key, SpecError, SpecErrors, Strategy, weight_shares};
 
@@ -277,24 +280,31 @@ pub fn to_strategy(spec: &StrategySpec, loc: &[&str]) -> Answer<Strategy> {
 
 /// Refuse a version file's strategy, under loc, where a request giving it would be: at an int beyond 64 bits.
 fn fits_a_request(strategy: &Strategy, loc: &[&str]) -> Answer<()> {
-    let Err(error) = spec_of(strategy) else {
-        return Ok(());
-    };
-    let Err((mut details, complete)) = validated("StrategySpec", &pyjson::value(&strategy.form())) else {
-        return Err(error);
-    };
-    for detail in &mut details {
-        detail.loc.splice(..0, locate(loc, &[]));
-        detail.hint = Some(SAVED_BEYOND_HINT.into());
-    }
-    Err(usage(details, complete))
+    model("StrategySpec", &strategy.form(), loc, SAVED_BEYOND_HINT).map(|_: StrategySpec| ())
+}
+
+/// A core form, every default filled in, as the model of that name; refused under loc, with hint, at an int beyond 64
+/// bits, which only Python takes.
+pub(crate) fn model<'de, T: Deserialize<'de>>(name: &str, form: &Value, loc: &[&str], hint: &str) -> Answer<T> {
+    T::deserialize(json::of_form(form)).map_err(|error: Mismatch| {
+        let Err((mut details, complete)) = validated(name, &pyjson::value(form)) else {
+            return mismatch(&error);
+        };
+        for detail in &mut details {
+            detail.loc.splice(..0, locate(loc, &[]));
+            detail.hint = Some(hint.into());
+        }
+        usage(details, complete)
+    })
 }
 
 /// The strategy as the core reads it, every default filled in (StrategySpec.model_validate(strategy.form)).
 pub(crate) fn spec_of(strategy: &Strategy) -> Answer<StrategySpec> {
-    serde::Deserialize::deserialize(json::of_form(&strategy.form())).map_err(|e: serde::de::value::Error| {
-        ErrorBody::new(Exit::Internal, format!("ValidationError: {e}"), Vec::new(), true)
-    })
+    StrategySpec::deserialize(json::of_form(&strategy.form())).map_err(|error: Mismatch| mismatch(&error))
+}
+
+fn mismatch(error: &Mismatch) -> ErrorBody {
+    ErrorBody::new(Exit::Internal, format!("ValidationError: {error}"), Vec::new(), true)
 }
 
 /// A library's refusal as the service's, located under loc: NOT_FOUND, or USAGE (strategies.located).
