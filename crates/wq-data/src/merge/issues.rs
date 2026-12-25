@@ -5,7 +5,7 @@ use wq_store::date::iso;
 use wq_store::pytext::{Json, dumps};
 use wq_store::roles::Issue;
 
-use super::flags::Check;
+use super::flags::{Check, MEMBER_COUNT, MEMBERS_DATE, MEMBERS_EMPTY};
 
 /// One row; detail as dumps writes it.
 pub fn issue(
@@ -48,6 +48,25 @@ pub fn counted(check: &Check, rows: usize) -> String {
         ("check", Json::Str(check.name.into())),
         ("rows", Json::Int(rows as i64)),
     ])
+}
+
+/// The detail of [`MEMBER_COUNT`]: how many members a list has and how many the index has.
+pub fn members_counted(members: usize, nominal: usize) -> String {
+    dumps(&[
+        ("check", Json::Str(MEMBER_COUNT.name.into())),
+        ("members", Json::Int(members as i64)),
+        ("nominal", Json::Int(nominal as i64)),
+    ])
+}
+
+/// The detail of days without a usable member list up to last: the first list's date that is none, if it had one, and
+/// whether the days have the members of an earlier list.
+pub fn unlisted(date: Option<&str>, last: i32, kept: bool) -> String {
+    let check = if date.is_some() { &MEMBERS_DATE } else { &MEMBERS_EMPTY };
+    let mut pairs = vec![("check", Json::Str(check.name.into()))];
+    pairs.extend(date.map(|text| ("updateDate", Json::Str(text.into()))));
+    pairs.extend([("last", Json::Str(iso(last))), ("kept", Json::Bool(kept))]);
+    dumps(&pairs)
 }
 
 /// A date for a detail: ISO text, null without one.

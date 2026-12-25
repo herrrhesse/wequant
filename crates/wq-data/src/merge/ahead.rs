@@ -10,7 +10,7 @@ use wq_store::date::parse_iso;
 use super::codes::{board, from_baostock};
 use super::error::Result;
 use super::scope::{Kept, due, owed};
-use super::{Day, RawInput, check_fields, days, joining_since, layers_of, lists, member_spans};
+use super::{Day, Members, RawInput, check_fields, days, joining_since, layers_of, lists, member_spans};
 
 /// The requests ahead of an update.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,7 +28,7 @@ pub fn ahead(store: &Store, raw: &RawInput, days: &[i32]) -> Result<Ahead> {
     check_fields(raw.stock_basic.as_ref(), &raw.index_bars, lists(&raw.members))?;
     let days = days::check(store.calendar(), days)?;
     let last = days[days.len() - 1];
-    let (spans, _) = member_spans(store, raw, &days, "")?;
+    let Members { spans, before, .. } = member_spans(store, &store.issues()?, raw, (&days, ""))?;
     let kept = Kept::of(store, &spans, last)?;
     let securities: HashMap<&str, Option<i32>> = store
         .securities()?
@@ -46,8 +46,7 @@ pub fn ahead(store: &Store, raw: &RawInput, days: &[i32]) -> Result<Ahead> {
 
     let (none, layers) = (Table::default(), layers_of(store)?);
     let basic = raw.stock_basic.as_ref().unwrap_or(&none);
-    let before = store.calendar()[store.calendar().len() - 1];
-    let since = joining_since(store.doc()).unwrap_or(before);
+    let since = joining_since(store.doc()).map_or(before, |since| since.min(before));
     let on = |day| due(&layers, day, basic, &spans);
     let mut first_rows: HashMap<&str, i32> = HashMap::new(); // a scope that is lists alone brings no new stock
     for (&day, rows) in &raw.snapshots {

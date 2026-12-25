@@ -153,6 +153,7 @@ pub const APP_ISSUE_KINDS: &[IssueKind] = &[
     kind("status_malformed", "daily_status", false, Some(A::Status), L::Suspicious),
     kind("index_row_malformed", "index_bars", false, Some(A::Gap), L::Suspicious),
     kind("members_unusable", "index_members", false, None, L::Suspicious),
+    kind("member_count_off", "index_members", false, None, L::Suspicious),
     kind("basic_malformed", "securities", false, None, L::Notice),
     kind("factor_unusable", "adj_factor", false, Some(A::Adjustment), L::Notice),
     kind("code_malformed", "bars", false, None, L::None),

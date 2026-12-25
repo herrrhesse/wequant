@@ -76,6 +76,8 @@ pub struct Histories<'a> {
     stock_basic: Option<Table>,
     index_bars: BTreeMap<String, Table>,
     members: Vec<Span>,
+    /// The version's issues that these days' member lists put into one of their own.
+    gone: Vec<Issue>,
     /// The days some stock has a row for, and the stocks with a row.
     given: Vec<bool>,
     fed: Vec<bool>,
@@ -218,6 +220,7 @@ impl<'a> Histories<'a> {
             stock_basic: None,
             index_bars: BTreeMap::new(),
             members: Vec::new(),
+            gone: Vec::new(),
             fed: Vec::new(),
             cells: Grids::empty(0, 1),
             starts: Vec::new(),
@@ -229,7 +232,10 @@ impl<'a> Histories<'a> {
     /// With the other tables of its days, new to the version.
     fn of_days(mut self, layers: Vec<Layer>, input: HistoryInput) -> Result<Histories<'a>> {
         check_fields(Some(&input.stock_basic), &input.index_bars, lists(&input.members))?;
-        (self.members, self.record) = members::from_lists(&input.members, &self.days[..self.own], &self.source);
+        let (own, later) = self.days.split_at(self.own);
+        let issues = self.store.map(Store::issues).transpose()?.unwrap_or_default();
+        let found = members::earlier(&input.members, own, (later, &issues), &self.source);
+        (self.members, self.record, self.gone) = (found.spans, found.issues, found.gone);
         let mut spans = self.store.map(members::stored).transpose()?.unwrap_or_default();
         spans.extend(self.members.iter().cloned());
         self.owe(&layers, &spans, &input.stock_basic)?;
@@ -399,7 +405,8 @@ impl<'a> Histories<'a> {
             joining::mark(&mut about.1, since, &held);
         }
         let mut base = self.store.map(Base::of).transpose()?.unwrap_or_else(Base::none);
-        base.issues.retain(|i| !put_back(i, &grids, &calendar, &column));
+        base.issues
+            .retain(|i| !put_back(i, &grids, &calendar, &column) && !self.gone.contains(i));
         let written = Written {
             rows: &(0..calendar.len()).collect::<Vec<_>>(),
             ranges: Some(&ranges),
@@ -488,10 +495,11 @@ impl<'a> Histories<'a> {
             return Ok(members::through(new, own[own.len() - 1]));
         };
         let stored = members::stored(store)?;
-        Ok(match self.kind {
-            Kind::Earlier => members::with_earlier(stored, new, (own[own.len() - 1], store.calendar()[0])),
-            _ => stored,
-        })
+        if !matches!(self.kind, Kind::Earlier) {
+            return Ok(stored);
+        }
+        let days = (own[own.len() - 1], store.calendar());
+        Ok(members::with_earlier(stored, new, days, &store.issues()?))
     }
 
     /// Where the version's data came from, its days those with a row, of the ones asked for.
