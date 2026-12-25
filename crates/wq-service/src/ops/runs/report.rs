@@ -27,7 +27,7 @@ pub fn markdown(run: &Opened, saved_as: &[SavedRef], delisted: &[DelistedRow]) -
             about.start,
             about.end,
             run.ledger.daily.len() - 1,
-            run.decision_days
+            run.decision_days.len()
         ),
         format!(
             "- Strategy {} ({}): {}",

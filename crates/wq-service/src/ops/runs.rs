@@ -1,32 +1,38 @@
-//! runs list | show | report | diff (wequant/service/runs.py): what the run archive has.
+//! runs list | show | report | diff | orders | day | anomalies (wequant/service/runs.py): what the run archive has.
 //!
 //! A run converted from the Python version answers as it does there, except that it cannot be run again: the App does
 //! not have the data it read (app_only::DIFFERENT_ANSWERS, version_not_kept).
 
 mod diff;
 mod opened;
+mod orders;
 mod report;
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use serde::Deserialize;
+use wq_core::account::Order;
 use wq_core::analytics::Span;
 use wq_core::backtest::versions::outdated;
 use wq_core::expr::Value;
+use wq_store::Store;
 use wq_store::date::timestamp;
 
 use self::diff::json_differences;
 use self::opened::{Opened, order_counts};
+use self::orders::{Decided, Names, positions};
 use crate::Context;
 use crate::app_only::RUN_BEYOND_HINT;
 use crate::error::{closed, usage};
 use crate::library::{self, Library, warning};
 use crate::models::{
-    ErrorBody, ErrorDetail, MetricDiff, MetricOut, Periods, RunDetail, RunDiff, RunDiffRequest, RunReport, RunRequest,
-    RunRow, RunsListRequest, RunsPage, UnreadableRun,
+    AnomaliesPage, AnomaliesRequest, ErrorBody, ErrorDetail, MetricDiff, MetricOut, OrderStatus, OrdersPage,
+    OrdersRequest, Periods, RunDay, RunDayRequest, RunDetail, RunDiff, RunDiffRequest, RunReport, RunRequest, RunRow,
+    RunsListRequest, RunsPage, Side, UnreadableRun,
 };
 use crate::operations::Answer;
+use crate::ops::data::{epoch_days, names_of};
 use crate::ops::homes::home;
 use crate::ops::strategies;
 use crate::root_settings;
@@ -45,13 +51,14 @@ pub fn runs_list(request: RunsListRequest, context: &Context) -> Answer<RunsPage
     };
     let mut runs: Vec<Summary> = listed.runs.into_iter().filter(asked).collect();
     runs.sort_by(|a, b| (&b.made.created_at, &a.about.id).cmp(&(&a.made.created_at, &b.about.id)));
-    let count = |asked: i64| usize::try_from(asked).unwrap_or(usize::MAX);
-    let window = runs.iter().skip(count(request.offset)).take(count(request.limit));
     Ok(RunsPage {
         total: runs.len() as i64,
         offset: request.offset,
         limit: request.limit,
-        rows: window.map(|run| around.row(run)).collect(),
+        rows: page(&runs, request.offset, request.limit)
+            .iter()
+            .map(|run| around.row(run))
+            .collect(),
         unreadable: listed.unreadable.into_iter().map(unreadable_run).collect(),
     })
 }
@@ -147,6 +154,97 @@ pub fn runs_diff(request: RunDiffRequest, context: &Context) -> Answer<RunDiff> 
         a: request.a,
         b: request.b,
     })
+}
+
+/// A run's orders in the record's order, filtered and paged.
+pub fn runs_orders(request: OrdersRequest, context: &Context) -> Answer<OrdersPage> {
+    let (home, _) = home(context)?;
+    let refused = |why| located(why, vec!["id".into()]);
+    let run = Opened::of(&Archive::new(&home), &request.id).map_err(refused)?;
+    let decided = Decided::of(&run).map_err(refused)?;
+    let code = request.code.as_deref().filter(|code| !code.is_empty());
+    let status = request.status.map(OrderStatus::as_str);
+    let side = request.side.map(Side::as_str);
+    let (start, end) = (request.start.map(epoch_days), request.end.map(epoch_days));
+    let asked = |order: &&Order| {
+        let date = run.dates[order.row];
+        code.is_none_or(|code| run.codes[order.col] == code)
+            && status.is_none_or(|status| order.status.name() == status)
+            && side.is_none_or(|side| order.side == side)
+            && start.is_none_or(|start| start <= date)
+            && end.is_none_or(|end| date <= end)
+    };
+    let orders: Vec<&Order> = run.ledger.orders.iter().filter(asked).collect();
+    let window = page(&orders, request.offset, request.limit);
+    let names = names(&home, window.iter().map(|order| &run.codes[order.col]));
+    Ok(OrdersPage {
+        total: orders.len() as i64,
+        offset: request.offset,
+        limit: request.limit,
+        rows: decided.orders(&run, window, &names).map_err(refused)?,
+    })
+}
+
+/// One day of a run: its holdings at the close, the decisions taken at that close and the orders filled that day.
+pub fn runs_day(request: RunDayRequest, context: &Context) -> Answer<RunDay> {
+    let (home, _) = home(context)?;
+    let refused = |why| located(why, vec!["id".into()]);
+    let run = Opened::of(&Archive::new(&home), &request.id).map_err(refused)?;
+    let date = epoch_days(request.date);
+    let Some(day) = run.ledger.daily.iter().find(|day| run.dates[day.row] == date) else {
+        let message = format!("{} is not a day of run {}", request.date, request.id);
+        let detail = ErrorDetail::new("not_a_trading_day", message.clone(), vec!["date".into()]);
+        return Err(ErrorBody::new(Exit::NotFound, message, vec![detail], true));
+    };
+    let decided = Decided::of(&run).map_err(refused)?;
+    let orders: Vec<&Order> = run.ledger.orders.iter().filter(|order| order.row == day.row).collect();
+    let held = run.ledger.positions.iter().filter(|one| one.row == day.row);
+    let cols = held.map(|one| one.col).chain(orders.iter().map(|order| order.col));
+    let cols = cols.chain(decided.of_day(day.row).map(|one| one.col));
+    let names = names(&home, cols.map(|col| &run.codes[col]));
+    Ok(RunDay {
+        equity: day.equity,
+        cash: day.cash,
+        positions: positions(&run, day, &names),
+        decision_day: run.decision_days.contains(&day.row),
+        decisions: decided.decisions(&run, day.row, &names).map_err(refused)?,
+        orders: decided.orders(&run, &orders, &names).map_err(refused)?,
+        id: request.id,
+        date: request.date,
+    })
+}
+
+/// A run's uses of anomalous data in the record's order, filtered and paged.
+pub fn runs_anomalies(request: AnomaliesRequest, context: &Context) -> Answer<AnomaliesPage> {
+    let (home, _) = home(context)?;
+    let refused = |why| located(why, vec!["id".into()]);
+    let run = Opened::of(&Archive::new(&home), &request.id).map_err(refused)?;
+    let uses = run.uses(&request);
+    let window = page(&uses, request.offset, request.limit).iter();
+    Ok(AnomaliesPage {
+        total: uses.len() as i64,
+        offset: request.offset,
+        limit: request.limit,
+        rows: window
+            .map(|used| run.anomaly_use(used))
+            .collect::<Result<_, _>>()
+            .map_err(refused)?,
+    })
+}
+
+/// The rows of a page, none beyond the last.
+fn page<T>(rows: &[T], offset: i64, limit: i64) -> &[T] {
+    let count = |asked: i64| usize::try_from(asked).unwrap_or(usize::MAX);
+    let rows = &rows[count(offset).min(rows.len())..];
+    &rows[..count(limit).min(rows.len())]
+}
+
+/// Each code's stock name of today. They only accompany a run: without data that reads there are none.
+fn names<'c>(home: &Path, codes: impl Iterator<Item = &'c String>) -> Names {
+    let codes: Vec<String> = codes.cloned().collect();
+    let store = Store::open(home).ok();
+    let found = store.and_then(|store| names_of(home, &store, &codes).ok());
+    found.unwrap_or_default()
 }
 
 /// A part of what was run, as the answer has it at field.

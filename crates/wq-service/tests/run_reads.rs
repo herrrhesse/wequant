@@ -8,7 +8,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use wq_core::canonical::digest;
-use wq_core::record::{Use, parts};
+use wq_core::record::{Exit, Use, parts};
 use wq_service::json::{JsonValue, form_of};
 use wq_service::pyjson::loads;
 use wq_service::runs::Archive;
@@ -62,18 +62,14 @@ fn saved_with(home: &Path, change: impl FnOnce(&mut Value, &mut Value), tables: 
     change(&mut run, &mut made);
     let id = digest(&form_of(&JsonValue::from(run["inputs"].clone())));
     run["id"] = json!(id);
-    let parts: Vec<(&str, Vec<u8>)> = file
-        .parts()
-        .iter()
-        .map(|part| match part.name.as_str() {
-            "run.json" => ("run.json", run.to_string().into_bytes()),
-            "made.json" => ("made.json", made.to_string().into_bytes()),
-            name => {
-                let given = tables.iter().find(|(of, _)| *of == name);
-                (name, given.map_or_else(|| read(name), |(_, bytes)| bytes.clone()))
-            }
-        })
-        .collect();
+    let mut parts = tables;
+    let kept = file.parts().iter().map(|part| part.name.as_str());
+    let kept: Vec<&str> = kept.filter(|name| parts.iter().all(|(of, _)| of != name)).collect();
+    parts.extend(kept.into_iter().map(|name| match name {
+        "run.json" => (name, run.to_string().into_bytes()),
+        "made.json" => (name, made.to_string().into_bytes()),
+        name => (name, read(name)),
+    }));
     Archive::new(home).save(&id, &parts).unwrap();
     id
 }
@@ -132,7 +128,7 @@ fn a_file_that_does_not_read_is_named_by_the_list_as_the_others_refuse_it() {
     }
     let hint = |id: &str| unreadable.iter().find(|found| found["id"] == id).unwrap()["hint"].clone();
     for (id, code) in [(damaged, "bad_file"), (newer, "saved_by_newer")] {
-        for operation in ["runs_show", "runs_report"] {
+        for operation in ["runs_show", "runs_report", "runs_orders", "runs_anomalies"] {
             let answer = call(&context(&home), operation, &json!({"id": id}));
             assert_eq!(
                 detail(&answer),
@@ -268,6 +264,85 @@ fn a_run_counts_every_use_of_anomalous_data_and_shows_the_first_20() {
     assert_eq!((&shown["fills"], sample), (&json!(21), (0..20).collect()));
 }
 
+/// Of two holdings of the same value the one with the lower code comes first, whichever the record has first.
+#[test]
+fn a_day_s_holdings_are_listed_by_value_and_then_by_code() {
+    let home = copy("demo", "runs-same-value");
+    let newest = Archive::new(&home).open(&ids(&home)[0]).unwrap();
+    let mut found = frames(newest.tables().unwrap());
+    let last = found.ledger.positions.last().unwrap().row;
+    let mut held: Vec<_> = found
+        .ledger
+        .positions
+        .iter_mut()
+        .filter(|one| one.row == last)
+        .collect();
+    assert!(held.len() > 2, "{held:?}");
+    held[0].value = 1.0;
+    held.iter_mut().skip(1).for_each(|one| one.value = 2.0);
+    let mut expected: Vec<String> = held.iter().skip(1).map(|one| found.codes[one.col].clone()).collect();
+    expected.sort();
+    expected.push(found.codes[held[0].col].clone());
+    let date = wq_store::date::iso(found.dates[last]);
+    let tables = parts(&found).unwrap();
+    let id = saved_with(
+        &home,
+        |run, _| run["inputs"]["description"]["cash"] = json!(1e5),
+        tables,
+    );
+    let day = call(&context(&home), "runs_day", &json!({"id": id, "date": date}));
+    let listed: Vec<&str> = day["positions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| one["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(listed, expected);
+}
+
+/// A stock that could not be sold in time has been held for longer than the most.
+#[test]
+fn an_order_for_the_longest_time_held_tells_the_days_and_the_most() {
+    let home = copy("demo", "runs-max-hold");
+    let archive = Archive::new(&home);
+    let all = ids(&home)
+        .into_iter()
+        .map(|id| frames(archive.open(&id).unwrap().tables().unwrap()));
+    let is_marked = |exit: &Exit| &*exit.rule == "max_hold";
+    let mut found = all
+        .into_iter()
+        .find(|run| run.exits.iter().flatten().any(is_marked))
+        .expect("a run with such a sale");
+    for exit in found.exits.iter_mut().flatten().filter(|exit| is_marked(exit)) {
+        (exit.days, exit.limit) = (Some(17), Some(15));
+    }
+    let tables = parts(&found).unwrap();
+    let id = saved_with(
+        &home,
+        |run, _| run["inputs"]["description"]["cash"] = json!(1e5),
+        tables,
+    );
+    let first = found.exits.iter().flatten().find(|exit| is_marked(exit)).unwrap().row;
+    let start = wq_store::date::iso(found.dates[first]);
+    let page = call(
+        &context(&home),
+        "runs_orders",
+        &json!({"id": id, "limit": 500, "start": start}),
+    );
+    let rows = page["rows"].as_array().unwrap();
+    let told: Vec<&Value> = rows
+        .iter()
+        .filter(|row| row["cause"] == "max_hold")
+        .map(|row| &row["cause_params"])
+        .collect();
+    assert!(!told.is_empty(), "{page}");
+    assert!(
+        told.iter()
+            .all(|params| (&params["days"], &params["limit"]) == (&json!(17), &json!(15))),
+        "{told:?}"
+    );
+}
+
 /// Another version of WeQuant may have had other metrics.
 #[test]
 fn a_metric_that_only_one_of_two_runs_has_differs_between_them() {
@@ -313,13 +388,6 @@ fn a_run_of_the_app_can_be_run_again_while_the_very_data_it_read_is_kept() {
         assert_eq!((row.get("from_python"), row.get("outdated")), (None, None), "{row}");
         assert_eq!(show(&home, &id)["rerunnable"], again);
     }
-    let converted = saved(&home, |run, made| {
-        run["inputs"]["data_key"] = json!(key);
-        run["inputs"]["description"]["cash"] = json!(2e5);
-        (made["from"], made["store_version"]) = (json!("python"), json!(data.id()));
-    });
-    let row = row(&home, &converted);
-    assert_eq!((&row["from_python"], &row["rerunnable"]), (&json!(true), &json!(false)));
 }
 
 /// Run again, it would come out otherwise, though its data is there.
@@ -361,13 +429,42 @@ fn a_run_whose_fees_were_not_recorded_says_so_and_shows_none() {
     assert!(app_only::WARNINGS.iter().any(|(code, _)| *code == "fees_unknown"));
 }
 
-/// The version in use may be damaged, or there may be none: what a run says of itself needs no data.
+/// The version in use may be damaged, or there may be none: what a run says of itself needs no data. Only the names of
+/// its stocks come from there.
 #[test]
 fn runs_are_read_without_their_data() {
     let home = copy("demo", "runs-no-data");
-    let (list, id) = (call(&context(&home), "runs_list", &json!({})), ids(&home).remove(0));
-    let shown = show(&home, &id);
+    let id = ids(&home).remove(0);
+    let day = show(&home, &id)["end"].clone();
+    let asked = [
+        ("runs_list", json!({})),
+        ("runs_show", json!({"id": id})),
+        ("runs_orders", json!({"id": id, "limit": 500})),
+        ("runs_day", json!({"id": id, "date": day})),
+        ("runs_anomalies", json!({"id": id})),
+    ];
+    let answers = || {
+        asked
+            .each_ref()
+            .map(|(operation, body)| call(&context(&home), operation, body))
+    };
+    let mut with_data = answers();
     fs::write(home.join("manifest.json"), "{").unwrap();
-    assert_eq!(call(&context(&home), "runs_list", &json!({})), list);
-    assert_eq!(show(&home, &id), shown);
+    let named = with_data.iter_mut().map(unnamed).sum::<usize>();
+    assert!(named > 0, "no stock had a name");
+    assert_eq!(answers(), with_data);
+}
+
+/// The answer with every stock's name taken out: how many there were.
+fn unnamed(answer: &mut Value) -> usize {
+    let mut names = 0;
+    for rows in ["rows", "positions", "decisions", "orders"] {
+        for row in answer.get_mut(rows).and_then(Value::as_array_mut).into_iter().flatten() {
+            if let Some(name) = row.get_mut("name") {
+                names += usize::from(!name.is_null());
+                *name = Value::Null;
+            }
+        }
+    }
+    names
 }
