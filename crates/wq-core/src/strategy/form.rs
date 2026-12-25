@@ -65,6 +65,17 @@ impl Int {
         }
     }
 
+    /// self / n for an int that is at least 1, rounded once as Python divides ints.
+    pub fn over(&self, n: usize) -> f64 {
+        match self {
+            Int::Small(k) if *k > 1 << 53 => {
+                let quotient = (u128::from(k.unsigned_abs()) << 64) / n as u128; // it keeps 64 bits below the point
+                quotient as f64 / (1u128 << 64) as f64
+            }
+            k => k.as_f64() / n as f64,
+        }
+    }
+
     /// Negative, and the digits of the absolute value.
     fn parts(&self) -> (bool, String) {
         match self {
@@ -526,4 +537,15 @@ pub(crate) fn option(value: Option<Value>) -> Value {
 
 pub(crate) fn text(s: &str) -> Value {
     Value::Str(s.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Python's 5258986265376043509 / 3: a dividend no float holds is not rounded before it is divided.
+    #[test]
+    fn a_large_int_is_divided_with_one_rounding() {
+        assert_eq!(Int::Small(5_258_986_265_376_043_509).over(3), 1.7529954217920146e18);
+    }
 }

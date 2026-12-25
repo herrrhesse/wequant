@@ -581,6 +581,13 @@ pub const METRIC_REASONS: &[Entry] = &[
     ("no_day_amounts", "缺当天成交额", "成交的股票当天成交额未知"),
 ];
 
+/// Why only the App leaves a metric out (app_only::METRIC_REASONS).
+pub const APP_METRIC_REASON_TEXT: &[Entry] = &[(
+    "too_large",
+    "数太大，算不出来",
+    "结果超出了程序能表示的范围，其他指标不受影响",
+)];
+
 pub const UNITS: &[Entry] = &[
     ("fraction", "比例", "0 到 1 之间的比例，显示为百分比"),
     ("ratio", "比率", "无单位的比值"),
@@ -1894,7 +1901,7 @@ pub fn labels(_: LabelsRequest, _: &Context) -> Answer<Labels> {
             .collect(),
         issue_actions: labelled(&[ISSUE_ACTION_TEXT, APP_ISSUE_ACTION_TEXT].concat()),
         metrics: labelled(METRICS),
-        metric_reasons: labelled(METRIC_REASONS),
+        metric_reasons: labelled(&[METRIC_REASONS, APP_METRIC_REASON_TEXT].concat()),
         units: labelled(UNITS),
         funnel_kinds: labelled(FUNNEL_KINDS),
         order_statuses: labelled(ORDER_STATUSES),
