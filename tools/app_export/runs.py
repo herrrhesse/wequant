@@ -10,6 +10,7 @@ Only reads the home. A record that is there already stays as it is, and none is 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import struct
 from collections.abc import Iterator
@@ -66,9 +67,13 @@ def put(home: Path, app: Path) -> dict:
 
 
 def _version_names(home: Path) -> dict[int, str]:
-    """The names of the versions home still keeps: once they are gone, nothing tells them."""
-    store = Store(home)
-    return {version: version_name(store.manifest(version)) for version in store.versions()}
+    """The names of the versions home still keeps: once they are gone, or their manifest does not read, nothing tells
+    them."""
+    store, names = Store(home), {}
+    for version in store.versions():
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
+            names[version] = version_name(store.manifest(version))
+    return names
 
 
 def record(run: Run, notes: dict) -> bytes:

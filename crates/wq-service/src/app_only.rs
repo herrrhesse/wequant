@@ -502,8 +502,9 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          code (unknown_version, version_not_kept, exit 3); the App refuses it at that field with exit 2, before it \
          checks the strategy as a whole. Where Python's own bounds refuse the integer, the App answers the same; a \
          version number that fits 64 bits and is not there gets Python's answer. Strategy code-check and \
-         import-preview say so at the integer in the text. A strategy with a version file numbered 2**63 - 1 takes no \
-         new version (no later number fits 64 bits)",
+         import-preview say so at the integer in the text. A run of such a strategy is listed, reported and compared \
+         as any other; only runs_show, whose answer has the strategy in it, refuses it so. A strategy with a version \
+         file numbered 2**63 - 1 takes no new version (no later number fits 64 bits)",
     ),
     (
         "exists",
@@ -960,6 +961,10 @@ pub const HINTS: &[(&str, Option<&str>, &str, &str)] = &[
 
 /// The hint of an integer beyond 64 bits in a saved strategy, which the App cannot open to have it made smaller.
 pub const SAVED_BEYOND_HINT: &str = "这个策略里保存的数太大，打不开；请新建一个策略，把这个数填小一些";
+
+/// So of an archived run: the list has it, and its report and its differences from another run are answered.
+pub const RUN_BEYOND_HINT: &str =
+    "这次回测的设置里有一个数太大，桌面版打不开；记录没有坏，可以用 Python 版（wequant）看";
 
 /// Hints of the errors only the App gives that name a part of the message, in hints::FORMATS' form; they come first
 /// too.

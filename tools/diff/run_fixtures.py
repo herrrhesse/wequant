@@ -1,8 +1,9 @@
 """Backtests that Python runs and records on synthetic data, for what the App makes of the records an export converts
 (tools.app_export.runs): both engines, every sell rule, every reason to sell but a full account, every rule for
-delistings, weights cut to their limit, a run without a benchmark, one that buys nothing, one on anomalous data, and
-backups; for the lists a saved strategy's, a pinned one, two of the same time, one whose data version is gone, one from
-before version names were noted and one with a warning of the service's.
+delistings, weights cut to their limit, a run without a benchmark, one that buys nothing, one on anomalous data,
+backups, and settings the App would refuse to run with; for the lists a saved strategy's, a pinned one, some of the
+same time, one whose data version is gone, two from before version names were noted (one of them on that version), and
+one with a warning of the service's.
 """
 
 from __future__ import annotations
@@ -48,11 +49,20 @@ SHORT = {"start": "2024-09-02", "end": "2024-12-31"}
 SAVED = {"saved": {"id": "demo-momentum"}, **SHORT}  # demo's library has its content three times
 DEMO |= {"pinned": SAVED, "unnamed": SAVED | {"cash": 5e5}, "old data": SAVED | {"data_version": 1}}
 DEMO["same time"] = SAVED | {"cash": 2.5e5, "data": {"anomalies": "exclude_day", "exclude_suspicious": True}}
+DEMO["unnamed old data"] = DEMO["unnamed"] | {"data_version": 1}
 EVERY = {"strategy": {"factors": [{"name": "price", "expr": "close"}], "top_n": 14, "period": "day"}}
 LEAVERS = {rule: EVERY | {"execution": {"delisting": rule}, "benchmark": None} for rule in DELISTING}
 MARKET = {"market": {"strategy": CHOSEN, **SHORT}}  # on data without most of it: a warning of the service's own
+ONLY_PYTHON = {  # one for each of the App's limits (wq_core::account::execution), and an int beyond 64 bits
+    "rate": {"execution": {"commission_rate": 0.00030018952546174174}},
+    "slippage": {"execution": {"slippage_bps": 0.12345678901234568}},
+    "minimum": {"execution": {"min_commission": 2e12}},
+    "cash": {"cash": 2e12},
+    "integer": {"strategy": CHOSEN | {"top_n": 2**63}},
+}
+MARKET |= {name: MARKET["market"] | changes for name, changes in ONLY_PYTHON.items()}
 FORMS = {"demo": DEMO, "leavers": LEAVERS, "csi300": MARKET}
-TIMES = [f"2025-12-{day:02d}T0{day % 7}:30:00+00:00" for day in (3, 1, 9, 5, 7, 2, 8, 4, 6, 6)]  # two at once
+TIMES = [f"2025-12-{day:02d}T0{day % 7}:30:00+00:00" for day in (3, 1, 9, 5, 7, 2, 8, 4, 6, 6, 6)]  # some at once
 UNKNOWN = ["0123456789abcdef", "../strategies"]
 
 KINDS = {"filled", "partial", "rejected", "cash", "lot", "no_bar", "limit_up", "write_down", "exit", "target", "backup"}
@@ -71,7 +81,7 @@ def save(homes: dict[str, Path], context: Callable[[Path], service.Context]) -> 
             run_id = service.backtest(request, context(homes[home])).run_id
             path = archive.path(run_id) / PROVENANCE
             made = json.loads(path.read_text("utf-8")) | {"created_at": TIMES[n], "code_version": f"{n:07x}"}
-            if name == "unnamed":
+            if name in ("unnamed", "unnamed old data"):
                 del made["store_version_name"]
             if name == "pinned":
                 settings.change(homes[home], lambda now, id=run_id: {"pinned_runs": (id,)})
@@ -120,6 +130,11 @@ def of_the_app(operation: str, answer: dict, home: Path) -> None:
         version, name = archive.load(answer["id"]).store_version, archive.notes(answer["id"]).get("store_version_name")
         if name is not None:
             answer["report"] = answer["report"].replace(f"- Store v{version} (", f"- Store {name} (")
+
+
+def beyond_64_bits(operation: str, answer: dict) -> bool:
+    """Whether the answer would hold an int the App's cannot: it has the strategy in it."""
+    return operation == "runs_show" and (answer.get("strategy", {}).get("top_n") or 0) >= 2**63
 
 
 def _convert(run: dict) -> None:

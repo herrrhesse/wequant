@@ -15,12 +15,13 @@ use indexmap::IndexMap;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use wq_core::canonical::digest;
+use wq_core::expr::Value;
 use wq_core::record::Tables;
 use wq_store::{Error, RECORD_FORMAT, RUNS, RecordFile, record_bytes};
 
 use crate::error::Closed;
 use crate::files::{self, NotWritten, is_absent};
-use crate::json::{JsonValue, form_of, of_form};
+use crate::json::of_form;
 use crate::models::{FeeRule, MetricOut, Warning};
 use crate::pyjson;
 use crate::types::Date;
@@ -29,12 +30,10 @@ const EXTENSION: &str = ".wqrun";
 /// No record takes this long to write: a temporary file older than it was left by a crash or a power cut.
 const STALE: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// run.json: what was run, which decides the results, and what the record says of itself.
+/// run.json: what the record says of itself, beside what was run (Summary::inputs).
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct About {
     pub id: String,
-    /// What the id is the digest of.
-    pub inputs: JsonValue,
     /// The panel's first day, on which the strategy's schedule counts.
     pub anchor: Date,
     pub start: Date,
@@ -88,8 +87,6 @@ pub enum Origin {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Ran {
     pub engine: String,
-    /// The form of its settings (wq_core::backtest::Backtest).
-    pub description: JsonValue,
     /// The algorithms it used, each with its version.
     pub versions: IndexMap<String, i64>,
     /// What its data are known by: of the App's runs the version file's sha256 (wq_store::Store::digest).
@@ -106,6 +103,8 @@ struct Metrics {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Summary {
     pub about: About,
+    /// What was run, which decides the results: the id is its digest. Kept exactly: an int may be of any size.
+    pub inputs: Value,
     pub ran: Ran,
     pub strategy_hash: String,
     pub made: Made,
@@ -211,23 +210,27 @@ impl Record {
     /// The record at path.
     pub fn read(path: &Path) -> Result<Record, NotRead> {
         let file = RecordFile::open(path).map_err(|error| not_read(path, error))?;
-        let about: About = document(&file, "run.json")?;
+        let run = json(&file, "run.json")?;
+        let about: About = typed(&file, "run.json", &run)?;
         let made = document(&file, "made.json")?;
         let Metrics { metrics } = document(&file, "metrics.json")?;
         if path.file_name() != Some(file_name(&about.id).as_ref()) {
             return Err(NotRead::Misnamed(path.to_path_buf()));
         }
-        if digest(&form_of(&about.inputs)) != about.id {
+        let without = |what: &str| damaged(&file, format!("run.json: a run without {what}"));
+        let inputs = run.get("inputs").ok_or_else(|| without("inputs"))?;
+        if digest(inputs) != about.id {
             let why = "its id is not the digest of its inputs";
             return Err(NotRead::Damaged(path.to_path_buf(), why.into()));
         }
-        let ran = Ran::deserialize(about.inputs.clone())
-            .map_err(|why: serde::de::value::Error| damaged(&file, format!("run.json: inputs: {why}")))?;
-        let strategy = ran.description.get("strategy");
-        let strategy = strategy.ok_or_else(|| damaged(&file, "run.json: a run without a strategy".into()))?;
+        let ran = typed(&file, "run.json: inputs", inputs)?;
+        let strategy = inputs
+            .get("description")
+            .and_then(|description| description.get("strategy"));
         let summary = Summary {
-            strategy_hash: digest(&form_of(strategy)),
+            strategy_hash: digest(strategy.ok_or_else(|| without("a strategy"))?),
             about,
+            inputs: inputs.clone(),
             ran,
             made,
             metrics,
@@ -380,11 +383,18 @@ fn is_id(id: &str) -> bool {
 
 /// Read as a saved strategy is: serde_json's reader takes some numbers of 17 digits for the one beside, which gives the
 /// inputs another id, and stops at 128 levels, which a formula can have.
-fn document<T: DeserializeOwned>(file: &RecordFile, name: &str) -> Result<T, NotRead> {
+fn json(file: &RecordFile, name: &str) -> Result<Value, NotRead> {
     let text = text(file, name)?;
     let value = pyjson::loads_file(&text).ok_or_else(|| damaged(file, format!("{name} is no JSON")))?;
-    T::deserialize(of_form(&pyjson::form(&value)))
-        .map_err(|why: serde::de::value::Error| damaged(file, format!("{name}: {why}")))
+    Ok(pyjson::form(&value))
+}
+
+fn typed<T: DeserializeOwned>(file: &RecordFile, name: &str, value: &Value) -> Result<T, NotRead> {
+    T::deserialize(of_form(value)).map_err(|why: serde::de::value::Error| damaged(file, format!("{name}: {why}")))
+}
+
+fn document<T: DeserializeOwned>(file: &RecordFile, name: &str) -> Result<T, NotRead> {
+    typed(file, name, &json(file, name)?)
 }
 
 fn text(file: &RecordFile, name: &str) -> Result<String, NotRead> {

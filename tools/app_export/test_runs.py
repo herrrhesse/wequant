@@ -122,10 +122,14 @@ def test_a_run_from_before_names_were_noted_gets_the_name_of_its_version_while_t
     _put(home, app)
     noted = _document(_records(app)[run.id], "made.json")["store_version_name"]
     assert noted == version_name(Store(kept).manifest(run.store_version))
-    (home / "manifests" / f"manifest.v{run.store_version}.json").unlink()
-    shutil.rmtree(app / "runs")
-    _put(home, app)
-    assert _document(_records(app)[run.id], "made.json")["store_version_name"] is None
+    manifest = home / "manifests" / f"manifest.v{run.store_version}.json"
+    manifest.write_text(manifest.read_text("utf-8")[:40], "utf-8")  # it is only asked for a name: converted without
+    for gone in (False, True):
+        if gone:
+            manifest.unlink()
+        shutil.rmtree(app / "runs")
+        _put(home, app)
+        assert _document(_records(app)[run.id], "made.json")["store_version_name"] is None
 
 
 def test_a_record_has_the_fee_rules_python_shows_unless_they_have_changed_since(made):

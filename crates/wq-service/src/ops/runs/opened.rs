@@ -7,11 +7,9 @@ use wq_core::account::{Ledger, Order, Status};
 use wq_core::analytics::{BadRecords, Records, Span, daily_view, period_view};
 use wq_core::backtest::Backtest;
 use wq_core::backtest::anomalies::{counted, used};
-use wq_core::expr::Value;
 use wq_core::record::Use;
 use wq_store::date::iso;
 
-use crate::json::{form_of, of_form};
 use crate::models::{AnomalyUse, DailyRow, DataAnomaly, DelistedRow, LevelCounts, OrderCounts, PeriodRow, Warning};
 use crate::ops::strategies;
 use crate::runs::{Archive, NotRead, Record, Summary};
@@ -39,7 +37,8 @@ impl Opened {
     pub fn of(archive: &Archive, id: &str) -> Result<Opened, NotRead> {
         let record = archive.open(id)?;
         let summary = record.summary.clone();
-        let backtest = Backtest::from_form(&form_of(&summary.ran.description));
+        let description = summary.inputs.get("description");
+        let backtest = Backtest::as_run(description.expect("a run's strategy is in it"));
         let backtest = backtest.map_err(|error| record.damaged(strategies::refused(error, &[]).message))?;
         let mut warnings = record.warnings()?;
         warnings.extend(summary.made.warnings.iter().cloned());
@@ -63,11 +62,6 @@ impl Opened {
             Ok(()) => Ok(run),
             Err(why) => Err(run.record.damaged(why)),
         }
-    }
-
-    /// The model of a core form, every default filled in.
-    pub fn spec<'de, T: Deserialize<'de>>(&self, form: &Value) -> Result<T, NotRead> {
-        T::deserialize(of_form(form)).map_err(|why: Mismatch| self.record.damaged(why))
     }
 
     pub fn delisted(&self) -> Result<Vec<DelistedRow>, NotRead> {

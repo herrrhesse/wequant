@@ -87,6 +87,7 @@ BEYOND_HINT = "这个数太大了，请改小一些"
 BELOW_TEXT = "Input should be greater than or equal to -9223372036854775808"
 BELOW_HINT = "这个数太小了，请改大一些"
 SAVED_BEYOND_HINT = "这个策略里保存的数太大，打不开；请新建一个策略，把这个数填小一些"
+RUN_BEYOND_HINT = "这次回测的设置里有一个数太大，桌面版打不开；记录没有坏，可以用 Python 版（wequant）看"
 WRITTEN = int(dt.datetime.fromisoformat(STAMP).timestamp())  # version file n's time: n minutes later (saved_at)
 # why each home's first version was made, by the Python home and the App's alike (params by name, the order the App
 # writes them in); None: written before reasons
@@ -623,6 +624,10 @@ def _run_cases(home: str, root: Path) -> list[dict]:
     found = []
     for case in _asked(run_fixtures.asked(root)):
         python = _python(case, root)
+        if run_fixtures.beyond_64_bits(case.operation, json.loads(python)):
+            refusal = _refusal("out_of_range", BEYOND_TEXT, ["strategy", "top_n"], RUN_BEYOND_HINT, complete=False)
+            found.append(_row(case, refusal, "out_of_range", home))
+            continue
         answer = _with(python, lambda value, case=case: run_fixtures.of_the_app(case.operation, value, root))
         found.append(_row(case, answer, "version_not_kept" if answer != python else None, home))
     return found

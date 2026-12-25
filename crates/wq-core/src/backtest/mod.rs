@@ -12,8 +12,8 @@ use crate::canonical::canonical;
 use crate::expr::Value;
 use crate::strategy::errors::SpecError;
 use crate::strategy::form::{
-    Date, Described, Fields, Read, choose, float, option, parse_form, read_bool, read_date, read_float, read_option,
-    read_str, repr_tuple, text,
+    AsRun, Date, Described, Fields, Read, choose, float, option, parse_form, read_bool, read_date, read_float,
+    read_option, read_str, repr_tuple, text,
 };
 use crate::strategy::{FormError, Strategy};
 
@@ -123,6 +123,13 @@ impl Backtest {
         parse_form(form).map_err(|raised| raised.into_form_error())
     }
 
+    /// The backtest a record says was run, by Python's rules alone: to be shown, as the App may not be able to run it.
+    pub fn as_run(form: &Value) -> Result<Backtest, FormError> {
+        let read: Read<AsRun<Backtest>> = parse_form(form);
+        read.map(|AsRun(backtest)| backtest)
+            .map_err(|raised| raised.into_form_error())
+    }
+
     /// Its canonical form: defaults left out, but execution, metrics and data always in full.
     pub fn form(&self) -> Value {
         #[allow(clippy::float_cmp)] // the default is exactly 1e6
@@ -188,20 +195,48 @@ impl Described for Backtest {
         Ok(())
     }
 
-    /// The window inside the strategy's anchor, cash a positive whole number of fen, a benchmark not empty; then the
-    /// App's limit on cash.
     fn build(p: BacktestForm) -> Read<Backtest> {
+        let backtest = p.built()?;
+        match limit_cash(backtest.cash) {
+            Ok(()) => Ok(backtest),
+            Err(message) => Err(SpecError::at("out_of_range", "cash", message).into()),
+        }
+    }
+}
+
+impl Described for AsRun<Backtest> {
+    const NAME: &'static str = Backtest::NAME;
+    const FIELDS: &'static [(&'static str, bool)] = Backtest::FIELDS;
+    type Partial = BacktestForm;
+
+    fn read(p: &mut BacktestForm, field: &str, value: &Value) -> Read<()> {
+        if field != "execution" {
+            return Backtest::read(p, field, value);
+        }
+        let AsRun(execution) = parse_form(value)?;
+        p.execution = Some(execution);
+        Ok(())
+    }
+
+    fn build(p: BacktestForm) -> Read<AsRun<Backtest>> {
+        Ok(AsRun(p.built()?))
+    }
+}
+
+impl BacktestForm {
+    /// The window inside the strategy's anchor, cash a positive whole number of fen, a benchmark not empty.
+    fn built(self) -> Result<Backtest, SpecError> {
         let backtest = Backtest {
-            strategy: p.strategy.expect("a required field"),
-            start: p.start.flatten(),
-            end: p.end.flatten(),
-            cash: p.cash.unwrap_or(1_000_000.0),
-            execution: p.execution.unwrap_or_default(),
-            benchmark: p.benchmark.unwrap_or_else(|| Some(BENCHMARK.into())),
-            metrics: p.metrics.unwrap_or_default(),
-            data: p.data.unwrap_or_default(),
+            strategy: self.strategy.expect("a required field"),
+            start: self.start.flatten(),
+            end: self.end.flatten(),
+            cash: self.cash.unwrap_or(1_000_000.0),
+            execution: self.execution.unwrap_or_default(),
+            benchmark: self.benchmark.unwrap_or_else(|| Some(BENCHMARK.into())),
+            metrics: self.metrics.unwrap_or_default(),
+            data: self.data.unwrap_or_default(),
         };
-        let out = |field: &str, message: String| Err(SpecError::at("out_of_range", field, message).into());
+        let out = |field: &str, message: String| Err(SpecError::at("out_of_range", field, message));
         if let (Some(start), Some(end)) = (backtest.start, backtest.end)
             && start > end
         {
@@ -220,10 +255,7 @@ impl Described for Backtest {
         }
         if backtest.benchmark.as_deref() == Some("") {
             let message = "'' is neither None nor an index code".to_string();
-            return Err(SpecError::at("wrong_type", "benchmark", message).into());
-        }
-        if let Err(message) = limit_cash(backtest.cash) {
-            return out("cash", message);
+            return Err(SpecError::at("wrong_type", "benchmark", message));
         }
         Ok(Backtest {
             cash: backtest.cash + 0.0,

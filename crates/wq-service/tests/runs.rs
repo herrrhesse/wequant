@@ -94,19 +94,23 @@ fn runs_are_listed_oldest_first_and_each_other_file_with_why_it_does_not_read() 
         parts.push(("other", bytes.to_vec()));
         record_bytes(&parts).unwrap()
     };
-    let (_, mut lying) = run(5, 1, 9);
-    lying[0].1 = String::from_utf8(lying[0].1.clone())
-        .unwrap()
-        .replace("\"n\":5", "\"n\":6")
-        .into();
-    let lying_id = run(5, 1, 9).0;
+    let told = |n: u32, words: &str, others: &str| {
+        let (id, mut parts) = run(n, 1, 9);
+        let about = String::from_utf8(parts[0].1.clone()).unwrap();
+        assert!(about.contains(words));
+        parts[0].1 = about.replace(words, others).into();
+        (format!("{id}.wqrun"), record_bytes(&parts).unwrap())
+    };
+    let (lying, its_bytes) = told(5, "\"n\":5", "\"n\":6");
+    let (of_nothing, no_inputs) = told(7, "\"inputs\"", "\"input\"");
     for (name, bytes) in [
         ("0000000000000001.wqrun", &whole[..70]),
         ("0000000000000002.wqrun", &newer),
         ("0000000000000003.wqrun", &older),
         ("0000000000000004.wqrun", &whole), // another run's
         ("0000000000000005.wqrun", &with("made.json", b"")),
-        (&format!("{lying_id}.wqrun"), &record_bytes(&lying).unwrap()),
+        (&lying, &its_bytes),
+        (&of_nothing, &no_inputs),
         ("A copy.wqrun", &whole),
         ("notes.txt", b"the user's"),
         (".wequant-7.0.tmp", &whole[..70]),
@@ -120,7 +124,8 @@ fn runs_are_listed_oldest_first_and_each_other_file_with_why_it_does_not_read() 
         ("0000000000000003.wqrun".to_string(), "damaged"),
         ("0000000000000004.wqrun".to_string(), "misnamed"),
         ("0000000000000005.wqrun".to_string(), "damaged"),
-        (format!("{lying_id}.wqrun"), "damaged"),
+        (lying, "damaged"),
+        (of_nothing, "damaged"),
         ("A copy.wqrun".to_string(), "misnamed"),
     ];
     others.sort();

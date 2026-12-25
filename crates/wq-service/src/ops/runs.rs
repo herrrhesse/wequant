@@ -10,13 +10,16 @@ mod report;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use serde::Deserialize;
 use wq_core::analytics::Span;
 use wq_core::backtest::versions::outdated;
+use wq_core::expr::Value;
 use wq_store::date::timestamp;
 
 use self::diff::json_differences;
 use self::opened::{Opened, order_counts};
 use crate::Context;
+use crate::app_only::RUN_BEYOND_HINT;
 use crate::error::{closed, usage};
 use crate::library::{self, Library, warning};
 use crate::models::{
@@ -25,6 +28,7 @@ use crate::models::{
 };
 use crate::operations::Answer;
 use crate::ops::homes::home;
+use crate::ops::strategies;
 use crate::root_settings;
 use crate::runs::{Archive, NotRead, Origin, Summary, Unread};
 use crate::types::{Exit, Loc, MetricValue};
@@ -84,12 +88,12 @@ pub fn runs_show(request: RunRequest, context: &Context) -> Answer<RunDetail> {
         pinned: row.pinned,
         from_python: row.from_python,
         outdated: row.outdated,
-        strategy: run.spec(&run.backtest.strategy.form()).map_err(refused)?,
-        execution: run.spec(&run.backtest.execution.form()).map_err(refused)?,
-        data: run.spec(&run.backtest.data.form()).map_err(refused)?,
+        strategy: spec("StrategySpec", &run.backtest.strategy.form(), "strategy")?,
+        execution: spec("ExecutionSpec", &run.backtest.execution.form(), "execution")?,
+        data: spec("DataSpec", &run.backtest.data.form(), "data")?,
         cash: run.backtest.cash,
         benchmark: run.backtest.benchmark.clone(),
-        metrics_spec: run.spec(&run.backtest.metrics.form()).map_err(refused)?,
+        metrics_spec: spec("MetricSpecModel", &run.backtest.metrics.form(), "metrics_spec")?,
         versions: run.summary.ran.versions.clone(),
         metrics: run.summary.metrics.clone(),
         orders: order_counts(&run.ledger.orders),
@@ -138,11 +142,16 @@ pub fn runs_diff(request: RunDiffRequest, context: &Context) -> Answer<RunDiff> 
         })
     });
     Ok(RunDiff {
-        inputs: json_differences(&a.about.inputs, &b.about.inputs),
+        inputs: json_differences(&a.inputs, &b.inputs),
         metrics: differ.collect(),
         a: request.a,
         b: request.b,
     })
+}
+
+/// A part of what was run, as the answer has it at field.
+fn spec<'de, T: Deserialize<'de>>(name: &str, form: &Value, field: &str) -> Answer<T> {
+    strategies::model(name, form, &[field], RUN_BEYOND_HINT)
 }
 
 /// A run's metric; None without one, or for one without a value.

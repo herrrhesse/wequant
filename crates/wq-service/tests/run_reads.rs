@@ -2,8 +2,9 @@
 //! that does not read, of the App's own runs, of one computed by rules that have changed since. The runs are those of
 //! the library fixture's demo home, or made of them; what Python answers about these is in tests/library.rs.
 
-use std::fs;
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use wq_core::canonical::digest;
@@ -95,7 +96,13 @@ fn a_file_that_does_not_read_is_named_by_the_list_as_the_others_refuse_it() {
     };
     with_byte(&path_of(&home, damaged), 80, 0xff);
     with_byte(&path_of(&home, newer), 8, 2);
-    fs::copy(path_of(&home, copied), home.join("runs").join("a copy.wqrun")).unwrap();
+    let copy = home.join("runs").join("a copy.wqrun");
+    fs::copy(path_of(&home, copied), &copy).unwrap();
+    for file in [path_of(&home, damaged), path_of(&home, newer), copy] {
+        let written = UNIX_EPOCH + Duration::from_secs(1_772_600_767);
+        let file = File::options().write(true).open(file).unwrap();
+        file.set_modified(written).unwrap();
+    }
     let page = call(
         &context(&home),
         "runs_list",
@@ -121,7 +128,7 @@ fn a_file_that_does_not_read_is_named_by_the_list_as_the_others_refuse_it() {
             found["bytes"],
             fs::metadata(home.join("runs").join(file)).unwrap().len()
         );
-        assert!(found["modified_at"].as_str().unwrap().ends_with("+00:00"), "{found}");
+        assert_eq!(found["modified_at"], "2026-03-04T05:06:07+00:00");
     }
     let hint = |id: &str| unreadable.iter().find(|found| found["id"] == id).unwrap()["hint"].clone();
     for (id, code) in [(damaged, "bad_file"), (newer, "saved_by_newer")] {
@@ -320,17 +327,19 @@ fn a_run_of_the_app_can_be_run_again_while_the_very_data_it_read_is_kept() {
 fn a_run_by_rules_that_have_changed_since_says_so_and_is_not_run_again() {
     let home = copy("demo", "runs-outdated");
     let data = Store::open(&home).unwrap();
-    let id = saved(&home, |run, made| {
-        run["inputs"]["data_key"] = json!(data.digest());
-        run["inputs"]["versions"]["execution"] = json!(1);
-        made["from"] = json!("app");
-        made["store_version"] = json!(data.id());
-    });
-    for found in [row(&home, &id), show(&home, &id)] {
-        assert_eq!(
-            (&found["outdated"], &found["rerunnable"]),
-            (&json!(true), &json!(false))
-        );
+    for (from, converted) in [("app", Value::Null), ("python", json!(true))] {
+        let id = saved(&home, |run, made| {
+            run["inputs"]["data_key"] = json!(data.digest());
+            run["inputs"]["versions"]["execution"] = json!(1);
+            made["from"] = json!(from);
+            made["store_version"] = json!(data.id());
+        });
+        for found in [row(&home, &id), show(&home, &id)] {
+            assert_eq!(
+                (&found["from_python"], &found["outdated"], &found["rerunnable"]),
+                (&converted, &json!(true), &json!(false))
+            );
+        }
     }
 }
 
