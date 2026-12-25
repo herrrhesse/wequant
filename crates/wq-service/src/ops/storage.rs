@@ -63,6 +63,7 @@ pub fn settings_update(request: SettingsUpdate, context: &Context) -> Answer<Set
         if let Some(limit) = request.runs_limit_gb {
             settings.set_runs_limit_gb(limit);
         }
+        Ok(())
     })
     .map_err(|why| not_changed(why, "设置没有改动"))?;
     settings_show(SettingsRequest {}, context)
@@ -74,6 +75,7 @@ pub(super) fn not_changed(why: NotChanged, undone: &str) -> ErrorBody {
         NotChanged::Closed(what) => closed(what, vec![]),
         NotChanged::Locked(message) => busy(message, &format!("另一个程序正在保存设置，请再试一次；{undone}")),
         NotChanged::Failed(error) => not_written(&error, vec![]),
+        NotChanged::Refused(why) => why,
     }
 }
 

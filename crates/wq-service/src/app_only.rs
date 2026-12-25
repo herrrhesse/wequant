@@ -454,6 +454,11 @@ pub const DIFFERENT_FIELDS: &[(&str, &str, &str)] = &[
 /// INTERNAL where Python fails and the App has a result.
 pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     (
+        "unknown_run",
+        "runs pin of a run that is deleted, by a clean-up say, while the settings' lock is waited for: Python pins it \
+         and answers as if it were kept; the App looks again under the lock, and leaves the settings as they are",
+    ),
+    (
         "not_a_choice",
         "a number of years beyond 64 bits (2**63) in data build, data build-estimate and setup save: Python cannot \
          read the integer (wrong_type); the App says that the choices are 1, 3 and 5, as for any other wrong number",

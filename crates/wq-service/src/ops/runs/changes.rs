@@ -31,9 +31,11 @@ const ZIP: [u8; 4] = *b"PK\x03\x04";
 /// Pin or unpin an archived run, one that does not read too: the settings then.
 pub fn runs_pin(request: PinRunRequest, context: &Context) -> Answer<SettingsOut> {
     let (home, _) = home(context)?;
-    archive_with(&home, &request.id)?;
+    archive_with(&home, &request.id)?; // refused before a lock file is made
     root_settings::change(&home, &(context.fresh.now)(), |settings| {
+        archive_with(&home, &request.id)?; // a clean-up may have deleted it meanwhile
         settings.pin_run(&request.id, request.pinned);
+        Ok(())
     })
     .map_err(|why| not_changed(why, "设置没有改动"))?;
     settings_show(SettingsRequest {}, context)
@@ -49,6 +51,7 @@ pub fn runs_delete(request: DeleteRunRequest, context: &Context) -> Answer<RunDe
         // the run is gone whatever comes of this: a pin of no run does nothing
         let _ = root_settings::change(&home, &(context.fresh.now)(), |settings| {
             settings.pin_run(&request.id, false);
+            Ok(())
         });
     }
     Ok(RunDeleted {

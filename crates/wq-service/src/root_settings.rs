@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use crate::error::Closed;
 use crate::files::{self, NotWritten};
 use crate::lock::{Lock, NotLocked};
+use crate::models::ErrorBody;
 use crate::pyjson::{self, PyValue};
 use crate::runs::is_run_id;
 
@@ -83,6 +84,8 @@ pub enum NotChanged {
     /// Another program is changing them: StoreLocked's message.
     Locked(String),
     Failed(NotWritten),
+    /// What was to change them no longer may.
+    Refused(ErrorBody),
 }
 
 impl From<Closed> for NotChanged {
@@ -182,15 +185,20 @@ pub fn load(home: &Path) -> Result<Loaded, Closed> {
 
 /// Write home's settings as change leaves them. A file that is no JSON object is kept beside the new one
 /// (files::Prepared::put_beside_damaged): what the user pinned may still be read in it. The new one has no limit until
-/// the user sets it, so that no run goes that was pinned.
-pub fn change(home: &Path, now: &str, change: impl FnOnce(&mut Settings)) -> Result<(), NotChanged> {
+/// the user sets it, so that no run goes that was pinned. Nothing is written where change refuses: it is called under
+/// the lock, so what a clean-up deletes is gone by then.
+pub fn change(
+    home: &Path,
+    now: &str,
+    change: impl FnOnce(&mut Settings) -> Result<(), ErrorBody>,
+) -> Result<(), NotChanged> {
     load(home)?; // refused before a lock file is made
     let _lock = lock(home, now)?;
     let mut found = load(home)?;
     if found.damaged {
         found.settings.set(LIMIT, PyValue::Null); // unless change sets it
     }
-    change(&mut found.settings);
+    change(&mut found.settings).map_err(NotChanged::Refused)?;
     let prepared = files::prepare(&home.join(FILE), found.settings.text().as_bytes())?;
     match found.damaged {
         true => prepared.put_beside_damaged()?,

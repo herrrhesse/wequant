@@ -440,6 +440,35 @@ fn a_deletion_is_told_though_the_pin_cannot_be_taken_off() {
     assert_eq!((&deleted["id"], known.path.exists()), (&json!(known.id), false));
 }
 
+/// A clean-up holds the settings while it deletes runs: a run it takes meanwhile is not said to be kept.
+#[cfg(unix)]
+#[test]
+fn a_run_deleted_while_the_settings_are_waited_for_is_not_pinned() {
+    for pinned in [true, false] {
+        let known = known(&format!("runs-pin-gone-{pinned}"));
+        let settings = format!("{{\"pinned_runs\": [\"{}\"]}}", known.id);
+        set(&known.home, &settings);
+        let (held, path) = (hold(&known.home), known.path.clone());
+        let clean_up = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            fs::remove_file(path).unwrap();
+            drop(held);
+        });
+        let answer = call(
+            &context(&known.home),
+            "runs_pin",
+            &json!({"id": known.id, "pinned": pinned}),
+        );
+        clean_up.join().unwrap();
+        assert_eq!(
+            (&answer["name"], &answer["detail"][0]["code"]),
+            (&json!("NOT_FOUND"), &json!("unknown_run")),
+            "{answer}"
+        );
+        assert_eq!(fs::read_to_string(known.home.join("settings.json")).unwrap(), settings);
+    }
+}
+
 fn set(home: &Path, settings: &str) {
     fs::write(home.join("settings.json"), settings).unwrap();
 }

@@ -99,6 +99,21 @@ def test_records_beyond_the_limit_all_stay_and_the_size_and_the_limit_are_told(h
     assert "已经超过上限" not in _put(home, app)["said"]
 
 
+@pytest.mark.parametrize(
+    ("app_settings", "goes"),
+    [
+        ('{"runs_limit_gb": 1e-6, "later": 1, "keep_versions": 0}', True),
+        ('{"runs_limit_gb": 1e-6, "pinned_runs": "5"}', False),
+        ('{"runs_limit_gb": null}', False),
+        ("{", False),
+    ],
+)
+def test_the_oldest_are_said_to_go_only_where_the_app_settings_say_which_stay(home, app, app_settings, goes):
+    (app / "settings.json").write_text(app_settings, "utf-8")
+    said = _put(home, app)["said"]
+    assert ("从最旧的删起" in said, "不会自动删" in said) == (goes, not goes)
+
+
 def test_the_size_limit_comes_along_unless_the_app_has_settings_of_its_own(home, app):
     settings.change(home, lambda now: {"runs_limit_gb": 5})
     found = _put(home, app)
