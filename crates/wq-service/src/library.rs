@@ -5,7 +5,11 @@
 //! A file WeQuant never writes is damaged, even where Python happens to read it (app_only::DIFFERENT_ANSWERS): a
 //! meta.json that does not read as WeQuant writes it is read as missing, its versions rebuilt from their files; a
 //! version file that does not read is no version, and reading its strategy says so (version_unreadable); a strategy
-//! with a meta.json of a newer format, or without one version that reads, is refused, and strategy_list names it.
+//! without one version that opens is refused, and strategy_list names it.
+//!
+//! What a newer WeQuant saved is sound, and nothing is written over it: a strategy with a meta.json of a newer format
+//! is refused whole, as what its files mean is not known; else only the versions with something this program does not
+//! know are.
 //!
 //! What the system does not let the App read (no permission, open in another program) may be whole: a folder it does
 //! not list is refused, never taken for an empty one, and a meta.json is kept from every write, its versions meanwhile
@@ -49,6 +53,24 @@ pub struct Version {
     pub note: Option<String>,
 }
 
+impl Version {
+    /// Whether a newer WeQuant saved this version, whose file holds form, with what this program does not know or
+    /// hashes otherwise. One it knows all of opens, with strategy_version_changed.
+    fn is_newer(&self, form: &Value) -> bool {
+        let known = || digest(&identity(form)) == self.strategy_hash && Strategy::from_form(form).is_ok();
+        self.strategy_version.is_some_and(|saved| saved > STRATEGY_VERSION) && !known()
+    }
+}
+
+/// Why a version of a strategy does not open.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fault {
+    /// Its file does not read, or its code.
+    Damaged,
+    /// A newer WeQuant saved it (Version::is_newer).
+    Newer,
+}
+
 /// A saved strategy's index: rebuilt counts the versions meta.json and the readable files disagree on, lost names the
 /// version files meta.json does not list that do not read, in order; unread is why the system does not let meta.json be
 /// read, whose versions and name then come from the files.
@@ -87,7 +109,7 @@ impl Entry {
 pub enum NotRead {
     /// unknown_strategy or unknown_version, with Python's message.
     NotSaved(&'static str, String),
-    /// A meta.json of a newer format: the message bad_file gives.
+    /// What a newer WeQuant saved, a strategy or one version of it: the message saved_by_newer gives.
     Newer(String),
     /// bad_ref, hash_mismatch.
     Spec(SpecError),
@@ -102,11 +124,25 @@ impl NotRead {
         NotRead::NotSaved("unknown_strategy", format!("no saved strategy {}", repr_str(id)))
     }
 
-    /// bad_file for a meta.json of a newer format.
+    /// saved_by_newer for a meta.json of a newer format.
     fn newer(id: &str, format: &str) -> NotRead {
         NotRead::Newer(format!(
             "{id} was saved by a newer WeQuant: its meta.json has format {format}, this version reads format {FORMAT}; \
              update WeQuant to read it"
+        ))
+    }
+
+    /// saved_by_newer for version n, beside others that open.
+    fn newer_version(id: &str, n: i64) -> NotRead {
+        NotRead::Newer(format!(
+            "{id}@{n} was saved by a newer WeQuant, with what this one does not know; update WeQuant to read it"
+        ))
+    }
+
+    /// saved_by_newer for a strategy none of whose versions opens, some of them for that.
+    fn every_version_newer(id: &str) -> NotRead {
+        NotRead::Newer(format!(
+            "{id} was saved by a newer WeQuant: none of its versions opens in this one; update WeQuant to read it"
         ))
     }
 
@@ -178,7 +214,7 @@ impl Library {
             let Some(read) = self.read(&id).transpose() else {
                 continue;
             };
-            match read.and_then(|entry| self.all_lost(&entry).map_or(Ok(entry), Err)) {
+            match read.and_then(|entry| self.none_opens(&entry).map_or(Ok(entry), Err)) {
                 Ok(entry) => entries.push(entry),
                 Err(why) => {
                     let name = name_of(&self.meta(&id));
@@ -195,20 +231,25 @@ impl Library {
         self.listed().unwrap_or_default().saved_as(strategy_hash)
     }
 
-    /// The saved strategy id: bad_ref unless it is an id, unknown_strategy without one, bad_file for a newer format.
+    /// The saved strategy id: bad_ref unless it is an id, unknown_strategy without one, saved_by_newer for a newer
+    /// format.
     pub fn entry(&self, id: &str) -> Result<Entry, NotRead> {
         check_id(id)?;
         self.read(id)?.ok_or_else(|| NotRead::unknown(id))
     }
 
     /// Version n of id (None: the current one) with its strategy, its formulas compiled anew from their text;
-    /// hash_mismatch if its file was changed or does not read.
+    /// hash_mismatch if its file was changed or does not read, saved_by_newer if a newer WeQuant's. Never another
+    /// version in its place: every operation on a saved strategy reads it here.
     pub fn load(&self, id: &str, n: Option<i64>) -> Result<(Entry, Version, Strategy), NotRead> {
         let entry = self.entry(id)?;
         let version = entry.version(n)?.clone();
         let Some(form) = read_form(&self.file(id, version.n)) else {
             return Err(self.refusal(&entry, version.n));
         };
+        if version.is_newer(&form) {
+            return Err(self.refusal(&entry, version.n));
+        }
         if digest(&identity(&form)) != version.strategy_hash {
             let message = format!(
                 "{id}@{} was changed after it was saved: its hash is no longer {}",
@@ -220,43 +261,63 @@ impl Library {
         Ok((entry, version, strategy))
     }
 
-    /// The text version n of entry was written as, byte for byte; None for a version saved from the form.
-    pub fn code(&self, entry: &Entry, n: i64) -> Result<Option<String>, NotRead> {
-        read_code(&self.code_file(&entry.id, n)).ok_or_else(|| self.refusal(entry, n))
+    /// The text a version of entry was written as, byte for byte; None for a version saved from the form.
+    pub fn code(&self, entry: &Entry, version: &Version) -> Result<Option<String>, NotRead> {
+        let newer = self.fault(&entry.id, version) == Some(Fault::Newer);
+        let code = read_code(&self.code_file(&entry.id, version.n)).filter(|_| !newer);
+        code.ok_or_else(|| self.refusal(entry, version.n))
     }
 
-    /// The versions of entry whose file or code does not read, those meta.json does not list included; not those whose
-    /// number is beyond i64. Reading one of them is refused.
-    pub fn unreadable(&self, entry: &Entry) -> Vec<i64> {
-        let listed = entry
-            .versions
+    /// The versions of entry that do not open, by number, and why; those meta.json does not list included, not those
+    /// whose number is beyond i64. Reading one of them is refused.
+    pub fn unreadable(&self, entry: &Entry) -> Vec<(i64, Fault)> {
+        let faulty = |v: &Version| Some((v.n, self.fault(&entry.id, v)?));
+        let lost = entry
+            .lost
             .iter()
-            .map(|v| v.n)
-            .filter(|&n| !self.reads(&entry.id, n));
-        let mut found: Vec<i64> = listed.chain(entry.lost.iter().filter_map(|n| n.parse().ok())).collect();
-        found.sort_unstable();
+            .filter_map(|n| Some((n.parse().ok()?, Fault::Damaged)));
+        let mut found: Vec<_> = entry.versions.iter().filter_map(faulty).chain(lost).collect();
+        found.sort_unstable_by_key(|&(n, _)| n);
         found
     }
 
-    /// Why version n of entry, whose file or code does not read, is refused.
+    /// Why version n of entry, which does not open, is refused.
     pub fn refusal(&self, entry: &Entry, n: i64) -> NotRead {
-        self.all_lost(entry).unwrap_or_else(|| NotRead::version(&entry.id, n))
+        let newer = |v: &Version| v.n == n && self.fault(&entry.id, v) == Some(Fault::Newer);
+        self.none_opens(entry)
+            .unwrap_or_else(|| match entry.versions.iter().any(newer) {
+                true => NotRead::newer_version(&entry.id, n),
+                false => NotRead::version(&entry.id, n),
+            })
     }
 
-    /// every_version's refusal when no version of entry reads; the current one is tried first, and the first that reads
-    /// ends the search.
-    fn all_lost(&self, entry: &Entry) -> Option<NotRead> {
-        if entry.versions.iter().rev().any(|v| self.reads(&entry.id, v.n)) {
-            return None;
+    /// The refusal of entry when no version of it opens; the current one is tried first, and the first that opens ends
+    /// the search.
+    fn none_opens(&self, entry: &Entry) -> Option<NotRead> {
+        self.none_of(&entry.id, &entry.versions, &entry.lost)
+    }
+
+    /// none_opens of id's versions, and of those lost.
+    fn none_of(&self, id: &str, versions: &[Version], lost: &[String]) -> Option<NotRead> {
+        let mut newer = false;
+        for version in versions.iter().rev() {
+            newer |= self.fault(id, version)? == Fault::Newer; // None: this one opens
         }
-        let listed = entry.versions.iter().map(|v| v.n.to_string());
-        let lost = in_order(listed.chain(entry.lost.clone()).collect());
-        Some(NotRead::every_version(&entry.id, &lost))
+        if newer {
+            return Some(NotRead::every_version_newer(id));
+        }
+        let listed = versions.iter().map(|v| v.n.to_string());
+        let lost = in_order(listed.chain(lost.iter().cloned()).collect());
+        Some(NotRead::every_version(id, &lost))
     }
 
-    /// Version n's file and its code, if it was written as code, read.
-    fn reads(&self, id: &str, n: i64) -> bool {
-        read_form(&self.file(id, n)).is_some() && read_code(&self.code_file(id, n)).is_some()
+    /// Why a version of id does not open; None: it does, unless it was changed by hand.
+    fn fault(&self, id: &str, version: &Version) -> Option<Fault> {
+        match read_form(&self.file(id, version.n)) {
+            Some(form) if version.is_newer(&form) => Some(Fault::Newer),
+            Some(_) if read_code(&self.code_file(id, version.n)).is_some() => None,
+            _ => Some(Fault::Damaged),
+        }
     }
 
     /// code when version n of id was written as code, else form.

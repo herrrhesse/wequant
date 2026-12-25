@@ -325,8 +325,8 @@ fn located(why: NotRead, loc: Vec<Loc>) -> ErrorBody {
         }
         NotRead::Newer(path, format) => {
             let why = format!("saved by a newer WeQuant: a stock pool of format {format}");
-            let hint = "这个股票池是用更新版本的 WeQuant 保存的，请先把 WeQuant 更新到最新版再打开";
-            refused("bad_file", &path, &why, hint.into())
+            let hint = "这个股票池是用更新版本的 WeQuant 保存的，它没有坏：把 WeQuant 更新到最新版就能看";
+            refused("saved_by_newer", &path, &why, hint.into())
         }
         NotRead::Misnamed(path) => {
             let name = path.file_name().unwrap_or_default().display();

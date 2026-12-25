@@ -152,8 +152,8 @@ pub struct UnreadableStrategy {
     pub id: String,
     /// null: its meta.json gives no name.
     pub name: Option<String>,
-    /// hash_mismatch: none of its version files reads; bad_file: a newer WeQuant saved it; no_access and file_in_use: the
-    /// system does not let its folder be read now.
+    /// hash_mismatch: none of its version files reads; saved_by_newer: it is sound, and reads once WeQuant is updated;
+    /// no_access and file_in_use: the system does not let its folder be read now.
     pub code: String,
     /// Why, in one Chinese sentence for the user.
     pub hint: String,
@@ -211,7 +211,7 @@ pub struct StrategyVersions {
     pub meta_unreadable: Option<Warning>,
 }
 
-/// A saved version whose file does not read (the App's own model).
+/// A saved version that does not open: damaged, or a newer WeQuant's (the App's own model).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(transform = crate::schema::ordered::<Self>)]

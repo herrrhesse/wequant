@@ -109,10 +109,10 @@ impl Library {
         let _ = fs::remove_dir_all(self.root.join(id));
     }
 
-    /// The saved strategy id to archive, refused when no version of it reads or its meta.json may not be replaced.
+    /// The saved strategy id to archive, refused when no version of it opens or its meta.json may not be replaced.
     fn readable(&self, id: &str) -> Result<Entry, NotRead> {
         let entry = self.whole(id)?;
-        self.all_lost(&entry).map_or(Ok(entry), Err)
+        self.none_opens(&entry).map_or(Ok(entry), Err)
     }
 
     /// The saved strategy id with all its meta.json says, refused while that cannot be read.
@@ -121,10 +121,14 @@ impl Library {
         self.known(id)?.ok_or_else(|| NotRead::unknown(id))?.entry(id)
     }
 
-    /// What id's folder holds, to write in it, its meta.json then replaced.
+    /// What id's folder holds, to write in it, its meta.json then replaced; refused where only a newer WeQuant opens
+    /// it.
     fn to_write(&self, id: &str) -> Result<Folder, NotRead> {
         if let Some(folder) = self.known(id)? {
-            return Ok(folder);
+            return match self.none_of(id, &folder.versions, &folder.lost) {
+                Some(why @ NotRead::Newer(_)) => Err(why),
+                _ => Ok(folder), // damaged ones are mended by the version saved
+            };
         }
         match read_meta(&self.meta(id)) {
             Ok(Meta::Newer(format)) => Err(NotRead::newer(id, &format)),
@@ -157,10 +161,11 @@ impl Library {
         })
     }
 
-    /// mode_mismatch when id's versions are written the other way: the newest that reads tells, else the last one's
+    /// mode_mismatch when id's versions are written the other way: the newest that opens tells, else the last one's
     /// files.
     fn check_mode(&self, id: &str, folder: &Folder, as_code: bool) -> Result<(), NotRead> {
-        let newest = folder.versions.iter().rev().find(|v| self.reads(id, v.n));
+        let opens = |v: &&Version| self.fault(id, v).is_none();
+        let newest = folder.versions.iter().rev().find(opens);
         let every = folder.versions.iter().map(|v| v.n);
         let last = every.chain(folder.lost.iter().filter_map(|n| n.parse().ok())).max();
         let known = newest.map(|v| v.n).or(last);
@@ -178,10 +183,11 @@ impl Library {
         )))
     }
 
-    /// Whether the current version's files hold content. Those that do not read never do, so that saving mends the
-    /// strategy.
+    /// Whether the current version's files hold content. Those that do not open never do, so that the strategy opens
+    /// once it is saved.
     fn is_current(&self, id: &str, folder: &Folder, content: &Content) -> bool {
-        folder.versions.last().is_some_and(|current| {
+        let opens = |current: &&Version| self.fault(id, current).is_none();
+        folder.versions.last().filter(opens).is_some_and(|current| {
             let written = fs::read_to_string(self.file(id, current.n)).unwrap_or_default();
             let code = read_code(&self.code_file(id, current.n));
             written.replace("\r\n", "\n") == text_of(content.strategy) && code == Some(content.code.map(str::to_string))
