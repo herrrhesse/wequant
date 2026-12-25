@@ -358,6 +358,7 @@ pub fn failure(error: io::Error) -> Why {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::cell::Cell;
+    use std::ops::Deref;
 
     use super::*;
 
@@ -368,16 +369,35 @@ pub(crate) mod tests {
         pub(crate) static REFUSED: Cell<Option<&'static str>> = const { Cell::new(None) };
     }
 
-    /// An empty folder of the test's own. A name may be taken: a failed test leaves its folder, and the system gives a
-    /// process number again.
-    pub(crate) fn folder(name: &str) -> PathBuf {
+    /// A folder of a test's own, deleted with this; a test that fails leaves it, to be looked at.
+    #[must_use]
+    pub(crate) struct Folder(PathBuf);
+
+    impl Deref for Folder {
+        type Target = Path;
+
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            if !std::thread::panicking() {
+                let _ = fs::remove_dir_all(&self.0); // a job that still ends may write in it
+            }
+        }
+    }
+
+    /// An empty one. A name may be taken: a failed test's folder stays, and the system gives a process number again.
+    pub(crate) fn folder(name: &str) -> Folder {
         loop {
             let folder = std::env::temp_dir().join(format!("wq-service-{name}-{}", unique()));
             match fs::create_dir(&folder) {
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
                 made => {
                     made.unwrap();
-                    return folder;
+                    return Folder(folder);
                 }
             }
         }
@@ -400,7 +420,6 @@ pub(crate) mod tests {
         assert!(matches!(again.why, Why::Taken), "{again}");
         assert_eq!(fs::read(&path).unwrap(), b"first");
         assert_eq!(names(&folder), ["1.json"], "no temporary file is left");
-        fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
@@ -413,7 +432,6 @@ pub(crate) mod tests {
             (fs::read(&path).unwrap().as_slice(), names(&folder).len()),
             (&b"old"[..], 1)
         );
-        fs::remove_dir_all(&folder).unwrap();
     }
 
     /// Renaming over a link would remove it; a name the system refuses to look up ends the search.
@@ -443,7 +461,6 @@ pub(crate) mod tests {
             (fs::read(&long).unwrap().as_slice(), names(&folder).len()),
             (&b"{"[..], 4)
         );
-        fs::remove_dir_all(&folder).unwrap();
     }
 
     /// "a.json" has the empty path as its folder, which the system opens no file by.
