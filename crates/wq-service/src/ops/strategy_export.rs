@@ -41,7 +41,7 @@ fn text(library: &Library, entries: &[Entry], history: bool) -> Answer<String> {
     let refused = |k: usize| move |why| unreadable(why, k);
     if let ([entry], false) = (entries, history) {
         let current = entry.current();
-        return match library.code(entry, current.n).map_err(refused(0))? {
+        return match library.code(entry, current).map_err(refused(0))? {
             Some(code) if code.ends_with('\n') => Ok(code),
             Some(code) => Ok(code + "\n"),
             None => Ok(pyjson::dumps(&written(library, entry, current).map_err(refused(0))?, 2) + "\n"),
@@ -70,11 +70,13 @@ fn wrapper(library: &Library, entry: &Entry, history: bool, k: usize) -> Answer<
     if history {
         let mut earlier = Vec::new();
         for version in &entry.versions[..entry.versions.len() - 1] {
-            let strategy = written(library, entry, version).map_err(|_| no_history(entry, &version.n, k))?;
+            let newer = |why: &NotRead| matches!(why, NotRead::Newer(_));
+            let strategy =
+                written(library, entry, version).map_err(|why| no_history(entry, &version.n, newer(&why), k))?;
             earlier.push(PyValue::Dict(noted(version, strategy)));
         }
         if let Some(n) = entry.lost.first() {
-            return Err(no_history(entry, n, k));
+            return Err(no_history(entry, n, false, k));
         }
         if !earlier.is_empty() {
             found.push(("history".to_string(), PyValue::List(earlier)));
@@ -92,7 +94,7 @@ fn noted(version: &Version, strategy: PyValue) -> Vec<(String, PyValue)> {
 /// A version as the file writes it: the object its code reads as, else its form without the trees its formulas' text
 /// compiles to.
 fn written(library: &Library, entry: &Entry, version: &Version) -> Result<PyValue, NotRead> {
-    if let Some(code) = library.code(entry, version.n)? {
+    if let Some(code) = library.code(entry, version)? {
         let code = code.strip_prefix('\u{feff}').unwrap_or(&code);
         return pyjson::loads_file(code).ok_or_else(|| library.refusal(entry, version.n));
     }
@@ -138,10 +140,15 @@ fn unreadable(why: NotRead, k: usize) -> ErrorBody {
     usage(detail, complete)
 }
 
-fn no_history(entry: &Entry, n: &dyn std::fmt::Display, k: usize) -> ErrorBody {
+/// Version n of ids[k], an earlier one, does not open: newer, as a newer WeQuant saved it.
+fn no_history(entry: &Entry, n: &dyn std::fmt::Display, newer: bool, k: usize) -> ErrorBody {
+    let (code, why) = match newer {
+        true => ("saved_by_newer", "是用更新版本的 WeQuant 保存的（没有坏）"),
+        false => ("hash_mismatch", "读不出来"),
+    };
     let message = format!("{}@{n} cannot be read: its history cannot be exported", entry.id);
-    let mut detail = ErrorDetail::new("hash_mismatch", message, at(k));
-    detail.hint = Some(format!("第 {n} 版读不出来，没法连历史一起导出；可以只导出当前版本"));
+    let mut detail = ErrorDetail::new(code, message, at(k));
+    detail.hint = Some(format!("第 {n} 版{why}，没法连历史一起导出；可以只导出当前版本"));
     usage(vec![detail], true)
 }
 

@@ -49,8 +49,8 @@ pub struct PoolList {
 pub struct UnreadablePool {
     /// Its name in the pools folder, such as p-0123abcd.json.
     pub file: String,
-    /// bad_file: it is damaged, or a newer WeQuant saved it; bad_name: WeQuant gives no pool such a file name; no_access
-    /// and file_in_use: the system does not let it be read now.
+    /// bad_file: it is damaged; saved_by_newer: it is sound, and reads once WeQuant is updated; bad_name: WeQuant gives
+    /// no pool such a file name; no_access and file_in_use: the system does not let it be read now.
     pub code: String,
     /// Why, in one Chinese sentence for the user.
     pub hint: String,

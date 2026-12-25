@@ -43,11 +43,14 @@ strategies/ 和 pools/ 是用户文件，不属于任何版本，清理和校验
 - 版本文件为准，meta.json 只是索引：meta.json 没有列出的版本文件按文件重建，它列出、文件却已不在的版本略过，两种都算进 meta_rebuilt 提示的个数。
 - WeQuant 从来不会写出的文件按损坏处理，哪怕 Python 碰巧读得通，但不丢数据：
   - 读不出来的 meta.json（不是 JSON、缺键、值的类型不对，比如 n 写成 1.0）当作没有，各版本从版本文件重建，并给 meta_rebuilt 提示。
-  - meta.json 的 format 是大于 1 的整数，说明是更新版本的 WeQuant 保存的：这个策略不出现在 saved_as 里，直接读它时报 bad_file，请用户更新 WeQuant。
+  - 更新版本的 WeQuant 保存的不算损坏，更新以后就能看，读它时报 saved_by_newer，不能覆盖它，也不能叫用户去删。有两种：
+    - meta.json 的 format 是大于 1 的整数：整个策略都不打开，不出现在 saved_as 里，strategy_list 把它放进 unreadable；它的版本文件是什么意思也不知道，所以旧的版本也不打开。
+    - 某一版的 strategy_version 比这个程序的 STRATEGY_VERSION 大，里面又有它不认识的内容（或者哈希对不上）：只拦这一版，其他版本照常打开。读策略时不带版本号就是读最新的一版，它打不开就拒绝，不改用旧的一版。保存会在它后面加一版，它的文件和它在 meta.json 里的那一项不变。一版都打不开时，和上一种一样处理。
+    - 旧程序只能靠号码认出来。所以策略能写的内容（字段、取值、默认值、表达式和公式的名字）一有变化，STRATEGY_VERSION 就要加 1；所有策略的文件排法都变了，就把 meta.json 的 format 加 1。不加的话，旧程序会说是用户写错了。`crates/wq-service/tests/strategy_words.txt` 是现在的清单，它变了而号码没有变，测试就失败。
   - 读不出来的版本文件（不是 UTF-8 的 JSON、有 NaN 或孤立代理字符、超过 500 层、文件名里的数字超出 i64）：请求的正是这一版时报 hash_mismatch；meta.json 没列出的，这一版当作没有，saved_as 里也没有，读这个策略时给 version_unreadable 提示，列出读不出来的版本号。
   - 版本文件一个都读不出来的策略（按代码写的版本，原文读不出来也算），不管 meta.json 读不读得出来：strategy_list 把它放进 unreadable，不放进 rows，saved_as 里没有它，直接读它时报 hash_mismatch，列出读不出来的版本号。只要有一版读得出来，它就留在 rows 里。文件夹和文件都还在，所以不报“没有这个策略”。
   - 保存和归档时，读不出来的 meta.json 先改名成 meta.damaged-1.json（已有就用 2、3……），再写重建的；读不出来的版本文件内容不动，编号也不再用。
-  - 读不出来的股票池文件（不是 UTF-8 的 JSON、缺键、值的类型不对、format 不是 1）：打开、保存、删除和导出都拒绝，报 bad_file，文件不动；pools_list 把它放进 unreadable，其余照常列出。引用它的策略不给 pool_drift，改给 pool_unreadable 提示。
+  - 读不出来的股票池文件（不是 UTF-8 的 JSON、缺键、值的类型不对、format 不是 1）：打开、保存、删除和导出都拒绝，报 bad_file（format 是大于 1 的整数时报 saved_by_newer），文件不动；pools_list 把它放进 unreadable，其余照常列出。引用它的策略不给 pool_drift，改给 pool_unreadable 提示。
 - 股票池的编号就是文件名：p- 加 8 位小写十六进制，别的写法都答 unknown_pool，不去找文件；文件里写的编号和文件名不同时，以文件名为准。pools/ 里别的 p-*.json（比如系统复制出来的副本）放进 pools_list 的 unreadable。
 - 系统不让读的（没有权限、正被别的程序打开、磁盘读错误）不算损坏，它可能是完整的：文件夹列不出来时，这个策略的读和写都拒绝，不当成没有；meta.json 读不了时，保存、归档和导出都拒绝，什么都不写，显示时按版本文件读取并给 meta_unreadable 提示（strategy_list 的那一行和 strategy_versions 也带着它，因为名称、备注和归档状态这时都不知道）。股票池一样：打开、保存、删除和导出都拒绝并说明原因，引用它的策略给 pool_unreadable 提示；pools/ 列不出来时 pools_list 拒绝，不答成没有股票池。
 

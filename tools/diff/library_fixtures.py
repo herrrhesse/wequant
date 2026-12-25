@@ -17,7 +17,8 @@ The homes (synthetic data only, tools/demo_home):
 - damaged: demo's data with library files WeQuant never writes (app_only::DIFFERENT_ANSWERS). Python's answers are
   those of its twin, where each such file is what the App reads it as: a damaged meta.json missing, an unreadable
   version file or pool file gone, a meta.json of a newer format's strategy gone; where the App says more (bad_file,
-  version_unreadable, a list's unreadable), the answer is the twin's with it, built here with Python's models.
+  saved_by_newer, version_unreadable, a list's unreadable), the answer is the twin's with it, built here with
+  Python's models.
 - kinds: every kind of day, of missing value and of name (read_fixtures).
 - leavers: stocks that left the market in every way, some by an override; untraded-1 and untraded-3: and as
   many that never traded (read_fixtures).
@@ -28,7 +29,7 @@ The homes (synthetic data only, tools/demo_home):
   are those of the same library without data (no_store).
 
 Each case: its home, the operation and body, the answer the App must give ({home}: the data root's path), and differs:
-the DIFFERENT_ANSWERS code of a case whose answer is not Python's own.
+the DIFFERENT_ANSWERS or ERROR_CODES code of a case whose answer is not Python's own.
 """
 
 from __future__ import annotations
@@ -78,8 +79,8 @@ LISTED = ["600010.SH", "600020.SH", "000011.SZ"]  # demo stocks
 UNLISTED = [f"6009{n:02d}.SH" for n in range(25)]  # valid codes the demo data lacks: more than 20 (…)
 NEWER = "meta-newer was saved by a newer WeQuant: its meta.json has format 2, this version reads format 1; update "
 NEWER += "WeQuant to read it"
-NEWER_HINT = "这个策略是用更新版本的 WeQuant 保存的，请先把 WeQuant 更新到最新版再打开"
-UNREADABLE_HINT = "这个策略的第 {n} 版读不出来，打不开。可以在「我的策略」里打开其他版本"
+NEWER_HINT = "这个策略是用更新版本的 WeQuant 保存的，它没有坏：把 WeQuant 更新到最新版就能看"
+UNREADABLE_HINT = "这个策略的第 {n} 版读不出来，打不开。可以在「修改历史」里打开其他版本"
 ALL_LOST_HINT = "这个策略的版本文件都读不出来，打不开"
 BEYOND = 2**63  # the first integer 64 bits do not hold
 BEYOND_TEXT = "Input should be less than or equal to 9223372036854775807"
@@ -771,7 +772,7 @@ def _damaged_pools(twin: Path) -> list[dict]:
         found += _cases("damaged", twin, asked, differs="unknown_pool")
         found += [_row(_ask(operation, {"id": id}), pool_fixtures.unknown(id), "unknown_pool") for id in ("p-1",)]
         for id in pool_fixtures.BROKEN:
-            found.append(_row(_ask(operation, {"id": id}), pool_fixtures.refusal(id), "bad_file"))
+            found.append(_row(_ask(operation, {"id": id}), pool_fixtures.refusal(id), pool_fixtures.BROKEN[id][0]))
     return found
 
 
@@ -890,8 +891,8 @@ def _validated(twin: Path) -> list[dict]:
         found.append(
             _row(_ask("strategy_validate", {"saved": {"id": id}}), _unopened(id, n, ["saved"]), "hash_mismatch")
         )
-    newer = _refusal("bad_file", NEWER, ["saved", "id"], NEWER_HINT)
-    found.append(_row(_ask("strategy_validate", {"saved": {"id": "meta-newer"}}), newer, "bad_file"))
+    newer = _refusal("saved_by_newer", NEWER, ["saved", "id"], NEWER_HINT)
+    found.append(_row(_ask("strategy_validate", {"saved": {"id": "meta-newer"}}), newer, "saved_by_newer"))
     return found
 
 
@@ -900,7 +901,7 @@ def _listed(twin: Path) -> list[dict]:
     names = {"both-versions": "both-versions", "only-code": "only-code", "only-version": "只有一版"}  # by meta.json
     lost = {"code": "hash_mismatch", "hint": ALL_LOST_HINT}
     unopened = [{"id": id, "name": names.get(id)} | lost for id in ALL_LOST]
-    unopened.append({"id": "meta-newer", "name": "新版策略", "code": "bad_file", "hint": NEWER_HINT})
+    unopened.append({"id": "meta-newer", "name": "新版策略", "code": "saved_by_newer", "hint": NEWER_HINT})
     unopened.sort(key=lambda row: row["id"])
 
     def left(value: dict) -> None:
@@ -939,8 +940,8 @@ def _shown(twin: Path) -> list[dict]:
     for operation in ("strategy_versions", "strategy_show"):
         for id in ("all-lost", "all-lost-no-meta"):
             found.append(_row(_ask(operation, {"id": id}), _unopened(id, None, []), "hash_mismatch"))
-        newer = _refusal("bad_file", NEWER, ["id"], NEWER_HINT)
-        found.append(_row(_ask(operation, {"id": "meta-newer"}), newer, "bad_file"))
+        newer = _refusal("saved_by_newer", NEWER, ["id"], NEWER_HINT)
+        found.append(_row(_ask(operation, {"id": "meta-newer"}), newer, "saved_by_newer"))
     return found
 
 

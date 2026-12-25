@@ -2,9 +2,9 @@
 //! stock pools, copied byte for byte beside the App export of their data. Each case gets the answer the fixture gives,
 //! byte for byte but the fields app_only::DIFFERENT_FIELDS lists for its operation: Python's own, or, for a case marked
 //! differs, Python's answer where the damaged file is what the App reads it as (its code is one
-//! app_only::DIFFERENT_ANSWERS lists). Reading writes nothing but the reader lock any read of the data takes
-//! (wq-store's readers/<version>.lock): every other file of every home is the same after, and the strategies' .lock
-//! files are never made.
+//! app_only::DIFFERENT_ANSWERS or ERROR_CODES lists). Reading writes nothing but the reader lock any read of the data
+//! takes (wq-store's readers/<version>.lock): every other file of every home is the same after, and the strategies'
+//! .lock files are never made.
 //! The fixture is generated, not committed (D20): `uv run python -m tools.fixtures library`.
 
 mod common;
@@ -121,7 +121,8 @@ fn every_case_gets_its_answer_and_no_file_changes() {
 
 #[test]
 fn every_case_that_differs_from_python_is_listed() {
-    let listed: Vec<&str> = app_only::DIFFERENT_ANSWERS.iter().map(|(code, _)| *code).collect();
+    let listed = app_only::DIFFERENT_ANSWERS.iter().chain(app_only::ERROR_CODES);
+    let listed: Vec<&str> = listed.map(|(code, _)| *code).collect();
     for case in cases() {
         if let Some(code) = case.get("differs").and_then(Value::as_str) {
             assert!(listed.contains(&code), "{code}: {}", case["body"]);
@@ -138,7 +139,15 @@ fn the_fixture_reads_every_kind_of_damaged_file() {
             .filter(|c| c.get("differs").and_then(Value::as_str) == Some(code))
             .count()
     };
-    for code in ["meta_rebuilt", "hash_mismatch", "unknown_pool", "bad_file", "no_store"] {
+    let kinds = [
+        "meta_rebuilt",
+        "hash_mismatch",
+        "unknown_pool",
+        "bad_file",
+        "saved_by_newer",
+        "no_store",
+    ];
+    for code in kinds {
         assert!(differs(code) > 0, "{code}");
     }
 }

@@ -70,9 +70,10 @@ pub const ERROR_CODES: &[(&str, &str)] = &[
     ),
     (
         "saved_by_newer",
-        "a run's record that a newer WeQuant wrote (runs_list's unreadable, and all that open one): it is sound \
-         and reads once the App is updated, so a page must tell it from a damaged one (bad_file), which it offers to \
-         delete",
+        "a run's record, a saved strategy or a stock pool that a newer WeQuant wrote (the unreadable of the lists, and \
+         all that open, change or export one): it is sound and reads once the App is updated, so a page must tell it \
+         from a damaged one, which its user may want to delete. Python fails on such a strategy and pool \
+         (DIFFERENT_ANSWERS, INTERNAL and bad_file)",
     ),
 ];
 
@@ -706,18 +707,29 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          another reason than a permission is refused as no_access says, with hash_mismatch and the system's reason",
     ),
     (
-        "bad_file",
-        "a saved strategy whose meta.json has a newer format (an integer above 1) fails Python (INTERNAL), and so do \
-         the check of every other strategy (saved_as) and strategy_list: the App leaves it out of saved_as, names it in \
-         strategy_list (unreadable), and refuses to read, save, archive or export it with bad_file at its id, asking to \
-         update WeQuant; nothing is written, also where no version file is left",
+        "INTERNAL",
+        "a saved strategy whose meta.json has a newer format (an integer above 1) fails Python, and so do the check of \
+         every other strategy (saved_as) and strategy_list: the App leaves it out of saved_as, names it in \
+         strategy_list (unreadable), and refuses to read, save, archive or export it with saved_by_newer at its id, \
+         asking to update WeQuant; nothing is written, also where no version file is left",
+    ),
+    (
+        "unknown_key",
+        "a saved strategy's version of a newer STRATEGY_VERSION with something this program does not know, such as a \
+         field: Python refuses it as a mistake of the user's (unknown_key, not_a_choice, or what else its reader finds \
+         first), or as changed by hand (hash_mismatch) where the newer program hashes otherwise. The App says \
+         saved_by_newer wherever that version is read, the current one too, and never reads an earlier one in its \
+         place; strategy_versions names it (unreadable). The other versions open, and saving adds one after it. A \
+         strategy none of whose versions opens for that is refused as one of a newer meta.json is (INTERNAL). One the \
+         program knows all of opens in both, with strategy_version_changed. The cost: a newer version that its user \
+         did change by hand is called sound too, until WeQuant is updated and finds it changed",
     ),
     (
         "bad_file",
         "a stock pool's file that is not as WeQuant writes it (not UTF-8 JSON, a key missing, another type, a format \
          other than 1) fails Python (INTERNAL) or is read as it is: the App refuses to show, save, delete or export the \
-         pool and leaves its file, names it in pools_list (unreadable), and checks a strategy that copied it with \
-         pool_unreadable, without pool_drift",
+         pool (with saved_by_newer where the format is newer) and leaves its file, names it in pools_list \
+         (unreadable), and checks a strategy that copied it with pool_unreadable, without pool_drift",
     ),
     (
         "bad_file",
@@ -979,10 +991,10 @@ pub const HINTS: &[(&str, Option<&str>, &str, &str)] = &[
         "这个数太小了，请改大一些",
     ),
     (
-        "bad_file",
+        "saved_by_newer",
         Some("id"),
-        "saved by a newer WeQuant",
-        "这个策略是用更新版本的 WeQuant 保存的，请先把 WeQuant 更新到最新版再打开",
+        "^[a-z0-9-]+ was saved by a newer WeQuant",
+        "这个策略是用更新版本的 WeQuant 保存的，它没有坏：把 WeQuant 更新到最新版就能看",
     ),
     (
         "out_of_range",
@@ -1031,11 +1043,18 @@ pub const RUN_BEYOND_HINT: &str =
 
 /// Hints of the errors only the App gives that name a part of the message, in hints::FORMATS' form; they come first
 /// too.
-pub const FORMATS: &[(&str, &str, &str)] = &[(
-    "hash_mismatch",
-    r"@(?P<n>\d+): its file cannot be read$",
-    "这个策略的第 {n} 版读不出来，打不开。可以在「我的策略」里打开其他版本",
-)];
+pub const FORMATS: &[(&str, &str, &str)] = &[
+    (
+        "hash_mismatch",
+        r"@(?P<n>\d+): its file cannot be read$",
+        "这个策略的第 {n} 版读不出来，打不开。可以在「修改历史」里打开其他版本",
+    ),
+    (
+        "saved_by_newer",
+        r"@(?P<n>\d+) was saved by a newer WeQuant",
+        "这个策略的第 {n} 版是用更新版本的 WeQuant 保存的，它没有坏：把 WeQuant 更新到最新版就能看。可以先在「修改历史」里打开其他版本",
+    ),
+];
 
 /// Issue kinds only the App records: its merge flags or skips rows where the Python merge stops for a decision, and only
 /// it refills empty cells from the raw layer (wq_store::issue_kinds::APP_ISSUE_KINDS, with their levels).

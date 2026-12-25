@@ -368,11 +368,19 @@ pub(crate) mod tests {
         pub(crate) static REFUSED: Cell<Option<&'static str>> = const { Cell::new(None) };
     }
 
-    /// An empty folder of the test's own.
+    /// An empty folder of the test's own. A name may be taken: a failed test leaves its folder, and the system gives a
+    /// process number again.
     pub(crate) fn folder(name: &str) -> PathBuf {
-        let folder = std::env::temp_dir().join(format!("wq-service-{name}-{}", unique()));
-        fs::create_dir(&folder).unwrap();
-        folder
+        loop {
+            let folder = std::env::temp_dir().join(format!("wq-service-{name}-{}", unique()));
+            match fs::create_dir(&folder) {
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                made => {
+                    made.unwrap();
+                    return folder;
+                }
+            }
+        }
     }
 
     /// The names in folder, in order.

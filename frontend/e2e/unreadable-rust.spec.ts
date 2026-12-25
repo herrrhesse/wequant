@@ -81,7 +81,7 @@ test("我的策略: a strategy with no file that reads and one a newer WeQuant s
   await expect(block.getByRole("heading")).toHaveText("有 2 个策略读不出来，文件还在，没有被删除");
   await expect(block.getByRole("listitem")).toHaveText([
     "s-cut这个策略的版本文件都读不出来，打不开", // no name: its meta.json does not read either
-    "更新版本存的这个策略是用更新版本的 WeQuant 保存的，请先把 WeQuant 更新到最新版再打开",
+    "更新版本存的这个策略是用更新版本的 WeQuant 保存的，它没有坏：把 WeQuant 更新到最新版就能看",
   ]);
   await expect(page.locator(".strategy-item")).toHaveCount(1);
   await expect(page.locator(".strategy-item")).toContainText("读得出来的");
