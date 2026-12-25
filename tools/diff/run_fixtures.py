@@ -1,22 +1,25 @@
 """Backtests that Python runs and records on synthetic data, for what the App makes of the records an export converts
 (tools.app_export.runs): both engines, every sell rule, every reason to sell but a full account, every rule for
 delistings, weights cut to their limit, a run without a benchmark, one that buys nothing, one on anomalous data, and
-backups.
+backups; for the lists a saved strategy's, a pinned one, two of the same time, one whose data version is gone, one from
+before version names were noted and one with a warning of the service's.
 """
 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import polars as pl
 
-from tools.app_export import runs
+from wequant import service
 from wequant.account.execution import DELISTING
-from wequant.backtest import run_form
 from wequant.data.store import Store
 from wequant.runs import Archive, Run
 from wequant.runs.archive import RUNS
+from wequant.runs.record import PROVENANCE
+from wequant.storage import settings
 
 MOMENTUM = {"name": "mom20", "expr": ["DIV", "adj_close", ["REF", "adj_close", 20]]}
 GAIN = {"name": "gain", "expr": {"text": "LN(C - REF(C, 3))"}}  # no value for a stock that did not rise
@@ -41,32 +44,94 @@ DEMO = {
 DEMO = {name: {"strategy": strategy, **WINDOW} for name, strategy in DEMO.items()}
 DEMO["buffered"]["benchmark"] = None
 DEMO["stops"]["data"] = {"anomalies": "exclude_day"}
+SHORT = {"start": "2024-09-02", "end": "2024-12-31"}
+SAVED = {"saved": {"id": "demo-momentum"}, **SHORT}  # demo's library has its content three times
+DEMO |= {"pinned": SAVED, "unnamed": SAVED | {"cash": 5e5}, "old data": SAVED | {"data_version": 1}}
+DEMO["same time"] = SAVED | {"cash": 2.5e5, "data": {"anomalies": "exclude_day", "exclude_suspicious": True}}
 EVERY = {"strategy": {"factors": [{"name": "price", "expr": "close"}], "top_n": 14, "period": "day"}}
 LEAVERS = {rule: EVERY | {"execution": {"delisting": rule}, "benchmark": None} for rule in DELISTING}
+MARKET = {"market": {"strategy": CHOSEN, **SHORT}}  # on data without most of it: a warning of the service's own
+FORMS = {"demo": DEMO, "leavers": LEAVERS, "csi300": MARKET}
+TIMES = [f"2025-12-{day:02d}T0{day % 7}:30:00+00:00" for day in (3, 1, 9, 5, 7, 2, 8, 4, 6, 6)]  # two at once
+UNKNOWN = ["0123456789abcdef", "../strategies"]
 
 KINDS = {"filled", "partial", "rejected", "cash", "lot", "no_bar", "limit_up", "write_down", "exit", "target", "backup"}
 KINDS |= {"buy", "keep", "sell", "wait", "universe", "filter", "no_score", "rank", "signal", "fill", "valuation"}
 KINDS |= {"stop_loss", "take_profit", "trailing_stop", "max_hold", "sell_formula", "capped"}
 
 
-def write(out: Path, homes: dict[str, Path], scratch: Path) -> None:
-    """Run DEMO and LEAVERS on the homes demo and leavers, which stay as they are; into out/runs the records as an
-    export converts them, <id>.wqrun, and into out what Python has in each, <id>.json."""
-    (out / RUNS).mkdir(parents=True)
+def save(homes: dict[str, Path], context: Callable[[Path], service.Context]) -> None:
+    """Archive the runs of FORMS in homes, one of demo's pinned, with fixed times and code versions, and let demo's
+    first version go, which one of its runs read."""
     seen = set()
-    for home, forms in (("demo", DEMO), ("leavers", LEAVERS)):
-        store, archive = Store(homes[home]), Archive(scratch / home / RUNS)
-        for name, form in forms.items():
-            run_id = archive.save(run_form(form, store=store, cache_dir=scratch / home / "cache"))
-            run = archive.load(run_id)
-            (out / RUNS / f"{run_id}{runs.EXTENSION}").write_bytes(runs.record(run, archive.notes(run_id)))
-            metrics = archive.files(run_id)["metrics.json"].decode()
-            warnings = [[code, text, params] for code, (text, params) in run.warnings.items()]
-            found = {"name": name, "metrics": metrics, "warnings": warnings, "tables": contents(run)}
-            (out / f"{run_id}.json").write_text(json.dumps(found, allow_nan=False), "utf-8")
-            seen |= _kinds(run)
+    for home, forms in FORMS.items():
+        archive = Archive(homes[home] / RUNS)
+        for n, (name, form) in enumerate(forms.items()):
+            request = service.BacktestRequest.model_validate(form)
+            run_id = service.backtest(request, context(homes[home])).run_id
+            path = archive.path(run_id) / PROVENANCE
+            made = json.loads(path.read_text("utf-8")) | {"created_at": TIMES[n], "code_version": f"{n:07x}"}
+            if name == "unnamed":
+                del made["store_version_name"]
+            if name == "pinned":
+                settings.change(homes[home], lambda now, id=run_id: {"pinned_runs": (id,)})
+            path.write_text(json.dumps(made), "utf-8")
+            seen |= _kinds(archive.load(run_id))
     if missing := KINDS - seen:
         raise AssertionError(f"no run has {sorted(missing)}")
+    Store(homes["demo"]).cleanup(keep=1, dry_run=False)
+
+
+def write(out: Path, homes: dict[str, Path]) -> None:
+    """Into out what Python has in each run of the homes, <id>.json."""
+    out.mkdir(parents=True)
+    for home, forms in FORMS.items():
+        archive = Archive(homes[home] / RUNS)
+        for run_id in _ids(archive):
+            run = archive.load(run_id)
+            metrics = archive.files(run_id)["metrics.json"].decode()
+            warnings = [[code, text, params] for code, (text, params) in run.warnings.items()]
+            found = {"home": home, "metrics": metrics, "warnings": warnings, "tables": contents(run)}
+            (out / f"{run_id}.json").write_text(json.dumps(found, allow_nan=False), "utf-8")
+
+
+def asked(home: Path) -> list[tuple[str, dict]]:
+    """Requests about home's runs: lists in pages and of one strategy, each run by itself, and pairs of them."""
+    ids = _ids(Archive(home / RUNS))
+    first = service.runs_list(service.RunsListRequest(), service.Context(home)).rows[0]
+    pages = [{}, {"limit": 2}, {"limit": 3, "offset": 2}, {"offset": 100}]
+    pages += [{"strategy_hash": first.strategy_hash, "limit": 1}, {"strategy_hash": "0" * 16}]
+    found = [("runs_list", page) for page in pages]
+    found += [(operation, {"id": id}) for operation in ("runs_show", "runs_report") for id in [*ids, *UNKNOWN]]
+    pairs = [*zip(ids, [*ids[1:], ids[0]]), *((ids[0], id) for id in (ids[0], *UNKNOWN)), tuple(UNKNOWN)]
+    return found + [("runs_diff", {"a": a, "b": b}) for a, b in pairs]
+
+
+def of_the_app(operation: str, answer: dict, home: Path) -> None:
+    """Make Python's answer about runs of home the one the App must give: converted, they cannot be run again, and a
+    report names the data version as the run noted it, also once it is gone."""
+    if operation == "runs_list" and "rows" in answer:
+        for row in answer["rows"]:
+            _convert(row)
+    if operation == "runs_show" and "rerunnable" in answer:
+        _convert(answer)
+    if operation == "runs_report" and "report" in answer:
+        archive = Archive(home / RUNS)
+        version, name = archive.load(answer["id"]).store_version, archive.notes(answer["id"]).get("store_version_name")
+        if name is not None:
+            answer["report"] = answer["report"].replace(f"- Store v{version} (", f"- Store {name} (")
+
+
+def _convert(run: dict) -> None:
+    fields = list(run.items())
+    after = list(run).index("pinned") + 1
+    run.clear()
+    run.update([*fields[:after], ("from_python", True), *fields[after:]])
+    run["rerunnable"] = False
+
+
+def _ids(archive: Archive) -> list[str]:
+    return sorted(path.name for path in archive.root.iterdir())
 
 
 def contents(run: Run) -> dict:

@@ -1,6 +1,9 @@
 //! A backtest (wequant/backtest/backtest.py and data.py): a strategy, its window, cash, execution, benchmark, metric
 //! conventions and data options, read from its form and checked.
 
+pub mod anomalies;
+pub mod versions;
+
 use wq_store::pytext::repr_str;
 
 use crate::account::execution::{Execution, check_cash, limit_cash};
@@ -36,6 +39,15 @@ impl Default for DataOptions {
 }
 
 impl DataOptions {
+    /// The levels of anomalies whose days a run reads as missing.
+    pub fn excluded(&self) -> &'static [&'static str] {
+        match (self.anomalies, self.exclude_suspicious) {
+            ("flag", _) => &[],
+            (_, true) => &["error", "suspicious"],
+            _ => &["error"],
+        }
+    }
+
     pub fn form(&self) -> Value {
         Value::Dict(vec![
             ("anomalies".into(), text(self.anomalies)),

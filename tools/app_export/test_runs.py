@@ -6,6 +6,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import shutil
 import struct
 
 import pytest
@@ -15,7 +16,7 @@ from tools.app_export import appfmt, runs
 from tools.app_export.export import export
 from wequant import service
 from wequant.backtest import run_form
-from wequant.data.store import Store
+from wequant.data.store import Store, version_name
 from wequant.runs import Archive
 from wequant.storage import settings
 
@@ -113,6 +114,18 @@ def test_app_settings_that_do_not_read_are_not_written_over(made, home, app):
     found = _put(home, app)
     assert (app / "settings.json").read_text("utf-8") == "{"
     assert first in found["said"]
+
+
+def test_a_run_from_before_names_were_noted_gets_the_name_of_its_version_while_that_is_kept(made, home, app):
+    kept, (run, _) = made
+    shutil.copytree(kept / "manifests", home / "manifests")
+    _put(home, app)
+    noted = _document(_records(app)[run.id], "made.json")["store_version_name"]
+    assert noted == version_name(Store(kept).manifest(run.store_version))
+    (home / "manifests" / f"manifest.v{run.store_version}.json").unlink()
+    shutil.rmtree(app / "runs")
+    _put(home, app)
+    assert _document(_records(app)[run.id], "made.json")["store_version_name"] is None
 
 
 def test_a_record_has_the_fee_rules_python_shows_unless_they_have_changed_since(made):

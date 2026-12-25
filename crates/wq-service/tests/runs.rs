@@ -26,7 +26,11 @@ fn run(n: u32, day: u32, bytes: usize) -> (String, Parts) {
     run_of(json!({"n": n}), day, bytes)
 }
 
-fn run_of(inputs: Value, day: u32, bytes: usize) -> (String, Parts) {
+/// A run of a strategy, which only has to be an object.
+fn run_of(strategy: Value, day: u32, bytes: usize) -> (String, Parts) {
+    let inputs = json!({
+        "engine": "rebalance", "description": {"strategy": strategy}, "versions": {}, "data_key": "",
+    });
     let id = digest(&form_of(&JsonValue::from(inputs.clone())));
     let about = json!({
         "id": id, "inputs": inputs, "anchor": "2024-01-02", "start": "2024-01-02", "end": "2024-12-31",
@@ -37,7 +41,7 @@ fn run_of(inputs: Value, day: u32, bytes: usize) -> (String, Parts) {
         "from": "app", "code_version": "1", "created_at": format!("2026-01-{:02}T00:00:00+00:00", day + 1),
         "os": "linux", "arch": "x86_64", "store_version": 1, "store_version_name": null, "warnings": [],
     });
-    let metrics = vec![b' '; bytes];
+    let metrics = [br#"{"metrics":{}}"#, " ".repeat(bytes).as_bytes()].concat();
     (
         id,
         vec![
@@ -63,7 +67,7 @@ fn listed(archive: &Archive) -> (Vec<String>, Vec<(String, &'static str)>) {
         NotRead::Closed(_) => "closed",
     };
     let runs = found.runs.iter().map(|run| run.about.id.clone()).collect();
-    let others = found.unreadable.iter().map(|(name, _, why)| (name.clone(), kind(why)));
+    let others = found.unreadable.iter().map(|file| (file.file.clone(), kind(&file.why)));
     (runs, others.collect())
 }
 
@@ -287,8 +291,8 @@ fn nothing_is_written_or_deleted_where_a_link_leads_out_of_the_data_root() {
 fn a_run_reads_whatever_number_or_depth_its_strategy_has() {
     let archive = Archive::new(&folder("runs-exact"));
     let deep = (0..400).fold(json!("close"), |inner, _| json!(["ADD", inner, 1]));
-    for inputs in [json!({"factor": 0.47674418604651164}), json!({"deep": deep})] {
-        let (id, parts) = run_of(inputs, 1, 9);
+    for strategy in [json!({"factor": 0.47674418604651164}), json!({"deep": deep})] {
+        let (id, parts) = run_of(strategy, 1, 9);
         archive.save(&id, &parts).unwrap();
         assert!(archive.open(&id).is_ok(), "{:?}", archive.open(&id).err());
     }

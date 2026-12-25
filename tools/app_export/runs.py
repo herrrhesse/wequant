@@ -20,6 +20,7 @@ import polars as pl
 
 from tools.app_export import appfmt
 from wequant.canonical import canonical
+from wequant.data.store import Store, version_name
 from wequant.rules.book import default_book, fees_in_force
 from wequant.runs import Archive, Run
 from wequant.runs.archive import ID, RUNS
@@ -40,6 +41,7 @@ def put(home: Path, app: Path) -> dict:
     archive = Archive(home / RUNS)
     folder = app / RUNS
     names = sorted(path.name for path in archive.root.iterdir()) if archive.root.is_dir() else []
+    versions = _version_names(home)
     made, there, unreadable = [], [], []
     for run_id in filter(ID.fullmatch, names):
         path = folder / f"{run_id}{EXTENSION}"
@@ -47,7 +49,10 @@ def put(home: Path, app: Path) -> dict:
             there.append(run_id)
             continue
         try:
-            data = record(archive.load(run_id), archive.notes(run_id))
+            run, notes = archive.load(run_id), archive.notes(run_id)
+            if notes.get("store_version_name") is None:  # archived before names were noted
+                notes["store_version_name"] = versions.get(run.store_version)
+            data = record(run, notes)
         except (OSError, ValueError, KeyError, TypeError, pl.exceptions.PolarsError):
             unreadable.append(run_id)
             continue
@@ -58,6 +63,12 @@ def put(home: Path, app: Path) -> dict:
     limit = settings.load(app)[0].runs_limit_gb
     found = {"converted": len(made), "there": len(there), "unreadable": unreadable, "bytes": total}
     return found | {"limit_gb": limit, "said": _said(found, limit, unpinned)}
+
+
+def _version_names(home: Path) -> dict[int, str]:
+    """The names of the versions home still keeps: once they are gone, nothing tells them."""
+    store = Store(home)
+    return {version: version_name(store.manifest(version)) for version in store.versions()}
 
 
 def record(run: Run, notes: dict) -> bytes:
