@@ -76,6 +76,21 @@ test("a run whose data is gone cannot be checked: 运行信息 says so and offer
   }
 });
 
+test("a new run with a run's settings is of the strategy as it was then, though a second version of it was saved since", async ({ page, request }) => {
+  await shown(page, { rerunnable: false });
+  // With its dates, as the page asks for a run: without them the same run has another id.
+  const { run, saved } = await runOf(request, 9, true, { start: "2024-02-01", end: "2024-10-31" });
+  const { strategy } = await ask<{ strategy: object }>(request, "strategy_show", { id: saved });
+  expect(await ask(request, "strategy_save", { id: saved, strategy: { ...strategy, top_n: 10 } })).toMatchObject({ id: saved, n: 2 });
+  await page.goto(`#/backtest?run=${run}`);
+  await expect(page.getByText("这次回测之后策略改过，结果按回测时的策略。")).toBeVisible();
+  await page.getByRole("tab", { name: "运行信息" }).click();
+  await page.getByRole("button", { name: "用这些设置新跑一次" }).click();
+  // The first version's run is the one there was; the second's would be another.
+  await expect(page).toHaveURL(/use=/, { timeout: 90_000 });
+  await expect(page).toHaveURL(new RegExp(`#/backtest\\?use=${saved}&run=${run}$`));
+});
+
 test("a new run with a run's settings is brought into view while it goes on, by the strategy's name; refused, the reason is said beside the button", async ({ page, request }) => {
   await shown(page, { rerunnable: false });
   const saved = await runOf(request, 7, true);

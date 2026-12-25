@@ -4621,6 +4621,26 @@
   "strategy_show",
   "strategy_templates"
  ],
+ "run-records.spec.ts › a new run with a run's settings is of the strategy as it was then, though a second version of it was saved since": [
+  "@job_events",
+  "backtest",
+  "data_calendar",
+  "data_resolve_list",
+  "data_status",
+  "jobs_list",
+  "jobs_result",
+  "jobs_show",
+  "jobs_start",
+  "labels",
+  "runs_list",
+  "runs_show",
+  "settings_show",
+  "setup_status",
+  "strategy_list",
+  "strategy_save",
+  "strategy_show",
+  "strategy_templates"
+ ],
  "run-records.spec.ts › a run whose data is gone cannot be checked: 运行信息 says so and offers a new run, made with the very same settings": [
   "@job_events",
   "backtest",
