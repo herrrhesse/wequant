@@ -432,6 +432,17 @@ fn set(home: &Path, settings: &str) {
     fs::write(home.join("settings.json"), settings).unwrap();
 }
 
+/// Only a pin is taken off: a file written by hand keeps its form.
+#[test]
+fn deleting_a_run_that_is_not_pinned_leaves_the_settings_file_alone() {
+    let known = known("runs-delete-unpinned");
+    let settings = "{ \"runs_limit_gb\" : 3 }";
+    set(&known.home, settings);
+    let deleted = call(&context(&known.home), "runs_delete", &json!({"id": known.id}));
+    assert_eq!(deleted["id"], json!(known.id));
+    assert_eq!(fs::read_to_string(known.home.join("settings.json")).unwrap(), settings);
+}
+
 /// By its default runs would go that the user keeps: the older ones of 11, or one that was pinned.
 #[test]
 fn while_the_settings_do_not_say_which_runs_stay_none_is_cleaned_up_and_the_answer_says_why() {
