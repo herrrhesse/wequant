@@ -149,6 +149,11 @@ def table_bytes(role: str, columns: dict[str, np.ndarray]) -> bytes:
     spec = TABLES[role]
     if tuple(columns) != tuple(name for name, _ in spec):
         raise ValueError(f"{role} has columns {tuple(columns)}, not {spec}")
+    return columns_bytes(spec, columns)
+
+
+def columns_bytes(spec: tuple[tuple[str, str], ...], columns: dict[str, np.ndarray]) -> bytes:
+    """A table of the columns that spec names, each with its type."""
     rows = len(next(iter(columns.values())))
     at, offsets = HEADER + ENTRY * len(spec), []
     for _, dtype in spec:
@@ -159,7 +164,7 @@ def table_bytes(role: str, columns: dict[str, np.ndarray]) -> bytes:
     for i, ((name, dtype), offset) in enumerate(zip(spec, offsets)):
         values = np.asarray(columns[name], dtype=DTYPES[dtype][1])
         if len(values) != rows:
-            raise ValueError(f"{role}.{name} has {len(values)} values, the table {rows} rows")
+            raise ValueError(f"{name} has {len(values)} values, the table {rows} rows")
         entry = HEADER + i * ENTRY
         out[entry : entry + 16] = name.encode("ascii").ljust(16, b"\0")
         out[entry + 16] = DTYPES[dtype][0]
@@ -620,6 +625,19 @@ def in_place(root: Path) -> None:
             raise ValueError(f"{root / name} is a link: the data can be read, not written or cleaned up")
     if not (root / "manifest.json").exists() and version_ids(root):
         raise ValueError(f"{root} holds versions but no manifest.json to say which to keep")
+
+
+@contextmanager
+def writing(root: Path) -> Iterator[None]:
+    """The write lock of an App data directory that is there already; ValueError for any other folder."""
+    if read_manifest(root) is None:
+        raise ValueError(f"{root} has no manifest.json")
+    with exclusive(Path(root) / ".lock") as taken:
+        if not taken:
+            raise Locked(f"{Path(root) / '.lock'} is held by another writer")
+        in_place(root)
+        in_use(root)
+        yield
 
 
 def collect(root: Path, manifest: dict | None) -> dict:

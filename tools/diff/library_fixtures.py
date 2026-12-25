@@ -46,7 +46,15 @@ import polars as pl
 from tools import demo_home
 from tools.app_export.export import export
 from tools.app_export.fixture import STAMP, STAMPED, keep
-from tools.diff import code_fixtures, library_writes, pool_fixtures, read_fixtures, storage_fixtures, trial_fixtures
+from tools.diff import (
+    code_fixtures,
+    library_writes,
+    pool_fixtures,
+    read_fixtures,
+    run_fixtures,
+    storage_fixtures,
+    trial_fixtures,
+)
 from tools.diff.service_types import Case, python_answer
 from wequant import service
 from wequant.canonical import digest, document
@@ -118,8 +126,8 @@ LONG_BREAK = tuple(dt.date(2006, 6, day) for day in range(3, 31))
 
 
 def write(out: Path) -> None:
-    """Write the fixture into out: homes/<name>/ (App data roots), cases.json, writes.json, pastes.json, listing.json
-    and words.json."""
+    """Write the fixture into out: homes/<name>/ (App data roots), records/ (backtest records, run_fixtures),
+    cases.json, writes.json, pastes.json, listing.json and words.json."""
     with tempfile.TemporaryDirectory(prefix="wq-library-fixture-", ignore_cleanup_errors=True) as scratch:
         scratch = Path(scratch)
         cases = []
@@ -178,6 +186,8 @@ def write(out: Path) -> None:
         cases += _cases("leavers", leavers, _asked(read_fixtures.of_leavers() + trial_fixtures.of_leavers()))
         cases += _mended("leavers", leavers, trial_fixtures.failing_of_leavers())
         _install(_app(leavers, scratch / "leavers-app"), leavers, out / "homes" / "leavers")
+
+        run_fixtures.write(out / "records", {"demo": demo, "leavers": leavers}, scratch / "records")
 
         for n in (1, 3):
             name = f"untraded-{n}"

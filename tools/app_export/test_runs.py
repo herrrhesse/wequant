@@ -1,0 +1,152 @@
+"""Python's backtest records as the App keeps them (tools.app_export.runs): which are converted, what is said of them,
+and what a record says that no table does."""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import struct
+
+import pytest
+
+from tools import demo_home
+from tools.app_export import appfmt, runs
+from tools.app_export.export import export
+from wequant import service
+from wequant.backtest import run_form
+from wequant.data.store import Store
+from wequant.runs import Archive
+from wequant.storage import settings
+
+FORM = {"strategy": {"factors": [{"name": "price", "expr": "close"}], "top_n": 3}, "end": "2024-12-31"}
+
+
+@pytest.fixture(scope="module")
+def made(tmp_path_factory):
+    """A home with two runs, from 2024-10 and from 2024-11, and the runs."""
+    home = tmp_path_factory.mktemp("runs") / "home"
+    demo_home.build(home, scope="csi300")
+    found = [run_form(FORM | {"start": f"2024-{month}-01"}, store=Store(home)) for month in (10, 11)]
+    for run in found:
+        Archive(home / "runs").save(run)
+    return home, found
+
+
+@pytest.fixture
+def home(made, tmp_path):
+    """A home of the test's own with those runs, and nothing else."""
+    archive = Archive(tmp_path / "home" / "runs")
+    for run in made[1]:
+        archive.save(run)
+    return tmp_path / "home"
+
+
+@pytest.fixture
+def app(tmp_path):
+    root = tmp_path / "app"
+    root.mkdir()
+    (root / "manifest.json").write_text(json.dumps({"format": appfmt.MANIFEST_FORMAT}), "utf-8")
+    return root
+
+
+def _put(home, app):
+    with appfmt.writing(app):
+        return runs.put(home, app)
+
+
+def _records(app):
+    return {path.stem: path.read_bytes() for path in (app / "runs").iterdir()}
+
+
+def _document(record, name):
+    """The JSON of a part, found by the directory as docs/app-format.md has it."""
+    for i in range(struct.unpack_from("<Q", record, 16)[0]):
+        part, at, length = struct.unpack_from("<16sQQ", record, 64 * (i + 1))
+        if part.rstrip(b"\0").decode() == name:
+            return json.loads(record[at : at + length])
+    raise KeyError(name)
+
+
+def test_every_run_that_reads_is_converted_and_any_other_is_named(made, home, app):
+    first, second = (run.id for run in made[1])
+    (home / "runs" / first / "daily.parquet").write_bytes(b"damaged")
+    (home / "runs" / "notes").mkdir()
+    found = _put(home, app)
+    assert (found["converted"], found["there"], found["unreadable"]) == (1, 0, [first])
+    assert list(_records(app)) == [second]
+    assert first in found["said"]
+
+
+def test_a_record_that_is_there_stays_as_it_is(made, home, app):
+    first, second = (run.id for run in made[1])
+    (app / "runs").mkdir()
+    (app / "runs" / f"{first}.wqrun").write_bytes(b"the App's own")
+    found = _put(home, app)
+    assert (found["converted"], found["there"]) == (1, 1)
+    assert _records(app)[first] == b"the App's own"
+
+
+def test_records_beyond_the_limit_all_stay_and_the_size_and_the_limit_are_told(home, app):
+    settings.change(app, lambda now: {"runs_limit_gb": 1e-6})
+    found = _put(home, app)
+    records = _records(app)
+    assert len(records) == 2
+    assert found["bytes"] == sum(map(len, records.values())) > 1e-6 * (1 << 30)
+    assert "上限 1e-06 GB" in found["said"] and "已经超过上限" in found["said"]
+    settings.change(app, lambda now: {"runs_limit_gb": 2.0})
+    assert "已经超过上限" not in _put(home, app)["said"]
+
+
+def test_a_pinned_run_is_pinned_in_the_app_too_beside_those_pinned_there(made, home, app):
+    first = made[1][0].id
+    settings.change(home, lambda now: {"pinned_runs": (first, "0123456789abcdef")})  # the other is gone
+    settings.change(app, lambda now: {"pinned_runs": ("fedcba9876543210",)})
+    _put(home, app)
+    assert set(settings.load(app)[0].pinned_runs) == {first, "fedcba9876543210"}
+
+
+def test_app_settings_that_do_not_read_are_not_written_over(made, home, app):
+    first = made[1][0].id
+    settings.change(home, lambda now: {"pinned_runs": (first,)})
+    (app / "settings.json").write_text("{", "utf-8")
+    found = _put(home, app)
+    assert (app / "settings.json").read_text("utf-8") == "{"
+    assert first in found["said"]
+
+
+def test_a_record_has_the_fee_rules_python_shows_unless_they_have_changed_since(made):
+    home, (saved, _) = made
+    run, notes = Archive(home / "runs").load(saved.id), Archive(home / "runs").notes(saved.id)
+    context = service.Context(home=home)
+    shown = service.runs_show(service.RunRequest(id=run.id), context).model_dump(mode="json")["fees"]
+    assert shown and _document(runs.record(run, notes), "run.json")["fees"] == shown
+    run.ledger.meta["rules_key"] = "0123456789ab-r1"
+    assert _document(runs.record(run, notes), "run.json")["fees"] is None
+
+
+def test_the_digest_is_of_every_stock_looked_at_in_the_documented_bytes(made):
+    home, (_, run) = made
+    whole = hashlib.sha256()
+    flag = {None: -1, False: 0, True: 1}
+    verdicts = run.detail.columns[2 : run.detail.columns.index("scored")]
+    for row in run.detail.iter_rows(named=True):
+        flags = [flag[row[name]] for name in [*verdicts, "scored"]]
+        day = (row["date"] - dt.date(1970, 1, 1)).days
+        rank = -1 if row["rank"] is None else row["rank"]
+        whole.update(struct.pack(f"<i16s{len(flags)}bi", day, row["code"].encode(), *flags, rank))
+    about = _document(runs.record(run, Archive(home / "runs").notes(run.id)), "run.json")
+    assert about["detail"] == {"rows": run.detail.height, "sha256": whole.hexdigest()}
+
+
+def test_an_export_of_the_whole_home_takes_its_records_along(made, tmp_path):
+    home, found = made
+    said = export(home, tmp_path / "app", cache=tmp_path / "cache")
+    assert said["runs"]["converted"] == 2
+    assert set(_records(tmp_path / "app")) == {run.id for run in found}
+
+
+def test_an_export_of_an_old_version_leaves_the_records(made, tmp_path):
+    home, _ = made
+    said = export(home, tmp_path / "app", version=1, cache=tmp_path / "cache")
+    assert said["runs"] is None and not (tmp_path / "app" / "runs").exists()
