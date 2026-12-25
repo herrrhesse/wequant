@@ -4,14 +4,14 @@
 
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use wq_core::canonical::digest;
 use wq_core::record::{Exit, Use, parts};
 use wq_service::json::{JsonValue, form_of};
 use wq_service::pyjson::loads;
-use wq_service::runs::Archive;
+use wq_service::runs::{Archive, Seen};
 use wq_service::{Context, app_only};
 use wq_store::{RecordFile, Store};
 
@@ -141,11 +141,14 @@ fn a_file_that_does_not_read_is_named_by_the_list_as_the_others_refuse_it() {
     }
 }
 
-/// The system does not let it be read now: it is there, and neither damaged nor unknown.
+/// The system does not let it be read now: it is there, and neither damaged nor unknown. The list has not shown it
+/// before.
 #[test]
 fn a_run_that_may_not_be_read_is_named_and_refused_as_such() {
     let home = copy("demo", "runs-closed");
-    let id = ids(&home).remove(0);
+    let files = fs::read_dir(home.join("runs")).unwrap();
+    let id = files.map(|file| file.unwrap().path()).min().unwrap();
+    let id = id.file_stem().unwrap().to_str().unwrap().to_string();
     let (page, shown) = while_closed(&path_of(&home, &id), || {
         (call(&context(&home), "runs_list", &json!({})), show(&home, &id))
     });
@@ -163,6 +166,34 @@ fn a_run_that_may_not_be_read_is_named_and_refused_as_such() {
         listed["detail"][0]["code"], code,
         "which runs are pinned is not known: {listed}"
     );
+}
+
+/// Its file is the same, so it does not go from the page while, say, another program copies it: what opens the run
+/// says why it cannot. A clean-up reads every file, and deletes none it cannot read.
+#[test]
+fn a_listed_run_that_may_not_be_read_any_more_stays_in_the_list_and_on_the_disk() {
+    let home = copy("demo", "runs-closed-later");
+    let (archive, seen) = (Archive::new(&home), Seen::new()); // runs_list's own is shared by the tests beside this one
+    let list = || {
+        let found = archive.listed_again(&seen, SystemTime::now()).unwrap();
+        let ids = found.runs.iter().map(|run| run.about.id.clone());
+        (ids.collect::<Vec<_>>(), found.unreadable.len())
+    };
+    fs::write(home.join("settings.json"), r#"{"runs_limit_gb": 0.000001}"#).unwrap(); // and no pins
+    let before = list();
+    let oldest = before.0[0].clone();
+    let (after, shown, cleaned) = while_closed(&path_of(&home, &oldest), || {
+        (
+            list(),
+            show(&home, &oldest),
+            call(&context(&home), "storage_cleanup", &json!({})),
+        )
+    });
+    assert_eq!(after, before);
+    let code = if cfg!(windows) { "file_in_use" } else { "no_access" };
+    assert_eq!(detail(&shown).0, code);
+    assert_eq!(cleaned["runs_removed"], json!(before.0[1..]), "{cleaned}");
+    assert_eq!(list().0, [oldest]);
 }
 
 /// The list reads no table, so a run whose tables are damaged is in it; it is refused once it is opened.

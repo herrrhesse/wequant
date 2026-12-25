@@ -5,12 +5,14 @@
 //! is gone, and only the user removes it: Python's archive answers INTERNAL to every question while it has such a run.
 
 mod compare;
+mod seen;
 
 use std::collections::HashSet;
 use std::fmt::Display;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use indexmap::IndexMap;
@@ -28,6 +30,8 @@ use crate::models::{FeeRule, MetricOut, Warning};
 use crate::pyjson;
 use crate::types::Date;
 
+pub use seen::Seen;
+
 pub const EXTENSION: &str = ".wqrun";
 /// The documents of a record.
 const RUN: &str = "run.json";
@@ -36,7 +40,7 @@ const METRICS: &str = "metrics.json";
 /// No record takes this long to write: a temporary file older than it was left by a crash or a power cut.
 const STALE: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// run.json: what the record says of itself, beside what was run (Summary::inputs).
+/// run.json: what the record says of itself, beside what was run (Record::inputs).
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct About {
     pub id: String,
@@ -109,8 +113,6 @@ struct Metrics {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Summary {
     pub about: About,
-    /// What was run, which decides the results: the id is its digest. Kept exactly: an int may be of any size.
-    pub inputs: Value,
     pub ran: Ran,
     pub strategy_hash: String,
     pub made: Made,
@@ -124,6 +126,8 @@ pub struct Summary {
 #[derive(Debug)]
 pub struct Record {
     pub summary: Summary,
+    /// What was run, which decides the results: the id is its digest. Kept exactly: an int may be of any size.
+    pub inputs: Value,
     file: RecordFile,
 }
 
@@ -167,8 +171,16 @@ impl From<NotWritten> for NotSaved {
 /// more than the system lets a program open at once.
 #[derive(Debug, Default)]
 pub struct Listed {
-    pub runs: Vec<Summary>,
+    pub runs: Vec<Arc<Summary>>,
     pub unreadable: Vec<Unread>,
+}
+
+/// A file of the archive, whatever it holds.
+struct Found {
+    name: String,
+    bytes: u64,
+    /// None where the system does not say.
+    modified: Option<SystemTime>,
 }
 
 /// A file among the records that is not read as one.
@@ -233,13 +245,13 @@ impl Record {
         let summary = Summary {
             strategy_hash: digest(strategy.ok_or_else(|| without("a strategy"))?),
             about,
-            inputs: inputs.clone(),
             ran,
             made,
             metrics,
             bytes: file.bytes(),
         };
-        Ok(Record { summary, file })
+        let inputs = inputs.clone();
+        Ok(Record { summary, inputs, file })
     }
 
     /// The record at path, a file of the archive: its name is the run's id.
@@ -310,7 +322,7 @@ impl Archive {
 
     /// Of all records, those that do not read too.
     pub fn bytes(&self) -> Result<u64, NotRead> {
-        Ok(self.files()?.iter().map(|(_, bytes, _)| bytes).sum())
+        Ok(self.files()?.iter().map(|file| file.bytes).sum())
     }
 
     /// The oldest runs to remove, with their bytes, until the archive is within limit bytes (Listed::over). No record
@@ -322,17 +334,26 @@ impl Archive {
         }
     }
 
-    /// Every record; refused when the folder of them all is not listed.
+    /// Every record, each read from its file; refused when the folder of them all is not listed.
     pub fn listed(&self) -> Result<Listed, NotRead> {
+        self.list(|file| self.read(file))
+    }
+
+    fn read(&self, file: &Found) -> Result<Arc<Summary>, NotRead> {
+        Record::archived(&self.root.join(&file.name)).map(|record| Arc::new(record.summary))
+    }
+
+    /// Every record, as read tells of each file.
+    fn list(&self, mut read: impl FnMut(&Found) -> Result<Arc<Summary>, NotRead>) -> Result<Listed, NotRead> {
         let mut found = Listed::default();
-        for (file, bytes, modified) in self.files()? {
-            match Record::archived(&self.root.join(&file)) {
-                Ok(run) => found.runs.push(run.summary),
+        for file in self.files()? {
+            match read(&file) {
+                Ok(run) => found.runs.push(run),
                 Err(NotRead::Unknown(_)) => {} // deleted meanwhile
                 Err(why) => found.unreadable.push(Unread {
-                    file,
-                    bytes,
-                    modified,
+                    file: file.name,
+                    bytes: file.bytes,
+                    modified: file.modified,
                     why,
                 }),
             }
@@ -393,8 +414,8 @@ impl Archive {
         self.root.join(file_name(id))
     }
 
-    /// The name of each record file, its bytes and when it was written, by name; none without a folder.
-    fn files(&self) -> Result<Vec<(String, u64, Option<SystemTime>)>, NotRead> {
+    /// Each record file, by name; none without a folder.
+    fn files(&self) -> Result<Vec<Found>, NotRead> {
         let listed = fs::read_dir(&self.root).and_then(|items| items.collect::<io::Result<Vec<_>>>());
         let items = match listed {
             Ok(items) => items,
@@ -404,15 +425,15 @@ impl Archive {
         let mut files = Vec::new();
         for item in items {
             let name = item.file_name().to_string_lossy().into_owned();
-            match fs::metadata(item.path()) {
-                Ok(about) if about.is_file() && name.ends_with(EXTENSION) => {
-                    files.push((name, about.len(), about.modified().ok()));
-                }
-                Err(error) if !is_absent(&error) && name.ends_with(EXTENSION) => files.push((name, 0, None)),
-                _ => {}
-            }
+            let (bytes, modified) = match fs::metadata(item.path()) {
+                _ if !name.ends_with(EXTENSION) => continue,
+                Ok(about) if about.is_file() => (about.len(), about.modified().ok()),
+                Err(error) if !is_absent(&error) => (0, None),
+                _ => continue,
+            };
+            files.push(Found { name, bytes, modified });
         }
-        files.sort();
+        files.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(files)
     }
 

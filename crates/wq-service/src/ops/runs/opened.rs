@@ -40,7 +40,7 @@ pub struct Opened {
 impl Opened {
     pub fn of(record: Record) -> Result<Opened, NotRead> {
         let summary = record.summary.clone();
-        let description = summary.inputs.get("description");
+        let description = record.inputs.get("description");
         let backtest = Backtest::as_run(description.expect("a run's strategy is in it"));
         let backtest = backtest.map_err(|error| record.damaged(strategies::refused(error, &[]).message))?;
         let mut warnings = record.warnings()?;
