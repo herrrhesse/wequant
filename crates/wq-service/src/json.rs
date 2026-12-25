@@ -363,4 +363,26 @@ mod tests {
             r#"{"a":3,"b":2}"#
         );
     }
+
+    /// Without serde_json's float_roundtrip (wq-store's Cargo.toml) some of 17 digits are read as the number beside.
+    #[test]
+    fn a_number_is_read_back_to_its_last_bit() {
+        let mut state = 7_u64;
+        let mut random = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            state ^ (state >> 31)
+        };
+        for _ in 0..5000 {
+            let (any, below_1) = (f64::from_bits(random()), (random() >> 11) as f64 / (1_u64 << 53) as f64);
+            for number in [any, below_1].into_iter().filter(|number| number.is_finite()) {
+                let text = serde_json::to_string(&number).unwrap();
+                let JsonValue::Number(read) = JsonValue::parse(&text).unwrap() else {
+                    panic!("{text} is a number");
+                };
+                assert_eq!(read.as_f64().map(f64::to_bits), Some(number.to_bits()), "{text}");
+            }
+        }
+    }
 }

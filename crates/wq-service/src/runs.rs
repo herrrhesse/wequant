@@ -313,8 +313,7 @@ fn unknown(id: &str) -> NotRead {
     NotRead::Unknown(format!("no run {}", repr_str(id)))
 }
 
-/// Read as a saved strategy is: serde_json's reader takes some numbers of 17 digits for the one beside, which gives the
-/// inputs another id, and stops at 128 levels, which a formula can have.
+/// Read as a saved strategy is: serde_json's reader stops at 128 levels, and a formula can have more.
 fn document<T: DeserializeOwned>(file: &RecordFile, name: &str) -> Result<T, NotRead> {
     let text = text(file, name)?;
     let value = pyjson::loads_file(&text).ok_or_else(|| damaged(file, format!("{name} is no JSON")))?;

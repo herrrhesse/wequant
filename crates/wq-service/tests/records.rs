@@ -10,7 +10,7 @@ use wq_service::pyjson::loads;
 use wq_service::runs::{Archive, Record};
 use wq_store::{RecordFile, record_bytes};
 
-/// Every record of the fixture, with what Python has in it, to the last digit: serde_json reads some numbers one off.
+/// Every record of the fixture, with what Python has in it.
 fn records() -> Vec<(Record, Value)> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/library-fixtures/records");
     let listed = Archive::new(&folder).listed().unwrap();
