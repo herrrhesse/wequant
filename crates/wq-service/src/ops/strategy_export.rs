@@ -1,24 +1,20 @@
 //! strategy export (wequant/service/strategy_files.py, wequant/storage/files.py; S4.10): saved strategies as one plain
 //! JSON file, which strategy import and a person read.
 
-use std::path::{Component, Path, PathBuf};
-
 use wq_store::date;
 
 use crate::Context;
-use crate::error::{closed, not_written, usage};
+use crate::error::{closed, usage};
 use crate::files;
 use crate::library::{Entry, Library, NotRead, Version};
 use crate::models::{ErrorBody, ErrorDetail, ExportStrategyRequest, Exported, StrategyMode};
 use crate::operations::Answer;
+use crate::ops::exports::exported;
 use crate::ops::homes::home;
 use crate::ops::strategies::{library, located};
-use crate::paths::joined;
 use crate::pyjson::{self, PyValue};
 use crate::types::{Exit, Loc};
 
-/// Under the data root: the files exports write where no path is given.
-const EXPORTS: &str = "exports";
 /// China Standard Time, which has no daylight saving.
 const SHANGHAI: i64 = 8 * 3600;
 
@@ -35,15 +31,8 @@ pub fn strategy_export(request: ExportStrategyRequest, context: &Context) -> Ans
     let entry = |(k, id): (usize, &&str)| library.whole(id).map_err(|why| not_found(why, k)); // its name, its notes
     let entries = ids.iter().enumerate().map(entry).collect::<Answer<Vec<Entry>>>()?;
     let text = text(&library, &entries, request.history)?;
-    let path = match request.path.as_deref() {
-        None | Some("") => home.join(EXPORTS).join(file_name(&entries, request.history, context)),
-        Some(given) => as_given(given),
-    };
-    files::write(&path, text.as_bytes()).map_err(|error| not_written(&error, vec!["path".into()]))?;
-    Ok(Exported {
-        path: path.display().to_string(),
-        bytes: text.len() as i64,
-    })
+    let name = || file_name(&entries, request.history, context);
+    exported(&home, request.path.as_deref(), name, text.as_bytes())
 }
 
 /// The file's text: one strategy without history as itself, a strategy written as code as its text byte for byte; else
@@ -160,16 +149,6 @@ fn at(k: usize) -> Vec<Loc> {
     vec!["ids".into(), k.into()]
 }
 
-/// A path as Python's Path keeps it: without "." parts and doubled separators.
-fn as_given(path: &str) -> PathBuf {
-    let parts = Path::new(path).components().filter(|part| *part != Component::CurDir);
-    let kept = joined(parts);
-    match kept.as_os_str().is_empty() {
-        true => ".".into(),
-        false => kept,
-    }
-}
-
 /// <name>.json for one strategy without history, else 策略-<today>.json.
 fn file_name(entries: &[Entry], history: bool, context: &Context) -> String {
     match entries {
@@ -178,42 +157,6 @@ fn file_name(entries: &[Entry], history: bool, context: &Context) -> String {
             let now = date::parse_timestamp(&(context.fresh.now)()).expect("the time now reads");
             let today = date::iso((now + SHANGHAI).div_euclid(86_400) as i32);
             format!("策略-{today}.json")
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Each path with str(PurePosixPath(path)), or on Windows str(PureWindowsPath(path)).
-    #[cfg(not(windows))]
-    const PATHS: &[(&str, &str)] = &[
-        ("/a//./b/../x.json", "/a/b/../x.json"),
-        ("./x.json", "x.json"),
-        ("c:x.json", "c:x.json"),
-        ("a/c:x.json/", "a/c:x.json"),
-        ("../x.json", "../x.json"),
-        ("/", "/"),
-        ("./", "."),
-    ];
-    #[cfg(windows)]
-    const PATHS: &[(&str, &str)] = &[
-        (r"C:\a\c:x.json", r"C:\a\c:x.json"),
-        (r"C:/a//./b\..\x.json", r"C:\a\b\..\x.json"),
-        (r".\c:x.json", r".\c:x.json"),
-        (r"a\c:x.json", r"a\c:x.json"),
-        (r"c:x.json", r"c:x.json"),
-        (r"C:.\x.json", r"C:x.json"),
-        (r"\x.json", r"\x.json"),
-        (r"\\server\share\x.json", r"\\server\share\x.json"),
-        (r".\", "."),
-    ];
-
-    #[test]
-    fn a_path_is_kept_as_pythons_path_keeps_it() {
-        for (given, kept) in PATHS {
-            assert_eq!(as_given(given).to_str(), Some(*kept), "{given}"); // Path's == would not tell a//b from a/b
         }
     }
 }

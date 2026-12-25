@@ -1,8 +1,10 @@
-//! runs list | show | report | diff | orders | day | anomalies (wequant/service/runs.py): what the run archive has.
+//! runs list | show | report | diff | orders | day | anomalies (wequant/service/runs.py): what the run archive has. And
+//! pin | delete | export | import (changes).
 //!
 //! A run converted from the Python version answers as it does there, except that it cannot be run again: the App does
 //! not have the data it read (app_only::DIFFERENT_ANSWERS, version_not_kept).
 
+mod changes;
 mod diff;
 mod opened;
 mod orders;
@@ -19,6 +21,8 @@ use wq_core::expr::Value;
 use wq_store::Store;
 use wq_store::date::timestamp;
 
+pub(super) use self::changes::not_saved;
+pub use self::changes::{runs_delete, runs_export, runs_import, runs_pin};
 use self::diff::json_differences;
 use self::opened::{Opened, order_counts};
 use self::orders::{Decided, Names, positions};
@@ -68,7 +72,7 @@ pub fn runs_list(request: RunsListRequest, context: &Context) -> Answer<RunsPage
 pub fn runs_show(request: RunRequest, context: &Context) -> Answer<RunDetail> {
     let (home, _) = home(context)?;
     let refused = |why| located(why, vec!["id".into()]);
-    let run = Opened::of(&Archive::new(&home), &request.id).map_err(refused)?;
+    let run = opened(&home, &request.id)?;
     let row = Around::of(&home)?.row(&run.summary);
     let mut warnings = run.warnings.clone();
     if run.summary.about.fees.is_none() {
@@ -120,7 +124,7 @@ pub fn runs_show(request: RunRequest, context: &Context) -> Answer<RunDetail> {
 pub fn runs_report(request: RunRequest, context: &Context) -> Answer<RunReport> {
     let (home, _) = home(context)?;
     let refused = |why| located(why, vec!["id".into()]);
-    let run = Opened::of(&Archive::new(&home), &request.id).map_err(refused)?;
+    let run = opened(&home, &request.id)?;
     let saved_as = library(&home).saved_as(&run.summary.strategy_hash);
     let delisted = run.delisted().map_err(refused)?;
     Ok(RunReport {
@@ -160,7 +164,7 @@ pub fn runs_diff(request: RunDiffRequest, context: &Context) -> Answer<RunDiff> 
 pub fn runs_orders(request: OrdersRequest, context: &Context) -> Answer<OrdersPage> {
     let (home, _) = home(context)?;
     let refused = |why| located(why, vec!["id".into()]);
-    let run = Opened::of(&Archive::new(&home), &request.id).map_err(refused)?;
+    let run = opened(&home, &request.id)?;
     let decided = Decided::of(&run).map_err(refused)?;
     let code = request.code.as_deref().filter(|code| !code.is_empty());
     let status = request.status.map(OrderStatus::as_str);
@@ -189,7 +193,7 @@ pub fn runs_orders(request: OrdersRequest, context: &Context) -> Answer<OrdersPa
 pub fn runs_day(request: RunDayRequest, context: &Context) -> Answer<RunDay> {
     let (home, _) = home(context)?;
     let refused = |why| located(why, vec!["id".into()]);
-    let run = Opened::of(&Archive::new(&home), &request.id).map_err(refused)?;
+    let run = opened(&home, &request.id)?;
     let date = epoch_days(request.date);
     let Some(day) = run.ledger.daily.iter().find(|day| run.dates[day.row] == date) else {
         let message = format!("{} is not a day of run {}", request.date, request.id);
@@ -218,7 +222,7 @@ pub fn runs_day(request: RunDayRequest, context: &Context) -> Answer<RunDay> {
 pub fn runs_anomalies(request: AnomaliesRequest, context: &Context) -> Answer<AnomaliesPage> {
     let (home, _) = home(context)?;
     let refused = |why| located(why, vec!["id".into()]);
-    let run = Opened::of(&Archive::new(&home), &request.id).map_err(refused)?;
+    let run = opened(&home, &request.id)?;
     let uses = run.uses(&request);
     let window = page(&uses, request.offset, request.limit).iter();
     Ok(AnomaliesPage {
@@ -230,6 +234,12 @@ pub fn runs_anomalies(request: AnomaliesRequest, context: &Context) -> Answer<An
             .collect::<Result<_, _>>()
             .map_err(refused)?,
     })
+}
+
+/// The archived run id, its record checked.
+fn opened(home: &Path, id: &str) -> Answer<Opened> {
+    let run = Archive::new(home).open(id).and_then(Opened::of);
+    run.map_err(|why| located(why, vec!["id".into()]))
 }
 
 /// The rows of a page, none beyond the last.
@@ -337,7 +347,7 @@ fn unreadable_run(found: Unread) -> UnreadableRun {
 }
 
 /// The archive's refusal to read as the service's, at loc.
-fn located(why: NotRead, loc: Vec<Loc>) -> ErrorBody {
+pub(super) fn located(why: NotRead, loc: Vec<Loc>) -> ErrorBody {
     let refused = |code: &str, path: &Path, why: &str, hint: String| {
         let detail = ErrorDetail::new(code, format!("{}: {why}", path.display()), loc.clone());
         let hint = Some(hint);

@@ -15,7 +15,7 @@ use crate::models::{
     Warning,
 };
 use crate::ops::strategies;
-use crate::runs::{Archive, NotRead, Record, Summary};
+use crate::runs::{NotRead, Record, Summary};
 use crate::types::Date;
 
 /// How many uses of anomalous data an answer shows (S2.11).
@@ -38,8 +38,7 @@ pub struct Opened {
 }
 
 impl Opened {
-    pub fn of(archive: &Archive, id: &str) -> Result<Opened, NotRead> {
-        let record = archive.open(id)?;
+    pub fn of(record: Record) -> Result<Opened, NotRead> {
         let summary = record.summary.clone();
         let description = summary.inputs.get("description");
         let backtest = Backtest::as_run(description.expect("a run's strategy is in it"));
@@ -183,6 +182,10 @@ impl Opened {
                 && code.is_none_or(|code| self.codes[used.col] == code)
         });
         found.collect()
+    }
+
+    pub fn record(&self) -> &Record {
+        &self.record
     }
 
     pub fn tables(&self) -> Result<Tables<'_>, NotRead> {

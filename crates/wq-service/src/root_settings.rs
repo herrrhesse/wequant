@@ -3,6 +3,7 @@
 //! versions by their roles (wq_store::roles), so Python's others mean nothing to it: they stay in the file as they are,
 //! and so does what neither knows, such as a setting of a newer WeQuant.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -10,7 +11,9 @@ use std::time::{Duration, Instant};
 use crate::error::Closed;
 use crate::files::{self, NotWritten};
 use crate::lock::{Lock, NotLocked};
+use crate::models::ErrorBody;
 use crate::pyjson::{self, PyValue};
+use crate::runs::is_run_id;
 
 const FILE: &str = "settings.json";
 const LOCK: &str = ".settings.lock";
@@ -21,6 +24,7 @@ const VERSION_IN_USE: &str = "version_in_use";
 /// Every setting, in the order they are written.
 const NAMES: [&str; 5] = [LIMIT, KEEP_VERSIONS, VERSION_IN_USE, "pinned_versions", PINNED_RUNS];
 const DEFAULT_LIMIT: f64 = 2.0;
+const GB: f64 = (1u64 << 30) as f64;
 const TOO_LARGE: &str = "too large";
 /// How long a change waits for another one to end, and between two looks.
 const PATIENCE: Duration = Duration::from_millis(1500);
@@ -44,6 +48,27 @@ pub struct Loaded {
     damaged: bool,
 }
 
+impl Loaded {
+    /// What a clean-up of the run archive goes by: its limit in bytes and the runs that stay. Where one of them is
+    /// written and does not read, why, in Chinese: by its default, runs would go that the user keeps.
+    pub fn retention(&self) -> Result<(u64, HashSet<String>), String> {
+        let unread = |name| self.settings.get(name).and_then(|value| problem(name, value));
+        let why = match self.damaged {
+            true => self.problems.first().map(|problem| problem.hint.clone()),
+            false => unread(LIMIT)
+                .or_else(|| unread(PINNED_RUNS))
+                .map(|problem| problem.hint),
+        };
+        match why {
+            Some(why) => Err(why),
+            None => Ok((
+                self.settings.runs_limit(),
+                self.settings.pinned_runs().into_iter().collect(),
+            )),
+        }
+    }
+}
+
 /// Why a value reads as its default, or is not used.
 pub struct Problem {
     /// As Python says it.
@@ -59,6 +84,8 @@ pub enum NotChanged {
     /// Another program is changing them: StoreLocked's message.
     Locked(String),
     Failed(NotWritten),
+    /// What was to change them no longer may.
+    Refused(ErrorBody),
 }
 
 impl From<Closed> for NotChanged {
@@ -81,8 +108,32 @@ impl Settings {
             .unwrap_or(DEFAULT_LIMIT)
     }
 
+    /// The run archive's size limit in bytes.
+    pub fn runs_limit(&self) -> u64 {
+        (self.runs_limit_gb() * GB) as u64
+    }
+
+    pub fn set_runs_limit_gb(&mut self, limit: f64) {
+        self.set(LIMIT, PyValue::Float(limit));
+    }
+
     pub fn pinned_runs(&self) -> Vec<String> {
         self.get(PINNED_RUNS).and_then(run_ids).unwrap_or_default()
+    }
+
+    /// Pin the run id, or unpin it. Of a list that does not read, the runs it does name stay pinned.
+    pub fn pin_run(&mut self, id: &str, pinned: bool) {
+        let mut runs: Vec<&str> = self.get(PINNED_RUNS).map(run_ids_in).unwrap_or_default();
+        match pinned {
+            true => {
+                runs.push(id);
+                runs.sort_unstable();
+                runs.dedup();
+            }
+            false => runs.retain(|run| *run != id),
+        }
+        let runs = runs.into_iter().map(|run| PyValue::Str(run.to_string())).collect();
+        self.set(PINNED_RUNS, PyValue::List(runs));
     }
 
     fn get(&self, name: &str) -> Option<&PyValue> {
@@ -125,22 +176,29 @@ pub fn load(home: &Path) -> Result<Loaded, Closed> {
     Ok(object(&bytes).unwrap_or_else(|why| Loaded {
         problems: vec![Problem {
             text: format!("{FILE} is not {why}; every setting reads as its default"),
-            hint: format!("{FILE} 读不出来，现在每一项都按默认值；下次保存设置时，原来的文件会改名保留，不会被覆盖"),
+            hint: format!("{FILE} 读不出来，现在每一项都按默认值，也不清理回测存档；下次保存设置时，原来的文件会改名保留，上限和保留的回测存档都要重新设置"),
         }],
         damaged: true,
         ..Loaded::default()
     }))
 }
 
-/// Write home's settings with the limit given, or as they are. A file that is no JSON object is kept beside the new
-/// one (files::Prepared::put_beside_damaged): what the user pinned may still be read in it.
-pub fn change(home: &Path, runs_limit_gb: Option<f64>, now: &str) -> Result<(), NotChanged> {
+/// Write home's settings as change leaves them. A file that is no JSON object is kept beside the new one
+/// (files::Prepared::put_beside_damaged): what the user pinned may still be read in it. The new one has no limit until
+/// the user sets it, so that no run goes that was pinned. Nothing is written where change refuses: it is called under
+/// the lock, so what a clean-up deletes is gone by then.
+pub fn change(
+    home: &Path,
+    now: &str,
+    change: impl FnOnce(&mut Settings) -> Result<(), ErrorBody>,
+) -> Result<(), NotChanged> {
     load(home)?; // refused before a lock file is made
     let _lock = lock(home, now)?;
     let mut found = load(home)?;
-    if let Some(limit) = runs_limit_gb {
-        found.settings.set(LIMIT, PyValue::Float(limit));
+    if found.damaged {
+        found.settings.set(LIMIT, PyValue::Null); // unless change sets it
     }
+    change(&mut found.settings).map_err(NotChanged::Refused)?;
     let prepared = files::prepare(&home.join(FILE), found.settings.text().as_bytes())?;
     match found.damaged {
         true => prepared.put_beside_damaged()?,
@@ -149,8 +207,9 @@ pub fn change(home: &Path, runs_limit_gb: Option<f64>, now: &str) -> Result<(), 
     Ok(())
 }
 
-/// The settings' own lock, not the data's: an update that runs for minutes stops no setting from being saved.
-fn lock(home: &Path, now: &str) -> Result<Lock, NotChanged> {
+/// The settings' own lock, not the data's: an update that runs for minutes stops no setting from being saved. While it
+/// is held no run is pinned or unpinned.
+pub fn lock(home: &Path, now: &str) -> Result<Lock, NotChanged> {
     let path = home.join(LOCK);
     files::make_folder(home).map_err(|error| files::not_written(&path, files::folder_failure(error)))?;
     let until = Instant::now() + PATIENCE;
@@ -187,21 +246,27 @@ fn object(bytes: &[u8]) -> Result<Loaded, String> {
 fn problem(key: &str, value: &PyValue) -> Option<Problem> {
     let (what, default, hint) = match key {
         LIMIT => match limit(value).err()? {
+            what if matches!(value, PyValue::Null) => (
+                what,
+                "2.0",
+                "原来的 settings.json 读不出来，已经改名保留，上限和保留的回测存档都要重新设置：请先把要留的回测重新保留，再设置一次上限；\
+                 在那以前不清理回测存档",
+            ),
             what @ TOO_LARGE => (
                 what,
                 "2.0",
-                "回测存档上限（runs_limit_gb）太大了，现在按 2 GB 算：请重新设置上限",
+                "回测存档上限（runs_limit_gb）太大了，现在按 2 GB 算，也不清理回测存档：请重新设置上限",
             ),
             what => (
                 what,
                 "2.0",
-                "回测存档上限（runs_limit_gb）不是大于 0 的数，现在按 2 GB 算：请重新设置上限",
+                "回测存档上限（runs_limit_gb）不是大于 0 的数，现在按 2 GB 算，也不清理回测存档：请重新设置上限",
             ),
         },
         PINNED_RUNS if run_ids(value).is_none() => (
             "not a list of run ids",
             "()",
-            "保留的回测存档（pinned_runs）写得不对，现在当作一个都没有保留；原来写的内容还在 settings.json 里",
+            "保留的回测存档（pinned_runs）写得不对，现在当作一个都没有保留，也不清理回测存档；原来写的内容还在 settings.json 里",
         ),
         _ if NAMES.contains(&key) => return None,
         _ => {
@@ -234,15 +299,19 @@ fn limit(value: &PyValue) -> Result<f64, &'static str> {
     }
 }
 
-/// A list of runs' ids: 16 lowercase hexadecimal digits each.
+/// A list of runs' ids and nothing else.
 fn run_ids(value: &PyValue) -> Option<Vec<String>> {
-    let is_id = |id: &str| id.len() == 16 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
     let PyValue::List(items) = value else { return None };
-    items
-        .iter()
-        .map(|item| match item {
-            PyValue::Str(id) if is_id(id) => Some(id.clone()),
-            _ => None,
-        })
-        .collect()
+    let ids = run_ids_in(value);
+    (ids.len() == items.len()).then(|| ids.into_iter().map(str::to_string).collect())
+}
+
+/// The runs' ids in a list, whatever else it has.
+fn run_ids_in(value: &PyValue) -> Vec<&str> {
+    let PyValue::List(items) = value else { return Vec::new() };
+    let ids = items.iter().filter_map(|item| match item {
+        PyValue::Str(id) if is_run_id(id) => Some(id.as_str()),
+        _ => None,
+    });
+    ids.collect()
 }

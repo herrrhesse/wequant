@@ -72,6 +72,10 @@ PORTED = (
     "runs_orders",
     "runs_day",
     "runs_anomalies",
+    "runs_pin",
+    "runs_delete",
+    "runs_export",
+    "runs_import",
     "pools_list",
     "pools_show",
     "pools_save",
@@ -283,6 +287,16 @@ def cases() -> list[Case]:
     found += _formula_cases()
     found += [Case("nothing", b"{}"), Case("data_check", b'{"anything": 1}', UNTYPED)]
     found += [  # refused only: an accepted body would run the operation, which writes the user's settings or data
+        *(
+            Case(operation, body)
+            for operation, bodies in (
+                ("runs_pin", (b"{}", b'{"id": 1}', b'{"id": "r", "pinned": "maybe"}', b'{"id": "r", "pinned": null}')),
+                ("runs_delete", (b"{}", b'{"id": null}', b'{"id": "r", "x": 1}')),
+                ("runs_export", (b"{}", b'{"id": "r", "path": 5}')),
+                ("runs_import", (b"{}", b'{"path": 5}', b'{"path": "x", "id": "r"}')),
+            )
+            for body in bodies
+        ),
         Case("setup_status", b'{"x": 1}'),
         Case("setup_save", b'{"years": 2}'),
         Case("setup_save", b'{"source": "web", "job_id": "x"}'),

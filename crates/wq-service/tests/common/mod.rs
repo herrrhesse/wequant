@@ -7,7 +7,7 @@ pub mod market;
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
 use serde_json::Value;
 use wq_core::record::{Frames, Tables};
@@ -124,10 +124,10 @@ fn is_lock(name: &str) -> bool {
 pub const A_DATA_FILE: &str = "axis/calendar.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.bin";
 
 /// An operation's answer without the fields whose value is the App's own (app_only::DIFFERENT_FIELDS), everything else as
-/// it was written; settings_update answers as settings_show, whose problem_hints only the App has.
+/// it was written; settings_update and runs_pin answer as settings_show, whose problem_hints only the App has.
 pub fn shared(operation: &str, answer: &str) -> String {
     let operation = match operation {
-        "settings_update" => "settings_show",
+        "settings_update" | "runs_pin" => "settings_show",
         other => other,
     };
     let listed = app_only::DIFFERENT_FIELDS.iter().filter(|(o, ..)| *o == operation);
@@ -144,6 +144,30 @@ pub fn shared(operation: &str, answer: &str) -> String {
         value.as_object_mut().unwrap().shift_remove(field);
     }
     value.to_json()
+}
+
+/// The changes of the runs in a copy of the demo home, one after another (tools/diff/run_fixtures.py, changes): each
+/// request, the App's answer, and the one it must give, which is Python's or marked differs. And the copy after them,
+/// with the text Python leaves in its settings.
+pub fn changed(test: &str) -> (Vec<(Value, String, String)>, PathBuf, String) {
+    let home = copy("demo", test);
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/library-fixtures/run-changes.json");
+    let changes: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let text = |value: &Value| placed(value.as_str().unwrap(), &home, MAIN_SEPARATOR);
+    let context = Context {
+        home: Some(home.clone()),
+        ..Context::default()
+    };
+    let steps = changes["steps"].as_array().unwrap().iter().map(|step| {
+        let operation = step["operation"].as_str().unwrap();
+        let (answer, _) = call_body(&context, operation, text(&step["body"]).as_bytes());
+        (step.clone(), answer, text(&step["answer"]))
+    });
+    (
+        steps.collect(),
+        home.clone(),
+        changes["settings"].as_str().unwrap().to_string(),
+    )
 }
 
 /// text, JSON of a fixture, with home's path for each {home}, and separator for each `/` of the path that goes on from

@@ -130,7 +130,7 @@ LONG_BREAK = tuple(dt.date(2006, 6, day) for day in range(3, 31))
 
 def write(out: Path) -> None:
     """Write the fixture into out: homes/<name>/ (App data roots), records/ (what is in their runs, run_fixtures),
-    cases.json, writes.json, pastes.json, listing.json and words.json."""
+    cases.json, writes.json, run-changes.json, pastes.json, listing.json and words.json."""
     with tempfile.TemporaryDirectory(prefix="wq-library-fixture-", ignore_cleanup_errors=True) as scratch:
         scratch = Path(scratch)
         cases = []
@@ -256,7 +256,11 @@ def write(out: Path) -> None:
             with appfmt.writing(out / "homes" / name):
                 runs.put(home, out / "homes" / name)
             cases += _run_cases(name, home)
+        run_fixtures.limit({name: out / "homes" / name for name in with_runs})
+        shutil.copytree(demo, scratch / "changed")
+        changes = _run_changes("demo", scratch / "changed")
         gc.collect()
+    (out / "run-changes.json").write_text(json.dumps(changes, indent=1, ensure_ascii=False), "utf-8", newline="\n")
     writes = json.dumps(library_writes.rows(), indent=1, ensure_ascii=False)
     (out / "writes.json").write_text(writes + "\n", "utf-8", newline="\n")
     (out / "pastes.json").write_text(pool_fixtures.written() + "\n", "utf-8", newline="\n")
@@ -621,20 +625,30 @@ def _mended(home: str, root: Path, requests: list[tuple[str, dict]]) -> list[dic
 
 def _run_cases(home: str, root: Path) -> list[dict]:
     """Python's answers about its runs, or as the App must give them once the runs are converted."""
-    found = []
-    for case in _asked(run_fixtures.asked(root)):
-        python = _python(case, root)
-        if json.loads(python).get("name") == "INTERNAL":
-            with run_fixtures.mended():
-                found += _cases(home, root, [case], differs="INTERNAL")
-            continue
-        if run_fixtures.beyond_64_bits(case.operation, json.loads(python)):
-            refusal = _refusal("out_of_range", BEYOND_TEXT, ["strategy", "top_n"], RUN_BEYOND_HINT, complete=False)
-            found.append(_row(case, refusal, "out_of_range", home))
-            continue
-        answer = _with(python, lambda value, case=case: run_fixtures.of_the_app(case.operation, value, root))
-        found.append(_row(case, answer, "version_not_kept" if answer != python else None, home))
-    return found
+    return [_run_case(case, home, root) for case in _asked(run_fixtures.asked(root))]
+
+
+def _run_case(case: Case, home: str, root: Path) -> dict:
+    python = _python(case, root)
+    if json.loads(python).get("name") == "INTERNAL":
+        with run_fixtures.mended():
+            return _row(case, _python(case, root), "INTERNAL", home)
+    if run_fixtures.beyond_64_bits(case.operation, json.loads(python)):
+        refusal = _refusal("out_of_range", BEYOND_TEXT, ["strategy", "top_n"], RUN_BEYOND_HINT, complete=False)
+        return _row(case, refusal, "out_of_range", home)
+    answer = _with(python, lambda value: run_fixtures.of_the_app(case.operation, value, root))
+    return _row(case, answer, "version_not_kept" if answer != python else None, home)
+
+
+def _run_changes(home: str, root: Path) -> dict:
+    """What changes the runs of the data root root, a copy of home: each request with Python's answer, or as the App
+    must give it, and its settings after them all."""
+    steps = []
+    for operation, body in run_fixtures.changes(root):
+        at_root = {key: value.replace("{home}", str(root)) if key == "path" else value for key, value in body.items()}
+        step = _run_case(_ask(operation, at_root), home, root)
+        steps.append(step | {"body": _ask(operation, body).body.decode()})
+    return {"steps": steps, "settings": (root / "settings.json").read_text("utf-8")}
 
 
 # The damaged home: each strategy id or pool id, what the App finds, and what its twin holds instead.

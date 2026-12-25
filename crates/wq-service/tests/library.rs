@@ -191,8 +191,12 @@ fn values(operation: &str, field: &str) -> Vec<(Value, Value)> {
 
 #[test]
 fn every_field_listed_as_different_differs_somewhere() {
+    let (changes, ..) = common::changed("library-fields");
     for (operation, field, _) in app_only::DIFFERENT_FIELDS {
-        let differs = values(operation, field).iter().any(|(rust, python)| rust != python);
+        let of = |text: &str| serde_json::from_str::<Value>(text).unwrap().get(field).cloned();
+        let mut asked = changes.iter().filter(|(step, ..)| step["operation"] == *operation);
+        let differs = asked.any(|(_, rust, python)| of(rust) != of(python))
+            || values(operation, field).iter().any(|(rust, python)| rust != python);
         assert!(differs, "{operation}.{field}");
     }
 }
