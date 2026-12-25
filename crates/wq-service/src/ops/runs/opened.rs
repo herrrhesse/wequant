@@ -7,10 +7,13 @@ use wq_core::account::{Ledger, Order, Status};
 use wq_core::analytics::{BadRecords, Records, Span, daily_view, period_view};
 use wq_core::backtest::Backtest;
 use wq_core::backtest::anomalies::{counted, used};
-use wq_core::record::Use;
+use wq_core::record::{Tables, Use};
 use wq_store::date::iso;
 
-use crate::models::{AnomalyUse, DailyRow, DataAnomaly, DelistedRow, LevelCounts, OrderCounts, PeriodRow, Warning};
+use crate::models::{
+    AnomaliesRequest, AnomalyUse, Channel, DailyRow, DataAnomaly, DelistedRow, LevelCounts, OrderCounts, PeriodRow,
+    Warning,
+};
 use crate::ops::strategies;
 use crate::runs::{Archive, NotRead, Record, Summary};
 use crate::types::Date;
@@ -25,10 +28,11 @@ pub struct Opened {
     pub ledger: Ledger,
     /// The engine's warnings, then the service's.
     pub warnings: Vec<Warning>,
-    pub decision_days: usize,
+    /// The days something was decided on, as rows of dates.
+    pub decision_days: Vec<usize>,
+    pub dates: Vec<i32>,
+    pub codes: Vec<String>,
     record: Record,
-    dates: Vec<i32>,
-    codes: Vec<String>,
     benchmark: Option<Vec<f64>>,
     uses: Vec<Use>,
 }
@@ -50,7 +54,7 @@ impl Opened {
             ledger: tables.ledger().map_err(refused)?,
             benchmark: tables.benchmark().map_err(refused)?,
             uses: tables.anomalies().map_err(refused)?,
-            decision_days: days.len(),
+            decision_days: days,
             dates: tables.dates,
             codes: tables.codes,
             summary,
@@ -116,7 +120,7 @@ impl Opened {
         }))
     }
 
-    fn anomaly_use(&self, used: &Use) -> Result<AnomalyUse, NotRead> {
+    pub fn anomaly_use(&self, used: &Use) -> Result<AnomalyUse, NotRead> {
         let text = |name: &Option<wq_core::record::Name>| name.as_ref().map(ToString::to_string);
         Ok(AnomalyUse {
             date: self.date(self.dates[used.row])?,
@@ -170,6 +174,30 @@ impl Opened {
         Ok(periods.into_iter().map(row).collect())
     }
 
+    /// The uses of anomalous data the filters let through, in the record's order.
+    pub fn uses(&self, asked: &AnomaliesRequest) -> Vec<&Use> {
+        let channel = asked.channel.map(Channel::as_str);
+        let code = asked.code.as_deref().filter(|code| !code.is_empty());
+        let found = self.uses.iter().filter(|used| {
+            channel.is_none_or(|channel| *used.channel == *channel)
+                && code.is_none_or(|code| self.codes[used.col] == code)
+        });
+        found.collect()
+    }
+
+    pub fn tables(&self) -> Result<Tables<'_>, NotRead> {
+        self.record.tables()
+    }
+
+    /// Why a table does not read.
+    pub fn not_read(&self, error: wq_store::Error) -> NotRead {
+        self.record.not_read(error)
+    }
+
+    pub fn damaged(&self, why: String) -> NotRead {
+        self.record.damaged(why)
+    }
+
     fn records(&self) -> Records<'_> {
         Records {
             dates: &self.dates,
@@ -178,12 +206,12 @@ impl Opened {
         }
     }
 
-    fn date(&self, days: i32) -> Result<Date, NotRead> {
+    pub fn date(&self, days: i32) -> Result<Date, NotRead> {
         Date::parse(&iso(days)).ok_or_else(|| self.record.damaged(format!("its day {days} is no date")))
     }
 
     /// The choice a name of the record stands for.
-    fn choice<'de, T: Deserialize<'de>>(&self, name: &'de str) -> Result<T, NotRead> {
+    pub fn choice<'de, T: Deserialize<'de>>(&self, name: &'de str) -> Result<T, NotRead> {
         T::deserialize(name.into_deserializer()).map_err(|why: Mismatch| self.record.damaged(why))
     }
 }

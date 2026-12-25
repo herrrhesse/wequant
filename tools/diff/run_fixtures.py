@@ -8,6 +8,7 @@ one with a warning of the service's.
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -16,9 +17,11 @@ import polars as pl
 
 from wequant import service
 from wequant.account.execution import DELISTING
+from wequant.backtest.anomalies import CHANNELS
 from wequant.data.store import Store
 from wequant.runs import Archive, Run
 from wequant.runs.archive import RUNS
+from wequant.runs.causes import CAUSES, with_causes
 from wequant.runs.record import PROVENANCE
 from wequant.storage import settings
 
@@ -63,6 +66,7 @@ ONLY_PYTHON = {  # one for each of the App's limits (wq_core::account::execution
 MARKET |= {name: MARKET["market"] | changes for name, changes in ONLY_PYTHON.items()}
 FORMS = {"demo": DEMO, "leavers": LEAVERS, "csi300": MARKET}
 TIMES = [f"2025-12-{day:02d}T0{day % 7}:30:00+00:00" for day in (3, 1, 9, 5, 7, 2, 8, 4, 6, 6, 6)]  # some at once
+UNSEEN = {"exit_slots", "unrecorded"}  # tested by hand in wq-core (backtest::causes)
 UNKNOWN = ["0123456789abcdef", "../strategies"]
 
 KINDS = {"filled", "partial", "rejected", "cash", "lot", "no_bar", "limit_up", "write_down", "exit", "target", "backup"}
@@ -113,8 +117,49 @@ def asked(home: Path) -> list[tuple[str, dict]]:
     pages += [{"strategy_hash": first.strategy_hash, "limit": 1}, {"strategy_hash": "0" * 16}]
     found = [("runs_list", page) for page in pages]
     found += [(operation, {"id": id}) for operation in ("runs_show", "runs_report") for id in [*ids, *UNKNOWN]]
+    found += _parts(home, ids)
     pairs = [*zip(ids, [*ids[1:], ids[0]]), *((ids[0], id) for id in (ids[0], *UNKNOWN)), tuple(UNKNOWN)]
     return found + [("runs_diff", {"a": a, "b": b}) for a, b in pairs]
+
+
+def _parts(home: Path, ids: list[str]) -> list[tuple[str, dict]]:
+    """Requests for each run's orders, all of them; its first and last day and one of every kind; its uses of anomalous
+    data; and for filters, of the run with the most orders."""
+    archive, found, causes = Archive(home / RUNS), [], set()
+    orders = {id: with_causes(archive.load(id)) for id in ids}
+    for id, placed in orders.items():
+        run = archive.load(id)
+        found += [("runs_orders", {"id": id, "limit": 500, "offset": n}) for n in range(0, placed.height + 1, 500)]
+        found += [("runs_day", {"id": id, "date": day.isoformat()}) for day in _days(run, placed)]
+        found.append(("runs_anomalies", {"id": id}))
+        causes |= set(placed["cause"])
+    if home.name == "demo" and (missing := set(CAUSES) - UNSEEN - causes):
+        raise AssertionError(f"no order was placed for {sorted(missing)}")
+    most = max(ids, key=lambda id: orders[id].height)
+    code, days = orders[most]["code"][0], orders[most]["date"].unique().sort()
+    span = {"start": days[1].isoformat(), "end": days[len(days) // 2].isoformat()}
+    asked = [{"code": code}, {"code": ""}, {"status": "rejected"}, {"side": "sell", "limit": 7, "offset": 7}, span]
+    asked += [span | {"code": code, "side": "buy", "status": "filled"}, {"code": "600000.XX"}, {"offset": 10**6}]
+    found += [("runs_orders", {"id": most} | one) for one in asked]
+    found += [("runs_day", {"id": most, "date": day}) for day in ("2023-06-03", "1999-01-04", "2100-01-04")]
+    used = max(ids, key=lambda id: archive.load(id).anomalies.height)
+    uses = archive.load(used).anomalies
+    asked = [{"channel": channel} for channel in CHANNELS] + [{"limit": 1, "offset": 1}, {"code": ""}, {"code": code}]
+    asked += [{"code": uses["code"][0], "channel": uses["channel"][0]}] if uses.height else []
+    found += [("runs_anomalies", {"id": used} | one) for one in asked]
+    found += [("runs_day", {"id": id, "date": "2024-09-02"}) for id in UNKNOWN]
+    return found + [(operation, {"id": id}) for operation in ("runs_orders", "runs_anomalies") for id in UNKNOWN]
+
+
+def _days(run: Run, placed: pl.DataFrame) -> list[dt.date]:
+    """The run's base day and last day, the first day of an order of each cause and the first of each kind of decision
+    about a stock."""
+    kinds = run.detail.filter(pl.col("held") | (pl.col("action") != "none")).unique(
+        ["action", "sell_kind"], keep="first"
+    )
+    firsts = [placed.unique("cause", keep="first")["date"], kinds["date"], run.picks["date"].head(1)]
+    ends = [run.ledger.daily["date"][0], run.ledger.daily["date"][-1]]
+    return sorted({*ends, *(day for column in firsts for day in column)})
 
 
 def of_the_app(operation: str, answer: dict, home: Path) -> None:

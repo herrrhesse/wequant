@@ -70,7 +70,7 @@ pub const ERROR_CODES: &[(&str, &str)] = &[
     ),
     (
         "saved_by_newer",
-        "a run's record that a newer WeQuant wrote (runs_list's unreadable, runs_show, _report and _diff): it is sound \
+        "a run's record that a newer WeQuant wrote (runs_list's unreadable, and all that open one): it is sound \
          and reads once the App is updated, so a page must tell it from a damaged one (bad_file), which it offers to \
          delete",
     ),
@@ -713,7 +713,7 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     (
         "bad_file",
         "a run that does not read (a file damaged or missing, another run than its folder says) fails Python's runs \
-         list whichever is asked for, and its runs show, report and diff (INTERNAL): the App lists the others and \
+         list whichever is asked for, and all that open it (INTERNAL): the App lists the others and \
          names it (FIELDS, unreadable), and refuses it with bad_file, with bad_name where the file has another run \
          than its name says, or with no_access or file_in_use where the system does not let it be read",
     ),
@@ -892,6 +892,11 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
         "a backtest whose account is worth exactly 0 one day (all its cash spent, its last holding delisted without a \
          recovery) fails Python: the App gives its result, -100% in all, and counts every later day's return, turnover \
          and share in stocks as 0 (wq_core::analytics)",
+    ),
+    (
+        "INTERNAL",
+        "runs orders and runs day where the manifest or the list of stocks does not read fail Python: the App answers \
+         without the stocks' names (name is null), which is all these take from the data",
     ),
     (
         "INTERNAL",
