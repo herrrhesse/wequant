@@ -381,8 +381,8 @@ fn is_id(id: &str) -> bool {
     id.len() == 16 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// Read as a saved strategy is: serde_json's reader takes some numbers of 17 digits for the one beside, which gives the
-/// inputs another id, and stops at 128 levels, which a formula can have.
+/// Read as a saved strategy is: serde_json's reader rounds an int beyond 64 bits, which gives the inputs another id,
+/// and stops at 128 levels, which a formula can go beyond.
 fn json(file: &RecordFile, name: &str) -> Result<Value, NotRead> {
     let text = text(file, name)?;
     let value = pyjson::loads_file(&text).ok_or_else(|| damaged(file, format!("{name} is no JSON")))?;
