@@ -568,7 +568,7 @@ test("版本历史 and 存储 with a number of versions to keep: said with the n
 });
 
 test("存储: what is wrong in the settings is said, a line for each, until a save answers without it; typing the limit it reads as now is saved then, not otherwise", async ({ page }) => {
-  const wrong = ["settings.json 里的“later”不是设置项，没有用到；保存设置时会原样留着", "回测存档上限（runs_limit_gb）不是大于 0 的数，现在按 2 GB 算：请重新设置上限"];
+  const wrong = ["settings.json 里的“later”不是设置项，没有用到；保存设置时会原样留着", "回测存档上限（runs_limit_gb）不是大于 0 的数，现在按 2 GB 算，也不清理回测存档：请重新设置上限"];
   let hints: string[] | undefined = wrong;
   await changed(page, "settings_show", () => ({ runs_limit_gb: 2, ...(hints && { problem_hints: hints }) }));
   const updates: unknown[] = [];
@@ -585,17 +585,58 @@ test("存储: what is wrong in the settings is said, a line for each, until a sa
   // Only looked at: nothing is saved.
   await limit.click();
   await limit.press("Tab");
+  await page.evaluate(() => fetch("api/token")); // a save would have been sent before this
+  expect(updates).toEqual([]);
+  await expect(said.locator("span")).toHaveText(wrong);
   await limit.fill("2");
   await limit.press("Tab");
   await expect(said).toHaveCount(0);
   expect(updates).toEqual([{ runs_limit_gb: 2 }]);
-  // Nothing wrong: the same number is no change.
+  // Enter alone, on the number it reads as, says that it is meant; with nothing wrong, it is no change, nor is the
+  // same number typed.
+  hints = wrong;
+  await page.reload();
+  await expect(said.locator("span")).toHaveText(wrong);
+  await limit.press("Enter");
+  await expect(said).toHaveCount(0);
+  expect(updates.splice(0, 1)).toEqual([{ runs_limit_gb: 2 }]);
+  await limit.press("Enter");
   await limit.fill("2.0");
   await limit.press("Tab");
   await expect(limit).toHaveValue("2");
   await limit.fill("3");
   await limit.press("Tab");
   await expect.poll(() => updates).toEqual([{ runs_limit_gb: 2 }, { runs_limit_gb: 3 }]);
+});
+
+test("存储 in the app: how far the backtests are over their limit, and what will go; why none goes instead, once; the Python version's card is as it was", async ({ page }) => {
+  await asApp(page);
+  const [MB, GB] = [2 ** 20, 2 ** 30];
+  let usage: object = {};
+  await changed(page, "storage_usage", () => ({ runs_limit: 2 * GB, ...usage }));
+  const card = region(page, "存储");
+  const note = card.getByRole("note", { name: "回测存档的清理" });
+  const says = async (now: object, text: string | null) => {
+    usage = now;
+    await page.goto("#/data");
+    await page.reload();
+    await expect(card.getByText("回测存档", { exact: true })).toBeVisible();
+    await (text === null ? expect(note).toHaveCount(0) : expect(note).toHaveText(text));
+  };
+  const rest = "可以提高上限、取消几条保留，或者删掉坏了的记录。";
+  await says({ runs: 2 * GB, free_runs: 0 }, null);
+  await says({ runs: 2 * GB + 300 * MB, free_runs: 310 * MB }, "回测存档超过上限 300.0 MB，下次保存回测时会从最旧的删起，保留的不删。");
+  await says({ runs: 2 * GB + 300 * MB, free_runs: 299 * MB }, `回测存档超过上限 300.0 MB，下次保存回测时会从最旧的删起。保留的和读不出来的不会自动删，删完其他的还会超过；${rest}`);
+  await says({ runs: 2 * GB + 300 * MB, free_runs: 0 }, `回测存档超过上限 300.0 MB。剩下的都是保留的和读不出来的，不会自动删；${rest}`);
+  const why = "〔后端〕设置读不出来，不清理回测存档";
+  await says({ runs: 2 * GB + 300 * MB, free_runs: 0, runs_kept: why }, why);
+  // Where it is among what is wrong in the settings already, it is not said again.
+  await changed(page, "settings_show", () => ({ keep_versions: null, problem_hints: [why] }));
+  await says({ runs: 2 * GB + 300 * MB, free_runs: 0, runs_kept: why }, null);
+  await expect(card.getByText(why)).toHaveCount(1);
+  await page.unroute("**/api/settings_show");
+  await asPython(page);
+  await says({ runs: 2 * GB + 300 * MB, free_runs: 310 * MB }, null);
 });
 
 test("存储 with no number of versions to keep (null, the App): no box for a number, nothing said of pinned ones; the archive limit stays", async ({ page }) => {

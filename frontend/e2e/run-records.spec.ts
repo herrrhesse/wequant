@@ -3,11 +3,11 @@
 // is posed. runs-rust.spec.ts has the app's own answers.
 import type { APIRequestContext, Page } from "@playwright/test";
 import { asApp } from "./backend";
-import { expect, test, withApi } from "./fixtures";
+import { expect, rust, test, withApi } from "./fixtures";
 import { replay } from "./replayJobs";
 
 test.skip(!withApi, "needs the API");
-test.use({ allowConsole: [/status of 500/] });
+test.use({ allowConsole: [/status of (404|500)/] });
 
 const ask = async <T>(request: APIRequestContext, op: string, data: object) => (await (await request.post(`api/${op}`, { data })).json()) as T;
 
@@ -212,4 +212,80 @@ test("records that do not read are listed by size and file, with the day only wh
   await expect(records).not.toContainText("还没有回测过");
   // Nothing of a long name is cut off in a narrow window.
   expect(await records.locator("details").evaluate((x) => [x, ...x.querySelectorAll("*")].every((y) => y.scrollWidth <= y.clientWidth + 1 || getComputedStyle(y).display === "inline"))).toBe(true);
+});
+
+test("of the records that do not read only a damaged one known by its id can be deleted; asked with its file's name where the day is not known", async ({ page }) => {
+  const id = "0123456789abcdef";
+  const codes = ["saved_by_newer", "bad_name", "no_access", "file_in_use", "hash_mismatch", "a_later_code"];
+  let unreadable: object[] = [
+    ...codes.map((code) => ({ file: `${code}.wqrun`, id, code, bytes: 900, modified_at: null, hint: `〔${code}〕` })),
+    { file: "no-id.wqrun", id: null, code: "bad_file", bytes: 900, modified_at: null, hint: "坏了" },
+    { file: `${id}.wqrun`, id, code: "bad_file", bytes: 900, modified_at: null, hint: "这个文件坏了" },
+  ];
+  await listed(page, (list) => ({ ...list, unreadable }));
+  const deleted: unknown[] = [];
+  await page.route("**/api/runs_delete", async (route) => {
+    deleted.push(route.request().postDataJSON());
+    unreadable = unreadable.slice(0, -1);
+    await route.fulfill({ json: { id, bytes: 900 } });
+  });
+  await page.goto("#/backtest");
+  const block = page.getByRole("region", { name: "运行记录" }).locator("details");
+  await block.locator("summary").click();
+  await expect(block.getByRole("listitem")).toHaveCount(8);
+  const button = block.getByRole("button", { name: "删除" });
+  await expect(button).toHaveCount(1);
+  await expect(block.getByRole("listitem").last().getByRole("button")).toHaveCount(1);
+  const asked: string[] = [];
+  page.once("dialog", (d) => (asked.push(d.message()), void d.dismiss()));
+  await button.click();
+  await expect.poll(() => asked).toEqual([`删除回测记录 ${id}.wqrun？这个文件坏了。删除后不能恢复。`]);
+  expect(deleted).toEqual([]);
+  page.once("dialog", (d) => void d.accept());
+  await button.click();
+  await expect(block.locator("summary")).toHaveText("有 7 条记录读不出来");
+  expect(deleted).toEqual([{ id }]);
+  await expect(button).toHaveCount(0);
+});
+
+test("保留 in the app keeps the record and not its data, which is said where it could be run again; a refusal is said as one, and the list is read again", async ({ page, request }) => {
+  const { run } = await runOf(request, 14, false);
+  const list = page.getByRole("region", { name: "运行记录" });
+  const row = list.locator("tbody tr[aria-selected=true]");
+  let pinned = false;
+  const pose = async () => {
+    await listed(page, (l) => ({ ...l, rows: l.rows.map((r) => ({ ...r, rerunnable: true, pinned: pinned && r.id === run })) }));
+    await page.route("**/api/runs_pin", async (route) => {
+      ({ pinned } = route.request().postDataJSON() as { pinned: boolean });
+      await route.fulfill({ json: { runs_limit_gb: 2, keep_versions: null, version_in_use: null, pinned_versions: [], pinned_runs: [], problems: [] } });
+    });
+  };
+  await pose();
+  await page.goto(`#/backtest?run=${run}`);
+  if (!rust) {
+    await row.getByRole("button", { name: "保留" }).click();
+    await expect(list.getByRole("status")).toHaveText("已保留");
+  }
+  await page.unrouteAll();
+  pinned = false;
+  await asApp(page);
+  await pose();
+  // The folder is counted, which can take a while, only when the settings have something wrong.
+  const counted: string[] = [];
+  page.on("request", (r) => r.url().endsWith("/api/storage_usage") && counted.push(r.url()));
+  await page.reload();
+  await row.getByRole("button", { name: "保留" }).click();
+  await expect(list.getByRole("status")).toHaveText("已保留：不会被自动清理。它用的数据版本以后清掉了，仍然能看，不能重跑核对。");
+  await row.getByRole("button", { name: "已保留" }).click();
+  await expect(list.getByRole("status")).toHaveText("已取消保留");
+  expect(counted).toEqual([]);
+  // Deleted in another window meanwhile: said, without the words of what was done before, and it is not listed any more.
+  await page.unroute("**/api/runs_list");
+  await listed(page, (l) => ({ ...l, rows: l.rows.filter((r) => r.id !== run) }));
+  await page.route("**/api/runs_export", (route) => route.fulfill({ status: 404, json: { name: "NOT_FOUND", exit: 3, message: "no archived run", detail: [{ code: "unknown_run", message: "no archived run", loc: ["id"], path: null, position: null, hint: null }], complete: true } }));
+  await row.getByRole("button", { name: "导出" }).click();
+  await expect(list.getByRole("alert")).toContainText("没有导出");
+  await expect(list.getByRole("alert")).toContainText("运行记录里没有这个编号");
+  await expect(list.getByRole("status")).toHaveCount(0);
+  await expect(row).toHaveCount(0);
 });

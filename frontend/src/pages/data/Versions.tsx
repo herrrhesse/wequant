@@ -9,7 +9,9 @@ import { EXPORTED, exportFile, importFile, size } from "../../api/files";
 import { ImportButton } from "../../components/FileButton";
 import { Problem, ReadFailed } from "../../components/Problem";
 import { localTime } from "../../format";
+import { t } from "../../i18n";
 import { useLabels } from "../../labels";
+import { overLimit } from "../../runs/limit";
 import { RoleVersions } from "./RoleVersions";
 
 /** The desktop app keeps versions by their roles, the Python version the newest few: each has its own card. */
@@ -126,6 +128,7 @@ function Versions() {
 }
 
 export function Storage() {
+  const app = useAppBackend();
   const usage = useCall("storage_usage", {}, { staleTime: 0 });
   const settings = useCall("settings_show", {});
   // Both change what a cleanup would free: its preview (storage_cleanup) is asked again too.
@@ -135,6 +138,10 @@ export function Storage() {
   // What settings.json has wrong, in the desktop app's words (Python's settings have no such field).
   const wrong = settings.data?.problem_hints ?? [];
   const u = usage.data;
+  // The app's archive also has records that do not read, which nothing but the user removes.
+  const over = app && u ? overLimit(u) : null;
+  // Why no run is cleaned up; it is among what is wrong in the settings too, unless they were read before.
+  const kept = u?.runs_kept && !wrong.includes(u.runs_kept) ? u.runs_kept : null;
   const total = u ? u.current + u.versions + u.cache + u.runs : null;
   const parts = u
     ? [
@@ -166,6 +173,11 @@ export function Storage() {
               <span className="push num">{size(p.n)}</span>
             </div>
           ))}
+          {(over || kept) && (
+            <span role="note" aria-label={t.runs.notCleaned} className="small warn-text">
+              {kept ?? t.runs.overLimit(size(over!.bytes), over!.then)}
+            </span>
+          )}
           <div className="row">
             <button type="button" className="btn sm soft" disabled={cleanup.isPending || !preview.data || preview.data.before.free === 0} onClick={() => cleanup.mutate({ dry_run: false })}>
               清理可清理的部分{preview.data ? `（约 ${size(preview.data.before.free)}）` : ""}
@@ -228,12 +240,12 @@ export function Storage() {
 /** A stored setting's number box: saved when the box is left (or Enter), never key by key (typing 10 would save 1
  * first). A value refused (0, negative, not a number) is said beside it and not saved, and the box goes back to the
  * saved value; an emptied box goes back without a word. The value it shows is not saved again, unless `again`: it may
- * be the default for one that is wrong in the file, which typing it puts right. */
+ * be the default for one that is wrong in the file, which typing it puts right, or Enter alone. */
 function SettingBox(props: { label: string; width: number; saved: number; again?: boolean; refused: string; accept: (v: number) => number | null; onSave: (v: number) => void }) {
   const [text, setText] = useState<string | null>(null);
   const [refused, setRefused] = useState(false);
-  const commit = () => {
-    if (text === null) return;
+  const commit = (entered = false) => {
+    if (text === null) return entered && props.again ? props.onSave(props.saved) : undefined;
     setText(null);
     if (text.trim() === "") return setRefused(false);
     const typed = Number(text);
@@ -250,8 +262,8 @@ function SettingBox(props: { label: string; width: number; saved: number; again?
         style={{ width: props.width }}
         value={text ?? String(props.saved)}
         onInput={(e) => setText(e.currentTarget.value)} // unlike onChange, also when the same number is typed over it
-        onBlur={commit}
-        onKeyDown={(e) => e.key === "Enter" && commit()}
+        onBlur={() => commit()}
+        onKeyDown={(e) => e.key === "Enter" && commit(true)}
       />
       {refused && (
         <span className="small warn-text" role="alert">

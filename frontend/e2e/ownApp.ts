@@ -97,7 +97,7 @@ export async function openApp(own: string, { home, source, clock }: { home?: str
   const { port } = free.address() as AddressInfo; // the bridge names it in the hosts it answers
   await new Promise((ok) => free.close(ok));
   const extra = ["--settings", settings, ...(source === null ? [] : ["--baostock", source]), ...(clock ? ["--clock", clock] : [])];
-  const server = bridge({ wq: env("WQ_RUST_WQ"), dist: resolve("dist"), port, extra }).listen(port, "127.0.0.1");
+  const server = bridge({ wq: env("WQ_RUST_WQ"), exports: home, imports: join(own, "uploads"), dist: resolve("dist"), port, extra }).listen(port, "127.0.0.1");
   await new Promise((ok) => server.once("listening", ok));
   let written: (() => number) | null = null;
   /** Resolves once wq stands still for good; size: of what it writes. */

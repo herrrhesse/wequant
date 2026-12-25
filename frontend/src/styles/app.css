@@ -605,6 +605,7 @@ a.line:focus-visible { background: var(--soft2); outline: 2px solid var(--acc); 
 .unreadable summary { cursor: pointer; }
 details.unreadable[open] ul { margin-top: 8px; }
 .unreadable ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.unreadable li > .btn { align-self: flex-start; }
 .unreadable li { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .fold { align-self: flex-start; }
 .archived { margin: 0; padding: 10px 14px; list-style: none; display: flex; flex-direction: column; gap: 8px; }

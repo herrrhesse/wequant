@@ -4,19 +4,20 @@
 // pages, answers GET /api/token, refuses what wequant/api/guard.py refuses (wrong Host, wrong or missing token, a write
 // that is not JSON) and hands POST /api/<operation> to wq: the result with 200, or the ErrorBody with the status
 // wequant/api/app.py gives its exit (STATUS there). GET /api/jobs/<id>/events is the job's changes as jobs_show tells
-// them. A download is a file an export wrote into <home>/exports/, and needs the token as any other request. Uploads
-// are no operation of wq's: they answer not_ported as an operation not ported does.
+// them. A download is a file an export wrote into <home>/exports/, and needs the token as any other request. An upload
+// (PUT /api/imports/<name>) is kept in the folder --imports names, no part of the data as wq has no place for one: the
+// App's file dialog gives the path of a file that is there. Without that folder it answers not_ported.
 // An answer of not_ported carries the header x-wq-not-ported (the operation, or the method and path), so the e2e
 // fixtures see it without reading the body. For tests only: no TLS, nothing cached.
 //
-//   node scripts/wq-bridge.mjs --wq <wq binary> [--home <dir>] [--exports <dir>] --port <port> [--static <dist>] [-- <more wq flags>]
+//   node scripts/wq-bridge.mjs --wq <wq binary> [--home <dir>] [--exports <dir>] [--imports <dir>] --port <port> [--static <dist>] [-- <more wq flags>]
 //   WEQUANT_TOKEN: the token (default: a new random one)
 // Without --home, wq takes the data root as the App does: $WEQUANT_HOME, else the one the settings file names (pass
 // --settings after --), else WeQuant in the home folder; the tests run it so, since a data root given with --home is
 // one the pages do not let the user change. --exports then names the root whose exports are downloaded.
 import { spawn } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { createReadStream, existsSync, realpathSync, statSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { basename, dirname, extname, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
@@ -27,6 +28,7 @@ export const STATUS = { USAGE: 422, NOT_FOUND: 404, UNREACHABLE: 503, LOCKED: 40
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8", ".md": "text/markdown; charset=utf-8" };
 const OPERATION = /^\/api\/([a-z][a-z0-9_]*)$/;
 const DOWNLOAD = /^\/api\/exports\/(.*)$/;
+const UPLOAD = /^\/api\/imports\/([^/]+)$/;
 const EVENTS = /^\/api\/jobs\/(\d+)\/events$/;
 const FINAL = ["succeeded", "failed", "cancelled"];
 /** How often a followed job is asked for, in ms. */
@@ -63,7 +65,7 @@ function parseArgs(argv) {
     const i = own.indexOf(flag);
     return i < 0 ? undefined : own[i + 1];
   };
-  return { wq: get("--wq"), home: get("--home"), exports: get("--exports"), port: Number(get("--port")), dist: get("--static"), extra };
+  return { wq: get("--wq"), home: get("--home"), exports: get("--exports"), imports: get("--imports"), port: Number(get("--port")), dist: get("--static"), extra };
 }
 
 /** `wq serve-stdin`: ask(name, request) resolves to the HTTP answer of an operation, whichever is answered first;
@@ -170,6 +172,21 @@ function serveExport(res, home, name) {
   createReadStream(file).pipe(res);
 }
 
+/** Keeps an uploaded file, as wequant/service/transfer.py's receive does: only one with an export's file name. */
+function keepUpload(res, folder, given, data) {
+  let name = given;
+  try {
+    name = decodeURIComponent(given);
+  } catch {
+    // no name: refused below
+  }
+  if (basename(name) !== name || !/^[^\\\0%]+\.(wqrun|wqver)$/.test(name)) return send(res, 422, errorBody("USAGE", 2, "bad_file", `'${name}' is not a .wqver or .wqrun file name`));
+  mkdirSync(folder, { recursive: true });
+  const path = resolve(folder, name);
+  writeFileSync(path, data);
+  send(res, 200, { path });
+}
+
 export function bridge(cfg) {
   const token = process.env.WEQUANT_TOKEN || randomBytes(24).toString("base64url");
   const hosts = new Set(["127.0.0.1", "localhost", "[::1]"].map((h) => `${h}:${cfg.port}`));
@@ -184,7 +201,7 @@ export function bridge(cfg) {
     const given = String(req.headers["x-wequant-token"] ?? (method === "GET" ? (url.searchParams.get("token") ?? "") : ""));
     if (!same(given, token)) return send(res, 403, errorBody("USAGE", 2, "wrong_token", "missing or wrong X-WeQuant-Token; read the token from GET /api/token"));
     const kind = String(req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
-    const upload = method === "PUT" && /^\/api\/imports\/[^/]+$/.test(url.pathname);
+    const upload = method === "PUT" ? UPLOAD.exec(url.pathname) : null;
     if (!["GET", "HEAD", "OPTIONS"].includes(method) && kind !== "application/json" && !upload)
       return send(res, 415, errorBody("USAGE", 2, "wrong_content_type", `Content-Type '${kind}' is not application/json`));
     const root = cfg.exports ?? cfg.home;
@@ -193,13 +210,15 @@ export function bridge(cfg) {
     const followed = method === "GET" ? EVENTS.exec(url.pathname) : null;
     if (followed) return follow(res, wq, Number(followed[1]));
     const name = OPERATION.exec(url.pathname)?.[1];
-    if (method !== "POST" || !name) {
+    const kept = upload && cfg.imports;
+    if (!kept && (method !== "POST" || !name)) {
       const what = `${method} ${url.pathname}`;
       return send(res, 422, errorBody("USAGE", 2, "not_ported", `${what} is not in the Rust version yet (the e2e bridge runs operations only)`), what);
     }
     const chunks = [];
     req.on("data", (b) => chunks.push(b));
     req.on("end", async () => {
+      if (kept) return keepUpload(res, cfg.imports, upload[1], Buffer.concat(chunks));
       const { status, body } = await wq.ask(name, Buffer.concat(chunks).toString("utf8"));
       send(res, status, body, name);
     });
@@ -212,7 +231,7 @@ export function bridge(cfg) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const cfg = parseArgs(process.argv.slice(2));
   if (!cfg.wq || !cfg.port) {
-    console.error("usage: node scripts/wq-bridge.mjs --wq <wq> [--home <dir>] [--exports <dir>] --port <port> [--static <dist>] [-- <wq flags>]");
+    console.error("usage: node scripts/wq-bridge.mjs --wq <wq> [--home <dir>] [--exports <dir>] [--imports <dir>] --port <port> [--static <dist>] [-- <wq flags>]");
     process.exit(2);
   }
   cfg.dist = resolve(cfg.dist ?? resolve(fileURLToPath(import.meta.url), "../../dist"));
