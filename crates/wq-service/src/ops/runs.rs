@@ -12,6 +12,8 @@ mod report;
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
+use std::time::SystemTime;
 
 use serde::Deserialize;
 use wq_core::account::Order;
@@ -40,20 +42,22 @@ use crate::ops::data::{epoch_days, names_of};
 use crate::ops::homes::home;
 use crate::ops::strategies;
 use crate::root_settings;
-use crate::runs::{Archive, NotRead, Origin, Summary, Unread};
+use crate::runs::{Archive, NotRead, Origin, Seen, Summary, Unread};
 use crate::types::{Exit, Loc, MetricValue};
 
 /// The archived runs, newest first, optionally of one strategy content; and the files that do not read as one, whatever
 /// is asked for.
 pub fn runs_list(request: RunsListRequest, context: &Context) -> Answer<RunsPage> {
+    static SEEN: Seen = Seen::new();
     let (home, _) = home(context)?;
-    let listed = Archive::new(&home).listed().map_err(|why| located(why, vec![]))?;
+    let listed = Archive::new(&home).listed_again(&SEEN, SystemTime::now());
+    let listed = listed.map_err(|why| located(why, vec![]))?;
     let around = Around::of(&home)?;
-    let asked = |run: &Summary| {
+    let asked = |run: &Arc<Summary>| {
         let hash = request.strategy_hash.as_ref();
         hash.is_none_or(|hash| *hash == run.strategy_hash)
     };
-    let mut runs: Vec<Summary> = listed.runs.into_iter().filter(asked).collect();
+    let mut runs: Vec<_> = listed.runs.into_iter().filter(asked).collect();
     runs.sort_by(|a, b| (&b.made.created_at, &a.about.id).cmp(&(&a.made.created_at, &b.about.id)));
     Ok(RunsPage {
         total: runs.len() as i64,
@@ -138,13 +142,14 @@ pub fn runs_diff(request: RunDiffRequest, context: &Context) -> Answer<RunDiff> 
     let (home, _) = home(context)?;
     let archive = Archive::new(&home);
     let open = |id: &str, field: &str| {
-        let opened = archive.open(id).map(|record| record.summary);
+        let opened = archive.open(id);
         opened.map_err(|why| located(why, vec![field.into()]))
     };
-    let (a, b) = (open(&request.a, "a")?, open(&request.b, "b")?);
+    let (one, other) = (open(&request.a, "a")?, open(&request.b, "b")?);
+    let (a, b) = (&one.summary, &other.summary);
     let of_b_alone = b.metrics.iter().filter(|(name, _)| !a.metrics.contains_key(*name));
     let differ = a.metrics.iter().chain(of_b_alone).filter_map(|(name, metric)| {
-        let (a, b) = (value(&a, name), value(&b, name));
+        let (a, b) = (value(a, name), value(b, name));
         (a != b).then(|| MetricDiff {
             name: name.clone(),
             unit: metric.unit.clone(),
@@ -153,7 +158,7 @@ pub fn runs_diff(request: RunDiffRequest, context: &Context) -> Answer<RunDiff> 
         })
     });
     Ok(RunDiff {
-        inputs: json_differences(&a.inputs, &b.inputs),
+        inputs: json_differences(&one.inputs, &other.inputs),
         metrics: differ.collect(),
         a: request.a,
         b: request.b,
