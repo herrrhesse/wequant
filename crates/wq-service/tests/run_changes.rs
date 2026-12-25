@@ -52,6 +52,16 @@ fn with_part(path: &Path, name: &str, change: impl Fn(String) -> String) -> Vec<
     record_bytes(&parts.collect::<Vec<_>>()).unwrap()
 }
 
+fn without_part(path: &Path, name: &str) -> Vec<u8> {
+    let file = RecordFile::open(path).unwrap();
+    let others = file.parts().iter().filter(|part| part.name != name);
+    let others: Vec<_> = others
+        .map(|part| (part.name.as_str(), file.part(&part.name).unwrap().unwrap()))
+        .collect();
+    assert_eq!(others.len() + 1, file.parts().len(), "it has {name}");
+    record_bytes(&others).unwrap()
+}
+
 /// The record at path with its tables as change leaves them.
 fn with_tables(path: &Path, change: impl Fn(&mut Frames)) -> Vec<u8> {
     let file = RecordFile::open(path).unwrap();
@@ -131,6 +141,7 @@ fn a_file_that_is_no_whole_record_is_not_imported() {
     newer[8] = 2;
     let of_another_id = with_part(&whole, "run.json", |run| run.replacen("\"top_n\":", "\"top_n\":1", 1));
     let without_days = with_tables(&whole, |found| found.ledger.daily.clear());
+    let undecided = without_part(&whole, "detail");
     let file = folder("runs-import-file").join("a.wqrun");
     for (what, bytes, code, of_python) in [
         ("a text", b"nothing".to_vec(), "bad_file", false),
@@ -139,6 +150,7 @@ fn a_file_that_is_no_whole_record_is_not_imported() {
         ("a damaged table", table, "bad_file", false),
         ("another run than its id says", of_another_id, "bad_file", false),
         ("a run of no days", without_days, "bad_file", false),
+        ("a run without its decisions", undecided, "bad_file", false),
         ("a newer WeQuant's", newer, "saved_by_newer", false),
     ] {
         write(&file, &bytes);
@@ -538,9 +550,10 @@ fn runs_are_counted_and_cleaned_up_without_data() {
     let bytes = write(&path_of(&home, &known.id), &fs::read(&known.path).unwrap());
     set(&home, "{\"runs_limit_gb\": 1e-9}");
     let cleaned = call(&context(&home), "storage_cleanup", &json!({}));
-    assert_eq!(
-        (&cleaned["before"]["runs"], &cleaned["runs_removed"]),
-        (&json!(bytes), &json!([known.id]))
-    );
+    let before = &cleaned["before"];
+    for field in ["runs", "free_runs", "free"] {
+        assert_eq!(before[field], json!(bytes), "{field}");
+    }
+    assert_eq!(cleaned["runs_removed"], json!([known.id]));
     assert!(!home.join(".lock").exists(), "no lock file of data that is not there");
 }
