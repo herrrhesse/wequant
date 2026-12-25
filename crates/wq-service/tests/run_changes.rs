@@ -102,7 +102,7 @@ fn an_exported_run_is_imported_as_it_was() {
     let (home, other) = (copy("demo", "runs-exported"), folder("runs-imported"));
     let id = &ids(&home)[0];
     let record = fs::read(path_of(&home, id)).unwrap();
-    let file = other.join("exports/我的 回测");
+    let file = other.join("exports").join("我的 回测");
     let written = call(&context(&home), "runs_export", &json!({"id": id, "path": file}));
     assert_eq!(written, json!({"path": file, "bytes": record.len()}));
     assert_eq!(import(&other, &file), json!({"id": id, "added": true}));
