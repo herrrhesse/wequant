@@ -15,6 +15,49 @@ pub struct Records<'a> {
     pub benchmark: Option<&'a [f64]>,
 }
 
+impl Records<'_> {
+    /// The records are a run's: a base day and at least one run day, one after the other, holdings on run days only,
+    /// and levels a return can be read from.
+    pub fn check(&self) -> Result<(), BadRecords> {
+        let days = &self.ledger.daily;
+        let [first, .., last] = days.as_slice() else {
+            return Err(BadRecords("a run needs its base day and at least one run day"));
+        };
+        let mut expected = first.row..self.dates.len();
+        let positive = |level: f64| level.is_finite() && level > 0.0;
+        let rules = [
+            (
+                days.iter().all(|day| expected.next() == Some(day.row)),
+                "a run's days must be trading days that follow each other",
+            ),
+            (
+                positive(first.equity) && days.iter().all(|day| day.equity.is_finite() && day.equity >= 0.0),
+                "a run's equity must start above 0 and stay finite and at least 0",
+            ),
+            (
+                self.benchmark.is_none_or(|levels| levels.len() == days.len()),
+                "a benchmark needs a close or NaN for each of the run's days",
+            ),
+            (
+                self.benchmark
+                    .is_none_or(|levels| levels.iter().all(|&level| level.is_nan() || positive(level))),
+                "a benchmark's closes must be finite and above 0",
+            ),
+            (
+                self.ledger
+                    .positions
+                    .iter()
+                    .all(|held| held.row > first.row && held.row <= last.row),
+                "holdings are of a run's days after its base day",
+            ),
+        ];
+        match rules.iter().find(|(holds, _)| !holds) {
+            Some((_, broken)) => Err(BadRecords(broken)),
+            None => Ok(()),
+        }
+    }
+}
+
 /// Records that are no run's: why.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BadRecords(pub &'static str);
@@ -42,7 +85,7 @@ pub(super) struct Series {
 impl Series {
     /// From the day the equity is 0 on, which fails Python, nothing is earned or traded: returns and turnover are 0.
     pub fn of(run: &Records<'_>) -> Result<Series, BadRecords> {
-        check(run)?;
+        run.check()?;
         let days = &run.ledger.daily;
         let equity: Vec<f64> = days.iter().map(|day| day.equity).collect();
         let per_day = |of: fn(f64, f64) -> f64, amounts: &[f64]| -> Vec<f64> {
@@ -62,46 +105,5 @@ impl Series {
     /// How many run days there are.
     pub fn days(&self) -> usize {
         self.returns.len()
-    }
-}
-
-/// The records are a run's: a base day and at least one run day, one after the other, holdings on run days only, and
-/// levels a return can be read from.
-fn check(run: &Records<'_>) -> Result<(), BadRecords> {
-    let days = &run.ledger.daily;
-    let [first, .., last] = days.as_slice() else {
-        return Err(BadRecords("a run needs its base day and at least one run day"));
-    };
-    let mut expected = first.row..run.dates.len();
-    let positive = |level: f64| level.is_finite() && level > 0.0;
-    let rules = [
-        (
-            days.iter().all(|day| expected.next() == Some(day.row)),
-            "a run's days must be trading days that follow each other",
-        ),
-        (
-            positive(first.equity) && days.iter().all(|day| day.equity.is_finite() && day.equity >= 0.0),
-            "a run's equity must start above 0 and stay finite and at least 0",
-        ),
-        (
-            run.benchmark.is_none_or(|levels| levels.len() == days.len()),
-            "a benchmark needs a close or NaN for each of the run's days",
-        ),
-        (
-            run.benchmark
-                .is_none_or(|levels| levels.iter().all(|&level| level.is_nan() || positive(level))),
-            "a benchmark's closes must be finite and above 0",
-        ),
-        (
-            run.ledger
-                .positions
-                .iter()
-                .all(|held| held.row > first.row && held.row <= last.row),
-            "holdings are of a run's days after its base day",
-        ),
-    ];
-    match rules.iter().find(|(holds, _)| !holds) {
-        Some((_, broken)) => Err(BadRecords(broken)),
-        None => Ok(()),
     }
 }

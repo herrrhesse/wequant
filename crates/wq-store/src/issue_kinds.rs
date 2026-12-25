@@ -3,6 +3,10 @@
 //! the two); the App's own are those only its merge records. Candidacy judges by the levels, the panel excludes
 //! anomalous days by the classes, and labels names both.
 
+/// Of the classes and levels of the kinds, and of what leaving out a level does (wequant.data.schema
+/// ANOMALY_VERSION): bumped when one of them changes meaning.
+pub const ANOMALY_VERSION: i64 = 1;
+
 /// How much an issue kind taints the data it marks (wequant.data.schema ISSUE_KINDS: an anomaly's level).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IssueLevel {

@@ -26,7 +26,11 @@ fn run(n: u32, day: u32, bytes: usize) -> (String, Parts) {
     run_of(json!({"n": n}), day, bytes)
 }
 
-fn run_of(inputs: Value, day: u32, bytes: usize) -> (String, Parts) {
+/// A run of a strategy, which only has to be an object.
+fn run_of(strategy: Value, day: u32, bytes: usize) -> (String, Parts) {
+    let inputs = json!({
+        "engine": "rebalance", "description": {"strategy": strategy}, "versions": {}, "data_key": "",
+    });
     let id = digest(&form_of(&JsonValue::from(inputs.clone())));
     let about = json!({
         "id": id, "inputs": inputs, "anchor": "2024-01-02", "start": "2024-01-02", "end": "2024-12-31",
@@ -37,7 +41,7 @@ fn run_of(inputs: Value, day: u32, bytes: usize) -> (String, Parts) {
         "from": "app", "code_version": "1", "created_at": format!("2026-01-{:02}T00:00:00+00:00", day + 1),
         "os": "linux", "arch": "x86_64", "store_version": 1, "store_version_name": null, "warnings": [],
     });
-    let metrics = vec![b' '; bytes];
+    let metrics = [br#"{"metrics":{}}"#, " ".repeat(bytes).as_bytes()].concat();
     (
         id,
         vec![
@@ -63,7 +67,7 @@ fn listed(archive: &Archive) -> (Vec<String>, Vec<(String, &'static str)>) {
         NotRead::Closed(_) => "closed",
     };
     let runs = found.runs.iter().map(|run| run.about.id.clone()).collect();
-    let others = found.unreadable.iter().map(|(name, _, why)| (name.clone(), kind(why)));
+    let others = found.unreadable.iter().map(|file| (file.file.clone(), kind(&file.why)));
     (runs, others.collect())
 }
 
@@ -90,19 +94,23 @@ fn runs_are_listed_oldest_first_and_each_other_file_with_why_it_does_not_read() 
         parts.push(("other", bytes.to_vec()));
         record_bytes(&parts).unwrap()
     };
-    let (_, mut lying) = run(5, 1, 9);
-    lying[0].1 = String::from_utf8(lying[0].1.clone())
-        .unwrap()
-        .replace("\"n\":5", "\"n\":6")
-        .into();
-    let lying_id = run(5, 1, 9).0;
+    let told = |n: u32, words: &str, others: &str| {
+        let (id, mut parts) = run(n, 1, 9);
+        let about = String::from_utf8(parts[0].1.clone()).unwrap();
+        assert!(about.contains(words));
+        parts[0].1 = about.replace(words, others).into();
+        (format!("{id}.wqrun"), record_bytes(&parts).unwrap())
+    };
+    let (lying, its_bytes) = told(5, "\"n\":5", "\"n\":6");
+    let (of_nothing, no_inputs) = told(7, "\"inputs\"", "\"input\"");
     for (name, bytes) in [
         ("0000000000000001.wqrun", &whole[..70]),
         ("0000000000000002.wqrun", &newer),
         ("0000000000000003.wqrun", &older),
         ("0000000000000004.wqrun", &whole), // another run's
         ("0000000000000005.wqrun", &with("made.json", b"")),
-        (&format!("{lying_id}.wqrun"), &record_bytes(&lying).unwrap()),
+        (&lying, &its_bytes),
+        (&of_nothing, &no_inputs),
         ("A copy.wqrun", &whole),
         ("notes.txt", b"the user's"),
         (".wequant-7.0.tmp", &whole[..70]),
@@ -116,7 +124,8 @@ fn runs_are_listed_oldest_first_and_each_other_file_with_why_it_does_not_read() 
         ("0000000000000003.wqrun".to_string(), "damaged"),
         ("0000000000000004.wqrun".to_string(), "misnamed"),
         ("0000000000000005.wqrun".to_string(), "damaged"),
-        (format!("{lying_id}.wqrun"), "damaged"),
+        (lying, "damaged"),
+        (of_nothing, "damaged"),
         ("A copy.wqrun".to_string(), "misnamed"),
     ];
     others.sort();
@@ -287,8 +296,8 @@ fn nothing_is_written_or_deleted_where_a_link_leads_out_of_the_data_root() {
 fn a_run_reads_whatever_number_or_depth_its_strategy_has() {
     let archive = Archive::new(&folder("runs-exact"));
     let deep = (0..400).fold(json!("close"), |inner, _| json!(["ADD", inner, 1]));
-    for inputs in [json!({"factor": 0.47674418604651164}), json!({"deep": deep})] {
-        let (id, parts) = run_of(inputs, 1, 9);
+    for strategy in [json!({"factor": 0.47674418604651164}), json!({"deep": deep})] {
+        let (id, parts) = run_of(strategy, 1, 9);
         archive.save(&id, &parts).unwrap();
         assert!(archive.open(&id).is_ok(), "{:?}", archive.open(&id).err());
     }

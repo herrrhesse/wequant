@@ -152,10 +152,10 @@ operations! {
     screen: ScreenRequest => ScreenResult;
     backtest: BacktestRequest => BacktestResult;
     runs_list: RunsListRequest => RunsPage = ops::runs::runs_list;
-    runs_show: RunRequest => RunDetail;
-    runs_report: RunRequest => RunReport;
+    runs_show: RunRequest => RunDetail = ops::runs::runs_show;
+    runs_report: RunRequest => RunReport = ops::runs::runs_report;
     runs_rerun: RunRequest => RunComparison;
-    runs_diff: RunDiffRequest => RunDiff;
+    runs_diff: RunDiffRequest => RunDiff = ops::runs::runs_diff;
     runs_orders: OrdersRequest => OrdersPage;
     runs_day: RunDayRequest => RunDay;
     runs_anomalies: AnomaliesRequest => AnomaliesPage;

@@ -1,43 +1,31 @@
-//! The records that an export makes of Python's runs (tests/library-fixtures/records, tools/diff/run_fixtures.py) hold
-//! what Python has in them.
+//! The records that an export makes of Python's runs, in the homes of tests/library-fixtures, hold what Python has in
+//! them (its records/, tools/diff/run_fixtures.py).
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use wq_core::record::{Frames, Tables, parts};
+use wq_core::record::{Frames, parts};
 use wq_service::pyjson::loads;
 use wq_service::runs::{Archive, Record};
 use wq_store::{RecordFile, record_bytes};
 
+mod common;
+
+use common::frames;
+
 /// Every record of the fixture, with what Python has in it, to the last digit: serde_json reads some numbers one off.
 fn records() -> Vec<(Record, Value)> {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/library-fixtures/records");
-    let listed = Archive::new(&folder).listed().unwrap();
-    assert!(listed.unreadable.is_empty(), "{:?}", listed.unreadable);
-    assert!(listed.runs.len() > 5, "the fixture is there");
-    let archive = Archive::new(&folder);
-    let runs = listed.runs.iter().map(|run| &run.about.id);
-    runs.map(|id| {
-        let has = fs::read_to_string(folder.join(format!("{id}.json"))).unwrap();
-        (archive.open(id).unwrap(), loads(&has).unwrap().to_serde())
-    })
-    .collect()
-}
-
-fn frames(tables: Tables) -> Frames {
-    Frames {
-        ledger: tables.ledger().unwrap(),
-        benchmark: tables.benchmark().unwrap(),
-        picks: tables.picks().unwrap(),
-        funnel: tables.funnel().unwrap(),
-        verdicts: tables.verdicts().unwrap(),
-        decisions: tables.decisions().unwrap(),
-        anomalies: tables.anomalies().unwrap(),
-        exits: tables.exits().unwrap(),
-        dates: tables.dates,
-        codes: tables.codes,
-    }
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/library-fixtures");
+    let files = fs::read_dir(folder.join("records")).unwrap();
+    let paths: Vec<PathBuf> = files.map(|file| file.unwrap().path()).collect();
+    assert!(paths.len() > 10, "the fixture is there");
+    let record = |path: PathBuf| {
+        let has = loads(&fs::read_to_string(&path).unwrap()).unwrap().to_serde();
+        let archive = Archive::new(&folder.join("homes").join(has["home"].as_str().unwrap()));
+        (archive.open(path.file_stem().unwrap().to_str().unwrap()).unwrap(), has)
+    };
+    paths.into_iter().map(record).collect()
 }
 
 /// The rows as Python's frames have them: a day as days since 1970-01-01, a float as its bits, NaN and None as null.
@@ -166,8 +154,9 @@ fn as_python(frames: &Frames) -> Value {
 #[test]
 fn a_record_holds_what_python_has_in_the_run() {
     for (run, has) in records() {
-        let name = has["name"].as_str().unwrap();
-        assert_eq!(run.summary.metrics, has["metrics"].as_str().unwrap(), "{name}");
+        let name = &run.summary.about.id;
+        let metrics = RecordFile::open(run.path()).unwrap().part("metrics.json").unwrap();
+        assert_eq!(metrics.unwrap(), has["metrics"].as_str().unwrap().as_bytes(), "{name}");
         let warnings = run.warnings().unwrap().into_iter();
         let warnings: Vec<Value> = warnings
             .map(|found| json!([found.code, found.text, found.params]))
@@ -189,20 +178,20 @@ fn a_record_holds_what_python_has_in_the_run() {
 /// The whole file too: the converter lays a record out as the App does.
 #[test]
 fn what_is_read_makes_the_same_bytes_again() {
-    for (run, has) in records() {
+    for (run, _) in records() {
         let made = parts(&frames(run.tables().unwrap())).unwrap();
         let file = RecordFile::open(run.path()).unwrap();
         let tables = file.parts().iter().filter(|part| !part.name.ends_with(".json"));
         let there: Vec<_> = tables
             .map(|part| (part.name.as_str(), file.part(&part.name).unwrap().unwrap()))
             .collect();
-        assert!(made == there, "{}", has["name"]);
+        assert!(made == there, "{}", run.summary.about.id);
         let all = file.parts().iter().map(|part| part.name.as_str());
         let all: Vec<_> = all.map(|name| (name, file.part(name).unwrap().unwrap())).collect();
         assert!(
             record_bytes(&all).unwrap() == fs::read(run.path()).unwrap(),
             "{}",
-            has["name"]
+            run.summary.about.id
         );
     }
 }

@@ -3,7 +3,8 @@ and forms drawn from a fixed seed, with what Python's from_form answers for each
 the errors). core_fixtures writes them into its directory; values are tokens as there (core_fixtures.encode).
 
 A form beyond the App's limits is marked app_limit, the place of the field at fault, by a rule of its own here (decimal
-places of a rate as written, amounts in yuan), so the Rust tests know where the App refuses what Python accepts.
+places of a rate as written, amounts in yuan), so the Rust tests know where the App refuses what Python accepts. A
+backtest has Python's answer there too: the App still reads it in a record.
 """
 
 from __future__ import annotations
@@ -95,11 +96,12 @@ def _backtest_case(form: object) -> dict:
         execution = form.get("execution") if isinstance(form, dict) else None
         beyond = _beyond(_execution_or_none(execution))
         return case | {"error": _error(error)} | ({"app_limit": ["execution", beyond]} if beyond else {})
+    case |= {"canonical": encode(backtest.form), "key": backtest.key}
     if _beyond(backtest.execution) is not None:
         return case | {"app_limit": ["execution", _beyond(backtest.execution)]}
     if backtest.cash > MAX_CASH:
         return case | {"app_limit": ["cash"]}
-    return case | {"canonical": encode(backtest.form), "key": backtest.key}
+    return case
 
 
 def _execution_or_none(form: object) -> Execution | None:

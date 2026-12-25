@@ -12,6 +12,7 @@ use crate::models::{
     IssueKindLabel, Label, Labels, LabelsRequest, ScopeKind, ScopeLabel, TemplateLabel, UpdateResult, WarningLabel,
 };
 use crate::operations::Answer;
+use crate::pyfmt::grouped;
 use crate::types::{Date, Param, Params};
 use crate::{Context, Exit};
 
@@ -172,6 +173,13 @@ pub const WARNINGS: &[Warning] = &[
         "version_unreadable",
         "版本文件读不出来",
         "版本 {versions} 的文件读不出来，已略过这些版本，其余版本照常读取",
+        &[],
+        None,
+    ),
+    (
+        "fees_unknown",
+        "当时的费率没有记下来",
+        "这次回测当时用的费率没有记下来，结果不受影响",
         &[],
         None,
     ),
@@ -848,6 +856,11 @@ pub const ERROR_CODES: &[Entry] = &[
     ),
     ("requires", "缺少前提", "这个设置需要另一个设置一起出现"),
     ("reserved_name", "保留名称", "这个名称是保留字，不能用"),
+    (
+        "saved_by_newer",
+        "更新版本保存的",
+        "这个文件是用更新版本的 WeQuant 保存的，它没有坏：把 WeQuant 更新到最新版就能打开",
+    ),
     ("too_many_strategies", "策略太多", "一个文件最多 500 个策略，没有导入"),
     ("too_deep", "嵌套太深", "表达式嵌套层数太多"),
     ("too_large", "表达式太大", "表达式的节点太多"),
@@ -1864,20 +1877,6 @@ fn words(params: &Params) -> Vec<(String, Option<String>)> {
         }
     }
     words
-}
-
-/// A number's digits with a comma between each three before the point.
-fn grouped(number: &str) -> String {
-    let whole = number.find('.').unwrap_or(number.len());
-    let mut out = String::new();
-    for (at, c) in number.char_indices() {
-        let left = whole.saturating_sub(at);
-        if at > 0 && left > 0 && left % 3 == 0 && !out.ends_with('-') {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
 }
 
 /// Every label table; the same for the same code.
