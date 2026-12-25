@@ -23,11 +23,13 @@ from wequant.data.files import check_inside, read_bytes
 STRATEGIES, POOLS = "strategies", "pools"
 KINDS = {STRATEGIES: "策略", POOLS: "股票池"}
 META = "meta.json"
+WHOLE = "整个文件夹"
 
 
 def put(home: Path, app: Path, wq: Path | None = None) -> dict:
     """Copy home's strategies and pools into app, whose write lock the caller holds: which were, which were there, which
-    stay behind, what the program wq does not read of the copies (None: not asked), and all of it in words."""
+    stay behind, what the program wq does not read of those the App has now (None: not asked), and all of it in
+    words."""
     found = {folder: _copied(app, home / folder, app / folder) for folder in KINDS}
     asked, unreadable = _unreadable(app, found, wq)
     found["unreadable"] = unreadable
@@ -40,7 +42,7 @@ def _copied(app: Path, source: Path, target: Path) -> dict:
     try:
         paths = sorted(source.iterdir()) if source.is_dir() else []
     except OSError:
-        return found | {"closed": {"整个文件夹": None}}
+        return found | {"closed": {WHOLE: None}}
     for path in paths:
         if path.name.startswith("."):
             continue
@@ -48,6 +50,8 @@ def _copied(app: Path, source: Path, target: Path) -> dict:
         try:
             check_inside(app, [target / path.name])
             given = _files(path)
+            if not given:  # a folder with a lock alone, which a failed save may leave
+                continue
             lacking = _lacking(given, _files(target / path.name))
             if lacking:
                 _write(app, path, target / path.name, lacking)
@@ -98,36 +102,43 @@ def _name(files: dict[str, bytes]) -> str | None:
 
 
 def _unreadable(app: Path, found: dict, wq: Path | None) -> tuple[bool, list[str]]:
-    """Whether wq answered, and what of the copies it does not read, in its words."""
+    """Whether wq answered, and what it does not read of the copies, those of an earlier export too, in its words."""
     if wq is None:
         return False, []
     try:
-        said = [
-            _called(STRATEGIES, id, name) + why
-            for id, name in found[STRATEGIES]["copied"].items()
-            for why in _of_strategy(wq, app, id)
-        ]
-        pools = _ask(wq, app, "pools_list").get("unreadable", [])
-    except (OSError, ValueError, KeyError):  # no such program, or one that answers nothing
+        pools = _ask(wq, app, "pools_list")
+    except (OSError, ValueError):  # no such program, or none that answers
         return False, []
-    why = {pool["file"].removesuffix(".json"): pool["hint"] for pool in pools}
-    copied = found[POOLS]["copied"].items()
-    return True, said + [f"{_called(POOLS, id, name)}：{why[id]}" for id, name in copied if id in why]
+    strategies, copies = (sorted((of["copied"] | of["there"]).items()) for of in (found[STRATEGIES], found[POOLS]))
+    said = [_called(STRATEGIES, id, name) + why for id, name in strategies for why in _of_strategy(wq, app, id)]
+    if "rows" not in pools:
+        return True, said + [f"{_called(POOLS, WHOLE, None)}：{_why(pools)}"]
+    why = {pool["file"].removesuffix(".json"): pool["hint"] for pool in pools.get("unreadable", [])}
+    return True, said + [f"{_called(POOLS, id, name)}：{why[id]}" for id, name in copies if id in why]
 
 
 def _of_strategy(wq: Path, app: Path, id: str) -> list[str]:
     """Which versions of a strategy wq does not open, and why; without a version, the strategy itself."""
-    answer = _ask(wq, app, "strategy_versions", id=id)
+
+    def ask(operation: str, **request) -> dict:
+        try:
+            return _ask(wq, app, operation, id=id, **request)
+        except ValueError:  # it answered before: it fails on this one alone
+            return {"message": "wq 没有回答", "detail": []}
+
+    answer = ask("strategy_versions")
     if "rows" not in answer:
         return [f"：{_why(answer)}"]
-    opened = {row["n"]: _ask(wq, app, "strategy_show", id=id, n=row["n"]) for row in answer["rows"]}
+    opened = {row["n"]: ask("strategy_show", n=row["n"]) for row in answer["rows"]}
     why = {n: _why(shown) for n, shown in opened.items() if "detail" in shown}
     why |= {version["n"]: version["hint"] for version in answer.get("unreadable", [])}
     return [f"第 {n} 版：{why[n]}" for n in sorted(why)]
 
 
 def _why(refusal: dict) -> str:
-    return refusal["detail"][0]["hint"] or f"打不开（{refusal['message']}）"
+    """The hint of a refusal; its message where it has none, as an error inside the App."""
+    hints = [detail["hint"] for detail in refusal["detail"] if detail["hint"]]
+    return hints[0] if hints else f"打不开（{refusal['message']}）"
 
 
 def _ask(wq: Path, app: Path, operation: str, **request) -> dict:
@@ -156,8 +167,8 @@ def _said(found: dict, asked: bool) -> str:
     if names["closed"]:
         said.append(f"没有带成，因为系统现在不让读，或者写不进去：{'、'.join(names['closed'])}。")
     if found["unreadable"]:
-        said.append(f"照原样带了，但是桌面版读不出来：{'；'.join(found['unreadable'])}。")
-    if not asked and any(of["copied"] for _, of in kinds):
+        said.append(f"原样留在桌面版的数据目录里，但是桌面版读不出来：{'；'.join(found['unreadable'])}。")
+    if not asked and any(of["copied"] or of["there"] for _, of in kinds):
         said.append("没有核对桌面版能不能读：没有编译好的 wq，或者它没有回答；可以用 --wq 指定。")
     return "".join(said)
 

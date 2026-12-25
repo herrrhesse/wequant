@@ -50,6 +50,23 @@ def _pool(home):
     return next((home / "pools").iterdir())
 
 
+ROWS = {"rows": [{"n": 1}, {"n": 2}, {"n": 3}]}
+INTERNAL = {"message": "INTERNAL: a bug", "detail": []}
+
+
+def _answers(monkeypatch, app, **answers):
+    """Have the App's program give these answers, by operation and what it is asked of; None: it ends without one."""
+
+    def ask(wq, root, operation, id=None, n=None):
+        given = answers[operation]
+        answer = given if id is None else given[id] if n is None else given[id][n - 1]
+        if root != app or answer is None:
+            raise ValueError("no JSON")
+        return answer
+
+    monkeypatch.setattr(library, "_ask", ask)
+
+
 def test_each_is_copied_as_it_is_with_its_time_one_that_is_damaged_too(home, app):
     pool = _pool(home).stem
     (home / "strategies" / "low" / "1.json").write_bytes(b"\xff not JSON")
@@ -70,6 +87,8 @@ def test_one_the_app_has_whole_stays_as_the_app_has_it_since(home, app):
     there = Library(app / "strategies")
     there.save(Strategy.from_form(FORM | {"top_n": 9}), "low", "低价改")
     before = _files(app)
+    (home / "strategies" / "refused").mkdir()
+    (home / "strategies" / "refused" / ".lock").touch()  # as a failed save may leave it: no strategy
     found = _put(home, app)
     assert _files(app) == before
     names = {"low": "低价", "typed": "手写"}
@@ -77,17 +96,22 @@ def test_one_the_app_has_whole_stays_as_the_app_has_it_since(home, app):
     assert found["pools"]["there"] == {_pool(home).stem: "我的"}
 
 
-def test_one_that_differs_from_the_apps_stays_behind_and_is_told_by_its_name(home, app):
+def test_one_that_differs_from_the_apps_stays_behind_and_is_told_by_its_name(home, app, monkeypatch):
     _put(home, app)
     Library(home / "strategies").save(Strategy.from_form(FORM | {"top_n": 5}), "low", "低价")
     Library(app / "strategies").save(Strategy.from_form(FORM | {"top_n": 6}), "low", "低价")
     pool = _pool(home).stem
     PoolBook(app).save("我的", ["600010.SH"], pool)
     before = _files(app)
-    found = _put(home, app)
+    damaged = [{"file": f"{pool}.json", "hint": "坏了"}]
+    _answers(
+        monkeypatch, app, strategy_versions={"typed": {"rows": []}}, pools_list={"rows": [], "unreadable": damaged}
+    )
+    found = _put(home, app, "wq")
     assert _files(app) == before
     assert (found["strategies"]["differ"], found["pools"]["differ"]) == ({"low": "低价"}, {pool: "我的"})
     assert f"策略“低价”（low）、股票池“我的”（{pool}）" in found["said"]
+    assert found["unreadable"] == [], "the App's own are not what was exported"
 
 
 @pytest.mark.parametrize("written", [1, 2])
@@ -129,24 +153,22 @@ def test_nothing_is_written_outside_the_app_directory(home, app, tmp_path):
     assert len(found["pools"]["copied"]) == 1
 
 
-def test_what_the_app_does_not_read_of_the_copies_is_told_in_its_words(home, app, monkeypatch):
-    refused = {"message": "", "detail": [{"hint": "这个数太大"}]}
-    rows = [{"n": 1}, {"n": 2}, {"n": 3}]
+def test_what_the_app_does_not_read_is_told_in_its_words_of_an_earlier_export_too(home, app, monkeypatch):
+    beyond = {"message": "", "detail": [{"hint": "这个数太大"}]}
     pool = _pool(home).name
-    answers = {
-        ("strategy_versions", "low", None): {"rows": rows, "unreadable": [{"n": 3, "hint": "第 3 版的文件读不出来"}]},
-        ("strategy_show", "low", 1): {"id": "low"},
-        ("strategy_show", "low", 2): refused,
-        ("strategy_show", "low", 3): refused,
-        ("strategy_versions", "typed", None): {"message": "none reads", "detail": [{"hint": None}]},
-        ("pools_list", None, None): {
-            "unreadable": [{"file": pool, "hint": "坏了"}, {"file": "p-1.json", "hint": "旧的"}]
+    _answers(
+        monkeypatch,
+        app,
+        strategy_versions={
+            "low": ROWS | {"unreadable": [{"n": 3, "hint": "第 3 版的文件读不出来"}]},
+            "typed": {"message": "none reads", "detail": [{"hint": None}]},
         },
-    }
-    monkeypatch.setattr(
-        library, "_ask", lambda wq, root, operation, id=None, n=None: answers[operation, id, n] if root == app else None
+        strategy_show={"low": [{"id": "low"}, beyond, beyond]},
+        pools_list={"rows": [], "unreadable": [{"file": pool, "hint": "坏了"}, {"file": "p-1.json", "hint": "旧的"}]},
     )
+    _put(home, app)  # without the program
     found = _put(home, app, "wq")
+    assert found["strategies"]["copied"] == {}
     assert found["unreadable"] == [
         "策略“低价”（low）第 2 版：这个数太大",
         "策略“低价”（low）第 3 版：第 3 版的文件读不出来",
@@ -156,9 +178,23 @@ def test_what_the_app_does_not_read_of_the_copies_is_told_in_its_words(home, app
     assert "没有核对" not in found["said"]
 
 
+def test_an_error_inside_the_app_is_told_and_the_others_are_checked(home, app, monkeypatch):
+    _answers(
+        monkeypatch,
+        app,
+        strategy_versions={"low": ROWS, "typed": None},
+        strategy_show={"low": [{"id": "low"}, INTERNAL, None]},
+        pools_list=INTERNAL,
+    )
+    assert _put(home, app, "wq")["unreadable"] == [
+        "策略“低价”（low）第 2 版：打不开（INTERNAL: a bug）",
+        "策略“低价”（low）第 3 版：打不开（wq 没有回答）",
+        "策略“手写”（typed）：打不开（wq 没有回答）",
+        "股票池（整个文件夹）：打不开（INTERNAL: a bug）",
+    ]
+
+
 def test_without_the_apps_program_the_copies_are_made_and_said_to_be_unchecked(home, app, tmp_path):
-    for wq in (None, tmp_path / "none"):
+    for wq, state in ((None, "copied"), (tmp_path / "none", "there")):
         found = _put(home, app, wq)
-        assert len(found["strategies"]["copied"]) == 2 and "没有核对" in found["said"]
-        for path in (app / "strategies").rglob("*.json"):
-            path.unlink()
+        assert len(found["strategies"][state]) == 2 and "没有核对" in found["said"]
