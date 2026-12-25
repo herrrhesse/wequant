@@ -65,7 +65,8 @@ pub fn app_data(dir: &Path, listed: &[&str], written: &[&str]) -> u64 {
     total + written.iter().map(|path| write(&dir.join(path), b"data")).sum::<u64>()
 }
 
-/// A copy of a home of the library fixture for one test.
+/// A copy of a home of the library fixture for one test, its files as old as the fixture's: Windows copies the time
+/// along, other systems do not.
 pub fn copy(home: &str, test: &str) -> PathBuf {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/library-fixtures/homes")
@@ -79,10 +80,14 @@ pub fn copy(home: &str, test: &str) -> PathBuf {
         for entry in entries {
             let entry = entry.unwrap();
             let path = folder.join(entry.file_name());
-            match entry.file_type().unwrap().is_dir() {
-                true => todo.push(path),
-                false => drop(fs::copy(entry.path(), target.join(&path)).unwrap()),
+            if entry.file_type().unwrap().is_dir() {
+                todo.push(path);
+                continue;
             }
+            let time = entry.metadata().unwrap().modified().unwrap();
+            fs::copy(entry.path(), target.join(&path)).unwrap();
+            let copied = fs::File::options().write(true).open(target.join(&path)).unwrap();
+            copied.set_modified(time).unwrap();
         }
     }
     target

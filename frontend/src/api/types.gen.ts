@@ -5375,7 +5375,8 @@ export interface RunsPage {
   rows: RunRow[];
   /**
    * Files of the runs folder the App cannot open as a run, by name, whatever page or strategy is asked for; total
-   * does not count them. Left out when there is none.
+   * does not count them. A run listed before that only cannot be opened now stays in rows, and opening it says why.
+   * Left out when there is none.
    */
   unreadable?: UnreadableRun[];
 }

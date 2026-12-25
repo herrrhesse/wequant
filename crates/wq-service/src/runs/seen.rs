@@ -39,8 +39,9 @@ impl Seen {
 }
 
 impl Archive {
-    /// As listed, but a record in seen is read again only where its file has another length or time by now. What does
-    /// not read is read every time: the system may let it be read by then, and neither changes.
+    /// As listed, but a record in seen is read again only where its file has another length or time by now. One that
+    /// the system does not let be read any more stays as it was, for its file is the same: what opens it says why it
+    /// does not. What did not read is read every time: the system may let it be read by then, and neither changes.
     pub fn listed_again(&self, seen: &Seen, now: SystemTime) -> Result<Listed, NotRead> {
         let before = seen.folder().clone().filter(|folder| folder.root == self.root);
         let known = |file: &Found| {
