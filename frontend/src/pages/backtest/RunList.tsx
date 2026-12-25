@@ -1,21 +1,26 @@
 // The run records (recent first; the shown run is marked; keep, export, delete and import) and the comparison of
 // 2 to 3 ticked runs (overlaid net values; for 2, the differing metrics and settings).
 import { useMemo, useState } from "react";
+import { useAppBackend } from "../../api/app";
 import { useCall, useCallMutation } from "../../api/client";
-import { EXPORTED, exportFile, importFile } from "../../api/files";
-import type { RunDetail, RunRow, RunsPage } from "../../api/types.gen";
+import { EXPORTED, exportFile, importFile, size } from "../../api/files";
+import type { RunDetail, RunRow, RunsPage, UnreadableRun } from "../../api/types.gen";
 import { cssVar, EChart } from "../../components/EChart";
 import { confirmed } from "../../components/confirmed";
 import { ImportButton } from "../../components/FileButton";
 import { indexName } from "../../components/IndexSeg";
+import { join } from "../../components/paths";
 import { Problem, ReadFailed } from "../../components/Problem";
 import { localTime, pct, tone } from "../../format";
+import { t } from "../../i18n";
 import { useLabels } from "../../labels";
 import { href } from "../../router";
-import { sellDiff, settingsDiff, type DiffRow, type Words } from "../../runs/compare";
+import { recordDiff, sellDiff, settingsDiff, type DiffRow, type Words } from "../../runs/compare";
 import { metricShown } from "../../runs/display";
 import { olderLeft } from "../../runs/latest";
+import { noVersionName, unreadableRuns } from "../../runs/records";
 import { useUi } from "../../ui";
+import { RunMarks } from "./shared";
 
 export type NameOf = (r: Pick<RunRow, "saved_as">) => string;
 const COLORS = ["--acc", "--ink", "--warn"];
@@ -26,6 +31,8 @@ const RECENT = 5;
 
 export function RunList({ runs, selected, cmp, nameOf }: { runs: RunsPage; selected: string | null; cmp: string[]; nameOf: NameOf }) {
   const rows = runs.rows;
+  const unreadable = unreadableRuns(runs);
+  const app = useAppBackend();
   const pin = useCallMutation("runs_pin", ["runs_list", "settings_show"]);
   const del = useCallMutation("runs_delete", ["runs_list", "storage_usage"]);
   const [note, setNote] = useState("");
@@ -71,7 +78,7 @@ export function RunList({ runs, selected, cmp, nameOf }: { runs: RunsPage; selec
           </span>
         )}
         {err !== null && <Problem error={err} />}
-        {rows.length === 0 && <span className="note">还没有回测过。</span>}
+        {rows.length === 0 && unreadable.length === 0 && <span className="note">还没有回测过。</span>}
         {rows.length > 0 && (
           <div className="tbl-wrap">
             <table className="tbl">
@@ -97,6 +104,7 @@ export function RunList({ runs, selected, cmp, nameOf }: { runs: RunsPage; selec
                     </td>
                     <td className="b">
                       {nameOf(r)}
+                      <RunMarks run={r} />
                       {r.id === selected && <span className="tag acc current-tag">当前显示</span>}
                     </td>
                     <td className="sub small">
@@ -105,7 +113,7 @@ export function RunList({ runs, selected, cmp, nameOf }: { runs: RunsPage; selec
                     <td className={`num r b ${tone(r.annual_return)}`}>{pct(r.annual_return, 1, true)}</td>
                     <td className="num r">{pct(r.max_drawdown, 1)}</td>
                     <td className="num r">{r.sharpe === null ? "—" : r.sharpe.toFixed(2)}</td>
-                    <td className="small">{r.data_version_name ?? <span className="muted">数据版本已清理</span>}</td>
+                    <td className="small">{r.data_version_name ?? <span className="muted">{app ? noVersionName(app) : "数据版本已清理"}</span>}</td>
                     <td className="small muted">{localTime(r.created_at)}</td>
                     <td onClick={(e) => e.stopPropagation()}>
                       <div className="row nowrap">
@@ -138,8 +146,42 @@ export function RunList({ runs, selected, cmp, nameOf }: { runs: RunsPage; selec
             {all ? "只看最近 5 条" : olderLeft(runs) ? `最近 ${rows.length} 条（共 ${runs.total} 条）` : `全部 ${rows.length} 条`}
           </button>
         )}
+        {unreadable.length > 0 && <UnreadableRuns files={unreadable} />}
       </section>
     </>
+  );
+}
+
+/** The files among the records that do not open (the desktop app's list only), folded at first: each with its size and
+ * name, by which the user finds it in the folder, and why, in the backend's words. */
+function UnreadableRuns({ files }: { files: UnreadableRun[] }) {
+  const home = useCall("data_status", {}).data?.home;
+  return (
+    <details className="unreadable small">
+      <summary className="b warn-text">{t.runs.unreadable(files.length)}</summary>
+      {home && (
+        <p className="sub">
+          {t.runs.unreadableIn}{" "}
+          <span className="path" translate="no">
+            {join(home, "runs")}
+          </span>
+        </p>
+      )}
+      <ul aria-label={t.runs.unreadableList}>
+        {files.map((u) => (
+          <li key={u.file}>
+            <span className="b">
+              {u.modified_at && `${t.runs.unreadableSaved(localTime(u.modified_at))} · `}
+              {size(u.bytes)} ·{" "}
+              <span className="path" translate="no">
+                {u.file}
+              </span>
+            </span>
+            <span className="sub">{u.hint}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
@@ -216,12 +258,13 @@ export function Compare({ ids, nameOf }: { ids: string[]; nameOf: NameOf }) {
   );
 }
 
-/** What else two runs differ in, their inputs: the settings, and for two strategies the backend's sentences and the
+/** What else two runs differ in, their inputs: the settings with the data and the rules, and for two strategies the backend's sentences and the
  * sell rules (which the sentences leave out), each listing only what differs; alike, said so. */
 function Differences({ a, b }: { a: RunDetail; b: RunDetail }) {
   const L = useLabels();
   const words: Words = { of: L.name, index: indexName };
-  const settings = settingsDiff(a, b, words);
+  const app = useAppBackend();
+  const settings = [...settingsDiff(a, b, words), ...recordDiff(a, b, app)];
   const strategies = a.strategy_hash !== b.strategy_hash;
   const sell = strategies ? sellDiff(a.strategy.sell, b.strategy.sell, words) : [];
   if (!settings.length && !strategies) return <span className="small">两次的设置和策略都一样</span>;

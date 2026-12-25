@@ -2,6 +2,7 @@
 // the rest is in tabs so the page stays two to three screens tall: periods, holdings, orders, delistings with
 // anomalies and warnings (marked when there are warnings), and run information.
 import { useMemo, useState } from "react";
+import { useAppBackend } from "../../api/app";
 import { commandOf, useCall } from "../../api/client";
 import type { RunDetail } from "../../api/types.gen";
 import { cssVar, EChart } from "../../components/EChart";
@@ -11,11 +12,12 @@ import { SCOPE_WARNINGS, WarningText } from "../../components/WarningText";
 import { localTime } from "../../format";
 import { href } from "../../router";
 import { tx } from "../../text";
+import { noVersionName } from "../../runs/records";
 import { useUi } from "../../ui";
 import { NavChart } from "./NavChart";
 import type { NameOf } from "./RunList";
-import { Anomalies, Day, Delisted, Info, Kpis, Orders, Periods, Report, Rerun } from "./RunResult";
-import { WarningList } from "./shared";
+import { Anomalies, Day, Delisted, FEES_UNKNOWN, Info, Kpis, Orders, Periods, Report, Rerun } from "./RunResult";
+import { RunMarks, WarningList } from "./shared";
 
 type Tab = "periods" | "holdings" | "orders" | "risks" | "info";
 
@@ -28,6 +30,7 @@ export function ResultView({ id, day, nameOf, onAgain }: { id: string; day: stri
   const now = useCall("strategy_show", saved ? { id: saved.id } : null);
   const [tab, setTab] = useState<Tab>("periods");
   const { name: scopeName } = useScopes();
+  const app = useAppBackend();
   if (show.isError) return <Problem error={show.error} />;
   if (!run)
     return (
@@ -37,7 +40,8 @@ export function ResultView({ id, day, nameOf, onAgain }: { id: string; day: stri
     );
   const changed = !!now.data && now.data.strategy_hash !== run.strategy_hash;
   const pick = (d: string) => (location.hash = href.backtest({ run: id, day: d }));
-  const warned = run.warnings.length > 0 || (run.anomalies?.cells ?? 0) > 0;
+  const warnings = run.warnings.filter((w) => w.code !== FEES_UNKNOWN);
+  const warned = warnings.length > 0 || (run.anomalies?.cells ?? 0) > 0;
   // The benchmark line starts on the benchmark's first close, at the strategy's nav that day: the first day with a
   // benchmark value. Later than the run's first day, the note says from when; with none at all, that there is no line.
   const benchFrom = run.benchmark ? (run.daily.find((d) => d.benchmark_nav !== null)?.date ?? null) : undefined;
@@ -52,9 +56,12 @@ export function ResultView({ id, day, nameOf, onAgain }: { id: string; day: stri
     <>
       <section className="card" aria-label="回测结果">
         <div className="card-head">
-          <h2>{nameOf(run)}</h2>
+          <h2>
+            {nameOf(run)}
+            <RunMarks run={run} />
+          </h2>
           <span className="small muted">
-            {run.start} 至 {run.end} · 基准 {run.benchmark ? scopeName(run.benchmark) : "无"} · 数据版本 {run.data_version_name ?? "已清理"} · {localTime(run.created_at)}
+            {run.start} 至 {run.end} · 基准 {run.benchmark ? scopeName(run.benchmark) : "无"} · 数据版本 {run.data_version_name ?? noVersionName(app)} · {localTime(run.created_at)}
           </span>
           {saved && (
             <a className="link small push" href={href.strategy(saved.id)}>
@@ -106,7 +113,7 @@ export function ResultView({ id, day, nameOf, onAgain }: { id: string; day: stri
                 <div className="card-head">
                   <h2>提示</h2>
                 </div>
-                <WarningList warnings={run.warnings} empty="没有提示。" />
+                <WarningList warnings={warnings} empty="没有提示。" />
               </section>
               <Delisted run={run} />
               <Anomalies run={run} />
