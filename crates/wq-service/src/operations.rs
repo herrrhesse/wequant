@@ -156,9 +156,9 @@ operations! {
     runs_report: RunRequest => RunReport = ops::runs::runs_report;
     runs_rerun: RunRequest => RunComparison;
     runs_diff: RunDiffRequest => RunDiff = ops::runs::runs_diff;
-    runs_orders: OrdersRequest => OrdersPage;
-    runs_day: RunDayRequest => RunDay;
-    runs_anomalies: AnomaliesRequest => AnomaliesPage;
+    runs_orders: OrdersRequest => OrdersPage = ops::runs::runs_orders;
+    runs_day: RunDayRequest => RunDay = ops::runs::runs_day;
+    runs_anomalies: AnomaliesRequest => AnomaliesPage = ops::runs::runs_anomalies;
     runs_pin: PinRunRequest => SettingsOut;
     runs_delete: DeleteRunRequest => RunDeleted;
     runs_export: ExportRunRequest => Exported;
