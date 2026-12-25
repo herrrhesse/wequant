@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import hashlib
+import math
 import struct
 from collections.abc import Iterator
 from pathlib import Path
@@ -41,6 +42,7 @@ def put(home: Path, app: Path) -> dict:
     how large they are together and the limit, and in words what that means for them."""
     archive = Archive(home / RUNS)
     folder = app / RUNS
+    kept_limit = _limit(home, app)
     names = sorted(path.name for path in archive.root.iterdir()) if archive.root.is_dir() else []
     versions = _version_names(home)
     made, there, unreadable = [], [], []
@@ -63,7 +65,7 @@ def put(home: Path, app: Path) -> dict:
     total = sum(path.stat().st_size for path in folder.glob(f"*{EXTENSION}")) if folder.is_dir() else 0
     limit = settings.load(app)[0].runs_limit_gb
     found = {"converted": len(made), "there": len(there), "unreadable": unreadable, "bytes": total}
-    return found | {"limit_gb": limit, "said": _said(found, limit, unpinned)}
+    return found | {"limit_gb": limit, "said": _said(found, limit, unpinned) + kept_limit}
 
 
 def _version_names(home: Path) -> dict[int, str]:
@@ -214,6 +216,28 @@ def _file(parts: list[tuple[str, bytes]]) -> bytes:
     head = struct.pack("<8sH6xQQ", MAGIC, FORMAT, len(parts), at)
     directory = b"".join(entries)
     return b"".join([head, hashlib.sha256(head + directory).digest(), directory, *padded])
+
+
+def _limit(home: Path, app: Path) -> str:
+    """Give app home's size limit, unless it has settings of its own; in words, where it does not get it."""
+    if not (home / settings.FILE).exists():
+        return ""
+    given, there = (settings.load(root)[0].runs_limit_gb for root in (home, app))
+    if given == there:
+        return ""
+    if not _is_finite(given):
+        return "Python 版设的上限太大，桌面版用不了，没有带过来。"
+    if (app / settings.FILE).exists():
+        return f"Python 版设的上限是 {given:g} GB，和桌面版的不同，没有改桌面版的。"
+    settings.change(app, lambda now: {"runs_limit_gb": given})
+    return ""
+
+
+def _is_finite(number: float) -> bool:
+    try:
+        return math.isfinite(number)
+    except OverflowError:  # an int no float holds, which Python's settings take
+        return False
 
 
 def _pin(home: Path, app: Path, records: set[str]) -> list[str]:
