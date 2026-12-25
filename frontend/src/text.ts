@@ -83,8 +83,14 @@ export const tx = {
   // Saved strategies whose files do not read (strategy/unreadable.ts), where a page would else say there are none.
   archivedOption: (name: string) => `${name}（已归档）`,
   unreadable: {
-    option: (name: string) => `${name}（读不出来）`,
-    all: "已保存的策略都读不出来，文件还在，没有被删除。",
+    // newer: a newer WeQuant saved it, or them, which is no damage.
+    option: (name: string, newer: boolean) => `${name}${newer ? "（要更新 WeQuant）" : "（读不出来）"}`,
+    all: (newer: number, others: number) =>
+      others === 0
+        ? "已保存的策略都是更新版本的 WeQuant 保存的，没有坏，更新 WeQuant 以后就能看。"
+        : newer === 0
+          ? "已保存的策略都读不出来，文件还在，没有被删除。"
+          : "已保存的策略都打不开，文件还在，没有被删除。",
     why: "去我的策略看原因",
   },
   common: { copy: "复制", copied: "已复制 ✓", none: "—", retry: "重试", close: "关闭", cancel: "取消" },

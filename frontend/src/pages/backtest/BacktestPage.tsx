@@ -21,7 +21,7 @@ import { useLabels, type LabelBook } from "../../labels";
 import { href, type Route } from "../../router";
 import { activeOf, archivedOf, EVERY } from "../../strategy/archived";
 import { draftGap, readPageDraft } from "../../strategy/pageDraft";
-import { strategyNames, unreadableName, unreadableOf } from "../../strategy/unreadable";
+import { byNewer, countOf, strategyNames, unreadableName, unreadableOf } from "../../strategy/unreadable";
 import { tx } from "../../text";
 import { useUi } from "../../ui";
 import { ResultView } from "./ResultView";
@@ -68,7 +68,7 @@ export function BacktestPage({ route }: { route: BacktestRoute }) {
       {id && <ResultView key={id} id={id} day={route.day} nameOf={nameOf} onAgain={(job) => setStarted({ id: job, again: true })} />}
       {!id && runs.isSuccess && (
         <section className="card" aria-label="回测结果">
-          <div className="empty">{chosen ? `${noRunOf(runs.data)}，设好日期和资金后点开始回测。` : noneReads ? tx.unreadable.all : "还没有策略。先在策略页写一个策略，再回来回测。"}</div>
+          <div className="empty">{chosen ? `${noRunOf(runs.data)}，设好日期和资金后点开始回测。` : noneReads ? tx.unreadable.all(...countOf(unreadableOf(list.data))) : "还没有策略。先在策略页写一个策略，再回来回测。"}</div>
           {!chosen && noneReads && (
             <a className="btn" style={{ alignSelf: "flex-start" }} href={href.strategy(null, true)}>
               {tx.unreadable.why}
@@ -141,7 +141,7 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
                 selector would show another one than 开始回测 sends. */}
             {chosen && chosen !== DRAFT_KEY && !active.some((s) => s.id === chosen) && (
               <option value={chosen}>
-                {archivedIn ? tx.archivedOption(archivedIn.name) : unreadableIn ? tx.unreadable.option(unreadableName(unreadableIn)) : list.data ? "（不在我的策略里）" : list.isError ? "（名字没有读出来）" : tx.app.loading}
+                {archivedIn ? tx.archivedOption(archivedIn.name) : unreadableIn ? tx.unreadable.option(unreadableName(unreadableIn), byNewer(unreadableIn)) : list.data ? "（不在我的策略里）" : list.isError ? "（名字没有读出来）" : tx.app.loading}
               </option>
             )}
             {active.map((s) => (

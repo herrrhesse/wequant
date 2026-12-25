@@ -322,21 +322,6 @@
   "setup_status",
   "strategy_list"
  ],
- "data.spec.ts › 存储 in the app: how far the backtests are over their limit, and what will go; why none goes instead, once": [
-  "data_calendar",
-  "data_delistings",
-  "data_issues",
-  "data_status",
-  "data_versions",
-  "formula_vocab",
-  "fs_list",
-  "jobs_list",
-  "labels",
-  "settings_show",
-  "setup_status",
-  "storage_cleanup",
-  "storage_usage"
- ],
  "data.spec.ts › 存储 in the app: how far the backtests are over their limit, and what will go; why none goes instead, once; the Python version's card is as it was": [
   "data_calendar",
   "data_delistings",
@@ -487,21 +472,6 @@
   "labels",
   "settings_show",
   "settings_update",
-  "setup_status",
-  "storage_cleanup",
-  "storage_usage"
- ],
- "data.spec.ts › 存储位置: the trading calendar's span and how many days; a failed status read is said and 更改位置… is greyed; 重新运行首次启动向导 opens the setup": [
-  "data_calendar",
-  "data_delistings",
-  "data_issues",
-  "data_resolve_list",
-  "data_status",
-  "formula_vocab",
-  "fs_list",
-  "jobs_list",
-  "labels",
-  "settings_show",
   "setup_status",
   "storage_cleanup",
   "storage_usage"
@@ -719,21 +689,6 @@
   "storage_cleanup",
   "storage_usage"
  ],
- "data.spec.ts › 版本历史 and 存储 with no number of versions to keep (null, the App): which versions stay is said, no box for a number and no pins; the archive limit stays": [
-  "data_calendar",
-  "data_delistings",
-  "data_issues",
-  "data_resolve_list",
-  "data_status",
-  "formula_vocab",
-  "fs_list",
-  "jobs_list",
-  "labels",
-  "settings_show",
-  "setup_status",
-  "storage_cleanup",
-  "storage_usage"
- ],
  "data.spec.ts › 版本历史: each version with its reason; 导出 downloads it; 从文件导入版本 sends the file and says what it imported; a failed 固定, switch or import is said": [
   "@upload",
   "data_calendar",
@@ -745,21 +700,6 @@
   "data_resolve_list",
   "data_status",
   "data_use_version",
-  "formula_vocab",
-  "fs_list",
-  "jobs_list",
-  "labels",
-  "settings_show",
-  "setup_status",
-  "storage_cleanup",
-  "storage_usage"
- ],
- "data.spec.ts › 版本历史: kept versions that do not read (the App's data_status) are named under the list with the backend's reason and no buttons; with none, nothing is said": [
-  "data_calendar",
-  "data_delistings",
-  "data_issues",
-  "data_resolve_list",
-  "data_status",
   "formula_vocab",
   "fs_list",
   "jobs_list",
@@ -1127,7 +1067,8 @@
   "setup_status",
   "strategy_list",
   "strategy_save",
-  "strategy_show"
+  "strategy_show",
+  "strategy_versions"
  ],
  "flows.spec.ts › a saved strategy whose files do not read, on the other pages › with no other strategy: 选股 and 回测 say that none reads and lead to 我的策略, which 策略 opens on": [
   "data_calendar",
@@ -1153,6 +1094,22 @@
   "labels",
   "runs_list",
   "runs_show",
+  "screen",
+  "settings_show",
+  "setup_status",
+  "strategy_list",
+  "strategy_save",
+  "strategy_show",
+  "strategy_versions"
+ ],
+ "flows.spec.ts › a saved strategy whose files do not read, on the other pages › 今日, 回测 and 选股 name one a newer WeQuant saved as needing the update, not as damaged; alone, it is said so too": [
+  "data_calendar",
+  "data_index_bars",
+  "data_resolve_list",
+  "data_status",
+  "jobs_list",
+  "labels",
+  "runs_list",
   "screen",
   "settings_show",
   "setup_status",
@@ -2566,7 +2523,7 @@
   "strategy_list",
   "strategy_show"
  ],
- "flows.spec.ts › 导入: a name that a strategy whose files do not read has is said to be taken; one without a name is not compared": [
+ "flows.spec.ts › 导入: a name that a strategy whose files do not read has is said to be taken, by one a newer WeQuant saved as such; one without a name is not compared": [
   "data_resolve_list",
   "data_status",
   "jobs_list",
@@ -2607,7 +2564,7 @@
   "strategy_list",
   "strategy_save"
  ],
- "flows.spec.ts › 我的策略: strategies whose files do not read are named under the list with the backend's reason and no buttons; with none, nothing is said": [
+ "flows.spec.ts › 我的策略: strategies whose files do not read are named under the list with the backend's reason and no buttons, those a newer WeQuant saved apart as not damaged; with none, nothing is said": [
   "data_resolve_list",
   "data_status",
   "jobs_list",
@@ -2736,24 +2693,6 @@
   "storage_usage",
   "strategy_list",
   "strategy_show"
- ],
- "jobs-home.spec.ts › a history filling in in another folder has its own line, with the folder and how far it is; no card of this folder takes it for its own, and no update starts beside it; paused there, it says where to carry on": [
-  "@job_events",
-  "data_calendar",
-  "data_delistings",
-  "data_issues",
-  "data_resolve_list",
-  "data_status",
-  "formula_vocab",
-  "fs_list",
-  "jobs_cancel",
-  "jobs_list",
-  "jobs_show",
-  "labels",
-  "settings_show",
-  "setup_status",
-  "storage_cleanup",
-  "storage_usage"
  ],
  "jobs-home.spec.ts › a history filling in in another folder has its own line, with the folder and how far it is; no card of this folder takes it for its own; paused there, it says where to carry on": [
   "@job_events",
@@ -2932,26 +2871,6 @@
   "storage_usage",
   "strategy_list",
   "strategy_show"
- ],
- "jobs-home.spec.ts › no update starts here while another folder downloads, whatever the job; one that downloads nothing does not hold it": [
-  "@job_events",
-  "data_calendar",
-  "data_delistings",
-  "data_index_bars",
-  "data_issues",
-  "data_resolve_list",
-  "data_status",
-  "formula_vocab",
-  "fs_list",
-  "jobs_list",
-  "jobs_show",
-  "labels",
-  "runs_list",
-  "settings_show",
-  "setup_status",
-  "storage_cleanup",
-  "storage_usage",
-  "strategy_list"
  ],
  "jobs-home.spec.ts › no update starts here while another folder is built or updated, and the button says so; the history and the widening there stop for it, and what downloads nothing does not hold it": [
   "@job_events",
@@ -3228,6 +3147,82 @@
   "jobs_cancel",
   "jobs_show",
   "jobs_start"
+ ],
+ "open-older.spec.ts › a code strategy's older version opens with its text as it was saved": [
+  "data_resolve_list",
+  "data_status",
+  "jobs_list",
+  "labels",
+  "screen",
+  "settings_show",
+  "setup_status",
+  "strategy_code_check",
+  "strategy_list",
+  "strategy_save",
+  "strategy_show",
+  "strategy_versions"
+ ],
+ "open-older.spec.ts › an older version opens in place of the newest one that does not, and once saved the strategy opens again; another that was changed too says so and stays in the list": [
+  "data_resolve_list",
+  "data_status",
+  "expr_indicators",
+  "formula_check",
+  "formula_vocab",
+  "jobs_list",
+  "labels",
+  "screen",
+  "settings_show",
+  "setup_status",
+  "strategy_list",
+  "strategy_save",
+  "strategy_schedule",
+  "strategy_show",
+  "strategy_validate",
+  "strategy_versions"
+ ],
+ "open-older.spec.ts › one a newer WeQuant saved is not said to be damaged; with no other version that opens there is only the reason": [
+  "data_resolve_list",
+  "data_status",
+  "jobs_list",
+  "labels",
+  "settings_show",
+  "setup_status",
+  "strategy_list",
+  "strategy_save",
+  "strategy_show",
+  "strategy_versions"
+ ],
+ "open-older.spec.ts › what is typed in an older version stays when the strategy is asked for again, and in what was gone on with; opened by then, the strategy has it as unsaved": [
+  "data_resolve_list",
+  "data_status",
+  "jobs_list",
+  "labels",
+  "screen",
+  "settings_show",
+  "setup_status",
+  "strategy_code_check",
+  "strategy_list",
+  "strategy_save",
+  "strategy_show",
+  "strategy_versions"
+ ],
+ "open-older.spec.ts › what the browser still has of the strategy goes on too, the content of the version that does not open among it; opening an older one asks before it replaces that": [
+  "data_resolve_list",
+  "data_status",
+  "expr_indicators",
+  "formula_check",
+  "formula_vocab",
+  "jobs_list",
+  "labels",
+  "screen",
+  "settings_show",
+  "setup_status",
+  "strategy_list",
+  "strategy_save",
+  "strategy_schedule",
+  "strategy_show",
+  "strategy_validate",
+  "strategy_versions"
  ],
  "pages.spec.ts › search: Enter opens the first stock found for what is typed, also when it is pressed before the results for the last keys came": [
   "data_calendar",
