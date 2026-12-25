@@ -3,7 +3,7 @@
 // tests' own, and put back; what cannot be brought about in both versions is posed.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { APIRequestContext, Page } from "@playwright/test";
+import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { expect, rust, test, withApi } from "./fixtures";
 import { doesNotNeed } from "./notNeeded";
 
@@ -43,6 +43,15 @@ const history = (page: Page) => page.getByRole("region", { name: "修改历史" 
 const rows = (page: Page) => history(page).locator(".hist-list > *");
 const state = (page: Page) => page.locator(".strat-bar .state");
 const held = (page: Page) => page.getByLabel("持有", { exact: true });
+/** The user comes back to the window: the strategy, not read yet, is asked for again. */
+async function comeBack(page: Page) {
+  const answered = page.waitForResponse((r) => r.url().endsWith("/api/strategy_show") && (r.request().postDataJSON() as { n?: number }).n === undefined);
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await answered;
+}
+/** Marks an element, to tell it from another put in its place. */
+const mark = (at: Locator) => at.evaluate((x: HTMLElement) => void (x.dataset.marked = "yes"));
+const marked = (at: Locator) => expect(at).toHaveAttribute("data-marked", "yes");
 
 test("an older version opens in place of the newest one that does not, and once saved the strategy opens again; another that was changed too says so and stays in the list", doesNotNeed("screen"), async ({ page, request }) => {
   const id = await saved(request, "e2e-older", 5, 6, 7);
@@ -68,10 +77,18 @@ test("an older version opens in place of the newest one that does not, and once 
   await expect(rows(page).nth(2)).toContainText(CHANGED);
   await expect(history(page).getByRole("button", { name: "打开这一版" })).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`strategy\\?id=${id}$`));
+  // Asked for again, the newest is refused again: the list stays, with what was found of the oldest.
+  await mark(history(page));
+  await comeBack(page);
+  await marked(history(page));
+  await expect(rows(page).nth(2)).toContainText(CHANGED);
   await rows(page).nth(1).click();
   await history(page).getByRole("button", { name: "打开这一版" }).click();
   await expect(held(page)).toHaveValue("6");
   await expect(state(page)).toHaveText("草稿：有未保存的修改");
+  await mark(held(page));
+  await comeBack(page);
+  await marked(held(page));
   await expect(page.getByRole("note", { name: "还没有保存的版本" })).toHaveText(/^打开的是 \d{4}-\d\d-\d\d \d\d:\d\d(:\d\d)? 保存的版本，还没有保存。保存以后，这个策略就用它；打不开的那一版不会动。$/);
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await expect(state(page)).toHaveText("已保存");
@@ -140,6 +157,40 @@ test("a code strategy's older version opens with its text as it was saved", does
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await expect(state(page)).toHaveText("已保存");
   expect(await ask(request, "strategy_show", { id })).toMatchObject({ n: 3, code: text(6) });
+});
+
+test("what is typed in an older version stays when the strategy is asked for again, and in what was gone on with; opened by then, the strategy has it as unsaved", doesNotNeed("screen"), async ({ page, request }) => {
+  const text = (top: number) => `{\n  "factors": [{"name": "26 日涨幅", "expr": {"text": "C / REF(C, 26) - 1"}}],\n  "top_n": ${top}\n}`;
+  const { id } = await ask(request, "strategy_save", { code: text(8), name: "e2e-typed-older" });
+  await ask(request, "strategy_save", { code: text(9), id, name: "e2e-typed-older" });
+  change(id, 2, (t) => `${t} `.replace(/9/g, "3"));
+  const box = page.getByRole("textbox", { name: "策略代码" });
+  await page.goto(`#/strategy?id=${id}`);
+  await card(page).getByRole("button", { name: "修改历史" }).click();
+  await history(page).getByRole("button", { name: "打开这一版" }).click();
+  await expect(box).toHaveValue(text(8));
+  await box.fill(text(11));
+  await mark(box);
+  await comeBack(page);
+  await marked(box);
+  await expect(box).toHaveValue(text(11));
+  await page.reload();
+  await card(page).getByRole("button", { name: "接着编辑" }).click();
+  await expect(box).toHaveValue(text(11));
+  await box.fill(text(12));
+  await mark(box);
+  await comeBack(page);
+  await marked(box);
+  await expect(box).toHaveValue(text(12));
+  // The file is as it was again: the strategy opens, and what was typed is a change to it.
+  for (const [file, was] of changedFiles) writeFileSync(file, was);
+  await comeBack(page);
+  await expect(page.getByRole("note", { name: "还没有保存的版本" })).toHaveCount(0);
+  await expect(box).toHaveValue(text(12));
+  await expect(state(page)).toHaveText("草稿：有未保存的修改");
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(state(page)).toHaveText("已保存");
+  expect(await ask(request, "strategy_show", { id })).toMatchObject({ n: 3, code: text(12) });
 });
 
 test("one a newer WeQuant saved is not said to be damaged; with no other version that opens there is only the reason", async ({ page, request }) => {

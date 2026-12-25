@@ -5,7 +5,7 @@ import { SellCard } from "./SellCard";
 import { formulaTexts } from "../../strategy/formula";
 import { keepPreviousData } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { commandOf, useCall } from "../../api/client";
+import { commandOf, useCall, unread } from "../../api/client";
 import { ApiError, notPorted } from "../../api/http";
 import type { SavedStrategy, StrategySpec, Warning } from "../../api/types.gen";
 import { Problem, ReadFailedLine } from "../../components/Problem";
@@ -171,9 +171,14 @@ function Loader({ id }: { id: string | null }) {
   // What to go on with where the newest version does not open: until one is saved that does.
   const [instead, setInstead] = useState<Instead | null>(null);
   if (instead && saved.isSuccess) setInstead(null);
+  // A failed read is asked again by itself (the window come back to, a job that ended) and is pending meanwhile. What
+  // stands for the strategy stays until it is read: put in its place anew, the editor would have lost what was typed.
+  const [failure, setFailure] = useState<unknown>(null);
+  if (saved.error && saved.error !== failure) setFailure(saved.error);
+  const failed = saved.isError || (unread(saved) && failure !== null);
+  if (id && failed && instead) return <InsteadEditor {...instead} />;
+  if (id && failed) return <main className="page"><StatusBar /><OpenFailed error={saved.error ?? failure} id={id} onInstead={setInstead} /></main>;
   if (id && saved.isPending) return <main className="page"><StatusBar /></main>;
-  if (id && saved.isError && instead) return <InsteadEditor {...instead} />;
-  if (id && saved.isError) return <main className="page"><StatusBar /><OpenFailed error={saved.error} id={id} onInstead={setInstead} /></main>;
   const origin = saved.data ? { id: saved.data.id, name: saved.data.name, n: saved.data.n } : null;
   // What reading the saved version said (strategy_show's warnings), for the editor to show while it shows that version.
   const opened = saved.data?.warnings ?? NONE;

@@ -3192,6 +3192,20 @@
   "strategy_show",
   "strategy_versions"
  ],
+ "open-older.spec.ts › what is typed in an older version stays when the strategy is asked for again, and in what was gone on with; opened by then, the strategy has it as unsaved": [
+  "data_resolve_list",
+  "data_status",
+  "jobs_list",
+  "labels",
+  "screen",
+  "settings_show",
+  "setup_status",
+  "strategy_code_check",
+  "strategy_list",
+  "strategy_save",
+  "strategy_show",
+  "strategy_versions"
+ ],
  "open-older.spec.ts › what the browser still has of the strategy goes on too, the content of the version that does not open among it; opening an older one asks before it replaces that": [
   "data_resolve_list",
   "data_status",
