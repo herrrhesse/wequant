@@ -1,7 +1,7 @@
 // Run with `npm test`. scripts/wq-bridge.mjs, the e2e tests' HTTP face of the Rust version: which files it lets the
 // browser download, and how it hands the operations to one `wq serve-stdin`, played by the program below.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -68,7 +68,7 @@ async function op(name: string, body = "{}") {
 async function restart() {
   if (server) await new Promise((ok) => server.close(ok));
   rmSync(join(base, "closed"), { force: true });
-  server = bridge({ wq: [process.execPath, join(base, "wq.mjs")], home, dist: base, port, extra: ["--settings", join(base, "closed")] }).listen(port, "127.0.0.1");
+  server = bridge({ wq: [process.execPath, join(base, "wq.mjs")], home, imports: join(base, "uploads"), dist: base, port, extra: ["--settings", join(base, "closed")] }).listen(port, "127.0.0.1");
   await new Promise((ok) => server.once("listening", ok));
 }
 
@@ -98,6 +98,18 @@ test("a connection is not closed between two requests of one test", async () => 
     asked.on("error", fail).end();
   });
   assert.ok(Number(/^timeout=(\d+)/.exec(kept)?.[1]) > 240, kept); // the longest test's time, in seconds
+});
+
+test("an upload is kept as a file of its name in the folder for them, only one named as an export, with the token", async () => {
+  const { token } = JSON.parse((await get("/api/token")).text) as { token: string };
+  const put = (name: string, headers = { "x-wequant-token": token }) => ask("PUT", `/api/imports/${name}`, headers, "a run");
+  const kept = await put(encodeURIComponent("回测 1.wqrun"));
+  const path = join(base, "uploads", "回测 1.wqrun");
+  assert.deepEqual([kept.status, JSON.parse(kept.text)], [200, { path }]);
+  assert.equal(readFileSync(path, "utf8"), "a run");
+  for (const name of ["a.json", "%2E%2E%2Fa.wqrun", "%2Ftmp%2Fa.wqrun", "a%00.wqrun", "%.wqrun"]) assert.equal((await put(name)).status, 422, name);
+  assert.equal((await put("b.wqrun", { "x-wequant-token": "wrong" })).status, 403);
+  assert.deepEqual(readdirSync(join(base, "uploads")), ["回测 1.wqrun"]);
 });
 
 test("a download is a file of exports/ and nothing else", async () => {

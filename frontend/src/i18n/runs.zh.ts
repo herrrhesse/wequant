@@ -1,5 +1,6 @@
 // Chinese text of the screen (选股) and backtest (回测) pages.
 import type { ExecutionSpec } from "../api/types.gen";
+import type { OverLimit } from "../runs/limit";
 import type { NoRerun } from "../runs/records";
 
 
@@ -262,6 +263,24 @@ export const runs = {
   unreadableList: "读不出来的记录",
   unreadableIn: "这些文件在",
   unreadableSaved: (when: string) => `${when} 存的`,
+  /** hint: the backend's, of what is wrong with the file. */
+  unreadableDelete: (when: string | null, file: string, hint: string) => `删除${when ? ` ${when} 存的这条回测记录` : `回测记录 ${file}`}？${hint}${/[。！？]$/.test(hint) ? "" : "。"}删除后不能恢复。`,
+  pinned: "已保留",
+  /** The desktop app keeps the record, not the data version it was made with (the Python version keeps both). */
+  pinnedApp: (rerunnable: boolean) => `已保留：不会被自动清理。${rerunnable ? "它用的数据版本以后清掉了，仍然能看，不能重跑核对。" : ""}`,
+  unpinned: "已取消保留",
+  unpinFirst: "先取消保留，才能删除",
+  deleted: "已删除",
+  imported: "已导入回测存档",
+  importedBefore: "这里已经有这条记录了，没有改动",
+  notCleaned: "回测存档的清理",
+  /** by: how much over; then: whether what goes by itself is enough (runs/limit.ts). */
+  overLimit: (by: string, then: OverLimit["then"]) => {
+    const rest = "可以提高上限、取消几条保留，或者删掉坏了的记录。";
+    if (then === "none") return `回测存档超过上限 ${by}。剩下的都是保留的和读不出来的，不会自动删；${rest}`;
+    const goes = `回测存档超过上限 ${by}，下次保存回测时会从最旧的删起`;
+    return then === "fits" ? `${goes}，保留的不删。` : `${goes}。保留的和读不出来的不会自动删，删完其他的还会超过；${rest}`;
+  },
   report: "报告",
   reportShow: "查看报告",
   reportHide: "收起报告",
@@ -297,6 +316,10 @@ export const problem = {
     runs_show: "这条回测记录打不开",
     runs_report: "报告读不出来",
     runs_diff: "没有比较",
+    runs_pin: "没有改动",
+    runs_delete: "没有删除",
+    runs_export: "没有导出",
+    runs_import: "没有导入",
     pools_parse: "名单没有加入",
     pools_save: "没有保存",
     pools_delete: "没有删除",
