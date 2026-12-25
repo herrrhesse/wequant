@@ -18,7 +18,7 @@ import { st } from "../strategy/text";
 import { runName } from "../../runs/compare";
 import { unreadableRuns } from "../../runs/records";
 import { activeOf, EVERY } from "../../strategy/archived";
-import { strategyNames, unreadableName, unreadableOf } from "../../strategy/unreadable";
+import { byNewer, strategyNames, unreadableName, unreadableOf } from "../../strategy/unreadable";
 import { tt } from "./text";
 
 export function TodayPage() {
@@ -155,7 +155,7 @@ function Followed() {
       )}
       {unreadable.map((u) => (
         <div key={u.id} className="inner follow-unreadable">
-          <span className="b">{tx.unreadable.option(unreadableName(u))}</span>
+          <span className="b">{tx.unreadable.option(unreadableName(u), byNewer(u))}</span>
           <span className="small sub">{u.hint}</span>
         </div>
       ))}
