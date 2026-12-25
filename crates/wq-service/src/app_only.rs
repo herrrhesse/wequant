@@ -89,6 +89,22 @@ pub const WARNINGS: &[(&str, &str)] = &[
     ),
 ];
 
+/// What only the App's merge does with a row, a value or a list, as data_issues' action.
+pub const ISSUE_ACTIONS: &[(&str, &str)] = &[
+    (
+        "value_dropped",
+        "Python's merge stops at a turnover rate that does not read; the App leaves it empty and imports the bar",
+    ),
+    (
+        "stored_kept",
+        "Python's merge stops at factors, names or dates that do not read; the App keeps those it has",
+    ),
+    (
+        "spans_kept",
+        "Python's merge stops at a member list that is empty or whose date does not read; the App does without it",
+    ),
+];
+
 /// Version reasons only the App writes.
 pub const VERSION_REASONS: &[(&str, &str)] = &[
     (
@@ -1034,12 +1050,13 @@ fn python_status(mut answer: JsonValue) -> JsonValue {
     answer
 }
 
-/// A labels answer without the App's issue kinds, error codes, version reasons and warnings, and with Python's words
-/// where the App has its own: the Python version's.
+/// A labels answer without the App's issue kinds and actions, error codes, version reasons and warnings, and with
+/// Python's words where the App has its own: the Python version's.
 fn python_labels(mut answer: JsonValue) -> JsonValue {
     if let Some(object) = answer.as_object_mut() {
         let codes = |items: &[(&'static str, &str)]| items.iter().map(|(code, _)| *code).collect::<Vec<_>>();
         drop_codes(object, "issue_kinds", &issue_kinds().collect::<Vec<_>>());
+        drop_codes(object, "issue_actions", &codes(ISSUE_ACTIONS));
         drop_codes(object, "error_codes", &codes(ERROR_CODES));
         drop_codes(object, "version_reasons", &codes(VERSION_REASONS));
         drop_codes(object, "warnings", &codes(WARNINGS));

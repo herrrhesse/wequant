@@ -1,9 +1,9 @@
 //! Request bodies the Python version answered (fixtures/service_cases.json): the Rust version answers each with the
 //! same bytes, its static operations included; a request Python accepts for an operation not ported yet gets
 //! not_ported. The cases marked "expected" differ for the reason they give. The labels answer is compared without the
-//! issue kinds, error codes, version reasons and warnings only the App has and its own words, a build's estimate
-//! without its two fields only the App has (wq_service::app_only), and Python's has none of them. Both answer in an
-//! empty data root. The fixture is generated, not committed (D20): `uv run python -m tools.fixtures service`.
+//! issue kinds and actions, error codes, version reasons and warnings only the App has and its own words, a build's
+//! estimate without its two fields only the App has (wq_service::app_only), and Python's has none of them. Both answer
+//! in an empty data root. The fixture is generated, not committed (D20): `uv run python -m tools.fixtures service`.
 
 mod common;
 
@@ -133,12 +133,13 @@ fn an_int_beyond_any_float_is_never_read_as_nothing() {
     assert_eq!(exit, Exit::Ok);
 }
 
-/// The codes of a labels answer's issue_kinds, error_codes, exits, version_reasons, warnings, code_issues and
-/// job_stages.
+/// The codes of a labels answer's issue_kinds, issue_actions, error_codes, exits, version_reasons, warnings,
+/// code_issues and job_stages.
 fn codes(answer: &str) -> Vec<String> {
     let labels: Value = serde_json::from_str(answer).unwrap();
     [
         "issue_kinds",
+        "issue_actions",
         "error_codes",
         "exits",
         "version_reasons",
@@ -155,6 +156,7 @@ fn codes(answer: &str) -> Vec<String> {
 fn app_only_codes() -> impl Iterator<Item = &'static str> {
     let listed = app_only::ERROR_CODES
         .iter()
+        .chain(app_only::ISSUE_ACTIONS)
         .chain(app_only::VERSION_REASONS)
         .chain(app_only::WARNINGS)
         .chain(app_only::JOB_STAGES);
@@ -216,5 +218,24 @@ fn labels_gives_each_app_issue_kind_its_wq_store_table_class_and_level() {
             kind.kind
         );
         assert_eq!(entries[0]["level"].as_str(), kind.level.name(), "{}", kind.kind);
+    }
+}
+
+/// What the merge writes to data_issues is shown by the names labels gives.
+#[test]
+fn labels_names_the_kind_and_the_action_of_every_row_the_merge_adds() {
+    let (answer, _) = call_body(&Context::default(), "labels", b"{}");
+    let labels: Value = serde_json::from_str(&answer).unwrap();
+    let named = |table: &str, code: &str| {
+        let entries = labels[table].as_array().unwrap().iter();
+        let names: Vec<&str> = entries
+            .filter(|entry| entry["code"] == code)
+            .map(|entry| entry["label"].as_str().unwrap())
+            .collect();
+        assert!(names.len() == 1 && !names[0].is_empty(), "{table} {code}: {names:?}");
+    };
+    for (kind, _, action) in wq_data::merge::flags::KINDS {
+        named("issue_kinds", kind);
+        named("issue_actions", action);
     }
 }
