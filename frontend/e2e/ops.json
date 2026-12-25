@@ -490,6 +490,36 @@
   "storage_cleanup",
   "storage_usage"
  ],
+ "data.spec.ts › 导入时的改动 about an index's member list: how many is said beside the title, not as a warning; unfolded they come after the errors, the days without members first, each with what its detail has, and the index is no link to a stock": [
+  "data_calendar",
+  "data_delistings",
+  "data_issues",
+  "data_status",
+  "data_versions",
+  "formula_vocab",
+  "fs_list",
+  "jobs_list",
+  "labels",
+  "settings_show",
+  "setup_status",
+  "storage_cleanup",
+  "storage_usage"
+ ],
+ "data.spec.ts › 导入时的改动 about member lists beyond the first 200 rows: asked for by kind once they are to be seen, and listed first; without a count that is off, nothing is said of one": [
+  "data_calendar",
+  "data_delistings",
+  "data_issues",
+  "data_status",
+  "data_versions",
+  "formula_vocab",
+  "fs_list",
+  "jobs_list",
+  "labels",
+  "settings_show",
+  "setup_status",
+  "storage_cleanup",
+  "storage_usage"
+ ],
  "data.spec.ts › 导入时的改动 all listed: the errors among them come first without another read; none, and nothing is said of errors": [
   "data_calendar",
   "data_delistings",

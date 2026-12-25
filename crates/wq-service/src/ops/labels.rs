@@ -498,6 +498,21 @@ pub const ISSUE_ACTION_TEXT: &[Entry] = &[
     ("limits_voided", "涨跌停置为未知", "这天的涨跌停按未知处理"),
 ];
 
+/// What the App's merge does and Python's does not (app_only::ISSUE_ACTIONS).
+pub const APP_ISSUE_ACTION_TEXT: &[Entry] = &[
+    (
+        "value_dropped",
+        "该值留空",
+        "只有这个值没有进库，这一行的其他数据照常导入",
+    ),
+    ("stored_kept", "保留已有的", "取到的没有用上，库里已有的不变"),
+    (
+        "spans_kept",
+        "不用这份名单",
+        "这份成分名单没有用上；有上一份名单的沿用上一份，没有的这段时间没有成分股",
+    ),
+];
+
 pub const METRICS: &[Entry] = &[
     ("trading_days", "交易日数", "回测覆盖的交易日个数"),
     ("total_return", "总收益", "期末权益相对期初的涨幅"),
@@ -1877,7 +1892,7 @@ pub fn labels(_: LabelsRequest, _: &Context) -> Answer<Labels> {
             .map(|&(code, name, help)| issue_kind(code, name, help))
             .chain(APP_ISSUE_KIND_TEXT.iter().map(app_issue_kind))
             .collect(),
-        issue_actions: labelled(ISSUE_ACTION_TEXT),
+        issue_actions: labelled(&[ISSUE_ACTION_TEXT, APP_ISSUE_ACTION_TEXT].concat()),
         metrics: labelled(METRICS),
         metric_reasons: labelled(METRIC_REASONS),
         units: labelled(UNITS),

@@ -10,7 +10,7 @@ mod days;
 mod detect;
 mod error;
 pub(crate) mod factors;
-mod flags;
+pub mod flags;
 mod grid;
 mod histories;
 mod history;

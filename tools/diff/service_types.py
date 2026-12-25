@@ -483,11 +483,11 @@ def _bytes(value) -> str:
 
 
 def _python_labels(rust: dict, python: dict) -> dict:
-    """Rust's labels answer without the issue kinds, error codes and version reasons Python lacks, and with Python's
-    words where the App has its own (wq_service::app_only, whose tests hold the rest to Python's answer byte for
-    byte)."""
+    """Rust's labels answer without the issue kinds and actions, error codes and version reasons Python lacks, and with
+    Python's words where the App has its own (wq_service::app_only, whose tests hold the rest to Python's answer byte
+    for byte)."""
     cut = dict(rust)
-    for key in ("issue_kinds", "error_codes", "version_reasons"):
+    for key in ("issue_kinds", "issue_actions", "error_codes", "version_reasons"):
         known = {entry["code"] for entry in python[key]}
         cut[key] = [entry for entry in rust.get(key, []) if entry["code"] in known]
     for key, codes in OWN_WORDS.items():
