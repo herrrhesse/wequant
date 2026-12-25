@@ -69,14 +69,16 @@ TIMES = [f"2025-12-{day:02d}T0{day % 7}:30:00+00:00" for day in (3, 1, 9, 5, 7, 
 UNSEEN = {"exit_slots", "unrecorded"}  # tested by hand in wq-core (backtest::causes)
 UNKNOWN = ["0123456789abcdef", "../strategies"]
 
+LIMITS = {"csi300": 1e-9}  # GB: the runs of that home are beyond it
+
 KINDS = {"filled", "partial", "rejected", "cash", "lot", "no_bar", "limit_up", "write_down", "exit", "target", "backup"}
 KINDS |= {"buy", "keep", "sell", "wait", "universe", "filter", "no_score", "rank", "signal", "fill", "valuation"}
 KINDS |= {"stop_loss", "take_profit", "trailing_stop", "max_hold", "sell_formula", "capped"}
 
 
 def save(homes: dict[str, Path], context: Callable[[Path], service.Context]) -> None:
-    """Archive the runs of FORMS in homes, one of demo's pinned, with fixed times and code versions, and let demo's
-    first version go, which one of its runs read."""
+    """Archive the runs of FORMS in homes, one of demo's pinned, with fixed times and code versions, let demo's first
+    version go, which one of its runs read, and set LIMITS."""
     seen = set()
     for home, forms in FORMS.items():
         archive = Archive(homes[home] / RUNS)
@@ -94,6 +96,13 @@ def save(homes: dict[str, Path], context: Callable[[Path], service.Context]) -> 
     if missing := KINDS - seen:
         raise AssertionError(f"no run has {sorted(missing)}")
     Store(homes["demo"]).cleanup(keep=1, dry_run=False)
+    limit(homes)
+
+
+def limit(homes: dict[str, Path]) -> None:
+    """Set LIMITS in homes, Python's or the App's."""
+    for home, gigabytes in LIMITS.items():
+        settings.change(homes[home], lambda now, gigabytes=gigabytes: {"runs_limit_gb": gigabytes})
 
 
 def write(out: Path, homes: dict[str, Path]) -> None:
@@ -117,7 +126,7 @@ def asked(home: Path) -> list[tuple[str, dict]]:
     pages += [{"strategy_hash": first.strategy_hash, "limit": 1}, {"strategy_hash": "0" * 16}]
     found = [("runs_list", page) for page in pages]
     found += [(operation, {"id": id}) for operation in ("runs_show", "runs_report") for id in [*ids, *UNKNOWN]]
-    found += _parts(home, ids)
+    found += [*_parts(home, ids), ("storage_usage", {})]
     pairs = [*zip(ids, [*ids[1:], ids[0]]), *((ids[0], id) for id in (ids[0], *UNKNOWN)), tuple(UNKNOWN)]
     return found + [("runs_diff", {"a": a, "b": b}) for a, b in pairs]
 
@@ -160,6 +169,29 @@ def _days(run: Run, placed: pl.DataFrame) -> list[dt.date]:
     firsts = [placed.unique("cause", keep="first")["date"], kinds["date"], run.picks["date"].head(1)]
     ends = [run.ledger.daily["date"][0], run.ledger.daily["date"][-1]]
     return sorted({*ends, *(day for column in firsts for day in column)})
+
+
+def changes(home: Path) -> list[tuple[str, dict]]:
+    """Requests that change home's runs, each made in the home the ones before it leave ({home} is its path): pins,
+    copies in files, deletions, and a clean-up once the limit is lower than what they take."""
+    pinned = settings.load(home)[0].pinned_runs[0]
+    rows = service.runs_list(service.RunsListRequest(), service.Context(home)).rows
+    newest, second, third, *_, oldest = (row.id for row in rows if row.id != pinned)
+    found = [(f"runs_{change}", {"id": id}) for change in ("pin", "delete", "export") for id in UNKNOWN]
+    pins = [(second, True), (oldest, True), (second, True), (pinned, False), (newest, False)]
+    found += [("runs_pin", {"id": id, "pinned": now}) for id, now in pins]
+    found += [("runs_list", {}), ("runs_export", {"id": oldest})]
+    found += [("runs_export", {"id": third, "path": "{home}/mine/a copy.wqrun"})]
+    found += [("runs_import", {"path": "{home}/mine/none.wqrun"})]
+    found += [("runs_delete", {"id": id}) for id in (second, second, newest)]
+    found += [
+        ("settings_show", {}),
+        ("settings_update", {"runs_limit_gb": 1e-9}),
+        ("runs_list", {}),
+        ("storage_usage", {}),
+    ]
+    found += [("storage_cleanup", {"dry_run": True}), ("storage_cleanup", {}), ("storage_usage", {})]
+    return found + [("runs_list", {}), ("runs_show", {"id": third})]
 
 
 def of_the_app(operation: str, answer: dict, home: Path) -> None:

@@ -159,10 +159,10 @@ operations! {
     runs_orders: OrdersRequest => OrdersPage = ops::runs::runs_orders;
     runs_day: RunDayRequest => RunDay = ops::runs::runs_day;
     runs_anomalies: AnomaliesRequest => AnomaliesPage = ops::runs::runs_anomalies;
-    runs_pin: PinRunRequest => SettingsOut;
-    runs_delete: DeleteRunRequest => RunDeleted;
-    runs_export: ExportRunRequest => Exported;
-    runs_import: ImportRequest => RunImported;
+    runs_pin: PinRunRequest => SettingsOut = ops::runs::runs_pin;
+    runs_delete: DeleteRunRequest => RunDeleted = ops::runs::runs_delete;
+    runs_export: ExportRunRequest => Exported = ops::runs::runs_export;
+    runs_import: ImportRequest => RunImported = ops::runs::runs_import;
     explain: ExplainRequest => Explain;
     jobs_start: JobStartRequest => JobInfo = ops::jobs::jobs_start;
     jobs_list: JobsListRequest => JobList = ops::jobs::jobs_list;

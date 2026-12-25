@@ -158,7 +158,7 @@ impl World {
     }
 }
 
-fn put(path: &Path, text: &str) {
+fn put(path: &Path, text: impl AsRef<[u8]>) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
 }
@@ -1280,7 +1280,7 @@ fn left_by_a_cut(world: &World, whole: bool) {
     world.request(How::Moved); // makes the mark
     if whole {
         for (path, bytes) in &world.whole {
-            put(&world.to().join(path), &String::from_utf8_lossy(bytes));
+            put(&world.to().join(path), bytes);
         }
     }
     assert_eq!(world.home(&app), world.from());
@@ -1384,8 +1384,17 @@ fn nothing_is_saved_where_another_wequant_is_copying_to() {
     assert!(world.to().join(MARK).exists() && !world.to().join("settings.json").exists());
 }
 
-/// How the user saves something: of each operation that does, one request.
-fn saving(name: &str) -> Value {
+/// Two archived runs of the library fixture.
+fn two_runs() -> [PathBuf; 2] {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/library-fixtures/homes/demo/runs");
+    let mut runs: Vec<PathBuf> = fs::read_dir(folder).unwrap().map(|run| run.unwrap().path()).collect();
+    runs.sort();
+    runs[..2].to_vec().try_into().unwrap()
+}
+
+/// How the user saves something: of each operation that does, one request. The first run is archived, the second not.
+fn saving(name: &str, [run, other]: &[PathBuf; 2]) -> Value {
+    let id = run.file_stem().unwrap().to_str().unwrap();
     match name {
         "strategy_save" => json!({"strategy": {"max_weight": 0.5}, "id": "s1"}),
         "strategy_archive" => json!({"id": "s1"}),
@@ -1394,6 +1403,9 @@ fn saving(name: &str) -> Value {
         "pools_delete" => json!({"id": "p-0000aaaa"}),
         "pools_import" => json!({"name": "mine", "text": "600000"}),
         "settings_update" => json!({"runs_limit_gb": 9.0}),
+        "runs_pin" | "runs_delete" => json!({"id": id}),
+        "runs_import" => json!({"path": other}),
+        "storage_cleanup" => json!({}),
         _ => panic!("{name}: give a request for it here"),
     }
 }
@@ -1407,6 +1419,10 @@ fn what_is_saved_goes_to_the_place_that_was_asked_whether_it_may() {
         let pool = json!({"format": 1, "id": "p-0000aaaa", "name": "old", "codes": ["600000.SH"],
             "created_at": "2026-01-01T00:00:00+00:00", "modified_at": "2026-01-01T00:00:00+00:00"});
         put(&world.from().join("pools/p-0000aaaa.json"), &pool.to_string());
+        put(&world.from().join("settings.json"), r#"{"runs_limit_gb": 1e-9}"#); // which a clean-up removes the run by
+        let runs = two_runs();
+        fs::create_dir_all(world.from().join("runs")).unwrap();
+        fs::copy(&runs[0], world.from().join("runs").join(runs[0].file_name().unwrap())).unwrap();
         world.whole = files(&world.from());
         left_by_a_cut(&world, true);
         let app = world.open();
@@ -1416,7 +1432,7 @@ fn what_is_saved_goes_to_the_place_that_was_asked_whether_it_may() {
         let before = [world.from(), world.to()].map(|root| files(&root));
         let (settings, to) = (world.settings(), shown(&world.to()));
         MEANWHILE.set(Some(Box::new(move || settings::use_home(&settings, &to).unwrap())));
-        let saved = call_in(&app, name, saving(name));
+        let saved = call_in(&app, name, saving(name, &runs));
         MEANWHILE.set(None);
         assert!(saved.is_ok(), "{name}: {saved:?}");
         assert!(files(&world.from()) != before[0], "{name}");
