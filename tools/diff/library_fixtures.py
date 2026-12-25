@@ -630,6 +630,9 @@ def _run_cases(home: str, root: Path) -> list[dict]:
 
 def _run_case(case: Case, home: str, root: Path) -> dict:
     python = _python(case, root)
+    if json.loads(python).get("name") == "INTERNAL":
+        with run_fixtures.mended():
+            return _row(case, _python(case, root), "INTERNAL", home)
     if run_fixtures.beyond_64_bits(case.operation, json.loads(python)):
         refusal = _refusal("out_of_range", BEYOND_TEXT, ["strategy", "top_n"], RUN_BEYOND_HINT, complete=False)
         return _row(case, refusal, "out_of_range", home)

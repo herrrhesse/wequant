@@ -541,7 +541,8 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
          forbids) fail Python (INTERNAL), or on Windows write elsewhere (a:b into a stream of a, NUL nowhere): the App \
          refuses it with bad_name at path. So it does, on Windows, with a data folder of such a name in its path \
          before anything is made (data use-home and folder_check at path, setup save at its field, every other \
-         operation as USAGE), where Python fails (INTERNAL) or uses another place; setup status then says that the setup is needed",
+         operation as USAGE), where Python fails (INTERNAL) or uses another place; setup status then says that the \
+         setup is needed",
     ),
     (
         "no_directory",
@@ -942,6 +943,11 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
         "INTERNAL",
         "runs orders and runs day where the manifest or the list of stocks does not read fail Python: the App answers \
          without the stocks' names (name is null), which is all these take from the data",
+    ),
+    (
+        "INTERNAL",
+        "runs day on a day with a target that has no score, a holding a sell rule keeps, fails Python, which archives \
+         that as NaN: the App answers, its score is null",
     ),
     (
         "INTERNAL",
