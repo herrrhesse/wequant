@@ -105,7 +105,7 @@ env.PYTHONPATH = [noBaostock, env.PYTHONPATH].filter(Boolean).join(delimiter);
  * App has it once the user chose one, or (app null) on its default one; a fake App's settings file and own folders. */
 const bridgeCmd = (app, port, settings, protectedDirs) => {
   if (app) writeFileSync(settings, JSON.stringify({ home: app }));
-  return `node ${quote(resolve(root, "scripts/wq-bridge.mjs"))} --wq ${quote(cfg.wq)}${app ? ` --exports ${quote(app)}` : ""} --port ${port} --static ${quote(resolve(root, "dist"))} -- --settings ${quote(settings)}${protectedDirs.map((d) => ` --protected ${quote(d)}`).join("")}`;
+  return `node ${quote(resolve(root, "scripts/wq-bridge.mjs"))} --wq ${quote(cfg.wq)}${app ? ` --exports ${quote(app)}` : ""} --imports ${quote(resolve(sandbox, "uploads"))} --port ${port} --static ${quote(resolve(root, "dist"))} -- --settings ${quote(settings)}${protectedDirs.map((d) => ` --protected ${quote(d)}`).join("")}`;
 };
 
 /** cargo: where rustup puts it (CARGO_HOME, else ~/.cargo), which the PATH of a shell that is not a login shell may
@@ -141,7 +141,7 @@ function portedOps() {
   }
   if (!Array.isArray(listed)) throw new Error(`${cfg.wq} ops did not list the operations (exit ${r.status}): ${(r.stderr || r.stdout).trim().slice(0, 300)}; rebuild it (cargo build -p wq-cli) or set WQ_WQ`);
   const ported = listed.filter((o) => o.ported).map((o) => o.name);
-  const routes = ["@download", ...(ported.includes("jobs_show") ? ["@job_events"] : [])]; // the bridge's own, over them
+  const routes = ["@download", "@upload", ...(ported.includes("jobs_show") ? ["@job_events"] : [])]; // the bridge's own, over them
   return [...ported, ...routes].sort();
 }
 

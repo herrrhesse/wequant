@@ -447,7 +447,22 @@ test("storage: an old version in use is announced and one click goes back; a pin
   await expect(rows.first().getByRole("button", { name: "已保留" })).toBeVisible();
   await expect(rows.first().getByRole("button", { name: "删除" })).toBeDisabled();
   await page.locator('input[type=file][accept=".wqrun"]').setInputFiles({ name, mimeType: "application/octet-stream", buffer: (await import("node:fs")).readFileSync(file) });
-  await expect(list.getByRole("status")).toBeVisible();
+  await expect(list.getByRole("status")).toHaveText("这里已经有这条记录了，没有改动");
+  // Not kept any more it is deleted, and its file brings it back into the list.
+  const id = name.replace(".wqrun", "");
+  await expect(page).toHaveURL(new RegExp(`run=${id}`));
+  const row = list.locator("tbody tr[aria-selected=true]");
+  const when = await row.locator("td").nth(7).innerText();
+  await row.getByRole("button", { name: "已保留" }).click();
+  await expect(list.getByRole("status")).toHaveText("已取消保留");
+  page.once("dialog", (d) => void d.accept());
+  await row.getByRole("button", { name: "删除" }).click();
+  await expect(list.getByRole("status")).toHaveText("已删除");
+  await expect(page).not.toHaveURL(/run=/);
+  await page.locator('input[type=file][accept=".wqrun"]').setInputFiles({ name, mimeType: "application/octet-stream", buffer: (await import("node:fs")).readFileSync(file) });
+  await expect(list.getByRole("status")).toHaveText("已导入回测存档");
+  await expect(page).toHaveURL(new RegExp(`run=${id}`));
+  await expect(row.locator("td").nth(7)).toHaveText(when);
 });
 
 test("a strategy saved with an index no longer offered opens and shows it as an old option", async ({ page, request }) => {

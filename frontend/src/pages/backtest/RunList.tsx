@@ -1,9 +1,11 @@
 // The run records (recent first; the shown run is marked; keep, export, delete and import) and the comparison of
 // 2 to 3 ticked runs (overlaid net values; for 2, the differing metrics and settings).
+import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { useAppBackend } from "../../api/app";
 import { useCall, useCallMutation } from "../../api/client";
 import { EXPORTED, exportFile, importFile, size } from "../../api/files";
+import type { Operation } from "../../api/operations.gen";
 import type { RunDetail, RunRow, RunsPage, UnreadableRun } from "../../api/types.gen";
 import { cssVar, EChart } from "../../components/EChart";
 import { confirmed } from "../../components/confirmed";
@@ -18,7 +20,7 @@ import { href } from "../../router";
 import { recordDiff, sellDiff, settingsDiff, type DiffRow, type Words } from "../../runs/compare";
 import { metricShown } from "../../runs/display";
 import { olderLeft } from "../../runs/latest";
-import { noVersionName, unreadableRuns } from "../../runs/records";
+import { deletable, noVersionName, unreadableRuns } from "../../runs/records";
 import { useUi } from "../../ui";
 import { RunMarks } from "./shared";
 
@@ -33,22 +35,35 @@ export function RunList({ runs, selected, cmp, nameOf }: { runs: RunsPage; selec
   const rows = runs.rows;
   const unreadable = unreadableRuns(runs);
   const app = useAppBackend();
-  const pin = useCallMutation("runs_pin", ["runs_list", "settings_show"]);
-  const del = useCallMutation("runs_delete", ["runs_list", "storage_usage"]);
+  const client = useQueryClient();
+  const pin = useCallMutation("runs_pin", ["runs_list", "settings_show", "storage_usage"]);
+  const del = useCallMutation("runs_delete");
   const [note, setNote] = useState("");
   const [err, setErr] = useState<unknown>(null);
   const [all, setAll] = useState(false);
   // The recent runs, plus the shown one when it is older.
   const shown = all ? rows : rows.filter((r, i) => i < RECENT || r.id === selected);
-  const act = async (fn: () => Promise<unknown>, done: string) => {
+  const reread = (ops: Operation[]) => Promise.all(ops.map((op) => client.invalidateQueries({ queryKey: [op] })));
+  // What an action says when done can depend on its result.
+  const act = async <T,>(fn: () => Promise<T>, done: string | ((result: T) => string)) => {
     setErr(null);
+    setNote("");
     try {
-      await fn();
-      setNote(done);
+      const result = await fn();
+      setNote(typeof done === "function" ? done(result) : done);
     } catch (e) {
       setErr(e);
+      // Refused, perhaps for a record that is gone or damaged since the list was read.
+      void reread(["runs_list"]);
     }
   };
+  // A deleted run is neither shown nor compared any more: the page has it still, as it was read.
+  const remove = (id: string) =>
+    act(async () => {
+      await del.mutateAsync({ id });
+      if (id === selected || cmp.includes(id)) location.hash = href.backtest({ run: id === selected ? null : selected, cmp: cmp.filter((x) => x !== id) });
+      await reread(["runs_list", "settings_show", "storage_usage"]);
+    }, t.runs.deleted);
   const toggle = (id: string) => {
     const next = cmp.includes(id) ? cmp.filter((x) => x !== id) : [...cmp, id].slice(-3);
     location.hash = href.backtest({ run: selected, cmp: next });
@@ -65,8 +80,10 @@ export function RunList({ runs, selected, cmp, nameOf }: { runs: RunsPage; selec
             onFile={(f) =>
               void act(async () => {
                 const r = await importFile("runs_import", f);
+                await reread(["runs_list", "storage_usage"]);
                 location.hash = href.backtest({ run: r.id });
-              }, "已导入回测存档")
+                return r;
+              }, (r) => (r.added ? t.runs.imported : t.runs.importedBefore))
             }
           >
             导入回测存档
@@ -78,6 +95,7 @@ export function RunList({ runs, selected, cmp, nameOf }: { runs: RunsPage; selec
           </span>
         )}
         {err !== null && <Problem error={err} />}
+        {app && <NotCleaned />}
         {rows.length === 0 && unreadable.length === 0 && <span className="note">还没有回测过。</span>}
         {rows.length > 0 && (
           <div className="tbl-wrap">
@@ -117,7 +135,7 @@ export function RunList({ runs, selected, cmp, nameOf }: { runs: RunsPage; selec
                     <td className="small muted">{localTime(r.created_at)}</td>
                     <td onClick={(e) => e.stopPropagation()}>
                       <div className="row nowrap">
-                        <button type="button" className="btn sm soft" aria-pressed={r.pinned} onClick={() => void act(() => pin.mutateAsync({ id: r.id, pinned: !r.pinned }), r.pinned ? "已取消保留" : "已保留")}>
+                        <button type="button" className="btn sm soft" aria-pressed={r.pinned} onClick={() => void act(() => pin.mutateAsync({ id: r.id, pinned: !r.pinned }), r.pinned ? t.runs.unpinned : app ? t.runs.pinnedApp(r.rerunnable) : t.runs.pinned)}>
                           {r.pinned ? "已保留" : "保留"}
                         </button>
                         <button type="button" className="btn sm soft" onClick={() => void act(() => exportFile("runs_export", { id: r.id }), EXPORTED)}>
@@ -127,8 +145,9 @@ export function RunList({ runs, selected, cmp, nameOf }: { runs: RunsPage; selec
                           type="button"
                           className="btn sm ghost"
                           disabled={r.pinned}
+                          title={r.pinned ? t.runs.unpinFirst : undefined}
                           onClick={async () => {
-                            if (await confirmed(`删除这次回测（${nameOf(r)}，${r.start} 至 ${r.end}）？删除后不能恢复。`)) void act(() => del.mutateAsync({ id: r.id }), "已删除");
+                            if (await confirmed(`删除这次回测（${nameOf(r)}，${r.start} 至 ${r.end}）？删除后不能恢复。`)) void remove(r.id);
                           }}
                         >
                           删除
@@ -146,15 +165,27 @@ export function RunList({ runs, selected, cmp, nameOf }: { runs: RunsPage; selec
             {all ? "只看最近 5 条" : olderLeft(runs) ? `最近 ${rows.length} 条（共 ${runs.total} 条）` : `全部 ${rows.length} 条`}
           </button>
         )}
-        {unreadable.length > 0 && <UnreadableRuns files={unreadable} />}
+        {unreadable.length > 0 && <UnreadableRuns files={unreadable} remove={remove} />}
       </section>
     </>
   );
 }
 
+/** Why no run is cleaned up for now, in the backend's words, where runs are kept (the desktop app's list only): its
+ * settings do not say which are to stay. The folder is counted only when something is wrong with them. */
+function NotCleaned() {
+  const settings = useCall("settings_show", {});
+  const why = useCall("storage_usage", settings.data?.problem_hints?.length ? {} : null, { staleTime: 0 }).data?.runs_kept;
+  return why ? (
+    <span role="note" aria-label={t.runs.notCleaned} className="small warn-text">
+      {why}
+    </span>
+  ) : null;
+}
+
 /** The files among the records that do not open (the desktop app's list only), folded at first: each with its size and
- * name, by which the user finds it in the folder, and why, in the backend's words. */
-function UnreadableRuns({ files }: { files: UnreadableRun[] }) {
+ * name, by which the user finds it in the folder, and why, in the backend's words; a damaged one can be deleted. */
+function UnreadableRuns({ files, remove }: { files: UnreadableRun[]; remove: (id: string) => Promise<void> }) {
   const home = useCall("data_status", {}).data?.home;
   return (
     <details className="unreadable small">
@@ -168,18 +199,33 @@ function UnreadableRuns({ files }: { files: UnreadableRun[] }) {
         </p>
       )}
       <ul aria-label={t.runs.unreadableList}>
-        {files.map((u) => (
-          <li key={u.file}>
-            <span className="b">
-              {u.modified_at && `${t.runs.unreadableSaved(localTime(u.modified_at))} · `}
-              {size(u.bytes)} ·{" "}
-              <span className="path" translate="no">
-                {u.file}
+        {files.map((u) => {
+          const id = deletable(u);
+          const when = u.modified_at ? localTime(u.modified_at) : null;
+          return (
+            <li key={u.file}>
+              <span className="b">
+                {when && `${t.runs.unreadableSaved(when)} · `}
+                {size(u.bytes)} ·{" "}
+                <span className="path" translate="no">
+                  {u.file}
+                </span>
               </span>
-            </span>
-            <span className="sub">{u.hint}</span>
-          </li>
-        ))}
+              <span className="sub">{u.hint}</span>
+              {id && (
+                <button
+                  type="button"
+                  className="btn sm ghost"
+                  onClick={async () => {
+                    if (await confirmed(t.runs.unreadableDelete(when, u.file, u.hint))) void remove(id);
+                  }}
+                >
+                  删除
+                </button>
+              )}
+            </li>
+          );
+        })}
       </ul>
     </details>
   );
