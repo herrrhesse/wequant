@@ -6,10 +6,11 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use wq_core::record::{Frames, Tables, parts};
+use wq_service::pyjson::loads;
 use wq_service::runs::{Archive, Record};
 use wq_store::{RecordFile, record_bytes};
 
-/// Every record of the fixture, with what Python has in it.
+/// Every record of the fixture, with what Python has in it, to the last digit: serde_json reads some numbers one off.
 fn records() -> Vec<(Record, Value)> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/library-fixtures/records");
     let listed = Archive::new(&folder).listed().unwrap();
@@ -19,7 +20,7 @@ fn records() -> Vec<(Record, Value)> {
     let runs = listed.runs.iter().map(|run| &run.about.id);
     runs.map(|id| {
         let has = fs::read_to_string(folder.join(format!("{id}.json"))).unwrap();
-        (archive.open(id).unwrap(), serde_json::from_str(&has).unwrap())
+        (archive.open(id).unwrap(), loads(&has).unwrap().to_serde())
     })
     .collect()
 }

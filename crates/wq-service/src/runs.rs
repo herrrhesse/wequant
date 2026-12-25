@@ -19,8 +19,9 @@ use wq_store::{Error, RECORD_FORMAT, RUNS, RecordFile, record_bytes};
 
 use crate::error::Closed;
 use crate::files::{self, NotWritten, is_absent};
-use crate::json::{JsonValue, form_of};
+use crate::json::{JsonValue, form_of, of_form};
 use crate::models::{FeeRule, Warning};
+use crate::pyjson;
 use crate::types::Date;
 
 const EXTENSION: &str = ".wqrun";
@@ -312,9 +313,13 @@ fn unknown(id: &str) -> NotRead {
     NotRead::Unknown(format!("no run {}", repr_str(id)))
 }
 
+/// Read as a saved strategy is: serde_json's reader takes some numbers of 17 digits for the one beside, which gives the
+/// inputs another id, and stops at 128 levels, which a formula can have.
 fn document<T: DeserializeOwned>(file: &RecordFile, name: &str) -> Result<T, NotRead> {
     let text = text(file, name)?;
-    serde_json::from_str(&text).map_err(|why| damaged(file, format!("{name}: {why}")))
+    let value = pyjson::loads_file(&text).ok_or_else(|| damaged(file, format!("{name} is no JSON")))?;
+    T::deserialize(of_form(&pyjson::form(&value)))
+        .map_err(|why: serde::de::value::Error| damaged(file, format!("{name}: {why}")))
 }
 
 fn text(file: &RecordFile, name: &str) -> Result<String, NotRead> {

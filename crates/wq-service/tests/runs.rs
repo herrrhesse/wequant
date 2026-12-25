@@ -23,7 +23,10 @@ fn text(value: &Value) -> Vec<u8> {
 
 /// The run number n, made on the day so many days after 2026-01-01: its id and its parts, bytes long together.
 fn run(n: u32, day: u32, bytes: usize) -> (String, Parts) {
-    let inputs = json!({"n": n});
+    run_of(json!({"n": n}), day, bytes)
+}
+
+fn run_of(inputs: Value, day: u32, bytes: usize) -> (String, Parts) {
     let id = digest(&form_of(&JsonValue::from(inputs.clone())));
     let about = json!({
         "id": id, "inputs": inputs, "anchor": "2024-01-02", "start": "2024-01-02", "end": "2024-12-31",
@@ -276,4 +279,17 @@ fn nothing_is_written_or_deleted_where_a_link_leads_out_of_the_data_root() {
     assert!(matches!(archive.save(&other, &parts), Err(NotSaved::Outside(_))));
     assert!(matches!(archive.delete(&id), Err(NotSaved::Outside(_))));
     assert_eq!(listed(&archive).0, [id], "it is read there");
+}
+
+/// A number in a strategy may have all the 17 digits a float needs, and a formula may nest hundreds of levels: its run
+/// is not taken for a damaged one.
+#[test]
+fn a_run_reads_whatever_number_or_depth_its_strategy_has() {
+    let archive = Archive::new(&folder("runs-exact"));
+    let deep = (0..400).fold(json!("close"), |inner, _| json!(["ADD", inner, 1]));
+    for inputs in [json!({"factor": 0.47674418604651164}), json!({"deep": deep})] {
+        let (id, parts) = run_of(inputs, 1, 9);
+        archive.save(&id, &parts).unwrap();
+        assert!(archive.open(&id).is_ok(), "{:?}", archive.open(&id).err());
+    }
 }
