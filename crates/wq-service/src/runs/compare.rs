@@ -1,5 +1,6 @@
-//! Whether two records of one run have the same results. A few numbers come from the system's maths library, which picks
-//! its algorithm by the processor: their last digits may differ from one computer to the next. All others are exact.
+//! Whether two records of one run have the same results. A few numbers come from the system's maths library, which
+//! picks its algorithm by the processor: their last digits may differ from one computer to the next. All others
+//! are exact.
 
 use std::collections::BTreeSet;
 

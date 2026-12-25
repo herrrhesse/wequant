@@ -281,8 +281,8 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
     (
         "StorageUsage",
         "runs_kept",
-        "Python cleans up by the defaults while settings.json does not say which runs are to stay; the App removes none \
-         then, and says why",
+        "Python cleans up by the defaults while settings.json does not say which runs are to stay; the App removes \
+         none then, and says why",
     ),
     (
         "BuildResult",
@@ -532,16 +532,16 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     ),
     (
         "exists",
-        "strategy export and runs export to a path that is a folder fail Python (INTERNAL): the App refuses it with exists at path, \
-         asking for a file name after it",
+        "strategy export and runs export to a path that is a folder fail Python (INTERNAL): the App refuses it with \
+         exists at path, asking for a file name after it",
     ),
     (
         "bad_name",
         "strategy export and runs export to a file name the system does not take (too long, empty, with characters it \
-         forbids) fail Python (INTERNAL), or on Windows writes elsewhere (a:b into a stream of a, NUL nowhere): the App refuses it \
-         with bad_name at path. So it does, on Windows, with a data folder of such a name in its path before anything \
-         is made (data use-home and folder_check at path, setup save at its field, every other operation as USAGE), \
-         where Python fails (INTERNAL) or uses another place; setup status then says that the setup is needed",
+         forbids) fail Python (INTERNAL), or on Windows write elsewhere (a:b into a stream of a, NUL nowhere): the App \
+         refuses it with bad_name at path. So it does, on Windows, with a data folder of such a name in its path \
+         before anything is made (data use-home and folder_check at path, setup save at its field, every other \
+         operation as USAGE), where Python fails (INTERNAL) or uses another place; setup status then says that the setup is needed",
     ),
     (
         "no_directory",
@@ -566,7 +566,8 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     (
         "store_busy",
         "settings update, runs pin and a storage cleanup that removes runs while another program changes the settings, \
-         and storage cleanup while one writes the data, fail Python (INTERNAL, StoreLocked): the App refuses with LOCKED, and nothing is changed or deleted",
+         and storage cleanup while one writes the data, fail Python (INTERNAL, StoreLocked): the App refuses with \
+         LOCKED, and nothing is changed or deleted",
     ),
     (
         "store_busy",
@@ -746,8 +747,8 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     (
         "bad_file",
         "settings.json with a limit of the archive or pinned runs that do not read: Python cleans the runs up by the \
-         defaults, the App removes none, whoever asks, and says why (FIELDS, runs_kept). Of such a list of pinned runs, \
-         runs pin keeps those it does name; Python drops them all",
+         defaults, the App removes none, whoever asks, and says why (FIELDS, runs_kept). Of such a list of pinned \
+         runs, runs pin keeps those it does name; Python drops them all",
     ),
     (
         "bad_file",
@@ -758,8 +759,8 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     ),
     (
         "version_not_kept",
-        "a pinned run keeps its data version from every clean-up in Python; the App keeps versions by their roles, so the \
-         run stays and can be looked at, but not run again once its version is gone",
+        "a pinned run keeps its data version from every clean-up in Python; the App keeps versions by their roles, so \
+         the run stays and can be looked at, but not run again once its version is gone",
     ),
     (
         "version_not_kept",

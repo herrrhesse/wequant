@@ -158,7 +158,7 @@ impl World {
     }
 }
 
-fn put(path: &Path, text: impl AsRef<[u8]>) {
+fn put(path: &Path, text: &(impl AsRef<[u8]> + ?Sized)) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
 }

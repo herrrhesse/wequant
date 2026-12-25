@@ -313,8 +313,8 @@ impl Archive {
         Ok(self.files()?.iter().map(|(_, bytes, _)| bytes).sum())
     }
 
-    /// The oldest runs to remove, with their bytes, until the archive is within limit bytes (Listed::over). No record is
-    /// opened while it is.
+    /// The oldest runs to remove, with their bytes, until the archive is within limit bytes (Listed::over). No record
+    /// is opened while it is.
     pub fn over(&self, limit: u64, spared: &HashSet<String>) -> Result<Vec<(String, u64)>, NotRead> {
         match self.bytes()? <= limit {
             true => Ok(Vec::new()),
