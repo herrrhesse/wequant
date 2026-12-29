@@ -49,4 +49,17 @@ pub struct UpdateResult {
     /// New members of an index the data's scope names whose history was added (S2.11), as a version of its own.
     #[serde(default)]
     pub joined: i64,
+    /// Rows of the days before this update that BaoStock had not published when they were asked for, filled in now as a
+    /// version of their own; only those it filled in.
+    #[serde(default)]
+    pub filled: Vec<FilledDay>,
+}
+
+/// The stocks whose missing rows of a day an update filled in.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct FilledDay {
+    pub date: Date,
+    pub codes: Vec<String>,
 }

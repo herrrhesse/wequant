@@ -22,7 +22,7 @@ use crate::Context;
 use crate::error::{Closed, closed, usage};
 use crate::files::{Why, failure};
 use crate::jobs::{Progress, interrupted};
-use crate::models::{ErrorBody, ErrorDetail, UpdateRequest, UpdateResult, UpdateStatus};
+use crate::models::{ErrorBody, ErrorDetail, FilledDay, UpdateRequest, UpdateResult, UpdateStatus};
 use crate::operations::Answer;
 use crate::types::{Exit, Param};
 
@@ -30,6 +30,8 @@ pub(super) const DEVELOPMENT: &str = "这是开发版，不连接 BaoStock，没
 const TAKEN_OVER: &str = "有别的程序在用 BaoStock，请先停掉它再继续；已下载的保留";
 const OUTDATED: &str = "BaoStock 要求新版本，请更新 WeQuant；已下载的保留";
 const UNREACHABLE: &str = "连不上 BaoStock，已下载的保留，请检查网络后继续";
+/// The stocks a day's sentence names, where more of its rows came late.
+const NAMED: usize = 5;
 const DISK_FULL: &str = "磁盘满了，已下载的保留，腾出空间后继续";
 
 /// Fetch and merge the closed trading days after the data's last one; a second run the same day changes nothing.
@@ -37,9 +39,9 @@ pub fn data_update(_: UpdateRequest, context: &Context) -> Answer<UpdateResult> 
     let (home, _) = home(context)?;
     open(&home, None)?;
     let outcome = update(&home, source(context), now(context), Job::of(context));
-    let failure = outcome
-        .as_ref()
-        .map_or_else(Some, |outcome| outcome.unfinished.as_ref());
+    let failure = outcome.as_ref().map_or_else(Some, |outcome| {
+        outcome.unfinished.as_ref().or(outcome.unfilled.as_ref())
+    });
     if let Some(Failure::Source(wq_source::Error::TakenOver)) = failure {
         // history that went on now would only take the login back
         context.progress.bar(source_failed(wq_source::Error::TakenOver));
@@ -119,11 +121,30 @@ fn result(home: &Path, outcome: Outcome) -> Answer<UpdateResult> {
         problems: outcome.rejected.iter().cloned().collect(),
         requests: outcome.requests as i64,
         joined: outcome.joined as i64,
+        filled: filled(&outcome),
     };
     let whole = (outcome.left == 0).then(|| update_text(&result));
     let sentences: Vec<String> = whole.into_iter().chain(more(home, outcome)).collect();
     result.text = sentences.join("。");
     Ok(result)
+}
+
+/// The rows that came late, by day.
+fn filled(outcome: &Outcome) -> Vec<FilledDay> {
+    let of_day = |(&day, codes): (&i32, &Vec<String>)| FilledDay {
+        date: day_of(day),
+        codes: codes.clone(),
+    };
+    outcome.filled.iter().map(of_day).collect()
+}
+
+/// A day and the first stocks of it, with how many there are where that is not all.
+fn of_day(FilledDay { date, codes }: &FilledDay) -> String {
+    let named = codes[..codes.len().min(NAMED)].join("、");
+    match codes.len() {
+        ..=NAMED => format!("{date} 的 {named}"),
+        all => format!("{date} 的 {named} 等 {all} 只"),
+    }
 }
 
 /// What the App did or left beside the days, a sentence each.
@@ -134,6 +155,16 @@ pub(super) fn more(home: &Path, outcome: Outcome) -> Vec<String> {
     }
     if outcome.joined > 0 {
         more.push(format!("另外补上了 {} 只新调入成分股的历史", outcome.joined));
+    }
+    let days: Vec<String> = filled(&outcome).iter().map(of_day).collect();
+    if !days.is_empty() {
+        more.push(format!("之前没有取到的行情已经补上：{}", days.join("；")));
+    }
+    if let Some(failure) = outcome.unfilled {
+        more.push(format!(
+            "前几天有几只股票的行情还缺着，这次没有补上（{}），下次更新再试",
+            why(home, failure)
+        ));
     }
     for index in &outcome.indexes_behind {
         let name = SCOPES
@@ -362,6 +393,12 @@ mod tests {
         );
         assert!(told[0].contains('7') && told[1].contains("中证500"), "{told:?}");
         assert!(told[2].contains(&causes[0]), "{told:?}");
+        let unfilled = Outcome {
+            unfilled: Some(Failure::Stopped),
+            ..Outcome::default()
+        };
+        let told = more(home, unfilled);
+        assert!(told.len() == 1 && told[0].contains(&causes[0]), "{told:?}");
         assert_eq!(BTreeSet::from(causes).len(), 5);
         assert!(more(home, Outcome::default()).is_empty());
     }

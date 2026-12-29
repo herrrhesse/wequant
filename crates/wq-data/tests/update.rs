@@ -598,5 +598,5 @@ fn each_stage_comes_with_what_its_sentence_names() {
             stages.insert(step.stage);
         }
     }
-    assert_eq!(stages.len(), 8, "{stages:?}");
+    assert_eq!(stages.len(), 9, "{stages:?}");
 }
