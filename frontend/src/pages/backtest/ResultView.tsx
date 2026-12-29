@@ -82,7 +82,7 @@ export function ResultView({ id, day, nameOf, onAgain }: { id: string; day: stri
             {scopeName(run.benchmark!)}从 {benchFrom} 起才有数据，基准线和超额从这天画起，起点对齐到当天的策略净值。
           </span>
         )}
-        {/* The scope went beyond the stocks the data holds: said where the result is read, with a way to widen it. */}
+        {/* The scope went beyond the stocks the data holds: or on an index it has no member list of: said where the result is read. */}
         {run.warnings
           .filter((w) => SCOPE_WARNINGS.has(w.code))
           .map((w, i) => (

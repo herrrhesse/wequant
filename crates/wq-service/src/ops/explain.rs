@@ -13,7 +13,7 @@ use super::data::{day_of, names_of, not_found, open};
 use super::decision::{Asked, Decision, on_day, stock_period_values, way};
 use super::homes::home;
 use super::panel::finite;
-use super::screen::{Factors, members, passed, role, scored};
+use super::screen::{Factors, by_name, members, passed, role, scored, value};
 use super::strategies::library;
 use crate::Context;
 use crate::models::{
@@ -142,10 +142,9 @@ fn pool(decision: &Decision, col: usize) -> Result<Vec<PoolCheck>, SelectError> 
 /// Each condition and group in the funnel's order: its verdict and what it read.
 fn steps(decision: &Decision, col: usize) -> Result<Vec<StepCheck>, PanelError> {
     let stock = decision.panel.stocks(&[col])?;
-    let section = &decision.section;
+    let (section, steps) = (&decision.section, by_name(decision.strategy));
     let check = |step: Step| {
         let compared = step.expr.and_then(comparison);
-        let value = section.values.iter().find(|(name, _)| name == step.name);
         let lines = decision.lines.get(step.name).filter(|_| step.expr.is_some());
         let formula_values = lines.into_iter().flatten().map(|line| FormulaValue {
             name: line.name.clone(),
@@ -162,7 +161,7 @@ fn steps(decision: &Decision, col: usize) -> Result<Vec<StepCheck>, PanelError> 
             },
             chain: step.chain,
             passed: passed(section, step.name, col),
-            value: value.and_then(|(_, values)| finite(values[(0, col)])),
+            value: value(section, step.name, col),
             op: compared.as_ref().map(|found| choice(found.op).expect("a comparison")),
             threshold: compared.as_ref().map(|found| found.threshold),
             threshold_hi: compared.and_then(|found| found.threshold_hi),
@@ -171,7 +170,7 @@ fn steps(decision: &Decision, col: usize) -> Result<Vec<StepCheck>, PanelError> 
                 None => format!("{} of {}", step.mode, step.members.join(", ")),
             },
             mode: step.expr.is_none().then(|| choice(step.mode).expect("all or any")),
-            members: members(section, &step, col),
+            members: members(section, &step, &steps, col),
             periods: step
                 .expr
                 .map_or(Ok(Vec::new()), |expr| stock_period_values(expr, &stock))?,

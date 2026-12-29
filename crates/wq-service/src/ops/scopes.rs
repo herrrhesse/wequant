@@ -3,11 +3,12 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+use wq_core::expr::vocab::{INDEXES, stored_as};
 use wq_core::strategy::Strategy;
 use wq_data::merge::MEMBERS_SINCE;
-use wq_store::Store;
 use wq_store::date::iso;
 use wq_store::scope::{self, LEGACY, Layer, Scope};
+use wq_store::{Store, views};
 
 use crate::library::warning;
 use crate::models::{BackfillFloor, DataScope, OfferedIndex, Warning};
@@ -17,23 +18,26 @@ use crate::types::{Code, Date, Param};
 /// The codes a stocks_not_in_data warning names before "…".
 pub(super) const SHOWN_MISSING: usize = 20;
 
-/// legacy_index for an index no longer offered; stocks_not_in_data for listed codes the data lacks; scope_beyond_data
-/// for a scope the current version's data does not cover (S2.11). A data root whose current version does not read
-/// gives neither data warning, as one without data.
+/// index_not_in_data for an index the data has no member list of, which picks no stock; legacy_index for another one no
+/// longer offered; stocks_not_in_data for listed codes the data lacks; scope_beyond_data for a scope the current
+/// version's data does not cover. A data root whose current version does not read gives no data warning, as one without
+/// data.
 pub fn scope_warnings(strategy: &Strategy, home: &Path) -> Vec<Warning> {
     scope_warnings_on(strategy, Data::read(home).as_ref())
 }
 
 /// scope_warnings with the data read before, for a check of several strategies.
 pub(crate) fn scope_warnings_on(strategy: &Strategy, data: Option<&Data>) -> Vec<Warning> {
-    let mut found = Vec::new();
     let pool = &strategy.pool;
+    if let Some(index) = pool
+        .index
+        .filter(|index| data.is_some_and(|data| !data.indexes.contains(index)))
+    {
+        return vec![index_not_in_data(index)];
+    }
+    let mut found = Vec::new();
     if let Some(index) = pool.index.filter(|index| LEGACY.contains(index)) {
-        let name = LEGACY_SCOPES
-            .iter()
-            .find(|(code, ..)| *code == index)
-            .expect("a legacy scope")
-            .1;
+        let name = pool_name(index);
         let text = format!("the older scope option {name} is no longer offered to new strategies");
         found.push(warning("legacy_index", text, [("name", Param::Str(name.into()))]));
     }
@@ -42,6 +46,13 @@ pub(crate) fn scope_warnings_on(strategy: &Strategy, data: Option<&Data>) -> Vec
     }
     found.extend(data.and_then(|data| beyond(strategy, &data.layers, None)));
     found
+}
+
+/// The data has no list of the index's members, so no stock is one.
+fn index_not_in_data(index: &str) -> Warning {
+    let name = pool_name(index);
+    let text = format!("the data has no member list of {name}: a strategy that picks among its members picks nothing");
+    warning("index_not_in_data", text, [("name", Param::Str(name.into()))])
 }
 
 /// stocks_not_in_data for listed codes that are no stock of the data, the first 20 named; none when the data lists no
@@ -73,6 +84,8 @@ pub(crate) struct Data {
     pub days: usize,
     /// The stocks of its securities list.
     pub stocks: HashSet<String>,
+    /// The indexes it has a member list of.
+    indexes: HashSet<&'static str>,
     /// Its layers, widest first; never empty.
     layers: Vec<Layer>,
 }
@@ -91,7 +104,14 @@ impl Data {
         if layers.is_empty() {
             return Err(wq_store::Error::Invalid("the version's scope has no layer".into()));
         }
+        let mut indexes = HashSet::new();
+        for &index in INDEXES {
+            if views::index_span(store, stored_as(index))?.is_some() {
+                indexes.insert(index);
+            }
+        }
         Ok(Data {
+            indexes,
             days: store.calendar().len(),
             stocks: securities.iter().flatten().map(|s| s.code.clone()).collect(),
             layers,
@@ -99,9 +119,13 @@ impl Data {
     }
 }
 
-/// scope_beyond_data when the data covers the strategy's scope on no day; scope_beyond_data_before when only from a day
-/// after start, a screen's day or a run's first.
+/// index_not_in_data when the data has no member list of the strategy's index; scope_beyond_data when the data covers
+/// its scope on no day; scope_beyond_data_before when only from a day after start, a screen's day or a run's first.
 pub(crate) fn beyond_data(strategy: &Strategy, store: &Store, start: Option<i32>) -> Option<Warning> {
+    let unlisted = |index: &&str| views::index_span(store, stored_as(index)).is_ok_and(|span| span.is_none());
+    if let Some(index) = strategy.pool.index.filter(unlisted) {
+        return Some(index_not_in_data(index));
+    }
     let layers = scope::held(store.doc()).ok()?; // one that does not read says nothing of what it covers
     beyond(strategy, &layers, start)
 }
@@ -111,11 +135,7 @@ fn beyond(strategy: &Strategy, layers: &[Layer], start: Option<i32>) -> Option<W
         return None;
     }
     let code = strategy.pool.index.unwrap_or("all");
-    let names = SCOPES.iter().map(|&(c, name, ..)| (c, name));
-    let name = names
-        .chain(LEGACY_SCOPES.iter().map(|&(c, name, _)| (c, name)))
-        .find(|(c, _)| *c == code)?
-        .1;
+    let name = pool_name(code);
     let params = |data: String| [("scope", Param::Str(name.into())), ("data", Param::Str(data))];
     let covered = scope::covers(layers).into_iter().find(|(covered, _)| *covered == code);
     let Some((_, since)) = covered else {
@@ -183,6 +203,12 @@ pub(crate) fn member_floors(scope: &Scope) -> Vec<BackfillFloor> {
 /// The latest of them: no history before it has the scope's members.
 pub(crate) fn latest_floor(scope: &Scope) -> Option<BackfillFloor> {
     member_floors(scope).into_iter().rev().max_by_key(|floor| floor.date)
+}
+
+/// The Chinese name of every stock or an index a strategy may pick among, older ones too.
+fn pool_name(code: &str) -> &'static str {
+    let older = LEGACY_SCOPES.iter().find(|(c, ..)| *c == code);
+    older.map_or_else(|| scope_name(code), |(_, name, _)| name)
 }
 
 /// The Chinese name of an offered scope (labels.scopes).

@@ -4,7 +4,10 @@ import type { Warning } from "../api/types.gen";
 import { lb } from "../labels";
 import { href } from "../router";
 
-export const SCOPE_WARNINGS = new Set(["scope_beyond_data", "scope_beyond_data_before"]);
+const WIDENED = ["scope_beyond_data", "scope_beyond_data_before"];
+/** What the data lacks of a strategy's scope: said where its results are read. Widening the data does not help one on
+ * an index the data has no member list of, as the App offers no list of the older indexes. */
+export const SCOPE_WARNINGS = new Set([...WIDENED, "index_not_in_data"]);
 
 /** A warning's title and sentence, in one line. */
 export function WarningNote({ w }: { w: Warning }) {
@@ -21,7 +24,7 @@ export function WarningNote({ w }: { w: Warning }) {
 
 export function WarningText({ w }: { w: Warning }) {
   const text = lb().warning(w);
-  const link = SCOPE_WARNINGS.has(w.code);
+  const link = WIDENED.includes(w.code);
   // The backend's sentences end without a full stop; one goes in before the link that follows.
   return (
     <>
