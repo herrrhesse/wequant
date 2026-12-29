@@ -18,14 +18,14 @@ use std::time::{Duration, SystemTime};
 use indexmap::IndexMap;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use wq_core::canonical::digest;
+use wq_core::canonical::{canonical, digest};
 use wq_core::expr::Value;
 use wq_core::record::Tables;
 use wq_store::{Error, RECORD_FORMAT, RUNS, RecordFile, record_bytes};
 
 use crate::error::Closed;
 use crate::files::{self, NotWritten, is_absent};
-use crate::json::of_form;
+use crate::json::{JsonValue, form_of, of_form};
 use crate::models::{FeeRule, MetricOut, Warning};
 use crate::pyjson;
 use crate::types::Date;
@@ -37,6 +37,7 @@ pub const EXTENSION: &str = ".wqrun";
 const RUN: &str = "run.json";
 const MADE: &str = "made.json";
 const METRICS: &str = "metrics.json";
+const WARNINGS: &str = "warnings.json";
 /// No record takes this long to write: a temporary file older than it was left by a crash or a power cut.
 const STALE: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -227,7 +228,37 @@ impl Listed {
 impl Record {
     /// The record at path, whatever its name.
     pub fn open(path: &Path) -> Result<Record, NotRead> {
-        let file = RecordFile::open(path).map_err(|error| not_read(path, error))?;
+        Record::of(RecordFile::open(path).map_err(|error| not_read(path, error))?)
+    }
+
+    /// A run that was just played, before it is saved: ran is what decides its results, tables what these are
+    /// (wq_core::record::parts), and warnings the engine's.
+    pub fn new(
+        ran: Value,
+        about: impl FnOnce(String) -> About,
+        made: &Made,
+        metrics: String,
+        warnings: &[Warning],
+        tables: Vec<(&'static str, Vec<u8>)>,
+    ) -> Record {
+        let document = |value: &Value| canonical(value).into_bytes();
+        let mut run = form_of(&JsonValue::of(&about(digest(&ran))));
+        if let Value::Dict(fields) = &mut run {
+            fields.push(("inputs".into(), ran));
+        }
+        let mut parts = vec![
+            (RUN, document(&run)),
+            (MADE, document(&form_of(&JsonValue::of(made)))),
+            (METRICS, metrics.into_bytes()),
+            (WARNINGS, document(&form_of(&JsonValue::of(&warnings)))),
+        ];
+        parts.extend(tables);
+        let bytes = record_bytes(&parts).expect("the parts of a record have names of their own");
+        let file = RecordFile::unsaved(bytes).expect("a record this program wrote");
+        Record::of(file).unwrap_or_else(|why| panic!("a record this program wrote does not read: {why:?}"))
+    }
+
+    fn of(file: RecordFile) -> Result<Record, NotRead> {
         let run = json(&file, RUN)?;
         let about: About = typed(&file, RUN, &run)?;
         let made = document(&file, MADE)?;
@@ -236,7 +267,7 @@ impl Record {
         let inputs = run.get("inputs").ok_or_else(|| without("inputs"))?;
         if digest(inputs) != about.id {
             let why = "its id is not the digest of its inputs";
-            return Err(NotRead::Damaged(path.to_path_buf(), why.into()));
+            return Err(damaged(&file, why.into()));
         }
         let ran = typed(&file, "run.json: inputs", inputs)?;
         let strategy = inputs
@@ -282,7 +313,7 @@ impl Record {
 
     /// The engine's warnings, in its order.
     pub fn warnings(&self) -> Result<Vec<Warning>, NotRead> {
-        document(&self.file, "warnings.json")
+        document(&self.file, WARNINGS)
     }
 
     /// Why a table of the record does not read.
@@ -375,12 +406,11 @@ impl Archive {
         })
     }
 
-    /// Save a run's parts under its id, over the record that is there.
-    pub fn save(&self, id: &str, parts: &[(&str, Vec<u8>)]) -> Result<(), NotSaved> {
-        let bytes = record_bytes(parts).expect("the parts of a record have names of their own");
+    /// Save a record's bytes (Record::whole) under its id, over the one that is there.
+    pub fn save(&self, id: &str, whole: &[u8]) -> Result<(), NotSaved> {
         self.check_inside()?;
         self.sweep();
-        Ok(files::write(&self.path(id), &bytes)?)
+        Ok(files::write(&self.path(id), whole)?)
     }
 
     /// Save a record made elsewhere (Record::whole) under its id; one that is there stays as it is.

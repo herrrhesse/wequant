@@ -1,6 +1,6 @@
 //! The bytes of grid blocks and table files: one canonical encoding, so the same content always has the same sha256.
 
-use sha2::{Digest, Sha256};
+use sha2::{Digest as _, Sha256};
 
 use crate::dtype::{DType, Element, GridElement};
 use crate::error::{Error, Result};
@@ -90,6 +90,21 @@ impl TableData {
 /// sha256 of bytes, lowercase hex.
 pub fn sha256_hex(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
+}
+
+/// The sha256 of bytes that come in pieces.
+#[derive(Default)]
+pub struct Digest(Sha256);
+
+impl Digest {
+    pub fn update(&mut self, bytes: &[u8]) {
+        self.0.update(bytes);
+    }
+
+    /// Lowercase hex.
+    pub fn hex(self) -> String {
+        hex(&self.0.finalize())
+    }
 }
 
 pub(crate) fn hex(bytes: &[u8]) -> String {

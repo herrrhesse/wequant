@@ -180,7 +180,12 @@ fn respond(
     }
     let gate = context.jobs.as_ref().map(|queue| queue.gate.enter(name));
     let _inside = gate.transpose()?;
-    if jobs::gate::saves_unlocked(name) {
+    run(operation, request, context)
+}
+
+/// The operation's answer, called or as a job. One that saves in the data root does so in the place that is asked now.
+fn run(operation: &operations::Operation, request: json::JsonValue, context: &Context) -> Result<String, ErrorBody> {
+    if jobs::gate::saves_unlocked(operation.name) {
         let there = ops::homes::begin_use(context)?;
         ops::relocate::cut_here();
         return (operation.run)(request, &there);

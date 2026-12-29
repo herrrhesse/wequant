@@ -168,6 +168,11 @@ impl<'s> Panel<'s> {
         self.store.calendar().get(self.rows.end).copied().or(self.following)
     }
 
+    /// Whether the panel's last day is the store's.
+    pub fn to_the_end(&self) -> bool {
+        self.rows.end == self.store.calendar().len()
+    }
+
     /// The row of a trading day; NotInPanel when it is not one of the panel's days.
     pub fn row(&self, day: i32) -> Result<usize> {
         self.dates().binary_search(&day).map_err(|_| {

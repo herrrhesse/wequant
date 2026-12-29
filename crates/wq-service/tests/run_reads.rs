@@ -13,7 +13,7 @@ use wq_service::json::{JsonValue, form_of};
 use wq_service::pyjson::loads;
 use wq_service::runs::{Archive, Seen};
 use wq_service::{Context, app_only};
-use wq_store::{RecordFile, Store};
+use wq_store::{RecordFile, Store, record_bytes};
 
 mod common;
 
@@ -70,7 +70,7 @@ fn saved_with(home: &Path, change: impl FnOnce(&mut Value, &mut Value), tables: 
         "made.json" => (name, made.to_string().into_bytes()),
         name => (name, read(name)),
     }));
-    Archive::new(home).save(&id, &parts).unwrap();
+    Archive::new(home).save(&id, &record_bytes(&parts).unwrap()).unwrap();
     id
 }
 
