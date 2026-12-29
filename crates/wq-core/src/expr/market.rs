@@ -76,7 +76,7 @@ pub fn evaluate_market(
 #[derive(Default)]
 pub struct Rankings {
     by_key: HashMap<String, Ranks>,
-    /// The most rankings that lie one inside the other: each takes a pass over the stocks, and what reads them one more.
+    /// The most rankings that lie one inside the other: each takes a pass over the stocks, what reads them one more.
     layers: usize,
 }
 
