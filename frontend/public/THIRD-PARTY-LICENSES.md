@@ -56,7 +56,7 @@ edit by hand.
 | event-listener | 5.4.2 | Apache-2.0 OR MIT | Linux | https://crates.io/crates/event-listener/5.4.2, https://github.com/smol-rs/event-listener |
 | event-listener-strategy | 0.5.4 | Apache-2.0 OR MIT | Linux | https://crates.io/crates/event-listener-strategy/0.5.4, https://github.com/smol-rs/event-listener-strategy |
 | fastrand | 2.5.0 | Apache-2.0 OR MIT | Linux, Windows | https://crates.io/crates/fastrand/2.5.0, https://github.com/smol-rs/fastrand |
-| field-offset | 0.3.6 | MIT OR Apache-2.0 | Linux | https://crates.io/crates/field-offset/0.3.6, https://github.com/Diggsey/rust-field-offset |
+| field-offset | 0.3.8 | MIT OR Apache-2.0 | Linux | https://crates.io/crates/field-offset/0.3.8, https://github.com/Diggsey/rust-field-offset |
 | filetime | 0.2.30 | MIT OR Apache-2.0 | Linux | https://crates.io/crates/filetime/0.2.30, https://github.com/alexcrichton/filetime |
 | flate2 | 1.1.11 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/flate2/1.1.11, https://github.com/rust-lang/flate2-rs |
 | fnv | 1.0.7 | Apache-2.0  OR  MIT | Linux, Windows | https://crates.io/crates/fnv/1.0.7, https://github.com/servo/rust-fnv |
@@ -2529,7 +2529,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: field-offset 0.3.6.
+Used by: field-offset 0.3.8.
 
 ````text
 MIT License

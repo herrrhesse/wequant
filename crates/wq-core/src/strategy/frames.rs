@@ -82,10 +82,29 @@ pub struct SellReason<'a> {
 
 /// The Detail of the decision rows, given each one's choice.
 pub fn detail<'a>(strategy: &'a Strategy, section: &'a Section, choices: &[Choice]) -> Detail<'a> {
+    let universe = Verdicts::of(strategy, section).universe;
+    detail_of(strategy, section, choices, |i, col| {
+        universe[(i, col)] == 1 || choices[i].held[col]
+    })
+}
+
+/// The Detail's rows of the stocks held, targets or backups: a run's record keeps these.
+pub fn decided<'a>(strategy: &'a Strategy, section: &'a Section, choices: &[Choice]) -> Detail<'a> {
+    detail_of(strategy, section, choices, |i, col| {
+        let choice = &choices[i];
+        choice.held[col] || choice.target[col] || choice.backup[col]
+    })
+}
+
+fn detail_of<'a>(
+    strategy: &'a Strategy,
+    section: &'a Section,
+    choices: &[Choice],
+    considered: impl Fn(usize, usize) -> bool,
+) -> Detail<'a> {
     let verdicts = Verdicts::of(strategy, section);
-    let considered = |&(i, col): &(usize, usize)| verdicts.universe[(i, col)] == 1 || choices[i].held[col];
     let all = (0..choices.len()).flat_map(|i| (0..choices[i].held.len()).map(move |col| (i, col)));
-    let cells: Vec<(usize, usize)> = all.filter(considered).collect();
+    let cells: Vec<(usize, usize)> = all.filter(|&(i, col)| considered(i, col)).collect();
     let action = |&(i, col): &(usize, usize)| action(&choices[i], section.traded[(i, col)], col);
     let sell = |cell: &(usize, usize)| {
         let slots = choices[cell.0].slots[cell.1];
