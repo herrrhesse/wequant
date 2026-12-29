@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use wq_store::date::iso;
 use wq_store::issue_kinds::Anomaly;
 
+use crate::account::{Ledger, Status};
 use crate::expr::{Expr, Value, fields, lookback};
 use crate::panel::{AnomalyCell, Panel, PanelError};
 use crate::record::Use;
@@ -40,6 +41,24 @@ pub fn screened(section: &Section, choices: &[Choice]) -> Vec<Decided> {
         },
     });
     decided.collect()
+}
+
+/// The stocks a run's decisions bought, kept or sold.
+pub fn acted(section: &Section, choices: &[Choice]) -> Vec<Decided> {
+    let mut decided = Vec::new();
+    for (i, choice) in choices.iter().enumerate() {
+        for col in 0..choice.held.len() {
+            let decision = match (choice.target[col], choice.held[col]) {
+                (true, true) => "keep",
+                (true, false) => "buy",
+                (false, true) if section.traded[(i, col)] => "sell",
+                _ => continue,
+            };
+            let row = section.rows[i];
+            decided.push(Decided { row, col, decision });
+        }
+    }
+    decided
 }
 
 /// The cells the signals of some decisions read, by day, stock, the cell's day and kind: a cell counts when the window
@@ -91,6 +110,52 @@ pub fn signal_uses(strategy: &Strategy, panel: &Panel, decided: &[Decided]) -> R
         }
     }
     found.sort_by(|a, b| (a.row, a.col, a.anomaly_date, &a.kind).cmp(&(b.row, b.col, b.anomaly_date, &b.kind)));
+    Ok(found)
+}
+
+/// The cells a run's orders were filled on or refused at, and those its holdings were valued on. The ledger's rows are
+/// the panel's.
+pub fn account_uses(panel: &Panel, ledger: &Ledger) -> Result<Vec<Use>, PanelError> {
+    use Anomaly::{Adjustment, Bar, Gap, Limits, Price, Status as St, Volume};
+    let mut cells: HashMap<(usize, usize), Vec<&AnomalyCell>> = HashMap::new();
+    for cell in used_cells(panel)? {
+        cells.entry((cell.row, cell.col)).or_default().push(cell);
+    }
+    let on = |row, col| cells.get(&(row, col)).into_iter().flatten().copied();
+    let mut found = Vec::new();
+    for (seq, order) in ledger.orders.iter().enumerate().filter(|(_, order)| !order.forced()) {
+        let executed = order.status != Status::Rejected;
+        let status = order
+            .reason
+            .filter(|_| !executed)
+            .map_or(order.status.name(), |reason| reason.name());
+        let read = |cell: &&AnomalyCell| match cell.class {
+            Price | Bar | Gap | Limits | St => true,
+            Volume => executed,
+            Adjustment => false,
+        };
+        found.extend(on(order.row, order.col).filter(read).map(|cell| Use {
+            order_status: Some(status.into()),
+            seq: seq as u32,
+            ..a_use(order.row, "fill", cell)
+        }));
+    }
+    let equity: HashMap<usize, f64> = ledger.daily.iter().map(|day| (day.row, day.equity)).collect();
+    let next: HashMap<usize, usize> = ledger.daily.windows(2).map(|two| (two[0].row, two[1].row)).collect();
+    for held in &ledger.positions {
+        let valued = |row, cell: &AnomalyCell| Use {
+            value: Some(held.value),
+            share: Some(held.value / equity[&held.row]),
+            ..a_use(row, "valuation", cell)
+        };
+        let today = on(held.row, held.col).filter(|cell| matches!(cell.class, Price | Bar | Gap | St));
+        found.extend(today.map(|cell| valued(held.row, cell)));
+        // an adjustment changes what is held across the next day's open
+        if let Some(&row) = next.get(&held.row) {
+            let adjusted = on(row, held.col).filter(|cell| cell.class == Adjustment);
+            found.extend(adjusted.map(|cell| valued(row, cell)));
+        }
+    }
     Ok(found)
 }
 

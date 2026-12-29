@@ -15,7 +15,7 @@
 //! Then the parts in the directory's order, each on a multiple of 8 and padded with zeros to one.
 
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest as _, Sha256};
@@ -81,17 +81,43 @@ pub struct Part {
 #[derive(Debug)]
 pub struct RecordFile {
     path: PathBuf,
-    file: File,
+    source: Source,
     parts: Vec<Part>,
     bytes: u64,
 }
 
+#[derive(Debug)]
+enum Source {
+    File(File),
+    /// Of a record that is not saved yet.
+    Bytes(Vec<u8>),
+}
+
+impl Source {
+    fn read(&self, path: &Path, offset: u64, bytes: u64) -> Result<Vec<u8>> {
+        match self {
+            Source::File(file) => read(file, path, offset, bytes),
+            Source::Bytes(whole) => read(Cursor::new(whole), path, offset, bytes),
+        }
+    }
+}
+
 impl RecordFile {
     pub fn open(path: &Path) -> Result<RecordFile> {
-        let mut file = File::open(path).at(path)?;
-        let damaged = |what: String| format_error(path, what);
+        let file = File::open(path).at(path)?;
         let length = file.metadata().at(path)?.len();
-        let head = read(&mut file, path, 0, ENTRY as u64)?;
+        RecordFile::of(path, Source::File(file), length)
+    }
+
+    /// The record that these bytes are the file of (record_bytes), before it is saved.
+    pub fn unsaved(bytes: Vec<u8>) -> Result<RecordFile> {
+        let length = bytes.len() as u64;
+        RecordFile::of(Path::new("unsaved"), Source::Bytes(bytes), length)
+    }
+
+    fn of(path: &Path, source: Source, length: u64) -> Result<RecordFile> {
+        let damaged = |what: String| format_error(path, what);
+        let head = source.read(path, 0, ENTRY as u64)?;
         if head[..8] != MAGIC {
             return Err(damaged("is no backtest record".into()));
         }
@@ -105,7 +131,7 @@ impl RecordFile {
             });
         }
         let (count, bytes) = (u64_at(&head, 16), u64_at(&head, 24));
-        let directory = read(&mut file, path, ENTRY as u64, count.saturating_mul(ENTRY as u64))?;
+        let directory = source.read(path, ENTRY as u64, count.saturating_mul(ENTRY as u64))?;
         let sha256 = Sha256::new()
             .chain_update(&head[..32])
             .chain_update(&directory)
@@ -122,7 +148,7 @@ impl RecordFile {
         let path = path.to_path_buf();
         Ok(RecordFile {
             path,
-            file,
+            source,
             parts,
             bytes,
         })
@@ -146,7 +172,7 @@ impl RecordFile {
         let Some(part) = self.parts.iter().find(|part| part.name == name) else {
             return Ok(None);
         };
-        let bytes = read(&mut &self.file, &self.path, part.offset, part.bytes)?;
+        let bytes = self.source.read(&self.path, part.offset, part.bytes)?;
         match Sha256::digest(&bytes)[..] == part.sha256 {
             true => Ok(Some(bytes)),
             false => Err(self.damaged(format!("its part {name} does not have the sha256 its directory names"))),

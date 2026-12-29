@@ -1,9 +1,13 @@
 //! explain (wequant/service/explain.py): why a stock was picked or not on a day, read from the screen's own decision.
 
+mod of_run;
+
 use wq_core::panel::PanelError;
 use wq_core::strategy::compile::{comparison, pool_items};
 use wq_core::strategy::{SelectError, Step, rejects};
+use wq_store::Store;
 
+use self::of_run::explain_run;
 use super::anomalies::anomaly_use;
 use super::data::{day_of, names_of, not_found, open};
 use super::decision::{Asked, Decision, on_day, stock_period_values};
@@ -12,26 +16,21 @@ use super::panel::finite;
 use super::screen::{Factors, members, passed, role, scored};
 use super::strategies::library;
 use crate::Context;
-use crate::error::usage;
 use crate::models::{
-    ErrorDetail, Explain, ExplainRequest, FactorScore, FormulaValue, PoolCheck, ScoreCheck, StepCheck, StepKind,
+    ErrorBody, Explain, ExplainRequest, FactorScore, FormulaValue, PoolCheck, ScoreCheck, StepCheck, StepKind,
     StrategyRequest,
 };
 use crate::operations::Answer;
 use crate::ops::anomalies::choice;
 use crate::types::PoolCheckValue;
 
-const NO_RUN: &str = "现在还不能按一次回测来解释；可以用这个策略和这一天直接解释为什么入选或没入选";
-
-/// The stock's pool items, conditions and score on the day, and what the strategy made of it.
-// TODO: with run, once the backtest engine is in: what the run decided and filled, and each sell rule's state.
+/// The stock's pool items, conditions and score on the day, and what the strategy made of it; with run, what the run
+/// did.
 pub fn explain(request: ExplainRequest, context: &Context) -> Answer<Explain> {
-    if request.run.is_some() {
-        let mut detail = ErrorDetail::new("not_ported", "a run is not explained yet", vec!["run".into()]);
-        detail.hint = Some(NO_RUN.into());
-        return Err(usage(vec![detail], true));
-    }
     let (home, _) = home(context)?;
+    if let Some(run) = &request.run {
+        return explain_run(&home, run, &request);
+    }
     let library = library(&home);
     let ExplainRequest { strategy, saved, .. } = request;
     let asked = Asked::of(
@@ -45,47 +44,60 @@ pub fn explain(request: ExplainRequest, context: &Context) -> Answer<Explain> {
         .swap_remove(&code)
         .flatten();
     let found = on_day(&home, &store, &asked, Some(request.date), |decision| {
-        let Ok(col) = decision.panel.codes().binary_search(&code) else {
-            return Ok(None);
-        };
-        let section = &decision.section;
-        let pick = decision.picks().into_iter().find(|pick| pick.col == col);
-        let turned = rejects(decision.strategy, section, 0);
-        let missing = turned
-            .iter()
-            .find(|reject| reject.col == col)
-            .and_then(|reject| reject.missing);
-        let own = decision.uses.iter().filter(|used| used.col == col);
-        let own = own.map(|used| anomaly_use(used, decision.axes()).expect("a use of this program's"));
-        Ok(Some(Explain {
-            data_version: store.id() as i64,
-            data_version_name: store.doc().name.clone(),
-            date: day_of(decision.day),
-            next_day: decision.next_day(),
-            code: code.clone(),
-            name: name.clone(),
-            strategy_hash: decision.strategy.hash(),
-            run_id: None,
-            pool: pool(decision, col)?,
-            steps: steps(decision, col)?,
-            score: section.scored[(0, col)].then(|| score(decision, col)),
-            missing: missing.map(str::to_string),
-            role: role(pick.as_ref()),
-            weight: pick.as_ref().and_then(|pick| pick.weight),
-            raw_weight: pick.as_ref().and_then(|pick| pick.raw_weight),
-            held: None,
-            action: None,
-            sell_reason: None,
-            execution: None,
-            anomalies: own.collect(),
-            warnings: decision.warnings(&asked)?,
-            rules: None,
-        }))
+        explained(decision, &asked, &code, name.as_ref())
     })?;
-    found.ok_or_else(|| {
-        let message = format!("store version {} has no code {code}", store.id());
-        not_found("unknown_code", message, vec!["code".into()])
-    })
+    found.ok_or_else(|| no_code(&store, &code))
+}
+
+fn no_code(store: &Store, code: &str) -> ErrorBody {
+    let message = format!("store version {} has no code {code}", store.id());
+    not_found("unknown_code", message, vec!["code".into()])
+}
+
+/// What the decision made of a stock; None for one the data do not have.
+fn explained(
+    decision: &Decision,
+    asked: &Asked,
+    code: &str,
+    name: Option<&String>,
+) -> Result<Option<Explain>, SelectError> {
+    let codes = decision.panel.codes();
+    let Ok(col) = codes.binary_search_by(|other| other.as_str().cmp(code)) else {
+        return Ok(None);
+    };
+    let (store, section) = (decision.store, &decision.section);
+    let pick = decision.picks().into_iter().find(|pick| pick.col == col);
+    let turned = rejects(decision.strategy, section, 0);
+    let missing = turned
+        .iter()
+        .find(|reject| reject.col == col)
+        .and_then(|reject| reject.missing);
+    let own = decision.uses.iter().filter(|used| used.col == col);
+    let own = own.map(|used| anomaly_use(used, decision.axes()).expect("a use of this program's"));
+    Ok(Some(Explain {
+        data_version: store.id() as i64,
+        data_version_name: store.doc().name.clone(),
+        date: day_of(decision.day),
+        next_day: decision.next_day(),
+        code: code.to_string(),
+        name: name.cloned(),
+        strategy_hash: decision.strategy.hash(),
+        run_id: None,
+        pool: pool(decision, col)?,
+        steps: steps(decision, col)?,
+        score: section.scored[(0, col)].then(|| score(decision, col)),
+        missing: missing.map(str::to_string),
+        role: role(pick.as_ref()),
+        weight: pick.as_ref().and_then(|pick| pick.weight),
+        raw_weight: pick.as_ref().and_then(|pick| pick.raw_weight),
+        held: None,
+        action: None,
+        sell_reason: None,
+        execution: None,
+        anomalies: own.collect(),
+        warnings: decision.warnings(asked)?,
+        rules: None,
+    }))
 }
 
 /// bar, universe, then each pool item: its verdict and the value it read.

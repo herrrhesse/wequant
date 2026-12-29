@@ -116,6 +116,15 @@ pub(crate) fn reading<T>(home: &Path, store: &Store, read: impl Fn(&Store) -> wq
     })
 }
 
+/// Why a version that was opened does not read after all.
+pub(crate) fn not_readable(home: &Path, store: &Store, error: &wq_store::Error) -> ErrorBody {
+    match Store::open(home) {
+        Ok(current) if current.id() != store.id() => damaged_version(home, store.id(), error),
+        Ok(_) => damaged(home, error),
+        Err(current) => damaged(home, &current),
+    }
+}
+
 /// The version's first and last trading day.
 pub(crate) fn trading_range(store: &Store) -> wq_store::Result<(i32, i32)> {
     let days = store.calendar();

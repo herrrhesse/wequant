@@ -70,6 +70,11 @@ pub const ERROR_CODES: &[(&str, &str)] = &[
          from a damaged one, which its user may want to delete. Python fails on such a strategy and pool \
          (DIFFERENT_ANSWERS, INTERNAL and bad_file)",
     ),
+    (
+        "run_outdated",
+        "runs_rerun of a run whose rules have changed since (RunRow's outdated): Python runs it again and shows what \
+         differs",
+    ),
 ];
 
 /// Warnings only the App gives.
@@ -93,6 +98,11 @@ pub const WARNINGS: &[(&str, &str)] = &[
         "fees_unknown",
         "runs_show of a run whose record has no fee rules, as Python ran it by another rule table than the export's: \
          Python shows the rules it has now as those of the run, the App none (fees is empty) and says so",
+    ),
+    (
+        "run_replaced",
+        "a backtest that is archived with other results: Python fails, the App replaces that run and says what is \
+         different (wq_service::runs::Record::differs_from)",
     ),
 ];
 

@@ -15,7 +15,8 @@ use crate::types::Exit;
 const PATIENCE: Duration = Duration::from_secs(10);
 
 /// What saves the user's own in the data root, or deletes it, without its write lock.
-pub(crate) const SAVES: [&str; 11] = [
+pub(crate) const SAVES: [&str; 12] = [
+    "backtest",
     "strategy_save",
     "strategy_archive",
     "strategy_import",
@@ -175,7 +176,7 @@ mod tests {
     /// What saves with the write lock, which nobody gets while the data goes to its new place.
     const WITH_THE_LOCK: [&str; 4] = ["data_update", "data_build", "data_backfill", "data_extend"];
     /// What saves nothing in the data root, or a new file no copy goes over (strategy_export, runs_export).
-    const READS: [&str; 52] = [
+    const READS: [&str; 53] = [
         "data_status",
         "data_calendar",
         "data_securities",
@@ -217,6 +218,7 @@ mod tests {
         "runs_list",
         "runs_show",
         "runs_report",
+        "runs_rerun",
         "runs_diff",
         "runs_orders",
         "runs_day",

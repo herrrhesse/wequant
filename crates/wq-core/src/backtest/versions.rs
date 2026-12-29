@@ -53,6 +53,13 @@ pub fn outdated<'v>(used: impl IntoIterator<Item = (&'v str, i64)>) -> bool {
         .any(|(name, version)| current(name).is_some_and(|current| version < current))
 }
 
+/// Whether a newer program computed a run: by a version of an algorithm, or an algorithm, that this one does not have.
+pub fn newer<'v>(used: impl IntoIterator<Item = (&'v str, i64)>) -> bool {
+    let current = |name: &str| CURRENT.iter().find(|(of, _)| *of == name).map(|(_, version)| *version);
+    used.into_iter()
+        .any(|(name, version)| current(name).is_none_or(|current| version > current))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

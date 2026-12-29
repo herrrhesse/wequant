@@ -109,7 +109,7 @@ pub fn storage_cleanup(request: CleanupRequest, context: &Context) -> Answer<Cle
         false => wq_store::gc(&home).map_err(refused)?.count(),
     };
     let runs_removed = match clean_runs {
-        true => delete_beyond_limit(&home, &archive)?,
+        true => delete_beyond_limit(&home, &archive, None)?,
         false => Vec::new(),
     };
     Ok(Cleanup {
@@ -128,10 +128,23 @@ fn hold_pins(home: &Path, archive: &Archive, context: &Context) -> Answer<Lock> 
     lock.map_err(|why| not_changed(why, "没有删除任何文件"))
 }
 
-/// Remove the oldest runs beyond the archive's limit: their ids.
-fn delete_beyond_limit(home: &Path, archive: &Archive) -> Answer<Vec<String>> {
+/// Remove the oldest runs beyond the archive's limit once the run id is saved, which stays. The run is saved whatever
+/// comes of it: what is left is removed the next time.
+pub(super) fn clean_runs_beside(home: &Path, archive: &Archive, id: &str, context: &Context) {
+    let clean = || match beyond_limit(archive, &settings(home)?, Some(id))?.is_empty() {
+        true => Ok(()),
+        false => {
+            let _settings = hold_pins(home, archive, context)?;
+            delete_beyond_limit(home, archive, Some(id)).map(|_| ())
+        }
+    };
+    let _: Answer<()> = clean();
+}
+
+/// Remove the oldest runs beyond the archive's limit, but spared: their ids.
+fn delete_beyond_limit(home: &Path, archive: &Archive, spared: Option<&str>) -> Answer<Vec<String>> {
     let mut deleted = Vec::new();
-    for (id, _) in beyond_limit(archive, &settings(home)?)? {
+    for (id, _) in beyond_limit(archive, &settings(home)?, spared)? {
         archive.delete(&id).map_err(|why| not_saved(why, not_deleted))?;
         deleted.push(id);
     }
@@ -145,7 +158,7 @@ fn used(home: &Path, undone: &str) -> Answer<StorageUsage> {
     let bytes = wq_store::usage(home).map_err(|error| not_done(home, error, undone))?;
     let free_versions: i64 = bytes.free.iter().map(|(_, bytes)| *bytes as i64).sum();
     let runs = archive.bytes().map_err(|why| located(why, vec![]))? as i64;
-    let free_runs: i64 = beyond_limit(&archive, &found)?
+    let free_runs: i64 = beyond_limit(&archive, &found, None)?
         .iter()
         .map(|(_, bytes)| *bytes as i64)
         .sum();
@@ -169,12 +182,14 @@ fn settings(home: &Path) -> Answer<Loaded> {
     root_settings::load(home).map_err(|what| closed(what, vec![]))
 }
 
-/// The oldest runs beyond the archive's limit, with their bytes: none while the settings do not say which are to stay.
-fn beyond_limit(archive: &Archive, settings: &Loaded) -> Answer<Vec<(String, u64)>> {
-    match settings.retention() {
-        Ok((limit, pinned)) => archive.over(limit, &pinned).map_err(|why| located(why, vec![])),
-        Err(_) => Ok(Vec::new()),
-    }
+/// The oldest runs beyond the archive's limit, with their bytes, neither a pinned one nor spared: none while the
+/// settings do not say which are to stay.
+fn beyond_limit(archive: &Archive, settings: &Loaded, spared: Option<&str>) -> Answer<Vec<(String, u64)>> {
+    let Ok((limit, mut stay)) = settings.retention() else {
+        return Ok(Vec::new());
+    };
+    stay.extend(spared.map(str::to_string));
+    archive.over(limit, &stay).map_err(|why| located(why, vec![]))
 }
 
 /// Why nothing was counted or removed (undone). A version that stays has to read, as without its record nothing tells

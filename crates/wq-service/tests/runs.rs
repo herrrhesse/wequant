@@ -89,7 +89,7 @@ fn runs_are_listed_oldest_first_and_each_other_file_with_why_it_does_not_read() 
     assert_eq!(listed(&archive), (vec![], vec![]), "no folder");
     let mut runs: Vec<(String, Parts)> = [(1, 20), (2, 5), (3, 20)].map(|(n, day)| run(n, day, 9)).into();
     for (id, parts) in &runs {
-        archive.save(id, parts).unwrap();
+        archive.save(id, &record_bytes(parts).unwrap()).unwrap();
     }
     runs.sort_by_key(|(id, _)| (*id != run(2, 5, 9).0, id.clone())); // two of one second: by id
     let ids = [0, 1, 2].map(|i| runs[i].0.clone());
@@ -154,7 +154,7 @@ fn a_run_the_system_does_not_let_be_read_is_told_as_closed() {
     use std::os::unix::fs::PermissionsExt;
     let home = folder("runs-closed");
     let (archive, (id, parts)) = (Archive::new(&home), run(1, 0, 9));
-    archive.save(&id, &parts).unwrap();
+    archive.save(&id, &record_bytes(&parts).unwrap()).unwrap();
     let path = path_of(&home, &id);
     fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
     assert_eq!(listed(&archive), (vec![], vec![(format!("{id}.wqrun"), "closed")]));
@@ -188,7 +188,7 @@ fn what_is_no_run_is_unknown_and_nothing_is_deleted_for_it() {
     let home = folder("runs-unknown");
     let archive = Archive::new(&home);
     let (id, parts) = run(1, 0, 9);
-    archive.save(&id, &parts).unwrap();
+    archive.save(&id, &record_bytes(&parts).unwrap()).unwrap();
     let others = ["0123456789ABCDEF", "0123456789abcde", "../of-the-user-s", ""];
     for name in others {
         fs::write(path_of(&home, name), "the user's").unwrap();
@@ -207,10 +207,10 @@ fn a_damaged_run_can_be_deleted_and_saved_over() {
     let home = folder("runs-damaged");
     let (archive, (id, parts)) = (Archive::new(&home), run(1, 0, 9));
     for replaced in [false, true] {
-        archive.save(&id, &parts).unwrap();
+        archive.save(&id, &record_bytes(&parts).unwrap()).unwrap();
         fs::write(path_of(&home, &id), "nothing").unwrap();
         match replaced {
-            true => archive.save(&id, &parts).unwrap(),
+            true => archive.save(&id, &record_bytes(&parts).unwrap()).unwrap(),
             false => assert_eq!(archive.delete(&id).unwrap(), 7),
         }
         assert_eq!(archive.open(&id).is_ok(), replaced);
@@ -237,7 +237,7 @@ fn the_oldest_runs_that_are_not_spared_go_until_the_rest_is_within_the_limit() {
     let archive = Archive::new(&home);
     let runs = [1, 2, 3].map(|n| run(n, n, 1000));
     for (id, parts) in &runs {
-        archive.save(id, parts).unwrap();
+        archive.save(id, &record_bytes(parts).unwrap()).unwrap();
     }
     let [first, second, third] = runs.map(|(id, _)| id);
     let each = fs::metadata(path_of(&home, &first)).unwrap().len();
@@ -267,7 +267,7 @@ fn the_oldest_runs_that_are_not_spared_go_until_the_rest_is_within_the_limit() {
 fn a_listing_leaves_no_run_open() {
     let home = folder("runs-open");
     let (archive, (id, parts)) = (Archive::new(&home), run(9, 0, 9)); // no other test's
-    archive.save(&id, &parts).unwrap();
+    archive.save(&id, &record_bytes(&parts).unwrap()).unwrap();
     let open = || {
         let files = fs::read_dir("/proc/self/fd").unwrap();
         let paths = files.filter_map(|file| fs::read_link(file.unwrap().path()).ok());
@@ -299,7 +299,7 @@ fn a_save_removes_the_temporary_files_that_are_a_day_old_and_nothing_else() {
         file.set_modified(time).unwrap();
     }
     let (id, parts) = run(1, 0, 9);
-    archive.save(&id, &parts).unwrap();
+    archive.save(&id, &record_bytes(&parts).unwrap()).unwrap();
     let mut names: Vec<String> = fs::read_dir(&runs)
         .unwrap()
         .map(|item| item.unwrap().file_name().into_string().unwrap())
@@ -323,12 +323,17 @@ fn a_save_removes_the_temporary_files_that_are_a_day_old_and_nothing_else() {
 fn nothing_is_written_or_deleted_where_a_link_leads_out_of_the_data_root() {
     let (home, elsewhere) = (folder("runs-link"), folder("runs-elsewhere"));
     let (id, parts) = run(1, 0, 9);
-    Archive::new(&elsewhere).save(&id, &parts).unwrap();
+    Archive::new(&elsewhere)
+        .save(&id, &record_bytes(&parts).unwrap())
+        .unwrap();
     fs::create_dir_all(&home).unwrap();
     std::os::unix::fs::symlink(elsewhere.join("runs"), home.join("runs")).unwrap();
     let archive = Archive::new(&home);
     let (other, parts) = run(2, 0, 9);
-    assert!(matches!(archive.save(&other, &parts), Err(NotSaved::Outside(_))));
+    assert!(matches!(
+        archive.save(&other, &record_bytes(&parts).unwrap()),
+        Err(NotSaved::Outside(_))
+    ));
     assert!(matches!(archive.delete(&id), Err(NotSaved::Outside(_))));
     assert_eq!(listed(&archive).0, [id], "it is read there");
 }
@@ -341,7 +346,7 @@ fn a_run_reads_whatever_number_or_depth_its_strategy_has() {
     let deep = (0..400).fold(json!("close"), |inner, _| json!(["ADD", inner, 1]));
     for strategy in [json!({"factor": 0.47674418604651164}), json!({"deep": deep})] {
         let (id, parts) = run_of(strategy, 1, 9);
-        archive.save(&id, &parts).unwrap();
+        archive.save(&id, &record_bytes(&parts).unwrap()).unwrap();
         assert!(archive.open(&id).is_ok(), "{:?}", archive.open(&id).err());
     }
 }
