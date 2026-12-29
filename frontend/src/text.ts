@@ -15,6 +15,19 @@ export const tx = {
     thirdPartyNote: "WeQuant 用到的开源组件，包括 App 程序里的 Rust 库和页面里的 npm 包，以及它们各自的许可证全文。",
     missing: "没有读到许可证文件。安装目录里有一份：THIRD-PARTY-LICENSES.md。",
   },
+  // 关于: where faults are reported and the app's log is (src/components/Report.tsx).
+  report: {
+    title: "遇到问题",
+    issues: "报告问题或者提建议：",
+    address: "https://github.com/herrrhesse/wequant/issues",
+    openIssues: "打开反馈页",
+    copyAddress: "复制地址",
+    log: "日志：",
+    openLog: "打开文件夹",
+    copyPath: "复制路径",
+    logNote: "程序崩溃和操作失败的原因记在日志里，不写策略内容。它只存在这台电脑上，不会自动上传。报告问题时附上它，更容易查清原因；发出来之前先看一眼内容，里面可能有文件夹的名字。",
+    failed: "没能打开。请复制上面的内容，自己到浏览器或文件管理器里打开。",
+  },
   // The desktop app's updates (src/update/): the bar at the foot of the page and 关于's 检查更新.
   update: {
     region: "新版本",
@@ -94,7 +107,7 @@ export const tx = {
           : "已保存的策略都打不开，文件还在，没有被删除。",
     why: "去我的策略看原因",
   },
-  common: { copy: "复制", copied: "已复制 ✓", none: "—", retry: "重试", close: "关闭", cancel: "取消" },
+  common: { copy: "复制", copied: "已复制 ✓", none: "—", retry: "重试", close: "关闭", cancel: "取消", notAdvice: "仅供研究学习，不构成投资建议。" },
 };
 
 /** "周三" of an ISO date (display only). */

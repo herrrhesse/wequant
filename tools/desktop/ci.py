@@ -10,8 +10,8 @@ deb on Linux, an NSIS installer on Windows.
       --key: signed with that throwaway key, whose public half goes into the build. --update-test adds the
       update-test feature and points the updater at http://127.0.0.1:PORT/latest.json instead.
       --release: the public key committed in src-tauri/tauri.conf.json and the private key in
-      TAURI_SIGNING_PRIVATE_KEY (with _PASSWORD). Refuses to build if either is missing, and fails if a signature
-      was made by a key other than the committed one.
+      TAURI_SIGNING_PRIVATE_KEY (with _PASSWORD). Refuses to build if either is missing or CHANGELOG.md says
+      nothing of the version, and fails if a signature was made by a key other than the committed one.
       --real-server: the app can download from BaoStock, as every --release build can and no other: for a trial by a
       person, never for a build CI starts by itself.
       An NSIS build also fails unless the installer's language files (src-tauri/nsis) define every text the
@@ -22,7 +22,8 @@ deb on Linux, an NSIS installer on Windows.
       The newest glibc symbol version the deb's programs need; fails above --max.
   python tools/desktop/ci.py assets --version V --out DIR DIR...
       A release's files from the installers in DIR...: the installers, latest.json (one entry per install format),
-      SHA256SUMS.txt and release-notes.md; then the check-assets checks on them.
+      SHA256SUMS.txt and release-notes.md, both notes with the version's part of CHANGELOG.md; then the check-assets
+      checks on them.
   python tools/desktop/ci.py check-assets DIR [--version V] [--pubkey-from-config]
       latest.json has exactly the two format entries, each pointing at a file here with a signature bound to the
       release's version (and made by the committed key with --pubkey-from-config); SHA256SUMS.txt matches the files.
@@ -71,6 +72,8 @@ ROOT = Path(__file__).resolve().parents[2]
 TAURI = ROOT / "src-tauri"
 CONFIG = TAURI / "tauri.conf.json"
 NOTES = Path(__file__).with_name("release-notes.md")
+# What is new in each version, for its users: the release's page and the app's update question take their text from it.
+CHANGELOG = ROOT / "CHANGELOG.md"
 BUNDLES = ROOT / "target" / "release" / "bundle"
 # Where cargo tauri writes the NSIS script it compiles, with its includes and language files.
 NSIS_SCRIPT = ROOT / "target" / "release" / "nsis" / "x64"
@@ -143,6 +146,16 @@ def release_keys(pubkey: str, env: Mapping[str, str]) -> bytes:
     return found
 
 
+def changes(version: str, text: str | None = None) -> str:
+    """What CHANGELOG.md says of the version, the lines under its heading; exits when there are none."""
+    text = CHANGELOG.read_text(encoding="utf-8") if text is None else text
+    parts = re.split(r"^## +(.+?) *$", text, flags=re.MULTILINE)
+    said = dict(zip(parts[1::2], parts[2::2], strict=True)).get(version, "").strip()
+    if not said:
+        sys.exit(f"CHANGELOG.md has no text under a heading '## {version}': say what is new in it")
+    return said
+
+
 def key(out: Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
     generate = ["cargo", "tauri", "signer", "generate", "--ci", "--force", "-w", str(out / "test.key")]
@@ -163,6 +176,7 @@ def build(args: argparse.Namespace) -> None:
     env = dict(os.environ) | {"WQ_APP_VERSION": args.version}
     if args.release:
         expected = release_keys(committed_pubkey(), env)
+        changes(args.version)
     else:
         pubkey = (args.key / "test.key.pub").read_text().strip()
         updater["pubkey"], expected = pubkey, key_id(pubkey, "public key")
@@ -298,7 +312,7 @@ def assets(version: str, out: Path, dirs: list[Path]) -> None:
         signature = Path(f"{file}.sig").read_text().strip()
         platforms[target] = {"signature": signature, "url": DOWNLOAD.format(version=version, name=quote(file.name))}
         sums.append(f"{sha256(file)}  {file.name}")
-    latest = {"version": version, "notes": f"WeQuant {version}", "pub_date": now(), "platforms": platforms}
+    latest = {"version": version, "notes": changes(version), "pub_date": now(), "platforms": platforms}
     (out / "latest.json").write_text(json.dumps(latest, indent=2) + "\n")
     (out / "SHA256SUMS.txt").write_text("\n".join(sums) + "\n")
     (out / "release-notes.md").write_text(notes(version, out, found), encoding="utf-8")
@@ -316,7 +330,9 @@ def notes(version: str, out: Path, found: dict[str, Path]) -> str:
     rows = [f"| Windows 10/11 | `{exe}` | {size[exe]} |", f"| Linux | `{deb}` | {size[deb]} |"]
     sums = (out / "SHA256SUMS.txt").read_text().rstrip()
     template = string.Template(NOTES.read_text(encoding="utf-8"))
-    return template.substitute(version=version, files="\n".join(rows), deb=deb, exe=exe, sums=sums)
+    return template.substitute(
+        version=version, changes=changes(version), files="\n".join(rows), deb=deb, exe=exe, sums=sums
+    )
 
 
 def check_assets(d: Path, version: str | None = None, pubkey: str | None = None) -> None:

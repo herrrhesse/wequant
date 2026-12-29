@@ -223,6 +223,7 @@ function Wizard({ status, named, imports }: { status: SetupStatus; named: string
         <span className="small muted">首次启动 · {SOURCE_NAMES[source]}</span>
         <h1 className="setup-title">先把本地数据准备好</h1>
         <span className="small sub">数据存在你自己的电脑上。可以用 BaoStock 新建，{imports ? "也可以导入你已有的数据，或者" : "也可以"}直接用电脑上已有的 WeQuant 数据；任何一步都可以回到前面改。</span>
+        {step === "source" && <span className="small sub">{tx.common.notAdvice}</span>}
         {again && status.has_data && step !== "history" && step !== "ready" && (
           <span className="small note">
             现在的数据文件夹里已经有数据，重新运行向导不会删除它。<a href={href.data()}>回到数据页 ›</a>
