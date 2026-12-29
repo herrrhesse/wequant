@@ -88,21 +88,7 @@ fn readable(root: &Path, version: u64) -> Result<()> {
 fn make(root: &Path, m: &mut Manifest, change: Change, at: &str) -> Result<()> {
     let version = change.version;
     match change.action {
-        Action::Use => {
-            if let Some(candidate) = m.candidate()
-                && version < candidate
-            {
-                let detail = format!("the user went back to version {version}, older than this candidate");
-                rule_out(m, candidate, Why::RolledBack, detail, at);
-                m.marks.remove(CANDIDATE);
-            }
-            if version < m.last_id {
-                let after = read_version(root, version)?.calendar.last.unwrap_or_default();
-                m.went_back(version, after, at);
-            }
-            m.previous = Some(m.current);
-            m.current = version;
-        }
+        Action::Use => make_use(root, m, version, at)?,
         Action::MarkReliable => {
             lose(m, CANDIDATE, version);
             m.ruled_out.retain(|r| (r.version, r.why) != (version, Why::MarkedBad));
@@ -115,6 +101,24 @@ fn make(root: &Path, m: &mut Manifest, change: Change, at: &str) -> Result<()> {
             lose(m, RELIABLE, version);
         }
     }
+    Ok(())
+}
+
+/// The version becomes the current one, and the one that was the previous.
+pub(crate) fn make_use(root: &Path, m: &mut Manifest, version: u64, at: &str) -> Result<()> {
+    if let Some(candidate) = m.candidate()
+        && version < candidate
+    {
+        let detail = format!("the user went back to version {version}, older than this candidate");
+        rule_out(m, candidate, Why::RolledBack, detail, at);
+        m.marks.remove(CANDIDATE);
+    }
+    if version < m.last_id {
+        let after = read_version(root, version)?.calendar.last.unwrap_or_default();
+        m.went_back(version, after, at);
+    }
+    m.previous = Some(m.current);
+    m.current = version;
     Ok(())
 }
 

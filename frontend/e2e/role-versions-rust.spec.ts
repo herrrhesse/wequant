@@ -1,9 +1,9 @@
 // 版本历史 in the desktop app, done for real: the versions are made by updates over a made-up
 // market (`wq fake-baostock` on this computer), days apart by a clock the test sets, and wq-service itself keeps them,
-// goes back, marks them and says what is wrong with one. Every sentence for every case is versionWords.test.ts's, and the
+// goes back, marks them, says what is wrong with one, and makes manifest.json anew from them. Every sentence for every case is versionWords.test.ts's, and the
 // answers these updates never bring about are role-versions.spec.ts's.
 import type { Page } from "@playwright/test";
-import { cpSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { KeptVersions } from "../src/api/types.gen";
 import { expect, test as base } from "./fixtures";
@@ -173,3 +173,52 @@ for (const [what, file, statusReads] of [
     await expect(bar(page).getByText("更新完成：新增 1 个交易日，数据到 2026-01-05", { exact: true })).toBeVisible();
     await expect(page.locator("body")).not.toContainText(/读不出来|不见了/);
   });
+
+const place = (page: Page) => page.getByRole("region", { name: "存储位置" });
+const rebuild = (page: Page) => place(page).getByRole("button", { name: "重建 manifest.json…" });
+
+test("manifest.json is gone: every page leads to the data page, where it is made anew once the user agrees, and updates go on", async ({ page, app }) => {
+  await updates(page, app, "2026-01-02", "2026-01-05", "2026-01-06");
+  const before = await kept(page);
+  const manifest = join(app.data, "manifest.json");
+  rmSync(manifest);
+  await page.goto("#/stock/600030.SH");
+  await page.getByRole("main").getByRole("link", { name: "去数据页 ›" }).first().click();
+  await rebuild(page).click();
+  const asked = place(page).getByRole("alertdialog", { name: "重建 manifest.json，使用版本 20260106.1？" });
+  await expect(asked.locator(".tag")).toHaveText(["正在使用", "上一版", "观察中"]);
+  await page.keyboard.press("Escape");
+  await expect(asked).toHaveCount(0);
+  await expect(rebuild(page)).toBeFocused();
+  expect(existsSync(manifest)).toBe(false);
+  await rebuild(page).click();
+  await asked.getByRole("button", { name: "重建", exact: true }).click();
+  await expect(place(page)).toContainText("manifest.json 重建好了，正在使用版本 20260106.1。");
+  await expect(rebuild(page)).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText("数据打不开");
+  expect(await kept(page)).toEqual(before);
+  await updates(page, app, "2026-01-07");
+  expect((await kept(page))[0]).toBe("20260107.1 current");
+});
+
+test("manifest.json and the newest version are damaged: what is missing is said with the file to look for, and the version before it is used", async ({ page, app }) => {
+  await updates(page, app, "2026-01-02", "2026-01-05");
+  const lost = /axis\/calendar\.[0-9a-f]+\.bin/.exec(readFileSync(join(app.data, "versions", "3.json"), "utf8"))![0];
+  rmSync(join(app.data, lost));
+  writeFileSync(join(app.data, "manifest.json"), "{");
+  await page.goto("#/data");
+  await rebuild(page).click();
+  const asked = place(page).getByRole("alertdialog", { name: "重建 manifest.json，使用版本 20260102.1？" });
+  await expect(asked).toContainText(lost);
+  await expect(asked).toContainText("更新一次就能补上");
+  await expect(asked.getByRole("listitem").first()).toContainText("不完整");
+  for (const width of [1024, 420]) {
+    await page.setViewportSize({ width, height: 800 });
+    expect(await asked.evaluate((x) => [x, ...x.querySelectorAll("*")].every((y) => y.scrollWidth <= y.clientWidth + 1 || getComputedStyle(y).display === "inline")), `${width}`).toBe(true);
+    await asked.screenshot({ path: `${process.env.WQ_E2E_SHOTS ?? test.info().outputDir}/rebuild-${width}.png` });
+  }
+  await asked.getByRole("button", { name: "重建", exact: true }).click();
+  await expect(bar(page)).toContainText("本地最新交易日 2026-01-02");
+  await update(page).click();
+  await expect(bar(page).getByText("更新完成：新增 1 个交易日，数据到 2026-01-05", { exact: true })).toBeVisible();
+});
