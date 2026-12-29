@@ -6,6 +6,7 @@ mod anomalies;
 mod delistings;
 mod error;
 mod periods;
+mod reader;
 mod select;
 
 use std::collections::HashMap;
@@ -22,6 +23,7 @@ pub use delistings::Delisted;
 pub use error::{PanelError, Result};
 pub(crate) use periods::starts;
 pub use periods::{Period, PeriodView, period_ends, weekday};
+pub use reader::Reader;
 
 /// The raw bar fields, in Python's RAW_FIELDS order.
 pub const RAW_FIELDS: [&str; 7] = ["open", "high", "low", "close", "preclose", "volume", "amount"];

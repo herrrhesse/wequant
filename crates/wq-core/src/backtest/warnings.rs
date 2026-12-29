@@ -11,7 +11,7 @@ use wq_store::date::iso;
 
 use crate::account::{Cleared, Ledger, Market};
 use crate::expr::Value;
-use crate::panel::Delisted;
+use crate::panel::{Delisted, Reader};
 use crate::warning::Warning;
 
 /// Trading days without a bar after which a holding's value at its last close is told.
@@ -22,7 +22,7 @@ pub const STALE_DAYS: usize = 20;
 pub fn account_warnings(
     market: &Market<'_>,
     st_known: &Matrix<bool>,
-    preclose: &Matrix<f64>,
+    preclose: &Reader<'_>,
     ledger: &Ledger,
 ) -> Vec<Warning> {
     let found = [
@@ -39,7 +39,7 @@ pub fn account_warnings(
 fn st_band_fills(
     market: &Market<'_>,
     st_known: &Matrix<bool>,
-    preclose: &Matrix<f64>,
+    preclose: &Reader<'_>,
     ledger: &Ledger,
 ) -> Option<Warning> {
     let book = RuleBook::packaged();

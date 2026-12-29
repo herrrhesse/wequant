@@ -179,8 +179,8 @@ impl<'a> Ready<'a> {
         let outcome = engine::run(&inputs, report)?;
         let uses = self.uses(&outcome)?;
         let mut warnings = decision_warnings(strategy, &self.days, section, &outcome.choices)?;
-        let (st_known, preclose) = (self.days.st_known()?, self.days.raw("preclose")?);
-        warnings.extend(account_warnings(&market, st_known, preclose, &outcome.ledger));
+        let (st_known, preclose) = (self.days.st_known()?, self.days.read_price("preclose")?);
+        warnings.extend(account_warnings(&market, st_known, &preclose, &outcome.ledger));
         warnings.extend(data_anomaly(&uses, self.days.excluded(), self.days.dates()));
         warnings.sort_by_key(|warning| WARNINGS.iter().position(|code| *code == warning.code));
         let looked_at = looked_at(section, &outcome.choices, &self.days);

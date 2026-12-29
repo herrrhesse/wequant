@@ -321,6 +321,48 @@ fn a_note_of_a_kind_with_a_class_marks_its_cell() {
     assert_eq!(cells(&["error"]), (marked(true), vec![false, true], true));
 }
 
+/// The whole panel, and one of some of its days and stocks in another order, each with a day left out.
+#[test]
+fn a_number_read_alone_is_the_one_in_the_matrix() {
+    let mut home = home();
+    home.stocks[1].factors = vec![(0, 1.0), (3, 1.25), (7, 1.5)];
+    let noted = home.days[6];
+    let (_folder, store) = stored(&home.noted("000002.SZ", noted, "price_order"), "alone");
+    let codes = ["600001.SH".to_string(), "000002.SZ".to_string()];
+    let part = Load {
+        start: Some(day("2026-01-28")),
+        end: Some(day("2026-02-05")),
+        codes: Some(&codes),
+        ..Load::default()
+    };
+    for load in [Load::default(), part] {
+        let load = Load {
+            exclude: &["error"],
+            ..load
+        };
+        let panel = Panel::load(&store, load).unwrap();
+        let pairs = [
+            (panel.raw("open"), panel.read_price("open")),
+            (panel.raw("preclose"), panel.read_price("preclose")),
+            (panel.raw("amount"), panel.read_amount()),
+            (panel.factor(), panel.read_factor()),
+            (panel.limit_up_price(), panel.read_limit_up()),
+            (panel.limit_down_price(), panel.read_limit_down()),
+        ];
+        for (at, (matrix, reader)) in pairs.into_iter().enumerate() {
+            let (matrix, reader) = (matrix.unwrap(), reader.unwrap());
+            for (row, col) in (0..matrix.rows()).flat_map(|row| (0..matrix.cols()).map(move |col| (row, col))) {
+                let (in_it, alone) = (matrix.get(row, col), reader.get(row, col));
+                assert_eq!(
+                    in_it.to_bits(),
+                    alone.to_bits(),
+                    "{at}: {in_it} and {alone} at {row}, {col}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn a_note_a_panel_cannot_place_is_refused() {
     let noted = |kind: &str| home().noted("000001.SZ", home().days[1], kind);

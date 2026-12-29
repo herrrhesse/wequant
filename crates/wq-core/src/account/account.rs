@@ -6,7 +6,6 @@ use std::collections::BTreeMap;
 use wq_rules::book::{Lot, RuleBook};
 use wq_rules::fees::{Side, trade_fees};
 use wq_rules::lots::{max_buy, max_sell};
-use wq_store::Matrix;
 use wq_store::date::iso;
 
 use crate::account::execution::{Costs, initial_cash};
@@ -15,6 +14,7 @@ use crate::account::{
     AccountError, Cleared, Day, Execution, Exit, Holding, Ledger, Market, Order, Reason, Status, Treatment, exits,
 };
 use crate::numpy;
+use crate::panel::Reader;
 
 type Result<T> = std::result::Result<T, AccountError>;
 
@@ -23,7 +23,7 @@ type Result<T> = std::result::Result<T, AccountError>;
 pub struct Account<'m> {
     market: &'m Market<'m>,
     costs: Costs,
-    prices: &'m Matrix<f64>,
+    prices: &'m Reader<'m>,
     exits: BTreeMap<usize, Vec<Exit>>,
     /// The base day's row: the run's closes are those after it.
     start: usize,
@@ -162,16 +162,15 @@ impl<'m> Account<'m> {
             .collect()
     }
 
-    /// What each stock's orders are sized at: today's fill price, else yesterday's close in today's adjustment; NaN when
+    /// What orders of col are sized at: today's fill price, else yesterday's close in today's adjustment; NaN when
     /// neither is above 0.
-    pub(super) fn sizing_prices(&self) -> Vec<f64> {
-        let (close, factor, t) = (self.market.close, self.market.factor, self.t);
-        let price = |col: usize| match self.prices.get(t, col) {
+    pub(super) fn sizing_price(&self, col: usize) -> f64 {
+        let (close, factor, t) = (&self.market.close, &self.market.factor, self.t);
+        let price = match self.prices.get(t, col) {
             fill if fill > 0.0 => fill,
             _ => close.get(t - 1, col) * factor.get(t - 1, col) / factor.get(t, col),
         };
-        let above_0 = |price: f64| if price > 0.0 { price } else { f64::NAN };
-        (0..self.market.stocks()).map(|col| above_0(price(col))).collect()
+        if price > 0.0 { price } else { f64::NAN }
     }
 
     /// The price an order of col fills at today; None without a bar.
@@ -203,7 +202,7 @@ impl<'m> Account<'m> {
         if t != self.t + 1 || t >= self.market.dates.len() {
             return Err(turn(format!("cannot open row {t}: the last is {}", self.t)));
         }
-        let factor = self.market.factor;
+        let factor = &self.market.factor;
         for (col, (held, bought)) in self.held.iter_mut().zip(&mut self.bought).enumerate() {
             let shares = *held + std::mem::take(bought);
             *held = if shares > 0.0 {
@@ -488,7 +487,7 @@ impl<'m> Account<'m> {
         let Some(k) = traded.iter().rposition(|&traded| traded) else {
             return f64::NAN;
         };
-        let (row, factor) = (self.start + 1 + k, self.market.factor);
+        let (row, factor) = (self.start + 1 + k, &self.market.factor);
         self.market.close.get(row, col) * (factor.get(row, col) / factor.get(self.t, col))
     }
 
