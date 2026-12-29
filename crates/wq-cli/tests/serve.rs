@@ -153,6 +153,26 @@ fn each_line_is_answered_with_what_wq_op_answers_while_stdin_is_open() {
     assert_eq!(served.close(), 0);
 }
 
+/// As when the page's user has changed the strategy. An id that is not asked, or answered already, changes nothing.
+#[test]
+fn a_request_nobody_waits_for_any_more_stops() {
+    let app = App::with_data("unwanted");
+    let mut served = Served::start(&app);
+    let screen = r#"{"saved": {"id": "demo-momentum"}}"#;
+    served.ask(json!("first"), "screen", screen);
+    served.send(r#"{"unwanted": "first"}"#);
+    let answer = served.answer();
+    let error: Value = serde_json::from_str(answer["body"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        (&answer["id"], &error["name"]),
+        (&json!("first"), &json!("INTERRUPTED"))
+    );
+    served.send(r#"{"unwanted": "first"}"#);
+    served.send(r#"{"unwanted": 5}"#);
+    assert!(served.call("screen", screen)["rows"].is_array());
+    assert_eq!(served.close(), 0);
+}
+
 #[test]
 fn requests_sent_before_the_end_of_stdin_are_all_answered() {
     let app = App::new("end");

@@ -1,7 +1,8 @@
 // How the page reaches the backend: one Transport, two implementations.
 //   HTTP (http.ts, jobs.ts, files.ts): `wequant serve`, POST /api/<operation>, the job event stream, downloads and
 //     uploads. The browser, the e2e tests and the desktop app's dev window (Vite proxies /api to Python) use it.
-//   Tauri IPC (ipc.ts): the desktop app's own pages. invoke("op", {name, request}), the "wq:job" event, the system's
+//   Tauri IPC (ipc.ts): the desktop app's own pages. invoke("op", {name, request, call}), invoke("op_unwanted",
+//     {call}) for an answer the page does not wait for any more, the "wq:job" event, the system's
 //     open and save dialogs for files and folders, and invoke("save_text") for a text the page made. Loaded on first
 //     use, so the web build's main bundle does not carry it or @tauri-apps/*.
 // IPC is used only on the bundled app's own origin, tauri://localhost (Linux, macOS) or http(s)://tauri.localhost

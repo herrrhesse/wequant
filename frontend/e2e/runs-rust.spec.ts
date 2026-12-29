@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test as base } from "./fixtures";
 import { openApp, ownFolder } from "./ownApp";
+import { type Job, replay } from "./replayJobs";
 
 const NAME = "演示：20 日动量前 10"; // demo-momentum's, saved in the demo data
 /** Their first days: the records' order in the list is the other way round, newest first. */
@@ -90,6 +91,29 @@ test("the records are listed, the newest first, open with their numbers, and one
   await expect(info.locator("tr").filter({ hasText: "stamp-2023" })).toBeVisible();
   await page.getByRole("button", { name: "查看报告" }).click();
   await expect(page.locator("pre.report")).toContainText("# Backtest ");
+});
+
+test("a check that runs has its progress and can be cancelled; the user finds it again after going elsewhere", async ({ page, app }) => {
+  const id = rowsById(await listOf(page, app))[0]!;
+  const jobs: Job[] = [];
+  const asked = await replay(page, jobs, ({ kind, request }) => ({ id: 9, kind, request, stage: "signals" }));
+  await page.goto(`${app.url}#/backtest?run=${id}`);
+  const card = page.getByRole("region", { name: "重跑核对" });
+  const open = () => page.getByRole("tab", { name: "运行信息" }).click();
+  await open();
+  await card.getByRole("button", { name: "重跑并逐字节比对" }).click();
+  expect(asked.started).toEqual([{ kind: "runs_rerun", request: { id } }]);
+  const bar = card.getByRole("status", { name: "正在重跑核对" });
+  await expect(bar).toContainText("40%");
+  await expect(bar).toContainText("正在计算选股信号");
+  await expect(card.getByRole("button", { name: "重跑并逐字节比对" })).toHaveCount(0);
+  await page.getByRole("link", { name: "数据", exact: true }).click();
+  await page.goBack();
+  await open();
+  await bar.getByRole("button", { name: "取消" }).click();
+  await expect(card.getByRole("button", { name: "重跑并逐字节比对" })).toBeEnabled();
+  await expect(bar).toHaveCount(0);
+  expect(asked.cancelled).toEqual([9]);
 });
 
 test("two records compared: what differs is their range alone", async ({ page, app }) => {

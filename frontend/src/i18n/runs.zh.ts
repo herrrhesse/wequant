@@ -115,7 +115,6 @@ export const runs = {
     note: "默认值来自后端的请求模型；日期留空表示数据的第一天和最后一天。回测按真实数据同步计算，结果存档后打开运行详情。",
     run: "开始回测",
     running: (s: number) => `回测中 ${s} 秒`,
-    slow: "回测还在算；第 2 轮会加进度和取消。",
   },
   cols: {
     strategy: "策略",
@@ -225,7 +224,9 @@ export const runs = {
   prevPage: "上一页",
   nextPage: "下一页",
   rerunButton: "重跑并逐字节比对",
-  rerunning: (s: number) => `重跑中 ${s} 秒`,
+  rerunning: "正在重跑核对",
+  rerunningFor: (s: number) => `重跑中 ${s} 秒`,
+  rerunFailed: (why: string) => (why ? `没有核对完：${why}` : "没有核对完"),
   explainHint: "点决策表里的代码查看判断链。",
   dayNone: (d: string) => `本地无 ${d} 这一天的 fixture`,
   dayNotDecision: "这天不是决策日",

@@ -9,7 +9,7 @@ import { NEWEST_RUNS, noRunOf } from "../../runs/latest";
 import { NO_BENCHMARK, PRICE_NAMES, runName, SETTING_NAMES } from "../../runs/compare";
 import { current, useJobs, useOwnJob } from "../../api/jobs";
 import { jobView } from "../../api/jobstate";
-import type { BacktestRequest, DataSpec, ErrorBody, ExecutionSpec, JobInfo, RunRow } from "../../api/types.gen";
+import type { BacktestRequest, DataSpec, ExecutionSpec, JobInfo, RunRow } from "../../api/types.gen";
 import { Choice } from "../../components/Choice";
 import { NumInput } from "../../components/NumInput";
 import { Problem, ReadFailed } from "../../components/Problem";
@@ -17,7 +17,7 @@ import { StatusBar } from "../../components/StatusBar";
 import { StopJob } from "../../components/StopJob";
 import { useElapsed } from "../../hooks";
 import { t } from "../../i18n";
-import { useLabels, type LabelBook } from "../../labels";
+import { useLabels } from "../../labels";
 import { href, type Route } from "../../router";
 import { activeOf, archivedOf, EVERY } from "../../strategy/archived";
 import { draftGap, readPageDraft } from "../../strategy/pageDraft";
@@ -26,6 +26,7 @@ import { tx } from "../../text";
 import { useUi } from "../../ui";
 import { ResultView } from "./ResultView";
 import { Compare, RunList, type NameOf } from "./RunList";
+import { failure } from "./shared";
 
 type BacktestRoute = Extract<Route, { page: "backtest" }>;
 const DRAFT_NAME = "策略页的草稿";
@@ -252,14 +253,6 @@ function jobName(job: JobInfo, names: Map<string, string>, draft: boolean): stri
   return draft ? DRAFT_NAME : runName([], names);
 }
 
-/** Why a job failed, in words a user reads: the error's Chinese labels, else the stage sentence. */
-function failure(L: LabelBook, job: JobInfo): string {
-  const e = job.error as ErrorBody | null;
-  const details = (e?.detail ?? []).map((d) => L.detail(d)).filter(Boolean);
-  if (details.length) return details.join("；");
-  return (e && L.help("exits", e.name)) || L.stage(job.stage, job.params) || "回测没有完成";
-}
-
 /** The backtest job in progress (or just ended): progress, time used and cancel; when it succeeds, its result opens, or
  * its strategy's latest run when what the job answered does not read. again: the job that repeats a run's settings. */
 function Running({ started, again, names }: { started: number | null; again: number | null; names: Map<string, string> }) {
@@ -318,7 +311,7 @@ function Running({ started, again, names }: { started: number | null; again: num
       ) : (
         <div className="col tight">
           <span className="b">回测没有完成：{name}</span>
-          <span className="small">{failure(L, job)}</span>
+          <span className="small">{failure(L, job) || "回测没有完成"}</span>
         </div>
       )}
     </section>
