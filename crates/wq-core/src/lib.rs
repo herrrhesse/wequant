@@ -10,3 +10,4 @@ mod numpy;
 pub mod panel;
 pub mod record;
 pub mod strategy;
+pub mod warning;
