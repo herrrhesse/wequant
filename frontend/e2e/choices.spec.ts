@@ -8,7 +8,7 @@ import { expect, test } from "./fixtures";
 const STAMP = Date.now();
 const factor = { name: "20 日涨跌幅", expr: ["SUB", ["DIV", "adj_close", ["REF", "adj_close", 20]], 1], prefer: "high", weight: 1 };
 const RANGE = { start: "2024-03-01", end: "2024-06-28" };
-const contract = JSON.parse(readFileSync(new URL("../contract/service-models.schema.json", import.meta.url), "utf8")) as { $defs: { ExecutionSpec: { properties: Record<"price" | "delisting", { enum: string[] }> } } };
+const contract = JSON.parse(readFileSync(new URL("../contract/app-models.schema.json", import.meta.url), "utf8")) as { $defs: { ExecutionSpec: { properties: Record<"price" | "delisting", { enum: string[] }> } } };
 const accepted = contract.$defs.ExecutionSpec.properties;
 const DELISTING: Record<string, string> = { auto: "按原因自动", write_down: "减记", sell_at_last_close: "按最后收盘价卖出", hold: "照旧持有" };
 
