@@ -57,7 +57,7 @@ test("a judgment-chain value reads in the condition's unit, as a rank or a perce
   assert.equal(stepValue(spec, { name: "raw", value: 1.23 }), "");
 });
 
-test("a stock left out: its value and what is asked, in the condition's unit", () => {
+test("what a condition read for a stock: its value and what is asked, in the condition's unit", () => {
   const c = (name: string, expr: unknown) => ({ name, expr }) as { name: string; expr: string };
   const spec: StrategySpec = {
     filters: [
@@ -68,7 +68,7 @@ test("a stock left out: its value and what is asked, in the condition's unit", (
       c("公式", { text: "RSI > 5" }),
     ],
   };
-  const words = (step: string, value: number | null, op: "gt" | "lt" | "le" | "between" | null, threshold: number | null, threshold_hi: number | null = null) => rejectWords(spec, { step, value, op, threshold, threshold_hi });
+  const words = (step: string, value: number | null, op: "gt" | "lt" | "le" | "between" | null, threshold: number | null, threshold_hi: number | null = null) => rejectWords(spec, step, { value, op, threshold, threshold_hi });
   assert.equal(words("额", 5420000, "gt", 50000000), "0.0542 亿元，要求大于 0.5 亿元");
   assert.equal(words("额", 49999900, "gt", 50000000), "0.499999 亿元，要求大于 0.5 亿元");
   assert.equal(words("价", 100, "lt", 100), "100 元，要求小于 100 元");

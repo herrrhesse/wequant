@@ -172,7 +172,12 @@ fn lines_of(decision: &Decision, turned: &[TurnedAway]) -> IndexMap<String, Vec<
         kind: line.kind,
         direct: line.direct,
     };
-    let turned_away = |name: &String| turned.iter().any(|reject| reject.step == name);
+    let steps = decision.strategy.steps();
+    let group = |name: &String| steps.iter().find(|step| step.members.contains(&name.as_str()));
+    let turned_away = |name: &String| {
+        let by = group(name).map_or(name.as_str(), |group| group.name);
+        turned.iter().any(|reject| reject.step == by)
+    };
     let lines = decision.lines.iter().filter(|(name, _)| turned_away(name));
     lines
         .map(|(name, lines)| (name.clone(), lines.iter().map(header).collect()))
@@ -180,12 +185,7 @@ fn lines_of(decision: &Decision, turned: &[TurnedAway]) -> IndexMap<String, Vec<
 }
 
 fn reject_rows(decision: &Decision, turned: Vec<TurnedAway>, names: &Names) -> Result<Vec<Reject>, PanelError> {
-    let steps: HashMap<&str, Step> = decision
-        .strategy
-        .steps()
-        .into_iter()
-        .map(|step| (step.name, step))
-        .collect();
+    let steps = by_name(decision.strategy);
     let row = |reject: TurnedAway| {
         let step = steps.get(reject.step).filter(|_| reject.kind != "pool");
         let compared = step.and_then(|step| comparison(step.expr?));
@@ -201,7 +201,14 @@ fn reject_rows(decision: &Decision, turned: Vec<TurnedAway>, names: &Names) -> R
             op: compared.as_ref().map(|found| choice(found.op).expect("a comparison")),
             threshold: compared.as_ref().map(|found| found.threshold),
             threshold_hi: compared.and_then(|found| found.threshold_hi),
-            members: step.and_then(|step| members(&decision.section, step, reject.col)),
+            members: step.and_then(|step| {
+                let mut found = members(&decision.section, step, &steps, reject.col)?;
+                for member in &mut found {
+                    let lines = decision.lines.get(&member.name).into_iter().flatten();
+                    member.formula_values = lines.map(|line| line.value(reject.col)).collect();
+                }
+                Some(found)
+            }),
             note: decision.pool_note(reject.step, reject.col)?,
             formula_values: lines.into_iter().flatten().map(|line| line.value(reject.col)).collect(),
             missing: reject.missing.map(str::to_string),
@@ -210,13 +217,37 @@ fn reject_rows(decision: &Decision, turned: Vec<TurnedAway>, names: &Names) -> R
     turned.into_iter().map(row).collect()
 }
 
-/// How a stock did at each condition of a group; None for a condition.
-pub fn members(section: &Section, step: &Step, col: usize) -> Option<Vec<MemberResult>> {
-    let member = |name: &&str| MemberResult {
-        name: name.to_string(),
-        passed: passed(section, name, col),
+/// The enabled filter steps, by name.
+pub fn by_name(strategy: &Strategy) -> HashMap<&str, Step<'_>> {
+    strategy.steps().into_iter().map(|step| (step.name, step)).collect()
+}
+
+/// How a stock did at each condition of a group, one of steps, and what it read there; None for a condition.
+pub fn members(
+    section: &Section,
+    step: &Step<'_>,
+    steps: &HashMap<&str, Step<'_>>,
+    col: usize,
+) -> Option<Vec<MemberResult>> {
+    let member = |name: &&str| {
+        let compared = steps[name].expr.and_then(comparison);
+        MemberResult {
+            name: name.to_string(),
+            passed: passed(section, name, col),
+            value: value(section, name, col),
+            op: compared.as_ref().map(|found| choice(found.op).expect("a comparison")),
+            threshold: compared.as_ref().map(|found| found.threshold),
+            threshold_hi: compared.and_then(|found| found.threshold_hi),
+            formula_values: Vec::new(),
+        }
     };
     step.expr.is_none().then(|| step.members.iter().map(member).collect())
+}
+
+/// The expression side of a simple comparison for a stock; None for another condition or without a value.
+pub fn value(section: &Section, step: &str, col: usize) -> Option<f64> {
+    let (_, values) = section.values.iter().find(|(name, _)| name == step)?;
+    finite(values[(0, col)])
 }
 
 /// A stock's verdict at a step; None without a value.

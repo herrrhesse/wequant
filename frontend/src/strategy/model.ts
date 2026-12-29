@@ -235,12 +235,12 @@ export function scopeInstead(spec: StrategySpec, scopes: Pick<ScopeLabel, "code"
 
 const ASKS: Record<NonNullable<Reject["op"]>, string> = { gt: "大于", ge: "不低于", lt: "小于", le: "不超过", eq: "等于", between: "在" };
 
-/** Why a condition left a stock out, where it compares one value: the stock's and what is asked, in the condition's
+/** What the condition of that name read for a stock, where it compares one value: the stock's and what is asked, in the condition's
  * unit ("0.054 亿元，要求大于 0.5 亿元"), as ranks or percentiles where it asks for those, else as plain numbers; ""
  * without a value. */
-export function rejectWords(spec: StrategySpec | null | undefined, x: Pick<Reject, "step" | "value" | "op" | "threshold" | "threshold_hi">): string {
-  if (x.value === null || x.threshold === null || !x.op) return "";
-  const c = (spec ? boxes(spec) : []).flatMap((b) => b.items).find((i) => i.c.name === x.step)?.c;
+export function rejectWords(spec: StrategySpec | null | undefined, name: string, x: Partial<Pick<Reject, "value" | "op" | "threshold" | "threshold_hi">>): string {
+  if (x.value == null || x.threshold == null || !x.op) return "";
+  const c = (spec ? boxes(spec) : []).flatMap((b) => b.items).find((i) => i.c.name === name)?.c;
   const r = c && readCondition(c.expr);
   const row = r && !r.custom ? r : null;
   if (row?.mode === "topn") return `第 ${Math.round(x.value)} 名，要求前 ${x.threshold} 名`;
@@ -250,7 +250,7 @@ export function rejectWords(spec: StrategySpec | null | undefined, x: Pick<Rejec
   };
   // Four digits, or as many as tell the value from what is asked.
   const [value, asked, digits] = [4, 6, 9, 15].map((d) => [words(x.value!, d), words(x.threshold!, d), d] as const).find(([v, a]) => v !== a || x.value === x.threshold)!;
-  const range = x.op === "between" && x.threshold_hi !== null ? ` 至 ${words(x.threshold_hi, digits)} 之间` : "";
+  const range = x.op === "between" && x.threshold_hi != null ? ` 至 ${words(x.threshold_hi, digits)} 之间` : "";
   return `${row?.mode === "toppct" ? "百分位 " : ""}${value}，要求${ASKS[x.op]} ${asked}${range}`;
 }
 /** A unit after its number: a word stands apart from it, % does not. */

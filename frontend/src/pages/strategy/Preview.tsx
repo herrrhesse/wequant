@@ -10,7 +10,8 @@ import { Problem, ReadFailed } from "../../components/Problem";
 import { Stock } from "../../components/Stock";
 import { useLabels } from "../../labels";
 import { href } from "../../router";
-import { counts, cutAlone, rejectWords } from "../../strategy/model";
+import { counts, cutAlone } from "../../strategy/model";
+import { why } from "../../strategy/why";
 import { tx } from "../../text";
 import { POOL_STEP_NAMES, st } from "./text";
 import { PeriodTag } from "../../components/PeriodTag";
@@ -250,7 +251,7 @@ function Lookup({ spec, screen, blocked }: Props) {
   const s = q.trim().toUpperCase();
   const row = s ? screen.rows.find((r) => r.code === s || r.code.startsWith(s)) : undefined;
   const rej = s && !row ? screen.rejects.find((r) => r.code === s || r.code.startsWith(s)) : undefined;
-  const why = rej && (rejectWords(spec, rej) || rej.note);
+  const reason = rej && why(rej, spec, screen);
   return (
     <section className="card" aria-label={st.preview.lookup}>
       <div className="card-head">
@@ -267,7 +268,7 @@ function Lookup({ spec, screen, blocked }: Props) {
         <div className="inner lookup bad-bg">
           <span className="b">{st.preview.stuck(rej.code)}</span>
           <span className="small">{st.preview.stuckAt(stepName(rej.step, rej.kind, L.of))}</span>
-          {why && <span className="small sub num">{why}</span>}
+          {reason && <span className="small sub num">{reason}</span>}
         </div>
       )}
       {s && !row && !rej && (

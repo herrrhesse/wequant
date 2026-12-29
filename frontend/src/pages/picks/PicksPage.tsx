@@ -7,7 +7,7 @@ import { useMemo, useState } from "react";
 import { commandOf, useCall, useCallMutation } from "../../api/client";
 import { IndexSeg, scopeOf } from "../../components/IndexSeg";
 import { fromPool, PoolPicker } from "../strategy/PoolPicker";
-import type { Reject, ScreenResult, ScreenRow, StrategySpec } from "../../api/types.gen";
+import type { ScreenResult, ScreenRow, StrategySpec } from "../../api/types.gen";
 import { Command } from "../../components/Command";
 import { Problem, ReadFailed } from "../../components/Problem";
 import { StatusBar } from "../../components/StatusBar";
@@ -20,14 +20,15 @@ import { tx } from "../../text";
 import { useUi } from "../../ui";
 import { stepName } from "../strategy/Preview";
 import { st } from "../strategy/text";
-import { formulaWords, rejectFormulaValues, sellIsDefault, sellOf } from "../../strategy/formula";
+import { sellIsDefault, sellOf } from "../../strategy/formula";
 import { Holdings } from "./Holdings";
 import { PeriodTag } from "../../components/PeriodTag";
 import { MiniK } from "./MiniK";
 import { ChainView } from "../../components/ChainView";
-import { rejectWords } from "../../strategy/model";
+import { why } from "../../strategy/why";
 import { activeOf, archivedOf, EVERY } from "../../strategy/archived";
 import { draftGap, readPageDraft } from "../../strategy/pageDraft";
+import { addPriceFloor, hasPriceFloor, PRICE_FLOOR } from "../../strategy/priceFloor";
 import { nameToCopy } from "../../strategy/savedName";
 
 type PicksRoute = Extract<Route, { page: "picks" }>;
@@ -185,6 +186,11 @@ export function PicksPage({ route }: { route: PicksRoute }) {
               />
               {L.of("pool_items", "exclude_delisting") || "剔除退市整理期"}：{L.help("pool_items", "exclude_delisting") || "退市前最后一段交易日（简称里带“退”）的股票不参与"}
             </label>
+            {!hasPriceFloor(spec) && (
+              <button type="button" className="btn sm soft" style={{ alignSelf: "flex-start" }} onClick={() => edit(addPriceFloor)}>
+                加上条件：{PRICE_FLOOR}
+              </button>
+            )}
             <span className="small b">因子权重</span>
             {(spec.factors ?? []).map((f, i) => (
               <label key={f.name} className="row small">
@@ -355,16 +361,6 @@ function Scored({ r, pick }: { r: ScreenResult; pick: (c: string) => void }) {
       {capped && <span className="note">标“触顶”的股票被单股上限截过，截下的部分留作现金。</span>}
     </>
   );
-}
-
-function why(x: Reject, spec: StrategySpec | null, r: ScreenResult): string {
-  if (x.missing) return "缺数据";
-  if (x.members) return x.members.map((m) => `${m.name} ${m.passed ? "✓" : "✗"}`).join("；");
-  // A text formula: its parts (failed first) and numbers on the day, as the backend gives them.
-  const fv = formulaWords(rejectFormulaValues(r, x));
-  if (fv.parts.length || fv.numbers.length) return [fv.parts.join(" · "), fv.numbers.length ? `（${fv.numbers.join(" · ")}）` : ""].join("");
-  // Else a scope step's own sentence, as in the judgment chain (e.g. 处于退市整理期（第 3/15 天）).
-  return rejectWords(spec, x) || (x.note ?? "");
 }
 
 function Rejects({ r, step, back, pick, spec }: { r: ScreenResult; step: string; back: () => void; pick: (c: string) => void; spec: StrategySpec | null }) {
