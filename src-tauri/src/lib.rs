@@ -35,8 +35,8 @@ fn to_front<R: Runtime>(app: &AppHandle<R>) {
 pub fn run() {
     reach_baostock();
     // The first plugin: a second start ends in it, before it touches a job or the settings. Two windows would be hard to
-    // tell apart, and each knows its own jobs alone (updates::without_jobs). Tauri lets go of it before a restart. Where
-    // Linux has no session bus the app starts all the same.
+    // tell apart, and each knows its own jobs alone (updates::without_jobs). Tauri lets go of it before a restart
+    // and before an update's installer starts. Where Linux has no session bus the app starts all the same.
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| to_front(app)))
         .plugin(tauri_plugin_dialog::init())
