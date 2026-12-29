@@ -6,6 +6,7 @@ mod common;
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use common::market::{STOCKS, Setup, waited};
@@ -90,6 +91,41 @@ fn an_update_answers_what_it_added_and_leaves_none_due() {
     assert_ne!(done["data_version"], done["previous_version"]);
     assert_eq!(after["last_trade_date"], "2026-01-02");
     assert_eq!(after["update_due"], false);
+}
+
+/// The first time the rows of 2026-01-01 are asked for, one stock's is not among them.
+#[test]
+fn a_row_that_came_late_is_filled_in_by_the_next_update_and_named_in_what_it_says() {
+    let late = Arc::new(Mutex::new(None));
+    let left_out = Arc::clone(&late);
+    let demo = Demo::answered("update-late", move |home| {
+        let answers = wq_data::fake::after(home, 2).unwrap();
+        Box::new(move |query| {
+            let mut answer = answers(query);
+            let mut late = left_out.lock().unwrap();
+            if late.is_none() && *query == Query::daily_snapshot("2026-01-01") {
+                let row = answer.rows.pop().unwrap();
+                *late = Some(row[1].clone());
+            }
+            answer
+        })
+    });
+    let first = demo.ask("data_update");
+    assert_eq!((&first["status"], &first["filled"]), (&json!("updated"), &json!([])));
+
+    let done = demo.ask("data_update");
+    let theirs = late.lock().unwrap().clone().unwrap();
+    let (exchange, digits) = theirs.split_once('.').unwrap();
+    let code = format!("{digits}.{}", exchange.to_uppercase());
+    assert_eq!(
+        done["filled"],
+        json!([{"date": "2026-01-01", "codes": [code]}]),
+        "{done}"
+    );
+    let text = done["text"].as_str().unwrap();
+    assert!(text.contains("2026-01-01") && text.contains(&code), "{text}");
+    assert_eq!((&done["ok"], &done["status"]), (&json!(true), &json!("up_to_date")));
+    assert_eq!(demo.ask("data_update")["filled"], json!([]));
 }
 
 /// Without a calendar an update is due by the weekdays, which are holidays here. It brings no new day, but a calendar

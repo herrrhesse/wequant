@@ -270,7 +270,8 @@ pub fn install<R: Runtime>(app: &AppHandle<R>, found: &Found, version: &str) -> 
 }
 
 /// Runs install with the queue closed, so that no job is cut off: refused while one is queued or running
-/// (`jobs_running`). The queue takes jobs again when install failed.
+/// (`jobs_running`). The queue takes jobs again when install failed. This WeQuant's own jobs are all there are to ask of:
+/// it is open once (lib.rs).
 fn without_jobs(jobs: Option<&dyn Jobs>, install: impl FnOnce() -> Result<(), Failure>) -> Result<(), Failure> {
     let Some(jobs) = jobs else {
         return install(); // an app without a settings folder runs no jobs

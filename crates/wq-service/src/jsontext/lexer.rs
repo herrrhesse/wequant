@@ -333,7 +333,8 @@ impl Lexer<'_> {
             .get(span.1)
             .is_some_and(|c| c.is_ascii_alphanumeric() || ['_', '.'].contains(c));
         if !json || (endless && !runs_on) {
-            let fixed = read.as_ref().filter(|_| !json).map(dumps_scalar);
+            // JSON has no way to write a number too large, 01e999 say
+            let fixed = read.as_ref().filter(|_| !json && !endless).map(dumps_scalar);
             let slip = Slip::new("json_bad_number", span)
                 .with("number", raw)
                 .with("fixed", fixed.clone());
@@ -411,4 +412,27 @@ fn literal(word: &str) -> Option<(Option<&'static str>, PyValue)> {
         "NaN" | "nan" | "Infinity" | "inf" | "Inf" => (None, PyValue::Null),
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_number_is_offered_as_json_writes_it_unless_it_is_too_large() {
+        for (written, offered) in [
+            ("01.5", Some("1.5")),
+            ("+2", Some("2")),
+            ("01e999", None),
+            ("-01e999", None),
+        ] {
+            let text: Vec<char> = format!("[{written}]").chars().collect();
+            let slips = tokens(&text).slips;
+            let offers: Vec<_> = slips
+                .iter()
+                .map(|slip| (slip.code, slip.replacement.as_deref()))
+                .collect();
+            assert_eq!(offers, [("json_bad_number", offered)], "{written}");
+        }
+    }
 }

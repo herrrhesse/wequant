@@ -21,7 +21,7 @@ use crate::merge::{self, Day, MergeError, Params, RawInput};
 /// The most days a version adds: those of a whole market take some 0.7 GB.
 pub const MOST_DAYS: usize = 250;
 /// One day's rows of every stock (59.8 s, BaoStock's probe of 2026-11-14).
-const SECONDS_PER_DAY: f64 = 60.0;
+pub(super) const SECONDS_PER_DAY: f64 = 60.0;
 /// Stocks with an adjustment event on a trading day (21 over the year to 2026-11-06).
 const EVENTS_PER_DAY: usize = 20;
 

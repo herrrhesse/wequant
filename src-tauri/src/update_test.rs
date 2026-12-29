@@ -3,8 +3,8 @@
 //!
 //! With WQ_UPDATE_TEST=update the app appends one line to the file WQ_UPDATE_TEST_OUT names and exits:
 //!   `<its version> up-to-date`, `<its version> installing <new version>` (Windows exits inside the install and the
-//!   installer starts the new version, which writes its own line), `<its version> installed <new version>` (Linux), or
-//!   `<its version> error <what>`.
+//!   installer opens the new version; in CI that one gets neither variable and opens as it does for a user),
+//!   `<its version> installed <new version>` (Linux), or `<its version> error <what>`.
 //!
 //! It runs what the page runs (src/updates.rs): the commands update_check and update_download, then update_install's
 //! install without its restart, since the workflow starts the new version itself.
