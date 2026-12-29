@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import { ApiError, backendState, isErrorBody, Unreachable } from "./http.ts";
-import { ipcTransport, JOB_EVENT, suggestedName, type Tauri } from "./ipc.ts";
+import { fileName, ipcTransport, JOB_EVENT, suggestedName, type Tauri } from "./ipc.ts";
 import { Cancelled, Failed } from "./transport.ts";
 import type { ErrorBody, JobInfo } from "./types.gen";
 
@@ -280,5 +280,19 @@ test("the save dialog suggests the backend's own file names, as far as the reque
   assert.equal(suggestedName("runs_export", { id: "20261107-ab12" }), "20261107-ab12.wqrun");
   assert.equal(suggestedName("data_export", { data_version: 12 }), "v12.wqver");
   assert.equal(suggestedName("data_export", {}), "数据版本.wqver");
-  assert.equal(suggestedName("strategy_export", { ids: ["a"] }, new Date(2026, 0, 5)), "策略-2026-01-05.json");
+  const day = new Date(2026, 0, 5);
+  assert.equal(suggestedName("strategy_export", { ids: ["a", "b"] }, undefined, day), "策略-2026-01-05.json");
+  assert.equal(suggestedName("strategy_export", { ids: ["a"] }, "20 日动量", day), "20 日动量.json");
+  assert.equal(suggestedName("strategy_export", { ids: ["a"] }, "???", day), "策略-2026-01-05.json");
+});
+
+test("a strategy's name as a file name: what Windows refuses goes, a long one is cut between characters", () => {
+  assert.equal(fileName('a\\b/c:d*e?f"g<h>i|j\n'), "abcdefghij");
+  assert.equal(fileName(" 动量 v1.5. . "), "动量 v1.5");
+  assert.equal(fileName(" . "), "");
+  assert.equal(fileName("nul"), "");
+  assert.equal(fileName("NUL.旧"), "");
+  assert.equal(fileName("null"), "null");
+  assert.equal(fileName("策".repeat(100)), "策".repeat(66)); // 198 bytes
+  assert.equal(fileName("🐻".repeat(80)), "🐻".repeat(50));
 });

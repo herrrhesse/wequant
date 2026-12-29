@@ -29,10 +29,10 @@ use crate::types::{Exit, Param};
 pub(super) const DEVELOPMENT: &str = "这是开发版，不连接 BaoStock，没法下载数据；数据库没有改动";
 const TAKEN_OVER: &str = "有别的程序在用 BaoStock，请先停掉它再继续；已下载的保留";
 const OUTDATED: &str = "BaoStock 要求新版本，请更新 WeQuant；已下载的保留";
-const UNREACHABLE: &str = "连不上 BaoStock，已下载的保留，请检查网络后继续";
+const UNREACHABLE: &str = "连不上 BaoStock，已经下载的不会丢，请检查网络后再试一次";
+const DISK_FULL: &str = "磁盘满了，已下载的保留，腾出空间后继续";
 /// The stocks a day's sentence names, where more of its rows came late.
 const NAMED: usize = 5;
-const DISK_FULL: &str = "磁盘满了，已下载的保留，腾出空间后继续";
 
 /// Fetch and merge the closed trading days after the data's last one; a second run the same day changes nothing.
 pub fn data_update(_: UpdateRequest, context: &Context) -> Answer<UpdateResult> {

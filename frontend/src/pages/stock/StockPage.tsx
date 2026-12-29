@@ -243,7 +243,7 @@ function StockView({ code, bars, barsCmd, ma, maPending, maFailed, maCmds, issue
           {/* A note on what the backend does not give yet: developer mode only. */}
           {dev && <span className="note">{t.stock.exNote}</span>}
           {/* The commands behind the moving averages: developer mode only, like every card's own. */}
-          {dev && (
+          {dev && maCmds.some(Boolean) && (
             <details className="sources">
               <summary>{t.stock.sources}</summary>
               {maCmds.map((c) => (

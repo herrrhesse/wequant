@@ -1,7 +1,6 @@
 // Run with `npm test`.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { wqCommand } from "./http.ts";
 import { IPC, wantsIpc, type Where } from "./transport.ts";
 
 const at = (url: string, tauri: boolean, override: string | null = null): Where => {
@@ -32,9 +31,4 @@ test("the override turns IPC on in the dev window, and only in a Tauri window", 
 
 test("node, where nothing is a window, is HTTP", () => {
   assert.equal(IPC, false);
-});
-
-test("the command shown in the desktop app is `wq op` with the request on stdin, quoted for the shell", () => {
-  assert.equal(wqCommand("runs_show", { id: "it's" }), `printf '%s' '{"id":"it'\\''s"}' | wq op runs_show`);
-  assert.equal(wqCommand("labels", {}), "printf '%s' '{}' | wq op labels");
 });

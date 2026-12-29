@@ -100,6 +100,49 @@ fn code_after_a_byte_order_mark_comes_back_from_an_export_with_its_history() {
     }
 }
 
+/// Exported alone, a strategy made in the form comes back under its name and opens in the form; one written as code
+/// comes back as its own text, named after the file.
+#[test]
+fn a_strategy_exported_alone_comes_back_as_it_was_made() {
+    let home = home("alone", &BTreeMap::new());
+    let context = context(&home, fresh());
+    let strategy = json!({"factors": [{"name": "涨幅", "expr": {"text": "C / REF(C, 20)"}}], "top_n": 7});
+    let code = "{\"top_n\": 7,\n   \"factors\": [{\"name\": \"涨幅\", \"expr\": {\"text\": \"C / REF(C, 20)\"}}]}\n";
+    let saves = [
+        ("form", "动量: 7 只", json!({"strategy": strategy, "note": "第一版"})),
+        ("code", "手写的", json!({"code": code})),
+    ];
+    for (mode, name, mut body) in saves {
+        body["name"] = json!(name);
+        let saved = call(&context, "strategy_save", &body);
+        let exported = call(&context, "strategy_export", &json!({"ids": [saved["id"]]}));
+        let text = fs::read_to_string(exported["path"].as_str().unwrap()).unwrap();
+        match mode {
+            "code" => assert_eq!(text, code),
+            _ => {
+                let wrapper: Value = serde_json::from_str(&text).unwrap();
+                assert_eq!(
+                    (&wrapper["name"], &wrapper["mode"], &wrapper["note"]),
+                    (&json!(name), &json!("form"), &json!("第一版"))
+                );
+            }
+        }
+        let before = call(&context, "strategy_show", &json!({"id": saved["id"]}));
+        fs::remove_dir_all(home.join("strategies")).unwrap(); // another computer's library
+        let file = json!({"text": text, "file_name": "手写的.json"});
+        let imported = call(&context, "strategy_import", &file);
+        let after = call(
+            &context,
+            "strategy_show",
+            &json!({"id": imported["strategies"][0]["id"]}),
+        );
+        for key in ["name", "mode", "strategy_hash", "note"] {
+            assert_eq!(after[key], before[key], "{key}: {after}");
+        }
+        assert_eq!(after["mode"], json!(mode));
+    }
+}
+
 /// A folder is in the way of its lock file: the folder made for it goes again.
 #[test]
 fn a_new_strategy_that_cannot_be_saved_leaves_nothing() {
@@ -169,7 +212,8 @@ fn a_name_only_windows_refuses_is_written() {
         let body = json!({"ids": ["s1"], "path": home.join(name)});
         let answer = call(&context, "strategy_export", &body);
         assert_eq!(answer["path"], json!(home.join(name)), "{answer}");
-        assert_eq!(fs::read_to_string(home.join(name)).unwrap(), "{}\n");
+        let written: Value = serde_json::from_str(&fs::read_to_string(home.join(name)).unwrap()).unwrap();
+        assert_eq!(written["strategy"], json!({}));
     }
 }
 

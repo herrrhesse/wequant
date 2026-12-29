@@ -30,7 +30,12 @@ pub(crate) const SAVES: [&str; 12] = [
     "storage_cleanup",
 ];
 /// What else changes the data root, or queues a job that does.
-const CHANGES: [&str; 3] = ["data_version_change", "data_use_home", "jobs_start"];
+const CHANGES: [&str; 4] = [
+    "data_version_change",
+    "data_rebuild_manifest",
+    "data_use_home",
+    "jobs_start",
+];
 /// What opens nothing in the data root: a page follows the job with it, and cancels it. And what changes the place.
 const FREE: [&str; 5] = ["jobs_list", "jobs_show", "jobs_cancel", "jobs_result", "data_relocate"];
 

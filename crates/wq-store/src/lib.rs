@@ -29,6 +29,7 @@ pub mod preclose;
 pub mod pytext;
 pub mod pyunicode;
 mod read;
+mod rebuild;
 mod record;
 pub mod relocate;
 pub mod roles;
@@ -56,6 +57,7 @@ pub use lock::WriteLock;
 pub use read::{
     Block, Field, Matrix, SecuritiesDoc, Security, Store, Table, read_manifest, read_version, version_digest,
 };
+pub use rebuild::{Found, Rebuilt, rebuild_manifest};
 pub use record::{Part, PartTable, RECORD_FORMAT, RUNS, RecordFile, record_bytes};
 pub use roles::{Advanced, Changed, advance};
 pub use trading_days::{Published, TRADING_DAYS, TradingDays};

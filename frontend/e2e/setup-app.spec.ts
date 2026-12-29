@@ -191,6 +191,11 @@ async function choose(page: Page, path: string) {
 test("App 首次启动: the default folder, not made yet, says it will be made; 下一步 has the backend make it (data_use_home, empty_ok)", async ({ page }) => {
   await open(page);
   await expect(page.getByLabel("数据文件夹")).toHaveText(HOME);
+  // Every page is this one until there is data: the menu and the search say so.
+  const menu = page.getByRole("navigation", { name: "主导航" });
+  await expect(menu.getByRole("link")).toHaveCount(0);
+  await expect(menu.getByText("回测", { exact: true })).toHaveAttribute("title", "先把数据准备好");
+  await expect(page.getByRole("searchbox", { name: "搜索股票" })).toBeDisabled();
   await expect(facts(page)).toHaveText("所在磁盘还有 120.00 GB 可用。这个文件夹还不存在，下一步时会新建。");
   await expect(page.getByRole("status", { name: "预计耗时" })).toBeVisible();
   await expect(page.getByRole("note", { name: "磁盘空间" })).toHaveCount(0);

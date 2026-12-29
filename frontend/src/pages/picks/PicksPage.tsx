@@ -7,7 +7,8 @@ import { useMemo, useState } from "react";
 import { commandOf, useCall, useCallMutation } from "../../api/client";
 import { IndexSeg, scopeOf } from "../../components/IndexSeg";
 import { fromPool, PoolPicker } from "../strategy/PoolPicker";
-import type { MemberResult, Reject, ScreenResult, ScreenRow, StrategySpec } from "../../api/types.gen";
+import type { ScreenResult, ScreenRow, StrategySpec } from "../../api/types.gen";
+import { Command } from "../../components/Command";
 import { Problem, ReadFailed } from "../../components/Problem";
 import { StatusBar } from "../../components/StatusBar";
 import { WarningNote } from "../../components/WarningText";
@@ -19,30 +20,18 @@ import { tx } from "../../text";
 import { useUi } from "../../ui";
 import { stepName } from "../strategy/Preview";
 import { st } from "../strategy/text";
-import { formulaWords, rejectFormulaValues, sellIsDefault, sellOf } from "../../strategy/formula";
+import { sellIsDefault, sellOf } from "../../strategy/formula";
 import { Holdings } from "./Holdings";
 import { PeriodTag } from "../../components/PeriodTag";
 import { MiniK } from "./MiniK";
 import { ChainView } from "../../components/ChainView";
-import { boxes, readCondition, UNIT_TEXT } from "../../strategy/model";
+import { why } from "../../strategy/why";
 import { activeOf, archivedOf, EVERY } from "../../strategy/archived";
 import { draftGap, readPageDraft } from "../../strategy/pageDraft";
 import { addPriceFloor, hasPriceFloor, PRICE_FLOOR } from "../../strategy/priceFloor";
 import { nameToCopy } from "../../strategy/savedName";
-import { toDisplay, type Unit } from "../../strategy/fields";
-
-/** The display unit of each value condition, by name (rank conditions keep the backend's number). */
-function unitsOf(spec: StrategySpec | null): Map<string, Unit> {
-  const m = new Map<string, Unit>();
-  for (const b of spec ? boxes(spec) : []) for (const { c } of b.items) {
-    const r = readCondition(c.expr);
-    if (!r.custom && (r.mode === "gt" || r.mode === "lt")) m.set(c.name, r.unit);
-  }
-  return m;
-}
 
 type PicksRoute = Extract<Route, { page: "picks" }>;
-const OPS: Record<string, string> = { gt: ">", ge: "≥", lt: "<", le: "≤", eq: "=", between: "介于" };
 const ROLE_STEP = { target: "targets", backup: "backups", none: "scored" } as const;
 
 export function PicksPage({ route }: { route: PicksRoute }) {
@@ -221,9 +210,7 @@ export function PicksPage({ route }: { route: PicksRoute }) {
             <span>
               数据版本 {r.data_version_name} · 内容哈希 {r.strategy_hash}
             </span>
-            <button type="button" className="dev-btn" onClick={() => void navigator.clipboard?.writeText(commandOf("screen", request))}>
-              复制选股命令
-            </button>
+            <Command command={commandOf("screen", request)} label="复制选股命令" />
           </div>
         )}
       </section>
@@ -255,7 +242,7 @@ export function PicksPage({ route }: { route: PicksRoute }) {
         <div className={`picks-layout ${screen.isFetching ? "pending" : ""}`}>
           <Funnel r={r} step={step} setStep={(s) => setStep(s === step ? null : s)} />
           <section className="card picks-main" aria-label="结果">
-            {step ? <Rejects r={r} step={step} back={() => setStep(null)} pick={setCode} units={unitsOf(spec)} /> : <Scored r={r} pick={setCode} />}
+            {step ? <Rejects r={r} step={step} back={() => setStep(null)} pick={setCode} spec={spec} /> : <Scored r={r} pick={setCode} />}
           </section>
           {code && subject && <Side code={code} date={r.date} subject={subject} spec={spec} row={r.rows.find((x) => x.code === code) ?? null} close={() => setCode(null)} />}
         </div>
@@ -376,29 +363,11 @@ function Scored({ r, pick }: { r: ScreenResult; pick: (c: string) => void }) {
   );
 }
 
-function why(x: Reject, units: Map<string, Unit>, r: ScreenResult): string {
-  if (x.missing) return "缺数据";
-  if (x.members) return x.members.map((m) => `${m.name} ${m.passed ? "✓" : "✗"} ${read(m, m.name, units, r)}`.trimEnd()).join("；");
-  // A scope step's own sentence, as in the judgment chain (e.g. 处于退市整理期（第 3/15 天）).
-  return read(x, x.step, units, r) || (x.note ?? "");
-}
-
-/** What a condition read for a stock, by the condition's name; empty when the backend gives no number. */
-function read(x: Reject | MemberResult, name: string, units: Map<string, Unit>, r: ScreenResult): string {
-  const u = units.get(name);
-  const v = (n: number) => (u ? `${Number(toDisplay(n, u).toPrecision(4))}${UNIT_TEXT[u]}` : String(Number(n.toPrecision(6))));
-  // A text formula: its parts (failed first) and numbers on the day, as the backend gives them.
-  const fv = formulaWords(rejectFormulaValues(r, name, x.formula_values));
-  if (fv.parts.length || fv.numbers.length) return [fv.parts.join(" · "), fv.numbers.length ? `（${fv.numbers.join(" · ")}）` : ""].join("");
-  if (x.value == null || x.threshold == null) return "";
-  return `${v(x.value)} / 要求 ${x.op ? OPS[x.op] : ""} ${v(x.threshold)}${x.threshold_hi != null ? ` 至 ${v(x.threshold_hi)}` : ""}`;
-}
-
-function Rejects({ r, step, back, pick, units }: { r: ScreenResult; step: string; back: () => void; pick: (c: string) => void; units: Map<string, Unit> }) {
+function Rejects({ r, step, back, pick, spec }: { r: ScreenResult; step: string; back: () => void; pick: (c: string) => void; spec: StrategySpec | null }) {
   const L = useLabels();
   const rows = r.rejects.filter((x) => x.step === step);
   const kind = rows[0]?.kind ?? "condition";
-  const reasons = rows.map((x) => why(x, units, r));
+  const reasons = rows.map((x) => why(x, spec, r));
   // Some steps (剔除 ST, 剔除次新股, no bar) come with no value or requirement from the backend: no empty column then.
   const withReasons = reasons.some((s) => s !== "");
   return (
@@ -485,9 +454,7 @@ function Side({ code, date, subject, row, close, spec }: { code: string; date: s
         {e && <ChainView e={e} spec={spec} />}
       </div>
       {ui.dev && (
-        <button type="button" className="dev-btn" onClick={() => void navigator.clipboard?.writeText(commandOf("explain", request as never))}>
-          复制判断链命令
-        </button>
+        <Command command={commandOf("explain", request as never)} label="复制判断链命令" />
       )}
     </aside>
   );

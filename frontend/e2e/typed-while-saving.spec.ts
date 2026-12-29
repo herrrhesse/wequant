@@ -94,3 +94,23 @@ for (const mode of ["form", "code"] as const) {
     });
   }
 }
+
+test("a strategy saved the first time opens where the page was, not at its top", async ({ page }) => {
+  await page.route("**/api/strategy_show", async (route) => {
+    const response = await route.fetch();
+    await new Promise((done) => setTimeout(done, 400));
+    await route.fulfill({ response });
+  });
+  await page.goto("#/strategy?view=list");
+  await page.evaluate((d) => localStorage.setItem("wequant.strategy.draft", JSON.stringify(d)), { id: null, name: `e2e-第一次保存-${STAMP}`, spec });
+  await page.goto("#/strategy?new=1");
+  await expect(page.locator(".strat-aside .pv-status")).toHaveText(/已更新/);
+  await page.evaluate(() => window.scrollTo(0, 400));
+  const at = () => page.evaluate(() => Math.round(window.scrollY));
+  await expect.poll(at).toBe(400);
+  // Pressed where it is: a click would first scroll to it.
+  await bar(page).getByRole("button", { name: "保存", exact: true }).dispatchEvent("click");
+  await expect(page).toHaveURL(/id=/);
+  await expect(bar(page).locator(".state")).toHaveText("已保存");
+  expect(await at()).toBe(400);
+});

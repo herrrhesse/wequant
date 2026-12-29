@@ -111,6 +111,7 @@ export interface ServiceModels {
   FormulaSpec?: FormulaSpec;
   FormulaValue?: FormulaValue;
   FormulaVariable?: FormulaVariable;
+  FoundVersion?: FoundVersion;
   FunnelStep?: FunnelStep;
   GroupSpec?: GroupSpec;
   HoldingRow?: HoldingRow;
@@ -174,6 +175,7 @@ export interface ServiceModels {
   OwnRequest?: OwnRequest;
   ParseRequest?: ParseRequest;
   ParsedStocks?: ParsedStocks;
+  PassedOver?: PassedOver;
   PeriodRow?: PeriodRow;
   PeriodValue?: PeriodValue;
   Periods?: Periods;
@@ -197,6 +199,8 @@ export interface ServiceModels {
   PoolsListRequest?: PoolsListRequest;
   PositionRow?: PositionRow;
   ProfileReport?: ProfileReport;
+  Rebuild?: Rebuild;
+  RebuildRequest?: RebuildRequest;
   RefusedName?: RefusedName;
   Reject?: Reject;
   RelocateRequest?: RelocateRequest;
@@ -2749,7 +2753,8 @@ export interface ExportRunRequest {
   path?: string | null;
 }
 /**
- * Saved strategies as one file: one strategy as itself, several (or with history) as an array of wrappers.
+ * Saved strategies as one file: one written as code as its text, one made in the form as a wrapper {name, mode, note,
+ * strategy}, several (or with history) as an array of wrappers.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
  * via the `definition` "ExportStrategyRequest".
@@ -3030,6 +3035,11 @@ export interface FolderCheck {
    * The folder holds folders.
    */
   has_dirs: boolean;
+  /**
+   * For incomplete: only manifest.json is gone or damaged, and data_rebuild_manifest may make it anew where the
+   * folder is the data root in use; left out when false.
+   */
+  rebuildable?: boolean;
   /**
    * For app_data: files beside the versions that do not read, which stop some operations only; left out without any.
    */
@@ -3355,6 +3365,38 @@ export interface FormulaRequest {
    * counts 1/0); null: either.
    */
   role?: ("condition" | "factor" | "universe" | "formula" | "sell" | "keep") | null;
+}
+/**
+ * One version file.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "FoundVersion".
+ */
+export interface FoundVersion {
+  id: number;
+  /**
+   * Null, as all the record says, where it does not read.
+   */
+  name: string | null;
+  /**
+   * Empty: the next version, whatever makes it, deletes this one for good. A whole one stays once it is marked as
+   * reliable.
+   *
+   * Items: What a version is kept for.
+   */
+  roles: ("reliable" | "current" | "previous" | "candidate")[];
+  first_date: string | null;
+  last_trade_date: string | null;
+  scope_label: string | null;
+  stock_count: number | null;
+  /**
+   * What is wrong with it, in Chinese; null for a whole one.
+   */
+  problem: string | null;
+  /**
+   * The file that is gone or damaged, relative to the data root; null for a whole one.
+   */
+  file: string | null;
 }
 /**
  * A simulated holding at the screen day's close.
@@ -4678,6 +4720,36 @@ export interface UnparsedItem {
   candidates: PoolStock[];
 }
 /**
+ * What going on without a damaged version costs.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "PassedOver".
+ */
+export interface PassedOver {
+  id: number;
+  /**
+   * The history that would be missing, as the next field; null where none would, or its record does not read.
+   */
+  lost_from: string | null;
+  lost_to: string | null;
+  /**
+   * The stocks that would be missing because it was made for more of them.
+   */
+  lost_stocks: number;
+  /**
+   * About how long downloading them again takes at most; null where nothing is lost, or that is not known.
+   */
+  seconds: number | null;
+  /**
+   * An update brings back all that is missing.
+   */
+  update_restores: boolean;
+  /**
+   * All this in Chinese, and what to do first.
+   */
+  hint: string;
+}
+/**
  * One year or month of a run, not annualised.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
@@ -5005,6 +5077,49 @@ export interface Stage {
   name: string;
   seconds: number;
   calls: number;
+}
+/**
+ * The data by the version files. What only manifest.json knew is lost: which versions the user marked as reliable or
+ * as having problems, and whether the user had gone back to an older one.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "Rebuild".
+ */
+export interface Rebuild {
+  /**
+   * manifest.json was written; false: this is what it would be.
+   */
+  done: boolean;
+  /**
+   * The version in use: the newest whole one.
+   */
+  version: number;
+  /**
+   * Newest first.
+   */
+  versions: FoundVersion[];
+  /**
+   * The newer version that is damaged, and what the one in use lacks of it; null where the newest is whole.
+   */
+  passed_over: PassedOver | null;
+  /**
+   * The damaged manifest.json is kept under this name, in the same folder; null where it was gone.
+   */
+  copy: string | null;
+}
+/**
+ * Make manifest.json anew from the version files, where it is gone or damaged; without a version, only say what the
+ * data would be then.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "RebuildRequest".
+ */
+export interface RebuildRequest {
+  /**
+   * The version this operation says will be in use, once the user agrees to it: the files are looked at again, and
+   * nothing is changed where another version is found (versions_changed). Null: nothing is changed.
+   */
+  version?: number | null;
 }
 /**
  * A TDX name a formula cannot use, and the error code it gets.

@@ -21,6 +21,7 @@ import { useLabels } from "../../labels";
 import { useOldFiles } from "../../components/OldFiles";
 import { href } from "../../router";
 import { CutShort, MoveLine, MoveTo } from "./MoveTo";
+import { Rebuild } from "./Rebuild";
 
 type Mode = "move" | "copy" | "use";
 const MODES: { mode: Mode; label: string; desc: string; go: string }[] = [
@@ -127,6 +128,7 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
         </span>
       )}
       <ReadFailed of={[status, usage]} />
+      {app && here.check?.rebuildable && chosen === null && <Rebuild busy={busy} onDone={setDone} />}
       {cut && chosen === null && <CutShort key={cut.id} job={cut} home={at} busy={busy || given} onGo={go} />}
       {chosen !== null && !active && app && (
         <MoveTo

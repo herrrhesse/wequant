@@ -35,16 +35,16 @@ pub fn strategy_export(request: ExportStrategyRequest, context: &Context) -> Ans
     exported(&home, request.path.as_deref(), name, text.as_bytes())
 }
 
-/// The file's text: one strategy without history as itself, a strategy written as code as its text byte for byte; else
-/// an array of {name, mode, note, strategy, history}, history oldest first.
+/// The file's text. One strategy without history: one written as code is its text byte for byte, one made in the form is
+/// {name, mode, note, strategy}, so that an import opens it in the form again, under its name. Else an array of
+/// {name, mode, note, strategy, history}, history oldest first.
 fn text(library: &Library, entries: &[Entry], history: bool) -> Answer<String> {
     let refused = |k: usize| move |why| unreadable(why, k);
     if let ([entry], false) = (entries, history) {
-        let current = entry.current();
-        return match library.code(entry, current).map_err(refused(0))? {
+        return match library.code(entry, entry.current()).map_err(refused(0))? {
             Some(code) if code.ends_with('\n') => Ok(code),
             Some(code) => Ok(code + "\n"),
-            None => Ok(pyjson::dumps(&written(library, entry, current).map_err(refused(0))?, 2) + "\n"),
+            None => Ok(pyjson::dumps(&wrapper(library, entry, false, 0)?, 2) + "\n"),
         };
     }
     let mut wrapped = Vec::new();

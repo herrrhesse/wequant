@@ -22,6 +22,8 @@ const ICONS: Record<Theme, string> = {
 
 interface Props {
   page: Page;
+  /** No data yet: every page is the setup until there is some. */
+  locked: boolean;
   theme: Theme;
   conv: Conv;
   dev: boolean;
@@ -39,13 +41,25 @@ export function Header(props: Props) {
           {tx.app.brand}
         </a>
         <nav className="nav" aria-label={tx.nav.label}>
-          {NAV.map(([key, label, to]) => (
-            <a key={key} href={to} aria-current={props.page === key ? "page" : undefined}>
-              {label}
-            </a>
-          ))}
+          {NAV.map(([key, label, to]) =>
+            props.locked ? (
+              <span key={key} aria-disabled="true" title={tx.nav.locked}>
+                {label}
+              </span>
+            ) : (
+              <a key={key} href={to} aria-current={props.page === key ? "page" : undefined}>
+                {label}
+              </a>
+            ),
+          )}
         </nav>
-        <Search from={props.page} />
+        {props.locked ? (
+          <div className="search">
+            <input type="search" aria-label={tx.search.label} placeholder={tx.nav.locked} disabled />
+          </div>
+        ) : (
+          <Search from={props.page} />
+        )}
         <div className="prefs">
           <button type="button" className="pref-btn" aria-label={tx.prefs.conv} onClick={() => props.setConv(props.conv === "cn" ? "intl" : "cn")}>
             <span className="conv-dot" />

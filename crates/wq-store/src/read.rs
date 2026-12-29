@@ -174,6 +174,11 @@ impl Store {
         Store::open_in(root, id, manifest)
     }
 
+    /// A version of root whose manifest.json is gone or damaged.
+    pub(crate) fn open_unlisted(root: &Path, id: u64) -> Result<Store> {
+        Store::open_in(root, id, Manifest::new(id, None))
+    }
+
     fn open_in(root: &Path, id: u64, manifest: Manifest) -> Result<Store> {
         let reader = read_lock(root, id)?;
         let (doc, digest) = read_version_digest(root, id)?;

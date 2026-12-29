@@ -12,6 +12,7 @@ import { Problem } from "../../components/Problem";
 import { t } from "../../i18n";
 import { lb } from "../../labels";
 import { href } from "../../router";
+import { isModeOpen } from "../../strategy/fileMode";
 import { baseName, codeText, readStrategyFile, wrapped, type FileText } from "../../strategy/codeFile";
 import { libraryHas } from "../../strategy/savedAs";
 import { EVERY } from "../../strategy/archived";
@@ -270,6 +271,7 @@ function Items({ ask, preview, onClose }: { ask: ImportAsk; preview: ImportPrevi
                       <option value="code">{fx.modes.code}</option>
                       <option value="form">{fx.modes.form}</option>
                     </select>
+                    {it.ok && modes.get(it.n) === "code" && isModeOpen(ask.text, it.n) && <div className="tiny muted">{fx.formToo}</div>}
                   </td>
                   <td className="r num">{it.versions}</td>
                   <td className="small">

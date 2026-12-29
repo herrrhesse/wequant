@@ -1,6 +1,7 @@
 // Saving the strategy open in an editor: one path for the form and the code window.
 import { useEffect, useRef } from "react";
-import { useCallMutation } from "../../api/client";
+import { useQueryClient } from "@tanstack/react-query";
+import { queryOf, useCallMutation } from "../../api/client";
 import type { StrategySpec } from "../../api/types.gen";
 import { href } from "../../router";
 import { draftAfterSave } from "../../strategy/draftAfterSave";
@@ -24,6 +25,9 @@ export function forgetLast(id: string) {
  * of its own (另存为, or nothing saved yet), which then opens. note takes what a save that worked says. keep(draft): the
  * editor's draft, stored as it changes. */
 export function useSave(origin: { id: string; name: string } | null, name: string, note: (text: string) => void) {
+  const client = useQueryClient();
+  // A strategy of its own was saved and is about to open: a second press would save another.
+  const opening = useRef(false);
   const save = useCallMutation("strategy_save", ["strategy_list", "strategy_versions", "strategy_show", "strategy_validate"]);
   // The strategy as read last: its name may become readable while a save runs.
   const read = useRef(origin);
@@ -38,11 +42,12 @@ export function useSave(origin: { id: string; name: string } | null, name: strin
     else localStorage.removeItem(PAGE_DRAFT);
   };
   const doSave = (content: { strategy: StrategySpec } | { code: string }, asNew: boolean) => {
+    if (opening.current) return Promise.resolve();
     note("");
     const own = asNew || !origin;
     const named = asNew ? `${nameToCopy(name, origin?.id ?? null, st.newName)}${st.copySuffix}` : nameToSave(name, origin);
     return save.mutateAsync({ ...content, id: asNew ? null : (origin?.id ?? null), name: named }).then(
-      (r) => {
+      async (r) => {
         const after = (draft: PageDraft | null) => {
           const from = { id: origin?.id ?? null, name: shownName(name, read.current) };
           return draftAfterSave(draft, from, content, own ? { id: r.id, name: r.name } : from);
@@ -55,8 +60,12 @@ export function useSave(origin: { id: string; name: string } | null, name: strin
         } catch {
           // storage unavailable
         }
-        if (own) location.hash = href.strategy(r.id);
-        else note(r.created ? st.saved : st.unchanged);
+        if (!own) return note(r.created ? st.saved : st.unchanged);
+        // Read before it opens: the page would else be short for a moment, and the user back at its top.
+        opening.current = true;
+        await client.prefetchQuery(queryOf("strategy_show", { id: r.id }));
+        opening.current = false;
+        location.hash = href.strategy(r.id);
       },
       () => undefined, // save.error says why
     );
