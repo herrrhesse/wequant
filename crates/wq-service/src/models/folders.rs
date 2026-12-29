@@ -1,4 +1,4 @@
-//! The request and result types of folder_check, an operation only the App has (app_only.rs): what a folder the user
+//! The request and result types of folder_check: what a folder the user
 //! picked holds, before it becomes the data root.
 
 #![allow(clippy::doc_markdown)]

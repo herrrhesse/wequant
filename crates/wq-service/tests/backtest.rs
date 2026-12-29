@@ -2,15 +2,12 @@
 //! on a made-up market what must hold whatever the data, from the backtest to the run read again.
 
 mod common;
-#[allow(dead_code)] // each test takes what it needs of it
-#[path = "../../wq-core/tests/common/home.rs"]
-mod home;
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use common::home::{Home, Stock, market, weekdays};
 use common::{call, detail, folder};
-use home::{Home, Stock, market, weekdays};
 use serde_json::{Value, json};
 use wq_service::Context;
 use wq_service::jobs::Queue;

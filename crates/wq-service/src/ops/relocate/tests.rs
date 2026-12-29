@@ -1389,12 +1389,23 @@ fn nothing_is_saved_where_another_wequant_is_copying_to() {
     assert!(world.to().join(MARK).exists() && !world.to().join("settings.json").exists());
 }
 
-/// Two archived runs of the library fixture.
-fn two_runs() -> [PathBuf; 2] {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/library-fixtures/homes/demo/runs");
-    let mut runs: Vec<PathBuf> = fs::read_dir(folder).unwrap().map(|run| run.unwrap().path()).collect();
+/// The records of two runs, in a folder of their own.
+fn two_runs() -> (Folder, [PathBuf; 2]) {
+    let home = folder("relocate-two-runs");
+    market("2026-01-05", 5, 2, 1).write(&home);
+    let context = Context {
+        home: Some(home.to_path_buf()),
+        ..Context::default()
+    };
+    for cash in [10_000.0, 20_000.0] {
+        let factor = json!({"name": "price", "expr": "close"});
+        let asked = json!({"strategy": {"factors": [factor], "top_n": 1}, "cash": cash});
+        call_in(&context, "backtest", asked).unwrap();
+    }
+    let runs = fs::read_dir(home.join("runs")).unwrap();
+    let mut runs: Vec<PathBuf> = runs.map(|run| run.unwrap().path()).collect();
     runs.sort();
-    runs[..2].to_vec().try_into().unwrap()
+    (home, runs.try_into().unwrap())
 }
 
 /// How the user saves something: of each operation that does, one request. The first run is archived, the second not.
@@ -1431,7 +1442,7 @@ fn what_is_saved_goes_to_the_place_that_was_asked_whether_it_may() {
             "created_at": "2026-01-01T00:00:00+00:00", "modified_at": "2026-01-01T00:00:00+00:00"});
         put(&world.from().join("pools/p-0000aaaa.json"), &pool.to_string());
         put(&world.from().join("settings.json"), r#"{"runs_limit_gb": 1e-9}"#); // which a clean-up removes the run by
-        let runs = two_runs();
+        let (_theirs, runs) = two_runs();
         fs::create_dir_all(world.from().join("runs")).unwrap();
         fs::copy(&runs[0], world.from().join("runs").join(runs[0].file_name().unwrap())).unwrap();
         world.whole = files(&world.from());

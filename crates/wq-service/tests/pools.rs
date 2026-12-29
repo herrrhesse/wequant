@@ -1,29 +1,19 @@
-//! Stock pools: pasted text read as Python reads it (pastes.json of the library fixture, tools/diff/pool_fixtures.py),
-//! and what the App does with pools on data and with files the system closes. The operations' answers and files that
-//! equal Python's are in library.rs and writes.rs.
+//! Stock pools: how pasted text is read, and what the App does with pools on data and with files the system closes. The
+//! usual answers, and the files of a pool, are in answers.rs.
 
 mod common;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use common::{call, detail, files};
+use common::home::{Home, Stock, weekdays};
+use common::{call, detail, files, homes};
 use serde_json::{Value, json};
 use wq_service::Context;
+use wq_service::models::ParseReason;
 use wq_service::pools::parse::{Stocks, parse};
 
 const ID: &str = "p-0000aaaa";
-
-fn fixture(name: &str) -> PathBuf {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/library-fixtures")
-        .join(name);
-    assert!(
-        path.exists(),
-        "generate the fixture: uv run python -m tools.fixtures library"
-    );
-    path
-}
 
 fn context(home: &Path) -> Context {
     Context {
@@ -32,14 +22,18 @@ fn context(home: &Path) -> Context {
     }
 }
 
-/// A writable copy of a home of the library fixture.
-fn copy_of(home: &str, name: &str) -> (PathBuf, Context) {
-    let copy = common::folder(name);
-    for (path, bytes) in files(&fixture("homes").join(home)) {
-        common::write(&copy.join(path), &bytes);
-    }
-    let context = context(&copy);
-    (copy, context)
+/// A home whose data has 600000.SH 甲, and 000001.SZ and 000002.SZ with one name.
+fn on_data(name: &str) -> (PathBuf, Context) {
+    let home = common::folder(name);
+    let stock = |code, name| Stock::new(code, name, &[10.0, 11.0]);
+    let stocks = vec![
+        stock("000001.SZ", "同名"),
+        stock("000002.SZ", "同名"),
+        stock("600000.SH", "甲"),
+    ];
+    Home::new(weekdays("2025-01-06", 2), stocks).write(&home);
+    let context = context(&home);
+    (home, context)
 }
 
 /// A home without data, with the pool ID; and the bytes of its file.
@@ -53,26 +47,77 @@ fn home(name: &str) -> (PathBuf, Context, Vec<u8>) {
     (home, context, bytes)
 }
 
-#[test]
-fn a_pasted_text_is_read_as_python_reads_it() {
-    let found: Value = serde_json::from_slice(&fs::read(fixture("pastes.json")).unwrap()).unwrap();
-    let stocks: Stocks = serde_json::from_value(found["stocks"].clone()).unwrap();
-    let rows = found["rows"].as_array().unwrap();
-    for row in rows {
-        let text = row["text"].as_str().unwrap();
-        let parsed = parse(text, &stocks);
-        let unparsed: Vec<Value> = parsed
-            .unparsed
-            .iter()
-            .map(|u| json!([u.item, u.reason, u.candidates]))
-            .collect();
-        let rust = json!({"text": text, "codes": parsed.codes, "duplicates": parsed.duplicates, "unparsed": unparsed});
-        assert_eq!(&rust, row, "{text:?}");
-    }
-    assert!(rows.len() > 1400, "{}", rows.len());
+/// 600000.SH 甲, 600001.SH 乙, 600002.SH without a name, and 000001.SZ and 000002.SZ with one name.
+fn stocks() -> Stocks {
+    let named = [
+        ("600000.SH", Some("甲")),
+        ("600001.SH", Some("乙")),
+        ("600002.SH", None),
+        ("000001.SZ", Some("同名")),
+        ("000002.SZ", Some("同名")),
+    ];
+    named
+        .map(|(code, name)| (code.to_string(), name.map(String::from)))
+        .into()
 }
 
-/// Python lists them in the order of a set of strings, another in each process.
+#[test]
+fn a_stock_is_named_by_its_code_in_any_usual_form_or_by_its_name() {
+    for item in [
+        "600000",
+        "600000.SH",
+        "600000.sh",
+        "sh600000",
+        "SH.600000",
+        "sh600000.SH",
+        "甲",
+    ] {
+        assert_eq!(parse(item, &stocks()).codes, ["600000.SH"], "{item}");
+    }
+}
+
+#[test]
+fn a_list_is_split_at_white_space_and_separators_and_a_stock_named_again_is_a_duplicate() {
+    let parsed = parse(
+        "\u{feff}600001，乙;000001；600002、sh600001|甲\u{3000}600000\r\n",
+        &stocks(),
+    );
+    assert_eq!(
+        parsed.codes,
+        ["600001.SH", "000001.SZ", "600002.SH", "600000.SH"],
+        "as first named"
+    );
+    assert_eq!(parsed.duplicates, ["乙", "sh600001", "600000"]);
+    assert_eq!(parsed.unparsed, []);
+}
+
+#[test]
+fn an_item_that_names_no_one_stock_says_why() {
+    for (item, reason) in [
+        ("代码", ParseReason::Header),
+        ("Symbol", ParseReason::Header),
+        ("600000.SZ", ParseReason::NotFound), // the other exchange's
+        ("600999", ParseReason::NotFound),
+        ("60000", ParseReason::NotFound),
+        ("6000000", ParseReason::NotFound),
+        ("丙", ParseReason::NotFound),
+        ("sh000300", ParseReason::NotAStock),
+        ("510300", ParseReason::NotAStock),
+        ("430047", ParseReason::Beijing),
+        ("600000.BJ", ParseReason::Beijing),
+    ] {
+        let parsed = parse(item, &stocks());
+        let unparsed = &parsed.unparsed[0];
+        assert_eq!((unparsed.item.as_str(), &unparsed.reason), (item, &reason));
+        assert!(unparsed.candidates.is_empty(), "{item}");
+    }
+    let shared = parse("同名", &stocks()).unparsed.remove(0);
+    assert_eq!(
+        (shared.reason, shared.candidates),
+        (ParseReason::Ambiguous, vec!["000001.SZ".into(), "000002.SZ".into()])
+    );
+}
+
 #[test]
 fn a_code_with_two_exchanges_that_both_have_it_is_ambiguous_in_the_order_written() {
     let stocks: Stocks = ["123456.SH", "123456.SZ"].map(|code| (code.to_string(), None)).into();
@@ -89,24 +134,21 @@ fn a_code_with_two_exchanges_that_both_have_it_is_ambiguous_in_the_order_written
 /// On data, the answer names the stocks and says which codes the data has not; an import saves what it read.
 #[test]
 fn a_pool_saved_or_imported_on_data_names_its_stocks() {
-    let (home, context) = copy_of("indexed", "pools-on-data");
-    let codes = ["000041.SZ", "000011.SZ", "600999.SH"];
+    let (home, context) = on_data("pools-on-data");
+    let codes = ["600000.SH", "000001.SZ", "600999.SH"];
     let saved = call(&context, "pools_save", &json!({"name": "新的", "codes": codes}));
-    let named = json!([{"code": codes[0], "name": "演示22"}, {"code": codes[1], "name": "同名"}, {"code": codes[2], "name": null}]);
+    let named =
+        json!([{"code": codes[0], "name": "甲"}, {"code": codes[1], "name": "同名"}, {"code": codes[2], "name": null}]);
     assert_eq!(
         (&saved["stocks"], &saved["missing"]),
         (&named, &json!([codes[2]])),
         "{saved}"
     );
-    let text = "代码,名称\n000041,演示22\n999999\n同名";
+    let text = "代码,名称\n600000,甲\n999999\n同名";
     let imported = call(&context, "pools_import", &json!({"name": "导入", "text": text}));
     let pool = &imported["pool"];
-    assert_eq!(
-        pool["stocks"],
-        json!([{"code": codes[0], "name": "演示22"}]),
-        "{imported}"
-    );
-    assert_eq!(imported["duplicates"], json!(["演示22"]));
+    assert_eq!(pool["stocks"], json!([{"code": codes[0], "name": "甲"}]), "{imported}");
+    assert_eq!(imported["duplicates"], json!(["甲"]));
     let reasons: Vec<&Value> = imported["unparsed"]
         .as_array()
         .unwrap()
@@ -128,8 +170,8 @@ fn a_pool_saved_or_imported_on_data_names_its_stocks() {
 /// The exported file has a header and names: read again, they repeat the codes, and a stock without a name is its code.
 #[test]
 fn an_exported_pool_imports_as_the_same_list() {
-    let (_, context) = copy_of("indexed", "pools-round-trip");
-    let codes = json!(["600010.SH", "000031.SZ", "000041.SZ"]);
+    let (_, context) = on_data("pools-round-trip");
+    let codes = json!(["600000.SH", "000001.SZ"]);
     let saved = call(&context, "pools_save", &json!({"name": "原来的", "codes": codes}));
     let exported = call(&context, "pools_export", &json!({"id": saved["id"]}));
     assert_eq!(exported["file_name"], json!("原来的.csv"));
@@ -146,7 +188,9 @@ fn an_exported_pool_imports_as_the_same_list() {
 /// data's stocks, or a file that would silently lack their names, is refused.
 #[test]
 fn pools_outlive_data_that_does_not_read() {
-    let (home, context) = copy_of("broken-data", "pools-broken-data");
+    let (home, context, _) = home("pools-broken-data");
+    homes::growing(3).write(&home);
+    fs::write(home.join("versions/1.json"), "{").unwrap();
     let id = json!({"id": ID});
     let shown = call(&context, "pools_show", &id);
     assert_eq!(
@@ -176,19 +220,14 @@ fn pools_outlive_data_that_does_not_read() {
 /// The version asked for reads, but not the current one, which names the stocks.
 #[test]
 fn an_index_s_members_need_the_names_of_the_current_version() {
-    let (home, context) = copy_of("indexed", "pools-index-names");
-    let current: Value = serde_json::from_slice(&fs::read(home.join("manifest.json")).unwrap()).unwrap();
-    let version = home.join(format!("versions/{}.json", current["current"]));
-    fs::write(version, "{").unwrap();
-    let refused = call(
-        &context,
-        "pools_from_index",
-        &json!({"index": "000300.SH", "data_version": 2}),
-    );
+    let home = homes::versions("pools-index-names", 2);
+    fs::write(home.join("versions/2.json"), "{").unwrap();
+    let older = json!({"index": "000300.SH", "data_version": 1});
+    let refused = call(&context(&home), "pools_from_index", &older);
     assert_eq!(detail(&refused).0, "data_root_incomplete", "{refused}");
 }
 
-/// Python fails on a key that is missing and reads any type as it is; WeQuant never writes either.
+/// WeQuant writes neither.
 #[test]
 fn a_pool_s_file_with_a_key_missing_or_of_another_type_is_damaged() {
     let (home, context, bytes) = home("pools-wrong-types");
@@ -360,7 +399,7 @@ mod unix {
         assert!(files(&home) == before);
     }
 
-    /// Python refuses it too (outside_data_root); reading through the link is fine.
+    /// Reading through the link is fine.
     #[test]
     fn a_pools_folder_that_links_out_of_the_data_root_is_not_written_to() {
         let (outside, _, _) = home("pools-outside");
@@ -429,7 +468,7 @@ mod windows {
             assert_eq!(refused["name"], json!("LOCKED"), "{operation}: {refused}");
             assert_eq!(
                 (&detail["code"], &detail["hint"]),
-                (&json!("file_in_use"), &json!(null)), // Python's own answer: the page has a sentence for the code
+                (&json!("file_in_use"), &json!(null)), // the page has a sentence for the code
                 "{operation}: {refused}"
             );
         }

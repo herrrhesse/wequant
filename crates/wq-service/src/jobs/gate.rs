@@ -167,7 +167,7 @@ mod tests {
 
     /// A name that is misspelled here would let its operation through.
     #[test]
-    fn the_gate_knows_operations_of_the_app_only() {
+    fn the_gate_knows_only_the_app_s_operations() {
         for name in SAVES.iter().chain(&CHANGES).chain(&FREE) {
             assert!(crate::operations::ported(name).is_some(), "{name}");
         }

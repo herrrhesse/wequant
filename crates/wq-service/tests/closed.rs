@@ -1,6 +1,5 @@
 //! Strategies the system does not let the App read, for a permission or as another program has a file open: they may be
-//! whole, so nothing says they are missing or damaged, and nothing is written over them. Python fails on each of them
-//! (INTERNAL, app_only::DIFFERENT_ANSWERS).
+//! whole, so nothing says they are missing or damaged, and nothing is written over them.
 
 mod common;
 

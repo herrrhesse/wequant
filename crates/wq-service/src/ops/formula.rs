@@ -17,8 +17,7 @@ use crate::pyfmt::{repr_float, repr_str};
 use crate::types::{Exit, Loc};
 use crate::validate::lax_float;
 
-/// The hint of a formula nesting deeper than wq_core's MAX_NESTING, which only the App refuses (Python's recursion
-/// fails sooner: app_only::DIFFERENT_ANSWERS).
+/// The hint of a formula nesting deeper than wq_core's MAX_NESTING.
 pub const NESTING_HINT: &str = "公式里的括号、函数或正负号嵌套超过 500 层：请把里面的一部分拆成变量（名字 := ...）";
 
 /// Compile the formula without data; what is wrong comes back in errors, not as a failure.
@@ -64,9 +63,8 @@ fn refused(error: FormulaIssue) -> Answer<FormulaCheck> {
     })
 }
 
-/// A constant line whose value is no finite number, and the App's own hint, if any. Python's FormulaVariable takes a
-/// float, so it reads a quoted name as a number (" 1_000 " is 1000.0) and fails INTERNAL on any other, and on inf
-/// and nan; the App refuses those as Python refuses them used (app_only::DIFFERENT_ANSWERS).
+/// A constant line whose value is no finite number, and the App's own hint, if any. A quoted
+/// name that reads as a number (" 1_000 " is 1000.0) is one; any other is refused, as are inf and nan.
 fn not_finite(v: &Variable) -> Option<(FormulaError, Option<String>)> {
     match &v.value {
         Term::Text(text) if lax_float(text).is_err() => {

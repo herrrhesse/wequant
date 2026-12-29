@@ -85,8 +85,7 @@ impl Slip {
         self
     }
 
-    /// Whether it is half a surrogate pair written as an escape, which only the App names
-    /// (app_only::DIFFERENT_ANSWERS, json_bad_escape): Python fails on the text, or passes over it.
+    /// Whether it is half a surrogate pair written as an escape, which only the App names.
     pub fn is_half_character(&self) -> bool {
         self.code == "json_bad_escape" && self.span.1 - self.span.0 == lexer::UNICODE_ESCAPE
     }

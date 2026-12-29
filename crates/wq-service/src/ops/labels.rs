@@ -382,7 +382,7 @@ pub const ISSUE_KIND_TEXT: &[Entry] = &[
 ];
 
 /// The names and sentences of the kinds only the App's merge records, in the order of wq_store::issue_kinds'
-/// APP_ISSUE_KINDS (app_only: Python has none of them), which gives their table, class and level.
+/// APP_ISSUE_KINDS, which gives their table, class and level.
 pub const APP_ISSUE_KIND_TEXT: &[Entry] = &[
     (
         "price_order",
@@ -513,7 +513,7 @@ pub const ISSUE_ACTION_TEXT: &[Entry] = &[
     ("limits_voided", "涨跌停置为未知", "这天的涨跌停按未知处理"),
 ];
 
-/// What the App's merge does and Python's does not (app_only::ISSUE_ACTIONS).
+/// What the App's merge does.
 pub const APP_ISSUE_ACTION_TEXT: &[Entry] = &[
     (
         "value_dropped",
@@ -596,7 +596,7 @@ pub const METRIC_REASONS: &[Entry] = &[
     ("no_day_amounts", "缺当天成交额", "成交的股票当天成交额未知"),
 ];
 
-/// Why only the App leaves a metric out (app_only::METRIC_REASONS).
+/// Why only the App leaves a metric out.
 pub const APP_METRIC_REASON_TEXT: &[Entry] = &[(
     "too_large",
     "数太大，算不出来",

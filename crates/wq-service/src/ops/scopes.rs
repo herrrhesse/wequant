@@ -19,7 +19,7 @@ pub(super) const SHOWN_MISSING: usize = 20;
 
 /// legacy_index for an index no longer offered; stocks_not_in_data for listed codes the data lacks; scope_beyond_data
 /// for a scope the current version's data does not cover (S2.11). A data root whose current version does not read
-/// gives neither data warning, as one without data (app_only::DIFFERENT_ANSWERS, no_store).
+/// gives neither data warning, as one without data.
 pub fn scope_warnings(strategy: &Strategy, home: &Path) -> Vec<Warning> {
     scope_warnings_on(strategy, Data::read(home).as_ref())
 }

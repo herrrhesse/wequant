@@ -2,7 +2,7 @@
 //! stock pools, and how a strategy that copied one compares with it now.
 //!
 //! Where the data does not read, what only names the stocks of a pool answers as without data; what needs the data's
-//! stocks is refused (app_only::DIFFERENT_ANSWERS, data_root_incomplete).
+//! stocks is refused.
 
 use std::collections::HashSet;
 use std::path::Path;

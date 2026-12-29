@@ -1,6 +1,6 @@
-//! What runs_list, runs_show, runs_report and runs_diff answer where Python has no answer to compare with: of a file
+//! What runs_list, runs_show, runs_report and runs_diff answer of a file
 //! that does not read, of the App's own runs, of one computed by rules that have changed since. The runs are those of
-//! the library fixture's demo home, or made of them; what Python answers about these is in tests/library.rs.
+//! the demo market (common/homes.rs), or made of them.
 
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -9,15 +9,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 use wq_core::canonical::digest;
 use wq_core::record::{Exit, Use, parts};
+use wq_service::Context;
 use wq_service::json::{JsonValue, form_of};
 use wq_service::pyjson::loads;
 use wq_service::runs::{Archive, Seen};
-use wq_service::{Context, app_only};
 use wq_store::{RecordFile, Store, record_bytes};
 
 mod common;
 
-use common::{call, copy, detail, frames, while_closed};
+use common::{call, detail, frames, homes, while_closed};
 
 fn context(home: &Path) -> Context {
     Context {
@@ -85,7 +85,7 @@ fn with_byte(path: &Path, n: usize, byte: u8) {
 /// and without counting them.
 #[test]
 fn a_file_that_does_not_read_is_named_by_the_list_as_the_others_refuse_it() {
-    let home = copy("demo", "runs-unread");
+    let home = homes::demo("runs-unread");
     let all = ids(&home);
     let [damaged, newer, copied, ..] = &all[..] else {
         panic!("{all:?}")
@@ -145,7 +145,7 @@ fn a_file_that_does_not_read_is_named_by_the_list_as_the_others_refuse_it() {
 /// before.
 #[test]
 fn a_run_that_may_not_be_read_is_named_and_refused_as_such() {
-    let home = copy("demo", "runs-closed");
+    let home = homes::demo("runs-closed");
     let files = fs::read_dir(home.join("runs")).unwrap();
     let id = files.map(|file| file.unwrap().path()).min().unwrap();
     let id = id.file_stem().unwrap().to_str().unwrap().to_string();
@@ -172,7 +172,7 @@ fn a_run_that_may_not_be_read_is_named_and_refused_as_such() {
 /// says why it cannot. A clean-up reads every file, and deletes none it cannot read.
 #[test]
 fn a_listed_run_that_may_not_be_read_any_more_stays_in_the_list_and_on_the_disk() {
-    let home = copy("demo", "runs-closed-later");
+    let home = homes::demo("runs-closed-later");
     let (archive, seen) = (Archive::new(&home), Seen::new()); // runs_list's own is shared by the tests beside this one
     let list = || {
         let found = archive.listed_again(&seen, SystemTime::now()).unwrap();
@@ -199,7 +199,7 @@ fn a_listed_run_that_may_not_be_read_any_more_stays_in_the_list_and_on_the_disk(
 /// The list reads no table, so a run whose tables are damaged is in it; it is refused once it is opened.
 #[test]
 fn a_run_with_a_damaged_table_is_refused_when_it_is_opened() {
-    let home = copy("demo", "runs-table");
+    let home = homes::demo("runs-table");
     let id = ids(&home).remove(0);
     let last = fs::metadata(path_of(&home, &id)).unwrap().len() as usize - 9;
     with_byte(&path_of(&home, &id), last, 0x5a);
@@ -210,7 +210,7 @@ fn a_run_with_a_damaged_table_is_refused_when_it_is_opened() {
 /// Its sha256 is right, so it is no accident of a disk; none of its numbers can be told.
 #[test]
 fn a_run_of_no_days_is_refused_as_damaged_by_all_that_open_it() {
-    let home = copy("demo", "runs-no-days");
+    let home = homes::demo("runs-no-days");
     let newest = Archive::new(&home).open(&ids(&home)[0]).unwrap();
     let mut found = frames(newest.tables().unwrap());
     let ledger = &mut found.ledger;
@@ -262,7 +262,7 @@ fn with_uses(home: &Path, uses: Vec<Use>) -> Vec<(&'static str, Vec<u8>)> {
 /// A use of data the run was to leave out is one that leaving out the day cannot take back; a notice never is.
 #[test]
 fn the_uses_of_the_levels_a_run_leaves_out_are_told() {
-    let home = copy("demo", "runs-left-out");
+    let home = homes::demo("runs-left-out");
     let levels = ["error", "suspicious", "suspicious", "notice"];
     let uses = with_uses(&home, levels.map(|level| on_an_anomaly(level, 0)).to_vec());
     for (anomalies, suspicious, unavoidable) in
@@ -282,7 +282,7 @@ fn the_uses_of_the_levels_a_run_leaves_out_are_told() {
 /// runs_anomalies has the others.
 #[test]
 fn a_run_counts_every_use_of_anomalous_data_and_shows_the_first_20() {
-    let home = copy("demo", "runs-uses");
+    let home = homes::demo("runs-uses");
     let uses = with_uses(&home, (0..21).map(|seq| on_an_anomaly("error", seq)).collect());
     let id = saved_with(&home, |run, _| run["inputs"]["description"]["cash"] = json!(1e5), uses);
     let shown = &show(&home, &id)["anomalies"];
@@ -298,7 +298,7 @@ fn a_run_counts_every_use_of_anomalous_data_and_shows_the_first_20() {
 /// Of two holdings of the same value the one with the lower code comes first, whichever the record has first.
 #[test]
 fn a_day_s_holdings_are_listed_by_value_and_then_by_code() {
-    let home = copy("demo", "runs-same-value");
+    let home = homes::demo("runs-same-value");
     let newest = Archive::new(&home).open(&ids(&home)[0]).unwrap();
     let mut found = frames(newest.tables().unwrap());
     let last = found.ledger.positions.last().unwrap().row;
@@ -334,7 +334,7 @@ fn a_day_s_holdings_are_listed_by_value_and_then_by_code() {
 /// A stock that could not be sold in time has been held for longer than the most.
 #[test]
 fn an_order_for_the_longest_time_held_tells_the_days_and_the_most() {
-    let home = copy("demo", "runs-max-hold");
+    let home = homes::demo("runs-max-hold");
     let archive = Archive::new(&home);
     let all = ids(&home)
         .into_iter()
@@ -377,7 +377,7 @@ fn an_order_for_the_longest_time_held_tells_the_days_and_the_most() {
 /// Another version of WeQuant may have had other metrics.
 #[test]
 fn a_metric_that_only_one_of_two_runs_has_differs_between_them() {
-    let home = copy("demo", "runs-metrics");
+    let home = homes::demo("runs-metrics");
     let old = ids(&home).remove(0);
     let metric = |unit: &str, value: Value| json!({"value": value, "unit": unit, "reason": null});
     let metrics = json!({"metrics": {"trading_days": metric("days", json!(3)), "fresh": metric("ratio", json!(0.5))}});
@@ -400,7 +400,7 @@ fn a_metric_that_only_one_of_two_runs_has_differs_between_them() {
 /// By the version file it read, not by its number: another data folder has other versions of the same numbers.
 #[test]
 fn a_run_of_the_app_can_be_run_again_while_the_very_data_it_read_is_kept() {
-    let home = copy("demo", "runs-again");
+    let home = homes::demo("runs-again");
     let data = Store::open(&home).unwrap();
     let key = data.digest().to_string();
     for (version, key, again) in [
@@ -424,7 +424,7 @@ fn a_run_of_the_app_can_be_run_again_while_the_very_data_it_read_is_kept() {
 /// Run again, it would come out otherwise, though its data is there.
 #[test]
 fn a_run_by_rules_that_have_changed_since_says_so_and_is_not_run_again() {
-    let home = copy("demo", "runs-outdated");
+    let home = homes::demo("runs-outdated");
     let data = Store::open(&home).unwrap();
     for (from, converted) in [("app", Value::Null), ("python", json!(true))] {
         let id = saved(&home, |run, made| {
@@ -445,7 +445,7 @@ fn a_run_by_rules_that_have_changed_since_says_so_and_is_not_run_again() {
 /// None is made up: the rules may have changed since.
 #[test]
 fn a_run_whose_fees_were_not_recorded_says_so_and_shows_none() {
-    let home = copy("demo", "runs-fees");
+    let home = homes::demo("runs-fees");
     let before = show(&home, &ids(&home)[0]);
     let id = saved(&home, |run, _| {
         run["fees"] = Value::Null;
@@ -457,14 +457,13 @@ fn a_run_whose_fees_were_not_recorded_says_so_and_shows_none() {
     warnings.push(shown["warnings"].as_array().unwrap().last().unwrap().clone());
     assert_eq!(shown["warnings"], json!(warnings));
     assert_eq!(warnings.last().unwrap()["code"], "fees_unknown");
-    assert!(app_only::WARNINGS.iter().any(|(code, _)| *code == "fees_unknown"));
 }
 
 /// The version in use may be damaged, or there may be none: what a run says of itself needs no data. Only the names of
 /// its stocks come from there.
 #[test]
 fn runs_are_read_without_their_data() {
-    let home = copy("demo", "runs-no-data");
+    let home = homes::demo("runs-no-data");
     let id = ids(&home).remove(0);
     let day = show(&home, &id)["end"].clone();
     let asked = [

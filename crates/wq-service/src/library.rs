@@ -2,7 +2,7 @@
 //! <home>/strategies/<id>, indexed by its meta.json; the version files are the truth. Reading takes no lock: save and
 //! archive (write.rs), here and in Python, replace each file whole under <id>/.lock, which only they hold.
 //!
-//! A file WeQuant never writes is damaged, even where Python happens to read it (app_only::DIFFERENT_ANSWERS): a
+//! A file WeQuant never writes is damaged: a
 //! meta.json that does not read as WeQuant writes it is read as missing, its versions rebuilt from their files; a
 //! version file that does not read is no version, and reading its strategy says so (version_unreadable); a strategy
 //! without one version that opens is refused, and strategy_list names it.

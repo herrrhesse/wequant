@@ -10,7 +10,6 @@ use wq_core::strategy::summary::{Part, sentence, summary};
 use wq_core::strategy::{FormError, Key, SpecError, SpecErrors, Strategy, weight_shares};
 
 use crate::Context;
-use crate::app_only::SAVED_BEYOND_HINT;
 use crate::code;
 use crate::error::{closed, not_written, usage};
 use crate::json;
@@ -28,6 +27,9 @@ use crate::ops::scopes::scope_warnings;
 use crate::pyjson;
 use crate::types::{Exit, Loc};
 use crate::validate::validated;
+
+/// The hint of an integer beyond 64 bits in a saved strategy, which the App cannot open to have it made smaller.
+const SAVED_BEYOND_HINT: &str = "这个策略里保存的数太大，打不开；请新建一个策略，把这个数填小一些";
 
 /// Check a strategy: its hash, canonical form, weight shares and the saved versions with the same content.
 pub fn strategy_validate(request: StrategyRequest, context: &Context) -> Answer<StrategyCheck> {

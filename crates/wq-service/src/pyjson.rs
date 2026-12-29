@@ -169,8 +169,7 @@ fn rebuild<S, T>(
     }
 }
 
-/// The most levels of lists and objects a body may nest. json.loads reads 9,996 (Python 3.12's C recursion limit);
-/// beyond 500 the App refuses instead (wq_service::app_only::DIFFERENT_ANSWERS): twice the 256 levels an expression
+/// The most levels of lists and objects a body may nest. Twice the 256 levels an expression
 /// may have, and a debug build reads, checks and answers such a strategy in half the 2 MB stack the App's operations
 /// run on (tests/depth.rs).
 pub const MAX_DEPTH: usize = 500;
@@ -468,9 +467,8 @@ pub fn loads(text: &str) -> Result<PyValue, DecodeError> {
     loads_within(text, MAX_DEPTH)
 }
 
-/// A form's JSON text as json.loads reads it, at any depth: Python reads 9,996 levels (about 3,000 on Windows, its C
-/// recursion limit there) and fails past them (a RecursionError, INTERNAL), and the App reads on
-/// (app_only::DIFFERENT_ANSWERS); its values are built, checked and dropped without recursion.
+/// A form's JSON text as json.loads reads it, at any depth: its values are built, checked and dropped
+/// without recursion.
 pub fn loads_form(text: &str) -> Result<PyValue, DecodeError> {
     loads_within(text, usize::MAX)
 }

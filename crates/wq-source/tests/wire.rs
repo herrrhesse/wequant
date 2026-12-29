@@ -1,11 +1,6 @@
-//! Parity with the Python client: the same fake server, set up the same way, serves first baostock 0.9.4 with
-//! wequant's adapter (tools/baostock_parity.py) and then the Rust client. Both must read the same rows and errors and
-//! send the same requests, byte for byte (logout's timestamp aside).
-//!
-//! - `python_live`: runs when WQ_SOURCE_PYTHON names a Python with baostock, polars and wequant's dependencies
-//!   (the repository is put on PYTHONPATH). With WQ_SOURCE_BLESS=1 it also rewrites the record below.
-//! - `python_on_record`: always runs (CI too); compares the Rust client with the record of Python's answers,
-//!   tests/fixtures/python_parity.txt (row counts and digests, no rows: the numbers are synthetic anyway).
+//! What the client asks and reads over a whole session with the fake server, held to a record of it
+//! (tests/fixtures/wire.txt: row counts and digests, no rows). The requests must stay as they are, byte for byte
+//! (logout's timestamp aside): BaoStock's server answers these. WQ_SOURCE_BLESS=1 writes the record anew.
 
 mod common;
 
@@ -13,15 +8,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use common::{Outcome, python_run};
+use common::Outcome;
 use wq_source::fake::{Action, FakeServer, Fault, Received};
 use wq_source::protocol::msg_type;
 use wq_source::query::{HISTORY_FIELDS, INDEX_FIELDS};
 use wq_source::{Config, Query, Session};
 
-/// Every query WeQuant sends, every paging case, empty answers, and server-side failures both clients recover from
-/// (or give up on) the same way. Transport faults (stalls, closed connections, broken zlib) are left out: there the
-/// Python client retries on the same dead socket while the Rust one reconnects, so their requests differ by design.
+/// Every query WeQuant sends, every paging case, empty answers, and server-side failures the client recovers from or
+/// gives up on. Transport faults (stalls, closed connections, broken zlib) are fake_server.rs' matter.
 fn scenario() -> Vec<Query> {
     vec![
         Query::trade_dates("2010-01-01", "2021-03-24"), // three pages; the session is lost on page 2
@@ -83,7 +77,7 @@ fn server() -> FakeServer {
 fn rust_run() -> (Vec<Outcome>, Vec<Received>) {
     let server = server();
     let config = Config {
-        truce: Duration::ZERO, // Python logs in again however often another login takes the session over
+        truce: Duration::ZERO, // it logs in again however often another login takes the session over
         ..server.config()
     };
     let mut session = Session::open(config).unwrap();
@@ -124,11 +118,7 @@ fn digest(parts: &[&[u8]]) -> String {
 /// The record: one line for the requests, one per query.
 fn summary(outcomes: &[Outcome], requests: &[Received]) -> String {
     let mut lines = vec![
-        "# The Python client's answers to the parity scenario of tests/python_parity.rs (tools/baostock_parity.py"
-            .into(),
-        "# against the fake server). Rewrite: WQ_SOURCE_PYTHON=<python> WQ_SOURCE_BLESS=1 cargo test -p wq-source \\"
-            .into(),
-        "#   --test python_parity".into(),
+        "# The session of tests/wire.rs. Rewrite: WQ_SOURCE_BLESS=1 cargo test -p wq-source --test wire".to_string(),
     ];
     let sent = normalized(requests);
     let flat: Vec<Vec<u8>> = sent
@@ -157,51 +147,17 @@ fn record_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("fixtures")
-        .join("python_parity.txt")
+        .join("wire.txt")
 }
 
 #[test]
-fn python_on_record() {
+fn the_client_asks_and_reads_as_on_record() {
     let (outcomes, requests) = rust_run();
     assert_eq!(outcomes.len(), scenario().len());
-    let record = fs::read_to_string(record_path()).expect("tests/fixtures/python_parity.txt; see python_live");
     let ours = summary(&outcomes, &requests);
-    assert_eq!(ours.replace("\r\n", "\n"), record.replace("\r\n", "\n"));
-}
-
-#[test]
-fn python_live() {
-    let Ok(python) = std::env::var("WQ_SOURCE_PYTHON") else {
-        eprintln!("python_live skipped: WQ_SOURCE_PYTHON is not set");
-        return;
-    };
-    let server = server();
-    let theirs = python_run(&python, &server, &scenario());
-    let their_requests = server.requests();
-    let (ours, our_requests) = rust_run();
-    for (n, (a, b)) in theirs.iter().zip(&ours).enumerate() {
-        assert_eq!(a, b, "query {} ({}) differs", n + 1, scenario()[n].label());
+    if std::env::var_os("WQ_SOURCE_BLESS").is_some() {
+        fs::write(record_path(), &ours).unwrap();
     }
-    assert_eq!(theirs.len(), ours.len());
-    let (a, b) = (normalized(&their_requests), normalized(&our_requests));
-    for (n, (x, y)) in a.iter().zip(&b).enumerate() {
-        assert_eq!(
-            x,
-            y,
-            "request {n} differs:\npython {:?}\nrust   {:?}",
-            String::from_utf8_lossy(&x.1),
-            String::from_utf8_lossy(&y.1)
-        );
-    }
-    assert_eq!(a.len(), b.len());
-    let record = summary(&theirs, &their_requests);
-    if std::env::var("WQ_SOURCE_BLESS").is_ok_and(|v| v == "1") {
-        fs::create_dir_all(record_path().parent().unwrap()).unwrap();
-        fs::write(record_path(), &record).unwrap();
-    }
-    assert_eq!(
-        fs::read_to_string(record_path()).unwrap_or_default(),
-        record,
-        "the record is out of date"
-    );
+    let record = fs::read_to_string(record_path()).unwrap();
+    assert_eq!(ours, record.replace("\r\n", "\n"));
 }
