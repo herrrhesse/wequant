@@ -23,6 +23,7 @@ use crate::{Action, Change, Code, Error, Refusal, change, code_bytes};
 mod changes;
 mod clean;
 mod first_build;
+mod rebuild;
 pub(crate) mod relocate;
 mod usage;
 

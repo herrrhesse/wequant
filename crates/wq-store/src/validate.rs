@@ -119,6 +119,7 @@ pub fn validate_version(root: impl AsRef<Path>, id: u64, options: Options) -> Re
 pub(crate) fn validate_until(root: &Path, id: u64, options: Options, stopped: &dyn Fn() -> bool) -> Option<Report> {
     let mut checker = Checker {
         root,
+        listed: true,
         options,
         stopped,
         halted: false,
@@ -131,17 +132,37 @@ pub(crate) fn validate_until(root: &Path, id: u64, options: Options, stopped: &d
 
 /// The first error of one kept version of root, its files' hashes and values aside: what keeps a reader from using it.
 pub fn trouble(root: impl AsRef<Path>, id: u64) -> Option<Problem> {
-    let quick = Options {
-        hashes: false,
-        values: false,
+    first_error(validate_version(root, id, QUICK))
+}
+
+/// [`trouble`] of a version that manifest.json, gone or damaged, does not name.
+pub(crate) fn trouble_unlisted(root: &Path, id: u64) -> Option<Problem> {
+    let mut checker = Checker {
+        root,
+        listed: false,
+        options: QUICK,
+        stopped: &|| false,
+        halted: false,
+        report: Report::default(),
     };
-    let problems = validate_version(root, id, quick).problems;
-    problems.into_iter().find(|problem| problem.level == Level::Error)
+    checker.version(id);
+    first_error(checker.report)
+}
+
+const QUICK: Options = Options {
+    hashes: false,
+    values: false,
+};
+
+fn first_error(report: Report) -> Option<Problem> {
+    let mut problems = report.problems.into_iter();
+    problems.find(|problem| problem.level == Level::Error)
 }
 
 pub fn validate_with(root: impl AsRef<Path>, options: Options) -> Report {
     let mut checker = Checker {
         root: root.as_ref(),
+        listed: true,
         options,
         stopped: &|| false,
         halted: false,
@@ -153,6 +174,8 @@ pub fn validate_with(root: impl AsRef<Path>, options: Options) -> Report {
 
 struct Checker<'a> {
     root: &'a Path,
+    /// Whether a version is one only where manifest.json names it.
+    listed: bool,
     options: Options,
     /// Whether the caller wants the check to stop, and whether it did.
     stopped: &'a dyn Fn() -> bool,
@@ -431,7 +454,11 @@ impl Checker<'_> {
             // Damaged files would only repeat as format errors below.
             return None;
         }
-        let store = match Store::open_version(self.root, id) {
+        let opened = match self.listed {
+            true => Store::open_version(self.root, id),
+            false => Store::open_unlisted(self.root, id),
+        };
+        let store = match opened {
             Ok(store) => store,
             Err(e) => {
                 self.error(&vpath, format!("cannot be opened: {e}"));
