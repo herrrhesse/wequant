@@ -14,13 +14,21 @@ edit by hand.
 | alloc-stdlib | 0.3.0 | BSD-3-Clause | Linux, Windows | https://crates.io/crates/alloc-stdlib/0.3.0, https://github.com/dropbox/rust-alloc-no-stdlib |
 | anyhow | 1.0.105 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/anyhow/1.0.105, https://github.com/dtolnay/anyhow |
 | arrayvec | 0.7.9 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/arrayvec/0.7.9, https://github.com/bluss/arrayvec |
+| async-broadcast | 0.7.2 | MIT OR Apache-2.0 | Linux | https://crates.io/crates/async-broadcast/0.7.2, https://github.com/smol-rs/async-broadcast |
 | async-channel | 2.5.0 | Apache-2.0 OR MIT | Linux | https://crates.io/crates/async-channel/2.5.0, https://github.com/smol-rs/async-channel |
+| async-executor | 1.14.1 | Apache-2.0 OR MIT | Linux | https://crates.io/crates/async-executor/1.14.1, https://github.com/smol-rs/async-executor |
+| async-io | 2.7.0 | Apache-2.0 OR MIT | Linux | https://crates.io/crates/async-io/2.7.0, https://github.com/smol-rs/async-io |
+| async-lock | 3.5.0 | Apache-2.0 OR MIT | Linux | https://crates.io/crates/async-lock/3.5.0, https://github.com/smol-rs/async-lock |
+| async-process | 2.6.0 | Apache-2.0 OR MIT | Linux | https://crates.io/crates/async-process/2.6.0, https://github.com/smol-rs/async-process |
+| async-signal | 0.2.15 | Apache-2.0 OR MIT | Linux | https://crates.io/crates/async-signal/0.2.15, https://github.com/smol-rs/async-signal |
+| async-task | 4.8.0 | Apache-2.0 OR MIT | Linux | https://crates.io/crates/async-task/4.8.0, https://github.com/smol-rs/async-task |
 | atk | 0.19.0 | MIT | Linux | https://crates.io/crates/atk/0.19.0, https://github.com/gtk-rs/gtk3-rs |
 | atk-sys | 0.19.0 | MIT | Linux | https://crates.io/crates/atk-sys/0.19.0, https://github.com/gtk-rs/gtk3-rs |
 | atomic-waker | 1.1.2 | Apache-2.0 OR MIT | Linux, Windows | https://crates.io/crates/atomic-waker/1.1.2, https://github.com/smol-rs/atomic-waker |
 | base64 | 0.23.1 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/base64/0.23.1, https://github.com/marshallpierce/rust-base64 |
 | bitflags | 2.13.2 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/bitflags/2.13.2, https://github.com/bitflags/bitflags |
 | block-buffer | 0.12.2 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/block-buffer/0.12.2, https://github.com/RustCrypto/utils |
+| blocking | 1.7.0 | Apache-2.0 OR MIT | Linux | https://crates.io/crates/blocking/1.7.0, https://github.com/smol-rs/blocking |
 | brotli | 9.1.5 | BSD-3-Clause AND MIT | Linux, Windows | https://crates.io/crates/brotli/9.1.5, https://github.com/dropbox/rust-brotli |
 | brotli-decompressor | 6.4.2 | BSD-3-Clause OR MIT | Linux, Windows | https://crates.io/crates/brotli-decompressor/6.4.2, https://github.com/dropbox/rust-brotli-decompressor |
 | bytemuck | 1.25.2 | Zlib OR Apache-2.0 OR MIT | Linux, Windows | https://crates.io/crates/bytemuck/1.25.2, https://github.com/Lokathor/bytemuck |
@@ -51,8 +59,11 @@ edit by hand.
 | dunce | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 | Linux, Windows | https://crates.io/crates/dunce/1.0.5, https://gitlab.com/kornelski/dunce |
 | dyn-clone | 1.0.20 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/dyn-clone/1.0.20, https://github.com/dtolnay/dyn-clone |
 | either | 1.19.0 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/either/1.19.0, https://github.com/rayon-rs/either |
+| endi | 1.1.1 | MIT | Linux | https://crates.io/crates/endi/1.1.1, https://github.com/zeenix/endi |
+| enumflags2 | 0.7.12 | MIT OR Apache-2.0 | Linux | https://crates.io/crates/enumflags2/0.7.12, https://github.com/meithecatte/enumflags2 |
 | equivalent | 1.0.3 | Apache-2.0 OR MIT | Linux, Windows | https://crates.io/crates/equivalent/1.0.3, https://github.com/indexmap-rs/equivalent |
 | erased-serde | 0.4.11 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/erased-serde/0.4.11, https://github.com/dtolnay/erased-serde |
+| errno | 0.3.15 | MIT OR Apache-2.0 | Linux | https://crates.io/crates/errno/0.3.15, https://github.com/lambda-fairy/rust-errno |
 | event-listener | 5.4.2 | Apache-2.0 OR MIT | Linux | https://crates.io/crates/event-listener/5.4.2, https://github.com/smol-rs/event-listener |
 | event-listener-strategy | 0.5.4 | Apache-2.0 OR MIT | Linux | https://crates.io/crates/event-listener-strategy/0.5.4, https://github.com/smol-rs/event-listener-strategy |
 | fastrand | 2.5.0 | Apache-2.0 OR MIT | Linux, Windows | https://crates.io/crates/fastrand/2.5.0, https://github.com/smol-rs/fastrand |
@@ -65,6 +76,7 @@ edit by hand.
 | futures-core | 0.3.34 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/futures-core/0.3.34, https://github.com/rust-lang/futures-rs |
 | futures-executor | 0.3.34 | MIT OR Apache-2.0 | Linux | https://crates.io/crates/futures-executor/0.3.34, https://github.com/rust-lang/futures-rs |
 | futures-io | 0.3.34 | MIT OR Apache-2.0 | Linux | https://crates.io/crates/futures-io/0.3.34, https://github.com/rust-lang/futures-rs |
+| futures-lite | 2.7.0 | Apache-2.0 OR MIT | Linux | https://crates.io/crates/futures-lite/2.7.0, https://github.com/smol-rs/futures-lite |
 | futures-sink | 0.3.34 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/futures-sink/0.3.34, https://github.com/rust-lang/futures-rs |
 | futures-task | 0.3.34 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/futures-task/0.3.34, https://github.com/rust-lang/futures-rs |
 | futures-util | 0.3.34 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/futures-util/0.3.34, https://github.com/rust-lang/futures-rs |
@@ -87,6 +99,7 @@ edit by hand.
 | gtk | 0.19.0 | MIT | Linux | https://crates.io/crates/gtk/0.19.0, https://github.com/gtk-rs/gtk3-rs |
 | gtk-sys | 0.19.0 | MIT | Linux | https://crates.io/crates/gtk-sys/0.19.0, https://github.com/gtk-rs/gtk3-rs |
 | hashbrown | 0.17.2 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/hashbrown/0.17.2, https://github.com/rust-lang/hashbrown |
+| hex | 0.4.3 | MIT OR Apache-2.0 | Linux | https://crates.io/crates/hex/0.4.3, https://github.com/KokaKiwi/rust-hex |
 | http | 1.6.0 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/http/1.6.0, https://github.com/hyperium/http |
 | http-body | 1.1.0 | MIT | Linux, Windows | https://crates.io/crates/http-body/1.1.0, https://github.com/hyperium/http-body |
 | http-body-util | 0.1.5 | MIT | Linux, Windows | https://crates.io/crates/http-body-util/0.1.5, https://github.com/hyperium/http-body |
@@ -139,6 +152,7 @@ edit by hand.
 | once_cell | 1.21.4 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/once_cell/1.21.4, https://github.com/matklad/once_cell |
 | openssl-probe | 0.2.2 | MIT OR Apache-2.0 | Linux | https://crates.io/crates/openssl-probe/0.2.2, https://github.com/rustls/openssl-probe |
 | option-ext | 0.2.0 | MPL-2.0 | Linux, Windows | https://crates.io/crates/option-ext/0.2.0, https://github.com/soc/option-ext.git |
+| ordered-stream | 0.2.1 | MIT OR Apache-2.0 | Linux | https://crates.io/crates/ordered-stream/0.2.1, https://github.com/z-galaxy/ordered-stream |
 | pango | 0.22.9 | MIT | Linux | https://crates.io/crates/pango/0.22.9, https://github.com/gtk-rs/gtk-rs-core |
 | pango-sys | 0.22.11 | MIT | Linux | https://crates.io/crates/pango-sys/0.22.11, https://github.com/gtk-rs/gtk-rs-core |
 | parking | 2.2.1 | Apache-2.0 OR MIT | Linux | https://crates.io/crates/parking/2.2.1, https://github.com/smol-rs/parking |
@@ -148,10 +162,14 @@ edit by hand.
 | phf | 0.14.0 | MIT | Linux, Windows | https://crates.io/crates/phf/0.14.0, https://github.com/rust-phf/rust-phf |
 | phf_shared | 0.14.0 | MIT | Linux, Windows | https://crates.io/crates/phf_shared/0.14.0, https://github.com/rust-phf/rust-phf |
 | pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | Linux, Windows | https://crates.io/crates/pin-project-lite/0.2.19, https://github.com/taiki-e/pin-project-lite |
+| piper | 0.2.5 | MIT OR Apache-2.0 | Linux | https://crates.io/crates/piper/0.2.5, https://github.com/smol-rs/piper |
 | plist | 1.10.5 | MIT | Linux, Windows | https://crates.io/crates/plist/1.10.5, https://github.com/ebarnard/rust-plist/ |
+| polling | 3.12.0 | Apache-2.0 OR MIT | Linux | https://crates.io/crates/polling/3.12.0, https://github.com/smol-rs/polling |
 | potential_utf | 0.1.6 | Unicode-3.0 | Linux, Windows | https://crates.io/crates/potential_utf/0.1.6, https://github.com/unicode-org/icu4x |
 | powerfmt | 0.2.1 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/powerfmt/0.2.1, https://github.com/jhpratt/powerfmt |
+| proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | Linux | https://crates.io/crates/proc-macro2/1.0.107, https://github.com/dtolnay/proc-macro2 |
 | quick-xml | 0.42.0 | MIT | Linux, Windows | https://crates.io/crates/quick-xml/0.42.0, https://github.com/tafia/quick-xml |
+| quote | 1.0.47 | MIT OR Apache-2.0 | Linux | https://crates.io/crates/quote/1.0.47, https://github.com/dtolnay/quote |
 | raw-window-handle | 0.6.2 | MIT OR Apache-2.0 OR Zlib | Linux, Windows | https://crates.io/crates/raw-window-handle/0.6.2, https://github.com/rust-windowing/raw-window-handle |
 | rawpointer | 0.2.1 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/rawpointer/0.2.1, https://github.com/bluss/rawpointer/ |
 | rayon | 1.12.0 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/rayon/1.12.0, https://github.com/rayon-rs/rayon |
@@ -181,6 +199,7 @@ edit by hand.
 | serde_with | 3.25.0 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/serde_with/3.25.0, https://github.com/jonasbb/serde_with/ |
 | serialize-to-javascript | 0.1.2 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/serialize-to-javascript/0.1.2, https://github.com/chippers/serialize-to-javascript |
 | sha2 | 0.11.3 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/sha2/0.11.3, https://github.com/RustCrypto/hashes |
+| signal-hook-registry | 1.4.9 | MIT OR Apache-2.0 | Linux | https://crates.io/crates/signal-hook-registry/1.4.9, https://github.com/vorner/signal-hook |
 | simd-adler32 | 0.3.10 | MIT | Linux, Windows | https://crates.io/crates/simd-adler32/0.3.10, https://github.com/mcountryman/simd-adler32 |
 | siphasher | 1.0.5 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/siphasher/1.0.5, https://github.com/jedisct1/rust-siphash |
 | slab | 0.4.12 | MIT | Linux, Windows | https://crates.io/crates/slab/0.4.12, https://github.com/tokio-rs/slab |
@@ -193,12 +212,14 @@ edit by hand.
 | stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/stable_deref_trait/1.2.1, https://github.com/storyyeller/stable_deref_trait |
 | strum | 0.28.0 | MIT | Linux, Windows | https://crates.io/crates/strum/0.28.0, https://github.com/Peternator7/strum |
 | subtle | 2.6.1 | BSD-3-Clause | Linux, Windows | https://crates.io/crates/subtle/2.6.1, https://github.com/dalek-cryptography/subtle |
+| syn | 3.0.10 | MIT OR Apache-2.0 | Linux | https://crates.io/crates/syn/3.0.10, https://github.com/dtolnay/syn |
 | sync_wrapper | 1.0.3 | Apache-2.0 | Linux, Windows | https://crates.io/crates/sync_wrapper/1.0.3, https://github.com/Actyx/sync_wrapper |
 | tao | 0.38.0 | Apache-2.0 | Linux, Windows | https://crates.io/crates/tao/0.38.0, https://github.com/tauri-apps/tao |
 | tar | 0.4.46 | MIT OR Apache-2.0 | Linux | https://crates.io/crates/tar/0.4.46, https://github.com/composefs/tar-rs |
 | tauri | 2.13.0 | Apache-2.0 OR MIT | Linux, Windows | https://crates.io/crates/tauri/2.13.0, https://github.com/tauri-apps/tauri |
 | tauri-plugin-dialog | 2.9.0 | Apache-2.0 OR MIT | Linux, Windows | https://crates.io/crates/tauri-plugin-dialog/2.9.0, https://github.com/tauri-apps/plugins-workspace |
 | tauri-plugin-fs | 2.8.0 | Apache-2.0 OR MIT | Linux, Windows | https://crates.io/crates/tauri-plugin-fs/2.8.0, https://github.com/tauri-apps/plugins-workspace |
+| tauri-plugin-single-instance | 2.5.5 | Apache-2.0 OR MIT | Linux, Windows | https://crates.io/crates/tauri-plugin-single-instance/2.5.5, https://github.com/tauri-apps/plugins-workspace |
 | tauri-plugin-updater | 2.14.1 | Apache-2.0 OR MIT | Linux, Windows | https://crates.io/crates/tauri-plugin-updater/2.14.1, https://github.com/tauri-apps/plugins-workspace |
 | tauri-runtime | 2.13.0 | Apache-2.0 OR MIT | Linux, Windows | https://crates.io/crates/tauri-runtime/2.13.0, https://github.com/tauri-apps/tauri |
 | tauri-runtime-wry | 2.13.0 | Apache-2.0 OR MIT | Linux, Windows | https://crates.io/crates/tauri-runtime-wry/2.13.0, https://github.com/tauri-apps/tauri |
@@ -225,6 +246,7 @@ edit by hand.
 | typed-path | 0.13.0 | MIT OR Apache-2.0 | Windows | https://crates.io/crates/typed-path/0.13.0, https://github.com/chipsenkbeil/typed-path |
 | typeid | 1.0.3 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/typeid/1.0.3, https://github.com/dtolnay/typeid |
 | typenum | 1.20.1 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/typenum/1.20.1, https://github.com/paholg/typenum |
+| unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | Linux | https://crates.io/crates/unicode-ident/1.0.27, https://github.com/dtolnay/unicode-ident |
 | unicode-segmentation | 1.14.0 | MIT OR Apache-2.0 | Windows | https://crates.io/crates/unicode-segmentation/1.14.0, https://github.com/unicode-rs/unicode-segmentation |
 | untrusted | 0.9.0 | ISC | Linux, Windows | https://crates.io/crates/untrusted/0.9.0, https://github.com/briansmith/untrusted |
 | url | 2.5.9 | MIT OR Apache-2.0 | Linux, Windows | https://crates.io/crates/url/2.5.9, https://github.com/servo/rust-url |
@@ -263,12 +285,17 @@ edit by hand.
 | x11-dl | 2.21.0 | MIT | Linux | https://crates.io/crates/x11-dl/2.21.0, https://github.com/AltF02/x11-rs.git |
 | xattr | 1.7.0 | MIT OR Apache-2.0 | Linux | https://crates.io/crates/xattr/1.7.0, https://github.com/Stebalien/xattr |
 | yoke | 0.8.4 | Unicode-3.0 | Linux, Windows | https://crates.io/crates/yoke/0.8.4, https://github.com/unicode-org/icu4x |
+| zbus | 5.19.2 | MIT | Linux | https://crates.io/crates/zbus/5.19.2, https://github.com/z-galaxy/zbus/ |
+| zbus_names | 4.3.5 | MIT | Linux | https://crates.io/crates/zbus_names/4.3.5, https://github.com/z-galaxy/zbus/ |
+| zcheapstr | 1.4.0 | MIT | Linux | https://crates.io/crates/zcheapstr/1.4.0, https://github.com/z-galaxy/zcheapstr/ |
 | zerofrom | 0.1.8 | Unicode-3.0 | Linux, Windows | https://crates.io/crates/zerofrom/0.1.8, https://github.com/unicode-org/icu4x |
 | zeroize | 1.9.2 | Apache-2.0 OR MIT | Linux, Windows | https://crates.io/crates/zeroize/1.9.2, https://github.com/RustCrypto/utils |
 | zerotrie | 0.2.5 | Unicode-3.0 | Linux, Windows | https://crates.io/crates/zerotrie/0.2.5, https://github.com/unicode-org/icu4x |
 | zerovec | 0.11.9 | Unicode-3.0 | Linux, Windows | https://crates.io/crates/zerovec/0.11.9, https://github.com/unicode-org/icu4x |
 | zip | 9.9.0 | MIT | Windows | https://crates.io/crates/zip/9.9.0, https://github.com/zip-rs/zip2 |
 | zmij | 1.0.23 | MIT | Linux, Windows | https://crates.io/crates/zmij/1.0.23, https://github.com/dtolnay/zmij |
+| zvariant | 5.15.2 | MIT | Linux | https://crates.io/crates/zvariant/5.15.2, https://github.com/z-galaxy/zbus/ |
+| zvariant_utils | 4.2.1 | MIT | Linux | https://crates.io/crates/zvariant_utils/4.2.1, https://github.com/z-galaxy/zbus/ |
 
 ### Source code of the MPL-2.0 components
 
@@ -1766,7 +1793,7 @@ SOFTWARE.
 
 ### MIT License
 
-Used by: adler2 2.0.1, anyhow 1.0.105, async-channel 2.5.0, atomic-waker 1.1.2, concurrent-queue 2.5.0, dyn-clone 1.0.20, erased-serde 0.4.11, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, itoa 1.0.19, lexical-parse-float 1.0.6, lexical-parse-integer 1.0.6, lexical-util 1.0.7, linux-raw-sys 0.12.1, once_cell 1.21.4, parking 2.2.1, pin-project-lite 0.2.19, ref-cast 1.0.27, rustix 1.1.6, semver 1.0.28, serde 1.0.230, serde-untagged 0.1.9, serde_core 1.0.230, serde_json 1.0.157, thiserror 2.0.21, typed-path 0.13.0, typeid 1.0.3, x11 2.21.0, x11-dl 2.21.0, zmij 1.0.23.
+Used by: adler2 2.0.1, anyhow 1.0.105, async-channel 2.5.0, async-executor 1.14.1, async-io 2.7.0, async-lock 3.5.0, async-process 2.6.0, async-signal 0.2.15, async-task 4.8.0, atomic-waker 1.1.2, blocking 1.7.0, concurrent-queue 2.5.0, dyn-clone 1.0.20, endi 1.1.1, erased-serde 0.4.11, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, futures-lite 2.7.0, itoa 1.0.19, lexical-parse-float 1.0.6, lexical-parse-integer 1.0.6, lexical-util 1.0.7, linux-raw-sys 0.12.1, once_cell 1.21.4, ordered-stream 0.2.1, parking 2.2.1, pin-project-lite 0.2.19, piper 0.2.5, polling 3.12.0, proc-macro2 1.0.107, quote 1.0.47, ref-cast 1.0.27, rustix 1.1.6, semver 1.0.28, serde 1.0.230, serde-untagged 0.1.9, serde_core 1.0.230, serde_json 1.0.157, syn 3.0.10, thiserror 2.0.21, typed-path 0.13.0, typeid 1.0.3, unicode-ident 1.0.27, x11 2.21.0, x11-dl 2.21.0, zmij 1.0.23, zvariant_utils 4.2.1.
 
 ````text
 Permission is hereby granted, free of charge, to any
@@ -1856,6 +1883,34 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
+Used by: async-broadcast 0.7.2.
+
+````text
+The MIT License (MIT)
+
+Copyright (c) 2020 Yoshua Wuyts
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+````
+
+### MIT License
+
 Used by: atk 0.19.0, atk-sys 0.19.0, cairo-rs 0.22.11, cairo-sys-rs 0.22.9, gdk 0.19.0, gdk-pixbuf 0.22.11, gdk-pixbuf-sys 0.22.9, gdk-sys 0.19.0, gdkwayland-sys 0.19.0, gdkx11 0.19.0, gdkx11-sys 0.19.0, gio 0.22.11, gio-sys 0.22.11, glib 0.22.11, glib-sys 0.22.11, gobject-sys 0.22.9, gtk 0.19.0, gtk-sys 0.19.0, pango 0.22.9, pango-sys 0.22.11, siphasher 1.0.5.
 
 ````text
@@ -1880,7 +1935,7 @@ SOFTWARE.
 
 ### MIT License
 
-Used by: atomic-waker 1.1.2.
+Used by: atomic-waker 1.1.2, futures-lite 2.7.0.
 
 ````text
 ===============================================================================
@@ -2050,7 +2105,7 @@ THE SOFTWARE.
 
 ### MIT License
 
-Used by: brotli-decompressor 6.4.2, dlopen2 0.8.2, dpi 0.1.2, minisign-verify 0.3.2, tauri-plugin-dialog 2.9.0, tauri-plugin-fs 2.8.0, tauri-plugin-updater 2.14.1, webview2-com 0.39.1, webview2-com-sys 0.39.1, windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-link 0.101.0, windows-link 0.2.1, windows-numerics 0.3.1, windows-registry 0.101.0, windows-result 0.101.0, windows-result 0.4.1, windows-strings 0.101.0, windows-strings 0.5.1, windows-sys 0.61.2, windows-threading 0.2.1, windows-version 0.1.7.
+Used by: brotli-decompressor 6.4.2, dlopen2 0.8.2, dpi 0.1.2, minisign-verify 0.3.2, tauri-plugin-dialog 2.9.0, tauri-plugin-fs 2.8.0, tauri-plugin-single-instance 2.5.5, tauri-plugin-updater 2.14.1, webview2-com 0.39.1, webview2-com-sys 0.39.1, windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-link 0.101.0, windows-link 0.2.1, windows-numerics 0.3.1, windows-registry 0.101.0, windows-result 0.101.0, windows-result 0.4.1, windows-strings 0.101.0, windows-strings 0.5.1, windows-sys 0.61.2, windows-threading 0.2.1, windows-version 0.1.7.
 
 ````text
 MIT License
@@ -2497,10 +2552,74 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
+Used by: enumflags2 0.7.12.
+
+````text
+Copyright (c) 2017-2023 Maik Klein, Maja Kądziołka
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+````
+
+### MIT License
+
 Used by: equivalent 1.0.3.
 
 ````text
 Copyright (c) 2016--2023
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+````
+
+### MIT License
+
+Used by: errno 0.3.15.
+
+````text
+Copyright (c) 2014 Chris Wong
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -2813,6 +2932,33 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+````
+
+### MIT License
+
+Used by: hex 0.4.3.
+
+````text
+Copyright (c) 2013-2014 The Rust Project Developers.
+Copyright (c) 2015-2020 The rust-hex Developers
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ````
 
 ### MIT License
@@ -4284,6 +4430,38 @@ Copyright (c) 2016-2026 The RustCrypto Project Developers
 Copyright (c) 2016 Artyom Pavlov
 Copyright (c) 2009-2013 Mozilla Foundation
 Copyright (c) 2006-2009 Graydon Hoare
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+````
+
+### MIT License
+
+Used by: signal-hook-registry 1.4.9.
+
+````text
+Copyright (c) 2017 tokio-jsonrpc developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -7278,6 +7456,70 @@ SOFTWARE.
 
 ### MIT License
 
+Used by: zbus 5.19.2, zbus_names 4.3.5, zvariant 5.15.2.
+
+````text
+Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+````
+
+### MIT License
+
+Used by: zcheapstr 1.4.0.
+
+````text
+Copyright (c) 2026 Zeeshan Ali Khan & zcheapstr contributors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+````
+
+### MIT License
+
 Used by: zeroize 1.9.2.
 
 ````text
@@ -7790,4 +8032,50 @@ SPDX-License-Identifier: Unicode-3.0
 
 Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
+````
+
+### Unicode License v3
+
+Used by: unicode-ident 1.0.27.
+
+````text
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2023 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
 ````

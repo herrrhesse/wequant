@@ -36,7 +36,7 @@ deb on Linux, an NSIS installer on Windows.
       update-test build of 0.1.0 finds at http://127.0.0.1:PORT/latest.json, until interrupted.
   python tools/desktop/ci.py webview2-check DIR
       Windows: removes the system's WebView2 Runtime, installs the NSIS installer in DIR silently, and checks that
-      WebView2 came back and the app's window opens.
+      WebView2 came back, the app's window opens, and a second start ends by itself.
   python tools/desktop/ci.py version
       The workspace's version (Cargo.toml), which a release tag must match.
 
@@ -666,10 +666,16 @@ def webview2_check(d: Path) -> None:
     query = f"(Get-Process -Id {running.pid} -ErrorAction SilentlyContinue).MainWindowTitle"
     title = subprocess.run(["powershell", "-NoProfile", "-Command", query], capture_output=True, text=True).stdout
     alive = running.poll() is None
+    # A second start brings the first one's window to the front and ends (src-tauri/src/lib.rs).
+    second = subprocess.run([str(app)], timeout=60).returncode if alive else None
+    alone = running.poll() is None
     running.kill()
     print(f"the app after 20 s: {'running' if alive else 'exited'}, window title {title.strip()!r}")
     if not alive or not title.strip():
         sys.exit("the app did not open its window on the WebView2 the installer installed")
+    print(f"a second start ended with {second}, the first {'goes on' if alone else 'ended too'}")
+    if second != 0 or not alone:
+        sys.exit("a second start must end by itself and leave the first one open")
 
 
 def workspace_version() -> str:
