@@ -1,14 +1,12 @@
 // A change of the settings is unsaved from the moment it is made, whatever check of the settings before it is still to
 // answer: 保存 can be pressed at once, and 回测 and 选股 take the draft. The checks' answers are held back here. The last
 // test: 选股 says nothing of a new day by the picks of the day before it, still shown.
-import { expect, rust, test, withApi } from "./fixtures";
-import { doesNotNeed } from "./notNeeded";
+import { expect, test } from "./fixtures";
 
-test.skip(!withApi, "needs wequant serve (npm run e2e starts it)");
 
 const spec = { factors: [{ name: "20 日涨跌幅", expr: { text: "C / REF(C, 20) - 1", period: "day" } }], top_n: 5 };
 
-test("settings just changed are unsaved at once and stay so while the check of the old ones, then theirs, answers; taken back, they are saved at once", doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
+test("settings just changed are unsaved at once and stay so while the check of the old ones, then theirs, answers; taken back, they are saved at once", async ({ page, request }) => {
   const { id } = await (await request.post("api/strategy_save", { data: { strategy: spec, name: `e2e-马上未保存-${Date.now()}` } })).json();
   const asked: { hold: number; answer: () => void }[] = [];
   let answered = 0;
@@ -65,11 +63,11 @@ test("settings just changed are unsaved at once and stay so while the check of t
 
   // Changed from settings already checked, and saved before their own check answers.
   const picks = page.getByRole("region", { name: /^入选/ }).getByRole("link", { name: /^选股页/ });
-  if (!rust) await expect(picks).toHaveAttribute("href", new RegExp(`id=${id}`));
+  await expect(picks).toHaveAttribute("href", new RegExp(`id=${id}`));
   const before = asked.length;
   await hold("8");
   await unsaved();
-  if (!rust) await expect(picks).toHaveAttribute("href", /draft=1/);
+  await expect(picks).toHaveAttribute("href", /draft=1/);
   await save.click();
   await expect.poll(async () => (await (await request.post("api/strategy_show", { data: { id } })).json()).strategy.top_n).toBe(8);
   await expect.poll(() => asked.length).toBeGreaterThan(before);
@@ -78,7 +76,7 @@ test("settings just changed are unsaved at once and stay so while the check of t
   await expect(state).toHaveText("已保存");
 });
 
-test("settings written another way but with the same content are saved, once their check says so", doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
+test("settings written another way but with the same content are saved, once their check says so", async ({ page, request }) => {
   const name = `e2e-写法不同-${Date.now()}`;
   const { id } = await (await request.post("api/strategy_save", { data: { strategy: spec, name } })).json();
   // As an earlier version of the page may have left the draft: a default written out.
@@ -89,7 +87,7 @@ test("settings written another way but with the same content are saved, once the
   await expect(bar.getByRole("button", { name: "保存", exact: true })).toBeDisabled();
 });
 
-test("回测 pressed right after a change runs the settings as changed, not the strategy as saved", doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
+test("回测 pressed right after a change runs the settings as changed, not the strategy as saved", async ({ page, request }) => {
   const name = `e2e-改完就回测-${Date.now()}`;
   const { id } = await (await request.post("api/strategy_save", { data: { strategy: spec, name } })).json();
   let held = false;
@@ -135,7 +133,7 @@ test("选股页 › pressed right after a change picks by the settings as change
 });
 
 for (const [when, answered] of [["before its check answers", false], ["once its check has answered", true]] as const)
-  test(`a change is still there, unsaved, when the page is left ${when} and opened again; so it is after a reload`, doesNotNeed("expr_indicators", "screen", "data_index_bars", "runs_list"), async ({ page, request }) => {
+  test(`a change is still there, unsaved, when the page is left ${when} and opened again; so it is after a reload`, async ({ page, request }) => {
     const { id } = await (await request.post("api/strategy_save", { data: { strategy: spec, name: `e2e-离开再回来-${Date.now()}` } })).json();
     await page.goto(`#/strategy?id=${id}`);
     const state = page.getByRole("region", { name: "策略状态" }).locator(".state");

@@ -1,4 +1,4 @@
-// An App of a test's own, for the tests that really update or build (WQ_BACKEND=rust only): a bridge to a `wq` with a
+// An App of a test's own, for the tests that really update or build: a bridge to a `wq` with a
 // settings file of its own (the jobs' records are beside it), and `wq fake-baostock` on this computer, which stands in
 // for BaoStock with a made-up market. Everything is in a folder of the test's (WQ_E2E_SCRATCH).
 // These jobs really download, so nothing of theirs may reach BaoStock: scripts/e2e.mjs runs no test with a wq that could

@@ -1,4 +1,4 @@
-// 版本历史 in the desktop app, done for real (WQ_BACKEND=rust only): the versions are made by updates over a made-up
+// 版本历史 in the desktop app, done for real: the versions are made by updates over a made-up
 // market (`wq fake-baostock` on this computer), days apart by a clock the test sets, and wq-service itself keeps them,
 // goes back, marks them and says what is wrong with one. Every sentence for every case is versionWords.test.ts's, and the
 // answers these updates never bring about are role-versions.spec.ts's.
@@ -6,7 +6,7 @@ import type { Page } from "@playwright/test";
 import { cpSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { KeptVersions } from "../src/api/types.gen";
-import { expect, rust, test as base } from "./fixtures";
+import { expect, test as base } from "./fixtures";
 import { openApp, ownFolder, setClock, standIn } from "./ownApp";
 
 interface App {
@@ -32,7 +32,6 @@ const test = base.extend<{ app: App }>({
   baseURL: async ({ app }, use) => use(app.url),
 });
 
-test.skip(!rust, "the App's own versions, against the Rust version only (WQ_BACKEND=rust)");
 // What the pages ask that is not ported yet: Chrome logs its 422.
 test.use({ allowConsole: [/status of 422/] });
 

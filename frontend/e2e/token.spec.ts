@@ -2,11 +2,9 @@
 // every request, the event stream and the download link carry it in their URL, and a token the server refuses (the
 // page held a wrong one, or the server restarted with a new one) is read again without reloading the page.
 import type { APIResponse, Page } from "@playwright/test";
-import { expect, test, withApi } from "./fixtures";
-import { doesNotNeed } from "./notNeeded";
+import { expect, test } from "./fixtures";
 
 const TOKEN = process.env.WEQUANT_TOKEN ?? "";
-test.skip(!withApi || !TOKEN, "needs the serves npm run e2e starts with WEQUANT_TOKEN");
 test.describe.configure({ mode: "serial" });
 // Chrome logs each refused request (403) as a console error; refusals are what these tests make on purpose.
 test.use({ extraHTTPHeaders: {}, allowConsole: [/status of 403/] });
@@ -58,7 +56,7 @@ async function backtest(page: Page, id: string) {
 let saved = "";
 let exported = { name: "", buffer: Buffer.alloc(0) };
 
-test("a request without the token, with a wrong one, or a write that is not JSON is refused", doesNotNeed("@upload"), async ({ request }) => {
+test("a request without the token, with a wrong one, or a write that is not JSON is refused", async ({ request }) => {
   expect(await code(await request.post("api/labels", { data: {} }))).toEqual([403, "wrong_token"]);
   expect(await code(await request.post("api/labels", { data: {}, headers: { "X-WeQuant-Token": "wrong" } }))).toEqual([403, "wrong_token"]);
   const text = { "X-WeQuant-Token": TOKEN, "Content-Type": "text/plain" };

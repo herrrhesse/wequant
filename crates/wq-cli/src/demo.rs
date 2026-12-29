@@ -1,5 +1,5 @@
-//! `wq demo`: a data directory to try WeQuant on and for the end-to-end tests, made by the App's own operations: a first
-//! build from the demo market (wq_data::fake::demo), served on this computer, and two strategies saved.
+//! `wq demo`: a data directory to try WeQuant on and for the end-to-end tests, made by the App's own operations: a
+//! first build from the demo market (wq_data::fake::demo), served on this computer, and two strategies saved.
 
 use std::fs;
 use std::path::Path;
