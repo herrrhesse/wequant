@@ -34,6 +34,7 @@ const test = base.extend<object, { app: App }>({
         const of = typeof strategy === "string" ? { saved: { id: strategy } } : { strategy };
         const { id } = await ask<{ id: number }>("jobs_start", { kind: "backtest", request: { ...of, start, end, save: true } });
         await expect.poll(async () => (await ask<{ state: string }>("jobs_show", { id })).state, { timeout: 60_000 }).toBe("succeeded");
+        await new Promise((ok) => setTimeout(ok, 1100)); // records of the same second are listed by their ids, which come as they may
         return (await ask<{ run_id: string }>("jobs_result", { id })).run_id;
       };
       for (const start of STARTS) await add("demo-momentum", start);
@@ -304,6 +305,8 @@ test("settings that do not read: no record is cleaned up, said beside 保留 and
 });
 
 test.describe("records that do not read", () => {
+  // Listed by their names: these come before any record's own, whose id is another each time.
+  const [cut, later] = ["0".repeat(16), `${"0".repeat(15)}1`];
   const damage = (data: string) => {
     const at = (name: string) => join(data, "runs", `${name}.wqrun`);
     const [first] = files(data);
@@ -311,8 +314,8 @@ test.describe("records that do not read", () => {
     const id = first!.replace(".wqrun", "");
     const newer = Buffer.from(whole);
     newer.writeUInt16LE(2, 8); // the format's number
-    writeFileSync(at("1".repeat(16)), whole.subarray(0, 5000));
-    writeFileSync(at("2".repeat(16)), newer);
+    writeFileSync(at(cut), whole.subarray(0, 5000));
+    writeFileSync(at(later), newer);
     writeFileSync(at(`${id} 副本`), whole);
     return { copy: `${id} 副本.wqrun`, size: `${Math.round(whole.length / 1024)} KB` };
   };
@@ -327,8 +330,8 @@ test.describe("records that do not read", () => {
     await expect(block).toContainText(`这些文件在 ${join(app.data, "runs")}`);
     const items = block.getByRole("listitem");
     await expect(items).toHaveCount(3);
-    await expect(items.nth(0)).toHaveText(new RegExp(`^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d(:\\d\\d)? 存的 · 5 KB · 1{16}\\.wqrun回测记录文件 .* 坏了，读不出来`));
-    await expect(items.nth(1)).toContainText(`${size} · ${"2".repeat(16)}.wqrun这条回测记录是用更新版本的 WeQuant 保存的，它没有坏：把 WeQuant 更新到最新版就能看`);
+    await expect(items.nth(0)).toHaveText(new RegExp(`^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d(:\\d\\d)? 存的 · 5 KB · ${cut}\\.wqrun回测记录文件 .* 坏了，读不出来`));
+    await expect(items.nth(1)).toContainText(`${size} · ${later}.wqrun这条回测记录是用更新版本的 WeQuant 保存的，它没有坏：把 WeQuant 更新到最新版就能看`);
     await expect(items.nth(2)).toContainText(`${size} · ${copy}文件名 “${copy}” 和里面的回测记录对不上`);
     // Only the damaged one can be deleted here; asked first, with why.
     await expect(block.getByRole("button")).toHaveText(["删除"]);
@@ -338,8 +341,8 @@ test.describe("records that do not read", () => {
     await expect(records(page).getByRole("status")).toHaveText("已删除");
     expect(asked).toMatch(/^删除 \d{4}-\d\d-\d\d \d\d:\d\d(:\d\d)? 存的这条回测记录？回测记录文件 .* 坏了，读不出来.*。删除后不能恢复。$/);
     await expect(block.locator("summary")).toHaveText("有 2 条记录读不出来");
-    expect(files(app.data)).not.toContain(`${"1".repeat(16)}.wqrun`);
-    await page.goto(`${app.url}#/backtest?run=${"2".repeat(16)}`);
+    expect(files(app.data)).not.toContain(`${cut}.wqrun`);
+    await page.goto(`${app.url}#/backtest?run=${later}`);
     const alert = page.getByRole("alert").filter({ hasText: "这条回测记录打不开" });
     await expect(alert).toContainText("把 WeQuant 更新到最新版就能看");
     await expect(page.locator("main")).not.toContainText("请求不合法");
