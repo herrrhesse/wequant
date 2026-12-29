@@ -538,6 +538,7 @@ test("inside the app there are no data problems to decide on, whatever its setti
   // The number of versions that the Python version keeps: here the settings are those of `wequant serve`.
   await expect.poll(async () => (await seen(page)).http).toContain("settings_show");
   await page.waitForTimeout(300);
-  await expect(page.locator("body")).not.toContainText("数据问题");
+  // 版本历史 may lead to what a first build found wrong; there is nothing to decide on there
+  await expect(page.getByText("数据问题").filter({ hasNotText: "看数据问题" })).toHaveCount(0);
   expect((await seen(page)).http).not.toContain("data_resolve_list");
 });

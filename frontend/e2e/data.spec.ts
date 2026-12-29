@@ -318,7 +318,8 @@ test("the App has no data problems to decide on: no card, no count in the status
   await expect(region(page, "导入时的改动")).toContainText("条");
   await page.waitForLoadState("networkidle");
   await expect(region(page, "数据状态")).toContainText("本地最新交易日");
-  await expect(page.locator("body")).not.toContainText("数据问题");
+  // 版本历史 may lead to what a first build found wrong; there is nothing to decide on there
+  await expect(page.getByText("数据问题").filter({ hasNotText: "看数据问题" })).toHaveCount(0);
   expect(asked).not.toContain("data_resolve_list");
 });
 
