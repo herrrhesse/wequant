@@ -41,6 +41,11 @@ pub struct FolderCheck {
     pub last_day: Option<String>,
     /// The folder holds folders.
     pub has_dirs: bool,
+    /// For incomplete: only manifest.json is gone or damaged, and data_rebuild_manifest may make it anew where the
+    /// folder is the data root in use; left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[schemars(extend("x-optional" = true))]
+    pub rebuildable: bool,
     /// For app_data: files beside the versions that do not read, which stop some operations only; left out without any.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-optional" = true))]

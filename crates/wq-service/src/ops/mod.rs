@@ -38,6 +38,7 @@ pub mod labels;
 pub(crate) mod listing;
 pub(crate) mod panel;
 pub mod pools;
+pub mod rebuild;
 pub mod relocate;
 pub mod resolutions;
 pub mod runs;
