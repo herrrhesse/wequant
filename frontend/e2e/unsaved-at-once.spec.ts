@@ -82,20 +82,28 @@ test("saved while the check of these very settings is under way, they are saved:
   await page.goto(`#/strategy?id=${id}`);
   await expect(bar.locator(".state")).toHaveText("已保存");
   await page.waitForLoadState("networkidle");
-  let answer = () => {};
-  const saved = new Promise<void>((ok) => (answer = ok));
+  // The check is answered before the save, and that answer comes after it, but before the saved version is read again.
   let checks = 0;
+  let come = () => {};
+  const came = new Promise<void>((ok) => (come = ok));
+  const saved = page.waitForResponse("**/api/strategy_save");
   await page.route("**/api/strategy_validate", async (route) => {
     const response = await route.fetch();
-    if (++checks === 1) await saved;
+    const first = ++checks === 1;
+    if (first) await saved;
+    if (first) await page.waitForTimeout(100);
     await route.fulfill({ response }).catch(() => undefined); // the page may have given it up
+    if (first) setTimeout(come, 100);
+  });
+  await page.route("**/api/strategy_show", async (route) => {
+    await came;
+    await route.fallback();
   });
   await page.getByLabel("持有", { exact: true }).fill("9");
   await page.keyboard.press("Tab");
   await expect.poll(() => checks).toBe(1);
   await bar.getByRole("button", { name: "保存", exact: true }).click();
-  await expect(bar).toContainText("已保存");
-  answer();
+  await came;
   await page.waitForLoadState("networkidle");
   await expect(bar.locator(".state")).toHaveText("已保存");
   await expect(bar.getByRole("button", { name: "保存", exact: true })).toBeDisabled();
