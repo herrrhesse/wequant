@@ -85,7 +85,7 @@ test("BaoStock cannot be reached: the update can be cancelled while it tries, el
   const last = bar(page).getByRole("status", { name: "上次更新" });
   await expect(last).toContainText("更新失败", { timeout: 40_000 });
   await last.getByText("查看原因").click();
-  await expect(page.getByText("连不上 BaoStock，已下载的保留，请检查网络后继续")).toBeVisible();
+  await expect(page.getByText("连不上 BaoStock，已经下载的不会丢，请检查网络后再试一次")).toBeVisible();
   await expect(button(page)).toBeEnabled();
   expect(await statusOf(page)).toEqual(before);
 });
