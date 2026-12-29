@@ -131,14 +131,24 @@ test("an operation the app does not know is its USAGE unknown_operation, as `wq 
   assert.equal(backendState.get(), false); // the app answered: no full-page notice
 });
 
-test("an aborted call rejects with the signal's reason and drops the late answer", async () => {
+test("an aborted call rejects with the signal's reason, tells the app that nobody waits for it, and drops the late answer", async () => {
   let answer: (v: unknown) => void = () => undefined;
-  const t = ipcTransport(fake(() => new Promise((ok) => (answer = ok))).tauri);
+  const f = fake((command) => (command === "op_unwanted" ? null : new Promise((ok) => (answer = ok))));
+  const t = ipcTransport(f.tauri);
   const controller = new AbortController();
   const pending = t.call("labels", {}, controller.signal);
+  const other = t.call("labels", {}, new AbortController().signal);
   controller.abort();
   await assert.rejects(pending, (e) => e instanceof Error && e.name === "AbortError");
+  const [first, second] = f.invoked.map(([, args]) => args.call as number);
+  assert.deepEqual(f.invoked, [
+    ["op", { name: "labels", request: {}, call: first }],
+    ["op", { name: "labels", request: {}, call: second }],
+    ["op_unwanted", { call: first }],
+  ]);
+  assert.notEqual(first, second);
   answer({});
+  await other;
   await assert.rejects(t.call("labels", {}, controller.signal), (e) => e instanceof Error && e.name === "AbortError");
 });
 

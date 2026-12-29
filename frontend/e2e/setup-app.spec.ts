@@ -141,6 +141,7 @@ async function fakeApp(page: Page, setup: Setup) {
             if ("fail" in dialog) throw dialog.fail;
             return dialog.pick;
           }
+          if (command === "op_unwanted") return null;
           if (command === "update_check") return { current: "0.1.0", os: "windows", update: null };
           if (command === "plugin:event|listen") return next++;
           if (command === "plugin:event|unlisten") return null;

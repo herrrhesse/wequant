@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test as base } from "./fixtures";
 import { openApp, ownFolder } from "./ownApp";
+import { type Job, replay } from "./replayJobs";
 
 const NAME = "演示：20 日动量前 10"; // demo-momentum's, saved in the demo data
 /** Their first days: the records' order in the list is the other way round, newest first. */
@@ -89,6 +90,29 @@ test("the records are listed, the newest first, open with their numbers, and one
   await expect(info.locator("tr").filter({ hasText: "stamp-2023" })).toBeVisible();
   await page.getByRole("button", { name: "查看报告" }).click();
   await expect(page.locator("pre.report")).toContainText("# Backtest ");
+});
+
+test("a check that runs has its progress and can be cancelled; the user finds it again after going elsewhere", async ({ page, app }) => {
+  const id = rowsById(await listOf(page, app))[0]!;
+  const jobs: Job[] = [];
+  const asked = await replay(page, jobs, ({ kind, request }) => ({ id: 9, kind, request, stage: "signals" }));
+  await page.goto(`${app.url}#/backtest?run=${id}`);
+  const card = page.getByRole("region", { name: "重跑核对" });
+  const open = () => page.getByRole("tab", { name: "运行信息" }).click();
+  await open();
+  await card.getByRole("button", { name: "重跑并逐字节比对" }).click();
+  expect(asked.started).toEqual([{ kind: "runs_rerun", request: { id } }]);
+  const bar = card.getByRole("status", { name: "正在重跑核对" });
+  await expect(bar).toContainText("40%");
+  await expect(bar).toContainText("正在计算选股信号");
+  await expect(card.getByRole("button", { name: "重跑并逐字节比对" })).toHaveCount(0);
+  await page.getByRole("link", { name: "数据", exact: true }).click();
+  await page.goBack();
+  await open();
+  await bar.getByRole("button", { name: "取消" }).click();
+  await expect(card.getByRole("button", { name: "重跑并逐字节比对" })).toBeEnabled();
+  await expect(bar).toHaveCount(0);
+  expect(asked.cancelled).toEqual([9]);
 });
 
 test("two records compared: what differs is their range alone", async ({ page, app }) => {
@@ -304,6 +328,8 @@ test("settings that do not read: no record is cleaned up, said beside 保留 and
 });
 
 test.describe("records that do not read", () => {
+  // Listed by their names: these come before any record's own, whose id is another each time.
+  const [cut, later] = ["0".repeat(16), `${"0".repeat(15)}1`];
   const damage = (data: string) => {
     const at = (name: string) => join(data, "runs", `${name}.wqrun`);
     const [first] = files(data);
@@ -311,8 +337,8 @@ test.describe("records that do not read", () => {
     const id = first!.replace(".wqrun", "");
     const newer = Buffer.from(whole);
     newer.writeUInt16LE(2, 8); // the format's number
-    writeFileSync(at("1".repeat(16)), whole.subarray(0, 5000));
-    writeFileSync(at("2".repeat(16)), newer);
+    writeFileSync(at(cut), whole.subarray(0, 5000));
+    writeFileSync(at(later), newer);
     writeFileSync(at(`${id} 副本`), whole);
     return { copy: `${id} 副本.wqrun`, size: `${Math.round(whole.length / 1024)} KB` };
   };
@@ -327,8 +353,8 @@ test.describe("records that do not read", () => {
     await expect(block).toContainText(`这些文件在 ${join(app.data, "runs")}`);
     const items = block.getByRole("listitem");
     await expect(items).toHaveCount(3);
-    await expect(items.nth(0)).toHaveText(new RegExp(`^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d(:\\d\\d)? 存的 · 5 KB · 1{16}\\.wqrun回测记录文件 .* 坏了，读不出来`));
-    await expect(items.nth(1)).toContainText(`${size} · ${"2".repeat(16)}.wqrun这条回测记录是用更新版本的 WeQuant 保存的，它没有坏：把 WeQuant 更新到最新版就能看`);
+    await expect(items.nth(0)).toHaveText(new RegExp(`^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d(:\\d\\d)? 存的 · 5 KB · ${cut}\\.wqrun回测记录文件 .* 坏了，读不出来`));
+    await expect(items.nth(1)).toContainText(`${size} · ${later}.wqrun这条回测记录是用更新版本的 WeQuant 保存的，它没有坏：把 WeQuant 更新到最新版就能看`);
     await expect(items.nth(2)).toContainText(`${size} · ${copy}文件名 “${copy}” 和里面的回测记录对不上`);
     // Only the damaged one can be deleted here; asked first, with why.
     await expect(block.getByRole("button")).toHaveText(["删除"]);
@@ -338,8 +364,8 @@ test.describe("records that do not read", () => {
     await expect(records(page).getByRole("status")).toHaveText("已删除");
     expect(asked).toMatch(/^删除 \d{4}-\d\d-\d\d \d\d:\d\d(:\d\d)? 存的这条回测记录？回测记录文件 .* 坏了，读不出来.*。删除后不能恢复。$/);
     await expect(block.locator("summary")).toHaveText("有 2 条记录读不出来");
-    expect(files(app.data)).not.toContain(`${"1".repeat(16)}.wqrun`);
-    await page.goto(`${app.url}#/backtest?run=${"2".repeat(16)}`);
+    expect(files(app.data)).not.toContain(`${cut}.wqrun`);
+    await page.goto(`${app.url}#/backtest?run=${later}`);
     const alert = page.getByRole("alert").filter({ hasText: "这条回测记录打不开" });
     await expect(alert).toContainText("把 WeQuant 更新到最新版就能看");
     await expect(page.locator("main")).not.toContainText("请求不合法");

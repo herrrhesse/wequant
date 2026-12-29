@@ -195,10 +195,12 @@ export function useJustEnded(): (job: JobInfo) => boolean {
 /** The jobs known to have ended; null: none listed yet. Only useReadAgain's effect goes by it. */
 let ended: ReadonlySet<number> | null = null;
 
+const LEAVES_DATA: JobInfo["kind"][] = ["backtest", "runs_rerun"];
+
 /** When a job of the data folder in use has ended, in any way, every page reads the data again: each part it committed is
  * a new data version. From the list, which is read again whenever a job followed ends and on every page: so it is
- * noticed on whatever page the user is by then. Not for the jobs that had ended before, nor for a backtest, which
- * leaves the data as it is. */
+ * noticed on whatever page the user is by then. Not for the jobs that had ended before, nor for those that
+ * leave the data as they are. */
 export function useReadAgain(jobs: JobInfo[] | undefined, here: string | null) {
   const client = useQueryClient();
   useEffect(() => {
@@ -207,7 +209,7 @@ export function useReadAgain(jobs: JobInfo[] | undefined, here: string | null) {
     const now = jobs.filter(finished);
     ended = new Set([...(before ?? []), ...now.map((j) => j.id)]);
     if (!noted.past) note({ past: ended });
-    if (before && now.some((j) => !before.has(j.id) && (isHere(j, here) || j.kind === "data_relocate") && j.kind !== "backtest"))
+    if (before && now.some((j) => !before.has(j.id) && (isHere(j, here) || j.kind === "data_relocate") && !LEAVES_DATA.includes(j.kind)))
       readAgain(client);
   }, [jobs, here, client]);
 }
