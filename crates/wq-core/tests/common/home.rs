@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use wq_store::date::{iso, parse_iso};
+use wq_store::delistings::Delisting;
 use wq_store::roles::Issue;
 use wq_store::{Matrix, Security, TableData, VersionMeta, Writer, code_bytes, fields};
 
@@ -17,6 +18,8 @@ pub struct Stock {
     pub st: bool,
     /// Listed this many days before the home's first; a stock without one is known to be listed on its first bar.
     pub listed_before: i16,
+    /// How it left the market, and the official day of that; without one it has no official dates at all.
+    pub left: Option<(&'static str, Option<&'static str>)>,
 }
 
 impl Stock {
@@ -28,6 +31,7 @@ impl Stock {
             volume: 1_000_000,
             st: false,
             listed_before: 0,
+            left: None,
         }
     }
 }
@@ -99,19 +103,31 @@ impl Home {
     }
 
     fn security(&self, stock: &Stock) -> Security {
+        let first = iso(self.days[self.first_bar(stock)]);
+        let bar = |day: usize| !stock.close[day].is_nan();
+        let last = match stock.left {
+            Some(_) => (0..self.days.len()).rfind(|&day| bar(day)).expect("a stock has a bar"),
+            None => self.days.len() - 1,
+        };
+        let official = stock.left.and_then(|(_, day)| day);
         Security {
             code: stock.code.into(),
             exchange: stock.code[7..].into(),
             board: "main".into(),
-            first_date: iso(self.days[self.first_bar(stock)]),
-            last_date: iso(*self.days.last().unwrap()),
-            list_date: None,
-            delist_date: None,
+            list_date: official.map(|_| first.clone()),
+            first_date: first,
+            last_date: iso(self.days[last]),
+            delist_date: official.map(String::from),
             name: Some(stock.name.into()),
             source: "test".into(),
             delisting_days: 0,
             list_days_bound: false,
-            delisting: None,
+            delisting: stock.left.map(|(kind, _)| Delisting {
+                kind: kind.into(),
+                by: "rule".into(),
+                evidence: None,
+                source: None,
+            }),
         }
     }
 
