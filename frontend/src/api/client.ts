@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient, type UseQueryOptions } from "@tanstack/react-query";
 import { askAgain } from "./again";
 import { MODEL_DEFAULTS } from "./contract.gen";
-import { call, curl, wqCommand } from "./http";
+import { call, curl } from "./http";
 import type { Operation, Operations } from "./operations.gen";
 import { IPC } from "./transport";
 
@@ -38,10 +38,10 @@ export function useCallMutation<O extends Operation>(op: O, invalidate: Operatio
   });
 }
 
-/** The equivalent request as a copyable shell command: curl to `wequant serve`, or in the desktop app (no HTTP there)
- * `wq op`, which answers as the app does. */
+/** The equivalent request as a copyable shell command, curl to `wequant serve`; "" in the desktop app, which has neither
+ * a server nor a command. */
 export function commandOf<O extends Operation>(op: O, request: Request<O> | null): string {
-  return request === null ? "" : IPC ? wqCommand(op, request) : curl(op, request);
+  return request === null || IPC ? "" : curl(op, request);
 }
 
 /** A request model's defaults from the app's schema (BacktestRequest.cash, .execution, ...), never written in the UI. */

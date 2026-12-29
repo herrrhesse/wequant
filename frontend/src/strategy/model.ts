@@ -1,6 +1,6 @@
 // The strategy editor's view of a StrategySpec: filter groups as the page shows them, metric choices, automatic
 // names and the funnel numbers each row shows. Only the user's choices are written; no stock data is computed here.
-import type { ConditionSpec, FactorSpec, FunnelStep, GroupSpec, StepCheck, StrategySpec } from "../api/types.gen";
+import type { ConditionSpec, FactorSpec, FunnelStep, GroupSpec, Reject, ScopeLabel, StepCheck, StrategySpec } from "../api/types.gen";
 import { conditionForm, metricForm, parseCondition, parseMetric, type Compare, type Form, type Metric } from "./expr.ts";
 import { formulaOf, sellOf, type Formula } from "./formula.ts";
 import { metricUnit, toBackend, toDisplay, type Unit } from "./fields.ts";
@@ -225,6 +225,36 @@ export function factorMetric(f: FactorSpec): Metric | null {
 export function blank(): StrategySpec {
   return { universe: ["NOT", "exchange@BJ"], filters: [], factors: [], top_n: 10, backups: 0, period: "week", every: 1, weighting: "equal", pool: { index: null, boards: null, exclude_st: true, exclude_delisting: true, min_list_days: null } };
 }
+
+/** The scope a template starts with where the data does not hold all stocks of its own (partial): the first one it
+ * does, in the selector's order. null: its own stays, as there is none better, or it needs none. */
+export function scopeInstead(spec: StrategySpec, scopes: Pick<ScopeLabel, "code" | "legacy">[], partial: (code: string) => boolean): string | null {
+  if (spec.pool?.stocks || !partial(spec.pool?.index ?? "all")) return null;
+  return scopes.find((s) => s.code !== "stocks" && !s.legacy && !partial(s.code))?.code ?? null;
+}
+
+const ASKS: Record<NonNullable<Reject["op"]>, string> = { gt: "大于", ge: "不低于", lt: "小于", le: "不超过", eq: "等于", between: "在" };
+
+/** Why a condition left a stock out, where it compares one value: the stock's and what is asked, in the condition's
+ * unit ("0.054 亿元，要求大于 0.5 亿元"), as ranks or percentiles where it asks for those, else as plain numbers; ""
+ * without a value. */
+export function rejectWords(spec: StrategySpec | null | undefined, x: Pick<Reject, "step" | "value" | "op" | "threshold" | "threshold_hi">): string {
+  if (x.value === null || x.threshold === null || !x.op) return "";
+  const c = (spec ? boxes(spec) : []).flatMap((b) => b.items).find((i) => i.c.name === x.step)?.c;
+  const r = c && readCondition(c.expr);
+  const row = r && !r.custom ? r : null;
+  if (row?.mode === "topn") return `第 ${Math.round(x.value)} 名，要求前 ${x.threshold} 名`;
+  const words = (n: number, digits: number) => {
+    if (row?.mode === "toppct") return String(Number((n * 100).toPrecision(digits)));
+    return row ? `${Number(toDisplay(n, row.unit).toPrecision(digits))}${gap(UNIT_TEXT[row.unit])}` : String(Number(n.toPrecision(digits)));
+  };
+  // Four digits, or as many as tell the value from what is asked.
+  const [value, asked, digits] = [4, 6, 9, 15].map((d) => [words(x.value!, d), words(x.threshold!, d), d] as const).find(([v, a]) => v !== a || x.value === x.threshold)!;
+  const range = x.op === "between" && x.threshold_hi !== null ? ` 至 ${words(x.threshold_hi, digits)} 之间` : "";
+  return `${row?.mode === "toppct" ? "百分位 " : ""}${value}，要求${ASKS[x.op]} ${asked}${range}`;
+}
+/** A unit after its number: a word stands apart from it, % does not. */
+const gap = (unit: string) => (unit && unit !== "%" ? ` ${unit}` : unit);
 
 /** A condition's value as the user reads it: in the condition's unit, a rank for top-N conditions, a percentile for
  * top-x% conditions; nothing for expressions the page cannot read (the raw number is not shown). */

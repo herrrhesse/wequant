@@ -5,7 +5,7 @@
 // Strategies whose files do not read are named under the list with the backend's reason, so that none seems deleted.
 import { useEffect, useRef, useState } from "react";
 import { useCall, useCallMutation } from "../../api/client";
-import { exportFile } from "../../api/files";
+import { EXPORTED, exportFile } from "../../api/files";
 import { FileButton } from "../../components/FileButton";
 import { Problem, ReadFailed } from "../../components/Problem";
 import type { RunRow, StrategyInfo, UnreadableStrategy } from "../../api/types.gen";
@@ -41,6 +41,7 @@ export function MyStrategies() {
   const [gone, setGone] = useState<{ id: string; name: string } | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [note, setNote] = useState("");
+  const [exported, setExported] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [history, setHistory] = useState(false);
   const imported = useImported();
@@ -65,8 +66,13 @@ export function MyStrategies() {
   useDropTargetOf("import", (files) => void open(files));
   const exportIds = (ids: string[], withHistory: boolean) => {
     setErr(null);
+    setExported(false);
     if (ids.length === 0) return;
-    exportFile("strategy_export", { ids: ids as [string, ...string[]], history: withHistory }).catch((error) => setErr({ error }));
+    const name = ids.length === 1 ? rows.find((s) => s.id === ids[0])?.name : undefined;
+    exportFile("strategy_export", { ids: ids as [string, ...string[]], history: withHistory }, name).then(
+      () => setExported(true),
+      (error) => setErr({ error }),
+    );
   };
   const putAway = (s: StrategyInfo) => {
     setErr(null);
@@ -155,6 +161,11 @@ export function MyStrategies() {
               {st.code.ok}
             </button>
           </div>
+        )}
+        {exported && (
+          <span role="status" aria-label="导出结果" className="small ok b">
+            {EXPORTED}
+          </span>
         )}
         {note && (
           <p className="warn-text small" role="status" aria-label="载入策略文件">

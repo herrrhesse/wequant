@@ -88,7 +88,7 @@ export function useUnsavedMark(on: boolean) {
 }
 export const hasUnsaved = () => unsaved;
 
-/** What the code window says when it opens on a strategy just made from a file. */
+/** What the editor says when it opens on a strategy just made from a file or a template. */
 export function setOpenedNote(note: string) {
   opened = note;
 }

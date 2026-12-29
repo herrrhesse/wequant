@@ -11,7 +11,7 @@ import { Problem, ReadFailed } from "../../components/Problem";
 import { UnreadableFiles } from "../../components/UnreadableFiles";
 import { useLabels } from "../../labels";
 import { href } from "../../router";
-import { facts, startDraft } from "../strategy/NewStrategy";
+import { facts, useStartTemplate } from "../strategy/NewStrategy";
 import { useScopes } from "../../components/IndexSeg";
 import { useQueryClient } from "@tanstack/react-query";
 import { askAgain } from "../../api/again";
@@ -274,7 +274,7 @@ export function BuildStep({
       )}
       {running && (
         <span className="small muted">
-          {leaving(job)}
+          {leaving(job, there)}
         </span>
       )}
       {!running && (
@@ -717,6 +717,7 @@ export function ImportStep({
 export function ReadyStep({ ctx, back }: { ctx: Ctx; back: () => void }) {
   const templates = useCall("strategy_templates", {});
   const { name } = useScopes();
+  const startTemplate = useStartTemplate(ctx.status.has_data);
   const save = useCallMutation("setup_save");
   const finish = async () => {
     await save.mutateAsync({ clear: true }).catch(() => undefined);
@@ -737,7 +738,7 @@ export function ReadyStep({ ctx, back }: { ctx: Ctx; back: () => void }) {
             aria-label={`模板：${t.name}`}
             onClick={async () => {
               await finish();
-              startDraft(t.strategy, t.name);
+              startTemplate(t);
             }}
           >
             <span className="b">{t.name}</span>

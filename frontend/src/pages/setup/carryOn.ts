@@ -26,11 +26,15 @@ export function downloaded({ already, bytes }: BuildEstimate): string {
 /** Whether a job is the app's: its jobs name their data folder. */
 const app = (job: JobInfo | null) => job?.home != null;
 
-/** Step 2, while the build runs. */
-export const leaving = (job: JobInfo | null) =>
-  app(job)
-    ? "可以离开这个页面，但不要关闭 WeQuant，关闭会暂停。回到上一步也会暂停，继续时会接着下载。"
-    : "可以离开这个页面，建好后回到这里就能看到。回到上一步会暂停，当天继续会接着下载。";
+/** Step 2, while the build runs; there: the folder has data, so that the other pages open. */
+export function leaving(job: JobInfo | null, there: boolean): string {
+  if (app(job)) {
+    const stay = "关闭 WeQuant，关闭会暂停。回到上一步也会暂停，继续时会接着下载。";
+    return there ? `可以离开这个页面，但不要${stay}` : `建好之前，别的页面还打不开。不要${stay}`;
+  }
+  const back = "回到上一步会暂停，当天继续会接着下载。";
+  return there ? `可以离开这个页面，建好后回到这里就能看到。${back}` : `建好之前，别的页面还打不开。${back}`;
+}
 
 /** Step 3, while the history fills in behind. */
 export const behind = (job: JobInfo | null) =>

@@ -35,7 +35,7 @@ export function TrialTable({ columns, rows, dateLabel = "日期", spanLabel }: {
       await navigator.clipboard.writeText(text);
       setCopied(`已复制 ${rows.length} 行，可以直接粘贴到表格里。`);
     } catch {
-      setCopied("浏览器不让复制，请在表格里选中后按 Ctrl+C。");
+      setCopied("没能复制，请在表格里选中后按 Ctrl+C。");
     }
   };
   return (

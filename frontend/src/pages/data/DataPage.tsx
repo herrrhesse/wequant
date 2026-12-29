@@ -7,6 +7,7 @@ import { useAppBackend } from "../../api/app";
 import { commandOf, useCall, useCallMutation } from "../../api/client";
 import { useFolderCheck } from "../../api/folders";
 import type { Resolution } from "../../api/types.gen";
+import { Command } from "../../components/Command";
 import { Problem, ReadFailed } from "../../components/Problem";
 import { StatusBar } from "../../components/StatusBar";
 import { UnreadableFiles } from "../../components/UnreadableFiles";
@@ -52,7 +53,8 @@ export function DataPage({ route }: { route: DataRoute }) {
       <details className="card fold-card">
         <summary className="card-head">
           <h2>退市处理</h2>
-          <span className="push small muted">展开 ▸</span>
+          <span className="push small muted when-shut">展开 ▸</span>
+          <span className="push small muted when-open">收起 ▾</span>
         </summary>
         <DelistingsSection />
       </details>
@@ -159,9 +161,7 @@ function ResolutionRow({ r, names }: { r: Resolution; names: Map<string, string>
       {(approve.isError || reject.isError) && <Problem error={approve.error ?? reject.error} />}
       {ui.dev && (
         <div className="dev-row">
-          <button type="button" className="dev-btn" onClick={() => void navigator.clipboard?.writeText(commandOf("data_resolve_approve", { ...scope, note: "…" }))}>
-            复制批准命令
-          </button>
+          <Command command={commandOf("data_resolve_approve", { ...scope, note: "…" })} label="复制批准命令" />
         </div>
       )}
     </div>

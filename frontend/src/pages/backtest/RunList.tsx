@@ -2,7 +2,7 @@
 // 2 to 3 ticked runs (overlaid net values; for 2, the differing metrics and settings).
 import { useQueryClient } from "@tanstack/react-query";
 import { askAgain } from "../../api/again";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useAppBackend } from "../../api/app";
 import { useCall, useCallMutation } from "../../api/client";
 import { EXPORTED, exportFile, importFile, size } from "../../api/files";
@@ -32,7 +32,7 @@ const COLORS = ["--acc", "--ink", "--warn"];
 const LETTERS = ["A", "B", "C"];
 const RECENT = 5;
 
-export function RunList({ runs, selected, cmp, nameOf }: { runs: RunsPage; selected: string | null; cmp: string[]; nameOf: NameOf }) {
+export function RunList({ runs, selected, cmp, nameOf, onTick }: { runs: RunsPage; selected: string | null; cmp: string[]; nameOf: NameOf; onTick: () => void }) {
   const rows = runs.rows;
   const unreadable = unreadableRuns(runs);
   const app = useAppBackend();
@@ -67,6 +67,7 @@ export function RunList({ runs, selected, cmp, nameOf }: { runs: RunsPage; selec
     }, t.runs.deleted);
   const toggle = (id: string) => {
     const next = cmp.includes(id) ? cmp.filter((x) => x !== id) : [...cmp, id].slice(-3);
+    if (next.includes(id)) onTick();
     location.hash = href.backtest({ run: selected, cmp: next });
   };
   return (
@@ -232,7 +233,14 @@ function UnreadableRuns({ files, remove }: { files: UnreadableRun[]; remove: (id
   );
 }
 
-export function Compare({ ids, nameOf }: { ids: string[]; nameOf: NameOf }) {
+/** ticked: whether the ids changed by a tick in the list; the comparison comes into view then, and not for a link. */
+export function Compare({ ids, nameOf, ticked }: { ids: string[]; nameOf: NameOf; ticked: RefObject<boolean> }) {
+  const box = useRef<HTMLElement>(null);
+  const shown = ids.join();
+  useEffect(() => {
+    if (ticked.current) box.current?.scrollIntoView({ block: "start" });
+    ticked.current = false;
+  }, [shown, ticked]);
   const ui = useUi();
   const L = useLabels();
   const a = useCall("runs_show", ids[0] ? { id: ids[0] } : null);
@@ -264,7 +272,7 @@ export function Compare({ ids, nameOf }: { ids: string[]; nameOf: NameOf }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [a.data, b.data, c.data, ui.look]);
   return (
-    <section className="card" aria-label="比较">
+    <section ref={box} className="card" aria-label="比较">
       <div className="card-head">
         <h2>比较 {ids.length} 次回测</h2>
       </div>

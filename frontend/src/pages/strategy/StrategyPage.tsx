@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { commandOf, useCall, unread } from "../../api/client";
 import { ApiError, notPorted } from "../../api/http";
 import type { SavedStrategy, StrategySpec, Warning } from "../../api/types.gen";
+import { Command } from "../../components/Command";
 import { Problem, ReadFailedLine } from "../../components/Problem";
 import { StatusBar } from "../../components/StatusBar";
 import { SCOPE_WARNINGS } from "../../components/WarningText";
@@ -34,7 +35,7 @@ import { Preview } from "./Preview";
 import { CodeEditor } from "./CodePage";
 import { ImportDialog, PickOne, readForCode } from "./StrategyFiles";
 import type { ImportPreview } from "../../api/types.gen";
-import { askImport, askNewCode, hasUnsaved, setImported, setOpenedNote, useDragging, useDropTarget, useImportAsk, useNewCodeAsk, useUnsavedMark, useWindowFileDrop, type ImportAsk, type NewCodeAsk } from "../../strategy/fileDrop";
+import { askImport, askNewCode, clearOpenedNote, hasUnsaved, peekOpenedNote, setImported, setOpenedNote, useDragging, useDropTarget, useImportAsk, useNewCodeAsk, useUnsavedMark, useWindowFileDrop, type ImportAsk, type NewCodeAsk } from "../../strategy/fileDrop";
 import { st } from "./text";
 import { LAST, useSave } from "./useSave";
 
@@ -317,6 +318,9 @@ function Editor({ origin, savedSpec, opened, instead }: { origin: Origin | null;
   const [undo, setUndo] = useState<{ spec: StrategySpec; name: string }[]>([]);
   const [hl, setHl] = useState<string | null>(null);
   const [note, setNote] = useState("");
+  // A template begun with another scope than its own says so until the scope is changed.
+  const [swapped] = useState(() => ({ said: peekOpenedNote(), index: spec.pool?.index }));
+  useEffect(() => clearOpenedNote(), []);
   const [showHistory, setShowHistory] = useState(false);
   const [showJson, setShowJson] = useState(false);
   const [narrow, setNarrow] = useState(() => window.innerWidth < 900);
@@ -472,6 +476,11 @@ function Editor({ origin, savedSpec, opened, instead }: { origin: Origin | null;
             {instead}
           </span>
         )}
+        {swapped.said && spec.pool?.index === swapped.index && !spec.pool?.stocks && (
+          <span role="note" aria-label="范围换过" className="small warn-text">
+            {swapped.said}
+          </span>
+        )}
         {origin && <Archived id={origin.id} />}
         {note && (
           <span role="status" className="ok small b">
@@ -486,9 +495,7 @@ function Editor({ origin, savedSpec, opened, instead }: { origin: Origin | null;
             <button type="button" className="dev-btn" onClick={() => setShowJson(!showJson)}>
               {showJson ? st.dev.jsonHide : st.dev.json}
             </button>
-            <button type="button" className="dev-btn" onClick={() => void navigator.clipboard?.writeText(commandOf("strategy_validate", { strategy: spec }))}>
-              {st.dev.copy}
-            </button>
+            <Command command={commandOf("strategy_validate", { strategy: spec })} />
           </div>
         )}
       </section>
