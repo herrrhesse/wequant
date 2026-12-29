@@ -1,8 +1,8 @@
-// Generate src/api/types.gen.ts, operations.gen.ts and contract.gen.ts from the desktop app's schema
-// (contract/app-models.schema.json, what `wq op schema` answers). The operations only the Python version has still come
-// from its snapshot (`wequant schema --json`).
+// Generate src/api/types.gen.ts and operations.gen.ts from the desktop app's schema (contract/app-models.schema.json,
+// what `wq op schema` answers). The operations only the Python version has, and contract.gen.ts, the facts the pages
+// read, still come from its snapshot (`wequant schema --json`).
 // Usage: npm run gen:types [-- path/to/schema.json], that snapshot; default: contract/service-models.schema.json.
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compile } from "json-schema-to-typescript";
@@ -14,10 +14,10 @@ const out = `${root}/src/api/types.gen.ts`;
 
 const schema = JSON.parse(readFileSync(source, "utf8"));
 const appSource = `${root}/contract/app-models.schema.json`;
-const app = JSON.parse(readFileSync(appSource, "utf8"));
+const app = existsSync(appSource) ? JSON.parse(readFileSync(appSource, "utf8")) : { $defs: {}, operations: [] };
 const serviceDefs = schema.$defs ?? schema.definitions ?? {};
 const defs = { ...serviceDefs, ...app.$defs };
-const from = `${relative(root, source)} and ${relative(root, appSource)}`;
+const from = existsSync(appSource) ? `${relative(root, source)} and ${relative(root, appSource)}` : relative(root, source);
 const names = Object.keys(defs).sort();
 if (names.length === 0) throw new Error(`${source}: no $defs to generate types from`);
 
@@ -64,7 +64,8 @@ const lines = [
 writeFileSync(opsOut, lines.join("\n"));
 console.log(`${relative(root, opsOut)}: ${ops.length} operations`);
 
-// src/api/contract.gen.ts: the models' defaults, all the page reads from the schema, so the main bundle does not carry it.
+// src/api/contract.gen.ts: the few facts the page reads from the snapshot (defaults, available operations, enums), so
+// the main bundle does not carry the whole snapshot.
 const factsOut = `${root}/src/api/contract.gen.ts`;
-writeFileSync(factsOut, contractModule(app, relative(root, appSource)));
-console.log(`${relative(root, factsOut)}: defaults`);
+writeFileSync(factsOut, contractModule(schema, relative(root, source)));
+console.log(`${relative(root, factsOut)}: defaults, operations and enums`);

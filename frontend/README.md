@@ -18,7 +18,7 @@ npm run build           # 类型检查后构建到 dist/，wequant serve 会托�
 ```
 
 - 开发时先造一份演示数据：`../target/debug/wq demo 演示数据目录`，再在另一个终端启动后端：`node scripts/wq-bridge.mjs --wq ../target/debug/wq --home 演示数据目录 --port 8731`。然后在 `frontend/.env.local` 里写上 `WQ_API_PORT=8731`，开发服务器就会把 `/api` 转发过去。
-- `contract/app-models.schema.json` 由后端生成（`wq op schema` 的回答），前端不手改它。后端的模型变了以后，运行 `npm run gen:types`，重新生成 `src/api/` 下的类型和接口表。
+- `contract/service-models.schema.json` 由后端生成（`wequant schema --json`），前端不手改它。后端的模型变了以后，运行 `npm run gen:types`，重新生成 `src/api/` 下的类型和接口表。
 - `src/api/http.ts` 是唯一直接和后端通信的代码。它会自动取得后端启动时生成的令牌；后端重启、令牌变了，它会重新取一次。
 
 ## 约定

@@ -44,7 +44,7 @@ export function commandOf<O extends Operation>(op: O, request: Request<O> | null
   return request === null ? "" : IPC ? wqCommand(op, request) : curl(op, request);
 }
 
-/** A request model's defaults from the app's schema (BacktestRequest.cash, .execution, ...), never written in the UI. */
+/** A request model's defaults from the snapshot (BacktestRequest.cash, .execution, ...), never written in the UI. */
 export function modelDefaults(model: string): Record<string, unknown> {
   return { ...(MODEL_DEFAULTS[model] ?? {}) };
 }
