@@ -5,22 +5,14 @@ mod common;
 
 use std::collections::HashMap;
 
-use common::Scratch;
 use common::home::{Home, Stock, market, weekdays};
+use common::stored;
 use wq_core::backtest::anomalies::{Decided, signal_uses};
 use wq_core::expr::{Ask, Cache, Cells, EvalError, Expr, evaluate, evaluate_market};
 use wq_core::formula::compile_formula;
 use wq_core::panel::{Load, Panel};
 use wq_core::strategy::{Strategy, Way, choose, select};
 use wq_store::Store;
-
-/// The home written to a folder of its own, and opened.
-fn stored(home: &Home, name: &str) -> (Scratch, Store) {
-    let folder = Scratch::empty(name);
-    home.write(&folder.0);
-    let store = Store::open(&folder.0).unwrap();
-    (folder, store)
-}
 
 fn tree(formula: &str) -> Expr {
     compile_formula(formula, "day", None).unwrap().expr

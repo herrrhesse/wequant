@@ -190,7 +190,7 @@ uv run pytest                                        # Python 测试：离线运
 uvx ruff check wequant tools tests conftest.py       # 代码检查
 uvx ruff format --check wequant tools tests conftest.py
 cd frontend && npm ci && npm test && npm run e2e     # 前端单元测试和端到端测试（需要本机装有 Chrome）
-cargo test                                           # Rust 部分；缺测试夹具时会提示生成它的命令
+cargo test                                           # Rust 部分
 ```
 
 - **目录：**

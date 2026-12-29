@@ -30,7 +30,7 @@ use crate::operations::Answer;
 use crate::types::{Date, Param};
 
 /// Describe one data version, next to every version kept. The App has no version in use but the current one and no pinned
-/// version yet, and its versions hold no tables (app_only::DIFFERENT_FIELDS). A kept version whose
+/// version yet, and its versions hold no tables. A kept version whose
 /// file does not read is named in unreadable_versions; a trading calendar that does not, by folder_check.
 pub fn data_status(request: StatusRequest, context: &Context) -> Answer<DataStatus> {
     let (home, _) = home(context)?;

@@ -1,6 +1,5 @@
 //! What changes the run archive or takes a record out of it: runs_pin, runs_delete, runs_export, runs_import and the
-//! clean-up of the runs beyond the archive's limit. The runs are those of the library fixture's demo home. Of the
-//! changes Python makes too, its own answers are compared; the files of the App's exports are its own.
+//! clean-up of the runs beyond the archive's limit. The runs are those of the demo market (common/homes.rs).
 
 mod common;
 
@@ -17,7 +16,7 @@ use wq_service::pyjson::loads;
 use wq_service::runs::{Archive, Record};
 use wq_store::{RecordFile, record_bytes};
 
-use common::{call, changed, copy, detail, files, folder, frames, shared, while_closed, write};
+use common::{call, detail, files, folder, frames, homes, while_closed, write};
 
 fn context(home: &Path) -> Context {
     Context {
@@ -78,28 +77,38 @@ fn with_tables(path: &Path, change: impl Fn(&mut Frames)) -> Vec<u8> {
     record_bytes(&all.collect::<Vec<_>>()).unwrap()
 }
 
-/// Python pins, exports, deletes and cleans up the runs of the same home: the answers are its own, but for the fields
-/// app_only::DIFFERENT_FIELDS lists, and so are the settings after it all.
+/// Of the five runs the second oldest is pinned before.
 #[test]
-fn what_changes_the_runs_answers_and_leaves_what_python_does() {
-    let (steps, home, settings) = changed("runs-changed");
-    assert!(steps.iter().any(|(step, ..)| step["operation"] == "storage_cleanup"));
-    for (step, rust, answer) in &steps {
-        let operation = step["operation"].as_str().unwrap();
-        assert_eq!(
-            shared(operation, rust),
-            shared(operation, answer),
-            "{operation} {}",
-            step["body"]
-        );
-    }
-    assert_eq!(fs::read_to_string(home.join("settings.json")).unwrap(), settings);
+fn the_runs_that_are_pinned_stay_when_the_others_are_cleaned_up() {
+    let home = homes::demo("runs-changed");
+    let all = ids(&home);
+    let ask = |operation: &str, body: Value| call(&context(&home), operation, &body);
+    let mut both = [&all[0], &all[3]];
+    both.sort();
+    assert_eq!(ask("runs_pin", json!({"id": all[0]}))["pinned_runs"], json!(both));
+    let unpinned = ask("runs_pin", json!({"id": all[3], "pinned": false}));
+    assert_eq!(unpinned["pinned_runs"], json!([all[0]]));
+
+    ask("settings_update", json!({"runs_limit_gb": 1e-9}));
+    let mut others = all[1..].to_vec();
+    others.reverse();
+    let cleaned = ask("storage_cleanup", json!({}));
+    assert_eq!(cleaned["runs_removed"], json!(others), "the oldest first");
+    assert_eq!(ids(&home), all[..1]);
+
+    assert_eq!(ask("runs_delete", json!({"id": all[0]}))["id"], json!(all[0]));
+    assert_eq!(ids(&home), [""; 0]);
+    let settings = ask("settings_show", json!({}));
+    assert_eq!(
+        (&settings["pinned_runs"], &settings["runs_limit_gb"]),
+        (&json!([]), &json!(1e-9))
+    );
 }
 
 /// Whatever the folder: the file is the record itself, and comes back byte for byte.
 #[test]
 fn an_exported_run_is_imported_as_it_was() {
-    let (home, other) = (copy("demo", "runs-exported"), folder("runs-imported"));
+    let (home, other) = (homes::demo("runs-exported"), folder("runs-imported"));
     let id = &ids(&home)[0];
     let record = fs::read(path_of(&home, id)).unwrap();
     let file = other.join("exports").join("我的 回测");
@@ -116,7 +125,7 @@ fn an_exported_run_is_imported_as_it_was() {
 /// The list reads no table, so it does not know of this damage.
 #[test]
 fn a_run_with_a_damaged_table_is_not_exported() {
-    let home = copy("demo", "runs-export-damaged");
+    let home = homes::demo("runs-export-damaged");
     let id = &ids(&home)[0];
     let mut record = fs::read(path_of(&home, id)).unwrap();
     let last = record.len() - 100;
@@ -131,7 +140,7 @@ fn a_run_with_a_damaged_table_is_not_exported() {
 /// Each is refused at path, and only what is Python's is said to be.
 #[test]
 fn a_file_that_is_no_whole_record_is_not_imported() {
-    let (home, other) = (copy("demo", "runs-import-from"), folder("runs-import-refused"));
+    let (home, other) = (homes::demo("runs-import-from"), folder("runs-import-refused"));
     let whole = path_of(&home, &ids(&home)[0]);
     let record = fs::read(&whole).unwrap();
     let mut table = record.clone();
@@ -140,7 +149,10 @@ fn a_file_that_is_no_whole_record_is_not_imported() {
     let mut newer = record.clone();
     newer[8] = 2;
     let of_another_id = with_part(&whole, "run.json", |run| run.replacen("\"top_n\":", "\"top_n\":1", 1));
-    let without_days = with_tables(&whole, |found| found.ledger.daily.clear());
+    let without_days = with_tables(&whole, |found| {
+        found.ledger.daily.clear();
+        found.benchmark = Some(vec![]);
+    });
     let undecided = without_part(&whole, "detail");
     let file = folder("runs-import-file").join("a.wqrun");
     for (what, bytes, code, of_python) in [
@@ -183,7 +195,7 @@ struct Known {
 }
 
 fn known(test: &str) -> Known {
-    let home = copy("demo", test);
+    let home = homes::demo(test);
     let id = ids(&home).remove(0);
     let path = path_of(&home, &id);
     Known { home, path, id }
@@ -315,7 +327,9 @@ fn two_records_of_a_run_are_the_same_but_for_the_last_digits_of_some_numbers() {
         ),
         (
             "a warning",
-            document("warnings.json", |doc| *doc = json!([])),
+            document("warnings.json", |doc| {
+                *doc = json!([{"code": "cash_left", "text": "", "params": {}}])
+            }),
             &["warnings.json"],
         ),
     ];

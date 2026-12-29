@@ -3,13 +3,13 @@
 //! shell's). Each case runs on a 1 MB thread, half the 2 MB the App's operations run on (tokio's blocking pool): a
 //! Windows debug build takes more stack per frame than a Linux one, so a path near the limit fails here first. The
 //! deepest strategies, which take most, run on the whole 2 MB in a debug build and on 1 MB in a release one, which
-//! ships (CI runs this file both ways). The answers to bodies up to that depth are compared with Python's in
-//! tests/validation.rs.
+//! ships (CI runs this file both ways).
 //!
-//! expr check's form is JSON text inside the body, read at any depth (pyjson::loads_form): its answers to forms
-//! shallower than Python's 9,996 levels are compared there too.
+//! expr check's form is JSON text inside the body, read at any depth (pyjson::loads_form).
 
-use std::path::Path;
+mod common;
+
+use std::sync::OnceLock;
 
 use serde_json::{Value, json};
 use wq_core::expr::MAX_DEPTH as MAX_TREE;
@@ -111,7 +111,7 @@ fn expr_check(form: String) -> (String, usize) {
 }
 
 #[test]
-fn a_form_far_deeper_than_python_reads_is_read_and_answered_as_from_form_answers() {
+fn a_form_of_any_depth_is_read_and_told_what_is_wrong_with_it() {
     const DEEP: usize = 100_000;
     let answers = on_small_stack(|| {
         [
@@ -156,7 +156,7 @@ fn a_result_holding_the_deepest_tree_is_written_and_read_back() {
 }
 
 #[test]
-fn a_form_as_deep_as_pydantic_validates_reaches_the_operation() {
+fn a_form_as_deep_as_a_request_is_checked_reaches_the_operation() {
     let deepest = if cfg!(windows) { 98 } else { 254 }; // with the forms list: 255 levels, 99 on Windows
     let mut form = Value::String("adj_close".into()); // written CLOSE
     for _ in 1..deepest {
@@ -219,8 +219,14 @@ fn first_errors(strategy: &Value) -> [String; 4] {
 
 /// A data root without data.
 fn bare() -> Context {
+    static HOME: OnceLock<std::path::PathBuf> = OnceLock::new();
+    let made = || {
+        let home = common::folder("depth");
+        std::fs::create_dir_all(&home).unwrap();
+        home
+    };
     Context {
-        home: Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/library-fixtures/homes/bare")),
+        home: Some(HOME.get_or_init(made).clone()),
         ..Context::default()
     }
 }

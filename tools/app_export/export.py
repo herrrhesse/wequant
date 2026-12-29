@@ -21,7 +21,6 @@ import numpy as np
 import polars as pl
 
 from tools.app_export import appfmt, library, preclose, runs, trading_days
-from tools.diff.__main__ import WQ
 from wequant.data.delistings import OVERRIDES, classify, delisted, parse_overrides
 from wequant.data.store import Store, tables_digest, version_name
 from wequant.panel.cache import FORMAT as PANEL_FORMAT
@@ -335,7 +334,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--start", help="first day of a subset, YYYY-MM-DD")
     parser.add_argument("--end", help="last day of a subset, YYYY-MM-DD")
     parser.add_argument("--created-at", help="the version's timestamp (default: now)")
-    parser.add_argument("--wq", type=Path, default=WQ, help="the App's command, which checks the copied strategies")
+    parser.add_argument(
+        "--wq", type=Path, default=library.WQ, help="the App's command, which checks the copied strategies"
+    )
     args = parser.parse_args(argv)
     if args.out.resolve().is_relative_to(args.home.resolve()):
         parser.error("--out must not be inside the home")

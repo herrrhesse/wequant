@@ -1,5 +1,5 @@
 //! A small data root made in code: a few stocks whose prices a test gives day by day. Each day's open, high, low and
-//! close are one price, its limits a tenth above and below the close before.
+//! close are one price unless the stock has a spread, its limits a tenth above and below the close before.
 
 use std::path::Path;
 
@@ -13,6 +13,11 @@ pub struct Stock {
     pub name: &'static str,
     /// Yuan, one per day of the home; NaN on a day without a bar.
     pub close: Vec<f64>,
+    /// The open is this much below the close, in yuan, the high twice as much above it and the low twice below.
+    pub spread: f64,
+    pub board: &'static str,
+    /// The rows from which each back-adjustment factor holds.
+    pub factors: Vec<(usize, f64)>,
     /// Shares on every day with a bar.
     pub volume: i64,
     pub st: bool,
@@ -28,6 +33,9 @@ impl Stock {
             code,
             name,
             close: close.to_vec(),
+            spread: 0.0,
+            board: "main",
+            factors: vec![(0, 1.0)],
             volume: 1_000_000,
             st: false,
             listed_before: 0,
@@ -40,6 +48,8 @@ pub struct Home {
     pub days: Vec<i32>,
     pub stocks: Vec<Stock>,
     pub issues: Vec<Issue>,
+    /// (index, stock, its first and last row as a member); an index is a member list's code in the store.
+    pub members: Vec<(&'static str, &'static str, usize, usize)>,
 }
 
 /// count weekdays from first on, as days since 1970-01-01.
@@ -59,6 +69,7 @@ impl Home {
         stocks.sort_by_key(|stock| stock.code);
         assert!(stocks.iter().all(|stock| stock.close.len() == days.len()));
         Home {
+            members: vec![("399300.SZ", stocks[0].code, 0, days.len() - 1)], // 沪深300, as the store keeps it
             days,
             stocks,
             issues: Vec::new(),
@@ -76,6 +87,7 @@ impl Home {
             detail: None,
             source: "test".into(),
         });
+        self.issues.sort_by(|a, b| a.key().cmp(&b.key()));
         self
     }
 
@@ -94,26 +106,23 @@ impl Home {
         writer.commit(VersionMeta::new("test")).unwrap()
     }
 
+    /// The home's first day for a stock that never traded.
     fn first_bar(&self, stock: &Stock) -> usize {
-        stock
-            .close
-            .iter()
-            .position(|close| !close.is_nan())
-            .expect("a stock has a bar")
+        stock.close.iter().position(|close| !close.is_nan()).unwrap_or(0)
     }
 
     fn security(&self, stock: &Stock) -> Security {
         let first = iso(self.days[self.first_bar(stock)]);
         let bar = |day: usize| !stock.close[day].is_nan();
         let last = match stock.left {
-            Some(_) => (0..self.days.len()).rfind(|&day| bar(day)).expect("a stock has a bar"),
+            Some(_) => (0..self.days.len()).rfind(|&day| bar(day)).unwrap_or(0),
             None => self.days.len() - 1,
         };
         let official = stock.left.and_then(|(_, day)| day);
         Security {
             code: stock.code.into(),
             exchange: stock.code[7..].into(),
-            board: "main".into(),
+            board: stock.board.into(),
             list_date: official.map(|_| first.clone()),
             first_date: first,
             last_date: iso(self.days[last]),
@@ -147,9 +156,12 @@ impl Home {
     }
 
     fn put_bars(&self, writer: &mut Writer) {
-        let bar = self.grid(NONE, |_, _, close, _| close.unwrap_or(NONE));
-        for name in ["open", "high", "low", "close"] {
-            writer.put_field(name, &bar).unwrap();
+        for (name, spreads) in [("open", -1.0), ("high", 2.0), ("low", -2.0), ("close", 0.0)] {
+            let away = |stock: &Stock| (stock.spread * spreads * 1000.0) as i32;
+            let price = self.grid(NONE, |stock, _, close, _| {
+                close.map_or(NONE, |close| close + away(stock))
+            });
+            writer.put_field(name, &price).unwrap();
         }
         let before = |tenths: i32| {
             self.grid(NONE, move |_, _, close, before| match (close, before) {
@@ -205,20 +217,29 @@ impl Home {
         writer.put_field("delisting", &self.grid(0i16, |_, _, _, _| 0)).unwrap();
     }
 
-    /// No adjustment, no index and no index member.
+    /// The factors, the index members, and one index that rises a point a day.
     fn put_tables(&self, writer: &mut Writer) {
-        let cols: Vec<u32> = (0..self.stocks.len() as u32).collect();
-        let factors = TableData::new(cols.len())
-            .column("col", &cols)
-            .and_then(|table| table.column("ex_date", &vec![self.days[0]; cols.len()]))
-            .and_then(|table| table.column("factor", &vec![1.0; cols.len()]));
+        let stocks = self.stocks.iter().enumerate();
+        let events: Vec<(u32, i32, f64)> = stocks
+            .flat_map(|(col, stock)| {
+                stock
+                    .factors
+                    .iter()
+                    .map(move |&(row, f)| (col as u32, self.days[row], f))
+            })
+            .collect();
+        let factors = TableData::new(events.len())
+            .column("col", &events.iter().map(|event| event.0).collect::<Vec<_>>())
+            .and_then(|table| table.column("ex_date", &events.iter().map(|event| event.1).collect::<Vec<_>>()))
+            .and_then(|table| table.column("factor", &events.iter().map(|event| event.2).collect::<Vec<_>>()));
         writer.put_table(fields::FACTORS.role, &factors.unwrap()).unwrap();
         let code = |code: &str| code_bytes(code).unwrap();
-        let members = TableData::new(1)
-            .column("index", &[code("000300.SH")])
-            .and_then(|table| table.column("code", &[code(self.stocks[0].code)]))
-            .and_then(|table| table.column("start", &[self.days[0]]))
-            .and_then(|table| table.column("end", &[*self.days.last().unwrap()]));
+        let of = &self.members;
+        let members = TableData::new(of.len())
+            .column("index", &of.iter().map(|m| code(m.0)).collect::<Vec<_>>())
+            .and_then(|table| table.column("code", &of.iter().map(|m| code(m.1)).collect::<Vec<_>>()))
+            .and_then(|table| table.column("start", &of.iter().map(|m| self.days[m.2]).collect::<Vec<_>>()))
+            .and_then(|table| table.column("end", &of.iter().map(|m| self.days[m.3]).collect::<Vec<_>>()));
         writer.put_table(fields::MEMBERS.role, &members.unwrap()).unwrap();
         let points: Vec<i32> = (0..self.days.len() as i32).map(|day| 3_000_000 + day * 1000).collect();
         let bars = TableData::new(self.days.len())

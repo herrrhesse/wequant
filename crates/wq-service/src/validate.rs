@@ -77,7 +77,7 @@ fn code_of(kind: &str) -> &'static str {
         "requires" => "requires",
         "duplicate_value" => "duplicate_value",
         "not_a_form" => "not_a_form",
-        "bad_constant" => "bad_constant", // the App's own (app_only::DIFFERENT_ANSWERS)
+        "bad_constant" => "bad_constant", // the App's own
         "out_of_range" => "out_of_range",
         _ => "wrong_type",
     }
@@ -811,8 +811,7 @@ fn bounded(schema: &JsonValue, n: &Num) -> Check<()> {
     Ok(())
 }
 
-/// An integer Python's own bounds take, refused when it does not fit i64: every request holds its integers in one
-/// (app_only::DIFFERENT_ANSWERS, out_of_range).
+/// Refused when it does not fit i64: every request holds its integers in one.
 fn in_64_bits(n: Num) -> Check<JsonValue> {
     match n {
         Num::Big(digits) if digits.starts_with('-') => fail(

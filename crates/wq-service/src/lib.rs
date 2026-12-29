@@ -4,10 +4,9 @@
 //! wequant/service/details.py `validated`).
 //!
 //! The JSON written is the Python version's: the same fields in the same order, null for an unset field, enums as
-//! their strings. Every model's JSON Schema equals frontend/contract/service-models.schema.json byte for byte
-//! (tests/schema.rs), but for what only the App has (app_only.rs). A request is checked as pydantic checks it, with the same error details (validate.rs).
+//! their strings. The models' JSON Schema is frontend/contract/app-models.schema.json (tests/schema.rs). A request is
+//! checked as pydantic checks it, with the same error details (validate.rs).
 
-pub mod app_only;
 mod code;
 mod disk;
 pub mod error;
@@ -220,7 +219,7 @@ pub fn is_operation(name: &str) -> bool {
 /// The hint wq op gives an unknown operation.
 pub const UNKNOWN_HINT: &str = "没有这个操作，操作名单见 wequant schema";
 
-/// The hint of a body nesting deeper than pyjson::MAX_DEPTH, which only the App refuses (app_only::DIFFERENT_ANSWERS).
+/// The hint of a body nesting deeper than pyjson::MAX_DEPTH.
 pub const TOO_DEEP_HINT: &str = "请求嵌套的层数太多（超过 500 层），请检查请求内容";
 
 fn not_json(error: impl std::fmt::Display) -> ErrorBody {

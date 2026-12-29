@@ -1,10 +1,10 @@
 //! wq, the development command of the Rust rewrite: `wq op <name>` reads an operation's request as JSON on stdin and
-//! writes its result as JSON on stdout, or the ErrorBody of its failure, as `wequant <command> --json` does. The
-//! differential tests (tools/diff) run both and compare. `wq ops` lists the operations with whether each is ported,
-//! for the frontend's end-to-end tests, `wq serve-stdin` answers requests as long as stdin is open, with the background
-//! jobs the App runs, `wq source-check` says whether this build can reach BaoStock, and `wq fake-baostock <dir>` stands
-//! in for it. `wq demo <dir>` makes a data directory of made-up stocks to try WeQuant on. `wq validate <dir>` checks an App data directory, `wq rederive <dir>` recomputes its derived fields as a
-//! new version.
+//! writes its result as JSON on stdout, or the ErrorBody of its failure. `wq ops`
+//! lists the operations with whether each is ported, for the frontend's end-to-end tests, `wq serve-stdin` answers
+//! requests as long as stdin is open, with the background jobs the App runs, `wq source-check` says whether this build
+//! can reach BaoStock, and `wq fake-baostock <dir>` stands in for it. `wq demo <dir>` makes a data directory of made-up
+//! stocks to try WeQuant on. `wq validate <dir>` checks an App data directory, `wq rederive <dir>` recomputes its
+//! derived fields as a new version.
 
 mod demo;
 mod op;

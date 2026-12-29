@@ -1,226 +1,282 @@
-//! evaluate_all against Python's (tools/diff/evaluate_fixtures.py): the panel fixture's data exported to the App format,
-//! every expression's grid compared cell for cell by its sha256 (LN within wq-kernels' one last bit).
+//! What each operator, field and period of an expression gives, on a few days of two stocks worked out by hand.
 
 mod common;
 
 use std::collections::{BTreeSet, HashMap};
-use std::fs;
-use std::path::Path;
 
-use common::{Scratch, decode};
-use serde_json::Value as Json;
-use wq_core::expr::{Expr, Grid, evaluate, evaluate_all, from_form, vocab};
-use wq_core::panel::{Load, Panel, PanelError};
-use wq_store::date::parse_iso;
-use wq_store::{Store, sha256_hex};
+use common::home::{Home, Stock, weekdays};
+use common::stored;
+use wq_core::expr::{Arg, Expr, Node, evaluate, evaluate_all, vocab};
+use wq_core::formula::compile_formula;
+use wq_core::panel::{Load, Panel};
+use wq_store::Store;
 
-const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/evaluate-fixtures");
+/// No value.
+const N: f64 = f64::NAN;
 
-/// How far LN may be from the fixtures (wq-kernels' LIBM_ULPS): the C libraries of two machines may round apart.
-const LIBM_ULPS: u64 = 1;
-
-/// The fixture's folder, or a failure that says how to generate it.
-fn fixture() -> &'static Path {
-    let root = Path::new(FIXTURE);
-    for needed in ["data/manifest.json", "expected.json"] {
-        assert!(
-            root.join(needed).is_file(),
-            "the test fixture {} is missing ({needed}): generate it with `uv run python -m tools.fixtures evaluate`",
-            root.display(),
-        );
-    }
-    root
+fn tree(formula: &str) -> Expr {
+    compile_formula(formula, "day", None).unwrap().expr
 }
 
-fn expected() -> Json {
-    serde_json::from_str(&fs::read_to_string(fixture().join("expected.json")).unwrap()).unwrap()
+fn panel(store: &Store) -> Panel<'_> {
+    Panel::load(store, Load::default()).unwrap()
 }
 
-fn strings(found: &Json) -> Vec<String> {
-    found
-        .as_array()
-        .unwrap()
+/// The values of one stock, day by day.
+fn column(expr: &Expr, panel: &Panel, col: usize) -> Vec<f64> {
+    let grid = evaluate(expr, panel, &HashMap::new()).unwrap();
+    grid.view().column(col).to_vec()
+}
+
+fn same(what: &str, found: &[f64], expected: &[f64]) {
+    let near = |(a, b): (&f64, &f64)| a == b || (a.is_nan() && b.is_nan()) || (a - b).abs() <= 1e-12 * b.abs().max(1.0);
+    assert!(
+        found.len() == expected.len() && found.iter().zip(expected).all(near),
+        "{what}: {found:?}, not {expected:?}"
+    );
+}
+
+/// Eight days: the first stock has no bar on the sixth, which no window counts.
+const CLOSES: [[f64; 8]; 3] = [
+    [10.0, 11.0, 12.0, 11.0, 13.0, N, 14.0, 12.0],
+    [20.0, 11.0, 14.0, 11.0, 13.0, 9.0, 14.0, 18.0],
+    [15.0, 2.0, 16.0, 11.0, 7.0, 9.0, 11.0, 15.0],
+];
+
+fn eight_days() -> Home {
+    let codes = ["000001.SZ", "000002.SZ", "000003.SZ"];
+    let stocks = codes
         .iter()
-        .map(|v| v.as_str().unwrap().to_string())
-        .collect()
+        .zip(&CLOSES)
+        .map(|(code, closes)| Stock::new(code, "甲", closes));
+    Home::new(weekdays("2026-01-05", 8), stocks.collect())
 }
 
-/// Loads a panel as load_panel(**load) does.
-fn load<'s>(store: &'s Store, load: &Json) -> Result<Panel<'s>, PanelError> {
-    let day = |found: &Json| found.as_str().map(|text| parse_iso(text).unwrap());
-    let codes = load.get("codes").map(strings);
-    let exclude = load.get("exclude").map(strings).unwrap_or_default();
-    let exclude: Vec<&str> = exclude.iter().map(String::as_str).collect();
-    let load = Load {
-        start: day(&load["start"]),
-        end: day(&load["end"]),
-        codes: codes.as_deref(),
-        exclude: &exclude,
-        after: day(&load["after"]),
-    };
-    Panel::load(store, load)
-}
+/// Each operator on the first stock's closes.
+const OPERATORS: &[(&str, [f64; 8])] = &[
+    ("REF(C,1)", [N, 10.0, 11.0, 12.0, 11.0, N, 13.0, 14.0]),
+    ("REF(C,0)", CLOSES[0]),
+    ("MA(C,3)", [N, N, 11.0, 34.0 / 3.0, 12.0, N, 38.0 / 3.0, 13.0]),
+    ("EMA(C,3)", [10.0, 10.5, 11.25, 11.125, 12.0625, N, 13.03125, 12.515625]),
+    // a third of today's and two of yesterday's
+    (
+        "SMA(C,3,1)",
+        [
+            10.0,
+            31.0 / 3.0,
+            98.0 / 9.0,
+            295.0 / 27.0,
+            941.0 / 81.0,
+            N,
+            3016.0 / 243.0,
+            8948.0 / 729.0,
+        ],
+    ),
+    // 1, 2 and 3 sixths, today's the most
+    (
+        "WMA(C,3)",
+        [N, N, 68.0 / 6.0, 68.0 / 6.0, 73.0 / 6.0, N, 79.0 / 6.0, 77.0 / 6.0],
+    ),
+    ("SUM(C,2)", [N, 21.0, 23.0, 23.0, 24.0, N, 27.0, 26.0]),
+    ("SUM(C,0)", [10.0, 21.0, 33.0, 44.0, 57.0, N, 71.0, 83.0]),
+    ("HHV(C,3)", [N, N, 12.0, 12.0, 13.0, N, 14.0, 14.0]),
+    ("LLV(C,3)", [N, N, 10.0, 11.0, 11.0, N, 11.0, 12.0]),
+    ("HHVBARS(C,3)", [N, N, 0.0, 1.0, 0.0, N, 0.0, 1.0]),
+    ("LLVBARS(C,3)", [N, N, 2.0, 0.0, 1.0, N, 2.0, 0.0]), // of two equal lows the later
+    // the squares of the deviations add up to 2, 2/3, 2, 14/3 and 2
+    ("STD(C,3)*STD(C,3)", [N, N, 1.0, 1.0 / 3.0, 1.0, N, 7.0 / 3.0, 1.0]),
+    (
+        "STDP(C,3)*STDP(C,3)",
+        [N, N, 2.0 / 3.0, 2.0 / 9.0, 2.0 / 3.0, N, 14.0 / 9.0, 2.0 / 3.0],
+    ),
+    (
+        "AVEDEV(C,3)",
+        [N, N, 2.0 / 3.0, 4.0 / 9.0, 2.0 / 3.0, N, 10.0 / 9.0, 2.0 / 3.0],
+    ),
+    ("SLOPE(C,3)", [N, N, 1.0, 0.0, 0.5, N, 1.5, -0.5]),
+    ("COUNT(C>11,3)", [N, N, 1.0, 1.0, 2.0, N, 2.0, 3.0]),
+    ("EVERY(C>10,2)", [N, 0.0, 1.0, 1.0, 1.0, N, 1.0, 1.0]),
+    ("EXIST(C>12,2)", [N, 0.0, 0.0, 0.0, 1.0, N, 1.0, 1.0]),
+    ("TS_RANK(C,3)", [N, N, 1.0, 0.5, 1.0, N, 1.0, 1.0 / 3.0]),
+    ("CORR(C,20-C,3)", [N, N, -1.0, -1.0, -1.0, N, -1.0, -1.0]),
+    ("CROSS(C,11.5)", [0.0, 0.0, 1.0, 0.0, 1.0, N, 0.0, 0.0]),
+    ("BARSLAST(C>11)", [N, N, 0.0, 1.0, 0.0, N, 0.0, 0.0]),
+    ("BARSCOUNT(C)", [1.0, 2.0, 3.0, 4.0, 5.0, N, 6.0, 7.0]),
+    ("VALUEWHEN(C>11,C)", [N, N, 12.0, 12.0, 13.0, N, 14.0, 12.0]),
+    ("C>11", [0.0, 0.0, 1.0, 0.0, 1.0, N, 1.0, 1.0]),
+    ("C>=11", [0.0, 1.0, 1.0, 1.0, 1.0, N, 1.0, 1.0]),
+    ("C<11", [1.0, 0.0, 0.0, 0.0, 0.0, N, 0.0, 0.0]),
+    ("C<=11", [1.0, 1.0, 0.0, 1.0, 0.0, N, 0.0, 0.0]),
+    ("C=11", [0.0, 1.0, 0.0, 1.0, 0.0, N, 0.0, 0.0]),
+    ("C>10 AND C<13", [0.0, 1.0, 1.0, 1.0, 0.0, N, 0.0, 1.0]),
+    ("C<11 OR C>12", [1.0, 0.0, 0.0, 0.0, 1.0, N, 1.0, 0.0]),
+    ("NOT(C>11)", [1.0, 1.0, 0.0, 1.0, 0.0, N, 0.0, 0.0]),
+    ("IF(C>11,C,-1)", [-1.0, -1.0, 12.0, -1.0, 13.0, N, 14.0, 12.0]),
+    ("BETWEEN(C,12,11)", [0.0, 1.0, 1.0, 1.0, 0.0, N, 0.0, 1.0]),
+    ("MAX(C,11.5)", [11.5, 11.5, 12.0, 11.5, 13.0, N, 14.0, 12.0]),
+    ("MIN(C,11.5)", [10.0, 11.0, 11.5, 11.0, 11.5, N, 11.5, 11.5]),
+    ("ABS(C-12)", [2.0, 1.0, 0.0, 1.0, 1.0, N, 2.0, 0.0]),
+    ("C/(C-12)", [-5.0, -11.0, N, -11.0, 13.0, N, 7.0, N]), // nothing is divided by 0
+    ("LN(C/11)*0+C", [10.0, 11.0, 12.0, 11.0, 13.0, N, 14.0, 12.0]),
+    ("LN(C-11)*0", [N, N, 0.0, N, 0.0, N, 0.0, 0.0]), // only a positive number has a logarithm
+    ("C+1", [11.0, 12.0, 13.0, 12.0, 14.0, N, 15.0, 13.0]),
+    ("C*2-C", CLOSES[0]),
+    // among the stocks with a bar on the day: the lowest is the first, equal ones share their ranks
+    ("CS_RANK(C)", [1.0, 2.5, 1.0, 2.0, 2.5, N, 2.5, 1.0]),
+    (
+        "CS_PCT(C)",
+        [
+            1.0 / 3.0,
+            2.5 / 3.0,
+            1.0 / 3.0,
+            2.0 / 3.0,
+            2.5 / 3.0,
+            N,
+            2.5 / 3.0,
+            1.0 / 3.0,
+        ],
+    ),
+    ("CS_DEMEAN(C)", [-5.0, 3.0, -2.0, 0.0, 2.0, N, 1.0, -3.0]),
+    // no spread, no score; the variance of 11, 11 and 2 is 18, that of 13, 13 and 7 is 8
+    ("CS_ZSCORE(C)*CS_ZSCORE(C)", [1.5, 0.5, 1.5, N, 0.5, N, 0.5, 1.5]),
+];
 
-fn expr(form: &Json) -> Expr {
-    from_form(&decode(form)).expect("the fixture holds trees Python reads")
-}
-
-/// Named expressions as the fixture gives them, [[name, form]...], in their order.
-fn named_exprs(pairs: &Json) -> Vec<(String, Expr)> {
-    let pairs = pairs.as_array().unwrap().iter();
-    pairs
-        .map(|pair| (pair[0].as_str().unwrap().to_string(), expr(&pair[1])))
-        .collect()
-}
-
-/// A seed as the fixture gives it ([[seeded form, form of its grid]...]): each seeded form's key with that grid.
-fn seeded<'p>(panel: &'p Panel, pairs: &Json) -> HashMap<String, Grid<'p>> {
-    let pairs = pairs.as_array().into_iter().flatten();
-    let grid = |form| evaluate(&expr(form), panel, &HashMap::new()).unwrap();
-    pairs.map(|pair| (expr(&pair[0]).key(), grid(&pair[1]))).collect()
-}
-
-/// sha256 of the cells column by column, as little-endian float64 (tools.app_export.fixture.digest).
-fn digest(grid: &Grid) -> String {
-    let bytes: Vec<u8> = grid.column_major().iter().flat_map(|v| v.to_le_bytes()).collect();
-    sha256_hex(&bytes)
-}
-
-/// A float64 .npy file's cells, column by column.
-fn npy(path: &Path) -> Vec<f64> {
-    let bytes = fs::read(path).unwrap();
-    let header = u16::from_le_bytes([bytes[8], bytes[9]]) as usize;
-    let text = std::str::from_utf8(&bytes[10..10 + header]).unwrap();
-    assert!(
-        text.contains("'<f8'") && text.contains("'fortran_order': True"),
-        "{text}"
-    );
-    let (cells, _) = bytes[10 + header..].as_chunks::<8>();
-    cells.iter().map(|&cell| f64::from_le_bytes(cell)).collect()
-}
-
-/// Ordered distance between two floats in last-place units; NaN only near NaN.
-fn ulps(a: f64, b: f64) -> u64 {
-    if a.is_nan() || b.is_nan() {
-        return if a.is_nan() && b.is_nan() { 0 } else { u64::MAX };
+#[test]
+fn every_operator_gives_what_it_says() {
+    let (_folder, store) = stored(&eight_days(), "operators");
+    let panel = panel(&store);
+    let mut seen = BTreeSet::new();
+    for (formula, expected) in OPERATORS {
+        let expr = tree(formula);
+        same(formula, &column(&expr, &panel, 0), expected);
+        operators(&expr, &mut seen);
     }
-    let key = |x: f64| {
-        let bits = x.to_bits() as i64;
-        if bits < 0 { i64::MIN - bits } else { bits }
-    };
-    key(a).abs_diff(key(b))
-}
-
-/// Why grid is not the fixture's result, or None.
-fn mismatch(grid: &Grid, result: &Json) -> Option<String> {
-    let shape = grid.shape();
-    if [shape.0, shape.1]
-        != [
-            result["shape"][0].as_u64().unwrap() as usize,
-            result["shape"][1].as_u64().unwrap() as usize,
-        ]
-    {
-        return Some(format!("shape {shape:?}, not {}", result["shape"]));
-    }
-    if digest(grid) == result["sha256"].as_str().unwrap() {
-        return None;
-    }
-    let Some(file) = result["npy"].as_str() else {
-        return Some("other cells".into());
-    };
-    let python = npy(&fixture().join("ln").join(file));
-    let off = grid
-        .column_major()
+    let without: Vec<&str> = vocab::OPERATORS
         .iter()
-        .zip(&python)
-        .filter(|&(&a, &b)| ulps(a, b) > LIBM_ULPS)
-        .count();
-    (off > 0).then(|| format!("{off} cells more than {LIBM_ULPS} ulp from Python's"))
+        .map(|(name, ..)| *name)
+        .filter(|name| !seen.contains(name))
+        .collect();
+    assert!(without.is_empty(), "no example of {without:?}");
 }
 
-#[test]
-fn every_expression_alone_gets_python_s_grid() {
-    let copy = Scratch::of(&fixture().join("data"), "singles");
-    let store = Store::open(&copy.0).unwrap();
-    let mut failed = Vec::new();
-    for case in expected()["panels"].as_array().unwrap() {
-        let panel = load(&store, &case["load"]).unwrap();
-        for single in case["singles"].as_array().unwrap() {
-            let found = evaluate(&expr(&single["form"]), &panel, &HashMap::new()).unwrap();
-            if let Some(why) = mismatch(&found, single) {
-                failed.push(format!("{}: {:?}: {why}", case["name"], decode(&single["form"])));
-            }
-        }
-    }
-    assert!(failed.is_empty(), "{} differ:\n{}", failed.len(), failed.join("\n"));
-}
-
-#[test]
-fn roots_sharing_subtrees_and_seeds_get_python_s_grids() {
-    let copy = Scratch::of(&fixture().join("data"), "roots");
-    let store = Store::open(&copy.0).unwrap();
-    for case in expected()["panels"].as_array().unwrap() {
-        let panel = load(&store, &case["load"]).unwrap();
-        for roots in case["roots"].as_array().unwrap() {
-            let exprs = named_exprs(&roots["roots"]);
-            let named: Vec<(&str, &Expr)> = exprs.iter().map(|(name, e)| (name.as_str(), e)).collect();
-            let found = evaluate_all(&named, &panel, &seeded(&panel, &roots["seed"])).unwrap();
-            let names: Vec<&str> = found.iter().map(|(name, _)| name.as_str()).collect();
-            assert_eq!(
-                names,
-                named.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
-                "in the order given"
-            );
-            for (name, grid) in &found {
-                let why = mismatch(grid, &roots["results"][name]);
-                assert!(why.is_none(), "{}: {} {name}: {why:?}", case["name"], roots["roots"]);
+fn operators(expr: &Expr, seen: &mut BTreeSet<&'static str>) {
+    if let Node::Op { name, args, .. } = expr.node() {
+        seen.insert(name);
+        for arg in args {
+            if let Arg::Expr(child) = arg {
+                operators(child, seen);
             }
         }
     }
 }
 
-#[test]
-fn the_fixture_covers_every_operator_field_period_and_excluded_panel() {
-    let expected = expected();
-    let panels = expected["panels"].as_array().unwrap();
-    let mut ops = BTreeSet::new();
-    let mut leaves = BTreeSet::new();
-    for single in panels[0]["singles"].as_array().unwrap() {
-        collect(&expr(&single["form"]), &mut ops, &mut leaves);
-    }
-    let vocabulary: BTreeSet<String> = vocab::OPERATORS.iter().map(|(name, ..)| name.to_string()).collect();
-    assert!(
-        vocabulary.is_subset(&ops),
-        "missing {:?}",
-        vocabulary.difference(&ops).collect::<Vec<_>>()
-    );
-    assert!(ops.contains("WEEK") && ops.contains("MONTH"));
-    for name in vocab::field_names() {
-        assert!(leaves.contains(&name), "{name}");
-    }
-    assert!(leaves.contains("CODES"));
-    assert!(
-        panels
-            .iter()
-            .any(|p| p["load"]["exclude"].as_array().is_some_and(|levels| levels.len() == 3))
-    );
+/// A main-board stock with every kind of close, without a bar on the fifth day, its factor 2 from the third; and an ST
+/// stock of another board and exchange, listed on the second. The first is a member of the index on two days only.
+fn fields_home() -> Home {
+    let first = Stock {
+        listed_before: 100,
+        factors: vec![(0, 1.0), (2, 2.0)],
+        ..Stock::new("000001.SZ", "甲", &[10.0, 11.0, 11.0, 9.9, N])
+    };
+    let second = Stock {
+        spread: 0.5,
+        board: "star",
+        st: true,
+        volume: 300,
+        ..Stock::new("688001.SH", "ST乙", &[N, 20.0, 22.0, 21.0, 20.0])
+    };
+    let mut home = Home::new(weekdays("2026-01-05", 5), vec![first, second]);
+    home.members = vec![("399300.SZ", "000001.SZ", 1, 2)];
+    home
 }
 
-fn collect(expr: &Expr, ops: &mut BTreeSet<String>, leaves: &mut BTreeSet<String>) {
-    match expr.node() {
-        wq_core::expr::Node::Field { name, .. } => {
-            leaves.insert(name.clone());
-        }
-        wq_core::expr::Node::Codes(_) => {
-            leaves.insert("CODES".into());
-        }
-        wq_core::expr::Node::Op { name, args, .. } => {
-            ops.insert(name.to_string());
-            for arg in args {
-                if let wq_core::expr::Arg::Expr(child) = arg {
-                    collect(child, ops, leaves);
-                }
-            }
-        }
+/// Each field's values for the two stocks.
+const FIELDS: &[(&str, [f64; 5], [f64; 5])] = &[
+    ("open", [10.0, 11.0, 11.0, 9.9, N], [N, 19.5, 21.5, 20.5, 19.5]),
+    ("high", [10.0, 11.0, 11.0, 9.9, N], [N, 21.0, 23.0, 22.0, 21.0]),
+    ("low", [10.0, 11.0, 11.0, 9.9, N], [N, 19.0, 21.0, 20.0, 19.0]),
+    ("close", [10.0, 11.0, 11.0, 9.9, N], [N, 20.0, 22.0, 21.0, 20.0]),
+    ("preclose", [N, 10.0, 11.0, 11.0, N], [N, N, 20.0, 22.0, 21.0]),
+    ("volume", [1e6, 1e6, 1e6, 1e6, N], [N, 300.0, 300.0, 300.0, 300.0]),
+    (
+        "amount",
+        [1e7, 1.1e7, 1.1e7, 9.9e6, N],
+        [N, 6000.0, 6600.0, 6300.0, 6000.0],
+    ),
+    ("adj_open", [10.0, 11.0, 22.0, 19.8, N], [N, 19.5, 21.5, 20.5, 19.5]),
+    ("adj_high", [10.0, 11.0, 22.0, 19.8, N], [N, 21.0, 23.0, 22.0, 21.0]),
+    ("adj_low", [10.0, 11.0, 22.0, 19.8, N], [N, 19.0, 21.0, 20.0, 19.0]),
+    ("adj_close", [10.0, 11.0, 22.0, 19.8, N], [N, 20.0, 22.0, 21.0, 20.0]),
+    ("adj_preclose", [N, 10.0, 22.0, 22.0, N], [N, N, 20.0, 22.0, 21.0]),
+    ("factor", [1.0, 1.0, 2.0, 2.0, N], [N, 1.0, 1.0, 1.0, 1.0]),
+    ("limit_up_price", [N, 11.0, 12.1, 12.1, N], [N, N, 22.0, 24.2, 23.1]),
+    ("limit_down_price", [N, 9.0, 9.9, 9.9, N], [N, N, 18.0, 19.8, 18.9]),
+    ("limit_up", [0.0, 1.0, 0.0, 0.0, N], [N, 0.0, 1.0, 0.0, 0.0]),
+    ("limit_down", [0.0, 0.0, 0.0, 1.0, N], [N, 0.0, 0.0, 0.0, 0.0]),
+    ("limit_locked", [0.0, 1.0, 0.0, 1.0, N], [N, 0.0, 0.0, 0.0, 0.0]),
+    ("limit_known", [0.0, 1.0, 1.0, 1.0, N], [N, 0.0, 1.0, 1.0, 1.0]),
+    ("st", [0.0, 0.0, 0.0, 0.0, N], [N, 1.0, 1.0, 1.0, 1.0]),
+    ("st_known", [1.0, 1.0, 1.0, 1.0, N], [N, 1.0, 1.0, 1.0, 1.0]),
+    ("list_days", [101.0, 102.0, 103.0, 104.0, N], [N, 1.0, 2.0, 3.0, 4.0]),
+    ("delisting", [0.0, 0.0, 0.0, 0.0, N], [N, 0.0, 0.0, 0.0, 0.0]),
+    ("board@main", [1.0, 1.0, 1.0, 1.0, N], [N, 0.0, 0.0, 0.0, 0.0]),
+    ("board@star", [0.0, 0.0, 0.0, 0.0, N], [N, 1.0, 1.0, 1.0, 1.0]),
+    ("exchange@SZ", [1.0, 1.0, 1.0, 1.0, N], [N, 0.0, 0.0, 0.0, 0.0]),
+    // unknown on the days the store has no list of the index
+    ("member@000300.SH", [N, 1.0, 1.0, N, N], [N, 0.0, 0.0, N, N]),
+    ("member@000905.SH", [N, N, N, N, N], [N, N, N, N, N]),
+];
+
+#[test]
+fn every_field_reads_its_own_values() {
+    let (_folder, store) = stored(&fields_home(), "fields");
+    let panel = panel(&store);
+    for (name, first, second) in FIELDS {
+        let field = Expr::field(name).unwrap();
+        same(name, &column(&field, &panel, 0), first);
+        same(name, &column(&field, &panel, 1), second);
     }
+    for (name, _) in vocab::FIELDS {
+        assert!(FIELDS.iter().any(|(field, ..)| field == name), "no example of {name}");
+    }
+    let listed = tree("CODES('688001.SH','600000.SH')");
+    same("CODES", &column(&listed, &panel, 0), &[0.0, 0.0, 0.0, 0.0, N]);
+    same("CODES", &column(&listed, &panel, 1), &[N, 1.0, 1.0, 1.0, 1.0]);
+}
+
+/// Two weeks that end one month and begin the next. A week's bar is known from its last day on.
+#[test]
+fn a_week_or_a_month_counts_from_the_day_it_ends() {
+    let closes = [10.0, 11.0, 12.0, 11.0, 13.0, N, 14.0, 12.0, 15.0, 16.0];
+    let stock = Stock::new("000001.SZ", "甲", &closes);
+    let (_folder, store) = stored(&Home::new(weekdays("2026-01-26", 10), vec![stock]), "weeks");
+    let panel = panel(&store);
+    let first = [N, N, N, N, 13.0, N, 13.0, 13.0, 13.0];
+    let and = |last: f64| [&first[..], &[last]].concat();
+    same("WEEK(C)", &column(&tree("WEEK(C)"), &panel, 0), &and(16.0));
+    same("MONTH(C)", &column(&tree("MONTH(C)"), &panel, 0), &and(13.0));
+    let average = column(&tree("WEEK(MA(C,2))"), &panel, 0);
+    same("WEEK(MA(C,2))", &average, &[N, N, N, N, N, N, N, N, N, 14.5]);
+    let above = column(&tree("C>WEEK(C)"), &panel, 0);
+    same("C>WEEK(C)", &above, &[N, N, N, N, 0.0, N, 1.0, 0.0, 1.0, 0.0]);
+}
+
+/// Expressions evaluated together each give what they give alone, under their own names; a value already known is
+/// taken as it is.
+#[test]
+fn expressions_evaluated_together_are_what_each_is_alone() {
+    let (_folder, store) = stored(&eight_days(), "together");
+    let panel = panel(&store);
+    let (average, above) = (tree("MA(C,3)"), tree("C>MA(C,3)"));
+    let named = [("b", &above), ("a", &average)];
+    let found = evaluate_all(&named, &panel, &HashMap::new()).unwrap();
+    let names: Vec<&str> = found.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["b", "a"]);
+    for ((name, expr), (_, grid)) in named.iter().zip(&found) {
+        same(name, &grid.view().column(1).to_vec(), &column(expr, &panel, 1));
+    }
+    let twice = evaluate(&tree("C*2"), &panel, &HashMap::new()).unwrap();
+    let known = HashMap::from([(average.key(), twice)]);
+    let found = evaluate(&above, &panel, &known).unwrap();
+    same("C>C*2", &found.view().column(1).to_vec(), &[0.0; 8]);
 }

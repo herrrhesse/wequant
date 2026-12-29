@@ -250,7 +250,7 @@ impl Serialize for Param {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             Param::Int(n) => serializer.serialize_i64(*n),
-            // beyond 128 bits, which serde_json cannot write: its float (app_only::DIFFERENT_ANSWERS, band_large)
+            // beyond 128 bits, which serde_json cannot write: its float
             Param::Big(digits) => match digits.parse::<i128>() {
                 Ok(n) => serializer.serialize_i128(n),
                 Err(_) => serializer.serialize_f64(digits.parse().expect("an int's digits")),
