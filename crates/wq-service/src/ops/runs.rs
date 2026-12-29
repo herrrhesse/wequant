@@ -29,7 +29,7 @@ pub use self::changes::{runs_delete, runs_export, runs_import, runs_pin};
 use self::diff::json_differences;
 use self::opened::{Opened, order_counts};
 use self::orders::{Decided, Names, positions};
-pub use self::rerun::{data_of, runs_rerun};
+pub use self::rerun::{again, data_of, runs_rerun};
 use crate::Context;
 use crate::error::{closed, usage};
 use crate::library::{self, Library, warning};

@@ -13,7 +13,7 @@ use wq_core::strategy::{
 
 use super::anomalies::{choice, data_anomaly};
 use super::data::{day_of, names_of, open};
-use super::decision::{Asked, Decision, Line, on_day, period_values, verdict, without_holdings};
+use super::decision::{Asked, Decision, Line, on_day, period_values, verdict, way, without_holdings};
 use super::homes::home;
 use super::panel::finite;
 use super::strategies::library;
@@ -40,7 +40,8 @@ pub fn screen(request: ScreenRequest, context: &Context) -> Answer<ScreenResult>
     let names = names_of(&home, &store, store.codes())?;
     let hash = asked.strategy.hash();
     let saved_as = library.saved_as(&hash);
-    on_day(&home, &store, &asked, request.date, |decision| {
+    let go_on = |_: f64| context.is_wanted();
+    on_day(&home, &store, &asked, request.date, way(&go_on), |decision| {
         let (strategy, section) = (&asked.strategy, &decision.section);
         let turned = rejects(strategy, section, 0);
         let mut warnings = decision.warnings(&asked)?;

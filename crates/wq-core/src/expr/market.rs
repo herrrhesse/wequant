@@ -5,6 +5,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rayon::prelude::*;
 use wq_kernels::ndarray::{Array2, ArrayView2, ArrayViewMut2, Axis, ShapeBuilder};
@@ -21,8 +22,8 @@ use crate::panel::Panel;
 /// are slower and take more memory).
 const STOCKS: usize = 8;
 
-/// Whether to go on; asked before each few stocks.
-pub type GoOn<'a> = &'a (dyn Fn() -> bool + Sync);
+/// Whether to go on; asked before each few stocks, with the part of the work that is done, from 0 to 1.
+pub type GoOn<'a> = &'a (dyn Fn(f64) -> bool + Sync);
 
 /// An expression, the panel's rows its values are kept on, and whether they are kept as verdicts.
 #[derive(Clone, Copy, Debug)]
@@ -56,7 +57,8 @@ pub fn evaluate_market(
     if !missing.is_empty() {
         let asked: Vec<Ask> = missing.iter().map(|&k| asks[k]).collect();
         let ranks = Rankings::of(&asked, panel, go_on)?;
-        for (k, cells) in missing.into_iter().zip(ranks.pass(&asked, panel, go_on)?) {
+        let last = ranks.pass(&asked, panel, &ranks.after(ranks.layers, go_on))?;
+        for (k, cells) in missing.into_iter().zip(last) {
             let cells = Arc::new(cells);
             if let Some(cache) = cache {
                 cache.put(&key(&asks[k]), Arc::clone(&cells));
@@ -72,7 +74,11 @@ pub fn evaluate_market(
 
 /// Every ranking some expressions hold, computed among all stocks of a panel.
 #[derive(Default)]
-pub struct Rankings(HashMap<String, Ranks>);
+pub struct Rankings {
+    by_key: HashMap<String, Ranks>,
+    /// The most rankings that lie one inside the other: each takes a pass over the stocks, and what reads them one more.
+    layers: usize,
+}
 
 /// A ranking's values on some of the panel's rows, or on every row.
 struct Ranks {
@@ -95,10 +101,15 @@ impl Rankings {
         let mut wanted = HashMap::new();
         let layers = asks.iter().map(|ask| collect(ask.expr, Some(ask.rows), &mut wanted));
         let layers = layers.max().unwrap_or(0);
-        let (days, mut found) = (panel.dates().len(), Rankings::default());
+        let days = panel.dates().len();
+        let mut found = Rankings {
+            layers,
+            ..Rankings::default()
+        };
         let every: Vec<usize> = (0..days).collect();
-        for layer in 1..=layers {
-            let layer: Vec<(&String, &Ranking)> = wanted.iter().filter(|(_, r)| r.layer == layer).collect();
+        for layer_done in 0..layers {
+            let inside = wanted.iter().filter(|(_, r)| r.layer == layer_done + 1);
+            let layer: Vec<(&String, &Ranking)> = inside.collect();
             let rows: Vec<Option<Vec<usize>>> = layer
                 .iter()
                 .map(|(_, r)| r.rows.as_ref().map(|rows| rows.iter().copied().collect()))
@@ -112,12 +123,12 @@ impl Rankings {
                     verdicts: false,
                 })
                 .collect();
-            let values = found.pass(&asks, panel, go_on)?;
+            let values = found.pass(&asks, panel, &found.after(layer_done, go_on))?;
             let keys: Vec<(String, &'static str)> = layer.iter().map(|(key, r)| ((*key).clone(), r.op)).collect();
             for (((key, op), rows), cells) in keys.into_iter().zip(rows).zip(values) {
                 let ranked = Operand::Grid(Grid::Computed(Arc::new(cells.numbers())));
                 let values = apply(op, &[ranked])?;
-                found.0.insert(key, Ranks { days, rows, values });
+                found.by_key.insert(key, Ranks { days, rows, values });
             }
         }
         Ok(found)
@@ -125,10 +136,16 @@ impl Rankings {
 
     /// The rankings of some of the stocks, as evaluate_all takes them.
     pub fn seed(&self, cols: Range<usize>) -> HashMap<String, Grid<'static>> {
-        let seeds = self.0.iter();
+        let seeds = self.by_key.iter();
         seeds
             .map(|(key, ranks)| (key.clone(), ranks.of(cols.clone())))
             .collect()
+    }
+
+    /// go_on for one of the passes, after so many.
+    fn after<'g>(&self, passes: usize, go_on: GoOn<'g>) -> impl Fn(f64) -> bool + Sync + use<'g> {
+        let (before, all) = (passes as f64, (self.layers + 1) as f64);
+        move |done| go_on((before + done) / all)
     }
 
     /// The asks' values, their rankings being these.
@@ -143,8 +160,9 @@ impl Rankings {
                 batch.push(part);
             }
         }
+        let (begun, all) = (AtomicUsize::new(0), batches.len() as f64);
         batches.into_par_iter().enumerate().try_for_each(|(k, parts)| {
-            if !go_on() {
+            if !go_on(begun.fetch_add(1, Ordering::Relaxed) as f64 / all) {
                 return Err(EvalError::Stopped);
             }
             let cols = k * STOCKS..stocks.min((k + 1) * STOCKS);

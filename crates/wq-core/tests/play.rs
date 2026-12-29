@@ -14,7 +14,7 @@ use wq_store::Store;
 
 const WAY: Way = Way {
     cache: None,
-    go_on: &|| true,
+    go_on: &|_| true,
 };
 
 /// Two weeks and a day from Monday 5 January 2026.

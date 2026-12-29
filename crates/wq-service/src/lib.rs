@@ -37,6 +37,7 @@ pub mod validate;
 use std::hash::{BuildHasher, RandomState};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use error::usage;
 pub use models::{ErrorBody, ErrorDetail};
@@ -67,6 +68,16 @@ pub struct Context {
     pub jobs: Option<Arc<jobs::Queue>>,
     /// The job this call runs as; the default is none.
     pub progress: jobs::Progress,
+    /// Set by the caller once it does not wait for the answer any more: a screen or an explanation then ends with
+    /// INTERRUPTED. What writes does not look at it.
+    pub unwanted: Option<Arc<AtomicBool>>,
+}
+
+impl Context {
+    pub(crate) fn is_wanted(&self) -> bool {
+        let unwanted = self.unwanted.as_ref();
+        !unwanted.is_some_and(|unwanted| unwanted.load(Ordering::Relaxed))
+    }
 }
 
 /// The time and the new ids a write takes from outside; a test gives its own.

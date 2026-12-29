@@ -4,13 +4,15 @@
 mod common;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use common::home::{Home, Stock, market, weekdays};
 use common::{call, detail, folder};
 use serde_json::{Value, json};
-use wq_service::Context;
 use wq_service::jobs::Queue;
+use wq_service::{Context, events};
 use wq_store::{RecordFile, record_bytes};
 
 struct App(Context);
@@ -221,6 +223,7 @@ fn a_run_that_cannot_be_computed_again_is_not_offered_and_says_why() {
     ];
     for (name, change, code) in changes {
         let app = App::on(&two(), &format!("backtest-no-rerun-{name}"));
+        let app = with_jobs(app, &format!("backtest-no-rerun-{name}-queue"));
         let id = app.ask("backtest", json!({"strategy": best()}))["run_id"].clone();
         app.change(&id, "run.json", |run| {
             change(run);
@@ -244,6 +247,10 @@ fn a_run_that_cannot_be_computed_again_is_not_offered_and_says_why() {
         let refused = app.ask("runs_rerun", json!({"id": changed["id"]}));
         assert_eq!(detail(&refused).0, code, "{name}");
         assert!(!detail(&refused).2.is_empty(), "{name}: no hint");
+        let start = json!({"kind": "runs_rerun", "request": {"id": changed["id"]}});
+        let refused = app.ask("jobs_start", start);
+        let (found, at, _) = detail(&refused);
+        assert_eq!((found, at), (code, &json!(["request", "id"])));
     }
 }
 
@@ -373,35 +380,75 @@ fn an_explanation_of_a_run_says_what_the_run_did() {
     );
 }
 
-/// As the page does it: started, followed to its end, and its result read. The data folder is a copy nobody has used:
-/// from now on it holds a run, so no later copy may go over it.
-#[test]
-fn a_backtest_runs_as_a_job() {
-    let mut app = App::on(&market("2026-01-05", 60, 40, 3), "backtest-job");
-    let settings = folder("backtest-job-queue").join("settings.json");
+/// An app with a queue of jobs of its own.
+fn with_jobs(mut app: App, test: &str) -> App {
+    let settings = folder(test).join("settings.json");
     app.0.jobs = Some(Queue::beside(&settings));
-    let unused = app.0.home.as_ref().unwrap().join(wq_store::relocate::MARK);
-    std::fs::write(&unused, "{}").unwrap();
-    let started = app.ask(
-        "jobs_start",
-        json!({"kind": "backtest", "request": {"strategy": ruled()}}),
-    );
-    let id = &started["id"];
+    app
+}
+
+/// A job started and followed to its end, as the page does it.
+fn finished(app: &App, kind: &str, request: Value) -> Value {
+    let started = app.ask("jobs_start", json!({"kind": kind, "request": request}));
     let until = Instant::now() + Duration::from_secs(60);
-    let done = loop {
-        let job = app.ask("jobs_show", json!({"id": id}));
+    loop {
+        let job = app.ask("jobs_show", json!({"id": started["id"]}));
         if !["queued", "running"].contains(&job["state"].as_str().unwrap()) {
-            break job;
+            return job;
         }
         assert!(Instant::now() < until, "{job}");
         std::thread::sleep(Duration::from_millis(20));
-    };
+    }
+}
+
+/// The data folder is a copy nobody has used: from the backtest on it holds a run, so no later copy may go over it.
+#[test]
+fn a_backtest_and_the_same_again_run_as_jobs() {
+    let app = App::on(&market("2026-01-05", 60, 40, 3), "backtest-job");
+    let app = with_jobs(app, "backtest-job-queue");
+    let unused = app.0.home.as_ref().unwrap().join(wq_store::relocate::MARK);
+    std::fs::write(&unused, "{}").unwrap();
+    let (heard, cancels) = (Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicBool::new(false)));
+    let (hears, stops, context) = (heard.clone(), cancels.clone(), app.0.clone());
+    events::listen(Box::new(move |job| {
+        hears.lock().unwrap().push((job.id, job.stage.clone(), job.fraction));
+        if job.stage == "signals" && stops.load(Ordering::Relaxed) {
+            call(&context, "jobs_cancel", &json!({"id": job.id}));
+        }
+    }));
+    let backtest = finished(&app, "backtest", json!({"strategy": ruled()}));
+    assert_eq!((&backtest["state"], unused.exists()), (&json!("succeeded"), false));
+    let result = app.ask("jobs_result", json!({"id": backtest["id"]}));
+    let run = json!({"id": result["run_id"]});
+    assert_eq!(app.ask("runs_show", run.clone())["id"], run["id"], "{result}");
+    let again = finished(&app, "runs_rerun", run.clone());
     assert_eq!(
-        (&done["state"], unused.exists()),
-        (&json!("succeeded"), false),
-        "{done}"
+        app.ask("jobs_result", json!({"id": again["id"]}))["identical"],
+        true,
+        "{again}"
     );
-    let result = app.ask("jobs_result", json!({"id": id}));
-    let run = &result["run_id"];
-    assert_eq!(app.ask("runs_show", json!({"id": run}))["id"], *run, "{result}");
+    for job in [&backtest, &again] {
+        let heard = heard.lock().unwrap();
+        let own: Vec<_> = heard.iter().filter(|(id, ..)| job["id"] == *id).collect();
+        let mut stages: Vec<&str> = own.iter().map(|(_, stage, _)| stage.as_str()).collect();
+        stages.dedup();
+        assert_eq!(stages, ["queued", "start", "signals", "backtest", "done"]);
+        assert!(own.is_sorted_by_key(|(.., fraction)| *fraction), "{own:?}");
+    }
+    let kept = std::fs::read(app.run_file(&run["id"])).unwrap();
+    cancels.store(true, Ordering::Relaxed);
+    assert_eq!(finished(&app, "runs_rerun", run.clone())["state"], "cancelled");
+    events::stop_listening();
+    assert_eq!(std::fs::read(app.run_file(&run["id"])).unwrap(), kept);
+}
+
+/// The page sets it once the user has changed the strategy: nobody waits for the first answer.
+#[test]
+fn a_screen_nobody_waits_for_ends() {
+    let mut app = App::on(&market("2026-01-05", 60, 40, 5), "screen-unwanted");
+    let request = json!({"strategy": ruled(), "simulate": {}});
+    app.0.unwanted = Some(Arc::new(AtomicBool::new(true)));
+    assert_eq!(app.ask("screen", request.clone())["name"], "INTERRUPTED");
+    app.0.unwanted = Some(Arc::default());
+    assert!(!list(&app.ask("screen", request), "rows").is_empty());
 }

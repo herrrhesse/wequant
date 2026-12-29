@@ -2,6 +2,7 @@
 
 use std::env::consts::{ARCH, OS};
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 
 use wq_core::account::AccountError;
 use wq_core::analytics::metrics_json;
@@ -35,6 +36,11 @@ use crate::types::{Loc, Param, Params};
 const NO_RULE: &str = "这段日子里有股票的交易单位或者费率规则不知道，算不出成交：请把开始日期往后改";
 const OVERFLOW: &str = "回测里的金额大到没法精确计算了：请减少初始资金，或者把回测的时间改短";
 
+/// The part of a backtest's time its signals count for in its progress.
+const SIGNALS: f64 = 0.4;
+/// The least step of them that is reported.
+const STEP: f64 = 0.01;
+
 /// A backtest to play on an open version of home's data.
 pub struct Play<'a> {
     pub home: &'a Path,
@@ -48,7 +54,18 @@ impl Play<'_> {
     /// Plays it as the job of context: the run's record, which is not saved.
     pub fn record(&self, context: &Context) -> Answer<Record> {
         let progress = &context.progress;
-        let goes_on = || progress.check().is_ok();
+        let told = Mutex::new(-STEP);
+        // called from several threads, whose steps may come out of order
+        let goes_on = |done: f64| {
+            let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
+            if done >= *told + STEP {
+                *told = done;
+                progress.report("signals", SIGNALS * done, Params::new());
+            }
+            drop(told);
+            progress.check().is_ok()
+        };
+        goes_on(0.0);
         let way = Way {
             cache: None, // a run's values of every day would push out all that the screens keep
             go_on: &goes_on,
@@ -61,8 +78,9 @@ impl Play<'_> {
                 ("equity", Param::Float(at.equity)),
             ];
             let params = params.map(|(name, value)| (name.to_string(), Some(value)));
-            progress.report("backtest", at.done as f64 / at.total as f64, Params::from(params));
-            goes_on()
+            let done = SIGNALS + (1.0 - SIGNALS) * at.done as f64 / at.total as f64;
+            progress.report("backtest", done, Params::from(params));
+            progress.check().is_ok()
         };
         self.with(way, |ready| Ok(self.recorded(ready, ready.whole(&mut heard)?, context)))?
     }
