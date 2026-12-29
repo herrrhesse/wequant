@@ -53,8 +53,11 @@ impl Setup {
     }
 }
 
+/// Waits long: a process has one login at a time (SessionLock), so a file's tests wait for each other, on Windows for a
+/// minute. The failure names the caller's line.
+#[track_caller]
 pub fn waited(done: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(300);
     while !done() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(10));
