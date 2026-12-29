@@ -5,6 +5,7 @@
 // (the backend keeps what it fetched and carries on when started again); going back from an import stops it with
 // nothing written. The backend remembers the step, so a closed browser comes back where it was.
 import { useQueryClient } from "@tanstack/react-query";
+import { askAgain } from "../../api/again";
 import { useEffect, useRef, useState } from "react";
 import { useOffered } from "../../api/app";
 import { unread, useCall, useCallMutation } from "../../api/client";
@@ -184,8 +185,8 @@ function Wizard({ status, named, imports }: { status: SetupStatus; named: string
     if (!job || !finished(job) || handled.current === job.id) return;
     if (job.state === "succeeded" && !(result.data || result.error)) return;
     handled.current = job.id;
-    void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "jobs_result" && q.queryKey[0] !== "setup_status" });
-    const asked = client.invalidateQueries({ queryKey: ["setup_status"] });
+    void askAgain(client, { predicate: (q) => q.queryKey[0] !== "jobs_result" && q.queryKey[0] !== "setup_status" });
+    const asked = askAgain(client, { queryKey: ["setup_status"] });
     if (job.state !== "succeeded") return;
     const here = job.kind === "data_build" && step === "build";
     if (!result.data) {
