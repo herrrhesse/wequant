@@ -155,7 +155,7 @@ test.describe("no stand-in", () => {
     const before = contents(data);
     const { url } = await open();
     await start(page, url, fresh);
-    await expect(page.getByRole("alert")).toContainText("这是开发版，不连接 BaoStock，没法下载数据");
+    await expect(page.getByRole("alert")).toContainText("这个试用版不连接 BaoStock，没法下载数据");
     await expect(building(page)).toHaveCount(0);
     await expect(page.getByRole("button", { name: "再试一次" })).toBeEnabled();
     expect(Object.keys(contents(fresh)).filter((path) => path.startsWith(join(fresh, "raw")))).toEqual([]);

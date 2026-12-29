@@ -354,7 +354,8 @@ test.describe("refused, or not to be read", () => {
     const bar = page.getByRole("region", { name: "数据状态" });
     await expect(bar.getByRole("alert")).toContainText(BROKEN);
     await bar.getByRole("link", { name: "退回到留着的一版 ›" }).click();
-    await expect.poll(async () => (await card(page).boundingBox())!.y).toBeLessThan(50); // brought to the top of the window
+    await expect(card(page).getByRole("heading")).toBeInViewport();
+    await expect(page.getByRole("main").getByRole("alert")).toHaveCount(1); // and nothing else of the page says it again
     await expect(row(page, NOW).locator(".tag")).toHaveText(["正在使用", "读不出来"]);
     await expect(row(page, NOW).locator("span.small")).toHaveText([
       "2006-01-04 至 2026-12-23 · 沪深300 + 中证500 · 1,412 只",

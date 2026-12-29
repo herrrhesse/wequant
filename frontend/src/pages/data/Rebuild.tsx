@@ -1,6 +1,6 @@
 // 重建 manifest.json in the desktop app, where only that file is gone or damaged: which version would be in use, what the
 // others are kept for and what would be lost, all as the backend finds it; made only once the user agrees, and after the
-// backend looked at the files again.
+// backend looked at the files again. Right under the status bar, which says that the data do not open.
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { askAgain } from "../../api/again";
@@ -12,11 +12,12 @@ import { show } from "../../format";
 
 const ROLES: Record<FoundVersion["roles"][number], string> = { current: "正在使用", previous: "上一版", candidate: "观察中", reliable: "可靠版" };
 
-/** onDone: what is said once it is made; nothing of this is on the page any more by then. */
-export function Rebuild({ busy, onDone }: { busy: boolean; onDone: (said: string) => void }) {
+/** possible: whether the folder is one where it helps. What was made is still said after that. */
+export function Rebuild({ possible, busy }: { possible: boolean; busy: boolean }) {
   const client = useQueryClient();
   const rebuild = useCallMutation("data_rebuild_manifest");
   const [found, setFound] = useState<Found | null>(null);
+  const [done, setDone] = useState("");
   const button = useRef<HTMLButtonElement>(null);
   const waits = busy || rebuild.isPending;
   const stay = () => {
@@ -28,16 +29,25 @@ export function Rebuild({ busy, onDone }: { busy: boolean; onDone: (said: string
       { version: of.version },
       {
         onSuccess: (made) => {
-          onDone(`manifest.json 重建好了，正在使用${named(made)}。`);
+          setDone(`manifest.json 重建好了，正在使用${named(made)}。`);
           void askAgain(client);
         },
         onSettled: () => setFound(null),
       },
     );
+  if (!possible && !done) return null;
+  if (!possible)
+    return (
+      <section className="card" aria-label="重建 manifest.json">
+        <span role="status" className="small ok b">
+          {done}
+        </span>
+      </section>
+    );
   return (
-    <div className="col tight">
+    <section className="card" aria-label="重建 manifest.json">
       <div className="row">
-        <button ref={button} type="button" className="btn sm soft" disabled={waits} onClick={() => rebuild.mutate({}, { onSuccess: setFound })}>
+        <button ref={button} type="button" className="btn acc" disabled={waits} onClick={() => rebuild.mutate({}, { onSuccess: setFound })}>
           重建 manifest.json…
         </button>
         <span className="small muted">有备份的话，恢复备份更好：重建找不回你标过的「可靠版」和「有问题」。</span>
@@ -49,7 +59,7 @@ export function Rebuild({ busy, onDone }: { busy: boolean; onDone: (said: string
       )}
       {found && <Ask found={found} busy={waits} onGo={() => make(found)} onStay={stay} />}
       {rebuild.isError && <Problem error={rebuild.error} />}
-    </div>
+    </section>
   );
 }
 

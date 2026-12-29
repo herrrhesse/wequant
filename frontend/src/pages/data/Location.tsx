@@ -13,6 +13,7 @@ import { size } from "../../api/files";
 import { current, finished, newest, useJob, useJobs, useJustEnded } from "../../api/jobs";
 import { useFolderCheck } from "../../api/folders";
 import type { JobInfo, Relocated } from "../../api/types.gen";
+import { useUnopened } from "../../api/unopened";
 import { FolderPicker, FolderProblem } from "../../components/FolderPicker";
 import { join } from "../../components/paths";
 import { Problem, ReadFailed } from "../../components/Problem";
@@ -21,7 +22,6 @@ import { useLabels } from "../../labels";
 import { useOldFiles } from "../../components/OldFiles";
 import { href } from "../../router";
 import { CutShort, MoveLine, MoveTo } from "./MoveTo";
-import { Rebuild } from "./Rebuild";
 
 type Mode = "move" | "copy" | "use";
 const MODES: { mode: Mode; label: string; desc: string; go: string }[] = [
@@ -36,6 +36,7 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
   const L = useLabels();
   const client = useQueryClient();
   const app = useAppBackend() === true;
+  const unopened = useUnopened() !== null;
   const status = useCall("data_status", {});
   const setup = useCall("setup_status", {}).data;
   // Also while they are asked again: what is shown for them does not come and go.
@@ -127,8 +128,8 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
           数据位置是启动 WeQuant 时指定的，在这里改不了。
         </span>
       )}
-      <ReadFailed of={[status, usage]} />
-      {app && here.check?.rebuildable && chosen === null && <Rebuild busy={busy} onDone={setDone} />}
+      {/* The status bar says that the data do not open; the way to other data stays. */}
+      {!(app && unopened) && <ReadFailed of={[status, usage]} />}
       {cut && chosen === null && <CutShort key={cut.id} job={cut} home={at} busy={busy || given} onGo={go} />}
       {chosen !== null && !active && app && (
         <MoveTo
