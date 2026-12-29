@@ -1,8 +1,9 @@
 // Interface wording (Chinese only). Backend codes are never translated here: their labels come from `labels`.
+import { IPC } from "./api/transport.ts";
 
 export const tx = {
   app: { brand: "WeQuant", loading: "正在读取…" },
-  nav: { label: "主导航", today: "今日", strategy: "策略", picks: "选股", backtest: "回测", data: "数据" },
+  nav: { label: "主导航", today: "今日", strategy: "策略", picks: "选股", backtest: "回测", data: "数据", locked: "先把数据准备好" },
   about: {
     title: "关于 WeQuant 微框",
     footer: (version: string) => `关于 WeQuant · 版本 ${version}`,
@@ -66,7 +67,7 @@ export const tx = {
     system: "跟随系统",
     dev: "开发者模式",
     devOn: "开发者模式：开",
-    devTitle: "显示复制命令、内容哈希、版本号和 JSON 视图",
+    devTitle: IPC ? "显示内容哈希、版本号和 JSON 视图" : "显示复制命令、内容哈希、版本号和 JSON 视图",
   },
   status: {
     label: "数据状态",

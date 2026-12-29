@@ -1052,7 +1052,7 @@ test.describe("first-run setup", () => {
       const years = page.getByRole("group", { name: "建最近几年" }).getByRole("button", { name: "1 年" });
       await years.click();
       await expect(years).toHaveAttribute("aria-pressed", "true");
-      await page.locator("header").getByRole("link", { name: "数据" }).click();
+      await page.locator("header").getByRole("link", { name: "WeQuant" }).click(); // the menu is greyed out until then
       await expect(page).toHaveURL(/#\/setup$/);
       await expect(page.getByRole("heading", { name: "先把本地数据准备好" })).toBeVisible();
       await expect(years).toHaveAttribute("aria-pressed", "true");
@@ -1102,7 +1102,7 @@ test.describe("first-run setup", () => {
     await withDownloads(page);
 
     const pauseAndGoBack = async (at: Page) => {
-      await expect(at.getByText("可以离开这个页面，但不要关闭 WeQuant，关闭会暂停。")).toBeVisible();
+      await expect(at.getByText("建好之前，别的页面还打不开。不要关闭 WeQuant，关闭会暂停。")).toBeVisible();
       await at.getByRole("status", { name: "用 BaoStock 建最近 1 年的数据" }).getByRole("button", { name: "暂停" }).click();
       await expect(at.getByText(`已暂停。已下载的部分保留，${goesOn}`, { exact: true })).toBeVisible();
       await at.getByRole("button", { name: "‹ 上一步" }).click();
@@ -1336,16 +1336,21 @@ test.describe("data scope, 沪深300 only", () => {
     await expect(card.getByRole("status", { name: /^扩大数据范围：/ })).toHaveCount(0);
   });
 
-  test("a scope beyond the data stays choosable, marked; a template's draft keeps it and shows the backend's warning with a way to widen the data", async ({ page }) => {
+  test("a scope beyond the data stays choosable, marked; a template of such a scope starts with the first one the data holds, and says so; chosen again, the backend's warning with a way to widen the data", async ({ page }) => {
     await page.goto("#/data");
     await page.evaluate(() => localStorage.clear());
     await page.goto("#/strategy?new=pick");
     await page.getByRole("button", { name: /^模板：/ }).first().click();
     const scope = page.getByRole("group", { name: "股票范围" });
-    await expect(scope.getByRole("button", { name: /^沪深全部/ })).toHaveAttribute("aria-pressed", "true");
+    await expect(scope.getByRole("button", { name: /^沪深300/ })).toHaveAttribute("aria-pressed", "true");
+    const swapped = page.getByRole("note", { name: "范围换过" });
+    await expect(swapped).toHaveText("模板原来的范围是沪深全部，这份数据里没有，已换成沪深300；下载全市场后可以改回来。");
     await expect(scope.getByRole("button", { name: /^沪深全部/ })).toContainText("数据只含部分股票");
     await expect(scope.getByRole("button", { name: /^沪深300/ })).not.toContainText("数据只含部分股票");
     const notes = page.getByRole("list", { name: "提示" });
+    await expect(notes).toBeHidden();
+    await scope.getByRole("button", { name: /^沪深全部/ }).click();
+    await expect(swapped).toHaveCount(0);
     await expect(notes).toContainText("这份数据只下载了沪深300的股票");
     await scope.getByRole("button", { name: /^沪深300/ }).click();
     await expect(notes).toBeHidden();
@@ -2454,8 +2459,8 @@ test("我的策略: 全选 is checked, half or not as strategies are chosen; one
   // A row's 导出: that strategy alone, without its history.
   const row = await download(page, () => list.locator(".strategy-item", { has: page.getByRole("link", { name: b.name, exact: true }) }).getByRole("button", { name: "导出" }).click());
   expect(row.name).toBe(`${b.name}.json`);
-  expect(Array.isArray(JSON.parse(row.text))).toBe(false);
-  expect(JSON.parse(row.text).top_n).toBe(8);
+  expect(JSON.parse(row.text)).toMatchObject({ name: b.name, mode: "form", strategy: { top_n: 8 } });
+  await expect(list.getByRole("status", { name: "导出结果" })).toHaveText("已导出，浏览器开始下载");
 });
 
 test("导入: an export of several with history imports back the same strategies (same hashes and versions); ones already in the library start unchosen, names taken get (2) as the dialog says, a name edited is kept; the list says what came and marks it", async ({ page, request }) => {
@@ -2509,6 +2514,10 @@ test("导入: rows with errors cannot be chosen and open in the code window to b
   await expect(rows.nth(0)).toContainText("通过");
   await expect(rows.nth(1).getByRole("checkbox")).toBeDisabled();
   await expect(rows.nth(1)).toContainText("1 个错误");
+  // The file does not say how they were made: code, unless the user would rather have the form.
+  await expect(rows.nth(1)).not.toContainText("也可以按表单导入");
+  await expect(rows.nth(2).getByRole("combobox")).toHaveValue("code");
+  await expect(rows.nth(2)).toContainText("也可以按表单导入");
   await expect(rows.nth(1)).toContainText(/第 \d+ 行第 \d+ 列：.*CROS/);
   // Already in the library (the same strategy as the preset): not chosen at first, 全选 takes it.
   await expect(rows.nth(2)).toContainText("库里已经有：");
@@ -2787,7 +2796,7 @@ test("compare: two ticked runs are lettered in the order ticked, the chart names
   await expect(cmp).toHaveCount(0);
   await tick(rowB).click();
   await expect(tick(rowB)).toBeChecked();
-  await expect(cmp.getByRole("heading", { name: "比较 2 次回测" })).toBeVisible();
+  await expect(cmp.getByRole("heading", { name: "比较 2 次回测" })).toBeInViewport();
   // Each ticked run says its letter, also when the names and times are alike.
   await expect(rowA.locator("td").first()).toHaveText("A");
   await expect(rowB.locator("td").first()).toHaveText("B");

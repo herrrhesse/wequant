@@ -22,9 +22,10 @@ export function useScopes() {
 
 export const indexName = (code: string | null) => (code ? (st.scope.indexNames[code] ?? code) : st.scope.all);
 
-/** Which scopes the data holds every stock of, and from when; null before S2.11 or without data (nothing marked). */
-export function useCovers() {
-  const scope = useCall("data_status", {}).data?.scope;
+/** Which scopes the data holds every stock of, and from when; null before S2.11 or without data (nothing marked).
+ * there: false where the folder is known to have none, which is then not asked. */
+export function useCovers(there = true) {
+  const scope = useCall("data_status", there ? {} : null).data?.scope;
   if (!scope || !scope.first_date) return null;
   const since = new Map(scope.covers.map((c) => [c.code, c.since]));
   return {

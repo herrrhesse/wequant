@@ -24,8 +24,9 @@ export interface Transport {
   /** Follow a job: on() gets its JobInfo as it is and again at each change, until it has finished; returns stop. */
   follow(id: number, on: (job: JobInfo) => void): () => void;
   /** Run an export and put the file where the user wants it: HTTP downloads it; IPC asks where with the save dialog
-   * and the op writes it there. Rejects with Cancelled when the dialog is closed. */
-  exportFile<O extends ExportOp>(op: O, request: Request<O>): Promise<void>;
+   * and the op writes it there. name: what is exported, for the file name IPC suggests. Rejects with Cancelled when the
+   * dialog is closed. */
+  exportFile<O extends ExportOp>(op: O, request: Request<O>, name?: string): Promise<void>;
   /** Import a file with op: HTTP uploads the file the page chose; IPC asks for it with the open dialog (the page
    * chooses none) and the op reads it from its path. Rejects with Cancelled when the dialog is closed. */
   importFile<O extends ImportOp>(op: O, file?: File): Promise<Result<O>>;

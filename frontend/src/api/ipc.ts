@@ -50,14 +50,31 @@ const DIALOGS: Record<ExportOp | ImportOp, { title: string; filter: Filter }> = 
   runs_import: { title: "导入回测存档", filter: WQRUN },
 };
 
-/** The file name the save dialog suggests, after the backend's own (wequant/service/transfer.py, strategy_files.py);
- * the page has no strategy's or version's name here. */
-export function suggestedName<O extends ExportOp>(op: O, request: Request<O>, now = new Date()): string {
+/** name as a file name every system takes: without the characters Windows refuses, no dot or blank at the ends, and no
+ * longer than Linux takes (255 bytes, of which 200 here). "" where nothing is left, or a name Windows keeps for itself. */
+export function fileName(name: string): string {
+  // eslint-disable-next-line no-control-regex
+  const taken = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "");
+  let [cut, bytes] = ["", 0];
+  for (const c of taken) {
+    bytes += new TextEncoder().encode(c).length;
+    if (bytes > 200) break;
+    cut += c;
+  }
+  cut = cut.trim().replace(/[. ]+$/, "");
+  return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(cut) ? "" : cut;
+}
+
+/** The file name the save dialog suggests, after the backend's own (wequant/service/transfer.py, strategy_files.py).
+ * name: the one strategy's exported. */
+export function suggestedName<O extends ExportOp>(op: O, request: Request<O>, name = "", now = new Date()): string {
   if (op === "runs_export") return `${(request as Request<"runs_export">).id}.wqrun`;
   if (op === "data_export") {
     const version = (request as Request<"data_export">).data_version;
     return version ? `v${version}.wqver` : "数据版本.wqver";
   }
+  const own = fileName(name);
+  if (own) return `${own}.json`;
   const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
   return `策略-${day}.json`;
 }
@@ -173,9 +190,9 @@ export function ipcTransport(tauri: Tauri): Transport & Dialogs {
     return stop;
   };
 
-  const exportFile = async <O extends ExportOp>(op: O, request: Request<O>) => {
+  const exportFile = async <O extends ExportOp>(op: O, request: Request<O>, name?: string) => {
     const { title, filter } = DIALOGS[op];
-    const path = await tauri.save({ title, defaultPath: suggestedName(op, request), filters: [filter] });
+    const path = await tauri.save({ title, defaultPath: suggestedName(op, request, name), filters: [filter] });
     if (path === null) throw new Cancelled();
     await call(op, { ...request, path } as Request<O>);
   };

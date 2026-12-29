@@ -10,7 +10,8 @@ use super::*;
 #[allow(unused_imports)]
 use crate::types::*;
 
-/// Saved strategies as one file: one strategy as itself, several (or with history) as an array of wrappers.
+/// Saved strategies as one file: one written as code as its text, one made in the form as a wrapper {name, mode, note,
+/// strategy}, several (or with history) as an array of wrappers.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(transform = crate::schema::ordered::<Self>)]

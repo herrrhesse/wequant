@@ -11,11 +11,11 @@ import { Stock } from "../../components/Stock";
 import { useLabels } from "../../labels";
 import { href } from "../../router";
 import { counts, cutAlone } from "../../strategy/model";
+import { why } from "../../strategy/why";
 import { tx } from "../../text";
 import { POOL_STEP_NAMES, st } from "./text";
 import { PeriodTag } from "../../components/PeriodTag";
 
-const OPS: Record<string, string> = { gt: ">", ge: "≥", lt: "<", le: "≤", eq: "=", between: "介于" };
 const ROLE_STEP = { target: "targets", backup: "backups", none: "scored" } as const;
 
 export function stepName(step: string, kind: string, of: (t: "funnel_kinds" | "pool_items", c: string) => string): string {
@@ -244,13 +244,14 @@ function Chain({ spec, code, date, onClose }: { spec: StrategySpec; code: string
   );
 }
 
-function Lookup({ screen, blocked }: Props) {
+function Lookup({ spec, screen, blocked }: Props) {
   const L = useLabels();
   const [q, setQ] = useState("");
   if (blocked || !screen) return null;
   const s = q.trim().toUpperCase();
   const row = s ? screen.rows.find((r) => r.code === s || r.code.startsWith(s)) : undefined;
   const rej = s && !row ? screen.rejects.find((r) => r.code === s || r.code.startsWith(s)) : undefined;
+  const reason = rej && why(rej, spec, screen);
   return (
     <section className="card" aria-label={st.preview.lookup}>
       <div className="card-head">
@@ -267,11 +268,7 @@ function Lookup({ screen, blocked }: Props) {
         <div className="inner lookup bad-bg">
           <span className="b">{st.preview.stuck(rej.code)}</span>
           <span className="small">{st.preview.stuckAt(stepName(rej.step, rej.kind, L.of))}</span>
-          {rej.value !== null && rej.threshold !== null && (
-            <span className="small sub num">
-              {Number(rej.value.toPrecision(6))} / 要求 {rej.op ? OPS[rej.op] : ""} {Number(rej.threshold.toPrecision(6))}
-            </span>
-          )}
+          {reason && <span className="small sub num">{reason}</span>}
         </div>
       )}
       {s && !row && !rej && (
