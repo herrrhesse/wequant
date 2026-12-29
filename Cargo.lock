@@ -5225,14 +5225,12 @@ dependencies = [
  "criterion",
  "ndarray",
  "rayon",
- "serde_json",
 ]
 
 [[package]]
 name = "wq-rules"
 version = "0.1.0"
 dependencies = [
- "serde_json",
  "toml",
 ]
 

@@ -1,7 +1,6 @@
-//! One merge of BaoStock's raw answers into a version of the App's data directory: Python's plan_merge and
-//! apply_merge with check_store after them, in one commit; tools/app_merge is the reference the merge fixtures hold
-//! it to, byte for byte. Where Python stops for a decision the App goes on: a row's or a stock's problem is skipped
-//! or flagged with a data_issues row (flags); only an input unusable as a whole stops it (Stop).
+//! One merge of BaoStock's raw answers into a version of the App's data directory, the limit check after it, in one
+//! commit. A row's or a stock's problem is skipped or flagged with a data_issues row (flags); only an input unusable as
+//! a whole stops it (Stop).
 
 mod ahead;
 mod audit;
@@ -62,7 +61,7 @@ pub use ahead::{Ahead, ahead};
 pub(crate) use codes::{from_baostock, is_beijing, to_baostock};
 pub use error::{MergeError, Result, Stop};
 pub(crate) use factors::check_factors;
-pub use flags::{CHECKS, CONFLICTS, Check, KINDS};
+pub use flags::{Check, KINDS};
 pub use histories::{Histories, HistoryInput, first_stocks};
 pub(crate) use history::{FIELDS as HISTORY_FIELDS, check_history};
 pub(crate) use indexes::FIELDS as INDEX_FIELDS;

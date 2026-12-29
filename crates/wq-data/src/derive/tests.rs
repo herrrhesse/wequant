@@ -211,3 +211,72 @@ fn a_cell_without_a_bar_has_no_limits() {
     );
     assert_eq!(limits, (NO_BAR, NA_I32, NA_I32));
 }
+
+#[test]
+fn the_limits_of_a_bar_follow_its_board_and_whether_it_is_st() {
+    let mut inputs = market(4);
+    (0..4).for_each(|col| bar(&mut inputs, 3, col));
+    (0..4).for_each(|col| listed(&mut inputs, col).first_date = inputs.calendar[0]);
+    inputs.st.set(3, 0, 0);
+    inputs.st.set(3, 1, 1);
+    listed(&mut inputs, 2).board = Some(Board::Chinext);
+    inputs.preclose.set(3, 3, NA_I32);
+    let derived = derive(&inputs);
+    let limits = |col| {
+        (
+            derived.limit_state.get(3, col),
+            derived.limit_up.get(3, col),
+            derived.limit_down.get(3, col),
+        )
+    };
+    assert_eq!(limits(0), (LIMITED, 11_000, 9_000)); // main board: 10%
+    assert_eq!(limits(1), (LIMITED, 10_500, 9_500)); // ST in 2024: 5%
+    assert_eq!(limits(2), (LIMITED, 12_000, 8_000)); // ChiNext: 20%
+    assert_eq!(limits(3), (UNKNOWN, NA_I32, NA_I32)); // no close before it to count from
+}
+
+/// Every stock here left the market but the first two; the last closed at 10.00 元 but where it says so.
+#[test]
+fn why_a_stock_left_is_told_from_its_dates_its_name_and_its_last_close() {
+    let mut inputs = market(9);
+    let (gone, left) = (inputs.calendar[5], Some(inputs.calendar[7]));
+    for col in 0..9 {
+        bar(&mut inputs, 5, col);
+        listed(&mut inputs, col).last_date = gone;
+    }
+    listed(&mut inputs, 0).last_date = inputs.calendar[ROWS - 1]; // has data to the end
+    listed(&mut inputs, 1).last_date = inputs.calendar[ROWS - 1];
+    inputs.close.set(5, 1, 900); // a low price alone is no delisting
+    for col in [3, 4, 5, 6, 8] {
+        listed(&mut inputs, col).delist_date = left;
+    }
+    listed(&mut inputs, 3).name = Some("退市股票".into());
+    inputs.close.set(5, 4, 990); // below one yuan
+    listed(&mut inputs, 6).name = None;
+    listed(&mut inputs, 7).list_date = None; // no date at all
+    inputs.overrides[8] = Some(super::overrides::Override {
+        kind: "forced".into(),
+        evidence: "公告".into(),
+        source: "交易所".into(),
+    });
+    let found = derive(&inputs).delistings;
+    let found: Vec<_> = found
+        .iter()
+        .map(|d| d.as_ref().map(|d| (d.kind.as_str(), d.by.as_str())))
+        .collect();
+    let rule = |kind| Some((kind, "rule"));
+    assert_eq!(
+        found,
+        [
+            None,
+            None,
+            rule("suspension"), // still listed by its dates
+            rule("forced"),
+            rule("forced"),
+            rule("merger"),
+            rule("unknown"),
+            rule("unknown"),
+            Some(("forced", "override")),
+        ]
+    );
+}

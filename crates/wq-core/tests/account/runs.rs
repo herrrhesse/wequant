@@ -1,285 +1,175 @@
-//! Accounts against Python's (tools/diff/account_fixtures.py): the same markets, orders and targets, and after every
-//! open, call and close the same cash, shares, equity and values, then the same ledger, bit for bit. And on each of
-//! those runs what must hold of any account.
+//! What must hold of any account, on made-up markets with made-up orders and targets.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::path::Path;
+use std::collections::BTreeSet;
 
-use crate::common::market::Grids;
-use crate::common::{Scratch, report};
 use crate::li;
-use serde_json::{Value as Json, json};
-use wq_core::account::execution::Execution;
-use wq_core::account::{Account, AccountError, Cleared, Day, Holding, Ledger, Market, Order, Target, trade_target};
-use wq_core::expr::Value;
-use wq_core::panel::{Load, Panel};
-use wq_store::Store;
-use wq_store::date::parse_iso;
+use crate::market::Grids;
+use wq_core::account::execution::{DELISTING, Execution};
+use wq_core::account::{Account, AccountError, Ledger, Market, Order, Reason, Target, trade_target};
+use wq_store::date::iso;
+use wq_store::delistings::KINDS;
 
-pub fn root() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/account-fixtures")
+const NAN: f64 = f64::NAN;
+const INF: f64 = f64::INFINITY;
+/// 2008-09-19: until then a buy paid stamp tax too.
+const SELLS_ALONE_TAXED: i32 = 14_141;
+
+// ------------------------------------------------------------ what is made up
+
+/// The same numbers every time.
+struct Random(u64);
+
+impl Random {
+    /// In [0, 1).
+    fn draw(&mut self) -> f64 {
+        self.0 = (self.0)
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    fn chance(&mut self, of: f64) -> bool {
+        self.draw() < of
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.draw() * n as f64) as usize
+    }
+
+    fn between(&mut self, low: f64, high: f64) -> f64 {
+        low + self.draw() * (high - low)
+    }
+
+    fn pick<T: Copy>(&mut self, of: &[T]) -> T {
+        of[self.below(of.len())]
+    }
 }
 
-pub fn read(name: &str) -> Json {
-    let path = root().join(name);
-    let text = fs::read(&path).unwrap_or_else(|error| {
-        panic!(
-            "cannot read {}: {error}\ngenerate it with `uv run python -m tools.fixtures account`",
-            path.display()
-        )
-    });
-    serde_json::from_slice(&text).unwrap()
+/// Some days of a few stocks, or of many: spells without trading, limits at the price, beyond it, absent or unknown,
+/// a factor that changes on any day, and stocks that leave after their last bar.
+fn market(random: &mut Random) -> Grids {
+    let stocks = if random.chance(0.05) { 150 } else { 1 + random.below(5) };
+    // before and after a change of the stamp tax, and a year without one
+    let first = random.pick(&["2008-09-16", "2023-08-24", "2024-05-06"]);
+    let first = wq_store::date::parse_iso(first).unwrap();
+    let dates: Vec<i32> = (first..)
+        .filter(|day| (day + 3).rem_euclid(7) < 5)
+        .take(5 + random.below(10))
+        .collect();
+    let days: Vec<String> = dates.iter().copied().map(iso).collect();
+    let boards: &[_] = if first > 15_000 {
+        &[("main", "600", "SH"), ("chinext", "300", "SZ"), ("star", "688", "SH")]
+    } else {
+        &[("main", "600", "SH"), ("main", "000", "SZ")]
+    };
+    let boards: Vec<_> = (0..stocks).map(|_| random.pick(boards)).collect();
+    let codes: Vec<String> = (boards.iter().enumerate())
+        .map(|(col, (_, start, exchange))| format!("{start}{col:03}.{exchange}"))
+        .collect();
+    let table = || vec![vec![NAN; stocks]; days.len()];
+    let [mut open, mut close, mut up, mut down, mut factor] = std::array::from_fn(|_| table());
+    let mut left = Vec::new();
+    for col in 0..stocks {
+        let (mut level, mut now, mut away) = (10f64.powf(random.between(-1.0, 2.3)), 1.0, 0);
+        let leaves = random.chance(0.25).then(|| 2 + random.below(days.len() - 2));
+        left.extend(leaves.map(|row| (col, row, random.pick(&KINDS))));
+        let gone = leaves.map_or(days.len(), |row| (row - random.below(3)).max(2));
+        for row in 0..days.len() {
+            if row > 0 && random.chance(0.2) {
+                now *= random.pick(&[2.0, 1.5, 1.1, 1.0123, 0.5]);
+            }
+            factor[row][col] = now;
+            if random.chance(0.05) {
+                away = 1 + random.below(5);
+            }
+            if away > 0 || row >= gone {
+                away = away.max(1) - 1;
+                continue;
+            }
+            level *= random.between(0.95, 1.05);
+            let near = |random: &mut Random| ((level * random.between(0.97, 1.03) * 100.0).round() / 100.0).max(0.01);
+            let (a, b) = (near(random), near(random));
+            (open[row][col], close[row][col]) = (a, b);
+            let mut limit = |outer: f64, side: f64| match random.below(20) {
+                0 => NAN,
+                1..=6 => side * INF,
+                7 | 8 => a,
+                9 | 10 => b,
+                _ => outer + side * (1 + random.below(200)) as f64 / 100.0,
+            };
+            (up[row][col], down[row][col]) = (limit(a.max(b), 1.0), limit(a.min(b), -1.0));
+            if up[row][col].is_nan() || down[row][col].is_nan() {
+                (up[row][col], down[row][col]) = (NAN, NAN); // unknown together
+            }
+        }
+    }
+    let texts = |found: &[String]| -> Vec<&'static str> { found.iter().map(|text| &*text.clone().leak()).collect() };
+    let mut grids = Grids::new(&texts(&days), &texts(&codes), "main", &open)
+        .close(&close)
+        .factor(&factor)
+        .limits(&up, &down);
+    for (col, (board, ..)) in boards.iter().enumerate() {
+        grids = grids.board(col, board);
+    }
+    for (col, row, kind) in left {
+        grids.left(col, &days[row], kind, random.chance(0.25));
+    }
+    grids
 }
 
-// ------------------------------------------------------------ reading the fixture
-
-pub fn float(bits: &Json) -> f64 {
-    f64::from_bits(bits.as_u64().expect("a float's bits"))
+fn execution(random: &mut Random) -> Execution {
+    let delisting = random.pick(DELISTING);
+    let recovers = ["auto", "write_down"].contains(&delisting);
+    Execution {
+        price: random.pick(&["open", "open", "close"]),
+        commission_rate: random.pick(&[0.0003, 0.0, 0.000_086, 0.012_345_678_9]),
+        min_commission: random.pick(&[5.0, 0.0, 0.01, 12.34]),
+        slippage_bps: random.pick(&[10.0, 0.0, 33.33]),
+        delisting,
+        failure_recovery: if recovers { random.pick(&[0.0, 0.333, 1.0]) } else { 0.0 },
+    }
 }
 
-pub fn floats(found: &Json) -> Vec<f64> {
-    found.as_array().unwrap().iter().map(float).collect()
+/// Some stocks and how many to buy or, below 0, to sell: any number, about as many as are held, all, or more than any
+/// cash buys.
+fn batch(random: &mut Random, account: &Account<'_>) -> Vec<(usize, f64)> {
+    let shares = account.shares();
+    let quantity = |random: &mut Random| match random.below(20) {
+        0 => 1e12,
+        1..=5 => -INF,
+        6..=8 => -(shares[random.below(shares.len())] - random.below(3) as f64).max(1.0),
+        size => (1 + random.below(3000)) as f64 * if size < 15 { 1.0 } else { -1.0 },
+    };
+    let count = 1 + random.below(4);
+    (0..count)
+        .map(|_| (random.below(shares.len()), quantity(random)))
+        .collect()
 }
 
-pub fn index(found: &Json) -> usize {
-    usize::try_from(found.as_u64().unwrap()).unwrap()
-}
-
-fn indexes(found: &Json) -> Vec<usize> {
-    found.as_array().unwrap().iter().map(index).collect()
-}
-
-fn execution(form: &Json) -> Execution {
-    let fields = form.as_object().unwrap().iter().map(|(name, value)| {
-        let value = value
-            .as_str()
-            .map_or_else(|| Value::Float(float(value)), |text| Value::Str(text.into()));
-        (name.clone(), value)
-    });
-    Execution::from_form(&Value::Dict(fields.collect())).unwrap()
-}
-
-/// A call's orders: (column, quantity).
-fn orders(call: &Json) -> Vec<(usize, f64)> {
-    indexes(&call["cols"]).into_iter().zip(floats(&call["qty"])).collect()
-}
-
-// ------------------------------------------------------------ what Rust answers, as the fixture writes Python's
-
-/// A float's bits, every NaN the same.
-pub fn bits(x: f64) -> Json {
-    json!(if x.is_nan() { f64::NAN.to_bits() } else { x.to_bits() })
-}
-
-fn bits_of(values: &[f64]) -> Json {
-    values.iter().map(|&x| bits(x)).collect()
-}
-
-/// The fixture's NaNs written as bits writes them.
-pub fn plain(found: &Json) -> Json {
-    match found {
-        Json::Array(items) => items.iter().map(plain).collect(),
-        Json::Object(fields) => fields
+/// Weights that leave a stock alone, sell it or aim at a share, of up to all there is.
+fn target(random: &mut Random, stocks: usize) -> Target {
+    let equal = random.chance(0.5);
+    let wanted: Vec<f64> = (0..stocks)
+        .map(|_| match random.below(8) {
+            0..=2 => NAN,
+            3 | 4 => 0.0,
+            _ if equal => 1.0,
+            _ => random.between(0.2, 1.0),
+        })
+        .collect();
+    let total: f64 = wanted.iter().filter(|w| w.is_finite()).sum();
+    let all = random.between(0.3, 1.0);
+    Target {
+        weights: wanted
             .iter()
-            .map(|(name, value)| (name.clone(), plain(value)))
+            .map(|w| if *w > 0.0 { w / total * all } else { *w })
             .collect(),
-        Json::Number(n) if n.as_u64().is_some_and(|n| f64::from_bits(n).is_nan()) => bits(f64::NAN),
-        other => other.clone(),
+        priority: (0..stocks).map(|_| random.pick(&[0.1, 0.5, 0.9, -1.0, NAN])).collect(),
+        backups: (0..stocks).filter(|_| random.chance(0.3)).collect(),
     }
 }
 
-fn state(account: &Account<'_>) -> Json {
-    json!({
-        "cash": bits(account.cash()),
-        "equity": bits(account.equity()),
-        "shares": bits_of(&account.shares()),
-        "sellable": bits_of(account.sellable()),
-        "values": bits_of(&account.values()),
-    })
-}
-
-/// A record as (column, value) in the order of its fields, which Python's frame has.
-type Row = Vec<(&'static str, Json)>;
-
-fn day_row(day: &Day) -> Row {
-    let Day {
-        row,
-        equity,
-        cash,
-        bought,
-        sold,
-    } = *day;
-    vec![
-        ("date", json!(row)),
-        ("equity", bits(equity)),
-        ("cash", bits(cash)),
-        ("bought", bits(bought)),
-        ("sold", bits(sold)),
-    ]
-}
-
-fn holding_row(held: &Holding) -> Row {
-    let Holding {
-        row,
-        col,
-        shares,
-        value,
-    } = *held;
-    vec![
-        ("date", json!(row)),
-        ("code", json!(col)),
-        ("shares", bits(shares)),
-        ("value", bits(value)),
-    ]
-}
-
-fn order_row(order: &Order) -> Row {
-    let Order {
-        row,
-        col,
-        status,
-        side,
-        requested,
-        shares,
-        price,
-        value,
-        day_amount,
-        commission,
-        stamp_tax,
-        transfer_fee,
-        slippage,
-        reason,
-    } = *order;
-    vec![
-        ("date", json!(row)),
-        ("code", json!(col)),
-        ("status", json!(status.name())),
-        ("side", json!(side)),
-        ("requested", bits(requested)),
-        ("shares", bits(shares)),
-        ("price", price.map_or(Json::Null, bits)),
-        ("value", bits(value)),
-        ("day_amount", day_amount.map_or(Json::Null, bits)),
-        ("commission", bits(commission)),
-        ("stamp_tax", bits(stamp_tax)),
-        ("transfer_fee", bits(transfer_fee)),
-        ("slippage", bits(slippage)),
-        ("reason", reason.map_or(Json::Null, |reason| json!(reason.name()))),
-    ]
-}
-
-fn cleared_row(cleared: &Cleared) -> Row {
-    let Cleared {
-        row,
-        col,
-        treatment,
-        shares,
-        value,
-        cash,
-    } = *cleared;
-    vec![
-        ("date", json!(row)),
-        ("code", json!(col)),
-        ("treatment", json!(treatment.name())),
-        ("shares", bits(shares)),
-        ("value", bits(value)),
-        ("cash", bits(cash)),
-    ]
-}
-
-fn ledger_rows(ledger: &Ledger) -> BTreeMap<&'static str, Vec<Row>> {
-    BTreeMap::from([
-        ("daily", ledger.daily.iter().map(day_row).collect()),
-        ("positions", ledger.positions.iter().map(holding_row).collect()),
-        ("orders", ledger.orders.iter().map(order_row).collect()),
-        ("delisted", ledger.delisted.iter().map(cleared_row).collect()),
-    ])
-}
-
-// ------------------------------------------------------------ one run
-
-/// The first place where the run of case on market is not Python's, if any. Checks the invariants on the way.
-fn difference(market: &Market<'_>, case: &Json) -> Option<String> {
-    let execution = execution(&case["execution"]);
-    let mut account = Account::new(market, float(&case["cash"]), index(&case["start"]), &execution).unwrap();
-    for sent in case["days"].as_array().unwrap() {
-        let t = account.row() + 1;
-        let at = |what: &str, rust: &Json, python: &Json| {
-            (*rust != plain(python)).then(|| format!("row {t}, {what}\n  python: {}\n  rust:   {rust}", plain(python)))
-        };
-        let before = Opened::before(&account);
-        account.begin(t).unwrap();
-        before.check_the_open(market, &account);
-        if let Some(found) = at("opened", &state(&account), &sent["opened"]) {
-            return Some(found);
-        }
-        for call in sent["calls"].as_array().into_iter().flatten() {
-            let mirror = Mirror::of(&account);
-            let batch = orders(call);
-            let got = account.trade(&batch).unwrap().to_vec();
-            mirror.check(&batch, &got, &account);
-            if let Some(found) = at("after a call", &state(&account), &call["after"]) {
-                return Some(found);
-            }
-        }
-        if let Some(target) = sent.get("target") {
-            if !target["band"].is_null() {
-                return None; // Python sizes a resized holding's order otherwise: compared up to here
-            }
-            let target = Target {
-                weights: floats(&target["weights"]),
-                priority: floats(&target["priority"]),
-                backups: indexes(&target["backups"]),
-            };
-            let calls = match trade_target(&mut account, &target, None) {
-                Ok(calls) => calls,
-                Err(AccountError::NoPrice) if case["error"] == "no_price" => return None,
-                Err(error) => return Some(format!("row {t}: {error}")),
-            };
-            let calls: Json = calls.iter().map(|call| batch_json(call)).collect();
-            let found =
-                at("batches", &calls, &sent["batches"]).or_else(|| at("traded", &state(&account), &sent["traded"]));
-            if found.is_some() {
-                return found;
-            }
-        }
-        account.end().unwrap();
-        if let Some(found) = at("closed", &state(&account), &sent["closed"]) {
-            return Some(found);
-        }
-    }
-    if let Some(error) = case.get("error") {
-        return Some(format!("Python: {error}; no error here"));
-    }
-    ledger_difference(account.ledger().unwrap(), &case["ledger"])
-}
-
-fn batch_json(call: &[Order]) -> Json {
-    let cols: Vec<usize> = call.iter().map(|order| order.col).collect();
-    let qty = call.iter().map(|order| {
-        if order.side == "sell" {
-            -order.requested
-        } else {
-            order.requested
-        }
-    });
-    json!({"cols": cols, "qty": bits_of(&qty.collect::<Vec<f64>>())})
-}
-
-fn ledger_difference(ledger: &Ledger, python: &Json) -> Option<String> {
-    check_ledger(ledger);
-    ledger_rows(ledger).into_iter().find_map(|(name, rows)| {
-        let rows: Json = rows
-            .into_iter()
-            .map(|row| row.into_iter().map(|(_, value)| value).collect::<Json>())
-            .collect();
-        let python = plain(&python[name]);
-        (rows != python).then(|| format!("{name}\n  python: {python}\n  rust:   {rows}"))
-    })
-}
-
-// ------------------------------------------------------------ what must hold of any run
+// ------------------------------------------------------------ what must hold
 
 /// Whether a and b differ by no more than rounding leaves in a step whose largest amount (or number of shares) is
 /// largest: what is left of a big one may be small, its rounding is not.
@@ -369,7 +259,8 @@ impl Mirror {
                 self.sellable[col] -= order.shares;
                 self.shares[col] -= order.shares;
             } else {
-                assert!(price < up && order.stamp_tax == 0.0);
+                let taxed = market.dates[t] < SELLS_ALONE_TAXED;
+                assert!(price < up && (taxed || order.stamp_tax == 0.0));
                 self.cash -= li(order.value) + costs;
                 self.shares[col] += order.shares;
             }
@@ -420,105 +311,53 @@ fn check_ledger(ledger: &Ledger) {
     assert_eq!(forced.count(), ledger.delisted.len());
 }
 
-// ------------------------------------------------------------ the tests
-
+/// 600 runs: each open, call and close is checked, then the ledger; between them they meet every reason an order may
+/// have.
 #[test]
-fn every_random_run_is_python_s_bit_for_bit() {
-    let fixture = read("runs.json");
-    let runs = fixture["runs"].as_array().unwrap();
-    let mut differences = Vec::new();
-    for (k, case) in runs.iter().enumerate() {
-        let grids = Grids::read(&case["market"]);
-        if let Some(found) = difference(&grids.market(), case) {
-            differences.push(format!("run {k}: {found}"));
+fn what_must_hold_of_any_account_holds() {
+    let mut random = Random(20_261_229);
+    let mut reasons = BTreeSet::new();
+    let (mut targets, mut statuses) = (0, BTreeSet::new());
+    for _ in 0..600 {
+        let grids = market(&mut random);
+        let market = grids.market();
+        let cash = (10f64.powf(random.between(2.0, 7.0)) * 100.0).round() / 100.0;
+        let mut account = Account::new(&market, cash, 0, &execution(&mut random)).unwrap();
+        for t in 1..market.dates.len() {
+            let before = Opened::before(&account);
+            account.begin(t).unwrap();
+            before.check_the_open(&market, &account);
+            match random.below(5) {
+                0 => {}
+                1 | 2 => {
+                    let (target, band) = (
+                        target(&mut random, market.boards.len()),
+                        random.pick(&[None, Some(0.0), Some(0.1)]),
+                    );
+                    match trade_target(&mut account, &target, band) {
+                        Ok(calls) => targets += usize::from(!calls.is_empty()),
+                        Err(AccountError::NoPrice) => {} // to buy one that does not trade: nothing is sent
+                        Err(error) => panic!("{error}"),
+                    }
+                    assert!(li(account.cash()) >= 0);
+                }
+                calls => {
+                    for _ in 2..calls {
+                        let mirror = Mirror::of(&account);
+                        let batch = batch(&mut random, &account);
+                        let got = account.trade(&batch).unwrap().to_vec();
+                        mirror.check(&batch, &got, &account);
+                    }
+                }
+            }
+            account.end().unwrap();
         }
+        let ledger = account.ledger().unwrap();
+        check_ledger(ledger);
+        reasons.extend(ledger.orders.iter().filter_map(|order| order.reason).map(Reason::name));
+        statuses.extend(ledger.orders.iter().map(|order| order.status.name()));
     }
-    report("runs", runs.len(), &differences);
-}
-
-#[test]
-fn the_ledger_s_columns_are_python_s_in_their_order() {
-    let mut grids = Grids::new(
-        &["2024-01-02", "2024-01-03", "2024-01-04"],
-        &["600000.SH"],
-        "main",
-        &[&[10.0]; 3],
-    );
-    grids.left(0, "2024-01-04", "forced", false);
-    let market = grids.market();
-    let mut account = Account::new(&market, 10_000.0, 0, &Execution::default()).unwrap();
-    account.begin(1).unwrap();
-    account.trade(&[(0, 100.0)]).unwrap();
-    account.end().unwrap();
-    account.begin(2).unwrap();
-    account.end().unwrap();
-    for (name, rows) in ledger_rows(account.ledger().unwrap()) {
-        let columns: Vec<&str> = rows[0].iter().map(|(column, _)| *column).collect();
-        assert_eq!(json!(columns), read("runs.json")["columns"][name], "{name}");
-    }
-}
-
-#[test]
-fn every_delisted_stock_has_python_s_day_and_kind_and_runs_over_them_are_python_s() {
-    let copy = Scratch::of(&root().join("delistings"), "delistings");
-    let store = Store::open(&copy.0).unwrap();
-    for case in read("delistings.json")["panels"].as_array().unwrap() {
-        let load = &case["load"];
-        let day = |name: &str| load[name].as_str().map(|text| parse_iso(text).unwrap());
-        let texts = |found: &Json| -> Vec<String> {
-            let items = found.as_array().unwrap().iter();
-            items.map(|code| code.as_str().unwrap().to_string()).collect()
-        };
-        let codes = load.get("codes").map(texts);
-        let panel = Panel::load(
-            &store,
-            Load {
-                start: day("start"),
-                end: day("end"),
-                codes: codes.as_deref(),
-                exclude: &[],
-                after: None,
-            },
-        )
-        .unwrap();
-        assert_eq!(panel.codes(), texts(&case["codes"]));
-        let left = panel.delistings().unwrap();
-        let left = left
-            .iter()
-            .map(|left| json!([left.col, left.day, left.approximate, left.kind]));
-        assert_eq!(left.collect::<Json>(), case["delistings"], "{load}");
-        let market = Market::of(&panel).unwrap();
-        for run in case["runs"].as_array().unwrap() {
-            assert_eq!(difference(&market, run), None, "{load} {}", run["execution"]);
-        }
-    }
-}
-
-#[test]
-fn the_runs_hold_every_status_reason_and_treatment_and_what_python_fails_on() {
-    let fixture = read("runs.json");
-    let runs = fixture["runs"].as_array().unwrap();
-    let column = |table: &str, name: &str| -> BTreeSet<String> {
-        let columns = fixture["columns"][table].as_array().unwrap();
-        let at = columns.iter().position(|column| column == name).unwrap();
-        let rows = runs.iter().filter_map(|run| run["ledger"][table].as_array()).flatten();
-        rows.filter_map(|row| row[at].as_str().map(str::to_string)).collect()
-    };
-    let named = |names: &[&str]| names.iter().map(ToString::to_string).collect::<BTreeSet<String>>();
-    assert_eq!(column("orders", "status"), named(&["filled", "partial", "rejected"]));
-    let limits = ["limit_unknown", "limit_up", "limit_down"];
-    let others = [
-        "no_position",
-        "no_bar",
-        "t1",
-        "lot",
-        "cash",
-        "delist_write_down",
-        "delist_exit",
-    ];
-    assert_eq!(column("orders", "reason"), named(&[&limits[..], &others[..]].concat()));
-    assert_eq!(column("delisted", "treatment"), named(&["write_down", "exit"]));
-    let days = runs.iter().flat_map(|run| run["days"].as_array().unwrap());
-    assert!(days.filter(|day| day["python_fails"] == true).count() > 50);
-    assert!(runs.iter().filter(|run| run["error"] == "no_price").count() > 10);
+    assert_eq!(reasons, Reason::ALL.map(Reason::name).into());
+    assert_eq!(statuses, ["filled", "partial", "rejected"].into());
+    assert!(targets > 500, "{targets} targets were traded");
 }

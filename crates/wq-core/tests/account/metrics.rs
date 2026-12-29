@@ -1,18 +1,13 @@
-//! Metrics and views of a run: the same as Python's on its accounts (tools/diff/account_fixtures.py), and what the App
-//! answers where Python fails.
+//! Metrics and views of a run, worked out by hand.
 
-use serde_json::Value as Json;
-use wq_core::account::{Day, Holding, Ledger, Order, Reason as Why, Status};
+use wq_core::account::{Day, Holding, Ledger, Order, Status};
 use wq_core::analytics::{
-    Amount, Metric, MetricSpec, Reason, Records, Span, compute_metrics, daily_view, metrics_json, period_view,
+    Amount, DayView, Metric, MetricSpec, PeriodView, Reason, Records, Span, compute_metrics, daily_view, metrics_json,
+    period_view,
 };
 use wq_store::date::parse_iso;
 
-use crate::runs::{bits, float, floats, index, plain, read};
-
-// ------------------------------------------------------------ Python's accounts
-
-/// A run of the fixture as records of the market's days.
+/// A run as records of the market's days.
 struct Case {
     dates: Vec<i32>,
     ledger: Ledger,
@@ -21,26 +16,6 @@ struct Case {
 }
 
 impl Case {
-    fn read(found: &Json) -> Case {
-        let table = |name: &str| found["ledger"][name].as_array().unwrap().iter();
-        let days = found["dates"].as_array().unwrap().iter();
-        Case {
-            dates: days.map(|day| i32::try_from(day.as_i64().unwrap()).unwrap()).collect(),
-            ledger: Ledger {
-                daily: table("daily").map(day).collect(),
-                positions: table("positions").map(holding).collect(),
-                orders: table("orders").map(order).collect(),
-                delisted: Vec::new(),
-            },
-            benchmark: found["benchmark"].is_array().then(|| floats(&found["benchmark"])),
-            spec: MetricSpec {
-                periods_per_year: found["spec"][0].as_i64().unwrap().into(),
-                risk_free_rate: float(&found["spec"][1]),
-                tail_fraction: float(&found["spec"][2]),
-            },
-        }
-    }
-
     fn records(&self) -> Records<'_> {
         Records {
             dates: &self.dates,
@@ -50,120 +25,235 @@ impl Case {
     }
 }
 
-fn day(row: &Json) -> Day {
-    Day {
-        row: index(&row[0]),
-        equity: float(&row[1]),
-        cash: float(&row[2]),
-        bought: float(&row[3]),
-        sold: float(&row[4]),
-    }
+fn date(text: &str) -> i32 {
+    parse_iso(text).unwrap()
 }
 
-fn holding(row: &Json) -> Holding {
-    Holding {
-        row: index(&row[0]),
-        col: index(&row[1]),
-        shares: float(&row[2]),
-        value: float(&row[3]),
-    }
-}
-
-/// date, code, status, side, requested, shares, price, value, day_amount, commission, stamp_tax, transfer_fee,
-/// slippage, reason.
-fn order(row: &Json) -> Order {
-    let known = |cell: &Json| (!cell.is_null()).then(|| float(cell));
-    let status = [Status::Filled, Status::Partial, Status::Rejected];
-    let forced = [Why::DelistWriteDown, Why::DelistExit];
+/// An order of 100 shares worth value, of a stock that traded day_amount.
+fn order(row: usize, status: Status, value: f64, day_amount: Option<f64>) -> Order {
     Order {
-        row: index(&row[0]),
-        col: index(&row[1]),
-        status: status.into_iter().find(|status| row[2] == status.name()).unwrap(),
-        side: if row[3] == "buy" { "buy" } else { "sell" },
-        requested: float(&row[4]),
-        shares: float(&row[5]),
-        price: known(&row[6]),
-        value: float(&row[7]),
-        day_amount: known(&row[8]),
-        commission: float(&row[9]),
-        stamp_tax: float(&row[10]),
-        transfer_fee: float(&row[11]),
-        slippage: float(&row[12]),
-        reason: forced.into_iter().find(|reason| row[13] == reason.name()),
+        row,
+        col: 0,
+        status,
+        side: "buy",
+        requested: 100.0,
+        shares: 100.0,
+        price: Some(value / 100.0),
+        value,
+        day_amount,
+        commission: 0.0,
+        stamp_tax: 0.0,
+        transfer_fee: 0.0,
+        slippage: 0.0,
+        reason: None,
     }
 }
 
-fn row(cells: impl IntoIterator<Item = Json>) -> Json {
-    cells.into_iter().collect()
-}
-
-fn known(value: Option<f64>) -> Json {
-    value.map_or(Json::Null, bits)
-}
-
-fn days_of(records: &Records<'_>) -> Json {
-    let view = daily_view(records).unwrap();
-    let rows = view.iter().map(|day| {
-        let amounts = [day.equity, day.cash, day.bought, day.sold].map(bits);
-        let shares = [day.drawdown, day.exposure].map(bits);
-        let mut cells = vec![day.date.into()];
-        cells.extend(amounts);
-        cells.extend([
-            known(day.benchmark),
-            day.positions.into(),
-            bits(day.invested),
-            bits(day.nav),
-        ]);
-        cells.extend([known(day.benchmark_nav), known(day.excess)]);
-        cells.extend(shares);
-        row(cells)
-    });
-    rows.collect()
-}
-
-fn periods_of(records: &Records<'_>, span: Span) -> Json {
-    let view = period_view(records, span).unwrap();
-    let rows = view.into_iter().map(|period| {
-        row([
-            period.period.into(),
-            bits(period.growth),
-            known(period.benchmark_growth),
-            known(period.excess),
-            bits(period.max_drawdown),
-        ])
-    });
-    rows.collect()
-}
-
-/// The metrics.json text, byte for byte.
-#[test]
-fn metrics_json_is_python_s() {
-    for found in read("metrics.json")["runs"].as_array().unwrap() {
-        let case = Case::read(found);
-        let metrics = compute_metrics(&case.records(), &case.spec).unwrap();
-        let (text, python) = (metrics_json(&metrics, &case.spec), found["metrics"].as_str().unwrap());
-        let differ = text.lines().zip(python.lines()).find(|(a, b)| a != b);
-        assert!(text == python, "{}: {differ:?}", found["name"]);
+/// Four days from Thursday 2024-02-01: +10%, -10%, +10% and nothing; the benchmark's +10%, nothing twice and +10%.
+fn four_days() -> Case {
+    let days = [
+        [1000.0, 1000.0, 0.0, 0.0],
+        [1100.0, 600.0, 500.0, 0.0],
+        [990.0, 720.0, 0.0, 0.0],
+        [1089.0, 594.0, 198.0, 0.0],
+        [1089.0, 1089.0, 0.0, 0.0],
+    ];
+    let held = [
+        (1, 0, 300.0),
+        (1, 1, 200.0),
+        (2, 0, 270.0),
+        (3, 0, 300.0),
+        (3, 1, 195.0),
+    ];
+    Case {
+        dates: ["2024-01-31", "2024-02-01", "2024-02-02", "2024-02-05", "2024-02-06"]
+            .map(date)
+            .into(),
+        ledger: Ledger {
+            daily: (days.iter().enumerate())
+                .map(|(row, &[equity, cash, bought, sold])| Day {
+                    row,
+                    equity,
+                    cash,
+                    bought,
+                    sold,
+                })
+                .collect(),
+            positions: held
+                .map(|(row, col, value)| Holding {
+                    row,
+                    col,
+                    shares: 100.0,
+                    value,
+                })
+                .into(),
+            orders: vec![
+                order(1, Status::Filled, 500.0, Some(10_000.0)),
+                order(1, Status::Rejected, 0.0, Some(1.0)),
+                order(3, Status::Partial, 100.0, Some(1000.0)),
+                order(3, Status::Filled, 98.0, None),
+            ],
+            delisted: Vec::new(),
+        },
+        benchmark: Some(vec![100.0, 110.0, 110.0, 110.0, 121.0]),
+        spec: MetricSpec {
+            tail_fraction: 0.25,
+            ..MetricSpec::default()
+        },
     }
 }
 
-/// The day, year and month views, bit for bit.
+/// 242 trading days a year; the days' returns .1, -.1, .1, 0 are .025 on average and vary by the root of .0275 / 3, as
+/// what they are over the benchmark's does, 0, -.1, .1, -.1 around -.025.
 #[test]
-fn the_views_are_python_s() {
-    for found in read("metrics.json")["runs"].as_array().unwrap() {
-        let case = Case::read(found);
-        let views = [
-            ("days", days_of(&case.records())),
-            ("years", periods_of(&case.records(), Span::Year)),
-            ("months", periods_of(&case.records(), Span::Month)),
-        ];
-        for (name, view) in views {
-            assert!(view == plain(&found[name]), "{}: {name}", found["name"]);
+fn every_metric_of_four_days() {
+    let run = four_days();
+    let (varies, year) = ((0.0275_f64 / 3.0).sqrt(), 242f64.sqrt());
+    let float = |x: f64| Ok(Amount::Float(x));
+    let expected = [
+        ("trading_days", Ok(Amount::Whole(4))),
+        ("total_return", float(0.089)),
+        ("annual_return", float(1.089_f64.powf(60.5) - 1.0)),
+        ("annual_volatility", float(varies * year)),
+        ("sharpe", float(0.025 / varies * year)),
+        ("annual_return_ex_best", float(0.99_f64.powf(60.5) - 1.0)), // without one of the days of 10%
+        ("max_drawdown", float(0.1)),
+        ("max_drawdown_peak", Ok(Amount::Date(date("2024-02-01")))),
+        ("max_drawdown_trough", Ok(Amount::Date(date("2024-02-02")))),
+        ("max_drawdown_recovery", Err(Reason::NotRecovered)), // 1089 is below 1100
+        ("max_drawdown_days", Ok(Amount::Whole(3))),
+        ("max_days_without_new_high", Ok(Amount::Whole(3))),
+        ("win_rate_daily", float(0.5)),
+        ("win_rate_weekly", float(0.5)), // 1.1 x .9, then 1.1
+        ("win_rate_monthly", float(1.0)),
+        ("excess_win_rate_daily", float(0.25)),
+        ("excess_win_rate_weekly", float(0.0)), // .99 to 1.1, then 1.1 to 1.1
+        ("excess_win_rate_monthly", float(0.0)),
+        ("benchmark_missing_days", Ok(Amount::Whole(0))),
+        ("tracking_error", float(varies * year)),
+        ("information_ratio", float(-0.025 / varies * year)),
+        ("turnover", float(242.0 / 4.0 * (250.0 / 1000.0 + 99.0 / 990.0))),
+        ("avg_holding_days", float(5.0 / 3.0)), // the second stock was held twice for a day
+        ("executable_order_share", float(0.75)),
+        ("capacity_max", float(0.1)),
+        ("capacity_p95", float(0.0975)), // of .05 and .1
+        ("capacity_unknown_fills", Ok(Amount::Whole(1))),
+    ];
+    let metrics = compute_metrics(&run.records(), &run.spec).unwrap();
+    assert_eq!(metrics.len(), expected.len());
+    for ((name, metric), (expected_name, value)) in metrics.iter().zip(expected) {
+        assert_eq!(*name, expected_name);
+        match (metric.value, value) {
+            (Ok(Amount::Float(found)), Ok(Amount::Float(expected))) => {
+                assert!(
+                    (found - expected).abs() <= 1e-12 * (1.0 + expected.abs()),
+                    "{name}: {found}, not {expected}"
+                );
+            }
+            (found, expected) => assert_eq!(found, expected, "{name}"),
         }
     }
 }
 
-// ------------------------------------------------------------ worked by hand
+#[test]
+fn a_drawdown_that_was_made_up_for_has_its_day() {
+    let run = run_of(&[100.0, 120.0, 90.0, 120.0, 130.0]);
+    for (name, expected) in [
+        ("max_drawdown", Amount::Float(0.25)),
+        ("max_drawdown_peak", Amount::Date(date("2024-01-31"))),
+        ("max_drawdown_trough", Amount::Date(date("2024-02-01"))),
+        ("max_drawdown_recovery", Amount::Date(date("2024-02-02"))),
+        ("max_drawdown_days", Amount::Whole(1)),
+    ] {
+        assert_eq!(metric(&run, name), Ok(expected), "{name}");
+    }
+}
+
+#[test]
+fn the_days_and_the_months_of_four_days() {
+    let run = four_days();
+    let close = |a: f64, b: f64| (a - b).abs() < 1e-12;
+    let days = daily_view(&run.records()).unwrap();
+    let DayView {
+        date: on,
+        positions,
+        invested,
+        nav,
+        benchmark,
+        benchmark_nav,
+        excess,
+        drawdown,
+        exposure,
+        ..
+    } = days[3];
+    assert_eq!(
+        (days.len(), on, positions, invested, benchmark),
+        (5, date("2024-02-05"), 2, 495.0, Some(110.0))
+    );
+    assert!(close(nav, 1.089) && close(benchmark_nav.unwrap(), 1.1) && close(excess.unwrap(), -0.01));
+    assert!(close(drawdown, 0.01) && close(exposure, 495.0 / 1089.0));
+    for (span, name) in [(Span::Month, "2024-02"), (Span::Year, "2024")] {
+        let view = period_view(&run.records(), span).unwrap();
+        let [
+            PeriodView {
+                period,
+                growth,
+                benchmark_growth,
+                excess,
+                max_drawdown,
+            },
+        ] = &view[..]
+        else {
+            panic!("{view:?}")
+        };
+        assert_eq!(period, name);
+        assert!(close(*growth, 0.089) && close(benchmark_growth.unwrap(), 0.21));
+        assert!(close(excess.unwrap(), -0.1) && close(*max_drawdown, 0.1));
+    }
+}
+
+/// The text a run's record keeps: a whole number, a fraction, a day and what has no value.
+#[test]
+fn metrics_are_written_with_their_units_and_reasons() {
+    let run = run_of(&[100.0, 150.0, 75.0]);
+    let kept = [
+        "trading_days",
+        "total_return",
+        "max_drawdown_trough",
+        "max_drawdown_recovery",
+    ];
+    let mut metrics = compute_metrics(&run.records(), &run.spec).unwrap();
+    metrics.retain(|(name, _)| kept.contains(name));
+    let text = r#"{
+ "version": 2,
+ "spec": {
+  "periods_per_year": 242,
+  "risk_free_rate": 0.0,
+  "tail_fraction": 0.05
+ },
+ "metrics": {
+  "trading_days": {
+   "value": 2,
+   "unit": "days"
+  },
+  "total_return": {
+   "value": -0.25,
+   "unit": "fraction"
+  },
+  "max_drawdown_trough": {
+   "value": "2024-02-01",
+   "unit": "date"
+  },
+  "max_drawdown_recovery": {
+   "value": null,
+   "unit": "date",
+   "reason": "not_recovered"
+  }
+ }
+}
+"#;
+    assert_eq!(metrics_json(&metrics, &run.spec), text);
+}
 
 /// A run whose base day is 2024-01-30, over the end of a month: equity day by day, nothing held.
 fn run_of(equity: &[f64]) -> Case {
@@ -261,22 +351,7 @@ fn the_share_of_best_days_is_rounded_before_it_is_counted() {
 #[test]
 fn a_fill_without_a_traded_amount_counts_as_unknown() {
     let mut run = run_of(&[100.0, 100.0]);
-    run.ledger.orders = vec![Order {
-        row: 1,
-        col: 0,
-        status: Status::Filled,
-        side: "buy",
-        requested: 100.0,
-        shares: 100.0,
-        price: Some(1.0),
-        value: 100.0,
-        day_amount: Some(0.0),
-        commission: 0.0,
-        stamp_tax: 0.0,
-        transfer_fee: 0.0,
-        slippage: 0.0,
-        reason: None,
-    }];
+    run.ledger.orders = vec![order(1, Status::Filled, 100.0, Some(0.0))];
     assert_eq!(metric(&run, "capacity_max"), Err(Reason::NoDayAmounts));
     assert_eq!(metric(&run, "capacity_unknown_fills"), Ok(Amount::Whole(1)));
 }

@@ -1,5 +1,5 @@
-//! Refill a data directory from a folder of text snapshots (tools/app_raw writes one from a WeQuant home's raw layer,
-//! tools/diff/merge_fixtures one per refill step): merge.json names the days and the BaoStock client,
+//! Refill a data directory from a folder of text snapshots (tools/app_raw writes one from a WeQuant home's raw layer):
+//! merge.json names the days and the BaoStock client,
 //! raw/daily/<YYYY-MM-DD>.json holds each day's snapshot and raw/daily_factor/<YYYY-MM-DD>.json its daily factor
 //! table, if fetched. Prints the new version and its data_issues rows by kind.
 //!

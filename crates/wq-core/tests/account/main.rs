@@ -1,7 +1,7 @@
-//! Accounts (wq_core::account): the hand-computed cases of tests/account, and runs compared with Python's.
+//! Accounts (wq_core::account): cases worked out by hand, and what must hold of any run.
 
-#[path = "../common/mod.rs"]
-mod common;
+#[path = "../common/market.rs"]
+mod market;
 
 mod delisting;
 mod golden;
