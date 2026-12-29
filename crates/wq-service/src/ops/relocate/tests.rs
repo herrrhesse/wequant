@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use wq_store::relocate::MARK;
 use wq_store::version::{Manifest, VERSION_FORMAT};
 
+use self::home::market;
 use super::*;
 use crate::files::tests::{Folder, REFUSED, folder};
 use crate::jobs::gate::SAVES;
@@ -24,6 +25,10 @@ use crate::models::SetupSaveRequest;
 use crate::operations::{self, Operation};
 use crate::ops::update;
 use crate::{call_in, events, lock};
+
+#[allow(dead_code)] // the core's tests take more of it
+#[path = "../../../../wq-core/tests/common/home.rs"]
+mod home;
 
 thread_local! {
     /// After how many steps of this thread the power is cut.
@@ -1396,6 +1401,7 @@ fn two_runs() -> [PathBuf; 2] {
 fn saving(name: &str, [run, other]: &[PathBuf; 2]) -> Value {
     let id = run.file_stem().unwrap().to_str().unwrap();
     match name {
+        "backtest" => json!({"strategy": {"factors": [{"name": "price", "expr": "close"}], "top_n": 1}}),
         "strategy_save" => json!({"strategy": {"max_weight": 0.5}, "id": "s1"}),
         "strategy_archive" => json!({"id": "s1"}),
         "strategy_import" => json!({"text": r#"{"max_weight": 0.4}"#, "file_name": "a.json"}),
@@ -1415,6 +1421,11 @@ fn saving(name: &str, [run, other]: &[PathBuf; 2]) -> Value {
 fn what_is_saved_goes_to_the_place_that_was_asked_whether_it_may() {
     for name in SAVES {
         let mut world = World::new("asked");
+        if name == "backtest" {
+            fs::remove_dir_all(world.from().join("versions")).unwrap();
+            fs::remove_file(world.from().join("manifest.json")).unwrap();
+            market("2026-01-05", 5, 2, 1).write(&world.from());
+        }
         call_in(&world.open(), "strategy_save", json!({"strategy": {}, "id": "s1"})).unwrap();
         let pool = json!({"format": 1, "id": "p-0000aaaa", "name": "old", "codes": ["600000.SH"],
             "created_at": "2026-01-01T00:00:00+00:00", "modified_at": "2026-01-01T00:00:00+00:00"});

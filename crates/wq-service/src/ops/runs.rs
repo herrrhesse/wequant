@@ -1,14 +1,15 @@
 //! runs list | show | report | diff | orders | day | anomalies (wequant/service/runs.py): what the run archive has. And
-//! pin | delete | export | import (changes).
+//! pin | delete | export | import (changes), and rerun.
 //!
 //! A run converted from the Python version answers as it does there, except that it cannot be run again: the App does
 //! not have the data it read (app_only::DIFFERENT_ANSWERS, version_not_kept).
 
 mod changes;
 mod diff;
-mod opened;
-mod orders;
-mod report;
+pub(super) mod opened;
+pub(super) mod orders;
+pub(super) mod report;
+mod rerun;
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -18,7 +19,7 @@ use std::time::SystemTime;
 use serde::Deserialize;
 use wq_core::account::Order;
 use wq_core::analytics::Span;
-use wq_core::backtest::versions::outdated;
+use wq_core::backtest::versions::{newer, outdated};
 use wq_core::expr::Value;
 use wq_store::Store;
 use wq_store::date::timestamp;
@@ -28,6 +29,7 @@ pub use self::changes::{runs_delete, runs_export, runs_import, runs_pin};
 use self::diff::json_differences;
 use self::opened::{Opened, order_counts};
 use self::orders::{Decided, Names, positions};
+pub use self::rerun::{data_of, runs_rerun};
 use crate::Context;
 use crate::app_only::RUN_BEYOND_HINT;
 use crate::error::{closed, usage};
@@ -228,7 +230,8 @@ pub fn runs_anomalies(request: AnomaliesRequest, context: &Context) -> Answer<An
     let (home, _) = home(context)?;
     let refused = |why| located(why, vec!["id".into()]);
     let run = opened(&home, &request.id)?;
-    let uses = run.uses(&request);
+    let code = request.code.as_deref().filter(|code| !code.is_empty());
+    let uses = run.uses(request.channel, code);
     let window = page(&uses, request.offset, request.limit).iter();
     Ok(AnomaliesPage {
         total: uses.len() as i64,
@@ -243,8 +246,13 @@ pub fn runs_anomalies(request: AnomaliesRequest, context: &Context) -> Answer<An
 
 /// The archived run id, its record checked.
 fn opened(home: &Path, id: &str) -> Answer<Opened> {
+    opened_at(home, id, "id")
+}
+
+/// The archived run id, which the request has at field.
+pub(super) fn opened_at(home: &Path, id: &str, field: &str) -> Answer<Opened> {
     let run = Archive::new(home).open(id).and_then(Opened::of);
-    run.map_err(|why| located(why, vec!["id".into()]))
+    run.map_err(|why| located(why, vec![field.into()]))
 }
 
 /// The rows of a page, none beyond the last.
@@ -276,7 +284,8 @@ fn value(run: &Summary, name: &str) -> Option<MetricValue> {
 struct Around {
     saved: library::Listed,
     /// The sha256 of each kept version's file, by the version's id: another data root has other versions of these ids.
-    kept: HashMap<i64, String>,
+    /// None for what does not read: whether the version is there is not known then, and runs_rerun says what is wrong.
+    kept: Option<HashMap<i64, Option<String>>>,
     pinned: HashSet<String>,
 }
 
@@ -284,14 +293,23 @@ impl Around {
     /// Refused where the system does not let the settings be read: which runs are pinned is not known then.
     fn of(home: &Path) -> Answer<Around> {
         let settings = root_settings::load(home).map_err(|why| closed(why, vec![]))?;
-        let manifest = wq_store::read_manifest(home).ok().flatten();
-        let kept = manifest.iter().flat_map(|manifest| manifest.kept());
-        let digest = |id: u64| Some((id as i64, wq_store::version_digest(home, id).ok()?));
+        let digest = |id: u64| (id as i64, wq_store::version_digest(home, id).ok());
+        let kept = wq_store::read_manifest(home).ok().map(|manifest| {
+            let kept = manifest.iter().flat_map(|manifest| manifest.kept());
+            kept.map(digest).collect()
+        });
         Ok(Around {
             saved: library(home).listed().unwrap_or_default(),
-            kept: kept.filter_map(digest).collect(),
+            kept,
             pinned: settings.settings.pinned_runs().into_iter().collect(),
         })
+    }
+
+    /// Whether the data a run read may still be there.
+    fn has_data_of(&self, run: &Summary) -> bool {
+        let Some(kept) = &self.kept else { return true };
+        let version = kept.get(&run.made.store_version);
+        version.is_some_and(|digest| digest.as_ref().is_none_or(|digest| *digest == run.ran.data_key))
     }
 
     fn row(&self, run: &Summary) -> RunRow {
@@ -304,8 +322,8 @@ impl Around {
             _ => None,
         };
         let from_python = made.from == Origin::Python;
-        let outdated = outdated(ran.versions.iter().map(|(name, version)| (name.as_str(), *version)));
-        let its_data_is_there = self.kept.get(&made.store_version) == Some(&ran.data_key);
+        let versions = || ran.versions.iter().map(|(name, version)| (name.as_str(), *version));
+        let outdated = outdated(versions());
         RunRow {
             id: about.id.clone(),
             engine: ran.engine.clone(),
@@ -322,7 +340,7 @@ impl Around {
             annual_return: headline("annual_return"),
             sharpe: headline("sharpe"),
             max_drawdown: headline("max_drawdown"),
-            rerunnable: !from_python && !outdated && its_data_is_there,
+            rerunnable: !from_python && !outdated && !newer(versions()) && self.has_data_of(run),
             pinned: self.pinned.contains(&about.id),
             from_python,
             outdated,

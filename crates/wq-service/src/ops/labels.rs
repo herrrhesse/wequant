@@ -184,6 +184,13 @@ pub const WARNINGS: &[Warning] = &[
         None,
     ),
     (
+        "run_replaced",
+        "替换了以前的结果",
+        "同样的回测以前存过一次，这次算出来的结果不一样，已经换成这次的：{what}",
+        &[],
+        None,
+    ),
+    (
         "formula_recompiled",
         "公式编译结果变了",
         "这个版本保存以后，公式按现在的规则编译出来不一样了：策略的哈希从 {saved} 变成了 {now}，回测结果可能不同",
@@ -855,6 +862,11 @@ pub const ERROR_CODES: &[Entry] = &[
         "saved_by_newer",
         "更新版本保存的",
         "这个文件是用更新版本的 WeQuant 保存的，它没有坏：把 WeQuant 更新到最新版就能打开",
+    ),
+    (
+        "run_outdated",
+        "计算规则改过了",
+        "这次回测以后，计算规则改过了，重新计算会得到别的结果",
     ),
     ("too_many_strategies", "策略太多", "一个文件最多 500 个策略，没有导入"),
     ("too_deep", "嵌套太深", "表达式嵌套层数太多"),

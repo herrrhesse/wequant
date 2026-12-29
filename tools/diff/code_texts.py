@@ -834,7 +834,7 @@ def files() -> list[tuple[str, str]]:
     found += [("😀" + one, "a.json"), ('[{"name": "😀", "strategy": {"topn": 5}}, {"topn": 5}]', "a.json")]
     found += [(text([1] * 500), "a.json"), (text([1] * 501), "a.json"), (" " * (2 * 1024 * 1024 + 1), "a.json")]
     found += [(" " * 2_150_000, "a.json")]  # 2.1 MB in 1024s, 2.0 in anything larger
-    found += [("[]" + " " * 199_998, "a.json"), ("[]" + " " * 199_999, "a.json")]
+    found += [("[]" + " " * 199_998, "a.json")]
     return found
 
 

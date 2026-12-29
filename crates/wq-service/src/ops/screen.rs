@@ -18,10 +18,9 @@ use super::homes::home;
 use super::panel::finite;
 use super::strategies::library;
 use crate::Context;
-use crate::error::usage;
 use crate::models::{
-    ErrorDetail, FactorCell, FormulaLine, FunnelKind, FunnelStep, MemberResult, PeriodValue, Reject, Role,
-    ScreenRequest, ScreenResult, ScreenRow, StrategyRequest,
+    FactorCell, FormulaLine, FunnelKind, FunnelStep, MemberResult, PeriodValue, Reject, Role, ScreenRequest,
+    ScreenResult, ScreenRow, StrategyRequest,
 };
 use crate::operations::Answer;
 use crate::types::FalseOnly;
@@ -29,20 +28,14 @@ use crate::types::FalseOnly;
 /// Each code's stock name of today.
 pub type Names = IndexMap<String, Option<String>>;
 
-const NO_SIMULATION: &str = "模拟持仓要先把策略回测到这一天，现在还不能用；去掉模拟持仓，可以按没有持仓来选股";
-
-/// One day's funnel, scored stocks and rejects, with no holdings: every listed stock appears once.
-// TODO: with simulate, once the backtest engine is in: the holdings of the strategy's backtest played to the day.
+/// One day's funnel, scored stocks and rejects: every listed stock appears once. With simulate the strategy chooses
+/// with the holdings of its backtest played to the day, else with none.
 pub fn screen(request: ScreenRequest, context: &Context) -> Answer<ScreenResult> {
-    if request.simulate.is_some() {
-        let mut detail = ErrorDetail::new("not_ported", "a screen holds nothing yet", vec!["simulate".into()]);
-        detail.hint = Some(NO_SIMULATION.into());
-        return Err(usage(vec![detail], true));
-    }
     let (home, _) = home(context)?;
     let library = library(&home);
     let ScreenRequest { strategy, saved, .. } = request;
-    let asked = Asked::of(&StrategyRequest { strategy, saved }, &request.data, &library)?;
+    let mut asked = Asked::of(&StrategyRequest { strategy, saved }, &request.data, &library)?;
+    asked.simulate = request.simulate;
     let store = open(&home, request.data_version)?;
     let names = names_of(&home, &store, store.codes())?;
     let hash = asked.strategy.hash();
@@ -51,7 +44,7 @@ pub fn screen(request: ScreenRequest, context: &Context) -> Answer<ScreenResult>
         let (strategy, section) = (&asked.strategy, &decision.section);
         let turned = rejects(strategy, section, 0);
         let mut warnings = decision.warnings(&asked)?;
-        warnings.extend(without_holdings(strategy));
+        warnings.extend(without_holdings(strategy).filter(|_| decision.held.is_none()));
         let choices = std::slice::from_ref(&decision.choice);
         let anomalies = data_anomaly(&decision.uses, asked.data.excluded(), decision.axes(), usize::MAX);
         Ok(ScreenResult {
@@ -69,7 +62,7 @@ pub fn screen(request: ScreenRequest, context: &Context) -> Answer<ScreenResult>
             rejects: reject_rows(decision, turned, &names)?,
             anomalies: anomalies.expect("the uses of a screen are this program's"),
             warnings,
-            holdings: None,
+            holdings: decision.held.map(|held| held.told(strategy, &names, &decision.choice)),
             periods: periods_of(decision),
         })
     })

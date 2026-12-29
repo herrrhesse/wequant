@@ -5,6 +5,7 @@ pub mod anomalies;
 pub mod book;
 pub mod causes;
 pub mod engine;
+pub mod play;
 pub mod result;
 pub mod versions;
 pub mod warnings;
