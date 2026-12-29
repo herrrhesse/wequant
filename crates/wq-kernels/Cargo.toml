@@ -1,6 +1,6 @@
 [package]
 name = "wq-kernels"
-description = "TDX-style operators on date × stock grids, bit for bit the Python wequant.ops."
+description = "TDX-style operators on date × stock grids."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,7 +17,6 @@ rayon.workspace = true
 
 [dev-dependencies]
 criterion = "0.8.2"
-serde_json = "1.0.157"
 
 [[bench]]
 name = "kernels"

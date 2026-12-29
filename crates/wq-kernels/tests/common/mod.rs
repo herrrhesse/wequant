@@ -1,73 +1,123 @@
-//! The fixtures tools/diff/kernel_fixtures.py writes: .npy grids and cases.json, and the operators called by name.
+//! Made-up grids, every operator with typical arguments, and the comparison of two grids' bits.
 
 #![allow(dead_code)] // each test file uses part of this module
 
-mod npy;
-
-pub use npy::read_npy;
-
-use std::path::{Path, PathBuf};
-
 use ndarray::ArrayView2;
-use serde_json::Value as Json;
 use wq_kernels as k;
 use wq_kernels::{Grid, Value};
 
-/// They are generated, not committed (D20 keeps data files out of the repository).
-pub fn fixtures() -> PathBuf {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures");
-    assert!(
-        dir.join("cases.json").is_file(),
-        "no fixtures in {}: they are generated, not committed (D20); run `uv run python -m tools.fixtures kernels` first",
-        dir.display()
-    );
-    dir
-}
+const ROWS: usize = 90;
+/// More than one tile of the drivers' 32 columns.
+const COLS: usize = 70;
 
-/// One case of cases.json.
-pub struct Case {
-    pub name: String,
-    pub op: String,
-    pub args: Vec<Arg>,
-    pub params: Vec<i64>,
-    pub libm: bool,
-}
-
-/// A case's argument: a grid by name, or a number (NaN written "NaN").
-#[derive(Clone)]
+/// An argument of a case: a grid by name, or a number.
+#[derive(Clone, Copy, Debug)]
 pub enum Arg {
-    Grid(String),
+    Grid(&'static str),
     Scalar(f64),
 }
 
+/// An operator, its arguments and its integer parameters.
+pub type Case = (&'static str, Vec<Arg>, Vec<i64>);
+
+/// Every operator of wq-kernels, those of two grids also with a number, a row and a column.
 pub fn cases() -> Vec<Case> {
-    let text = std::fs::read_to_string(fixtures().join("cases.json")).expect("cases.json");
-    let document: Json = serde_json::from_str(&text).expect("JSON");
-    document["cases"]
-        .as_array()
-        .expect("cases")
-        .iter()
-        .map(|c| Case {
-            name: c["name"].as_str().unwrap().to_string(),
-            op: c["op"].as_str().unwrap().to_string(),
-            args: c["args"].as_array().unwrap().iter().map(arg).collect(),
-            params: c["params"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|p| p.as_i64().unwrap())
-                .collect(),
-            libm: c["libm"].as_bool().unwrap(),
-        })
-        .collect()
+    use Arg::{Grid as G, Scalar as S};
+    let mut found: Vec<Case> = Vec::new();
+    for op in ["ADD", "SUB", "MUL", "DIV", "MAX", "MIN", "GT", "GE", "LT", "LE", "EQ"] {
+        for other in [G("volume"), S(10.5), G("row"), G("column")] {
+            found.push((op, vec![G("prices"), other], vec![]));
+        }
+    }
+    for op in ["AND", "OR"] {
+        found.push((op, vec![G("cond"), G("cond2")], vec![]));
+    }
+    found.push(("NOT", vec![G("cond")], vec![]));
+    found.push(("ABS", vec![G("prices")], vec![]));
+    found.push(("LN", vec![G("prices")], vec![]));
+    found.push(("IF", vec![G("cond"), G("prices"), G("volume")], vec![]));
+    found.push(("IF", vec![G("cond"), G("prices"), S(f64::NAN)], vec![]));
+    found.push(("BETWEEN", vec![G("prices"), S(10.5), S(9.5)], vec![]));
+    for op in [
+        "MA", "SUM", "WMA", "STD", "STDP", "AVEDEV", "SLOPE", "HHV", "LLV", "HHVBARS", "LLVBARS", "TS_RANK", "REF",
+        "EMA",
+    ] {
+        for n in [2, 5, 20] {
+            found.push((op, vec![G("prices")], vec![n]));
+        }
+    }
+    for op in ["SUM", "HHV", "LLV", "HHVBARS", "LLVBARS"] {
+        found.push((op, vec![G("prices")], vec![0])); // since the first row
+    }
+    for other in [G("volume"), G("row")] {
+        found.push(("CORR", vec![G("prices"), other], vec![5]));
+        found.push(("CROSS", vec![G("prices"), other], vec![]));
+    }
+    for op in ["COUNT", "EVERY", "EXIST"] {
+        found.push((op, vec![G("cond")], vec![3]));
+    }
+    found.push(("SMA", vec![G("prices")], vec![6, 1]));
+    found.push(("BARSLAST", vec![G("cond")], vec![]));
+    found.push(("BARSCOUNT", vec![G("prices")], vec![]));
+    found.push(("VALUEWHEN", vec![G("cond"), G("prices")], vec![]));
+    for op in ["CS_RANK", "CS_PCT", "CS_ZSCORE", "CS_DEMEAN"] {
+        found.push((op, vec![G("prices")], vec![]));
+    }
+    found
 }
 
-fn arg(value: &Json) -> Arg {
-    match value {
-        Json::String(s) if s == "NaN" => Arg::Scalar(f64::NAN),
-        Json::String(s) => Arg::Grid(s.clone()),
-        number => Arg::Scalar(number.as_f64().unwrap()),
+/// Numbers from 0 to 1, the same ones every time.
+struct Random(u64);
+
+impl Random {
+    fn next(&mut self) -> f64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 11) as f64 / (1u64 << 53) as f64
     }
+}
+
+/// The grids the cases name. prices: walks in fen with days missing, a stock without a bar, one with a few, one of
+/// equal values, one of whole numbers with many ties, one with infinities.
+pub fn inputs() -> Vec<(&'static str, Grid)> {
+    let mut random = Random(20_260_101);
+    let mut prices = Grid::zeros((ROWS, COLS));
+    for mut column in prices.columns_mut() {
+        let mut level = 10.0;
+        for cell in &mut column {
+            level *= 1.0 + (random.next() - 0.5) * 0.06;
+            let missing = random.next() < 0.1;
+            *cell = if missing {
+                f64::NAN
+            } else {
+                (level * 100.0).round() / 100.0
+            };
+        }
+    }
+    for row in 0..ROWS {
+        prices[[row, 1]] = f64::NAN;
+        prices[[row, 2]] = if [3, 20, 50].contains(&row) { 9.5 } else { f64::NAN };
+        prices[[row, 3]] = 0.1;
+        prices[[row, 4]] = 8.0 + (random.next() * 4.0).floor();
+        prices[[row, 5]] = [f64::INFINITY, f64::NEG_INFINITY, 0.0, -0.0, -1.5, 2.0][(random.next() * 6.0) as usize];
+    }
+    let mut some = |shape, values: &[f64]| {
+        Grid::from_shape_simple_fn(shape, || values[(random.next() * values.len() as f64) as usize])
+    };
+    let volume = some((ROWS, COLS), &[100.3, 200.0, 300.1, 400.7, 500.2, f64::NAN]);
+    let conditions = [0.0, 0.0, 0.0, 1.0, 2.5, -1.0, f64::NAN];
+    let (cond, cond2) = (some((ROWS, COLS), &conditions), some((ROWS, COLS), &conditions));
+    let row = some((1, COLS), &[9.0, 10.0, 11.0, f64::NAN]);
+    let column = some((ROWS, 1), &[9.0, 10.0, 11.0, f64::NAN]);
+    vec![
+        ("prices", prices),
+        ("volume", volume),
+        ("cond", cond),
+        ("cond2", cond2),
+        ("row", row),
+        ("column", column),
+    ]
 }
 
 /// The operator op of wq-kernels on args and params.
@@ -128,52 +178,22 @@ pub fn call(op: &str, args: &[Value], params: &[i64]) -> Grid {
     result.unwrap_or_else(|e| panic!("{op}: {e}"))
 }
 
-/// The grids of a case's arguments, with views built by make from each named input.
-pub fn values<'a>(args: &[Arg], grids: &'a [(String, Grid)]) -> Vec<Value<'a>> {
+/// A case's arguments: views of the named grids.
+pub fn values<'a>(args: &[Arg], grids: &'a [(&'static str, Grid)]) -> Vec<Value<'a>> {
+    let grid = |name| grids.iter().find(|(n, _)| *n == name).expect("input").1.view();
     args.iter()
         .map(|a| match a {
             Arg::Scalar(s) => Value::Scalar(*s),
-            Arg::Grid(name) => Value::Grid(
-                grids
-                    .iter()
-                    .find(|(n, _)| n == name)
-                    .map(|(_, g)| g.view())
-                    .expect("input"),
-            ),
+            Arg::Grid(name) => Value::Grid(grid(*name)),
         })
         .collect()
 }
 
-/// The named inputs of the fixtures.
-pub fn inputs() -> Vec<(String, Grid)> {
-    ["prices", "volume", "cond", "cond2", "wide", "row", "column"]
-        .iter()
-        .map(|name| {
-            (
-                name.to_string(),
-                read_npy(&fixtures().join(format!("input-{name}.npy"))),
-            )
-        })
-        .collect()
-}
-
-/// The cells where two grids differ: not both NaN and not the same bits.
-pub fn differences(actual: ArrayView2<f64>, expected: ArrayView2<f64>, ulps: u64) -> Vec<((usize, usize), f64, f64)> {
-    assert_eq!(actual.dim(), expected.dim(), "shapes");
-    actual
-        .indexed_iter()
-        .filter_map(|(at, &a)| {
-            let e = expected[at];
-            let same = a.is_nan() && e.is_nan() || a.to_bits() == e.to_bits() || within(a, e, ulps);
-            (!same).then_some((at, a, e))
-        })
-        .collect()
-}
-
-/// a and e are finite, of the same sign, and at most ulps apart.
-fn within(a: f64, e: f64, ulps: u64) -> bool {
-    ulps > 0 && a.is_finite() && e.is_finite() && a.is_sign_negative() == e.is_sign_negative() && {
-        let (x, y) = (a.to_bits(), e.to_bits());
-        x.max(y) - x.min(y) <= ulps
-    }
+/// Whether two grids hold the same bits, NaN counting as NaN.
+pub fn same(actual: ArrayView2<f64>, expected: ArrayView2<f64>) -> bool {
+    actual.dim() == expected.dim()
+        && actual
+            .iter()
+            .zip(expected)
+            .all(|(a, e)| a.is_nan() && e.is_nan() || a.to_bits() == e.to_bits())
 }

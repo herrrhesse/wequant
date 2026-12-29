@@ -507,6 +507,21 @@ fn views_compute_what_the_panel_computes() {
     );
 }
 
+#[test]
+fn issues_read_and_written_back_are_the_same_bytes() {
+    let mut sample = Sample::new(3);
+    let detail = issue_line("bars", "600000.SH", "2024-01-04", "price_missing")
+        .replace(r#""detail":null"#, r#""detail":"close: 空值 \"x\"""#);
+    sample.issues.push(detail);
+    let dir = TempDir::new("issues-back");
+    sample.commit(dir.path(), "first_build");
+    let store = Store::open(dir.path()).unwrap();
+    let issues = store.issues().unwrap();
+    assert!(issues.iter().any(|i| i.detail.as_deref() == Some("close: 空值 \"x\"")));
+    let bytes = crate::issue_lines(&issues).unwrap();
+    assert_eq!(crate::sha256_hex(&bytes), store.doc().files[fields::ISSUES].sha256);
+}
+
 /// from_columns hands each column its own cells, zeroed; without rows or columns there is nothing to fill.
 #[test]
 fn a_matrix_is_filled_column_by_column() {
