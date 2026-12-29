@@ -4,12 +4,14 @@
 //!
 //! A day costs two requests, its rows and its adjustment events; the calendar, the stocks' names and dates, each
 //! index's bars and its member lists cost one or a few an update, a stock with an event or new to the data one more.
+//! Last come the rows BaoStock published late ([`late`]), as another version still.
 //! What was downloaded stays in the raw files, so an update cut short goes on from there. A version is written whole
 //! or not at all, and what comes after a committed one no longer fails the update ([`Outcome::unfinished`]).
 
 pub(crate) mod calendar;
 mod days;
 mod factors;
+mod late;
 pub(crate) mod pace;
 pub(crate) mod source;
 
@@ -117,6 +119,10 @@ pub struct Outcome {
     pub indexes_behind: Vec<String>,
     /// How many stocks got the history the data owed them.
     pub joined: usize,
+    /// The stocks whose rows came late and were filled in, by day.
+    pub filled: BTreeMap<i32, Vec<String>>,
+    /// What kept such rows from being filled in: the next update tries again.
+    pub unfilled: Option<Failure>,
     /// The derived fields were computed again, without a new day: the rules or the overrides file had changed.
     pub recomputed: bool,
     /// Why BaoStock's answers were not used; nothing was committed then.
@@ -263,12 +269,15 @@ impl Update<'_> {
 
     fn steps(&mut self, store: Store) -> Result<()> {
         let due = self.due(&store)?;
+        let before = late::watched(store.calendar()).to_vec();
         match due.is_empty() {
             true => drop(store),
             false => self.add(store, &due)?,
         }
         self.join()?;
-        self.recompute()
+        self.recompute()?;
+        self.fill(&before);
+        Ok(())
     }
 
     /// The closed trading days the data lacks, by the calendar BaoStock has now, which the data directory gets too.

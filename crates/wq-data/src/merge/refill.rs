@@ -4,8 +4,9 @@
 //! left out and recorded. Calendar, axis, spans and factors stay as they are.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
-use serde_json::json;
+use serde_json::{Value, json};
 use wq_source::Table;
 use wq_store::Store;
 use wq_store::date::iso;
@@ -103,6 +104,35 @@ impl<'a> Refill<'a> {
         &self.days
     }
 
+    /// Who the rows are from, as data_issues names it.
+    pub(super) fn source(&self) -> &str {
+        &self.source
+    }
+
+    /// Put the row of a stock of the axis in its cell, as the merge of the day would have.
+    pub(super) fn put(&mut self, day: i32, r: &Row) {
+        let row = self.calendar.binary_search(&day).expect("a day of the calendar");
+        let col = self.column[&r.code];
+        if let Some(bar) = r.bar {
+            self.grids.put_bar(row, col, &bar);
+            self.added.push((row, col, bar, r.status));
+        }
+        if let Some(status) = r.status {
+            self.grids.put_status(row, col, status);
+        }
+    }
+
+    /// The rows of each column from its first added bar to its last.
+    pub(super) fn added_to(&self) -> Vec<Range<usize>> {
+        let mut ranges = vec![0..0; self.axis.len()];
+        for &(row, col, ..) in &self.added {
+            let range = &mut ranges[col];
+            let first = if range.start == range.end { row } else { range.start };
+            *range = first.min(row)..range.end.max(row + 1);
+        }
+        ranges
+    }
+
     /// Write the next day's snapshot into its cells; its daily factor table, if fetched, lists the day's ex_dates.
     /// A Stop when the snapshot or the factor table cannot be used.
     pub fn day(&mut self, snapshot: Option<&Table>, daily_factor: Option<&Table>) -> Result<()> {
@@ -120,10 +150,20 @@ impl<'a> Refill<'a> {
         Ok(())
     }
 
-    /// The plan of the refilled version: the added bars' precloses derived and the bar after each re-derived, the
-    /// merge's flags on the added bars, then the checks, derived fields and limit check of every merge.
-    pub fn finish(mut self) -> Result<Plan> {
+    /// The plan of the refilled version.
+    pub fn finish(self) -> Result<Plan> {
         assert_eq!(self.done, self.days.len(), "every day fed");
+        let reason = Reason {
+            code: "refill".into(),
+            params: json!({ "days": self.days.len() }),
+        };
+        self.plan((reason, json!({})), None)
+    }
+
+    /// The plan of a version for this reason, more being what its source says besides: the added bars' precloses
+    /// derived and the bar after each re-derived, the merge's flags on the added bars, then the checks, derived fields
+    /// and limit check of every merge. Of each column only the rows in its range (None: all) count as written.
+    pub(super) fn plan(mut self, (reason, more): (Reason, Value), ranges: Option<&[Range<usize>]>) -> Result<Plan> {
         let bar_rows: Vec<Vec<usize>> = (0..self.axis.len()).map(|c| self.grids.bar_rows(c).collect()).collect();
         let factors = stored_factors(self.store, self.axis.len())?;
         let wanted = self.rederived(&bar_rows);
@@ -153,16 +193,20 @@ impl<'a> Refill<'a> {
             .map(|d| self.calendar.binary_search(d).unwrap())
             .collect();
         let (first, last) = (iso(self.days[0]), iso(*self.days.last().unwrap()));
-        let reason = Reason {
-            code: "refill".into(),
-            params: json!({ "days": self.days.len() }),
-        };
         let base = self.store.id();
         let mut meta =
             json!({ "kind": "baostock", "source": self.source, "base_version": base, "first": first, "last": last });
+        for (name, value) in more.as_object().into_iter().flatten() {
+            meta[name] = value.clone();
+        }
         joining::carry(&mut meta, joining::joining_since(self.store.doc()));
+        let mut securities = self.store.securities()?.to_vec();
+        for &(row, col, ..) in &self.added {
+            let security = securities[col].as_mut().expect("a stock with a bar");
+            security.last_date = iso(self.calendar[row]).max(std::mem::take(&mut security.last_date));
+        }
         let merged = Merged {
-            securities: self.store.securities()?.to_vec(),
+            securities,
             index_bars: indexes::stored(self.store)?,
             members: members::stored(self.store)?,
             calendar: self.calendar,
@@ -174,7 +218,7 @@ impl<'a> Refill<'a> {
         };
         let written = Written {
             rows: &rows,
-            ranges: None,
+            ranges,
             dropped: &self.dropped,
         };
         conclude(

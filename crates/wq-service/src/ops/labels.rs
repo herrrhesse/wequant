@@ -943,6 +943,11 @@ pub const VERSION_REASONS: &[Entry] = &[
         "扩大数据范围：{name}（{first_year}–{last_year}），{days} 个交易日",
     ),
     ("members_joined", "补新调入成分股", "补新调入的成分股 {count} 只的历史"),
+    (
+        "late_rows",
+        "补上晚到的行情",
+        "补上 {count} 只股票晚到的行情，涉及 {days} 个交易日",
+    ),
     ("names", "补充股票名称", "补充股票名称"),
     ("version_import", "从文件导入", "从文件导入（原版本 {name}）"),
     ("demo", "生成演示数据", "生成演示数据"),
@@ -1147,6 +1152,11 @@ pub const JOB_STAGES: &[Entry] = &[
         "update_join",
         "补成分股历史",
         "正在补新调入成分股的历史：{code}（已完成 {done}/{total} 只）",
+    ),
+    (
+        "update_late",
+        "找晚到的行情",
+        "正在找前几天没有取到的行情（已完成 {done}/{total} 次查询）",
     ),
     ("build_calendar", "读取交易日历", "正在读取交易日历"),
     (

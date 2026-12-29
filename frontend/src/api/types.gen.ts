@@ -92,6 +92,7 @@ export interface ServiceModels {
   FactorScore?: FactorScore;
   FactorSpec?: FactorSpec;
   FeeRule?: FeeRule;
+  FilledDay?: FilledDay;
   FolderCheck?: FolderCheck;
   FolderCheckRequest?: FolderCheckRequest;
   FolderOut?: FolderOut;
@@ -2986,6 +2987,16 @@ export interface FeeRule {
   note: string | null;
 }
 /**
+ * The stocks whose missing rows of a day an update filled in.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "FilledDay".
+ */
+export interface FilledDay {
+  date: string;
+  codes: string[];
+}
+/**
  * What a folder holds, and the room on its disk.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
@@ -4044,6 +4055,11 @@ export interface UpdateResult {
    * New members of an index the data's scope names whose history was added (S2.11), as a version of its own.
    */
   joined?: number;
+  /**
+   * Rows of the days before this update that BaoStock had not published when they were asked for, filled in now as a
+   * version of their own; only those it filled in.
+   */
+  filled?: FilledDay[];
 }
 /**
  * A data root moved or copied and in use.
