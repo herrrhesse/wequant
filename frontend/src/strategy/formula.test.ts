@@ -37,11 +37,11 @@ test("formulaWords: the failed parts first, then the others, then the numbers ro
 test("rejectFormulaValues pairs the screen's lines with a reject's numbers in order", async () => {
   const { rejectFormulaValues } = await import("./formula.ts");
   const screen = { formula_lines: { KDJ: [{ name: "A", kind: "bool", direct: true }, { name: "J", kind: "num", direct: false }] } };
-  assert.deepEqual(rejectFormulaValues(screen, { step: "KDJ", formula_values: [0, 48.2] } as { step: string }), [
+  assert.deepEqual(rejectFormulaValues(screen, "KDJ", [0, 48.2]), [
     { name: "A", kind: "bool", direct: true, value: 0 },
     { name: "J", kind: "num", direct: false, value: 48.2 },
   ]);
-  assert.deepEqual(rejectFormulaValues(screen, { step: "other" }), []);
+  assert.deepEqual(rejectFormulaValues(screen, "other"), []);
 });
 
 test("formulaTexts: a comment changes the formulas as written; a tree has none", async () => {

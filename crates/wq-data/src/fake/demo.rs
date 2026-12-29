@@ -142,7 +142,7 @@ fn bars(draw: &mut Draw, code: &str, days: usize) -> Vec<Bar> {
         );
         let high = moved(open.max(close), 0.008 * draw.normal().abs());
         let low = moved(open.min(close), -0.008 * draw.normal().abs());
-        let volume = 100 * (50.0 + 60_000.0 * draw.next() * draw.next()) as i64;
+        let volume = 100 * (2_000.0 + 60_000.0 * draw.next() * draw.next()) as i64;
         let locked = match code {
             _ if code == HOT.0 && HOT.1.iter().any(|days| days.contains(&day)) => Some(up),
             _ if code == SLUMP.0 && SLUMP.1.contains(&day) => Some(down),

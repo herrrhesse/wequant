@@ -7,7 +7,7 @@ import { useMemo, useState } from "react";
 import { commandOf, useCall, useCallMutation } from "../../api/client";
 import { IndexSeg, scopeOf } from "../../components/IndexSeg";
 import { fromPool, PoolPicker } from "../strategy/PoolPicker";
-import type { Reject, ScreenResult, ScreenRow, StrategySpec } from "../../api/types.gen";
+import type { MemberResult, Reject, ScreenResult, ScreenRow, StrategySpec } from "../../api/types.gen";
 import { Problem, ReadFailed } from "../../components/Problem";
 import { StatusBar } from "../../components/StatusBar";
 import { WarningNote } from "../../components/WarningText";
@@ -27,6 +27,7 @@ import { ChainView } from "../../components/ChainView";
 import { boxes, readCondition, UNIT_TEXT } from "../../strategy/model";
 import { activeOf, archivedOf, EVERY } from "../../strategy/archived";
 import { draftGap, readPageDraft } from "../../strategy/pageDraft";
+import { addPriceFloor, hasPriceFloor, PRICE_FLOOR } from "../../strategy/priceFloor";
 import { nameToCopy } from "../../strategy/savedName";
 import { toDisplay, type Unit } from "../../strategy/fields";
 
@@ -196,6 +197,11 @@ export function PicksPage({ route }: { route: PicksRoute }) {
               />
               {L.of("pool_items", "exclude_delisting") || "剔除退市整理期"}：{L.help("pool_items", "exclude_delisting") || "退市前最后一段交易日（简称里带“退”）的股票不参与"}
             </label>
+            {!hasPriceFloor(spec) && (
+              <button type="button" className="btn sm soft" style={{ alignSelf: "flex-start" }} onClick={() => edit(addPriceFloor)}>
+                加上条件：{PRICE_FLOOR}
+              </button>
+            )}
             <span className="small b">因子权重</span>
             {(spec.factors ?? []).map((f, i) => (
               <label key={f.name} className="row small">
@@ -372,16 +378,20 @@ function Scored({ r, pick }: { r: ScreenResult; pick: (c: string) => void }) {
 
 function why(x: Reject, units: Map<string, Unit>, r: ScreenResult): string {
   if (x.missing) return "缺数据";
-  const u = units.get(x.step);
-  const v = (n: number) => (u ? `${Number(toDisplay(n, u).toPrecision(4))}${UNIT_TEXT[u]}` : String(Number(n.toPrecision(6))));
-  if (x.members) return x.members.map((m) => `${m.name} ${m.passed ? "✓" : "✗"}`).join("；");
-  // A text formula: its parts (failed first) and numbers on the day, as the backend gives them.
-  const fv = formulaWords(rejectFormulaValues(r, x));
-  if (fv.parts.length || fv.numbers.length) return [fv.parts.join(" · "), fv.numbers.length ? `（${fv.numbers.join(" · ")}）` : ""].join("");
-  if (x.value !== null && x.threshold !== null)
-    return `${v(x.value)} / 要求 ${x.op ? OPS[x.op] : ""} ${v(x.threshold)}${x.threshold_hi !== null ? ` 至 ${v(x.threshold_hi)}` : ""}`;
+  if (x.members) return x.members.map((m) => `${m.name} ${m.passed ? "✓" : "✗"} ${read(m, m.name, units, r)}`.trimEnd()).join("；");
   // A scope step's own sentence, as in the judgment chain (e.g. 处于退市整理期（第 3/15 天）).
-  return x.note ?? "";
+  return read(x, x.step, units, r) || (x.note ?? "");
+}
+
+/** What a condition read for a stock, by the condition's name; empty when the backend gives no number. */
+function read(x: Reject | MemberResult, name: string, units: Map<string, Unit>, r: ScreenResult): string {
+  const u = units.get(name);
+  const v = (n: number) => (u ? `${Number(toDisplay(n, u).toPrecision(4))}${UNIT_TEXT[u]}` : String(Number(n.toPrecision(6))));
+  // A text formula: its parts (failed first) and numbers on the day, as the backend gives them.
+  const fv = formulaWords(rejectFormulaValues(r, name, x.formula_values));
+  if (fv.parts.length || fv.numbers.length) return [fv.parts.join(" · "), fv.numbers.length ? `（${fv.numbers.join(" · ")}）` : ""].join("");
+  if (x.value == null || x.threshold == null) return "";
+  return `${v(x.value)} / 要求 ${x.op ? OPS[x.op] : ""} ${v(x.threshold)}${x.threshold_hi != null ? ` 至 ${v(x.threshold_hi)}` : ""}`;
 }
 
 function Rejects({ r, step, back, pick, units }: { r: ScreenResult; step: string; back: () => void; pick: (c: string) => void; units: Map<string, Unit> }) {

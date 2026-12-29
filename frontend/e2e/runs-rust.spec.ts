@@ -381,7 +381,7 @@ test.describe("records that do not read", () => {
     await expect(records(page)).not.toContainText("读不出来");
     await page.goto(`${app.url}#/backtest?run=${id}`);
     const alert = page.getByRole("alert").filter({ hasText: "这条回测记录打不开" });
-    await expect(alert).toContainText("这次回测的设置里有一个数太大，桌面版打不开；记录没有坏，可以用 Python 版（wequant）看");
+    await expect(alert).toContainText("这次回测的设置里有一个数太大，打不开它的详情；记录没有坏，在列表里和对比时照样能看");
   });
 
   test("with no other record, no page says that nothing was run yet", async ({ page, app }) => {

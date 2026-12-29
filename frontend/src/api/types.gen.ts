@@ -2512,6 +2512,24 @@ export interface MemberResult {
    * null: no value, which fails too.
    */
   passed: boolean | null;
+  /**
+   * A simple comparison's expression side; null otherwise or without a value.
+   */
+  value?: number | null;
+  /**
+   * The comparison, the constant moved to the right; null: not a simple comparison.
+   */
+  op?: ("gt" | "ge" | "lt" | "le" | "eq" | "between") | null;
+  threshold?: number | null;
+  /**
+   * between only.
+   */
+  threshold_hi?: number | null;
+  /**
+   * At a condition written as a formula, in a screen's rejects: the values of its lines, as Reject.formula_values;
+   * empty in an explanation, whose steps have them.
+   */
+  formula_values?: (number | null)[];
 }
 /**
  * Which week or month a weekly or monthly value came from.
@@ -5025,7 +5043,7 @@ export interface Reject {
   note?: string | null;
   /**
    * At a condition written as a formula: the values of its lines (ScreenResult.formula_lines of the step, in that
-   * order) on the bar it read (S4.1); empty otherwise (a group's members, too).
+   * order) on the bar it read (S4.1); empty otherwise (a group's members have their own).
    */
   formula_values?: (number | null)[];
   /**
@@ -5704,8 +5722,8 @@ export interface ScreenResult {
   anomalies: DataAnomaly | null;
   warnings: Warning[];
   /**
-   * By condition name, for a condition written as a formula that turned stocks away: the lines each such reject's
-   * formula_values give, the variables its output line uses first, then its numbers (S4.1).
+   * By condition name, for a condition written as a formula that turned stocks away, or whose group did: the lines
+   * each such reject's formula_values give, the variables its output line uses first, then its numbers (S4.1).
    */
   formula_lines?: {
     [k: string]: FormulaLine[];

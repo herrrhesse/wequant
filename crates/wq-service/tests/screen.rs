@@ -124,6 +124,62 @@ fn a_screen_ranks_what_is_left_and_says_what_turned_the_others_away() {
     assert_eq!(found["warnings"], json!([]));
 }
 
+/// 己 closed at 8: neither condition of the group holds, and both say what they read. 戊 has
+/// no bar, so the group never judged it.
+#[test]
+fn a_stock_a_group_turned_away_shows_what_each_of_its_conditions_read() {
+    let app = App::on(&seven(), "screen-group");
+    let formula = json!({"text": "PRICE:=CLOSE;\nCHEAP:=PRICE<9;\nCHEAP AND CLOSE>8.5"});
+    let group = json!({"name": "either", "mode": "any", "conditions": [
+        {"name": "dear", "expr": ["GE", "close", 10]},
+        {"name": "between", "expr": formula},
+    ]});
+    let strategy = json!({"filters": [group], "factors": [{"name": "price", "expr": "close"}], "top_n": 2});
+    let found = app.ask("screen", json!({"strategy": strategy}));
+    let turned = found["rejects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["step"] == "either");
+    let members = turned.expect("a stock the group turned away")["members"]
+        .as_array()
+        .unwrap();
+    let (dear, between) = (&members[0], &members[1]);
+    assert_eq!((&dear["name"], &dear["passed"]), (&json!("dear"), &json!(false)));
+    assert_eq!(
+        (&dear["value"], &dear["op"], &dear["threshold"]),
+        (&json!(8.0), &json!("ge"), &json!(10.0))
+    );
+    let lines = each(&found["formula_lines"]["between"], "name");
+    let read: Vec<(&Value, &Value)> = lines
+        .into_iter()
+        .zip(between["formula_values"].as_array().unwrap())
+        .collect();
+    assert_eq!(read, [(&json!("CHEAP"), &json!(1.0)), (&json!("PRICE"), &json!(8.0))]);
+}
+
+/// A made-up market has no member list of 中证1000: whatever is asked about it, the answer says that it picks nothing.
+#[test]
+fn an_index_the_data_has_no_member_list_of_is_said_to_pick_nothing() {
+    let app = App::on(&seven(), "screen-unlisted");
+    let strategy = json!({"pool": {"index": "000852.SH"}, "factors": [{"name": "price", "expr": "close"}], "top_n": 2});
+    let checked = app.ask("strategy_validate", json!({"strategy": strategy}));
+    let screened = app.ask("screen", json!({"strategy": strategy}));
+    for answer in [&checked, &screened] {
+        let told = answer["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["code"] == "index_not_in_data");
+        assert_eq!(
+            told.expect("the warning")["params"],
+            json!({"name": "中证1000"}),
+            "{answer}"
+        );
+    }
+    assert_eq!(screened["rows"], json!([]));
+}
+
 /// The day before the last: every gain is over 7 January, a day of all tens, and 庚 has its first bar.
 #[test]
 fn a_screen_of_an_earlier_day_knows_nothing_later() {

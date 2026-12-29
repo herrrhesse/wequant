@@ -48,7 +48,7 @@ use crate::types::{Exit, Loc, MetricValue};
 
 /// The hint of an integer beyond 64 bits in an archived run: the list has it, and its report and its differences from
 /// another run are answered.
-const RUN_BEYOND_HINT: &str = "这次回测的设置里有一个数太大，桌面版打不开；记录没有坏，可以用 Python 版（wequant）看";
+const RUN_BEYOND_HINT: &str = "这次回测的设置里有一个数太大，打不开它的详情；记录没有坏，在列表里和对比时照样能看";
 
 /// The archived runs, newest first, optionally of one strategy content; and the files that do not read as one, whatever
 /// is asked for.

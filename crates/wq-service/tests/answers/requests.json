@@ -32,7 +32,7 @@
 {"ask": ["nothing","{}"],
  "answer": {"complete":true,"detail":[{"code":"unknown_operation","hint":"没有这个操作，操作名单见 wequant schema","loc":[],"message":"no operation nothing; the operations are listed by wequant schema","path":[],"position":null}],"exit":2,"message":"no operation nothing; the operations are listed by wequant schema","name":"USAGE"}},
 {"ask": ["data_check","{}"],
- "answer": {"complete":true,"detail":[{"code":"not_ported","hint":"桌面版还没有这个功能，请先用 Python 版（wequant）","loc":[],"message":"operation data_check is not in the Rust version yet","path":[],"position":null}],"exit":2,"message":"operation data_check is not in the Rust version yet","name":"USAGE"}},
+ "answer": {"complete":true,"detail":[{"code":"not_ported","hint":"桌面版还没有这个功能","loc":[],"message":"operation data_check is not in the Rust version yet","path":[],"position":null}],"exit":2,"message":"operation data_check is not in the Rust version yet","name":"USAGE"}},
 {"ask": ["data_bars","{}"],
  "answer": {"complete":false,"detail":[{"code":"missing_key","hint":null,"loc":["codes"],"message":"Field required","path":[],"position":null}],"exit":2,"message":"codes: Field required","name":"USAGE"}},
 {"ask": ["data_bars","{\"codes\": [\"600010.SH\"], \"bogus\": 1, \"zzz\": 2}"],
