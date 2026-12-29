@@ -2,13 +2,11 @@
 //! worked out by hand; and on a made-up one, what must hold whatever the data.
 
 mod common;
-#[path = "../../wq-core/tests/common/home.rs"]
-mod home;
 
 use std::path::PathBuf;
 
+use common::home::{Home, Stock, market, weekdays};
 use common::{call, detail, folder};
-use home::{Home, Stock, market, weekdays};
 use serde_json::{Value, json};
 use wq_service::Context;
 

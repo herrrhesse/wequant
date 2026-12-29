@@ -3,10 +3,9 @@
 
 mod common;
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::net::TcpListener;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use common::{call, detail, files, folder, while_closed, write};
@@ -14,7 +13,7 @@ use serde_json::{Value, json};
 use wq_service::Context;
 use wq_service::jobs::Queue;
 use wq_source::fake::{Action, Answer, FakeServer, Fault};
-use wq_source::{Config, FetchOptions, Query, RawCache, Session};
+use wq_source::{Query, RawCache};
 
 const LIST: &str = "query_stock_basic";
 
@@ -172,57 +171,43 @@ fn a_list_is_read_with_python_s_data_in_use_and_nothing_of_it_changes() {
     assert_eq!((setup.server.connections(), files(&setup.home) == before), (1, true));
 }
 
-/// Python's answers with the same list in its raw layer (tools/diff/pool_fixtures.py, listing): the App reads it among
-/// its downloads, and without data as the server gives it.
+/// BaoStock's list has funds and indexes too, and a code again where a stock got another name: the last row counts.
 #[test]
-fn a_list_is_read_against_baostock_s_as_python_reads_it() {
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/library-fixtures");
-    let found: Value = serde_json::from_slice(&fs::read(fixtures.join("listing.json")).unwrap()).unwrap();
-    let fields: Vec<String> = serde_json::from_value(found["fields"].clone()).unwrap();
-    let rows: Vec<Vec<String>> = serde_json::from_value(found["rows"].clone()).unwrap();
-    let server = FakeServer::answering(Box::new(move |query| {
-        assert_eq!(*query, Query::stock_basic());
-        Answer {
-            fields: fields.clone(),
-            rows: rows.clone(),
-            blank_when_empty: false,
-        }
-    }));
-    let setup = Setup::of("listing-python", server);
-    let mut by_home = BTreeMap::<&str, Vec<&Value>>::new();
-    for row in found["answers"].as_array().unwrap() {
-        by_home.entry(row["home"].as_str().unwrap()).or_default().push(row);
-    }
-    let as_python = |how: &str, home: &str| {
-        for row in &by_home[home] {
-            assert_eq!(
-                setup.parse(row["text"].as_str().unwrap()),
-                row["answer"],
-                "{how}: {row}"
-            );
-        }
+fn of_baostock_s_list_the_stocks_of_shanghai_and_shenzhen_count_under_their_last_names() {
+    let row = |code: &str, name: &str, kind: &str| [code, name, "2001-01-01", "", kind, "1"].map(String::from).to_vec();
+    let answer = Answer {
+        fields: ["code", "code_name", "ipoDate", "outDate", "type", "status"]
+            .map(String::from)
+            .into(),
+        rows: vec![
+            row("sh.600007", "以前的名字", "1"),
+            row("sz.000008", "", "1"),
+            row("sh.600009", "一只基金", "5"),
+            row("bj.430047", "北交所一", "1"),
+            row("sh.600007", "现在的名字", "1"),
+        ],
+        blank_when_empty: false,
     };
-    as_python("asked for", "");
-    let connections = setup.server.connections();
-    for (path, bytes) in files(&fixtures.join("homes/csi300")) {
-        write(&setup.home.join(path), &bytes);
-    }
-    let config = Config {
-        server: Some(setup.server.address()),
-        ..Config::default()
-    };
-    let mut session = Session::open(config).unwrap();
-    let downloads = RawCache::in_data_dir(&setup.home);
-    let download = downloads.fetch(
-        &mut session,
-        &Query::stock_basic(),
-        FetchOptions::default(),
-        &mut |_| {},
+    let setup = Setup::of("listing-rows", FakeServer::answering(Box::new(move |_| answer.clone())));
+    let parsed = setup.parse("现在的名字 000008 以前的名字 600009 一只基金 430047 北交所一");
+    assert_eq!(
+        stocks(&parsed),
+        [("600007.SH", Some("现在的名字")), ("000008.SZ", None)]
     );
-    assert!(!download.unwrap().is_empty());
-    drop(session);
-    as_python("downloaded", "csi300");
-    assert_eq!(setup.server.connections(), connections + 1, "the download's own");
+    let unparsed = parsed["unparsed"].as_array().unwrap().iter();
+    let unparsed: Vec<_> = unparsed
+        .map(|u| (u["item"].as_str().unwrap(), u["reason"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        unparsed,
+        [
+            ("以前的名字", "not_found"),
+            ("600009", "not_found"),
+            ("一只基金", "not_found"),
+            ("430047", "beijing"),
+            ("北交所一", "not_found")
+        ]
+    );
 }
 
 /// BaoStock ends one login with the next: a download that runs would be cut off.

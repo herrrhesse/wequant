@@ -27,7 +27,8 @@ pub fn parse(text: &[char], max: usize) -> Parsed {
     match read {
         Ok(value) if slips.is_empty() && stop.is_none() => return Ok(value),
         Ok(_) => slips.extend(stop),
-        Err(Stopped { at, own }) => {
+        Err(stopped) => {
+            let Stopped { at, own } = *stopped;
             slips.retain(|slip| slip.span.0 < at);
             slips.extend(own.or(stop));
         }
@@ -42,16 +43,17 @@ struct Stopped {
     own: Option<Slip>,
 }
 
-impl From<Slip> for Stopped {
-    fn from(slip: Slip) -> Stopped {
-        Stopped {
+impl From<Slip> for Box<Stopped> {
+    fn from(slip: Slip) -> Box<Stopped> {
+        Box::new(Stopped {
             at: slip.span.0,
             own: Some(slip),
-        }
+        })
     }
 }
 
-type Reading<T> = Result<T, Stopped>;
+/// The error is boxed for the stack: a debug build keeps several copies of a result at every level of nesting.
+type Reading<T> = Result<T, Box<Stopped>>;
 
 struct Reader<'t> {
     text: &'t [char],
@@ -101,10 +103,7 @@ impl Reader<'_> {
     fn value(&mut self, key: Option<Span>, depth: usize) -> Reading<(PyValue, Place)> {
         let token = self.take();
         let (value, parts) = match token.kind {
-            Kind::Mark('{' | '[') if depth >= MAX_DEPTH => {
-                let slip = Slip::new("json_too_deep", token.span);
-                return Err(slip.with("max", Word::Number(MAX_DEPTH)).into());
-            }
+            Kind::Mark('{' | '[') if depth >= MAX_DEPTH => return Err(too_deep(token.span)),
             Kind::Mark('{') => self.object(token.span, depth)?,
             Kind::Mark('[') => self.array(token.span, depth)?,
             Kind::Value(value) => (value, Parts::None),
@@ -200,7 +199,7 @@ impl Reader<'_> {
     }
 
     /// The end at a token that is not what an object or a list goes on with: its end, the wrong bracket or else.
-    fn not_followed(&self, (bracket, opening): (char, Span), wanted: &str) -> Stopped {
+    fn not_followed(&self, (bracket, opening): (char, Span), wanted: &str) -> Box<Stopped> {
         let (token, closer) = (self.peek(), closer(bracket));
         match token.kind {
             Kind::End => {
@@ -216,12 +215,12 @@ impl Reader<'_> {
         }
     }
 
-    fn unexpected(&self, token: &Token, wanted: &str) -> Stopped {
+    fn unexpected(&self, token: &Token, wanted: &str) -> Box<Stopped> {
         match token.kind {
-            Kind::Stop => Stopped {
+            Kind::Stop => Box::new(Stopped {
                 at: token.span.0,
                 own: None,
-            },
+            }),
             Kind::End => Slip::new("json_unfinished", token.span).with("wanted", wanted).into(),
             _ => {
                 let written: String = self.text[token.span.0..token.span.1].iter().collect();
@@ -230,6 +229,11 @@ impl Reader<'_> {
             }
         }
     }
+}
+
+fn too_deep(bracket: Span) -> Box<Stopped> {
+    let slip = Slip::new("json_too_deep", bracket);
+    slip.with("max", Word::Number(MAX_DEPTH)).into()
 }
 
 fn place(key: Option<Span>, value: Span, parts: Parts) -> Place {

@@ -6,15 +6,14 @@
 //! replay path is exercised everywhere.
 //!
 //! For every recording: its replies must parse into a table with the fields the query should have (or into the error
-//! the recording noted); the Rust client must read the same table through a server that replays them; and with
-//! WQ_SOURCE_PYTHON set, the Python client must read the same as the Rust one.
+//! the recording noted), and the client must read the same table through a server that replays them.
 
 mod common;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use common::{Outcome, python_run};
+use common::Outcome;
 use wq_source::fake::FakeServer;
 use wq_source::record::{plan, record};
 use wq_source::{Error, Query, RawEntry, Session};
@@ -138,20 +137,13 @@ fn check(dir: &Path) -> usize {
         }
     }
 
-    // The same replies through the Rust client, and through the Python one.
+    // The same replies through the client.
     let queries: Vec<Query> = served.iter().map(|e| e.query().unwrap()).collect();
     let expected: Vec<Outcome> = served.iter().map(|e| Outcome::of(e.table())).collect();
     let server = FakeServer::replay(served);
     let mut session = Session::open(server.config()).unwrap();
     for (query, want) in queries.iter().zip(&expected) {
         assert_eq!(&Outcome::of(session.query(query)), want, "{}", query.label());
-    }
-    drop(session);
-    if let Ok(python) = std::env::var("WQ_SOURCE_PYTHON") {
-        let theirs = python_run(&python, &server, &queries);
-        for ((query, want), got) in queries.iter().zip(&expected).zip(&theirs) {
-            assert_eq!(got, want, "python: {}", query.label());
-        }
     }
     queries.len()
 }

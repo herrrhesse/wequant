@@ -283,8 +283,7 @@ fn problem(key: &str, value: &PyValue) -> Option<Problem> {
     })
 }
 
-/// A number above 0 that a float holds, else what value is instead. Python takes one too large for a float too, and
-/// then fails on it (app_only::DIFFERENT_ANSWERS).
+/// A number above 0 that a float holds, else what value is instead.
 fn limit(value: &PyValue) -> Result<f64, &'static str> {
     let number = match value {
         PyValue::Int(n) => *n as f64,

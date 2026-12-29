@@ -1,97 +1,29 @@
-//! Request bodies the Python version answered (fixtures/service_cases.json): the Rust version answers each with the
-//! same bytes, its static operations included; a request Python accepts for an operation not ported yet gets
-//! not_ported. The cases marked "expected" differ for the reason they give. The labels answer is compared without the
-//! issue kinds and actions, metric reasons, error codes, version reasons and warnings only the App has and its own
-//! words, a build's estimate without its two fields only the App has (wq_service::app_only), and Python's has none of
-//! them. Both answer in an empty data root. The fixture is generated, not committed (D20):
-//! `uv run python -m tools.fixtures service`.
+//! Requests at the edges of what a number may be, and the names labels gives to everything the other operations answer.
+//! What the usual slips in a request are told is in answers.rs.
 
 mod common;
-
-use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use wq_core::account::{Day, Ledger};
 use wq_core::analytics::{MetricSpec, Reason, Records, compute_metrics};
-use wq_service::jobs::Queue;
-use wq_service::{Context, Exit, app_only, call_body};
+use wq_service::{Context, Exit, call_body};
 
-/// The fixture's text; a missing fixture fails the test (it is never skipped) and names the command that writes it.
-fn fixture() -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/service_cases.json");
-    std::fs::read_to_string(&path).unwrap_or_else(|error| {
-        panic!(
-            "cannot read {}: {error}\nthe fixture is generated, not committed (D20); write it with\n    \
-             uv run python -m tools.fixtures service",
-            path.display()
-        )
-    })
-}
-
-fn hex(text: &str) -> Vec<u8> {
-    (0..text.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
-        .collect()
-}
-
-/// A context whose data root is an empty folder, with a job queue without jobs, as Python's answers were given.
-fn empty_home() -> Context {
-    let home: PathBuf = common::folder("validation-home");
+/// A context whose data root is an empty folder.
+fn empty_home(test: &str) -> Context {
+    let home = common::folder(test);
     std::fs::create_dir_all(&home).unwrap();
     Context {
-        jobs: Some(Queue::beside(&home.join("settings.json"))),
         home: Some(home),
         ..Context::default()
     }
 }
 
 #[test]
-fn every_case_gets_the_python_answer() {
-    let cases: Vec<Value> = serde_json::from_str(&fixture()).unwrap();
-    let context = empty_home();
-    let home = context.home.as_ref().unwrap();
-    let mut differ = Vec::new();
-    for case in &cases {
-        let name = case["operation"].as_str().unwrap();
-        let body = match case.get("body").and_then(Value::as_str) {
-            Some(text) => text.as_bytes().to_vec(),
-            None => hex(case["body_hex"].as_str().unwrap()),
-        };
-        let python = match case.get("python_of").and_then(Value::as_u64) {
-            Some(first) => cases[first as usize]["python"].as_str().unwrap(),
-            None => case["python"].as_str().unwrap(),
-        };
-        let python = common::placed(python, home, '/');
-        let (rust, _) = call_body(&context, name, &body);
-        let rust = app_only::python_part(name, &rust);
-        // parsed only for its code: serde_json's reader stops at 128 levels, short of a formula's tree
-        let code = || serde_json::from_str::<Value>(&rust).unwrap()["detail"][0]["code"].clone();
-        let same = match python.as_str() {
-            "valid" => code() == "not_ported",
-            "unknown" => code() == "unknown_operation",
-            _ => rust == python,
-        };
-        if !same && case.get("expected").is_none() {
-            let body = String::from_utf8_lossy(&body);
-            differ.push(format!("{name} {body}\n  python: {python}\n  rust:   {rust}"));
-        }
-    }
-    assert!(
-        differ.is_empty(),
-        "{} of {} cases differ:\n{}",
-        differ.len(),
-        cases.len(),
-        differ.join("\n")
-    );
-}
-
-/// Python calls it no integer it can read (app_only::DIFFERENT_ANSWERS).
-#[test]
 fn a_number_of_years_beyond_64_bits_is_told_the_choices() {
+    let context = empty_home("validation-years");
     for operation in ["data_build", "data_build_estimate", "setup_save"] {
         for years in ["9223372036854775808", "-9223372036854775809"] {
-            let (answer, exit) = call_body(&empty_home(), operation, format!("{{\"years\": {years}}}").as_bytes());
+            let (answer, exit) = call_body(&context, operation, format!("{{\"years\": {years}}}").as_bytes());
             let refused = &serde_json::from_str::<Value>(&answer).unwrap()["detail"][0];
             assert_eq!(
                 (exit, &refused["code"], &refused["loc"], &refused["message"]),
@@ -108,13 +40,14 @@ fn a_number_of_years_beyond_64_bits_is_told_the_choices() {
 }
 
 /// An int no float holds, in a field of free JSON, which would come out as null: refused instead, but in a formula's
-/// tree, which is never read. In a strategy's expression Python's answer is the fixture's (library-fixtures).
+/// tree, which is never read.
 #[test]
 fn an_int_beyond_any_float_is_never_read_as_nothing() {
     let digits = "1".to_string() + &"0".repeat(400);
+    let context = empty_home("validation-ints");
     let format = |form: &str| {
         let body = format!("{{\"forms\": [{form}]}}");
-        let (answer, _) = call_body(&empty_home(), "formula_format", body.as_bytes());
+        let (answer, _) = call_body(&context, "formula_format", body.as_bytes());
         serde_json::from_str::<Value>(&answer).unwrap()["detail"][0].clone()
     };
     for (form, at) in [
@@ -132,85 +65,8 @@ fn an_int_beyond_any_float_is_never_read_as_nothing() {
     let body = format!(
         "{{\"strategy\": {{\"factors\": [{{\"name\": \"a\", \"expr\": {{\"text\": \"C\", \"tree\": {digits}}}}}]}}}}"
     );
-    let (_, exit) = call_body(&empty_home(), "strategy_validate", body.as_bytes());
+    let (_, exit) = call_body(&context, "strategy_validate", body.as_bytes());
     assert_eq!(exit, Exit::Ok);
-}
-
-/// The tables of a labels answer that can have codes of the App's own.
-const TABLES: [&str; 9] = [
-    "issue_kinds",
-    "issue_actions",
-    "metric_reasons",
-    "error_codes",
-    "exits",
-    "version_reasons",
-    "warnings",
-    "code_issues",
-    "job_stages",
-];
-
-/// The codes of a labels answer's TABLES, each with its table.
-fn codes(answer: &str) -> Vec<(&'static str, String)> {
-    let labels: Value = serde_json::from_str(answer).unwrap();
-    let of_table = |table| {
-        let entries = labels[table].as_array().unwrap().clone();
-        entries
-            .into_iter()
-            .map(move |entry| (table, entry["code"].as_str().unwrap().to_string()))
-    };
-    TABLES.into_iter().flat_map(of_table).collect()
-}
-
-/// The codes only the App has, each with its table.
-fn app_only_codes() -> impl Iterator<Item = (&'static str, String)> {
-    let registers = [
-        ("issue_actions", app_only::ISSUE_ACTIONS),
-        ("metric_reasons", app_only::METRIC_REASONS),
-        ("error_codes", app_only::ERROR_CODES),
-        ("version_reasons", app_only::VERSION_REASONS),
-        ("warnings", app_only::WARNINGS),
-        ("job_stages", app_only::JOB_STAGES),
-    ];
-    let listed =
-        |(table, items): (_, &'static [(&'static str, &str)])| items.iter().map(move |(code, _)| (table, *code));
-    let kinds = app_only::issue_kinds().map(|kind| ("issue_kinds", kind));
-    let codes = registers.into_iter().flat_map(listed).chain(kinds);
-    codes.map(|(table, code)| (table, code.to_string()))
-}
-
-#[test]
-fn python_has_none_of_the_app_s_codes_and_reasons() {
-    let cases: Vec<Value> = serde_json::from_str(&fixture()).unwrap();
-    let labels = cases
-        .iter()
-        .find(|c| c["operation"] == "labels" && c["body"] == "{}")
-        .expect("the fixture answers labels {}");
-    let python = codes(labels["python"].as_str().unwrap());
-    for code in app_only_codes() {
-        assert!(!python.contains(&code), "{code:?}");
-    }
-}
-
-#[test]
-fn every_app_only_code_and_reason_is_one_the_app_gives() {
-    let (answer, _) = call_body(&Context::default(), "labels", b"{}");
-    let rust = codes(&answer);
-    for code in app_only_codes() {
-        assert!(rust.contains(&code), "{code:?}");
-    }
-}
-
-#[test]
-fn every_answer_only_the_app_gives_has_a_code_python_gives_too() {
-    let cases: Vec<Value> = serde_json::from_str(&fixture()).unwrap();
-    let labels = cases
-        .iter()
-        .find(|c| c["operation"] == "labels" && c["body"] == "{}")
-        .expect("the fixture answers labels {}");
-    let python = codes(labels["python"].as_str().unwrap());
-    for (code, _) in app_only::DIFFERENT_ANSWERS {
-        assert!(python.iter().any(|(_, c)| c == code), "{code}");
-    }
 }
 
 #[test]
@@ -283,4 +139,82 @@ fn labels_names_every_metric_its_unit_and_why_it_has_none() {
     for reason in Reason::ALL {
         assert_named("metric_reasons", reason.name());
     }
+}
+
+/// What strategy_validate finds wrong in a strategy: null where it is valid.
+fn said_of(context: &Context, strategy: &Value) -> Value {
+    let (answer, exit) = call_body(
+        context,
+        "strategy_validate",
+        json!({"strategy": strategy}).to_string().as_bytes(),
+    );
+    let answer: Value = serde_json::from_str(&answer).unwrap();
+    if exit == Exit::Ok {
+        Value::Null
+    } else {
+        answer["detail"][0].clone()
+    }
+}
+
+fn answer(context: &Context, operation: &str) -> Value {
+    serde_json::from_str(&call_body(context, operation, b"{}").0).unwrap()
+}
+
+#[test]
+fn every_template_and_every_whole_example_is_a_valid_strategy() {
+    let context = empty_home("validation-templates");
+    let templates = answer(&context, "strategy_templates");
+    for template in templates["rows"].as_array().unwrap() {
+        assert_eq!(
+            said_of(&context, &template["strategy"]),
+            Value::Null,
+            "{}",
+            template["id"]
+        );
+    }
+    let reference = answer(&context, "strategy_code_reference");
+    for example in reference["examples"].as_array().unwrap() {
+        let strategy: Value = serde_json::from_str(example["code"].as_str().unwrap()).unwrap();
+        assert_eq!(said_of(&context, &strategy), Value::Null, "{}", example["id"]);
+    }
+}
+
+/// The code reference names the fields a strategy has, and each of its examples can be put into a strategy, at most
+/// with another field it needs.
+#[test]
+fn the_code_reference_is_of_the_fields_a_strategy_has() {
+    let context = empty_home("validation-reference");
+    let reference = answer(&context, "strategy_code_reference");
+    let mut named = Vec::new();
+    for field in reference["fields"].as_array().unwrap() {
+        let (path, example) = (field["path"].as_str().unwrap(), field["example"].as_str().unwrap());
+        let added = match path.split_once('.') {
+            None if !path.ends_with("[]") => {
+                named.push(path);
+                format!("{{{example}}}")
+            }
+            Some((part @ ("pool" | "sell"), field)) if !field.contains('.') => {
+                format!("{{\"{part}\": {{{example}}}}}")
+            }
+            _ => continue,
+        };
+        let mut strategy = json!({"top_n": 10, "factors": [{"name": "收盘价", "expr": {"text": "C"}}]});
+        let added: Value = serde_json::from_str(&added).unwrap();
+        strategy
+            .as_object_mut()
+            .unwrap()
+            .extend(added.as_object().unwrap().clone());
+        let said = said_of(&context, &strategy);
+        assert!(said.is_null() || said["code"] == "requires", "{path}: {said}");
+    }
+    let schema = answer(&context, "strategy_schema");
+    let mut fields: Vec<&str> = schema["strategy"]["properties"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    fields.sort_unstable();
+    named.sort_unstable();
+    assert_eq!(named, fields);
 }

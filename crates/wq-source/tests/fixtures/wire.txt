@@ -1,6 +1,4 @@
-# The Python client's answers to the parity scenario of tests/python_parity.rs (tools/baostock_parity.py
-# against the fake server). Rewrite: WQ_SOURCE_PYTHON=<python> WQ_SOURCE_BLESS=1 cargo test -p wq-source \
-#   --test python_parity
+# The session of tests/wire.rs. Rewrite: WQ_SOURCE_BLESS=1 cargo test -p wq-source --test wire
 requests 38 6431925e4c5cce22
 1 query_trade_dates(start_date=2010-01-01, end_date=2021-03-24): rows 4101 fields 2 b9e26082781d3b40
 2 query_stock_basic(code=, code_name=): rows 4000 fields 6 e39439a233486d50

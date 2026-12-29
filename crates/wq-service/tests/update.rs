@@ -1,4 +1,4 @@
-//! data_update on a copy of the library fixture's data, against a server that goes on where the data ends
+//! data_update on a copy of the demo market, against a server that goes on where the data ends
 //! (wq_data::fake): what it answers and what the other operations say afterwards. The data an update makes is tested in
 //! wq-data, tests/update.rs.
 
@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use common::market::{STOCKS, Setup, waited};
-use common::{call, copy, detail};
+use common::{call, detail, homes};
 use serde_json::{Value, json};
 use wq_service::Context;
 use wq_service::jobs::Queue;
@@ -27,15 +27,15 @@ struct Demo {
 }
 
 impl Demo {
-    /// On Tuesday 2026-01-06 in the evening, the market having traded on so many days since: Monday first, by the
-    /// data's own calendar.
+    /// On Tuesday 2026-01-06 in the evening, the market having traded on so many days since: Thursday first, as its
+    /// calendar has no holidays.
     fn after(days: usize, test: &str) -> Demo {
         Demo::answered(test, |home| wq_data::fake::after(home, days).unwrap())
     }
 
     /// The same evening, with the server's answers made for the data.
     fn answered(test: &str, answers: impl FnOnce(&Store) -> Answers) -> Demo {
-        let home = copy("demo", test);
+        let home = homes::demo(test);
         let server = FakeServer::answering(answers(&Store::open(&home).unwrap()));
         let mut context = Context {
             home: Some(home.clone()),
@@ -76,19 +76,19 @@ fn an_update_answers_what_it_added_and_leaves_none_due() {
         ("previous_version", before["current_version"].clone()),
         ("data_version", after["current_version"].clone()),
         ("data_version_name", after["data_version_name"].clone()),
-        ("days", json!(["2026-01-05", "2026-01-06"])),
+        ("days", json!(["2026-01-01", "2026-01-02"])),
         ("waiting", Value::Null),
-        ("indexes", json!({"000300.SH": 2})),
+        ("indexes", json!({"000300.SH": 2, "000905.SH": 2})),
         ("problems", json!([])),
         ("requests", json!(sent)),
         ("joined", json!(0)),
-        ("text", json!("更新完成：新增 2 个交易日，数据到 2026-01-06")),
+        ("text", json!("更新完成：新增 2 个交易日，数据到 2026-01-02")),
     ];
     for (field, value) in expected {
         assert_eq!(done[field], value, "{field}: {done}");
     }
     assert_ne!(done["data_version"], done["previous_version"]);
-    assert_eq!(after["last_trade_date"], "2026-01-06");
+    assert_eq!(after["last_trade_date"], "2026-01-02");
     assert_eq!(after["update_due"], false);
 }
 
@@ -134,14 +134,14 @@ fn an_update_without_a_new_day_takes_the_overrides_file_that_changed() {
     assert_ne!(again["text"], done["text"], "the text says what was done");
 }
 
-/// Asked for the rows of 2026-01-06, the server gives those of the day before. As in Python, the job has done its work
-/// and it is its result that says no.
+/// Asked for the rows of 2026-01-02, the server gives those of the day before. The job has done its work, and it is its
+/// result that says no.
 #[test]
 fn an_update_given_rows_of_another_day_ends_with_a_result_that_is_not_ok() {
     let mut demo = Demo::answered("update-rejected", |home| {
         let right = wq_data::fake::after(home, 2).unwrap();
-        Box::new(move |query| match *query == Query::daily_snapshot("2026-01-06") {
-            true => right(&Query::daily_snapshot("2026-01-05")),
+        Box::new(move |query| match *query == Query::daily_snapshot("2026-01-02") {
+            true => right(&Query::daily_snapshot("2026-01-01")),
             false => right(query),
         })
     });
@@ -231,7 +231,7 @@ fn an_update_writes_through_no_link() {
         let demo = Demo::after(2, "update-linked");
         let (real, link) = (demo.home.join("elsewhere"), demo.home.join(folder));
         fs::create_dir_all(&real).unwrap();
-        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        fs::remove_dir_all(&link).unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
         let refused = demo.ask("data_update");
         assert_eq!(

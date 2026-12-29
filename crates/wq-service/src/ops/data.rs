@@ -1,5 +1,4 @@
-//! The data version a request reads (base.py's read_version and manifest), and what the App says when it does not read
-//! (app_only::DIFFERENT_ANSWERS, data_root_incomplete).
+//! The data version a request reads (base.py's read_version and manifest), and what the App says when it does not read.
 
 use std::path::Path;
 

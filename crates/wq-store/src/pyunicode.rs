@@ -1,5 +1,5 @@
 //! Python 3.12's character classes (Unicode 15.0), where Rust's differ: what str.isprintable() refuses (repr escapes
-//! it), what re's \s and \d match. wq-core's tests/python_text.rs checks each against the Python that writes its fixtures.
+//! it), what re's \s and \d match.
 
 /// Whether c is in a table of inclusive (first, last) code point ranges, sorted and apart.
 fn within(table: &[(u32, u32)], c: char) -> bool {
@@ -182,3 +182,25 @@ pub const DIGITS: &[(u32, u32)] = &[
     (0x11f50, 0x11f59), (0x16a60, 0x16a69), (0x16ac0, 0x16ac9), (0x16b50, 0x16b59), (0x1d7ce, 0x1d7ff), (0x1e140, 0x1e149),
     (0x1e2f0, 0x1e2f9), (0x1e4f0, 0x1e4f9), (0x1e950, 0x1e959), (0x1fbf0, 0x1fbf9),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_shows_what_can_be_seen() {
+        assert!("a 中é€😀，".chars().all(is_printable));
+        // a tab, a space that breaks no line, one of no width, a code point of nobody's
+        assert!(!"\t\u{a0}\u{200b}\u{e000}".chars().any(is_printable));
+    }
+
+    #[test]
+    fn spaces_and_digits_of_every_script_are_read() {
+        assert!(" \t\n\u{1c}\u{a0}\u{3000}".chars().all(is_space));
+        assert!(!is_space('\u{200b}'));
+        for (zero, nine) in [('0', '9'), ('٠', '٩'), ('０', '９'), ('𝟎', '𝟗')] {
+            assert_eq!((decimal(zero), decimal(nine)), (Some(0), Some(9)));
+        }
+        assert_eq!((decimal('a'), decimal('²')), (None, None));
+    }
+}

@@ -258,4 +258,15 @@ mod tests {
         // json.dumps("a\x01\x7f\b\f", ensure_ascii=False): DEL stays as it is
         assert_eq!(quoted("a\u{01}\u{7f}\u{08}\u{0c}"), "\"a\\u0001\u{7f}\\b\\f\"");
     }
+
+    #[test]
+    fn a_text_is_quoted_with_what_it_does_not_hold() {
+        assert_eq!(repr_str("退市"), "'退市'");
+        assert_eq!(repr_str("it's"), "\"it's\"");
+        assert_eq!(repr_str("'a' \"b\""), "'\\'a\\' \"b\"'");
+        assert_eq!(
+            repr_str("a\\\n\u{7f}\u{a0}\u{3000}\u{e000}"),
+            r"'a\\\n\x7f\xa0\u3000\ue000'"
+        );
+    }
 }

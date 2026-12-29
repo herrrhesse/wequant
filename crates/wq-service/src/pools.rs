@@ -2,7 +2,7 @@
 //!
 //! As with the saved strategies (library.rs), a file WeQuant never writes is damaged and one the system does not let the
 //! App read may be whole: neither is taken for a pool that is gone, and neither is written over or deleted. The file's
-//! name is the pool's id, whatever the file says (app_only::DIFFERENT_ANSWERS).
+//! name is the pool's id, whatever the file says.
 
 pub mod parse;
 

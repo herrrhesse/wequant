@@ -1,4 +1,4 @@
-//! The request and result types of data_versions and data_version_change, operations only the App has (app_only.rs),
+//! The request and result types of data_versions and data_version_change,
 //! and of the field data_status has of them: the data versions the App keeps by their roles, four at most.
 
 #![allow(clippy::doc_markdown)]

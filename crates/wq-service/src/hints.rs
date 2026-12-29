@@ -1,8 +1,6 @@
 //! Hints (hints.py, S3.10): the rule an error breaks, in one Chinese sentence that says what is missing and how to
 //! fix it, for the codes that cover several rules (requires, out_of_range, not_a_trading_day, ...). Without one,
 //! labels.error_codes' general sentence for the code says it.
-//!
-//! The tables are hints.py's, in its order; the texts are copied as they are.
 
 use std::sync::OnceLock;
 
@@ -21,6 +19,60 @@ pub const SEE: &str = "能用的函数和字段见公式帮助";
 /// for any), the pattern a regex search on its message ("" for any); the first rule that fits wins, so a field's
 /// patterns come first. The period_field rules follow from PERIOD_FIELDS (see rules()).
 pub const HINTS: &[(&str, Option<&str>, &str, &str)] = &[
+    (
+        "out_of_range",
+        None,
+        "less than or equal to 9223372036854775807$",
+        "这个数太大了，请改小一些",
+    ),
+    (
+        "out_of_range",
+        None,
+        "greater than or equal to -9223372036854775808$",
+        "这个数太小了，请改大一些",
+    ),
+    (
+        "saved_by_newer",
+        Some("id"),
+        "^[a-z0-9-]+ was saved by a newer WeQuant",
+        "这个策略是用更新版本的 WeQuant 保存的，它没有坏：把 WeQuant 更新到最新版就能看",
+    ),
+    (
+        "out_of_range",
+        Some("id"),
+        "no later number fits 64 bits",
+        "这个策略的版本号太大，存不下更新的版本；请另存为新策略",
+    ),
+    (
+        "hash_mismatch",
+        None,
+        ": none of its version files can be read: ",
+        "这个策略的版本文件都读不出来，打不开",
+    ),
+    (
+        "out_of_range",
+        Some("commission_rate"),
+        "decimal places",
+        "佣金率最多 18 位小数，例如万分之三填 0.0003",
+    ),
+    (
+        "out_of_range",
+        Some("slippage_bps"),
+        "decimal places",
+        "滑点最多 14 位小数（按基点计，1 基点是万分之一）",
+    ),
+    (
+        "out_of_range",
+        Some("min_commission"),
+        "more than 1e12 yuan",
+        "最低佣金最多 1 万亿元",
+    ),
+    (
+        "out_of_range",
+        Some("cash"),
+        "more than 1e12 yuan",
+        "初始资金最多 1 万亿元",
+    ),
     (
         "source_missing",
         None,
@@ -442,6 +494,16 @@ pub const MISSING: &[(&str, &str)] = &[
 /// doubled.
 pub const FORMATS: &[(&str, &str, &str)] = &[
     (
+        "hash_mismatch",
+        r"@(?P<n>\d+): its file cannot be read$",
+        "这个策略的第 {n} 版读不出来，打不开。可以在「修改历史」里打开其他版本",
+    ),
+    (
+        "saved_by_newer",
+        r"@(?P<n>\d+) was saved by a newer WeQuant",
+        "这个策略的第 {n} 版是用更新版本的 WeQuant 保存的，它没有坏：把 WeQuant 更新到最新版就能看。可以先在「修改历史」里打开其他版本",
+    ),
+    (
         "formula_syntax",
         r#"never closed"#,
         "注释少了右大括号 }}：每个 {{ 都要有一个 }} 结尾",
@@ -647,7 +709,7 @@ struct Rule {
     text: String,
 }
 
-/// app_only::HINTS, then HINTS with the period_field rules in their place: for WEEK then MONTH, each of PERIOD_FIELDS.
+/// HINTS with the period_field rules in their place: for WEEK then MONTH, each of PERIOD_FIELDS.
 fn rules() -> &'static [Rule] {
     static RULES: OnceLock<Vec<Rule>> = OnceLock::new();
     RULES.get_or_init(|| {
@@ -658,7 +720,7 @@ fn rules() -> &'static [Rule] {
             text,
         };
         let mut found: Vec<Rule> = Vec::new();
-        for &(code, field, pattern, text) in crate::app_only::HINTS.iter().chain(HINTS) {
+        for &(code, field, pattern, text) in HINTS {
             if code == "period_nested" {
                 for (op, unit) in [("WEEK", "周线"), ("MONTH", "月线")] {
                     for &(fields, what) in PERIOD_FIELDS {
@@ -677,9 +739,8 @@ fn rules() -> &'static [Rule] {
 fn formats() -> &'static [(&'static str, Regex, &'static str)] {
     static FOUND: OnceLock<Vec<(&'static str, Regex, &'static str)>> = OnceLock::new();
     FOUND.get_or_init(|| {
-        crate::app_only::FORMATS
+        FORMATS
             .iter()
-            .chain(FORMATS)
             .map(|&(code, pattern, template)| (code, Regex::new(pattern).expect("a format pattern compiles"), template))
             .collect()
     })

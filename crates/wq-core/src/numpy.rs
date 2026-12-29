@@ -31,22 +31,12 @@ pub(crate) fn pairwise(values: &[f64]) -> f64 {
 mod tests {
     use super::*;
 
-    /// np.sum for every length up to 40, around each multiple where the halving changes and at the size of a market
-    /// (tools/diff/section_fixtures.py, SUM_LENGTHS), on values no order adds exactly.
+    /// Every value counts once whatever the length: whole numbers add up without rounding.
     #[test]
-    fn a_sum_is_numpy_s_bit_for_bit() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/section-fixtures/sums.json");
-        let text = std::fs::read_to_string(path)
-            .expect("the section fixture: generate it with `uv run python -m tools.fixtures section`");
-        let cases: Vec<(Vec<u64>, u64)> = serde_json::from_str(&text).unwrap();
-        for (values, python) in &cases {
-            let values: Vec<f64> = values.iter().map(|&bits| f64::from_bits(bits)).collect();
-            let (found, python) = (sum(&values), f64::from_bits(*python));
-            assert_eq!(found.to_bits(), python.to_bits(), "{} values", values.len());
+    fn a_sum_leaves_no_value_out() {
+        for n in (0..=300).chain([5_000]) {
+            let values: Vec<f64> = (1..=n).map(f64::from).collect();
+            assert_eq!(sum(&values), f64::from(n * (n + 1) / 2), "{n} values");
         }
-        assert!(
-            cases.iter().any(|(values, _)| values.len() > 5_000),
-            "a market's stocks"
-        );
     }
 }

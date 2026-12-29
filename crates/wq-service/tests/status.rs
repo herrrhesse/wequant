@@ -1,14 +1,12 @@
-//! data_status where the App's answer is its own: the fields it fills otherwise than Python, and data of which something
-//! does not read, for the other operations that read a version too. A damaged version that is not asked for never blocks
-//! the rest: the answer names it. The data is a copy of the library fixture's (tests/library.rs compares the sound one
-//! to Python's answers).
+//! data_status, and data of which something does not read, for the other operations that read a version too. A damaged
+//! version that is not asked for never blocks the rest: the answer names it.
 
 mod common;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use common::{broken_in_use, copy};
+use common::{broken_in_use, homes};
 use serde_json::{Value, json};
 use wq_service::{Context, call_body};
 use wq_store::{TableData, fields, sha256_hex};
@@ -31,16 +29,6 @@ fn cut_short(path: &Path) {
     fs::write(path, &bytes[..bytes.len() / 2]).unwrap();
 }
 
-/// The one file under home of a role's folder and name, such as axis/calendar.
-fn file(home: &Path, folder: &str, name: &str) -> PathBuf {
-    let mut found = fs::read_dir(home.join(folder))
-        .unwrap()
-        .map(|entry| entry.unwrap().path());
-    found
-        .find(|path| path.file_name().unwrap().to_string_lossy().starts_with(name))
-        .unwrap()
-}
-
 /// path as a version's record writes it.
 fn within(home: &Path, path: &Path) -> String {
     path.strip_prefix(home).unwrap().to_str().unwrap().replace('\\', "/")
@@ -58,10 +46,10 @@ fn refusal(answer: &Value) -> (&Value, &Value, &Value, &str) {
 
 #[test]
 fn a_version_says_what_it_was_made_from_and_no_table() {
-    let found = status(&copy("demo", "status-own-fields"), json!({}));
+    let found = status(&homes::demo("status-own-fields"), json!({}));
     let meta = found["meta"].as_object().unwrap();
     assert_eq!(meta.keys().collect::<Vec<_>>(), ["derived", "source"]);
-    assert_eq!(found["meta"]["source"]["kind"], "wequant");
+    assert_eq!(found["meta"]["source"]["kind"], "baostock");
     assert_eq!(found["meta"]["derived"]["limits_format"], 1);
     assert_eq!(found["tables"], json!([]));
     assert_eq!(found["limit_check_current"], true);
@@ -70,7 +58,7 @@ fn a_version_says_what_it_was_made_from_and_no_table() {
 
 #[test]
 fn an_older_version_that_does_not_read_is_named_and_blocks_nothing_else() {
-    let home = copy("csi300", "status-old-version");
+    let home = homes::versions("status-old-version", 2);
     let sound = status(&home, json!({}));
     cut_short(&home.join("versions/1.json"));
     let mut expected = sound;
@@ -89,7 +77,7 @@ fn an_older_version_that_does_not_read_is_named_and_blocks_nothing_else() {
 
 #[test]
 fn an_older_version_that_does_not_read_is_refused_by_its_number_when_asked_for() {
-    let home = copy("csi300", "status-old-version-asked");
+    let home = homes::versions("status-old-version-asked", 2);
     cut_short(&home.join("versions/1.json"));
     let found = status(&home, json!({"data_version": 1}));
     let hint = "数据版本 1 读不出来，打不开：请改用当前版本";
@@ -102,34 +90,35 @@ fn an_older_version_that_does_not_read_is_refused_by_its_number_when_asked_for()
     assert_eq!(refusal(&found), expected);
 }
 
-/// Whichever version is asked for, the refusal names the file. Version 1 is a way out where it does not need the same
-/// one: both have the same calendar and securities.
+/// Version 1 is a way out where it does not need the same file.
 #[test]
 fn data_whose_current_version_does_not_read_is_refused_with_the_file_and_the_way_out() {
-    type In = fn(&Path) -> PathBuf;
-    let files: [(&str, In, bool); 3] = [
-        ("record", |home| home.join("versions/2.json"), true),
-        ("calendar", |home| file(home, "axis", "calendar"), false),
-        ("securities", |home| file(home, "meta", "securities"), false),
-    ];
-    for (name, path, another_can_be_used) in files {
-        for gone in [true, false] {
-            let home = copy("csi300", &format!("status-current-{name}-{gone}"));
-            let path = path(&home);
-            match gone {
-                true => fs::remove_file(&path).unwrap(),
-                false => cut_short(&path),
-            }
-            let hint = broken_in_use(&within(&home, &path), gone, another_can_be_used);
-            for body in [json!({}), json!({"data_version": 1}), json!({"data_version": 2})] {
-                let found = status(&home, body.clone());
-                let expected = (
-                    &json!("USAGE"),
-                    &json!("data_root_incomplete"),
-                    &json!([]),
-                    hint.as_str(),
-                );
-                assert_eq!(refusal(&found), expected, "{name} {body}: {found}");
+    for of_its_own in [true, false] {
+        for name in ["record", "axis/calendar", "meta/securities"] {
+            for gone in [true, false] {
+                let home = common::folder("status-current");
+                homes::growing(if of_its_own { 3 } else { 4 }).write(&home);
+                homes::growing(4).write(&home);
+                let path = match name {
+                    "record" => home.join("versions/2.json"),
+                    name => part(&home, 2, name),
+                };
+                match gone {
+                    true => fs::remove_file(&path).unwrap(),
+                    false => cut_short(&path),
+                }
+                let another_can_be_used = of_its_own || name == "record";
+                let hint = broken_in_use(&within(&home, &path), gone, another_can_be_used);
+                for body in [json!({}), json!({"data_version": 2})] {
+                    let found = status(&home, body.clone());
+                    let expected = (
+                        &json!("USAGE"),
+                        &json!("data_root_incomplete"),
+                        &json!([]),
+                        hint.as_str(),
+                    );
+                    assert_eq!(refusal(&found), expected, "{name} {body}: {found}");
+                }
             }
         }
     }
@@ -137,7 +126,7 @@ fn data_whose_current_version_does_not_read_is_refused_with_the_file_and_the_way
 
 #[test]
 fn data_whose_manifest_does_not_read_is_refused_as_the_folder_check_says() {
-    let home = copy("csi300", "status-current-manifest");
+    let home = homes::versions("status-current-manifest", 2);
     cut_short(&home.join("manifest.json"));
     let folder = ask(&home, "folder_check", &json!({"path": home.to_str().unwrap()}));
     let why = folder["why"].as_str().unwrap();
@@ -169,7 +158,7 @@ fn index_bars_that_do_not_read_are_refused_for_the_version_that_has_them() {
         ("current", &[2], &[2]),
         ("both", &[1, 2], &[1, 2]),
     ] {
-        let home = copy("quoted", &format!("index-bars-cut-{name}"));
+        let home = homes::versions(&format!("index-bars-cut-{name}"), 2);
         for &version in cut {
             cut_short(&part(&home, version, "meta/index_bars"));
         }
@@ -245,7 +234,7 @@ fn what_a_version_s_stocks_have_is_refused_where_it_does_not_read_for_the_versio
         (1, "issues", &["issues"]),
         (2, "issues", &["issues"]),
     ] {
-        let home = copy("kinds", &format!("reads-cut-{id}-{}", name.replace('/', "-")));
+        let home = homes::versions(&format!("reads-cut-{id}-{}", name.replace('/', "-")), 2);
         let (cut, other) = (part(&home, id, name), part(&home, 3 - id, name));
         assert_ne!(cut, other, "{name}: both versions read this file");
         cut_short(&cut);
@@ -277,7 +266,7 @@ fn what_a_version_s_stocks_have_is_refused_where_it_does_not_read_for_the_versio
 /// The bars of an older version carry today's names, which only the current version has.
 #[test]
 fn an_older_version_s_bars_need_the_names_of_the_current_one() {
-    let home = copy("kinds", "reads-names");
+    let home = homes::versions("reads-names", 2);
     fs::remove_file(home.join("versions/2.json")).unwrap();
     for (operation, body) in [
         ("data_bars", json!({"codes": ["600000.SH"], "data_version": 1})),
@@ -299,7 +288,7 @@ fn an_older_version_s_bars_need_the_names_of_the_current_one() {
 /// Python opens the overrides file with every panel and fails where it is not UTF-8.
 #[test]
 fn an_overrides_file_that_does_not_read_changes_no_bars() {
-    let home = copy("kinds", "reads-overrides");
+    let home = homes::versions("reads-overrides", 2);
     let body = json!({"codes": ["600000.SH"]});
     let before = ask(&home, "data_bars", &body);
     assert!(!before["rows"].as_array().unwrap().is_empty(), "{before}");
@@ -310,7 +299,7 @@ fn an_overrides_file_that_does_not_read_changes_no_bars() {
 /// Without data the indicators have no days; data that does not read is another thing.
 #[test]
 fn indicators_of_data_that_does_not_read_are_refused_not_without_days() {
-    let home = copy("kinds", "reads-indicators");
+    let home = homes::versions("reads-indicators", 2);
     cut_short(&home.join("manifest.json"));
     for body in [json!({}), json!({"data_version": 1}), json!({"data_version": 9})] {
         let found = ask(&home, "expr_indicators", &body);
@@ -340,7 +329,7 @@ fn a_version_without_a_trading_day_is_refused_alike_by_data_status_and_strategy_
         (2, json!({"data_version": 2}), json!([])),
         (2, json!({}), json!([])),
     ] {
-        let home = copy("quoted", "status-without-days");
+        let home = homes::versions("status-without-days", 2);
         without_days(&home, id);
         assert_eq!(ask(&home, "data_calendar", &asked)["dates"], json!([]), "{id} {asked}");
         let found = status(&home, asked.clone());
@@ -362,11 +351,11 @@ const NO_MANIFEST: &str = "这里有数据，但是 manifest.json 不见了，�
 /// Each operation that needs the data is asked, so that none answers as without any.
 #[test]
 fn data_without_its_manifest_is_refused_with_what_to_restore() {
-    let home = copy("indexed", "no-manifest");
+    let home = homes::versions("no-manifest", 3);
+    let saved = ask(&home, "pools_save", &json!({"name": "自选", "codes": ["600000.SH"]}))["id"].take();
     fs::remove_file(home.join("manifest.json")).unwrap();
     let before = common::files(&home);
     let strategy = json!({"filters": [{"name": "上涨", "expr": {"text": "C > O"}}]});
-    let saved = ask(&home, "pools_list", &json!({}))["rows"][0]["id"].clone();
     for (operation, body) in [
         ("data_status", json!({})),
         ("data_status", json!({"data_version": 2})),
@@ -404,16 +393,14 @@ fn data_without_its_manifest_is_refused_with_what_to_restore() {
         let found = ask(&home, operation, &body);
         assert!(found.get("exit").is_none(), "{operation} needs no data: {found}");
     }
-    let mut after = common::files(&home);
-    after.remove(".lock");
-    assert_eq!(after, before);
+    assert_eq!(common::files(&home), before);
 }
 
 /// Neither the first-run setup nor another folder's choice takes it for a new one.
 #[test]
 fn data_without_its_manifest_never_opens_the_setup_and_is_not_taken() {
     let base = common::folder("no-manifest-setup");
-    let home = copy("indexed", "no-manifest-setup/data");
+    let home = homes::versions("no-manifest-setup/data", 3);
     fs::remove_file(home.join("manifest.json")).unwrap();
     let app = Context {
         settings: Some(base.join("settings.json")),
@@ -456,11 +443,11 @@ fn data_without_its_manifest_never_opens_the_setup_and_is_not_taken() {
 /// check names the file. Everything else goes on, and the folder can still be chosen.
 #[test]
 fn a_trading_calendar_that_does_not_read_stops_only_what_needs_it() {
-    let home = copy("demo", "calendar-cut");
+    let home = homes::demo("calendar-cut");
     let trial = |period: &str| json!({"code": "600010.SH", "text": "C;", "period": period});
     let schedule = json!({"strategy": {"period": "week"}});
     let folder = || ask(&home, "folder_check", &json!({"path": home.to_str().unwrap()}));
-    assert_eq!(status(&home, json!({}))["next_trading_day"], "2026-01-05");
+    assert_eq!(status(&home, json!({}))["next_trading_day"], "2026-01-01");
     assert_eq!(folder().get("unreadable"), None);
 
     cut_short(&home.join("trading_days.json"));

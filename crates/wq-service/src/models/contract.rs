@@ -43,7 +43,7 @@ impl ServiceSchema {
         "WeQuant service models".to_string()
     }
     pub(crate) fn default_description() -> String {
-        "Each operation's request and result, and ErrorBody, the body of a failed one. From: uv run wequant schema --json > frontend/contract/service-models.schema.json".to_string()
+        "Each operation's request and result, and ErrorBody, the body of a failed one. From: wq op schema".to_string()
     }
 }
 

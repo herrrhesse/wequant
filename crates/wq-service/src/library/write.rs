@@ -1,7 +1,7 @@
 //! Saving and archiving strategies (library.py's save and archive), each under the id's .lock, one file whole at a
 //! time: the code, the version, then meta.json, which makes the version known.
 //!
-//! What does not read is kept as it is (app_only::DIFFERENT_ANSWERS): its number is not used again, and a damaged
+//! What does not read is kept as it is: its number is not used again, and a damaged
 //! meta.json is set aside before a rebuilt one takes its place.
 
 use std::fs;
