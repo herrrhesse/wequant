@@ -1,8 +1,7 @@
 // A strategy whose stock pool was deleted: it keeps its own copy of the list, and nothing offers to edit or take a list
 // from a pool that is gone.
-import { expect, test, withApi } from "./fixtures";
+import { expect, test } from "./fixtures";
 
-test.skip(!withApi, "needs wequant serve (npm run e2e starts it)");
 
 const STAMP = Date.now();
 

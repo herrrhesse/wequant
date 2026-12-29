@@ -4,11 +4,10 @@
 import type { Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { expect, test, withApi } from "./fixtures";
+import { expect, test } from "./fixtures";
 import { another, ANOTHER, givingWay, type Job, replay } from "./replayJobs";
 
 const EMPTY = process.env.WQ_EMPTY_URL ?? "";
-test.skip(!withApi || !EMPTY, "needs npm run e2e's empty serve (release shape)");
 test.use({ baseURL: EMPTY, allowConsole: [/status of 4(04|22)/] });
 
 const SCRATCH = process.env.WQ_E2E_SCRATCH ?? "";
@@ -194,7 +193,7 @@ test.describe("from a folder with data", () => {
     await expect(next(page)).toBeEnabled();
     await page.goto("#/data");
     const other = join(SCRATCH, `别的文件-${Date.now()}`);
-    mkdirSync(join(other, "照片"), { recursive: true }); // Python's listing has folders only
+    mkdirSync(join(other, "照片"), { recursive: true });
     await page.goto(link(other));
     await expect(folder(page)).toHaveText(other);
     await expect(page.getByRole("note", { name: "不能继续的原因" })).toContainText(/^这个文件夹里(已经)?有别的文件/); // in the version's own words

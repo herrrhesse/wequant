@@ -1,11 +1,9 @@
 // WeQuant left open for days: 更新到今天 appears by itself once there is a new day to update, and nothing else on the page
 // changes for it. The page's clock is the test's; the jobs are replayed (replayJobs.ts), so it holds against both versions.
 import type { Page } from "@playwright/test";
-import { expect, test, withApi } from "./fixtures";
-import { doesNotNeed } from "./notNeeded";
+import { expect, test } from "./fixtures";
 import { type Job, replay } from "./replayJobs";
 
-test.skip(!withApi, "needs wequant serve (npm run e2e starts it)");
 
 const bar = (page: Page) => page.getByRole("region", { name: "数据状态" });
 const update = (page: Page) => bar(page).getByRole("button", { name: "更新到今天" });
@@ -90,7 +88,7 @@ test("the data were updated elsewhere: every part of the page reads them", async
 const spec = { factors: [{ name: "20 日涨跌幅", expr: { text: "C / REF(C, 20) - 1", period: "day" } }], top_n: 5 };
 const code = '{\n  "factors": [{"name": "20 日涨幅", "expr": {"text": "C / REF(C, 20) - 1"}}],\n  "top_n": 6\n}';
 for (const mode of ["form", "code"] as const)
-  test(`the data were updated elsewhere while a strategy is written (${mode}): what is typed stays, and typing goes on where it was`, doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
+  test(`the data were updated elsewhere while a strategy is written (${mode}): what is typed stays, and typing goes on where it was`, async ({ page, request }) => {
     const name = `e2e-写到一半-${mode}-${Date.now()}`;
     const { id } = await (await request.post("api/strategy_save", { data: { ...(mode === "form" ? { strategy: spec } : { code }), name } })).json();
     const { says, asked } = await open(page, `#/strategy?id=${id}`);

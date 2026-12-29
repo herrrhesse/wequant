@@ -1,4 +1,4 @@
-// 更新到今天 in the desktop app, done for real (WQ_BACKEND=rust only): the page starts the update, wq-service runs it as
+// 更新到今天 in the desktop app, done for real: the page starts the update, wq-service runs it as
 // a job, and `wq fake-baostock` on this computer stands in for BaoStock, with a made-up market that trades on for two
 // days after the data's last one. Each test has an App of its own: a copy of the demo data as it was exported, a
 // settings file (the jobs' records are beside it) and a bridge. jobs-home.spec.ts replays the answers that this market
@@ -7,7 +7,7 @@
 import type { Page } from "@playwright/test";
 import { cpSync } from "node:fs";
 import { join } from "node:path";
-import { expect, rust, test as base } from "./fixtures";
+import { expect, test as base } from "./fixtures";
 import { heldLine, openApp, ownFolder, standIn } from "./ownApp";
 
 interface App {
@@ -45,7 +45,6 @@ const test = base.extend<{ source: boolean; days: number; holdAt: string; app: A
   baseURL: async ({ app }, use) => use(app.url),
 });
 
-test.skip(!rust, "the App's own update, against the Rust version only (WQ_BACKEND=rust)");
 // What the data page asks that is not ported yet, and a job another App refuses: Chrome logs their 422.
 test.use({ allowConsole: [/status of 422/] });
 

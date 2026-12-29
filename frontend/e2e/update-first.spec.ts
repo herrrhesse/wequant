@@ -2,11 +2,9 @@
 // goes on by itself. The jobs are replayed in the browser (replayJobs.ts), so the tests hold against both versions; that
 // the App really does so is backfill-rust.spec.ts's.
 import type { Page } from "@playwright/test";
-import { expect, test, withApi } from "./fixtures";
-import { doesNotNeed } from "./notNeeded";
+import { expect, test } from "./fixtures";
 import { givingWay, type Job, refusal, replay } from "./replayJobs";
 
-test.skip(!withApi, "needs wequant serve (npm run e2e starts it)");
 
 const OLD = "D:\\旧数据";
 const homeOf = async (page: Page) => (await (await page.request.post("api/setup_status", { data: {} })).json()).home as string;
@@ -122,7 +120,7 @@ for (const [kind, said, on] of [
   ["data_backfill", "后台补齐也停下了，去数据页继续 ›", "继续补齐"],
   ["data_extend", "扩大范围也停下了，去数据页继续 ›", "继续扩大"],
 ] as const)
-  test(`another program took the login: the update fails, ${kind} does not go on, and every page says both until it is carried on`, doesNotNeed("screen", "runs_show"), async ({ page }) => {
+  test(`another program took the login: the update fails, ${kind} does not go on, and every page says both until it is carried on`, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 420 }); // the card is below what the data page shows at first
     const HERE = await homeOf(page);
     const jobs: Job[] = [{ id: 71, kind, home: HERE, request: kind === "data_extend" ? { scope: { all: false, indexes: [], stocks: ["600000.SH"] }, pool_name: "名单" } : {} }];

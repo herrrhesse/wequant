@@ -1,26 +1,25 @@
 // The desktop app's first-run folder step against wq-service's own setup_status, setup_save, folder_check and
-// data_use_home (WQ_BACKEND=rust only; e2e/setup-app.spec.ts shows the step's every case with a scripted backend). A
+// data_use_home (e2e/setup-app.spec.ts shows the step's every case with a scripted backend). A
 // fake app in the browser turns the IPC transport on and sends every operation to the first-run bridge (no data root
 // named, so wq finds it as the App does: WeQuant in the sandbox's home folder, then the one the settings file names),
 // its answer handed on as the app's op hands it (src-tauri/src/ops.rs): a result as the raw bytes of its JSON text, an
 // ErrorBody as its JSON text; only the system's folder dialog is faked, returning the folder the test chose. The
-// folders are real ones in the sandbox scripts/e2e.mjs makes: the Python demo home, its export to the App format, one
+// folders are real ones in the sandbox scripts/e2e.mjs makes: the demo data, one like the Python version's, one
 // of the fake App's own folders (--protected), and the default folder, not made yet. Each test starts with no settings
 // and no default folder.
 import type { Page } from "@playwright/test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
-import { expect, rust, test } from "./fixtures";
+import { expect, test } from "./fixtures";
 import { refusal } from "./replayJobs";
 
-test.skip(!rust, "the App's own operations as wq-service answers them: against the Rust version only (WQ_BACKEND=rust)");
 
 const env = (name: string) => process.env[name] ?? "";
 const settings = () => env("WQ_RUST_SETTINGS_EMPTY");
 const defaultFolder = () => join(env("WQ_RUST_USER_HOME"), "WeQuant");
 const saved = () => JSON.parse(readFileSync(settings(), "utf8")) as { home?: string };
 
-// A folder refused, and what the rest of the setup asks that is not ported yet: Chrome logs their 422.
+// A folder refused: Chrome logs its 422.
 test.use({ baseURL: env("WQ_EMPTY_URL") || undefined, allowConsole: [/status of 422/] });
 
 test.beforeEach(() => {
@@ -91,8 +90,11 @@ test("App 首次启动 on wq-service: the default folder in the home folder, not
 });
 
 test("App 首次启动 on wq-service: the Python version's data folder is refused with the backend's reason; no 下一步, nothing saved", async ({ page }) => {
+  const python = join(env("WQ_E2E_SCRATCH"), "python-home");
+  mkdirSync(python, { recursive: true });
+  writeFileSync(join(python, "manifest.json"), JSON.stringify({ version: 1, tables: {} })); // the App's names a format
   await app(page);
-  await choose(page, env("WQ_DEMO_HOME"));
+  await choose(page, python);
   await expect(blocked(page)).toContainText("Python 版");
   await expect(nextButton(page)).toBeDisabled();
   expect(existsSync(settings()) ? saved().home : undefined).toBeUndefined();

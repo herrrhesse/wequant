@@ -2,11 +2,9 @@
 // the jobs of the Python version name none, and are of the folder in use). Every job here is replayed in the browser,
 // so nothing is downloaded or computed, and the tests hold against both versions.
 import type { Page } from "@playwright/test";
-import { expect, rust, test, withApi } from "./fixtures";
-import { doesNotNeed } from "./notNeeded";
+import { expect, test } from "./fixtures";
 import { another, ANOTHER, type Job, refusal, replay, unreadable, UNREADABLE } from "./replayJobs";
 
-test.skip(!withApi, "needs wequant serve (npm run e2e starts it)");
 const EMPTY = process.env.WQ_EMPTY_URL ?? "";
 
 const OLD = "D:\\旧数据";
@@ -45,7 +43,6 @@ async function folders(page: Page, HERE: string, THERE: string) {
   return { state, location, choose };
 }
 
-const PICKER = ["fs_list", "fs_places"] as const;
 test("a history filling in in another folder has its own line, with the folder and how far it is; no card of this folder takes it for its own; paused there, it says where to carry on", async ({ page }) => {
   const jobs: Job[] = [
     { id: 71, kind: "data_backfill", home: OLD, params: { first_year: 2017, last_year: 2019 } },
@@ -101,7 +98,7 @@ test("no update starts here while another folder is built or updated, and the bu
   }
 });
 
-test("a build in another folder is said too, on every page, and paused it says where it is carried on; what this folder's own build still adds has its place in the bar, and no update starts beside it", doesNotNeed("screen", "runs_show"), async ({ page }) => {
+test("a build in another folder is said too, on every page, and paused it says where it is carried on; what this folder's own build still adds has its place in the bar, and no update starts beside it", async ({ page }) => {
   const jobs: Job[] = [{ id: 71, kind: "data_build", home: OLD, fraction: 0.07 }];
   await replay(page, jobs);
   await updateDue(page);
@@ -158,7 +155,7 @@ test("a job that ends while another page is open: the pages read the data again,
   }
 });
 
-test("both folders have a job of one kind: the one of the folder in use is shown in its place, though the other one runs before it", doesNotNeed("screen", "runs_show"), async ({ page }) => {
+test("both folders have a job of one kind: the one of the folder in use is shown in its place, though the other one runs before it", async ({ page }) => {
   const home = await homeOf(page);
   const request = { path: "/空的", mode: "copy" };
   const jobs: Job[] = [
@@ -180,11 +177,11 @@ test("both folders have a job of one kind: the one of the folder in use is shown
     for (const job of jobs) job.kind = kind;
     await page.goto(hash);
     await expect(elsewhere(page)).toContainText(new RegExp(`另一个数据文件夹正在.*${said} · 40%`));
-    await expect(own).toContainText(rust && kind === "data_relocate" ? "前面还有任务，做完就开始。" : "排在第 1 位");
+    await expect(own).toContainText(kind === "data_relocate" ? "前面还有任务，做完就开始。" : "排在第 1 位");
   }
 });
 
-test("a history started here goes on in its folder when another one is chosen: the choice says so, the card is the new folder's, and paused it can be carried on once its folder is chosen again", doesNotNeed(...PICKER), async ({ page }) => {
+test("a history started here goes on in its folder when another one is chosen: the choice says so, the card is the new folder's, and paused it can be carried on once its folder is chosen again", async ({ page }) => {
   const HERE = await homeOf(page);
   const THERE = "/别处/数据";
   const first = (await (await page.request.post("api/data_calendar", { data: {} })).json()).first as string;
@@ -291,7 +288,7 @@ test("an extension that failed says why on the data page, also when the user com
   await expect(why).toHaveCount(0);
 });
 
-test("a backtest ending in another folder opens nothing here", doesNotNeed("screen", "runs_show"), async ({ page }) => {
+test("a backtest ending in another folder opens nothing here", async ({ page }) => {
   const jobs: Job[] = [{ id: 71, kind: "backtest", home: OLD }];
   await replay(page, jobs);
   let results = 0;
@@ -327,7 +324,7 @@ test.describe("what a job did does not read", () => {
     await expect(said).toContainText(UNREADABLE);
   });
 
-  test("a backtest: the records are read again, and its strategy's latest run is shown in place of it", doesNotNeed("screen", "runs_show"), async ({ page }) => {
+  test("a backtest: the records are read again, and its strategy's latest run is shown in place of it", async ({ page }) => {
     const jobs: Job[] = [{ id: 71, kind: "backtest", request: { strategy: {} } }];
     await replay(page, jobs);
     await page.route("**/api/jobs_result", (r) => r.fulfill(unreadable));
@@ -344,7 +341,7 @@ test.describe("what a job did does not read", () => {
     await expect(page).toHaveURL(/#\/backtest\?use=draft$/);
   });
 
-  test("a copy of the data to another folder: every page is the new folder's, which is said", doesNotNeed(...PICKER), async ({ page }) => {
+  test("a copy of the data to another folder: every page is the new folder's, which is said", async ({ page }) => {
     const HERE = await homeOf(page);
     const jobs: Job[] = [];
     const { state, location, choose } = await folders(page, HERE, "/别处/数据");
@@ -452,7 +449,7 @@ test.describe("the first-run setup", () => {
     await expect.poll(() => cancelled).toEqual([72]);
   });
 
-  test("the build's folder is read as the one in use before the build starts in it", doesNotNeed(...PICKER), async ({ page }) => {
+  test("the build's folder is read as the one in use before the build starts in it", async ({ page }) => {
     const status = await atBuild(page);
     status.setup = { ...status.setup, step: "source", job_id: 0 };
     const order: string[] = [];

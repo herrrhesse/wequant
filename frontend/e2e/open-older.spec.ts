@@ -4,14 +4,12 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
-import { expect, rust, test, withApi } from "./fixtures";
-import { doesNotNeed } from "./notNeeded";
+import { expect, test } from "./fixtures";
 
-test.skip(!withApi, "needs the API");
 // strategy_show refuses the version (422); what the App cannot do yet does too.
 test.use({ allowConsole: [/status of (422|500)/] });
 
-const HOME = (rust ? process.env.WQ_RUST_APP_HOME : process.env.WQ_DEMO_HOME) ?? "";
+const HOME = process.env.WQ_RUST_APP_HOME ?? "";
 const CHANGED = "文件被改动：保存后的策略版本文件被手工改过";
 const ask = async (request: APIRequestContext, op: string, data: object) => (await request.post(`api/${op}`, { data })).json();
 const changedFiles = new Map<string, string>();
@@ -53,7 +51,7 @@ async function comeBack(page: Page) {
 const mark = (at: Locator) => at.evaluate((x: HTMLElement) => void (x.dataset.marked = "yes"));
 const marked = (at: Locator) => expect(at).toHaveAttribute("data-marked", "yes");
 
-test("an older version opens in place of the newest one that does not, and once saved the strategy opens again; another that was changed too says so and stays in the list", doesNotNeed("screen"), async ({ page, request }) => {
+test("an older version opens in place of the newest one that does not, and once saved the strategy opens again; another that was changed too says so and stays in the list", async ({ page, request }) => {
   const id = await saved(request, "e2e-older", 5, 6, 7);
   const files = [change(id, 1), change(id, 3)];
   const before = files.map((read) => read());
@@ -111,7 +109,7 @@ test("an older version opens in place of the newest one that does not, and once 
   expect(files.map((read) => read())).toEqual(before);
 });
 
-test("what the browser still has of the strategy goes on too, the content of the version that does not open among it; opening an older one asks before it replaces that", doesNotNeed("screen"), async ({ page, request }) => {
+test("what the browser still has of the strategy goes on too, the content of the version that does not open among it; opening an older one asks before it replaces that", async ({ page, request }) => {
   const id = await saved(request, "e2e-left", 5, 6);
   await page.goto(`#/strategy?id=${id}`);
   await expect(held(page)).toHaveValue("6");
@@ -143,7 +141,7 @@ test("what the browser still has of the strategy goes on too, the content of the
   expect(await ask(request, "strategy_show", { id })).toMatchObject({ n: 3, strategy: { top_n: 5 } });
 });
 
-test("a code strategy's older version opens with its text as it was saved", doesNotNeed("screen"), async ({ page, request }) => {
+test("a code strategy's older version opens with its text as it was saved", async ({ page, request }) => {
   const text = (top: number) => `{\n  "factors": [{"name": "26 日涨幅", "expr": {"text": "C / REF(C, 26) - 1"}}],\n  "top_n": ${top}\n}`;
   const { id } = await ask(request, "strategy_save", { code: text(6), name: "e2e-older-code" });
   await ask(request, "strategy_save", { code: text(7), id, name: "e2e-older-code" });
@@ -159,7 +157,7 @@ test("a code strategy's older version opens with its text as it was saved", does
   expect(await ask(request, "strategy_show", { id })).toMatchObject({ n: 3, code: text(6) });
 });
 
-test("what is typed in an older version stays when the strategy is asked for again, and in what was gone on with; opened by then, the strategy has it as unsaved", doesNotNeed("screen"), async ({ page, request }) => {
+test("what is typed in an older version stays when the strategy is asked for again, and in what was gone on with; opened by then, the strategy has it as unsaved", async ({ page, request }) => {
   const text = (top: number) => `{\n  "factors": [{"name": "26 日涨幅", "expr": {"text": "C / REF(C, 26) - 1"}}],\n  "top_n": ${top}\n}`;
   const { id } = await ask(request, "strategy_save", { code: text(8), name: "e2e-typed-older" });
   await ask(request, "strategy_save", { code: text(9), id, name: "e2e-typed-older" });
@@ -229,7 +227,6 @@ test("one a newer WeQuant saved is not said to be damaged; with no other version
 });
 
 test("a version a newer WeQuant really saved: an older one opens and is saved after it, and it stays as it is; with none that opens, the strategy is said to need the update", async ({ page, request }) => {
-  test.skip(!rust, "wq-service's own answers: the App alone tells such a version from one changed by hand");
   const id = await saved(request, "e2e-really-newer", 5, 6);
   /** Version n with a rule this WeQuant does not know, under the number of a later one. */
   const byNewer = (n: number) => {

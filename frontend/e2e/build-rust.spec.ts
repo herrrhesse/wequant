@@ -1,4 +1,4 @@
-// The first build in the desktop app, done for real (WQ_BACKEND=rust only): the setup starts it, wq-service runs it as a
+// The first build in the desktop app, done for real: the setup starts it, wq-service runs it as a
 // job, and `wq fake-baostock` stands in for BaoStock with a made-up market of so many stocks that a build can be
 // stopped halfway. Each test has an App of its own (builds.ts), which has data already, a copy of the demo data, but for
 // the one with nothing at all.
@@ -8,10 +8,9 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { DONE, history, next, pressed, setupOn, test } from "./builds";
-import { expect, rust } from "./fixtures";
+import { expect } from "./fixtures";
 import { openApp } from "./ownApp";
 
-test.skip(!rust, "the App's own first build, against the Rust version only (WQ_BACKEND=rust)");
 // What the pages ask that is not ported yet: Chrome logs its 422.
 test.use({ allowConsole: [/status of 422/] });
 test.setTimeout(150_000);

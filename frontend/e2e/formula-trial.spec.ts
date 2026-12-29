@@ -1,10 +1,8 @@
 // 试算 in a formula's large box: the bars and the values it lists, against the stock's own daily closes. The strategy page
 // asks for its preview too (screen), which nothing here needs.
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
-import { expect, rust, test, withApi } from "./fixtures";
-import { doesNotNeed } from "./notNeeded";
+import { expect, test } from "./fixtures";
 
-test.skip(!withApi, "needs wequant serve (npm run e2e starts it)");
 
 const N = 5;
 const MA = `M:=MA(C,${N});\nXG:C>M;`;
@@ -97,7 +95,7 @@ const monday = (day: string) => {
   return new Date(t.getTime() - ((t.getUTCDay() + 6) % 7) * 86400000).toISOString().slice(0, 10);
 };
 
-test("试算 of a formula on 日线 and 周线: a row a traded day, then a row a week on its last traded day, each with its close and the formula's values", doesNotNeed("screen"), async ({ page, request }) => {
+test("试算 of a formula on 日线 and 周线: a row a traded day, then a row a week on its last traded day, each with its close and the formula's values", async ({ page, request }) => {
   const { code, closes } = await traded(request);
   const box = await open(page, MA, code);
   const days = [...closes.keys()];
@@ -123,7 +121,7 @@ test("试算 of a formula on 日线 and 周线: a row a traded day, then a row a
   right(weekly);
 });
 
-test("试算: a result stays until it is asked again, and says what was changed since: the formula, 周期, the stock, the dates", doesNotNeed("screen"), async ({ page, request }) => {
+test("试算: a result stays until it is asked again, and says what was changed since: the formula, 周期, the stock, the dates", async ({ page, request }) => {
   const { code, closes } = await traded(request);
   const box = await open(page, MA, code);
   const said = box.getByRole("region", { name: "试算" });
@@ -159,8 +157,7 @@ test("试算: a result stays until it is asked again, and says what was changed 
   await expect(note).toHaveText("日期改过了：下面还是改之前的结果，请重新试算。");
 });
 
-test("试算 on 日线 from a day on: only the days from it, with the values of the whole history", doesNotNeed("screen"), async ({ page, request }) => {
-  test.skip(!rust, "the Python version fails on a daily trial with dates");
+test("试算 on 日线 from a day on: only the days from it, with the values of the whole history", async ({ page, request }) => {
   const { code, closes } = await traded(request);
   const box = await open(page, MA, code);
   const days = [...closes.keys()];

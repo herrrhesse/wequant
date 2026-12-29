@@ -1,10 +1,8 @@
 // The strategy page stays editable while a save runs. What is typed meanwhile, settings or name, stays as unsaved changes
 // of the strategy that opens next: the same one, the new one, or the copy. The save's answer is held back to type.
 import type { APIRequestContext, Page } from "@playwright/test";
-import { expect, test, withApi } from "./fixtures";
-import { doesNotNeed } from "./notNeeded";
+import { expect, test } from "./fixtures";
 
-test.skip(!withApi, "needs wequant serve (npm run e2e starts it)");
 
 const STAMP = Date.now();
 const spec = { factors: [{ name: "20 日涨跌幅", expr: { text: "C / REF(C, 20) - 1", period: "day" } }], top_n: 5 };
@@ -46,7 +44,7 @@ for (const mode of ["form", "code"] as const) {
   };
 
   for (const [what, how] of [["a new version", "保存"], ["a strategy saved the first time", "保存"], ["a copy", "另存为"]] as const) {
-    test(`${mode}: what is typed while ${what} is saved stays, settings alone or the name alone; with nothing typed it is saved`, mode === "form" ? doesNotNeed("expr_indicators", "screen") : doesNotNeed("screen"), async ({ page, request }) => {
+    test(`${mode}: what is typed while ${what} is saved stays, settings alone or the name alone; with nothing typed it is saved`, async ({ page, request }) => {
       // The strategy reads again last of all: the next editor then opens on the draft as the save leaves it.
       await page.route("**/api/strategy_show", async (route) => {
         const response = await route.fetch();

@@ -1,7 +1,6 @@
 // What the tests' own frame (fixtures.ts) relies on.
-import { expect, test, withApi } from "./fixtures";
+import { expect, test } from "./fixtures";
 
-test.skip(!withApi, "needs wequant serve (npm run e2e starts it)");
 
 test("a test that sets a route while the page is asking still sees every answer", async ({ page }) => {
   await page.goto("#/");

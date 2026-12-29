@@ -2,11 +2,9 @@
 // estimates, the jobs and the room on the disk are answered in the browser, so the tests hold against both versions; only
 // the desktop app's backend says how much a widening takes, and has more to say of what it did.
 import type { Page } from "@playwright/test";
-import { expect, test, withApi } from "./fixtures";
-import { doesNotNeed } from "./notNeeded";
+import { expect, test } from "./fixtures";
 import { type Job, refusal, replay, unreadable, UNREADABLE } from "./replayJobs";
 
-test.skip(!withApi, "needs wequant serve (npm run e2e starts it)");
 
 const GB = 1024 ** 3;
 const card = (page: Page) => page.getByRole("region", { name: "数据范围" });
@@ -114,7 +112,7 @@ test("no stock to fetch now, though the data does not hold what was chosen (one 
   expect(started).toEqual([{ kind: "data_extend", request: { scope: { all: true, indexes: [], stocks: [] }, pool_name: null } }]);
 });
 
-test("what a widening has to say once it is done is said whole, also to who comes back to the page later, until WeQuant is opened again", doesNotNeed("screen"), async ({ page }) => {
+test("what a widening has to say once it is done is said whole, also to who comes back to the page later, until WeQuant is opened again", async ({ page }) => {
   const text = "2 只股票 BaoStock 没有数据，没有加进来：600001.SH、600002.SH。北京的 1 只没有加进来：830799.BJ。这份名单没有存成股票池：磁盘满了。〔后端〕";
   const given: Given = { result: { days: [243, 242], text } };
   const { jobs } = await open(page, given);

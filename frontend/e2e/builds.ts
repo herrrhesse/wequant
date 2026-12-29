@@ -1,4 +1,4 @@
-// An App of a test's own in which data is built or its history filled in for real (WQ_BACKEND=rust only), and what those
+// An App of a test's own in which data is built or its history filled in for real, and what those
 // tests do in it: `wq fake-baostock` stands in for BaoStock with a made-up market.
 import type { Page } from "@playwright/test";
 import { cpSync } from "node:fs";

@@ -1,9 +1,7 @@
 // Archiving strategies: put away from 我的策略 with 撤销, listed under 已归档, still opened, saved and named elsewhere.
 import type { APIRequestContext, Page } from "@playwright/test";
-import { expect, test, withApi } from "./fixtures";
-import { doesNotNeed } from "./notNeeded";
+import { expect, test } from "./fixtures";
 
-test.skip(!withApi, "needs wequant serve (npm run e2e starts it)");
 
 const STAMP = Date.now();
 const spec = { factors: [{ name: "20 日涨跌幅", expr: { text: "C / REF(C, 20) - 1", period: "day" } }], top_n: 5 };
@@ -36,7 +34,7 @@ const fold = (page: Page) => list(page).getByRole("button", { name: /已归档�
 const put = (page: Page) => list(page).getByRole("list", { name: "已归档的策略" });
 const said = (page: Page) => list(page).getByRole("status", { name: "归档结果" });
 
-test("归档 puts a strategy away at once; 撤销 brings back the last one only; 已归档 lists the rest, closed at first, and restores or opens them", doesNotNeed("screen", "expr_indicators"), async ({ page, request }) => {
+test("归档 puts a strategy away at once; 撤销 brings back the last one only; 已归档 lists the rest, closed at first, and restores or opens them", async ({ page, request }) => {
   const [a, b, c] = [await saved(request, "e2e-归档-a"), await saved(request, "e2e-归档-b", { code }), await saved(request, "e2e-归档-c")];
   await page.goto("#/strategy?view=list");
   await expect(card(page, a.name)).toBeVisible();
@@ -86,7 +84,7 @@ test("归档 puts a strategy away at once; 撤销 brings back the last one only;
 });
 
 for (const [mode, what] of [["form", { strategy: spec }], ["code", { code }]] as const) {
-  test(`an archived ${mode} strategy opens and says so; a save leaves it archived; 恢复 beside it brings it back`, mode === "form" ? doesNotNeed("expr_indicators", "screen") : doesNotNeed("screen"), async ({ page, request }) => {
+  test(`an archived ${mode} strategy opens and says so; a save leaves it archived; 恢复 beside it brings it back`, async ({ page, request }) => {
     const s = await saved(request, `e2e-归档-${mode}`, what);
     await page.goto(`#/strategy?id=${s.id}`);
     const note = page.getByRole("note", { name: "这个策略已归档" });
@@ -106,7 +104,7 @@ for (const [mode, what] of [["form", { strategy: spec }], ["code", { code }]] as
   });
 }
 
-test("a strategy archived from 我的策略 is not the one 策略 opens again", doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
+test("a strategy archived from 我的策略 is not the one 策略 opens again", async ({ page, request }) => {
   const s = await saved(request, "e2e-归档-last");
   await archivedFirst(page);
   await page.goto(`#/strategy?id=${s.id}`);
@@ -152,7 +150,7 @@ test("选股 and 回测 name an archived strategy a link opens, as archived, and
   await expect(chosen).toHaveText(`${s.name}（已归档）`);
 });
 
-test("在今日显示: an archived strategy leaves 今日 and comes back there once restored", doesNotNeed("screen"), async ({ page, request }) => {
+test("在今日显示: an archived strategy leaves 今日 and comes back there once restored", async ({ page, request }) => {
   const s = await saved(request, "e2e-归档-今日");
   await page.goto("#/strategy?view=list");
   await card(page, s.name).getByRole("switch").check({ force: true });
