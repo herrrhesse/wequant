@@ -188,6 +188,12 @@ impl<'m> Account<'m> {
         Ok(&self.ledger)
     }
 
+    /// The closed days' records, the account being done.
+    pub fn into_ledger(self) -> Result<Ledger> {
+        self.ledger()?;
+        Ok(self.ledger)
+    }
+
     /// Open row t, the day after the last: the holdings scaled by the change of their factor, all of them sellable,
     /// then those cleared whose delisting day it is.
     pub fn begin(&mut self, t: usize) -> Result<()> {
