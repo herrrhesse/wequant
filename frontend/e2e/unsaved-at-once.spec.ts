@@ -76,6 +76,31 @@ test("settings just changed are unsaved at once and stay so while the check of t
   await expect(state).toHaveText("已保存");
 });
 
+test("saved while the check of these very settings is under way, they are saved: what it was answered before the save, which it knows nothing of, is not gone by", async ({ page, request }) => {
+  const { id } = await (await request.post("api/strategy_save", { data: { strategy: spec, name: `e2e-检查途中保存-${Date.now()}` } })).json();
+  const bar = page.getByRole("region", { name: "策略状态" });
+  await page.goto(`#/strategy?id=${id}`);
+  await expect(bar.locator(".state")).toHaveText("已保存");
+  await page.waitForLoadState("networkidle");
+  let answer = () => {};
+  const saved = new Promise<void>((ok) => (answer = ok));
+  let checks = 0;
+  await page.route("**/api/strategy_validate", async (route) => {
+    const response = await route.fetch();
+    if (++checks === 1) await saved;
+    await route.fulfill({ response }).catch(() => undefined); // the page may have given it up
+  });
+  await page.getByLabel("持有", { exact: true }).fill("9");
+  await page.keyboard.press("Tab");
+  await expect.poll(() => checks).toBe(1);
+  await bar.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(bar).toContainText("已保存");
+  answer();
+  await page.waitForLoadState("networkidle");
+  await expect(bar.locator(".state")).toHaveText("已保存");
+  await expect(bar.getByRole("button", { name: "保存", exact: true })).toBeDisabled();
+});
+
 test("settings written another way but with the same content are saved, once their check says so", async ({ page, request }) => {
   const name = `e2e-写法不同-${Date.now()}`;
   const { id } = await (await request.post("api/strategy_save", { data: { strategy: spec, name } })).json();

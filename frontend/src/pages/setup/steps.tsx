@@ -14,6 +14,7 @@ import { href } from "../../router";
 import { facts, startDraft } from "../strategy/NewStrategy";
 import { useScopes } from "../../components/IndexSeg";
 import { useQueryClient } from "@tanstack/react-query";
+import { askAgain } from "../../api/again";
 import {
   type Ctx,
   JobFailure,
@@ -79,8 +80,8 @@ export function SourceStep(props: {
       );
       ctx.switched(home, previous);
       // Which folder is in use is read first: the job started next is that one's.
-      await client.invalidateQueries({ queryKey: ["setup_status"] });
-      void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "setup_status" });
+      await askAgain(client, { queryKey: ["setup_status"] });
+      void askAgain(client, { predicate: (q) => q.queryKey[0] !== "setup_status" });
     }
     if (source === "existing") ctx.go("ready", { source, home: folder });
     else if (source === "baostock")

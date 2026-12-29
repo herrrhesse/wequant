@@ -1,6 +1,7 @@
 // Query hooks over `call`: the cache key is [operation, request], so one request is fetched once and an outdated
 // request is cancelled (its signal) when the key changes. Every result shown on a page comes through here.
 import { useMutation, useQuery, useQueryClient, type UseQueryOptions } from "@tanstack/react-query";
+import { askAgain } from "./again";
 import { MODEL_DEFAULTS } from "./contract.gen";
 import { call, curl, wqCommand } from "./http";
 import type { Operation, Operations } from "./operations.gen";
@@ -33,7 +34,7 @@ export function useCallMutation<O extends Operation>(op: O, invalidate: Operatio
   const client = useQueryClient();
   return useMutation({
     mutationFn: (request: Request<O>) => call(op, request),
-    onSuccess: () => Promise.all(invalidate.map((o) => client.invalidateQueries({ queryKey: [o] }))),
+    onSuccess: () => Promise.all(invalidate.map((o) => askAgain(client, { queryKey: [o] }))),
   });
 }
 

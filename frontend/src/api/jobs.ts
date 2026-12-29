@@ -3,6 +3,7 @@
 // IPC transport follows it instead (transport.ts). A job belongs to a data folder: a page shows those of the folder in
 // use only, but for the status bar's line about another one's.
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { askAgain } from "./again";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useCall } from "./client";
 import { call, withToken } from "./http";
@@ -25,8 +26,8 @@ export function useJob(id: number | null): JobInfo | null {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const done = (j: JobInfo) => {
       if (finished(j)) {
-        void client.invalidateQueries({ queryKey: ["runs_list"] });
-        void client.invalidateQueries({ queryKey: ["jobs_list"] });
+        void askAgain(client, { queryKey: ["runs_list"] });
+        void askAgain(client, { queryKey: ["jobs_list"] });
       }
     };
     if (IPC) {
@@ -126,7 +127,7 @@ export function useOwnJob(started: JobInfo | number | null, found: number | null
 }
 
 /** Every page reads the data again. What a job did (jobs_result) stays as it is. */
-export const readAgain = (client: QueryClient) => void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "jobs_result" });
+export const readAgain = (client: QueryClient) => void askAgain(client, { predicate: (q) => q.queryKey[0] !== "jobs_result" });
 
 /** On every page: once a move of the data folder uses the new place, every page reads the data again, from there. The
  * move may go on for a while then, deleting the old files. */

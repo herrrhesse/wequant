@@ -1,6 +1,7 @@
 // A page may stay open for days, and whether there are new days to update is only said when asked: so it is asked when
 // the user comes back to the window, and every now and then while it stays in sight.
 import { useQueryClient } from "@tanstack/react-query";
+import { askAgain } from "./again";
 import { useEffect } from "react";
 import { peek } from "./http";
 import { readAgain } from "./jobs";
@@ -38,7 +39,7 @@ export function useNewDays(busy: boolean) {
       const shown = client.getQueryData<DataStatus>(["data_status", {}]);
       if (gone || !now || !shown) return;
       if (now.data_version !== shown.data_version || now.home !== shown.home) readAgain(client);
-      else if (now.update_due !== shown.update_due) void client.invalidateQueries({ queryKey: ["data_status"] });
+      else if (now.update_due !== shown.update_due) void askAgain(client, { queryKey: ["data_status"] });
     };
     const back = () => void look(BACK);
     const staying = () => void look(STAYING);

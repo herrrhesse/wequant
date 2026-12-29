@@ -2,6 +2,7 @@
 // file (the desktop app's card is RoleVersions.tsx); storage usage by part, cleanup, the run archive limit and how many
 // versions to keep.
 import { useQueryClient } from "@tanstack/react-query";
+import { askAgain } from "../../api/again";
 import { useState } from "react";
 import { useAppBackend } from "../../api/app";
 import { useCall, useCallMutation } from "../../api/client";
@@ -62,7 +63,7 @@ function Versions() {
             void run(
               async () => {
                 const r = await importFile("data_import", f);
-                await client.invalidateQueries({ queryKey: ["data_status"] });
+                await askAgain(client, { queryKey: ["data_status"] });
                 return r;
               },
               (r) => `已导入版本 ${r.data_version_name}`,
@@ -106,7 +107,7 @@ function Versions() {
                 onClick={() =>
                   void run(async () => {
                     await use.mutateAsync({ version: newest ? null : v.id });
-                    await client.invalidateQueries();
+                    await askAgain(client);
                   }, newest ? "已回到最新版本" : `已切换到 ${v.name}`)
                 }
               >
