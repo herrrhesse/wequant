@@ -44,36 +44,35 @@ struct Morning<'a, 'm> {
     weights: Vec<f64>,
     /// The stocks held at the open.
     held: Vec<bool>,
-    /// What each stock's orders are sized at.
-    prices: Vec<f64>,
-    /// Yuan to buy to reach the goal at those prices, below 0 to sell, -inf for all of it; NaN to do nothing.
+    /// Yuan to buy to reach the goal at the sizing prices, below 0 to sell, -inf for all of it; NaN to do nothing.
     gaps: Vec<f64>,
     calls: Vec<Vec<Order>>,
 }
 
 impl<'a, 'm> Morning<'a, 'm> {
     fn new(account: &'a mut Account<'m>, target: &Target, band: Option<f64>) -> Result<Self, AccountError> {
-        let (equity, values, prices) = (account.equity(), account.values(), account.sizing_prices());
+        let (equity, values) = (account.equity(), account.values());
+        let price = |col: usize| account.sizing_price(col);
         let shares = account.shares();
         let held: Vec<bool> = shares.iter().map(|&shares| shares > 0.0).collect();
         let mut weights = target.weights.clone();
         for col in (0..weights.len()).filter(|&col| held[col] && target.weights[col] > 0.0) {
             let goal = weights[col] * equity;
             let near = band.is_none_or(|band| (values[col] - goal).abs() <= band * goal);
-            if near || prices[col].is_nan() {
+            if near || price(col).is_nan() {
                 weights[col] = f64::NAN;
             }
         }
         let gap = |col: usize| match (weights[col], held[col]) {
             (0.0, true) => f64::NEG_INFINITY,
-            (weight, true) => weight * equity - shares[col] * prices[col],
+            (weight, true) => weight * equity - shares[col] * price(col),
             (weight, false) => weight * equity,
         };
         let gaps: Vec<f64> = (0..weights.len()).map(gap).collect();
         let sized = (0..gaps.len()).filter(|&col| weights[col] > 0.0 && gaps[col] != 0.0);
         if sized
             .chain(target.backups.iter().copied())
-            .any(|col| prices[col].is_nan())
+            .any(|col| price(col).is_nan())
         {
             return Err(AccountError::NoPrice);
         }
@@ -82,7 +81,6 @@ impl<'a, 'm> Morning<'a, 'm> {
             equity,
             weights,
             held,
-            prices,
             gaps,
             calls: Vec::new(),
         })
@@ -94,7 +92,7 @@ impl<'a, 'm> Morning<'a, 'm> {
         let batch: Vec<(usize, f64)> = above
             .map(|col| match self.weights[col] {
                 0.0 => (col, f64::NEG_INFINITY),
-                _ => (col, -(-self.gaps[col] / self.prices[col]).floor()),
+                _ => (col, -(-self.gaps[col] / self.account.sizing_price(col)).floor()),
             })
             .collect();
         self.call(&batch)?;
@@ -144,7 +142,7 @@ impl<'a, 'm> Morning<'a, 'm> {
         let scale = 1.0_f64.min(self.account.cash() / numpy::sum(budgets));
         let sizes = cols.iter().zip(budgets);
         let batch: Vec<(usize, f64)> = sizes
-            .map(|(&col, budget)| (col, (budget * scale / self.prices[col]).floor()))
+            .map(|(&col, budget)| (col, (budget * scale / self.account.sizing_price(col)).floor()))
             .collect();
         let mut got = self.call(&batch)?.iter().map(|order| order.shares);
         let refused = |&(_, qty): &(usize, f64)| qty == 0.0 || got.next() == Some(0.0);
