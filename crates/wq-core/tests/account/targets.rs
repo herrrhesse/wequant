@@ -2,8 +2,8 @@
 
 use wq_core::account::{Account, AccountError, Execution, Order, Target, trade_target};
 
-use crate::common::market::Grids;
 use crate::li;
+use crate::market::Grids;
 use crate::orders::no_slippage;
 
 const INF: f64 = f64::INFINITY;
