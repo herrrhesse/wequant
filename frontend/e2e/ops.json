@@ -1735,6 +1735,7 @@
   "setup_status"
  ],
  "flows.spec.ts › help: each strategy section explains itself in a small popover from its ?, closed by a click elsewhere or Escape; no one-line summary, no how-to hints; backtest metrics explain themselves on hover": [
+  "backtest",
   "data_calendar",
   "data_resolve_list",
   "data_status",
@@ -2460,6 +2461,7 @@
   "strategy_validate"
  ],
  "flows.spec.ts › 卖出规则: by rules needs a rule that sells; with 止损 on and a sell formula it checks, its picks show the simulated holdings": [
+  "backtest",
   "data_calendar",
   "data_resolve_list",
   "data_status",
@@ -3371,6 +3373,7 @@
   "strategy_list"
  ],
  "pages.spec.ts › 今日 › 今日 while its reads are pending: each block says 正在读取…, none says it is empty or failed; once read, each shows": [
+  "backtest",
   "data_index_bars",
   "data_resolve_list",
   "data_status",
@@ -3425,6 +3428,7 @@
   "strategy_show"
  ],
  "pages.spec.ts › 今日 › 今日: each block's failed read is said in that block, the others still show (最近的回测 also needs the strategies' names; a failed read of the data problems waiting is said, not taken for none)": [
+  "backtest",
   "data_index_bars",
   "data_resolve_list",
   "data_status",

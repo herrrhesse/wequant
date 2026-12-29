@@ -50,11 +50,6 @@ pub const ERROR_CODES: &[(&str, &str)] = &[
          them, and changes nothing",
     ),
     (
-        "trial_ranks_market",
-        "formula_trial of a formula with a variable or an output that ranks among every stock (CS_RANK and its like, \
-         also one nothing reads), which Python computes: the App cannot yet",
-    ),
-    (
         "versions_changed",
         "data_version_change asked for with a list of versions that is no longer so",
     ),
@@ -628,9 +623,9 @@ pub const DIFFERENT_ANSWERS: &[(&str, &str)] = &[
     ),
     (
         "trial_failed",
-        "strategy code-check's trial screens the strategy on the data's last day: the App has no screen yet and says \
-         so (ops::code::NO_SCREEN). On data that does not read, which fails Python (INTERNAL), the App checks the text as \
-         without data and the trial's reason is what the folder check says of the folder (data_root_incomplete)",
+        "strategy code-check's trial on data that does not read, which fails Python (INTERNAL): the App checks the \
+         text as without data and the trial's reason is what the folder check says of the folder \
+         (data_root_incomplete)",
     ),
     (
         "not_a_choice",

@@ -1,5 +1,5 @@
-// 试算 in a formula's large box: the bars and the values it lists, against the stock's own daily closes, and what it says
-// when the backend does not try a formula. The strategy page asks for its preview too (screen), which nothing here needs.
+// 试算 in a formula's large box: the bars and the values it lists, against the stock's own daily closes. The strategy page
+// asks for its preview too (screen), which nothing here needs.
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { expect, rust, test, withApi } from "./fixtures";
 import { doesNotNeed } from "./notNeeded";
@@ -172,25 +172,4 @@ test("试算 on 日线 from a day on: only the days from it, with the values of 
   expect(part).toEqual(all.slice(-30));
   await box.getByLabel("试算结束日").fill(days.at(-11)!);
   expect(await tried(box, 20)).toEqual(all.slice(-30, -10));
-});
-
-test.describe("试算 refused", () => {
-  test.use({ allowConsole: [/status of 422/] });
-
-  test("a formula that ranks among every stock: 没有试算, with the desktop app's own reason and way on, and no table", doesNotNeed("screen"), async ({ page, request }) => {
-    test.skip(!rust, "the Python version tries it");
-    const { code } = await traded(request);
-    const box = await open(page, "XG:CS_RANK(C)>0.5;", code);
-    await expect(box.getByRole("status", { name: "公式检查结果" })).toHaveText("条件公式，输出 XG");
-    await press(box);
-    const said = box.getByRole("region", { name: "试算" }).getByRole("alert");
-    await expect(said).toHaveText("没有试算这个公式要和全市场的股票比排名，桌面版的试算还不支持：请先去掉公式里比排名的函数，或者用 Python 版（wequant）试算");
-    await expect(box.getByRole("table", { name: "试算结果" })).toHaveCount(0);
-    // The ranking taken out, it is tried, and nothing of the refusal is left.
-    await box.getByLabel("公式（展开）").fill(MA);
-    await expect(box.getByRole("note")).toHaveText(["公式改过了：下面还是改之前的结果，请重新试算。"]);
-    await press(box);
-    await expect(box.getByRole("table", { name: "试算结果" })).toBeVisible();
-    await expect(said).toHaveCount(0);
-  });
 });

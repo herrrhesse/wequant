@@ -4,17 +4,14 @@
 use wq_core::strategy::summary::{sentence, summary};
 
 use crate::Context;
-use crate::code::{checked, is_error, issue, sort};
-use crate::models::{CodeCheck, CodeCheckRequest, CodeIssue, CodeIssueLayer, CodeLayer, IssueLevel};
+use crate::code::{Written, checked, is_error, issue, sort, trial};
+use crate::models::{CodeCheck, CodeCheckRequest, CodeIssue, CodeIssueLayer, CodeLayer, IssueLevel, ScreenRequest};
 use crate::operations::Answer;
 use crate::ops::data::{open, reading};
 use crate::ops::homes::home;
 use crate::ops::scopes::Data;
+use crate::ops::screen::screen;
 use crate::ops::strategies::{library, spec_of};
-
-/// Why the trial, a screen on the data's last day, does not run (app_only::DIFFERENT_ANSWERS).
-// TODO: once screen is ported, the trial screens the strategy, as Python does.
-const NO_SCREEN: &str = "试跑要按最新一天的数据选一次股，桌面版还不能做这一步";
 
 /// The strategy's JSON text checked layer by layer, each issue with where it is and how to fix it.
 pub fn strategy_code_check(request: CodeCheckRequest, context: &Context) -> Answer<CodeCheck> {
@@ -22,16 +19,27 @@ pub fn strategy_code_check(request: CodeCheckRequest, context: &Context) -> Answ
     let text: Vec<char> = request.code.chars().collect();
     let data = open(&home, None).and_then(|store| reading(&home, &store, Data::of));
     let mut read = checked(&text, data.as_ref().ok()); // data that does not read: checked as without any
-    if read.strategy.is_some() && request.trial {
-        match data.map_err(|failure| failure.detail.into_iter().next().expect("a refusal has a detail")) {
-            Err(why) if why.code == "no_store" => {
-                read.issues.push(warning("trial_no_data", None)); // the layer stays skipped
+    let mut tried = None;
+    if let Some(strategy) = read.strategy.clone().filter(|_| request.trial) {
+        let request = ScreenRequest {
+            strategy: Some(spec_of(&strategy)?),
+            ..ScreenRequest::default()
+        };
+        match data.and_then(|_| screen(request, context)) {
+            Ok(found) => {
+                let written = Written::read(&text, usize::MAX).expect("a text read before");
+                read.add(CodeLayer::Trial, trial::issues(&written, &strategy, &found));
+                tried = Some(trial::tried(&found));
             }
-            Err(why) => {
-                let reason = why.hint.unwrap_or(why.message);
-                read.add(CodeLayer::Trial, vec![warning("trial_failed", Some(&reason))]);
+            Err(failure) => {
+                let why = failure.detail.into_iter().next().expect("a refusal has a detail");
+                if why.code == "no_store" {
+                    read.issues.push(warning("trial_no_data", None)); // the layer stays skipped
+                } else {
+                    let reason = why.hint.unwrap_or(why.message);
+                    read.add(CodeLayer::Trial, vec![warning("trial_failed", Some(&reason))]);
+                }
             }
-            Ok(_) => read.add(CodeLayer::Trial, vec![warning("trial_failed", Some(NO_SCREEN))]),
         }
     }
     let layers = read.layers();
@@ -48,7 +56,7 @@ pub fn strategy_code_check(request: CodeCheckRequest, context: &Context) -> Answ
         strategy_hash: hash,
         issues,
         layers,
-        trial: None,
+        trial: tried,
     })
 }
 

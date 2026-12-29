@@ -8,6 +8,7 @@ mod error;
 mod periods;
 mod select;
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::OnceLock;
 
@@ -92,6 +93,43 @@ impl<'s> Panel<'s> {
             held,
             excluded,
             following: load.after,
+            grids,
+        })
+    }
+
+    /// The panel of some of its stocks, by column.
+    pub fn stocks(&self, cols: &[usize]) -> Result<Panel<'s>> {
+        self.part(0..self.rows.len(), cols)
+    }
+
+    /// The panel of some of its days, by row.
+    pub fn days(&self, rows: Range<usize>) -> Result<Panel<'s>> {
+        let cols: Vec<usize> = (0..self.cols.len()).collect();
+        self.part(rows, &cols)
+    }
+
+    fn part(&self, rows: Range<usize>, cols: &[usize]) -> Result<Panel<'s>> {
+        let grids = Grids::default();
+        if !self.excluded.is_empty() {
+            let at: HashMap<usize, usize> = cols.iter().enumerate().map(|(at, &col)| (col, at)).collect();
+            let cells = self.anomalies()?.iter().filter(|cell| rows.contains(&cell.row));
+            let cells = cells.filter_map(|cell| {
+                Some(AnomalyCell {
+                    row: cell.row - rows.start,
+                    col: *at.get(&cell.col)?,
+                    ..cell.clone()
+                })
+            });
+            let _ = grids.anomalies.set(cells.collect());
+        }
+        Ok(Panel {
+            store: self.store,
+            rows: self.rows.start + rows.start..self.rows.start + rows.end,
+            cols: cols.iter().map(|&col| self.cols[col]).collect(),
+            codes: cols.iter().map(|&col| self.codes[col].clone()).collect(),
+            held: cols.iter().map(|&col| self.held[col]).collect(),
+            excluded: self.excluded.clone(),
+            following: self.following,
             grids,
         })
     }

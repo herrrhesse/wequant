@@ -5198,6 +5198,7 @@ dependencies = [
 name = "wq-core"
 version = "0.1.0"
 dependencies = [
+ "rayon",
  "serde_json",
  "wq-kernels",
  "wq-rules",

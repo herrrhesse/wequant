@@ -15,6 +15,7 @@ mod select;
 #[allow(clippy::module_inception)] // the module of strategy.py, as its siblings follow their Python modules
 mod strategy;
 pub mod summary;
+mod warnings;
 
 pub use checks::{POOL_BOARDS, RESERVED};
 pub use choose::{Choice, choose, choose_with_rules};
@@ -24,8 +25,9 @@ pub use frames::{Detail, Pick, SellReason, decided, detail, picks};
 pub use funnel::{FunnelRow, Reject, funnel, rejects};
 pub use schedule::{decision_rows, upcoming};
 pub use section::{Evaluated, Named, Percentiles, Section, cross_section, percentiles, py_sum, weight_shares};
-pub use select::{SelectError, select};
+pub use select::{SelectError, Way, select};
 pub use strategy::{
     Condition, Factor, Filter, Group, MODES, PERIODS, PREFERS, Pool, SELL_MODES, SH_SZ, STRATEGY_VERSION, Sell, Step,
     Stocks, Strategy, WEIGHTINGS,
 };
+pub use warnings::decision_warnings;
