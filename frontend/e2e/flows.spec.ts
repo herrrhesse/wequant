@@ -1552,8 +1552,8 @@ test("周线: a weekly condition is marked in the funnel and its rejects, a stoc
   const name = "周线站上 4 周均线";
   const strategy = { ...spec, pool: { index: null, exclude_st: true }, filters: [{ name, expr: ["WEEK", ["GT", "adj_close", ["MA", "adj_close", 4]]] }] };
   const saved = await (await request.post("api/strategy_save", { data: { strategy, name: `e2e-weekly-${STAMP}` } })).json();
-  // What the backend says for the latest day: the week this condition read, and, where the data has no trading calendar
-  // that tells whether another day of this week follows (the Python version's demo data), its warning.
+  // What the backend says for the latest day: the week this condition read, and no warning, as the trading calendar says
+  // whether another day of this week follows.
   const screen = await (await request.post("api/screen", { data: { saved: { id: saved.id } } })).json();
   const week = screen.periods[name][0].end as string;
   expect(screen.warnings.map((w: { code: string }) => w.code)).toEqual([]);
