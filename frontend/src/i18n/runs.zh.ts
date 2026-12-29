@@ -325,10 +325,12 @@ export const problem = {
     pools_save: "没有保存",
     pools_delete: "没有删除",
     data_version_change: "没有改动",
+    data_rebuild_manifest: "没有重建",
     data_use_home: "没有换数据文件夹",
   } as Record<string, string>,
   // The data itself does not open (data_root_incomplete), whatever was asked of it.
   broken: "数据打不开",
+  toData: "去数据页 ›",
   notFound: "找不到",
   locked: "数据库正被另一个任务使用（例如更新数据），稍后再试",
   unavailable: "外部数据源暂时连不上",

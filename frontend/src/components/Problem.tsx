@@ -2,11 +2,13 @@
 // In the desktop app (IPC) the backend is inside the app: nothing tells the user to run a command in a terminal, and
 // an operation it cannot do yet (not_ported) says so in one plain sentence.
 import { useState } from "react";
+import { useAppBackend } from "../api/app";
 import { unread, useCall } from "../api/client";
 import { ApiError, notPorted, Unreachable } from "../api/http";
 import { Cancelled, Failed, IPC } from "../api/transport";
 import { t } from "../i18n";
 import { useLabels } from "../labels";
+import { href, parse } from "../router";
 import { tx } from "../text";
 import { useUi } from "../ui";
 
@@ -18,10 +20,12 @@ const NO_RETRY = new Set(["source_missing"]);
  * closed (Cancelled) is no error: nothing. head, when given, says what failed in place of the heading of a refusal (422)
  * or of something not found (404), and so do the operations of problem.refused by themselves, and of a lock (409) the
  * backend explains: it is not always the data that is busy. An unreachable source or the program's own failure keeps its
- * own. A refusal because the data does not open is no wrong request either. */
+ * own. A refusal because the data does not open is no wrong request either, and in the desktop app leads to
+ * the data page, where the user can do something about it. */
 export function Problem({ error, onRetry, head: what }: { error: unknown; onRetry?: () => void; head?: string }) {
   const { dev } = useUi();
   const L = useLabels();
+  const app = useAppBackend() === true;
   if (error instanceof Cancelled) return null;
   if (error instanceof Unreachable) return <p className="problem">{IPC ? p.appUnreachable : p.unreachable}</p>;
   if (error instanceof Failed) return <p className="problem">{error.message}</p>;
@@ -46,6 +50,11 @@ export function Problem({ error, onRetry, head: what }: { error: unknown; onRetr
             </li>
           ))}
         </ul>
+      )}
+      {app && broken && parse(location.hash).page !== "data" && (
+        <a className="link" href={href.data()}>
+          {p.toData}
+        </a>
       )}
       {error.status === 422 && b.complete === false && <div className="note">{p.incomplete}</div>}
       {dev && error.status >= 500 && error.status !== 503 && <CopyReport text={`${error.operation} ${error.status} ${b.name}: ${b.message}`} />}
