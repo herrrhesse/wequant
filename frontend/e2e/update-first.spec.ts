@@ -147,6 +147,9 @@ for (const [kind, said, on] of [
     await card(page).getByRole("button", { name: on }).click();
     await expect(card(page).locator(".job-bar")).toContainText("40%");
     await expect(link).toHaveCount(0);
+    // The update is still to be done.
+    await expect(last(page)).toContainText("更新失败");
+    await last(page).getByRole("button", { name: "知道了" }).click();
     await expect(last(page)).toHaveCount(0);
   });
 

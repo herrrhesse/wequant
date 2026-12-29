@@ -6,6 +6,7 @@ import { useAppBackend } from "../api/app";
 import { unread, useCall } from "../api/client";
 import { ApiError, notPorted, Unreachable } from "../api/http";
 import { Cancelled, Failed, IPC } from "../api/transport";
+import { opensNot } from "../api/unopened";
 import { t } from "../i18n";
 import { useLabels } from "../labels";
 import { href, parse } from "../router";
@@ -32,7 +33,7 @@ export function Problem({ error, onRetry, head: what }: { error: unknown; onRetr
   if (notPorted(error)) return <NotPorted error={error} />;
   const b = error.body;
   const explained = error.status === 409 && b.detail?.some((d) => d.hint);
-  const broken = error.status === 422 && b.detail?.some((d) => d.code === "data_root_incomplete") ? p.broken : null;
+  const broken = opensNot(error) ? p.broken : null;
   const own = error.status === 404 || error.status === 422 || explained ? (what ?? p.refused[error.operation] ?? broken) : null;
   const head =
     own ?? (error.status === 404 ? p.notFound : error.status === 409 ? p.locked : error.status === 503 ? p.unavailable : error.status >= 500 ? p.internal : p.usage);

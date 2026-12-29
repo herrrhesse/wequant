@@ -173,8 +173,10 @@ interface Noted {
   past: ReadonlySet<number> | null;
   /** The updates that had ended when the data were read to be up to date, or were gone back from. */
   over: ReadonlySet<number>;
+  /** The updates whose failure the user has closed. */
+  closed: ReadonlySet<number>;
 }
-let noted: Noted = { past: null, over: new Set() };
+let noted: Noted = { past: null, over: new Set(), closed: new Set() };
 const drawn = new Set<() => void>();
 function note(more: Partial<Noted>) {
   noted = { ...noted, ...more };
@@ -191,6 +193,12 @@ const useNoted = () => useSyncExternalStore(watch, () => noted);
 export function useJustEnded(): (job: JobInfo) => boolean {
   const { past } = useNoted();
   return (job) => finished(job) && past !== null && !past.has(job.id);
+}
+
+/** Whether the user has closed what is said of a failed update, and closing it: on every page. */
+export function useClosed(): [(update: JobInfo) => boolean, (update: JobInfo) => void] {
+  const { closed } = useNoted();
+  return [(update) => closed.has(update.id), (update) => note({ closed: new Set([...noted.closed, update.id]) })];
 }
 
 /** The jobs known to have ended; null: none listed yet. Only useReadAgain's effect goes by it. */

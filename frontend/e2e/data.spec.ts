@@ -723,13 +723,15 @@ test.describe("存储 refused", () => {
     await expect(card.getByRole("alert")).toHaveText([`没有保存设置${saving}`, "没有清理〔后端〕正在更新数据"]);
   });
 
-  test("data that does not open: every part of the page says so, none that the request was wrong", async ({ page }) => {
+  test("data that does not open: said once, at the top, not that the request was wrong; the parts that could only say it again are left out", async ({ page }) => {
     const why = "这里有数据，但是 manifest.json 不见了，打不开：请先从备份恢复 manifest.json";
     for (const op of ["data_status", "data_calendar", "data_issues", "data_versions", "storage_usage", "storage_cleanup"]) await page.route(`**/api/${op}`, refuse(422, "data_root_incomplete", why));
     await page.goto("#/data");
     const main = page.getByRole("main");
-    for (const [name, head] of [["数据状态", "数据打不开"], ["版本历史", "数据打不开"], ["存储", "没有统计"], ["导入时的改动", "数据打不开"], ["数据范围", "数据打不开"], ["存储位置", "数据打不开"]] as const)
-      await expect(region(page, name).getByRole("alert").first(), name).toHaveText(`${head}${why}`);
+    await expect(main.getByRole("alert")).toHaveText([`数据打不开${why}`]);
+    await expect(region(page, "数据状态").getByRole("alert")).toBeVisible();
+    for (const name of ["版本历史", "存储", "导入时的改动", "数据范围"]) await expect(region(page, name), name).toHaveCount(0);
+    await expect(region(page, "存储位置").getByRole("button", { name: "更改位置…" })).toBeEnabled();
     await expect(main).not.toContainText("请求不合法");
   });
 

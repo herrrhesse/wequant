@@ -174,8 +174,8 @@ for (const [what, file, statusReads] of [
     await expect(page.locator("body")).not.toContainText(/读不出来|不见了/);
   });
 
-const place = (page: Page) => page.getByRole("region", { name: "存储位置" });
-const rebuild = (page: Page) => place(page).getByRole("button", { name: "重建 manifest.json…" });
+const mend = (page: Page) => page.getByRole("region", { name: "重建 manifest.json" });
+const rebuild = (page: Page) => mend(page).getByRole("button", { name: "重建 manifest.json…" });
 
 test("manifest.json is gone: every page leads to the data page, where it is made anew once the user agrees, and updates go on", async ({ page, app }) => {
   await updates(page, app, "2026-01-02", "2026-01-05", "2026-01-06");
@@ -185,7 +185,7 @@ test("manifest.json is gone: every page leads to the data page, where it is made
   await page.goto("#/stock/600030.SH");
   await page.getByRole("main").getByRole("link", { name: "去数据页 ›" }).first().click();
   await rebuild(page).click();
-  const asked = place(page).getByRole("alertdialog", { name: "重建 manifest.json，使用版本 20260106.1？" });
+  const asked = mend(page).getByRole("alertdialog", { name: "重建 manifest.json，使用版本 20260106.1？" });
   await expect(asked.locator(".tag")).toHaveText(["正在使用", "上一版", "观察中"]);
   await page.keyboard.press("Escape");
   await expect(asked).toHaveCount(0);
@@ -193,12 +193,43 @@ test("manifest.json is gone: every page leads to the data page, where it is made
   expect(existsSync(manifest)).toBe(false);
   await rebuild(page).click();
   await asked.getByRole("button", { name: "重建", exact: true }).click();
-  await expect(place(page)).toContainText("manifest.json 重建好了，正在使用版本 20260106.1。");
+  await expect(mend(page)).toContainText("manifest.json 重建好了，正在使用版本 20260106.1。");
   await expect(rebuild(page)).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText("数据打不开");
   expect(await kept(page)).toEqual(before);
   await updates(page, app, "2026-01-07");
   expect((await kept(page))[0]).toBe("20260107.1 current");
+});
+
+test("manifest.json damaged while WeQuant is open: the first page that asks finds out, the data page says it once with the way to mend it right below, steadily, and the data can still be left for others", async ({ page, app }) => {
+  await updates(page, app, "2026-01-02");
+  await page.goto("#/data");
+  await expect(page.getByRole("region", { name: "数据范围" })).toBeVisible();
+  writeFileSync(join(app.data, "manifest.json"), "{");
+  await page.goto("#/stock/600030.SH");
+  await expect(bar(page)).toContainText("manifest.json 坏了");
+  await page.goto("#/data");
+  await expect(rebuild(page)).toBeInViewport();
+  await expect(page.getByRole("main").getByRole("alert")).toHaveCount(1);
+  await expect(page.getByRole("region")).toHaveCount(3); // the status bar, the rebuilding and 存储位置
+  await expect(page.getByRole("region", { name: "存储位置" }).getByRole("button", { name: "更改位置…" })).toBeEnabled();
+  // Nothing comes and goes: neither on the page nor what is asked for it.
+  let asked = 0;
+  page.on("request", (request) => (asked += Number(request.url().includes("/api/"))));
+  await page.evaluate(() => {
+    const seen = new MutationObserver((changes) => (document.body.dataset.changes = String(Number(document.body.dataset.changes ?? 0) + changes.length)));
+    seen.observe(document.querySelector("main")!, { childList: true, subtree: true });
+  });
+  await page.waitForTimeout(1500);
+  expect(await page.evaluate(() => document.body.dataset.changes ?? "0")).toBe("0");
+  expect(asked).toBe(0);
+  await page.screenshot({ path: `${process.env.WQ_E2E_SHOTS ?? test.info().outputDir}/unopened.png`, fullPage: true });
+  await rebuild(page).click();
+  await mend(page).getByRole("alertdialog").getByRole("button", { name: "重建", exact: true }).click();
+  await expect(mend(page)).toContainText("manifest.json 重建好了");
+  await expect(bar(page)).toContainText("本地最新交易日 2026-01-02");
+  await expect(page.getByRole("region", { name: "数据范围" })).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("数据打不开");
 });
 
 test("manifest.json and the newest version are damaged: what is missing is said with the file to look for, and the version before it is used", async ({ page, app }) => {
@@ -208,7 +239,7 @@ test("manifest.json and the newest version are damaged: what is missing is said 
   writeFileSync(join(app.data, "manifest.json"), "{");
   await page.goto("#/data");
   await rebuild(page).click();
-  const asked = place(page).getByRole("alertdialog", { name: "重建 manifest.json，使用版本 20260102.1？" });
+  const asked = mend(page).getByRole("alertdialog", { name: "重建 manifest.json，使用版本 20260102.1？" });
   await expect(asked).toContainText(lost);
   await expect(asked).toContainText("更新一次就能补上");
   await expect(asked.getByRole("listitem").first()).toContainText("不完整");

@@ -1,7 +1,8 @@
 //! labels (labels.py; F-19, R-10, R-11): the Chinese name and sentence of every code the operations return. English
 //! stays in the text fields, for logs and the command line.
 //!
-//! The tables are labels.py's, in its order, the Chinese copied as it is.
+//! The tables are labels.py's, in its order, the Chinese copied as it is but for source_missing: here it is a build that
+//! never connects, not a Python package to install.
 
 use indexmap::IndexMap;
 use serde_json::Value;
@@ -770,8 +771,8 @@ pub const ERROR_CODES: &[Entry] = &[
     ),
     (
         "source_missing",
-        "缺少 BaoStock 组件",
-        "没有安装 BaoStock 组件（Python 包 baostock），没法下载数据；数据库没有改动",
+        "这个试用版不连接 BaoStock，不能更新",
+        "这个试用版不连接 BaoStock，没法下载数据；数据库没有改动",
     ),
     (
         "store_exists",
