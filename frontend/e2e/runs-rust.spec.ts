@@ -389,7 +389,7 @@ test.describe("records that do not read", () => {
 
   test("with no other record, no page says that nothing was run yet", async ({ page, app }) => {
     damage(app.data);
-    for (const f of files(app.data)) if (!/^([12])\1{15}\.wqrun$/.test(f)) rmSync(join(app.data, "runs", f));
+    for (const f of files(app.data)) if (f !== `${cut}.wqrun` && f !== `${later}.wqrun`) rmSync(join(app.data, "runs", f));
     await page.goto(`${app.url}#/`);
     const recent = page.getByRole("region", { name: "最近的回测" });
     await expect(recent).toContainText("回测记录都读不出来，文件还在，没有被删除。");
