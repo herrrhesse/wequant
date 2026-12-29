@@ -6,6 +6,7 @@ use std::path::Path;
 use wq_core::strategy::Strategy;
 use wq_data::merge::MEMBERS_SINCE;
 use wq_store::Store;
+use wq_store::date::iso;
 use wq_store::scope::{self, LEGACY, Layer, Scope};
 
 use crate::library::warning;
@@ -39,7 +40,7 @@ pub(crate) fn scope_warnings_on(strategy: &Strategy, data: Option<&Data>) -> Vec
     if let (Some(stocks), Some(data)) = (&pool.stocks, data) {
         found.extend(not_in_data(&stocks.codes, &data.stocks));
     }
-    found.extend(data.and_then(|data| beyond_data(strategy, &data.layers)));
+    found.extend(data.and_then(|data| beyond(strategy, &data.layers, None)));
     found
 }
 
@@ -98,25 +99,39 @@ impl Data {
     }
 }
 
-/// scope_beyond_data when no layer of the data covers the strategy's scope (scopes.beyond_warnings without a day).
-fn beyond_data(strategy: &Strategy, layers: &[Layer]) -> Option<Warning> {
+/// scope_beyond_data when the data covers the strategy's scope on no day; scope_beyond_data_before when only from a day
+/// after start, a screen's day or a run's first.
+pub(crate) fn beyond_data(strategy: &Strategy, store: &Store, start: Option<i32>) -> Option<Warning> {
+    let layers = scope::held(store.doc()).ok()?; // one that does not read says nothing of what it covers
+    beyond(strategy, &layers, start)
+}
+
+fn beyond(strategy: &Strategy, layers: &[Layer], start: Option<i32>) -> Option<Warning> {
     if strategy.pool.stocks.is_some() {
         return None;
     }
     let code = strategy.pool.index.unwrap_or("all");
-    let covered = scope::covers(layers).iter().any(|(covered, _)| *covered == code);
-    if covered {
-        return None;
-    }
     let names = SCOPES.iter().map(|&(c, name, ..)| (c, name));
     let name = names
         .chain(LEGACY_SCOPES.iter().map(|&(c, name, _)| (c, name)))
         .find(|(c, _)| *c == code)?
         .1;
-    let data = scope_label(&layers[0].scope);
-    let text = format!("the data holds only {data}; {name} picks among those stocks alone");
-    let params = [("scope", Param::Str(name.into())), ("data", Param::Str(data))];
-    Some(warning("scope_beyond_data", text, params))
+    let params = |data: String| [("scope", Param::Str(name.into())), ("data", Param::Str(data))];
+    let covered = scope::covers(layers).into_iter().find(|(covered, _)| *covered == code);
+    let Some((_, since)) = covered else {
+        let data = scope_label(&layers.first()?.scope);
+        let text = format!("the data holds only {data}; {name} picks among those stocks alone");
+        return Some(warning("scope_beyond_data", text, params(data)));
+    };
+    if start.is_none_or(|start| start >= since) {
+        return None;
+    }
+    let before = layers.iter().find(|layer| layer.since < since).or(layers.last())?;
+    let (data, since) = (scope_label(&before.scope), iso(since));
+    let text = format!("before {since} the data holds only {data}; {name} picks among those stocks alone there");
+    let mut found = warning("scope_beyond_data_before", text, params(data));
+    found.params.insert("since".into(), Some(Param::Str(since)));
+    Some(found)
 }
 
 /// A data scope as requests and answers write it.
@@ -240,8 +255,21 @@ mod tests {
                 since: 100,
             },
         ];
-        let found = beyond_data(&every, &layers).expect("every stock is beyond two indexes");
+        let found = beyond(&every, &layers, None).expect("every stock is beyond two indexes");
         assert_eq!(found.params["data"], Some(Param::Str("沪深300 + 中证500".into())));
         assert_eq!(found.params["scope"], Some(Param::Str("沪深全部".into())));
+    }
+
+    /// Every stock from day 200 on, the CSI 300 alone from day 100: a run from 150 is told, one from 200 is not.
+    #[test]
+    fn data_that_covers_a_scope_only_later_says_from_when() {
+        let every = Strategy::from_form(&Value::Dict(Vec::new())).unwrap();
+        let layers = [(scope(true, &[], &[]), 200), (scope(false, &["000300.SH"], &[]), 100)];
+        let layers = layers.map(|(scope, since)| Layer { scope, since });
+        let found = beyond(&every, &layers, Some(150)).expect("not all of the days");
+        assert_eq!(found.code, "scope_beyond_data_before");
+        assert_eq!(found.params["data"], Some(Param::Str("沪深300".into())));
+        assert_eq!(found.params["since"], Some(Param::Str("1970-07-20".into())));
+        assert_eq!(beyond(&every, &layers, Some(200)), None);
     }
 }

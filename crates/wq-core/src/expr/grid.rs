@@ -29,14 +29,6 @@ impl Grid<'_> {
         self.view().dim()
     }
 
-    /// The grid as one the cache can keep beyond the panel: a panel matrix copied once.
-    pub fn shared(&self) -> Arc<Array2<f64>> {
-        match self {
-            Grid::Panel(matrix) => Arc::new(matrix_view(matrix).to_owned()),
-            Grid::Computed(grid) => Arc::clone(grid),
-        }
-    }
-
     /// The cells column by column, the order a matrix keeps them in.
     pub fn column_major(&self) -> Vec<f64> {
         self.view().t().iter().copied().collect()
