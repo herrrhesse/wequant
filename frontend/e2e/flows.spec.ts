@@ -1278,6 +1278,25 @@ test("the history backfill shows in the status bar and on the data page, waits f
   await expect(page.getByRole("button", { name: "下一步" })).toBeDisabled();
 });
 
+test("the history started before the page has read its jobs for the first time shows in the status bar: that answer, given before the start, is not gone by", async ({ page }) => {
+  await replayBuilds(page);
+  let release = () => {};
+  const started = new Promise<void>((ok) => (release = ok));
+  let lists = 0;
+  await page.route("**/api/jobs_list", async (route) => {
+    if (++lists > 1) return route.fallback();
+    const response = await route.fetch(); // no job yet
+    await started;
+    await route.fulfill({ response }).catch(() => undefined); // the page may have given it up
+  });
+  await page.goto("#/data");
+  const answered = page.waitForResponse("**/api/jobs_start");
+  await page.getByRole("region", { name: "数据范围" }).getByRole("button", { name: "补齐更早的历史（到 2000 年）" }).click();
+  await answered;
+  release();
+  await expect(page.getByRole("status", { name: "后台补齐历史" })).toContainText("30%");
+});
+
 // S2.11 data scope on the data and strategy pages, on demo data of 沪深300 alone, from 2023-01-02.
 // Widening would ask BaoStock: its jobs are replayed in the browser.
 const CSI300 = process.env.WQ_CSI300_URL ?? "";
