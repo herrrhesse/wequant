@@ -4,7 +4,6 @@
 mod market;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 use std::sync::Arc;
 
 use market::server::*;
@@ -13,12 +12,9 @@ use wq_data::extend::{Work, ahead};
 use wq_data::update::Failure;
 use wq_source::fake::{Answer, FakeServer};
 use wq_source::{FetchOptions, Query, RawCache, Session};
-use wq_store::Store;
 use wq_store::date::year_of;
 use wq_store::scope::{Scope, held};
 
-/// Written by `uv run python -m tools.fixtures merge`.
-const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/merge-fixtures/chain/base");
 /// The last day of a build that updates follow.
 const T: usize = 17;
 
@@ -434,14 +430,15 @@ fn without_a_list_of_stocks_downloaded_or_one_that_reads_the_data_s_own_are_coun
     }
 }
 
-/// The counts are of SH/SZ stocks, and this data has one of the Beijing exchange.
+/// The counts are of SH/SZ stocks, and this data has one of the Beijing exchange, as an export from Python may.
 #[test]
 fn without_a_list_the_data_s_beijing_stocks_are_none_of_the_market_s() {
-    let store = Store::open(Path::new(FIXTURES)).unwrap();
-    let (stocks, last) = (store.codes().len(), store.calendar()[store.calendar().len() - 1]);
-    assert!(store.codes().iter().any(|code| code.ends_with(".BJ")));
-    let two_more = |day: i32| if day == last { stocks - 1 + 2 } else { 0 };
-    let work = ahead(&store, &Scope::every_stock(), two_more).unwrap().unwrap();
+    let mut market = over_years();
+    market.stocks.push(stock("830010.BJ"));
+    let home = Home::built(&market, &scope(&[], &["300010.SZ", "300020.SZ", "830010.BJ"]), 0..DAYS);
+    let last = market.days[DAYS - 1];
+    let two_more = |day: i32| if day == last { 2 + 2 } else { 0 };
+    let work = ahead(&home.store(), &Scope::every_stock(), two_more).unwrap().unwrap();
     assert_eq!(work.new, 2);
 }
 

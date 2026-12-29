@@ -289,7 +289,7 @@ strategies/ 和 pools/ 是用户文件，不属于任何版本，清理和校验
 - 写进来的来源值照每日合并的规则检查：交易所昨收不是整分记 `preclose_odd`；新加的 bar 再查 `stale_volume`、`amount_carried`、`average_price`。快照的逐行检查（`row_malformed`、`price_missing`、`status_malformed` 等）也和每日合并相同。
 - 补过的日子的 `tradestatus_conflict` 重新计算（旧的去掉），每次合并都重算的检查和涨跌停照常重算。
 - 快照所在日子的当日复权因子表如果有，只用来判断推算昨收记 1 还是 3。
-- 用户现有的 Python raw 层用 `tools/app_raw` 转成文本表，再用 `cargo run --release -p wq-data --example refill -- <数据目录> <文本表目录>` 提交；Python 参考实现是 `tools/app_merge/refill.py`。
+- 用户现有的 Python raw 层用 `tools/app_raw` 转成文本表，再用 `cargo run --release -p wq-data --example refill -- <数据目录> <文本表目录>` 提交。
 
 ### 按年分块和代码轴
 

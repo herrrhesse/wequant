@@ -1,8 +1,6 @@
-//! The data_issues rows only the App's merge writes: a row or a stock it skips, and a bar it keeps but flags where the
-//! Python merge stops for a decision. The same table as tools/app_merge/flags.py; the merge fixtures carry that one
-//! as flags.json and a test holds the two equal.
+//! The data_issues rows a merge writes about its input: a row or a stock it skips, and a bar it keeps but flags.
 
-/// (kind, table, action) of every row the App's merge adds to data_issues.
+/// (kind, table, action) of every such row.
 pub const KINDS: [(&str, &str, &str); 24] = [
     ("code_malformed", "bars", "row_dropped"),
     ("duplicate_row", "bars", "duplicate_dropped"),
@@ -80,39 +78,6 @@ pub const MEMBERS_DATE: Check = check("members_unusable", "date", &["updateDate"
 pub const MEMBERS_EMPTY: Check = check("members_unusable", "empty", &["last", "kept"]);
 pub const MEMBER_COUNT: Check = check("member_count_off", "count", &["members", "nominal"]);
 
-/// Every check, in the order flags.json lists them.
-pub const CHECKS: [Check; 29] = [
-    CODE,
-    STOCK,
-    UNIQUE,
-    STATUS,
-    ROW_DATE,
-    ROW_CODE,
-    VOLUME,
-    PRICE,
-    PRECLOSE,
-    AMOUNT,
-    PRICE_MISSING,
-    PRICE_ORDER,
-    TURN,
-    FACTOR_BEIJING,
-    FACTOR_MISSING,
-    FACTOR_CODE,
-    FACTOR_EX_DATE,
-    FACTOR_VALUE,
-    FACTOR_CLASH,
-    BASIC_DATE,
-    BASIC_UNIQUE,
-    INDEX_DATE,
-    INDEX_CODE,
-    INDEX_UNIQUE,
-    INDEX_NUMBER,
-    MEMBER_CODE,
-    MEMBERS_DATE,
-    MEMBERS_EMPTY,
-    MEMBER_COUNT,
-];
-
 /// The table and action a kind's rows carry; the first entry for a kind with two actions.
 pub fn table_of(kind: &str) -> &'static str {
     KINDS
@@ -121,11 +86,3 @@ pub fn table_of(kind: &str) -> &'static str {
         .map(|k| k.1)
         .expect("a kind of the flag table")
 }
-
-/// The Python merge's conflicts the App flags instead, with the parsed values their detail holds.
-pub const CONFLICTS: [(&str, &[&str]); 4] = [
-    ("preclose_odd", &["preclose"]),
-    ("stale_volume", &["volume", "amount"]),
-    ("amount_carried", &["volume", "amount"]),
-    ("average_price", &["low", "high", "volume", "amount"]),
-];

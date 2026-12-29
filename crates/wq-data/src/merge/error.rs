@@ -37,7 +37,7 @@ pub enum Stop {
 }
 
 impl Stop {
-    /// The stop's name, as the fixtures and the Python reference (tools/app_merge) call it.
+    /// The stop's name.
     pub fn kind(&self) -> &'static str {
         match self {
             Stop::NoDays => "no_days",

@@ -1,4 +1,4 @@
-//! One rule each, at the lowest layer of the merge; the fixtures (tests/merge.rs) hold it to Python as a whole.
+//! One rule each, at the lowest layer of the merge.
 
 use wq_source::Table;
 use wq_store::date::parse_iso;
