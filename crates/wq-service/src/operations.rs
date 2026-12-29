@@ -150,11 +150,11 @@ operations! {
     pools_export: PoolRequest => PoolCsv = ops::pools::pools_export;
     pools_import: PoolImportRequest => PoolImported = ops::pools::pools_import;
     screen: ScreenRequest => ScreenResult = ops::screen::screen;
-    backtest: BacktestRequest => BacktestResult;
+    backtest: BacktestRequest => BacktestResult = ops::backtest::backtest;
     runs_list: RunsListRequest => RunsPage = ops::runs::runs_list;
     runs_show: RunRequest => RunDetail = ops::runs::runs_show;
     runs_report: RunRequest => RunReport = ops::runs::runs_report;
-    runs_rerun: RunRequest => RunComparison;
+    runs_rerun: RunRequest => RunComparison = ops::runs::runs_rerun;
     runs_diff: RunDiffRequest => RunDiff = ops::runs::runs_diff;
     runs_orders: OrdersRequest => OrdersPage = ops::runs::runs_orders;
     runs_day: RunDayRequest => RunDay = ops::runs::runs_day;

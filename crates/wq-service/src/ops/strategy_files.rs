@@ -22,7 +22,7 @@ use crate::strategy_file::{Held, read_file};
 use crate::{Context, Fresh};
 
 /// A file's text, in UTF-8.
-const MAX_BYTES: usize = 2 * 1024 * 1024;
+pub(crate) const MAX_BYTES: usize = 2 * 1024 * 1024;
 const MAX_STRATEGIES: usize = 500;
 /// The issues an item shows.
 const SHOWN: usize = 5;

@@ -7,9 +7,7 @@ use wq_core::backtest::Backtest;
 use wq_core::backtest::anomalies::counted;
 use wq_core::record::{Tables, Use};
 
-use crate::models::{
-    AnomaliesRequest, AnomalyUse, Channel, DailyRow, DataAnomaly, DelistedRow, OrderCounts, PeriodRow, Warning,
-};
+use crate::models::{AnomalyUse, Channel, DailyRow, DataAnomaly, DelistedRow, OrderCounts, PeriodRow, Warning};
 use crate::ops::anomalies::{self, Axes, anomaly_use, data_anomaly};
 use crate::ops::strategies;
 use crate::runs::{NotRead, Record, Summary};
@@ -130,9 +128,8 @@ impl Opened {
     }
 
     /// The uses of anomalous data the filters let through, in the record's order.
-    pub fn uses(&self, asked: &AnomaliesRequest) -> Vec<&Use> {
-        let channel = asked.channel.map(Channel::as_str);
-        let code = asked.code.as_deref().filter(|code| !code.is_empty());
+    pub fn uses(&self, channel: Option<Channel>, code: Option<&str>) -> Vec<&Use> {
+        let channel = channel.map(Channel::as_str);
         let found = self.uses.iter().filter(|used| {
             channel.is_none_or(|channel| *used.channel == *channel)
                 && code.is_none_or(|code| self.codes[used.col] == code)

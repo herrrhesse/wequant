@@ -1,4 +1,5 @@
-//! A strategy's decision on one day, as screen and explain read it: a backtest's own, with no holdings.
+//! A strategy's decision on one day, as screen and explain read it: a backtest's own, with no holdings or simulated
+//! ones.
 
 mod formula_lines;
 mod period_values;
@@ -7,8 +8,8 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use indexmap::IndexMap;
-use wq_core::backtest::DataOptions;
 use wq_core::backtest::anomalies::{data_anomaly, screened, signal_uses};
+use wq_core::backtest::{Backtest, DataOptions};
 use wq_core::expr::{Ask, Cache, EvalError, Value};
 use wq_core::panel::{Load, Panel, PanelError};
 use wq_core::record::Use;
@@ -23,13 +24,14 @@ pub use self::formula_lines::Line;
 pub use self::period_values::{period_values, stock_period_values};
 use super::anomalies::Axes;
 use super::data::{day_of, epoch_days, not_found, reading};
+use super::holdings::Simulation;
 use super::known_days::{following, published};
 use super::scopes::beyond_data;
 use super::strategies::{refused, resolve, spec_details};
 use crate::error::usage;
 use crate::json::{JsonValue, form_of};
 use crate::library::{Library, warning};
-use crate::models::{DataSpec, DaySource, StrategyRequest, Warning};
+use crate::models::{DataSpec, DaySource, SimulateSpec, StrategyRequest, Warning};
 use crate::operations::Answer;
 use crate::types::{Date, Param};
 
@@ -46,6 +48,8 @@ pub struct Asked {
     /// Of reading a saved one.
     warnings: Vec<Warning>,
     pub data: DataOptions,
+    /// The holdings to choose with; None: none, as on a backtest's first day.
+    pub simulate: Option<SimulateSpec>,
 }
 
 impl Asked {
@@ -61,7 +65,19 @@ impl Asked {
             },
             warnings,
             data: data.map_err(|error| refused(error, &["data"]))?,
+            simulate: None,
         })
+    }
+
+    /// What a run was asked.
+    pub fn of_run(run: &Backtest) -> Asked {
+        Asked {
+            strategy: run.strategy.clone(),
+            at: "run",
+            warnings: Vec::new(),
+            data: run.data.clone(),
+            simulate: None,
+        }
     }
 
     /// The day asked for, else the version's last; NOT_FOUND for no trading day, or one before the strategy's anchor.
@@ -95,7 +111,7 @@ impl Asked {
 
 /// What the strategy decides on a day of the data.
 pub struct Decision<'s> {
-    store: &'s Store,
+    pub store: &'s Store,
     pub strategy: &'s Strategy,
     /// Every stock, from the strategy's first day to the day.
     pub panel: Panel<'s>,
@@ -104,12 +120,22 @@ pub struct Decision<'s> {
     pub day: i32,
     pub section: Section,
     pub choice: Choice,
+    /// The holdings it chose with, when asked for.
+    pub held: Option<&'s Simulation>,
     /// The anomalous data its scored stocks' signals read.
     pub uses: Vec<Use>,
     /// Each formula condition's lines, by its name.
     pub lines: IndexMap<String, Vec<Line>>,
     /// The day the data's last week or month is told by, when a holiday may move it.
     estimated: Option<i32>,
+}
+
+/// To compute with what is kept.
+pub fn way() -> Way<'static> {
+    Way {
+        cache: Some(&KEPT),
+        go_on: &|| true,
+    }
 }
 
 /// answer of the strategy's decision on day, the version's last for None.
@@ -121,6 +147,11 @@ pub fn on_day<T>(
     answer: impl Fn(&Decision) -> Result<T, SelectError>,
 ) -> Answer<T> {
     let day = asked.day(store, day)?;
+    let held = asked.simulate.as_ref().map(|spec| {
+        let played = (&asked.strategy, asked.data.form());
+        Simulation::of((home, store), played, day, spec, (asked.at, way()))
+    });
+    let held = held.transpose()?;
     let after = match store.calendar().last() {
         Some(&last) if last == day && !period_values::read_by(&asked.strategy).is_empty() => {
             Some(following(last, published(home)?.as_ref()))
@@ -139,7 +170,7 @@ pub fn on_day<T>(
         .map(|(day, _)| day);
     let read = |store: &Store| {
         let decided = Panel::load(store, load).map_err(SelectError::from);
-        let decided = decided.and_then(|panel| Decision::of(&asked.strategy, store, panel, estimated));
+        let decided = decided.and_then(|panel| Decision::of(&asked.strategy, store, panel, held.as_ref(), estimated));
         match decided.and_then(|decision| answer(&decision)) {
             Err(SelectError::Eval(EvalError::Panel(PanelError::Store(error)))) => Err(error),
             Err(SelectError::Eval(EvalError::Panel(PanelError::Invalid(what)))) => Err(wq_store::Error::Invalid(what)),
@@ -157,18 +188,18 @@ impl<'s> Decision<'s> {
         strategy: &'s Strategy,
         store: &'s Store,
         panel: Panel<'s>,
+        held: Option<&'s Simulation>,
         estimated: Option<i32>,
     ) -> Result<Decision<'s>, SelectError> {
         let row = panel.dates().len() - 1;
         let lines = AskedLines::of(strategy)?;
         let rows = [row];
         let more: Vec<Ask> = lines.asks(&rows);
-        let way = Way {
-            cache: Some(&KEPT),
-            go_on: &|| true,
+        let (section, values) = select(strategy, &panel, &rows, true, &more, way())?;
+        let choice = match held {
+            Some(held) => held.outcome.choose(strategy, &section, 0),
+            None => choose(strategy, &section, 0, &vec![false; panel.codes().len()]),
         };
-        let (section, values) = select(strategy, &panel, &rows, true, &more, way)?;
-        let choice = choose(strategy, &section, 0, &vec![false; panel.codes().len()]);
         let decided = screened(&section, std::slice::from_ref(&choice));
         Ok(Decision {
             uses: signal_uses(strategy, &panel, &decided)?,
@@ -180,6 +211,7 @@ impl<'s> Decision<'s> {
             panel,
             section,
             choice,
+            held,
             estimated,
         })
     }
@@ -238,7 +270,7 @@ impl<'s> Decision<'s> {
 }
 
 /// A warning of the core as an answer has it.
-fn said(found: wq_core::warning::Warning) -> Warning {
+pub fn said(found: wq_core::warning::Warning) -> Warning {
     let param = |value: &Value| match value {
         Value::Int(n) => Some(Param::Int(*n)),
         Value::Float(x) => Some(Param::Float(*x)),

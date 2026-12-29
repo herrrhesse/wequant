@@ -1,0 +1,156 @@
+//! Simulated holdings (wequant/service/holdings.py): what a strategy would hold on a screen's day, had it been traded
+//! since some day before. WeQuant knows of no real holdings, so the page says these are simulated.
+
+use std::path::Path;
+
+use wq_core::backtest::Backtest;
+use wq_core::backtest::book::{Check, Held};
+use wq_core::backtest::engine::Outcome;
+use wq_core::expr::Value;
+use wq_core::strategy::{Choice, Strategy, Way};
+use wq_store::Store;
+use wq_store::date::iso;
+
+use super::anomalies::choice;
+use super::backtest::{Play, located_at};
+use super::data::day_of;
+use super::panel::finite;
+use super::screen::Names;
+use super::strategies::refused;
+use crate::json::{JsonValue, form_of};
+use crate::models::{HoldingAction, HoldingRow, Holdings, Keep, RuleCheck, SimulateSpec};
+use crate::operations::Answer;
+use crate::types::Loc;
+
+/// Trading days a simulation starts before the screen's day by default.
+const YEAR: usize = 242;
+
+/// A strategy's backtest played to a day's close.
+pub struct Simulation {
+    pub start: i32,
+    pub end: i32,
+    /// The stocks by column.
+    codes: Vec<String>,
+    pub outcome: Outcome,
+}
+
+impl Simulation {
+    /// Plays the strategy on its data to day; at is the request's field that gives the strategy.
+    pub fn of(
+        (home, store): (&Path, &Store),
+        (strategy, data): (&Strategy, Value),
+        day: i32,
+        spec: &SimulateSpec,
+        (at, way): (&str, Way),
+    ) -> Answer<Simulation> {
+        let calendar = store.calendar();
+        let row = calendar.partition_point(|&before| before < day);
+        let first = strategy.anchor.map_or(calendar[0], |anchor| anchor.0);
+        let start = match &spec.start {
+            Some(start) => JsonValue::of(start),
+            None => JsonValue::String(iso(calendar[row.saturating_sub(YEAR)].max(first))),
+        };
+        let text = |text: String| Value::Str(text);
+        let form = Value::Dict(vec![
+            ("strategy".into(), strategy.form()),
+            ("start".into(), form_of(&start)),
+            ("end".into(), text(iso(day))),
+            ("cash".into(), Value::Float(spec.cash)),
+            ("execution".into(), form_of(&JsonValue::of(&spec.execution))),
+            ("benchmark".into(), Value::Null),
+            ("data".into(), data),
+        ]);
+        let located = |loc: Vec<Loc>| placed(loc, at);
+        let backtest = Backtest::from_form(&form).map_err(|error| located_at(refused(error, &[]), &located))?;
+        let play = Play {
+            home,
+            store,
+            backtest: &backtest,
+            at: &located,
+        };
+        Simulation::played(&play, way)
+    }
+
+    /// Plays a backtest to its end.
+    pub fn played(play: &Play, way: Way) -> Answer<Simulation> {
+        play.with(way, |ready| {
+            let days = ready.days.dates();
+            Ok(Simulation {
+                start: days[0],
+                end: days[days.len() - 1],
+                codes: ready.days.codes().to_vec(),
+                outcome: ready.play(&mut |_| true)?,
+            })
+        })
+    }
+
+    /// The holdings at the day's close, and what the rules and the day's choice make of each.
+    pub fn told(&self, strategy: &Strategy, names: &Names, choice: &Choice) -> Holdings {
+        let equity = self.outcome.ledger.daily.last().expect("the base day").equity;
+        let row = |held: Held| {
+            let leaves = !choice.target[held.col];
+            let code = &self.codes[held.col];
+            HoldingRow {
+                name: names.get(code).cloned().flatten(),
+                code: code.clone(),
+                shares: held.shares,
+                weight: held.value / equity,
+                cost: held.cost,
+                close: held.close,
+                change: held.change,
+                hold_days: held.days as i64,
+                peak_close: held.peak,
+                action: match held.rule.is_some() || leaves {
+                    true => HoldingAction::Sell,
+                    false => HoldingAction::Keep,
+                },
+                cause: match &held.rule {
+                    Some(rule) => Some(rule.to_string()),
+                    None => leaves.then(|| "rebalance".to_string()),
+                },
+                rules: self.rules(strategy, code),
+            }
+        };
+        let (start, end) = (iso(self.start), iso(self.end));
+        Holdings {
+            simulated_from: day_of(self.start),
+            note: format!("模拟持仓：从 {start} 起按这个策略回测到 {end} 得到的持仓，不是你的实际持仓"),
+            rows: self.outcome.holdings().into_iter().map(row).collect(),
+        }
+    }
+
+    /// Each set sell rule's state on the holding of a stock; none for one not held.
+    pub fn rules(&self, strategy: &Strategy, code: &str) -> Vec<RuleCheck> {
+        let check = |check: Check| RuleCheck {
+            rule: choice(check.rule).expect("a sell rule"),
+            triggered: check.triggered,
+            value: check.value.and_then(finite),
+            threshold: check.threshold,
+            blocked_by: check.kept.then_some(Keep::Keep),
+        };
+        let col = self.codes.binary_search_by(|other| other.as_str().cmp(code));
+        let checks = col.map(|col| self.outcome.checks(strategy, col));
+        checks.into_iter().flatten().map(check).collect()
+    }
+}
+
+/// Where a request has what is at loc in the simulation's backtest: its own fields under simulate, the end being the
+/// screen's day; the rest in the strategy, which is at.
+fn placed(loc: Vec<Loc>, at: &str) -> Vec<Loc> {
+    let is = |field: &str| loc.first() == Some(&field.into());
+    match loc.first() {
+        None => loc,
+        Some(_) if is("end") => vec!["simulate".into(), "start".into()],
+        Some(_) if ["start", "cash", "execution"].into_iter().any(is) => {
+            [Loc::from("simulate")].into_iter().chain(loc).collect()
+        }
+        Some(_) if is("data") => loc,
+        Some(_) => {
+            let within = usize::from(is("strategy"));
+            [Loc::from(at)]
+                .into_iter()
+                .chain(loc.into_iter().skip(within))
+                .collect()
+        }
+    }
+}

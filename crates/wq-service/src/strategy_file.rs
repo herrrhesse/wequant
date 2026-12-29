@@ -10,12 +10,10 @@ use crate::code::{self, CLOSE, Written, is_error, issue, sort};
 use crate::jsontext::{Part, Span};
 use crate::models::{CodeIssue, CodeIssueLayer, FileKind, IssueLevel, StrategyMode, TextPosition};
 use crate::ops::scopes::Data;
+use crate::ops::strategy_files::MAX_BYTES;
 use crate::pyjson::{self, PyValue};
 use crate::types::Loc;
 
-/// The most characters a file's text may have: as Python's, those of one strategy's text (code::MAX_CODE), which is
-/// less than the size a file may have (ops::strategy_files::MAX_BYTES).
-const MAX_FILE: usize = 200_000;
 /// A wrapper's keys, in the order an export writes them.
 const WRAPPER: &[&str] = &["name", "mode", "note", "strategy", "history"];
 /// A history entry's keys.
@@ -92,7 +90,7 @@ pub fn read_file<'t>(text: &'t [char], stem: &str) -> StrategyFile<'t> {
         items: Vec::new(),
         issues: Vec::new(),
     };
-    let file = match Written::read(text, MAX_FILE) {
+    let file = match Written::read(text, MAX_BYTES) {
         Ok(written) => written,
         Err(issues) => {
             found.issues = issues;

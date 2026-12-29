@@ -11,6 +11,7 @@
 
 mod anomalies;
 pub mod backfill;
+pub mod backtest;
 pub mod bars;
 pub mod build;
 pub mod calendar;
@@ -26,6 +27,7 @@ pub mod extend;
 pub mod folder_check;
 pub mod formula;
 pub mod formula_vocab;
+mod holdings;
 pub mod homes;
 pub mod index_bars;
 pub mod indicators;

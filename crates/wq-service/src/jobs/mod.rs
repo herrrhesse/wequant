@@ -515,7 +515,7 @@ impl Queue {
     /// Runs the jobs until none is left.
     fn work(&self) {
         while let Some((id, operation, request, context)) = self.started() {
-            let run = AssertUnwindSafe(|| (operation.run)(JsonValue::Object(request), &context));
+            let run = AssertUnwindSafe(|| crate::run(operation, JsonValue::Object(request), &context));
             let (end, result) = match catch_unwind(run) {
                 Ok(Ok(result)) => (End::Done, Some(result)),
                 Ok(Err(error)) if error.exit == Exit::Interrupted => (End::Cancelled, None),

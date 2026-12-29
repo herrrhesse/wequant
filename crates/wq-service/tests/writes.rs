@@ -143,6 +143,18 @@ fn every_step_that_differs_from_python_is_listed() {
 const NOW_TEXT: &str = "2026-01-01T00:00:00+00:00";
 
 /// Python cannot export these (INTERNAL), so what the App writes is held to what it reads back: every version, with the
+/// Each strategy's own text has a limit, of 200,000 characters; the file may hold many.
+#[test]
+fn a_file_of_many_strategies_may_be_longer_than_one_strategy() {
+    let home = common::folder("import-long");
+    let strategies: Vec<Value> = (0..400)
+        .map(|n| json!({"name": format!("s{n}"), "note": "长".repeat(1_000), "strategy": {"max_weight": 0.5}}))
+        .collect();
+    let file = json!({"text": Value::from(strategies).to_string(), "file_name": "many.json"});
+    let imported = call(&context(&home, fresh(NOW_TEXT)), "strategy_import", &file);
+    assert_eq!(imported["strategies"].as_array().map(Vec::len), Some(400), "{imported}");
+}
+
 /// hash it was saved with.
 #[test]
 fn code_after_a_byte_order_mark_comes_back_from_an_export_with_its_history() {

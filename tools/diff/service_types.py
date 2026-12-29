@@ -36,6 +36,8 @@ FIXTURES = REPO / "crates" / "wq-service" / "tests" / "fixtures"
 FIXTURE = "service_cases.json"
 CLOCK = "2024-01-02T07:00:00+00:00"  # what a call would stamp; none of the answers here holds a time, but none can
 PORTED = (
+    "backtest",
+    "explain",
     "labels",
     "schema",
     "expr_check",
@@ -272,7 +274,7 @@ def cases() -> list[Case]:
         ("formula_format", {"forms": [1] * 501}),
         ("formula_format", {"forms": []}),
         ("jobs_start", {"kind": "nothing", "request": 5}),
-        ("jobs_start", {"kind": "backtest", "request": {"z": 1, "a": [1, {"b": None}]}}),
+        ("jobs_start", {"kind": "data_own_import", "request": {"z": 1, "a": [1, {"b": None}]}}),
         ("jobs_show", {"id": "x"}),
         *((operation, {"id": 1}) for operation in ("jobs_show", "jobs_cancel", "jobs_result")),
         ("settings_update", {"runs_limit_gb": 0}),
@@ -414,7 +416,7 @@ def _deep_cases() -> list[Case]:
     for depth in (99, 255):  # -0 is the int 0, a shared object
         deep = "[" * depth + "0" + "]" * depth
         found += [Case("formula_format", f'{{"forms": [{deep}, -0, "\\u0078", "x"]}}'.encode())]
-    found += [Case("jobs_start", json.dumps({"kind": "backtest", "request": {"z": _nested(depth)}}).encode())
+    found += [Case("jobs_start", json.dumps({"kind": "data_own_import", "request": {"z": _nested(depth)}}).encode())
               for depth in (98, 99, 254, 255)]  # fmt: skip
     found += [Case("labels", json.dumps({"a": _nested(499)}).encode())]  # 500 levels with the body's object
     found += [Case("labels", json.dumps({"a": _nested(500)}).encode(), TOO_DEEP)]
