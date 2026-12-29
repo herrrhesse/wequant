@@ -4,7 +4,7 @@
 // the one with nothing at all.
 // setup-build.spec.ts replays what this market never brings about.
 import type { Page } from "@playwright/test";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { DONE, history, next, pressed, setupOn, test } from "./builds";
@@ -133,6 +133,7 @@ test("the user's own list where there is no data at all: read against BaoStock's
 
 test("the data in use does not open: a list is read all the same for a build in an empty folder, and neither folder is written to", async ({ page, apps: { data, fresh, open } }) => {
   mkdirSync(fresh);
+  rmSync(join(data, "raw"), { recursive: true }); // the list of stocks downloaded with the data: another market's
   writeFileSync(join(data, "manifest.json"), "{ not a manifest");
   const before = contents(data);
   const { url } = await open();
