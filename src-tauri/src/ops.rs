@@ -22,6 +22,8 @@ use tauri::{AppHandle, Manager, Runtime, State};
 use wq_service::jobs::Queue;
 use wq_service::{Context, ErrorBody, Exit, folders};
 
+use crate::log;
+
 /// The calls under way that the page may give up, by the number it gave each.
 #[derive(Default)]
 pub struct Calls(Mutex<HashMap<u64, Arc<AtomicBool>>>);
@@ -78,6 +80,7 @@ pub async fn op<R: Runtime>(
     };
     #[cfg(feature = "screens")]
     crate::screens::asked(&name, &context);
+    let operation = name.clone();
     let (text, exit) = tauri::async_runtime::spawn_blocking(move || answer(&context, &name, request))
         .await
         .unwrap_or_else(|error| stopped(&error.to_string()));
@@ -86,7 +89,10 @@ pub async fn op<R: Runtime>(
     }
     match exit {
         Exit::Ok => Ok(Response::new(text.into_bytes())),
-        _ => Err(text),
+        _ => {
+            log::failed(&operation, &text);
+            Err(text)
+        }
     }
 }
 

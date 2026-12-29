@@ -35,9 +35,14 @@ def signature(key_id: bytes, version: str | None) -> str:
     return b64((text + f"trusted comment: {comment}\n{b64(bytes(64))}\n").encode())
 
 
+CHANGES = "# 更新记录\n\n## 0.3.0\n\n- 修好了一处\n- 加了一处\n\n## 0.2.0\n\n- 以前的\n"
+
+
 @pytest.fixture
-def built(tmp_path):
+def built(tmp_path, monkeypatch):
     """Two installers with their .sig files, as the installer jobs leave them."""
+    (tmp_path / "CHANGELOG.md").write_text(CHANGES, encoding="utf-8")
+    monkeypatch.setattr(ci, "CHANGELOG", tmp_path / "CHANGELOG.md")
     d = tmp_path / "installers"
     d.mkdir()
     for name, content in ((DEB, b"a deb"), (EXE, b"an exe")):
@@ -124,6 +129,7 @@ def test_only_a_release_or_a_build_asked_for_can_reach_baostock(options, feature
     monkeypatch.setattr(ci, "committed_pubkey", lambda: pubkey(OURS))
     monkeypatch.setenv("TAURI_SIGNING_PRIVATE_KEY", "secret")
     monkeypatch.setattr(ci, "BUNDLES", tmp_path / "bundles")
+    monkeypatch.setattr(ci, "changes", lambda version: "- 修好了一处")
     commands = []
 
     def cargo(command, **kwargs):
@@ -209,6 +215,29 @@ def test_latest_json_has_exactly_one_entry_per_install_format(release):
 def test_sha256sums_lists_every_installer_with_its_hash(release):
     expected = {f"{hashlib.sha256(b'a deb').hexdigest()}  {DEB}", f"{hashlib.sha256(b'an exe').hexdigest()}  {EXE}"}
     assert set((release / "SHA256SUMS.txt").read_text().splitlines()) == expected
+
+
+def test_both_notes_say_what_is_new_in_the_version(release):
+    said = "- 修好了一处\n- 加了一处"
+    assert json.loads((release / "latest.json").read_text())["notes"] == said
+    text = (release / "release-notes.md").read_text(encoding="utf-8")
+    assert said in text and "以前的" not in text
+
+
+def test_a_version_the_changelog_says_nothing_of_is_refused():
+    for text in (CHANGES, "## 0.4.0\n\n## 0.3.0\n\n- 修好了一处\n"):
+        with pytest.raises(SystemExit, match=r"no text under a heading '## 0\.4\.0'"):
+            ci.changes("0.4.0", text)
+
+
+def test_the_changelog_has_the_version_that_is_built_next():
+    assert ci.changes(tomllib.loads((REPO / "Cargo.toml").read_text("utf-8"))["workspace"]["package"]["version"])
+
+
+def test_the_installers_name_the_project_and_no_person():
+    bundle = json.loads(ci.CONFIG.read_text(encoding="utf-8"))["bundle"]
+    assert (bundle["publisher"], bundle["homepage"]) == ("WeQuant", f"https://github.com/{ci.REPO}")
+    assert "authors" not in tomllib.loads((REPO / "Cargo.toml").read_text("utf-8"))["workspace"]["package"]
 
 
 def test_the_release_notes_carry_the_sums_and_the_smartscreen_steps(release):

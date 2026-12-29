@@ -42,6 +42,9 @@
     "resources": { "../frontend/public/THIRD-PARTY-LICENSES.md": "THIRD-PARTY-LICENSES.md" },
     "category": "Finance",
     "shortDescription": "A股量化研究：选股、回测、看结果",
+    "longDescription": "在自己的电脑上做 A 股（沪深两市）选股和回测。数据、策略和回测记录都只存在本机。仅供研究学习，不构成投资建议。",
+    "publisher": "WeQuant",
+    "homepage": "https://github.com/herrrhesse/wequant",
     "license": "MIT",
     "windows": {
       "webviewInstallMode": { "type": "embedBootstrapper", "silent": true },
