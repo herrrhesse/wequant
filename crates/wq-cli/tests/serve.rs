@@ -1,6 +1,8 @@
 //! `wq serve-stdin` answers lines of requests with lines of answers for as long as stdin is open; `wq source-check`
 //! tells the end-to-end tests' launcher that no job of it can reach BaoStock.
 
+mod common;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -23,13 +25,10 @@ impl App {
         App(folder)
     }
 
-    /// Data that ends on 2025-12-31, the library fixture's.
+    /// The demo data, which ends on 2025-12-31.
     fn with_data(name: &str) -> App {
         let app = App::new(name);
-        copy(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join(DEMO).as_path(),
-            &app.0.join("data"),
-        );
+        common::demo(&app.0.join("data"));
         app
     }
 
@@ -51,21 +50,6 @@ impl App {
         let mut wq = self.wq(&["op", name]).spawn().unwrap();
         wq.stdin.take().unwrap().write_all(body.as_bytes()).unwrap();
         wq.wait_with_output().unwrap()
-    }
-}
-
-const DEMO: &str = "../wq-service/tests/library-fixtures/homes/demo";
-
-fn copy(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    let entries =
-        fs::read_dir(from).unwrap_or_else(|e| panic!("{}: {e}; run python -m tools.fixtures", from.display()));
-    for entry in entries.map(Result::unwrap) {
-        let target = to.join(entry.file_name());
-        match entry.file_type().unwrap().is_dir() {
-            true => copy(&entry.path(), &target),
-            false => drop(fs::copy(entry.path(), target).unwrap()),
-        }
     }
 }
 
@@ -238,11 +222,6 @@ fn a_build_whose_version_is_there_has_succeeded_when_stdin_ends() {
     let app = App::with_data("close-built");
     let data = app.0.join("data");
     let days = wq_data::fake::after(&Store::open(&data).unwrap(), 2).unwrap();
-    let file = data.join("versions/1.json");
-    let mut version: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-    version["reason"] = json!({"code": "first_build", "params": {}});
-    fs::write(&file, version.to_string()).unwrap();
-    fs::remove_file(data.join("versions/2.json")).unwrap();
     fs::remove_file(data.join("manifest.json")).unwrap();
     let server = FakeServer::answering(days);
     server.fault(Fault::new("query_daily_history_k_AStock", Action::Stall));
@@ -314,7 +293,7 @@ fn the_stand_in_for_baostock_has_days_for_an_update() {
     let update: Value = serde_json::from_slice(&update.stdout).unwrap();
     assert_eq!(
         update["days"],
-        json!(["2026-01-05", "2026-01-06", "2026-01-07"]),
+        json!(["2026-01-01", "2026-01-02", "2026-01-05"]),
         "{update}"
     );
     let status: Value = serde_json::from_slice(&app.op("data_status", "").stdout).unwrap();
@@ -402,7 +381,7 @@ impl Timed {
     }
 }
 
-/// The update of 5 January makes version 3; its 7 days are over when that of the 12th makes version 4.
+/// The update of 5 January makes version 2; its 7 days are over when that of the 12th makes version 3.
 #[test]
 fn a_test_that_moves_the_time_sees_a_version_become_the_reliable_one() {
     let mut wq = Timed::at("2026-01-05T11:00:00+00:00", "clock");
@@ -421,11 +400,11 @@ fn a_test_that_moves_the_time_sees_a_version_become_the_reliable_one() {
     wq.move_to("2026-01-12T12:00:00+00:00");
     wq.update();
     let reliable = wq.holder("reliable").unwrap();
-    assert_eq!((&reliable["id"], &reliable["reliable_by"]), (&json!(3), &json!("auto")));
+    assert_eq!((&reliable["id"], &reliable["reliable_by"]), (&json!(2), &json!("auto")));
     assert_eq!(wq.served.close(), 0);
 }
 
-/// The day downloaded before going back is downloaded again, that after it is not: for the data's file has the time of
+/// The three days downloaded before going back are downloaded again, each once: for the data's files have the time of
 /// the test, as going back has.
 #[test]
 fn a_download_has_the_time_of_the_test_too() {
@@ -433,7 +412,7 @@ fn a_download_has_the_time_of_the_test_too() {
     wq.update();
     let state = wq.served.call("data_versions", "{}")["state"].clone();
     wq.move_to("2026-01-05T12:00:00+00:00");
-    let back = json!({"action": "use", "version": 2, "state": state}).to_string();
+    let back = json!({"action": "use", "version": 1, "state": state}).to_string();
     assert!(wq.served.call("data_version_change", &back)["detail"].is_null());
     let days = |wq: &Timed| {
         let asked = wq.server.requests();
@@ -442,10 +421,10 @@ fn a_download_has_the_time_of_the_test_too() {
             .filter(|request| request.method() == "query_daily_history_k_AStock")
             .count()
     };
-    let before = days(&wq);
+    assert_eq!(days(&wq), 3);
     wq.move_to("2026-01-05T13:00:00+00:00");
     wq.update();
-    assert_eq!(days(&wq), before + 1);
+    assert_eq!(days(&wq), 6);
     assert_eq!(wq.served.close(), 0);
 }
 
