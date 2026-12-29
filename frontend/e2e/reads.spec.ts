@@ -4,9 +4,8 @@
 // need not be.
 import type { APIRequestContext, Page, Route } from "@playwright/test";
 import { asApp, asPython } from "./backend";
-import { expect, test, withApi } from "./fixtures";
+import { expect, test } from "./fixtures";
 
-test.skip(!withApi, "needs the API");
 // The failures below are on purpose; Chrome logs each.
 test.use({ allowConsole: [/status of 500/] });
 
@@ -125,7 +124,6 @@ const none = async (page: Page) => (await page.locator("main").innerText()).spli
 
 for (const p of PAGES) {
   test(`${p.name}: each read that fails is said where its result would be, and nothing is said to be missing because of it`, async ({ page, request }) => {
-    // In the test, not before all of them: e2e/ops.json then lists these operations for it (fixtures.ts).
     if (p.runs) ids.run = await backtest(request, ids.own);
     if (p.runs === 2) ids.otherRun = await backtest(request, ids.other);
     await (p.app ? asApp(page) : asPython(page));

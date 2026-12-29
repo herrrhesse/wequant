@@ -1,15 +1,14 @@
-// The earlier history in the desktop app, filled in for real (WQ_BACKEND=rust only): after a build of one year of
+// The earlier history in the desktop app, filled in for real: after a build of one year of
 // 沪深300, back to that index's first member list, with `wq fake-baostock` in place of BaoStock. Only what the pages show
 // is looked at. jobs-home.spec.ts and setup-build.spec.ts replay what this market never brings about: a failure, a job
 // of another folder.
 import type { Page } from "@playwright/test";
 import { DONE, history, next, pressed, setupOn, test } from "./builds";
-import { expect, rust } from "./fixtures";
+import { expect } from "./fixtures";
 
 /** The first member list of 沪深300. */
 const FLOOR = "2006-01-04";
 
-test.skip(!rust, "the App's own history, against the Rust version only (WQ_BACKEND=rust)");
 // What the pages ask that is not ported yet: Chrome logs its 422.
 test.use({ stocks: 30, allowConsole: [/status of 422/] });
 test.setTimeout(150_000);

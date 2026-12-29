@@ -1,15 +1,14 @@
-// Files that do not read, as wq-service itself answers for them (WQ_BACKEND=rust only): saved strategies, a strategy's
-// versions, stock pools, the settings, an older data version and the trading calendar, damaged in the App data directory scripts/e2e.mjs exports, which every test gets
-// back as it was. The fields are the App's own, so against Python flows.spec.ts and data.spec.ts give them from a route,
-// with every case; here the real fields and hints are shown.
+// Files that do not read, as wq-service itself answers for them: saved strategies, a strategy's
+// versions, stock pools, the settings, an older data version and the trading calendar, damaged in the App data directory
+// scripts/e2e.mjs makes, which every test gets back as it was. flows.spec.ts and data.spec.ts pose every case; here the
+// real fields and hints are shown.
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import type { Locator, Page } from "@playwright/test";
-import { expect, rust, test } from "./fixtures";
+import { expect, test } from "./fixtures";
 
-test.skip(!rust, "damaged files as wq-service answers for them: against the Rust version only (WQ_BACKEND=rust)");
 
-// The backtests, the preview and the storage are not ported yet: Chrome logs their 422.
+// Refusals answer 422, which Chrome logs.
 test.use({ allowConsole: [/status of 422/] });
 
 /** The App data directory in the sandbox scripts/e2e.mjs made for this run. An error for any other folder, or none, so
@@ -44,9 +43,9 @@ test.afterEach(() => {
 interface Meta {
   versions: { n: number; saved_at: string }[];
 }
-/** The demo home's strategy as Python saved it: its index and its version's file. */
+/** The demo data's strategy as it was saved: its index and its version's file. */
 const demo = () => {
-  const folder = join(process.env.WQ_DEMO_HOME ?? "", "strategies", "demo-momentum");
+  const folder = join(process.env.WQ_RUST_APP_FRESH ?? "", "strategies", "demo-momentum");
   return { meta: JSON.parse(readFileSync(join(folder, "meta.json"), "utf8")) as Meta, version: readFileSync(join(folder, "1.json"), "utf8") };
 };
 /** A file whose end was never written. */

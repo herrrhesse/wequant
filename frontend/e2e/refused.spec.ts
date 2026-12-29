@@ -2,11 +2,9 @@
 // another program): what did not happen, the backend's reason, and the notes on such a strategy. The refusals are
 // wq-service's own answers (no_access), given from a route: Python has no such answer.
 import type { APIRequestContext, Locator, Page, Route } from "@playwright/test";
-import { expect, test, withApi } from "./fixtures";
-import { doesNotNeed } from "./notNeeded";
+import { expect, test } from "./fixtures";
 import { refusal } from "./replayJobs";
 
-test.skip(!withApi, "needs wequant serve (npm run e2e starts it)");
 
 const STAMP = Date.now();
 const spec = { factors: [{ name: "20 日涨跌幅", expr: { text: "C / REF(C, 20) - 1", period: "day" } }], top_n: 5 };
@@ -23,8 +21,6 @@ const refuse = (route: Route) => {
 async function saved(request: APIRequestContext, name: string, what: object): Promise<string> {
   return (await (await request.post("api/strategy_save", { data: { ...what, name: `${name}-${STAMP}` } })).json()).id;
 }
-/** What the editor asks for beside what these tests are about: the preview, and in the form the indicators. */
-const editorOf = (mode: "form" | "code") => (mode === "form" ? doesNotNeed("expr_indicators", "screen") : doesNotNeed("screen"));
 /** The one problem said there: its heading and its reason. */
 async function says(where: Page | Locator, heading: string, reason = REASON) {
   const problem = where.locator(".problem");
@@ -37,7 +33,7 @@ test.describe("a refusal says what did not happen, with the backend's reason", (
   test.use({ allowConsole: [/status of 422/] });
 
   for (const [mode, what] of [["form", { strategy: spec }], ["code", { code }]] as const) {
-    test(`saving a ${mode} strategy: 没有保存 in place of an earlier 已保存, the change stays, and saving again works`, editorOf(mode), async ({ page, request }) => {
+    test(`saving a ${mode} strategy: 没有保存 in place of an earlier 已保存, the change stays, and saving again works`, async ({ page, request }) => {
       const id = await saved(request, `e2e-refused-${mode}`, what);
       await page.goto(`#/strategy?id=${id}`);
       const bar = page.getByRole("region", { name: "策略状态" });
@@ -148,7 +144,7 @@ test.describe("the data is locked for a moment, as while it is put in another fo
     await expect(list.locator(".strategy-item", { hasText: items[0]!.name })).toHaveCount(0);
   });
 
-  test("a variant tried on 选股", doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
+  test("a variant tried on 选股", async ({ page, request }) => {
     const id = await saved(request, "e2e-locked-variant", { strategy: spec });
     await page.goto(`#/picks?id=${id}`);
     await page.getByRole("button", { name: "临时调整" }).click();
@@ -223,7 +219,7 @@ for (const [mode, what] of [["form", { strategy: spec }], ["code", { code }]] as
       await expect(state(page)).toHaveText("草稿：有未保存的修改");
     };
 
-    test("the note on it, title and sentence, stays while it is edited, until it reads again; saving keeps its name, not the id shown for it", editorOf(mode), async ({ page, request }) => {
+    test("the note on it, title and sentence, stays while it is edited, until it reads again; saving keeps its name, not the id shown for it", async ({ page, request }) => {
       const id = await saved(request, `e2e-unread-${mode}`, what);
       const strategy = await unreadable(page, id);
       const said = page.getByRole("list", { name: "提示" }).getByRole("listitem");
@@ -239,7 +235,7 @@ for (const [mode, what] of [["form", { strategy: spec }], ["code", { code }]] as
       expect(await now(request, id)).toEqual([`e2e-unread-${mode}-${STAMP}`, 2]);
     });
 
-    test("a name typed meanwhile is the one saved; what is typed while it reads again stays, name and settings, and is saved next", editorOf(mode), async ({ page, request }) => {
+    test("a name typed meanwhile is the one saved; what is typed while it reads again stays, name and settings, and is saved next", async ({ page, request }) => {
       const id = await saved(request, `e2e-typed-${mode}`, what);
       const strategy = await unreadable(page, id);
       const name = page.getByLabel("策略名称");
@@ -259,7 +255,7 @@ for (const [mode, what] of [["form", { strategy: spec }], ["code", { code }]] as
       await expect.poll(() => now(request, id)).toEqual([`e2e-再改-${mode}-${STAMP}`, 3]);
     });
 
-    test("另存为 while the name becomes readable: what is typed meanwhile goes with the copy, still 新策略（副本）", editorOf(mode), async ({ page, request }) => {
+    test("另存为 while the name becomes readable: what is typed meanwhile goes with the copy, still 新策略（副本）", async ({ page, request }) => {
       const id = await saved(request, `e2e-copying-${mode}`, what);
       const strategy = await unreadable(page, id);
       let release = () => {};
@@ -279,7 +275,7 @@ for (const [mode, what] of [["form", { strategy: spec }], ["code", { code }]] as
       expect(await now(request, id)).toEqual([`e2e-copying-${mode}-${STAMP}`, 1]);
     });
 
-    test("另存为 names the copy 新策略（副本）, not after the id, and leaves the strategy as it was", editorOf(mode), async ({ page, request }) => {
+    test("另存为 names the copy 新策略（副本）, not after the id, and leaves the strategy as it was", async ({ page, request }) => {
       const id = await saved(request, `e2e-copied-${mode}`, what);
       await unreadable(page, id);
       await page.getByRole("button", { name: "另存为" }).click();
@@ -292,7 +288,7 @@ for (const [mode, what] of [["form", { strategy: spec }], ["code", { code }]] as
   });
 }
 
-test("选股: a variant of a strategy whose name cannot be read is saved as 新策略（变体）, not after its id", doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
+test("选股: a variant of a strategy whose name cannot be read is saved as 新策略（变体）, not after its id", async ({ page, request }) => {
   const id = await saved(request, "e2e-variant", { strategy: spec });
   await unreadable(page, id);
   await page.goto(`#/picks?id=${id}`);

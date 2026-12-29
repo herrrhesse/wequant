@@ -1,4 +1,4 @@
-// The e2e tests' HTTP face of the Rust version (`npm run e2e` with WQ_BACKEND=rust): the pages and the tests speak
+// The HTTP face of the Rust version, for the e2e tests (`npm run e2e`) and `npm run dev`: the pages and the tests speak
 // HTTP to `wequant serve`; this answers them the same way from one `wq serve-stdin [--home <home>]`, which runs as long
 // as the bridge, as the App does behind its window: a job goes on from one request to the next. It serves the built
 // pages, answers GET /api/token, refuses what wequant/api/guard.py refuses (wrong Host, wrong or missing token, a write
@@ -7,8 +7,8 @@
 // them. A download is a file an export wrote into <home>/exports/, and needs the token as any other request. An upload
 // (PUT /api/imports/<name>) is kept in the folder --imports names, no part of the data as wq has no place for one: the
 // App's file dialog gives the path of a file that is there. Without that folder it answers not_ported.
-// An answer of not_ported carries the header x-wq-not-ported (the operation, or the method and path), so the e2e
-// fixtures see it without reading the body. For tests only: no TLS, nothing cached.
+// An answer of not_ported carries the header x-wq-not-ported (the operation, or the method and path). For tests and
+// development only: no TLS, nothing cached.
 //
 //   node scripts/wq-bridge.mjs --wq <wq binary> [--home <dir>] [--exports <dir>] [--imports <dir>] --port <port> [--static <dist>] [-- <more wq flags>]
 //   WEQUANT_TOKEN: the token (default: a new random one)

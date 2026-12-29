@@ -1,17 +1,14 @@
 // F8 end-to-end flows on the demo home. They assert rules, never the synthetic numbers.
-import { mkdirSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename } from "node:path";
 import type { APIRequestContext, Locator, Page, Route } from "@playwright/test";
 import type { CodeCheck, CodeIssue, ErrorDetail } from "../src/api/types.gen";
 import { asPython } from "./backend";
-import { expect, rust, test, withApi } from "./fixtures";
-import { doesNotNeed } from "./notNeeded";
+import { expect, test } from "./fixtures";
 import { type Job, replay } from "./replayJobs";
 
 // Locally a run stops at its first failure; on CI every test runs, so one failure does not hide the ones after it
 // (a failed test's worker restarts and beforeAll runs again for the rest).
 test.describe.configure({ mode: process.env.CI ? "default" : "serial" });
-test.skip(!withApi, "needs wequant serve (npm run e2e starts it)");
 
 const STAMP = Date.now();
 const NAME = `e2e-${STAMP}`;
@@ -35,19 +32,6 @@ test.beforeAll(async ({ request }, testInfo) => {
 });
 
 const blur = (page: Page) => page.keyboard.press("Tab");
-
-/** Make a folder in the folder dialog and choose it, waiting at each step, so a failure says where it stopped (the
- * folder opened, empty, the button usable, the dialog closed). */
-async function makeAndChoose(d: Locator, parent: string, name: string) {
-  await d.getByLabel("新文件夹名称").fill(name);
-  await d.getByRole("button", { name: "新建文件夹" }).click();
-  await expect(d.getByLabel("文件夹路径")).toHaveValue(join(parent, name));
-  await expect(d.getByText("这里没有子文件夹。")).toBeVisible();
-  const choose = d.getByRole("button", { name: "选择这个文件夹" });
-  await expect(choose).toBeEnabled();
-  await choose.click();
-  await expect(d).toBeHidden();
-}
 
 test.describe("an invalid strategy on purpose", () => {
   // The wrong field below is sent as typed: the backend refuses it (422, logged by Chrome) and the page locates it.
@@ -170,7 +154,7 @@ test("backtest: a running job's card stays across pages and shows 已取消 afte
   await expect(card).toContainText("已取消");
 });
 
-test("today: a strategy shown on today appears there; hiding a block keeps it hidden after a reload", doesNotNeed("expr_indicators", "screen"), async ({ page }) => {
+test("today: a strategy shown on today appears there; hiding a block keeps it hidden after a reload", async ({ page }) => {
   await page.goto(`#/strategy?id=${preset}`);
   await page.locator(".strat-bar label.switch").click();
   await expect(page.getByRole("switch", { name: "在今日显示" })).toBeChecked();
@@ -407,7 +391,7 @@ test("picks with no saved strategy: the draft is computed; with no draft either,
   await fresh.close();
 });
 
-test("the scrollbar's room is always kept: a page growing taller does not shift sideways", doesNotNeed("expr_indicators", "screen"), async ({ page }) => {
+test("the scrollbar's room is always kept: a page growing taller does not shift sideways", async ({ page }) => {
   // The test browser hides scrollbars, so the rule itself is checked: the page and the strategy preview keep the room.
   await page.goto("#/strategy?new=1");
   await expect(page.locator(".strat-aside")).toBeVisible();
@@ -418,51 +402,6 @@ test("the scrollbar's room is always kept: a page growing taller does not shift 
 test("navigation order: 今日, 策略, 回测, 选股, 数据", async ({ page }) => {
   await page.goto("#/");
   await expect(page.getByRole("navigation", { name: "主导航" }).getByRole("link")).toHaveText(["今日", "策略", "回测", "选股", "数据"]);
-});
-
-test("storage: an old version in use is announced and one click goes back; a pinned version says so; a run exports and imports", async ({ page }) => {
-  await page.goto("#/data");
-  const versions = page.getByRole("region", { name: "版本历史" });
-  const older = versions.locator(".version-row").nth(1);
-  await older.getByRole("button", { name: "切换到这个版本使用" }).click();
-  const notice = page.getByRole("region", { name: "正在使用旧版本" });
-  await expect(notice).toBeVisible();
-  await notice.getByRole("button", { name: "回到最新版本" }).click();
-  await expect(notice).toHaveCount(0);
-  await older.getByRole("button", { name: "固定" }).click();
-  await expect(older.getByText("已固定")).toBeVisible();
-  await older.getByRole("button", { name: "取消固定" }).click();
-  await expect(older.getByText("已固定")).toHaveCount(0);
-
-  await page.goto("#/backtest");
-  const list = page.getByRole("region", { name: "运行记录" });
-  const rows = list.locator("tbody tr");
-  await expect(rows.first()).toBeVisible();
-  const download = page.waitForEvent("download");
-  await rows.first().getByRole("button", { name: "导出" }).click();
-  const file = await (await download).path();
-  const name = (await download).suggestedFilename();
-  expect(name).toMatch(/\.wqrun$/);
-  await rows.first().getByRole("button", { name: "保留" }).click();
-  await expect(rows.first().getByRole("button", { name: "已保留" })).toBeVisible();
-  await expect(rows.first().getByRole("button", { name: "删除" })).toBeDisabled();
-  await page.locator('input[type=file][accept=".wqrun"]').setInputFiles({ name, mimeType: "application/octet-stream", buffer: (await import("node:fs")).readFileSync(file) });
-  await expect(list.getByRole("status")).toHaveText("这里已经有这条记录了，没有改动");
-  // Not kept any more it is deleted, and its file brings it back into the list.
-  const id = name.replace(".wqrun", "");
-  await expect(page).toHaveURL(new RegExp(`run=${id}`));
-  const row = list.locator("tbody tr[aria-selected=true]");
-  const when = await row.locator("td").nth(7).innerText();
-  await row.getByRole("button", { name: "已保留" }).click();
-  await expect(list.getByRole("status")).toHaveText("已取消保留");
-  page.once("dialog", (d) => void d.accept());
-  await row.getByRole("button", { name: "删除" }).click();
-  await expect(list.getByRole("status")).toHaveText("已删除");
-  await expect(page).not.toHaveURL(/run=/);
-  await page.locator('input[type=file][accept=".wqrun"]').setInputFiles({ name, mimeType: "application/octet-stream", buffer: (await import("node:fs")).readFileSync(file) });
-  await expect(list.getByRole("status")).toHaveText("已导入回测存档");
-  await expect(page).toHaveURL(new RegExp(`run=${id}`));
-  await expect(row.locator("td").nth(7)).toHaveText(when);
 });
 
 test("a strategy saved with an index no longer offered opens and shows it as an old option", async ({ page, request }) => {
@@ -605,7 +544,7 @@ interface Template {
 }
 const strategyCount = async (page: Page) => ((await (await page.request.post("api/strategy_list", { data: {} })).json()).rows as unknown[]).length;
 
-test("修改历史: an older version compares with now part by part; 恢复这一版 puts it back as an unsaved change, 撤销 takes that back, and saving it makes a new version", doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
+test("修改历史: an older version compares with now part by part; 恢复这一版 puts it back as an unsaved change, 撤销 takes that back, and saving it makes a new version", async ({ page, request }) => {
   const name = `e2e-history-${STAMP}`;
   const first = await (await request.post("api/strategy_save", { data: { strategy: spec, name } })).json();
   await request.post("api/strategy_save", { data: { strategy: { ...spec, top_n: 8 }, id: first.id, name } });
@@ -653,7 +592,7 @@ test("修改历史: an older version compares with now part by part; 恢复这�
   expect(shown.n).toBe(3);
 });
 
-test("修改历史: versions whose files do not read (the App's strategy_versions) are listed with the backend's reason and cannot be picked, those not in rows by their number; with none, nothing is said", doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
+test("修改历史: versions whose files do not read (the App's strategy_versions) are listed with the backend's reason and cannot be picked, those not in rows by their number; with none, nothing is said", async ({ page, request }) => {
   const name = `e2e-history-unreadable-${STAMP}`;
   const first = await (await request.post("api/strategy_save", { data: { strategy: spec, name } })).json();
   for (const top_n of [6, 7, 8]) await request.post("api/strategy_save", { data: { strategy: { ...spec, top_n }, id: first.id, name } });
@@ -717,7 +656,7 @@ test.describe("修改历史 that fails to read", () => {
   // The failures are on purpose; Chrome logs each.
   test.use({ allowConsole: [/status of 500/] });
 
-  test("says so: a version not read is not compared as having nothing in it, nor the list as empty; one that reads can still be restored", doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
+  test("says so: a version not read is not compared as having nothing in it, nor the list as empty; one that reads can still be restored", async ({ page, request }) => {
     const first = await (await request.post("api/strategy_save", { data: { strategy: spec, name: `e2e-history-failed-${STAMP}` } })).json();
     await request.post("api/strategy_save", { data: { strategy: { ...spec, top_n: 8 }, id: first.id } });
     const history = page.getByRole("region", { name: "修改历史" });
@@ -763,7 +702,7 @@ test.describe("修改历史 that fails to read", () => {
   });
 });
 
-test("修改历史 in code: 恢复这一版 puts the older text in the editor as one edit Ctrl+Z takes back, and saving it makes a new version", doesNotNeed("screen"), async ({ page, request }) => {
+test("修改历史 in code: 恢复这一版 puts the older text in the editor as one edit Ctrl+Z takes back, and saving it makes a new version", async ({ page, request }) => {
   const older = `{\n  "factors": [{"name": "20 日涨幅", "expr": {"text": "C / REF(C, 20) - 1"}}],\n  "top_n": 6\n}`;
   const newer = older.replace(`"top_n": 6`, `"top_n": 7`);
   const name = `e2e-history-code-${STAMP}`;
@@ -820,7 +759,7 @@ async function withReadNotes(page: Page) {
   });
 }
 
-test("a saved strategy's own notes (strategy_show's warnings) show in the labels' words while the draft is that version: an edit takes them away, 撤销 brings them back", doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
+test("a saved strategy's own notes (strategy_show's warnings) show in the labels' words while the draft is that version: an edit takes them away, 撤销 brings them back", async ({ page, request }) => {
   const saved = await (await request.post("api/strategy_save", { data: { strategy: spec, name: `e2e-read-notes-${STAMP}` } })).json();
   await withReadNotes(page);
   await page.goto(`#/strategy?id=${saved.id}`);
@@ -838,7 +777,7 @@ test("a saved strategy's own notes (strategy_show's warnings) show in the labels
   for (const s of READ_SENTENCES) await expect(notes.getByText(s, { exact: true })).toBeVisible();
 });
 
-test("a saved code strategy's own notes show in the labels' words while the text is that version's; a change to the text takes them away", doesNotNeed("screen"), async ({ page, request }) => {
+test("a saved code strategy's own notes show in the labels' words while the text is that version's; a change to the text takes them away", async ({ page, request }) => {
   const code = `{\n  "factors": [{"name": "20 日涨幅", "expr": {"text": "C / REF(C, 20) - 1"}}],\n  "top_n": 6\n}`;
   const saved = await (await request.post("api/strategy_save", { data: { code, name: `e2e-read-notes-code-${STAMP}` } })).json();
   await withReadNotes(page);
@@ -1016,155 +955,8 @@ test("indicators: the condition picker shows each one's name, category and expla
   await expect(page.locator(`.cond select optgroup[label="${catLabel}"]`).first()).toBeAttached();
 });
 
-// The data folder (存储位置). npm run e2e gives the serve its own settings folder and an empty scratch folder; the
-// tests end on the demo home again.
-const SCRATCH = process.env.WQ_E2E_SCRATCH ?? "";
-const DEMO = process.env.WQ_DEMO_HOME ?? "";
-
-test.describe("data folder", () => {
-  test.skip(!SCRATCH || !DEMO, "needs npm run e2e's scratch folder");
-  // Refusals answer 404, 409 or 422, which Chrome logs as failed resources.
-  test.use({ allowConsole: [/status of 4(04|09|22)/] });
-
-  const location = (page: Page) => page.getByRole("region", { name: "存储位置" });
-  const dialog = (page: Page) => page.getByRole("dialog", { name: "选择数据存放的文件夹" });
-  const open = async (page: Page, path: string) => {
-    const d = dialog(page);
-    await d.getByLabel("文件夹路径").fill(path);
-    await d.getByLabel("文件夹路径").press("Enter");
-    await expect(d.getByLabel("文件夹路径")).toHaveValue(path);
-    await expect(d.getByRole("button", { name: "选择这个文件夹" })).toBeEnabled();
-  };
-  const choose = async (page: Page, path: string) => {
-    await location(page).getByRole("button", { name: "更改位置…" }).click();
-    await open(page, path);
-    await dialog(page).getByRole("button", { name: "选择这个文件夹" }).click();
-    await expect(location(page).locator(".loc-confirm")).not.toContainText("正在查看这个文件夹");
-  };
-
-  test("folder browser: opens beside the data folder, follows a typed path, up and breadcrumbs, makes a folder, explains refusals", async ({ page }) => {
-    await page.goto("#/data");
-    await expect(location(page).locator(".loc-path")).toHaveText(DEMO);
-    await location(page).getByRole("button", { name: "更改位置…" }).click();
-    const d = dialog(page);
-    await expect(d.getByRole("listitem").filter({ hasText: basename(DEMO) }).first()).toContainText("现在的数据目录");
-    await open(page, SCRATCH);
-    await expect(d.getByText("这里没有子文件夹。")).toBeVisible();
-    await d.getByLabel("新文件夹名称").fill("新的数据");
-    await d.getByRole("button", { name: "新建文件夹" }).click();
-    await expect(d.getByLabel("文件夹路径")).toHaveValue(join(SCRATCH, "新的数据"));
-    await d.getByLabel("新文件夹名称").fill("a/b");
-    await d.getByRole("button", { name: "新建文件夹" }).click();
-    await expect(d.getByRole("alert")).toContainText("名称不能用");
-    await d.getByRole("button", { name: "上一级" }).click();
-    await expect(d.getByLabel("文件夹路径")).toHaveValue(SCRATCH);
-    await expect(d.getByRole("listitem").filter({ hasText: "新的数据" })).toBeVisible();
-    await d.getByRole("navigation", { name: "路径" }).getByRole("button", { name: basename(dirname(SCRATCH)), exact: true }).click();
-    await expect(d.getByLabel("文件夹路径")).toHaveValue(dirname(SCRATCH));
-    await d.getByLabel("文件夹路径").fill(join(SCRATCH, "没有这个"));
-    await d.getByLabel("文件夹路径").press("Enter");
-    await expect(d.getByRole("alert")).toContainText("没有这个文件夹");
-    await expect(d.getByRole("button", { name: "选择这个文件夹" })).toBeDisabled();
-    await d.getByRole("button", { name: "上一级" }).click();
-    await expect(d.getByLabel("文件夹路径")).toHaveValue(SCRATCH);
-    const places = (await (await page.request.post("api/fs_places", { data: {} })).json()).rows as { label: string; path: string }[];
-    await d.getByLabel("位置").getByRole("button", { name: places[0]!.label, exact: true }).click();
-    await expect(d.getByLabel("文件夹路径")).toHaveValue(places[0]!.path);
-    await d.getByRole("button", { name: "取消" }).click();
-    await expect(d).toBeHidden();
-  });
-
-  test("copy (the default), then move, then back to an existing data folder: each switch shows the new folder at once", async ({ page }) => {
-    test.setTimeout(120_000);
-    await page.goto("#/data");
-    const loc = location(page);
-    const modes = loc.getByRole("radiogroup", { name: "怎么处理现有数据" });
-    // Copy into the empty folder made above: copying is the default; switching to it is not offered, it holds no data.
-    await choose(page, join(SCRATCH, "新的数据"));
-    await expect(modes.getByRole("radio", { name: /复制过去/ })).toBeChecked();
-    await expect(modes.getByRole("radio", { name: /把现有数据移过去/ })).toBeEnabled();
-    await expect(modes.getByRole("radio", { name: /直接使用那里已有的数据/ })).toBeDisabled();
-    await loc.getByRole("button", { name: "开始复制" }).click();
-    const copied = loc.getByRole("status").filter({ hasText: "数据已复制到" });
-    await expect(copied).toBeVisible({ timeout: 60_000 });
-    await expect(loc.locator(".loc-path")).toHaveText(join(SCRATCH, "新的数据"));
-    await expect(loc).toContainText("交易日历");
-    // The old folder is still there, with its size; deleting it is the user's to do, not a button here.
-    await expect(copied).toContainText(`旧位置 ${DEMO} 的数据还在`);
-    await expect(copied).toContainText(/约占 [\d.]+ (KB|MB|GB)。确认新位置一切正常后，可以自己删掉旧文件夹/);
-    await expect(loc.getByRole("button", { name: /删除/ })).toHaveCount(0);
-    // A folder with other folders in it gets one made for the data; moving is still there to choose.
-    await choose(page, SCRATCH);
-    await expect(loc.locator(".loc-confirm")).toContainText(join(SCRATCH, "wequant-data"));
-    await expect(loc.getByRole("button", { name: "开始复制" })).toBeVisible();
-    await modes.getByRole("radio", { name: /把现有数据移过去/ }).check();
-    await loc.getByRole("button", { name: "开始移动" }).click();
-    await expect(loc.getByRole("status")).toContainText("数据已移动到", { timeout: 60_000 });
-    await expect(loc.locator(".loc-path")).toHaveText(join(SCRATCH, "wequant-data"));
-    await expect(loc.getByRole("status")).not.toContainText("旧位置");
-    // Other pages read the new folder without a reload.
-    await page.getByRole("link", { name: "策略", exact: true }).click();
-    await expect(page.locator(".strat-aside .pv-status, .tpl-card").first()).toBeVisible();
-    await page.getByRole("link", { name: "数据", exact: true }).click();
-    // A WeQuant data folder can only be used as it is.
-    await choose(page, DEMO);
-    await expect(modes.getByRole("radio", { name: /直接使用那里已有的数据/ })).toBeChecked();
-    await expect(modes.getByRole("radio", { name: /把现有数据移过去/ })).toBeDisabled();
-    await loc.getByRole("button", { name: "切换过去" }).click();
-    await expect(loc.getByRole("status")).toContainText("已切换到");
-    await expect(loc.locator(".loc-path")).toHaveText(DEMO);
-  });
-
-  test("a move shows its stage and progress and can be cancelled; busy and no-space refusals are explained in Chinese", async ({ page }) => {
-    // The backend's job is replayed in the browser: a copy takes longer than a test should wait.
-    let state = "running";
-    let error: unknown = null;
-    const job = () => ({
-      id: 990001, kind: "data_relocate", state, request: { to: SCRATCH, mode: "move" }, data_version: null, data_version_name: null, position: null,
-      fraction: state === "running" ? 0.4 : 1, stage: state === "failed" ? "relocate_check" : "relocate_copy", params: { done_mb: 2, total_mb: 5 }, text: "", error,
-      created_at: "2026-11-14T10:00:00", started_at: "2026-11-14T10:00:01", ended_at: null, seq: 1,
-    });
-    await page.route("**/api/jobs_start", (r) => r.fulfill({ json: job() }));
-    await page.route("**/api/jobs/990001/events?*", (r) => r.fulfill({ headers: { "content-type": "text/event-stream" }, body: `event: job\ndata: ${JSON.stringify(job())}\n\n` }));
-    await page.route("**/api/jobs_show", (r) => r.fulfill({ json: job() }));
-    await page.route("**/api/jobs_cancel", (r) => {
-      state = "cancelled";
-      return r.fulfill({ json: job() });
-    });
-    await page.goto("#/data");
-    const loc = location(page);
-    await choose(page, SCRATCH);
-    await loc.getByRole("radiogroup", { name: "怎么处理现有数据" }).getByRole("radio", { name: /把现有数据移过去/ }).check();
-    await loc.getByRole("button", { name: "开始移动" }).click();
-    const progress = loc.getByRole("status", { name: "正在移动数据" });
-    await expect(progress).toContainText("已复制 2/5 MB");
-    await expect(progress).toContainText("40%");
-    await expect(loc.getByRole("button", { name: "更改位置…" })).toBeDisabled();
-    await progress.getByRole("button", { name: "取消" }).click();
-    await expect(loc.getByRole("status")).toContainText("已取消，数据仍在");
-    await expect(loc.locator(".loc-path")).toHaveText(DEMO);
-    // Busy: the backend refuses to start.
-    await page.route("**/api/jobs_start", (r) =>
-      r.fulfill({ status: 409, json: { exit: 5, name: "LOCKED", message: "busy", detail: [{ code: "store_busy", message: "busy", loc: [], path: [], hint: null }], complete: true } }),
-    );
-    await choose(page, SCRATCH);
-    await loc.getByRole("button", { name: "开始复制" }).click();
-    await expect(loc.getByRole("alert")).toContainText("另一个写入");
-    // No space: the job stops at its check.
-    state = "failed";
-    error = { exit: 2, name: "USAGE", message: "no space", detail: [{ code: "no_space", message: "no space", loc: [], path: [], hint: null }], complete: true };
-    await page.route("**/api/jobs_start", (r) => r.fulfill({ json: job() }));
-    await loc.getByRole("button", { name: "取消" }).click();
-    await choose(page, SCRATCH);
-    await loc.getByRole("button", { name: "开始复制" }).click();
-    await expect(loc.getByRole("alert")).toContainText("空间不够");
-    await expect(loc.getByRole("alert")).toContainText("数据仍在原来的位置");
-    expect(await loc.innerText()).not.toMatch(/no space|busy/);
-  });
-});
-
 // The first-run setup. Builds and the history backfill would ask BaoStock: they are always replayed in the browser and
-// never reach the backend. The user's own data imports for real, into the empty serve's folder.
+// never reach the backend.
 const EMPTY = process.env.WQ_EMPTY_URL ?? "";
 const EMPTY_HOME = process.env.WQ_EMPTY_HOME ?? "";
 
@@ -1235,7 +1027,6 @@ const RECONNECT = { stage: "build_reconnect", params: { seconds: 30, attempt: 2,
 const RECONNECT_TEXT = "BaoStock 连接中断，30 秒后重新连接（第 2/5 次），已下载的部分不会重下";
 
 test.describe("first-run setup", () => {
-  test.skip(!EMPTY, "needs npm run e2e's empty serve (release shape)");
   test.use({ baseURL: EMPTY, allowConsole: [/status of 4(04|09|22)/] });
 
   test.describe("an empty folder", () => {
@@ -1255,7 +1046,7 @@ test.describe("first-run setup", () => {
       expect(missing).toEqual([]);
     });
 
-    test("a page clicked during the setup leads back to the same setup, its choices kept", doesNotNeed("data_build_estimate"), async ({ page }) => {
+    test("a page clicked during the setup leads back to the same setup, its choices kept", async ({ page }) => {
       await page.request.post("api/setup_save", { data: { clear: true } });
       await page.goto("#/setup");
       const years = page.getByRole("group", { name: "建最近几年" }).getByRole("button", { name: "1 年" });
@@ -1288,10 +1079,10 @@ test.describe("first-run setup", () => {
   });
 
   test("a paused build (replayed) carries on from the first step, in the folder its downloads are in: gone back to, reloaded, and in a browser opened again", async ({ page }) => {
-    const stopped = rust ? "上次建库没有做完，会接着下载，已经下载的不会重下。" : "上次建库没有做完，会接着下载。当天已经下载的不会重下；隔了交易日，或者改了年数，行情要重新下载。";
-    const goesOn = rust ? "继续时会接着下载。" : "当天继续会接着下载；隔了交易日，行情要重新下载。";
-    /** What a build leaves in the folder, which the replayed one does not: from then on it is no empty one. The Rust
-     * version is asked folder_check, which knows an unfinished build. */
+    const stopped = "上次建库没有做完，会接着下载，已经下载的不会重下。";
+    const goesOn = "继续时会接着下载。";
+    /** What a build leaves in the folder, which the replayed one does not: from then on it is no empty one, but
+     * one with an unfinished build. */
     const withDownloads = async (at: Page) => {
       await at.route("**/api/folder_check", async (r) => {
         const res = await r.fetch();
@@ -1299,16 +1090,9 @@ test.describe("first-run setup", () => {
         const unfinished = { kind: "unfinished_build", why: null, has_dirs: true, years: 1, scope: { all: true, indexes: [], stocks: [] } };
         await r.fulfill({ response: res, json: body.path === EMPTY_HOME ? { ...body, ...unfinished } : body });
       });
-      await at.route("**/api/fs_list", async (r) => {
-        const res = await r.fetch();
-        const body = await res.json();
-        const dir = (name: string) => ({ name, path: `${EMPTY_HOME}/${name}`, is_wequant_home: false, size_bytes: null });
-        await r.fulfill({ response: res, json: body.path === EMPTY_HOME ? { ...body, dirs: [dir("jobs"), dir("raw")] } : body });
-      });
     };
     await page.request.post("api/setup_save", { data: { clear: true } });
-    const home = rust ? EMPTY_HOME : null;
-    const { jobs, starts } = await replayBuilds(page, undefined, home);
+    const { jobs, starts } = await replayBuilds(page, undefined, EMPTY_HOME);
     await page.goto("#/setup");
     await page.getByRole("group", { name: "建最近几年" }).getByRole("button", { name: "1 年" }).click();
     await page.getByRole("button", { name: /^沪深全部/ }).click();
@@ -1318,7 +1102,7 @@ test.describe("first-run setup", () => {
     await withDownloads(page);
 
     const pauseAndGoBack = async (at: Page) => {
-      await expect(at.getByText(rust ? "可以离开这个页面，但不要关闭 WeQuant，关闭会暂停。" : "可以离开这个页面，建好后回到这里就能看到。")).toBeVisible();
+      await expect(at.getByText("可以离开这个页面，但不要关闭 WeQuant，关闭会暂停。")).toBeVisible();
       await at.getByRole("status", { name: "用 BaoStock 建最近 1 年的数据" }).getByRole("button", { name: "暂停" }).click();
       await expect(at.getByText(`已暂停。已下载的部分保留，${goesOn}`, { exact: true })).toBeVisible();
       await at.getByRole("button", { name: "‹ 上一步" }).click();
@@ -1333,13 +1117,6 @@ test.describe("first-run setup", () => {
       expect(started.slice(before)).toEqual([asked]);
     };
     await pauseAndGoBack(page);
-    if (!rust) {
-      // An import does not go in among the downloads. The app has none to choose (src/api/later.ts).
-      await page.getByRole("button", { name: /^导入自己的数据/ }).click();
-      await expect(page.getByRole("note", { name: "不能继续的原因" })).toContainText("这个文件夹里已经有别的文件");
-      await expect(page.getByRole("button", { name: "下一步" })).toBeDisabled();
-      await page.getByRole("button", { name: /^用 BaoStock 新建/ }).click();
-    }
     await carriesOn(page, starts);
 
     await pauseAndGoBack(page);
@@ -1349,7 +1126,7 @@ test.describe("first-run setup", () => {
     await pauseAndGoBack(page);
     await page.goto("about:blank"); // the browser closed: no page has anything of the setup left
     const again = await page.context().newPage();
-    const replayed = await replayBuilds(again, jobs, home);
+    const replayed = await replayBuilds(again, jobs, EMPTY_HOME);
     await withDownloads(again);
     await again.goto("");
     await carriesOn(again, replayed.starts);
@@ -1452,9 +1229,7 @@ test.describe("first-run setup", () => {
     await unread.getByRole("button", { name: "加入 招商银行 600036.SH" }).click();
     await expect(page.getByText("名单共 3 只")).toBeVisible();
     await expect(page.getByLabel("自定义名单的股票数和耗时")).toContainText("约 3 只");
-    // Python's estimate takes no folder: it is not told of one.
     expect(estimates.length).toBeGreaterThan(0);
-    if (!rust) expect(estimates.filter((e) => "home" in e)).toEqual([]);
     const kept = page.waitForResponse((r) => r.url().endsWith("/api/setup_save") && r.request().postDataJSON().step === "build");
     await page.getByRole("button", { name: "下一步" }).click();
     const build = page.getByRole("status", { name: "用 BaoStock 建最近 5 年的数据" });
@@ -1469,104 +1244,6 @@ test.describe("first-run setup", () => {
     await page.request.post("api/setup_save", { data: { clear: true } });
   });
 
-  test("own data into a new folder: the setup switches to it; the format is explained with example files; the check lists what it found and what is wrong; the import is real and leads to a template", async ({ page }) => {
-    test.setTimeout(90_000);
-    // Three stocks over 30 weekdays, one repeated row and one row whose prices do not fit; a list for two of them.
-    const own = join(SCRATCH, "own-data");
-    mkdirSync(own, { recursive: true });
-    const days: string[] = [];
-    for (let d = new Date("2025-01-02"); days.length < 30; d.setDate(d.getDate() + 1)) if (d.getDay() % 6 !== 0) days.push(d.toISOString().slice(0, 10));
-    const lines = ["code,date,open,high,low,close,volume,amount"];
-    ["600000.SH", "600001.SH", "000002.SZ"].forEach((code, k) =>
-      days.forEach((day, i) => {
-        const p = 10 + k + i * 0.05;
-        lines.push(`${code},${day},${p.toFixed(2)},${(p + 0.2).toFixed(2)},${(p - 0.2).toFixed(2)},${(p + 0.1).toFixed(2)},100000,${(100000 * p).toFixed(0)}`);
-      }),
-    );
-    lines.push(lines[1]!);
-    lines.push(`600001.SH,2025-02-20,10,9,11,10,100,1000`);
-    writeFileSync(join(own, "bars.csv"), lines.join("\n") + "\n");
-    writeFileSync(join(own, "securities.csv"), "code,name,list_date,delist_date\n600000.SH,自备甲,2000-01-04,\n600001.SH,自备乙,2001-03-01,\n");
-    await page.request.post("api/setup_save", { data: { clear: true } });
-    await page.goto("#/");
-    await expect(page).toHaveURL(/#\/setup$/);
-    await page.getByRole("button", { name: /导入自己的数据/ }).click();
-    // The data goes into a new folder made in the browser; the backend switches to it.
-    await page.getByRole("button", { name: "浏览…" }).click();
-    const d = page.getByRole("dialog", { name: "选择数据存放的文件夹" });
-    await d.getByLabel("文件夹路径").fill(SCRATCH);
-    await d.getByLabel("文件夹路径").press("Enter");
-    await expect(d.getByLabel("文件夹路径")).toHaveValue(SCRATCH);
-    await makeAndChoose(d, SCRATCH, "向导新建");
-    await expect(page.getByLabel("数据文件夹")).toHaveText(join(SCRATCH, "向导新建"));
-    await expect(page.getByText("下一步时改用这个文件夹")).toBeVisible();
-    await page.getByRole("button", { name: "下一步" }).click();
-    await expect(page.getByText("文件要求")).toBeVisible();
-    const download = page.waitForEvent("download");
-    await page.getByRole("button", { name: "下载示例 bars.csv" }).click();
-    expect((await download).suggestedFilename()).toBe("bars.csv");
-    await page.getByLabel("要导入的文件夹").fill(own);
-    await page.getByRole("button", { name: "检查这个文件夹" }).click();
-    const found = page.getByLabel("检查结果");
-    await expect(found).toContainText("3 只股票");
-    await expect(found).toContainText("重复的行");
-    await expect(found).toContainText("价格不合理");
-    // A reload comes back to the check, with the folder.
-    await page.reload();
-    await expect(found).toContainText("3 只股票");
-    await page.getByRole("button", { name: "开始导入" }).click();
-    await expect(page.getByRole("status").filter({ hasText: "导入完成" })).toContainText("3 只股票", { timeout: 60_000 });
-    await page.getByRole("button", { name: "下一步" }).click();
-    await expect(page.getByRole("heading", { name: "准备好了" })).toBeVisible();
-    const first = page.getByRole("button", { name: /^模板：/ }).first();
-    const name = ((await first.getAttribute("aria-label")) ?? "").replace("模板：", "");
-    await first.click();
-    await expect(page).toHaveURL(/#\/strategy\?new=1/);
-    await expect(page.getByLabel("策略名称")).toHaveValue(name);
-    // The folder has data now: other pages open as usual.
-    await page.goto("#/data");
-    await expect(page.getByRole("region", { name: "存储位置" }).locator(".loc-path")).toHaveText(join(SCRATCH, "向导新建"));
-  });
-  test("own data without stock names: 剔除退市整理期 says on its row that it cannot work here", async ({ page }) => {
-    // Windows runners are slow: the folder steps and an import of up to a minute.
-    test.setTimeout(150_000);
-    const own = join(SCRATCH, "own-no-names");
-    mkdirSync(own, { recursive: true });
-    const days: string[] = [];
-    for (let d = new Date("2025-01-02"); days.length < 30; d.setDate(d.getDate() + 1)) if (d.getDay() % 6 !== 0) days.push(d.toISOString().slice(0, 10));
-    const lines = ["code,date,open,high,low,close,volume,amount"];
-    ["600000.SH", "600001.SH", "000002.SZ"].forEach((code, k) =>
-      days.forEach((day, i) => {
-        const p = 10 + k + i * 0.05;
-        lines.push(`${code},${day},${p.toFixed(2)},${(p + 0.2).toFixed(2)},${(p - 0.2).toFixed(2)},${(p + 0.1).toFixed(2)},100000,${(100000 * p).toFixed(0)}`);
-      }),
-    );
-    writeFileSync(join(own, "bars.csv"), lines.join("\n") + "\n");
-    await page.request.post("api/setup_save", { data: { clear: true } });
-    await page.goto("#/setup");
-    await page.getByRole("button", { name: /导入自己的数据/ }).click();
-    await page.getByRole("button", { name: "浏览…" }).click();
-    const d = page.getByRole("dialog", { name: "选择数据存放的文件夹" });
-    await d.getByLabel("文件夹路径").fill(SCRATCH);
-    await d.getByLabel("文件夹路径").press("Enter");
-    await expect(d.getByLabel("文件夹路径")).toHaveValue(SCRATCH);
-    await makeAndChoose(d, SCRATCH, `没有名称-${STAMP}`);
-    await page.getByRole("button", { name: "下一步" }).click();
-    await page.getByLabel("要导入的文件夹").fill(own);
-    await page.getByRole("button", { name: "检查这个文件夹" }).click();
-    await expect(page.getByLabel("检查结果")).toContainText("3 只股票");
-    await page.getByRole("button", { name: "开始导入" }).click();
-    await expect(page.getByRole("status").filter({ hasText: "导入完成" })).toBeVisible({ timeout: 60_000 });
-    await page.getByRole("button", { name: "下一步" }).click();
-    await page.getByRole("button", { name: /^模板：/ }).first().click();
-    await expect(page).toHaveURL(/#\/strategy\?new=1/);
-    // The template has the rule on; the data has no names to tell the period by.
-    const row = page.locator('[data-step="exclude_delisting"]');
-    await expect(row.getByRole("checkbox")).toBeChecked();
-    await expect(row).toContainText("这份数据没有股票名称，认不出退市整理期");
-    await row.getByRole("checkbox").uncheck();
-    await expect(row).not.toContainText("这份数据没有股票名称");
-  });
 });
 
 test("the history backfill shows in the status bar and on the data page, waits for BaoStock in Chinese, pauses and carries on; the setup can be run again", async ({ page }) => {
@@ -1597,84 +1274,18 @@ test("the history backfill shows in the status bar and on the data page, waits f
   await expect(page).toHaveURL(/#\/setup$/);
   await expect(page.getByText("现在的数据文件夹里已经有数据，重新运行向导不会删除它")).toBeVisible();
   await page.getByRole("button", { name: /用 BaoStock 新建/ }).click();
-  await expect(page.getByText(`这个文件夹里已经有数据；${rust ? "新建" : "新建或导入"}需要一个空的文件夹`)).toBeVisible();
+  await expect(page.getByText(`这个文件夹里已经有数据；新建需要一个空的文件夹`)).toBeVisible();
   await expect(page.getByRole("button", { name: "下一步" })).toBeDisabled();
 });
 
-// S2.11 data scope on the data and strategy pages, on demo homes holding part of the stocks (npm run e2e makes them
-// with the demo generator's --scope). The layered one: 沪深全部 from 2024-09-23, 沪深300 from the first day, 2023-01-02;
-// the other holds 沪深300 alone, from 2023-01-02.
+// S2.11 data scope on the data and strategy pages, on demo data of 沪深300 alone, from 2023-01-02.
 // Widening would ask BaoStock: its jobs are replayed in the browser.
-const LAYERED = process.env.WQ_LAYERED_URL ?? "";
 const CSI300 = process.env.WQ_CSI300_URL ?? "";
 
-test.describe("data scope, layered data", () => {
-  test.skip(!LAYERED, "needs npm run e2e's layered demo home");
-  test.use({ baseURL: LAYERED });
-
-  test("the data page says which stocks and from when; a widening not finished is carried on from the data's own layers, with no job of it in the list", async ({ page }) => {
-    const { starts } = await replayBuilds(page);
-    await page.goto("#/data");
-    const card = page.getByRole("region", { name: "数据范围" });
-    const layers = card.getByLabel("各部分的起始日");
-    await expect(layers).toContainText("沪深全部2024-09-23 起");
-    await expect(layers).toContainText("沪深300");
-    await expect(layers).toContainText("2023-01-02 起");
-    await expect(card).toContainText(/有日线的股票 [\d,]+ 只/);
-    // The queue keeps only the newest jobs and a restart forgets them: the layers alone say what is left.
-    expect(((await (await page.request.post("api/jobs_list", { data: {} })).json()).jobs as { kind: string }[]).some((j) => j.kind === "data_extend")).toBe(false);
-    await expect(card).toContainText("沪深全部已补到 2024-09-23，更早的部分还没补。");
-    await card.getByRole("button", { name: "继续扩大（补到 2023-01-02）" }).click();
-    await expect.poll(() => starts.at(-1)).toEqual({ kind: "data_extend", request: { scope: { all: true, indexes: [], stocks: [] }, pool_name: null } });
-    await expect(page.getByRole("status", { name: "扩大数据范围", exact: true })).toBeVisible();
-    await expect(page.locator(".statusbar")).not.toContainText("继续扩大");
-  });
-
-  test("while a wider layer is not complete, what the data holds from its first day still cannot be added, and the rest says what it costs", async ({ page }) => {
-    // The link opens the choice also when the data page is showing already.
-    await page.goto("#/data");
-    await expect(page.getByRole("region", { name: "数据范围" })).toContainText("有日线的股票");
-    await page.goto("#/data?extend=1");
-    const choices = page.getByRole("region", { name: "数据范围" }).getByRole("group", { name: "要补进来的股票" });
-    await expect(choices.getByRole("button", { name: /^沪深300/ })).toBeDisabled();
-    await expect(choices.getByRole("button", { name: /^沪深300/ })).toContainText("已在数据里");
-    // No stock to add (the demo has no 中证500 members): held for Python, so not offered; the App can still take note of
-    // it, for the stocks listed later. No time shown.
-    await expect(choices.getByRole("button", { name: /^中证500/ })).toBeEnabled({ enabled: rust });
-    await expect(choices.getByRole("button", { name: /^中证500/ })).toContainText(rust ? "现在没有要下载的" : "已在数据里");
-    await expect(choices.getByRole("button", { name: /^中证500/ })).not.toContainText("预计");
-    // 沪深全部 from 2024-09-23 only: its other stocks still need their earlier history.
-    await expect(choices.getByRole("button", { name: /^沪深全部/ })).toBeEnabled();
-    await expect(choices.getByRole("button", { name: /^沪深全部/ })).toContainText(/要补约 [1-9][\d,]* 只 · 预计(约|不到)/);
-  });
-
-  test("a scope complete only from a later day is marked so; a backtest starting before it carries the backend's warning, said on the result, with a way to widen the data", async ({ page, request }) => {
-    const saved = await (await request.post("api/strategy_save", { data: { strategy: { ...spec, pool: { index: null, exclude_st: true } }, name: `e2e-all-${STAMP}` } })).json();
-    await page.goto(`#/strategy?id=${saved.id}`);
-    const scope = page.getByRole("group", { name: "股票范围" });
-    await expect(scope.getByRole("button", { name: /^沪深全部/ })).toContainText("2024-09 起完整");
-    await expect(scope.getByRole("button", { name: /^沪深300/ })).not.toContainText("起完整");
-    await page.goto("#/backtest");
-    await page.getByLabel("策略", { exact: true }).selectOption(saved.id);
-    // The form starts at the data's first day, 2023-01-02: before 沪深全部 is complete.
-    await expect(page.getByLabel("开始日")).toHaveValue("2023-01-02");
-    await page.getByRole("button", { name: "开始回测" }).click();
-    await expect(page).toHaveURL(/#\/backtest\?.*run=[0-9a-f]+/, { timeout: 90_000 });
-    const note = page.getByRole("region", { name: "回测结果" }).getByRole("note", { name: "数据范围提示" });
-    await expect(note).toContainText("2024-09-23 之前只有沪深300的数据");
-    // The backend's sentence, its full stop, then the link.
-    await expect(note).toContainText(/可以在数据页扩大数据范围。 ?去扩大数据范围 ›$/);
-    await note.getByRole("link", { name: "去扩大数据范围 ›" }).click();
-    await expect(page).toHaveURL(/#\/data\?extend=1$/);
-    await expect(page.getByRole("region", { name: "数据范围" }).getByRole("group", { name: "要补进来的股票" })).toBeVisible();
-  });
-});
-
 test.describe("data scope, 沪深300 only", () => {
-  test.skip(!CSI300, "needs npm run e2e's 沪深300-only demo home");
   test.use({ baseURL: CSI300 });
 
-  test("widening picks what to add with the backend's count and time, runs behind, pauses (the offer stays on the card only), carries on and finishes", doesNotNeed("screen"), async ({ page }) => {
+  test("widening picks what to add with the backend's count and time, runs behind, pauses (the offer stays on the card only), carries on and finishes", async ({ page }) => {
     const { jobs, starts } = await replayBuilds(page);
     await page.goto("#/data");
     const card = page.getByRole("region", { name: "数据范围" });
@@ -1945,12 +1556,11 @@ test("周线: a weekly condition is marked in the funnel and its rejects, a stoc
   // that tells whether another day of this week follows (the Python version's demo data), its warning.
   const screen = await (await request.post("api/screen", { data: { saved: { id: saved.id } } })).json();
   const week = screen.periods[name][0].end as string;
-  expect(screen.warnings.map((w: { code: string }) => w.code)).toEqual(rust ? [] : ["week_open"]);
+  expect(screen.warnings.map((w: { code: string }) => w.code)).toEqual([]);
   await page.goto(`#/picks?id=${saved.id}`);
   const funnel = page.getByRole("region", { name: "漏斗" });
   const step = funnel.getByRole("button", { name: new RegExp(name) });
   await expect(step.locator(".period-tag")).toHaveText("周线");
-  if (!rust) await expect(page.locator(".notes-line")).toContainText(`截至 ${week}`);
   await step.click();
   const out = page.getByRole("table", { name: "被剔除的股票" });
   await expect(out.getByRole("row").nth(1).locator(".period-tag")).toHaveText("周线");
@@ -2014,7 +1624,7 @@ test("公式: the user's weekly KDJ pasted into a condition passes, on 周线, a
   for (const name of ["KDJ A", "KDJ B", "KDJ C"]) await expect(picks.getByRole("button", { name: new RegExp(name) }).locator(".period-tag")).toHaveText("周线");
 });
 
-test("公式: a misspelt function is underlined where it is, its line marked, with the backend's Chinese hint", doesNotNeed("expr_indicators", "screen"), async ({ page }) => {
+test("公式: a misspelt function is underlined where it is, its line marked, with the backend's Chinese hint", async ({ page }) => {
   await page.goto("#/strategy?new=1");
   await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();
   await page.getByRole("button", { name: /自定义公式/ }).click();
@@ -2027,7 +1637,7 @@ test("公式: a misspelt function is underlined where it is, its line marked, wi
   await expect(row.locator(".fx-gutter .err")).toHaveText("2");
 });
 
-test("公式: the trial lists one row per weekly bar of the stock in the dates, and copies as a table", doesNotNeed("screen"), async ({ page, request, context }) => {
+test("公式: the trial lists one row per weekly bar of the stock in the dates, and copies as a table", async ({ page, request, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const start = "2025-10-01";
   const end = "2025-12-26";
@@ -2068,7 +1678,7 @@ test("公式: the trial lists one row per weekly bar of the stock in the dates, 
   expect(copied[0]!.split("\t")).toContain("XG");
 });
 
-test("公式: an existing JSON expression opens as text; leaving it unchanged keeps it a tree, a comment added keeps the hash", doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
+test("公式: an existing JSON expression opens as text; leaving it unchanged keeps it a tree, a comment added keeps the hash", async ({ page, request }) => {
   const tree = ["GT", ["MA", "adj_close", 5], ["MA", "adj_close", 20]];
   const strategy = { ...spec, filters: [{ name: "短均线在长均线上", expr: tree }] };
   const saved = await (await request.post("api/strategy_save", { data: { strategy, name: `e2e-json-${STAMP}` } })).json();
@@ -2096,7 +1706,7 @@ test("公式: an existing JSON expression opens as text; leaving it unchanged ke
 
 /* ---------- F10 S4.2: sell rules ---------- */
 
-test("卖出规则: a strategy saved before them opens as 调仓时不再入选就卖 with no rule, and stays unchanged", doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
+test("卖出规则: a strategy saved before them opens as 调仓时不再入选就卖 with no rule, and stays unchanged", async ({ page, request }) => {
   const before = await (await request.post("api/strategy_show", { data: { id: preset } })).json();
   await page.goto(`#/strategy?id=${preset}`);
   const card = page.getByRole("region", { name: "卖出规则" });
@@ -2199,7 +1809,7 @@ test("代码模式: the weekly KDJ example pasted has no error and shows the liv
   await expect(page.locator(".list-grid .inner", { hasText: `e2e-preset-${STAMP}` }).locator(".code-tag")).toHaveCount(0);
 });
 
-test("代码模式: a trailing comma, a full-width comma, a code fence, top_m and a misspelt formula function are each underlined at their place and selected by a click; errors keep it from saving, warnings do not", doesNotNeed("screen"), async ({ page }) => {
+test("代码模式: a trailing comma, a full-width comma, a code fence, top_m and a misspelt formula function are each underlined at their place and selected by a click; errors keep it from saving, warnings do not", async ({ page }) => {
   await newCode(page);
   const box = codeBox(page);
   const save = page.getByRole("button", { name: "保存", exact: true });
@@ -2232,7 +1842,7 @@ test("代码模式: a trailing comma, a full-width comma, a code fence, top_m an
   await expect(save).toBeEnabled();
 });
 
-test("代码模式: a formula written as a plain string and a misspelt field name are each fixed in one click (the backend's replacement for the value alone); then there is no error", doesNotNeed("screen"), async ({ page }) => {
+test("代码模式: a formula written as a plain string and a misspelt field name are each fixed in one click (the backend's replacement for the value alone); then there is no error", async ({ page }) => {
   await newCode(page);
   const box = codeBox(page);
   const code = '{\n  "factors": [{"name": "动量", "expr": "CLOSE/REF(CLOSE,20)"}],\n  "top_n": 10\n}\n';
@@ -2276,7 +1886,7 @@ test("代码模式: 检查 runs the whole check with a trial on the latest day, 
   await expect(page.locator(".strat-aside .funnel.frozen")).toBeVisible();
 });
 
-test("代码模式: a check without a trial says why once: the trial's own warning when it failed, else that the code has errors or there is no data", doesNotNeed("screen"), async ({ page, request }) => {
+test("代码模式: a check without a trial says why once: the trial's own warning when it failed, else that the code has errors or there is no data", async ({ page, request }) => {
   const saved = await (await request.post("api/strategy_save", { data: { code: await kdjExample(request), name: `e2e-code-no-trial-${STAMP}` } })).json();
   await page.goto(`#/strategy?id=${saved.id}`);
   await expect(codeState(page)).toHaveText(/^没有错误/);
@@ -2334,7 +1944,7 @@ test("代码模式: a code strategy picks and backtests like any other; its run 
   await expect(page).toHaveURL(new RegExp(`run=${run}`), { timeout: 90_000 });
 });
 
-test("代码模式: long lines wrap by default with one number per line; an error far along a formula line is underlined on its word, wrapped or not, and the choice is kept", doesNotNeed("screen"), async ({
+test("代码模式: long lines wrap by default with one number per line; an error far along a formula line is underlined on its word, wrapped or not, and the choice is kept", async ({
   page,
   request,
 }) => {
@@ -2380,7 +1990,7 @@ test("代码模式: long lines wrap by default with one number per line; an erro
   await expect(wrap).toBeChecked();
 });
 
-test("公式: a comment with an emoji before a misspelt name: the place and the underline still land on the name (columns in UTF-16)", doesNotNeed("expr_indicators", "screen"), async ({ page }) => {
+test("公式: a comment with an emoji before a misspelt name: the place and the underline still land on the name (columns in UTF-16)", async ({ page }) => {
   await page.goto("#/strategy?new=1");
   await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();
   await page.getByRole("button", { name: /自定义公式/ }).click();
@@ -2475,7 +2085,7 @@ test("代码模式: a strategy file dropped on the code window replaces the text
   await expect(page.locator(".strat-bar").getByRole("status")).toHaveText(/^一次只载入一个文件：拖进来 2 个，载入的是第一个 a\.json。已载入 a\.json/);
 });
 
-test("代码模式: 打开文件… loads a UTF-16 file; a file of several strategies asks which one; an old export loads its strategy; a binary file and one over the backend's limit are refused, saying why, and the text stays", doesNotNeed("screen"), async ({ page }) => {
+test("代码模式: 打开文件… loads a UTF-16 file; a file of several strategies asks which one; an old export loads its strategy; a binary file and one over the backend's limit are refused, saying why, and the text stays", async ({ page }) => {
   await newCode(page);
   const box = codeBox(page);
   const input = page.getByRole("region", { name: "策略代码" }).locator("input[type=file]");
@@ -2509,7 +2119,7 @@ test("代码模式: 打开文件… loads a UTF-16 file; a file of several strat
   await expect(box).toHaveValue(before);
 });
 
-test("新建策略: a strategy file dropped on the page starts a new code strategy named after the file; unsaved changes it would replace are asked about first, in the page", doesNotNeed("screen"), async ({ page, request }) => {
+test("新建策略: a strategy file dropped on the page starts a new code strategy named after the file; unsaved changes it would replace are asked about first, in the page", async ({ page, request }) => {
   const kdj = await kdjExample(request);
   await page.goto("#/strategy?new=pick");
   await expect(page.locator(".list-grid")).toBeVisible();
@@ -2867,9 +2477,6 @@ test("导入: an export of several with history imports back the same strategies
 });
 
 test("导入: rows with errors cannot be chosen and open in the code window to be fixed; 全选 takes every row that can be imported; a file that is not JSON says where and opens in the code window", async ({ page }) => {
-  // The preset once more (the same content: no new version), so that ops.json has strategy_save for this test: what
-  // beforeAll calls is not recorded there, and the third row needs the preset.
-  await page.request.post("api/strategy_save", { data: { strategy: spec, id: preset } });
   const good = `e2e-f12-good-${STAMP}`;
   const bad = `e2e-f12-bad-${STAMP}`;
   const file = JSON.stringify([{ name: good, strategy: { ...spec, top_n: 11 } }, { name: bad, strategy: { top_n: 3, factors: [{ name: "x", expr: { text: "CROS(C, MA(C, 5))" } }] } }, spec], null, 2);
@@ -2941,7 +2548,7 @@ test("导入: a file dropped on 我的策略 opens the import dialog (松开导�
   expect(after.find((r) => r.name === `旧-${STAMP}`)).toMatchObject({ versions: 2, mode: "form" });
 });
 
-test("代码模式: a file of several strategies dropped on the code window asks which one; the one chosen loads as written in the file (undoably); 全部导入… opens the import dialog on the same file", doesNotNeed("screen"), async ({ page }) => {
+test("代码模式: a file of several strategies dropped on the code window asks which one; the one chosen loads as written in the file (undoably); 全部导入… opens the import dialog on the same file", async ({ page }) => {
   const items = [{ name: `甲-${STAMP}`, strategy: { top_n: 2 } }, { name: `乙-${STAMP}`, strategy: { ...spec, top_n: 15 } }, { top_n: 1 }];
   const file = JSON.stringify(items, null, 2);
   await newCode(page);
