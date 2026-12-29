@@ -232,7 +232,7 @@ const TEXTS: [(&str, &str, Unit, Category, &str); 36] = [
 ];
 
 /// Why each planned field is unavailable.
-const PLANNED_TEXT: [(&str, &str); 1] = [("turn", "换手率要等 BaoStock 数据正式合并以后才有，现在还不能用")];
+const PLANNED_TEXT: [(&str, &str); 1] = [("turn", "换手率还不能用在条件和公式里，以后的版本会加上")];
 
 /// Empty until the BaoStock merge (S2.4b) fills daily_status.
 const NEEDS_MERGE: [&str; 3] = ["st", "st_known", "turn"];

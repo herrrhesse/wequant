@@ -1,7 +1,7 @@
 //! The App's job queue (wequant/service/queue.py): a long operation started with jobs start runs here, on a thread of
-//! its own, one at a time in the order they came. A data update takes minutes and history hours, so the update goes
-//! first: history that is being added is stopped, waits as a queued job again and then goes on by itself, unless
-//! another program's login ended the update.
+//! its own, one at a time in the order they came. A data update or a backtest takes minutes and history hours, so these
+//! go first: history that is being added is stopped, waits as a queued job again and then goes on by itself, unless
+//! another program's login ended an update.
 //!
 //! A job works on the data root that was in use when it was started, also once another one is chosen; where the data
 //! itself gets another place, its jobs go along ([`Queue::go_on_at`]). Each change goes to the listener of
@@ -38,7 +38,7 @@ pub use info::job_info;
 pub(crate) use progress::interrupted;
 pub use progress::{Committing, Progress};
 pub use record::{End, Job};
-use record::{KEPT, Records};
+use record::{KEPT, Records, goes_first};
 
 use crate::error::not_written;
 use crate::files::{NotWritten, failure};
@@ -62,9 +62,6 @@ const COMMIT: Duration = Duration::from_secs(60);
 const TRIES: usize = 10;
 const PAUSE: Duration = Duration::from_millis(50);
 
-/// The kind of job that history gives way to.
-const GOES_FIRST: &str = "data_update";
-
 /// The operation a kind of job runs; None for one the App does not do yet.
 pub(crate) type Find = fn(&str) -> Option<&'static Operation>;
 
@@ -84,7 +81,7 @@ pub struct Queue {
 /// What the queue holds in memory.
 #[derive(Default)]
 struct Live {
-    /// The jobs not finished, in the order they start or go on; the running one is first, or behind the updates that it
+    /// The jobs not finished, in the order they start or go on; the running one is first, or behind the ones that it
     /// gives way to.
     jobs: Vec<Entry>,
     /// Held while there are any, and between them for an operation.
@@ -139,7 +136,7 @@ impl Drop for Between {
 enum Stop {
     Cancelled,
     Closing,
-    /// An update goes first; the job goes on after it.
+    /// Another goes first; the job goes on after it.
     GivesWay,
 }
 
@@ -550,9 +547,14 @@ impl Queue {
         Some(started)
     }
 
-    /// Asks job id to stop, if it is one of this process's and nobody has, or only for an update to go first; one that
+    /// Asks job id to stop, if it is one of this process's and nobody has, or only for another to go first; one that
     /// has not started ends at once.
     fn stop(&self, live: &mut Live, id: i64, why: Stop) {
+        let first = live
+            .jobs
+            .first()
+            .map(|entry| entry.job.kind.clone())
+            .unwrap_or_default();
         let asked = |entry: &Entry| entry.stop.is_some_and(|stop| stop != Stop::GivesWay);
         let Some(entry) = live.entry(id).filter(|entry| !asked(entry)) else {
             return;
@@ -562,14 +564,14 @@ impl Queue {
             return self.end(live, id, End::Cancelled, None);
         }
         match why {
-            Stop::GivesWay => entry.job.gives_way(),
+            Stop::GivesWay => entry.job.gives_way(&first),
             _ => entry.job.at("cancelling", entry.job.fraction, Params::new()),
         }
         let info = job_info(&entry.job);
         live.news.push(info);
     }
 
-    /// Job id, stopped for an update, waits in its place behind that.
+    /// Job id, stopped for another, waits in its place behind that.
     fn wait_again(&self, entry: &mut Entry) {
         entry.stop = None;
         entry.before = entry.job.fraction;
@@ -723,13 +725,13 @@ impl Live {
         jobs
     }
 
-    /// Where a new job goes: an update before the first job that gives way to it, any other last.
+    /// Where a new job goes: before the first job that gives way to its kind, else last.
     fn place(&self, kind: &str) -> usize {
         let first = self.jobs.iter().position(|entry| entry.job.adds_history());
-        first.filter(|_| kind == GOES_FIRST).unwrap_or(self.jobs.len())
+        first.filter(|_| goes_first(kind)).unwrap_or(self.jobs.len())
     }
 
-    /// The queued jobs that give way to an update.
+    /// The queued jobs that give way.
     fn waiting(&self) -> Vec<i64> {
         let jobs = self.jobs.iter().map(|entry| &entry.job);
         let waiting = jobs.filter(|job| job.state == JobState::Queued && job.adds_history());

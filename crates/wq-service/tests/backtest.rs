@@ -340,6 +340,53 @@ fn simulated_holdings_are_those_of_the_backtest_to_that_day() {
     assert_eq!(detail(&refused).1, &json!(["simulate", "start"]));
 }
 
+/// 2026-04-15 is a Wednesday: whom the strategy would not choose that day stays until a Friday leaves it out.
+#[test]
+fn only_a_rebalance_day_sells_whom_the_strategy_no_longer_chooses() {
+    let app = App::on(&market("2026-01-05", 80, 60, 11), "backtest-rebalance-days");
+    let mut strategy = ruled();
+    (strategy["period"], strategy["every"]) = (json!("week"), json!(1));
+    for (day, rebalances, next, expected) in [
+        ("2026-04-15", false, "2026-04-17", json!(["keep", null])),
+        ("2026-04-17", true, "2026-04-24", json!(["sell", "rebalance"])),
+    ] {
+        let screened = app.ask("screen", json!({"strategy": strategy, "date": day, "simulate": {}}));
+        let holdings = &screened["holdings"];
+        assert_eq!(holdings["rebalance_day"], rebalances, "{day}");
+        assert_eq!(
+            holdings["next_rebalance"],
+            json!({"date": next, "source": "stored"}),
+            "{day}"
+        );
+        let targets = list(&screened, "rows").iter().filter(|row| row["role"] == "target");
+        let targets: Vec<_> = targets.map(|row| &row["code"]).collect();
+        let left_out = list(holdings, "rows")
+            .iter()
+            .filter(|row| !targets.contains(&&row["code"]));
+        let told: Vec<Value> = left_out.map(|row| json!([row["action"], row["cause"]])).collect();
+        assert!(
+            !told.is_empty() && told.iter().all(|told| *told == expected),
+            "{day}: {told:?}"
+        );
+    }
+}
+
+/// Also every third day, whichever day the simulation would start on by itself.
+#[test]
+fn the_holdings_rebalance_on_the_days_that_the_schedule_names() {
+    let app = App::on(&market("2025-01-06", 260, 20, 5), "backtest-same-schedule");
+    for every in [3, 7] {
+        let mut strategy = ruled();
+        strategy["every"] = json!(every);
+        let schedule = app.ask("strategy_schedule", json!({"strategy": strategy, "count": 2}));
+        let screened = app.ask("screen", json!({"strategy": strategy, "simulate": {}}));
+        let (named, holdings) = (&schedule["days"], &screened["holdings"]);
+        let today = named[0]["date"] == screened["date"];
+        assert_eq!(holdings["rebalance_day"], today, "every {every}");
+        assert_eq!(holdings["next_rebalance"], named[usize::from(today)], "every {every}");
+    }
+}
+
 /// Every stock a run decided about on a day, explained from the run: as the run's own page has it.
 #[test]
 fn an_explanation_of_a_run_says_what_the_run_did() {

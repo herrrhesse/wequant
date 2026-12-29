@@ -950,10 +950,14 @@ static EXTENDS: Operation = operation("data_extend", |_, context| {
     Ok("{}".into())
 });
 
-/// An update that goes on until it is stopped.
-static UPDATES: Operation = operation("data_update", |_, context| {
+/// An update, a backtest and one that is computed again, each going on until it is stopped.
+static UPDATES: Operation = operation("data_update", waits);
+static BACKTESTS: Operation = operation("backtest", waits);
+static RERUNS: Operation = operation("runs_rerun", waits);
+
+fn waits(_: JsonValue, context: &Context) -> Result<String, ErrorBody> {
     context.progress.wait(Duration::from_secs(60)).map(|()| "{}".into())
-});
+}
 
 fn runs_of(root: &Path) -> usize {
     root.read_dir().unwrap().count()
@@ -1011,10 +1015,31 @@ fn history_gives_way_to_an_update_and_goes_on_after_it_where_it_was() {
     let waiting = serde_json::to_value(waiting).unwrap();
     assert_eq!(
         (&waiting["params"], &waiting["eta_seconds"]),
-        (&json!({"what": "扩大"}), &Value::Null)
+        (&json!({"first": "更新到今天", "what": "扩大"}), &Value::Null)
     );
     let ends = [update, id].map(|id| show(&app, id)["ended_at"].as_str().unwrap().to_string());
     assert!(ends.is_sorted(), "{ends:?}");
+}
+
+/// An update asked for later runs after it, and the history last.
+#[test]
+fn history_gives_way_to_a_backtest_as_to_an_update() {
+    for (operation, way) in [
+        (&BACKTESTS, "先回测，做完接着扩大"),
+        (&RERUNS, "先重新回测，做完接着扩大"),
+    ] {
+        let (_base, app, history) = adding_history(&format!("jobs-way-{}", operation.name));
+        let backtest = submit(&app, operation);
+        until(&app, history, |job| job["state"] == "queued");
+        let update = submit(&app, &UPDATES);
+        assert_eq!(show(&app, history)["text"], way);
+        let jobs: Vec<i64> = listed(&app).into_iter().map(|(id, ..)| id).collect();
+        assert_eq!(jobs, [backtest, update, history]);
+        for first in [backtest, update] {
+            cancel(&app, first);
+        }
+        assert_eq!(ended(&app, history)["state"], "succeeded");
+    }
 }
 
 #[test]

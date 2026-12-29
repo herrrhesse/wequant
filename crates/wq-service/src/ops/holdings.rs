@@ -7,22 +7,25 @@ use wq_core::backtest::Backtest;
 use wq_core::backtest::book::{Check, Held};
 use wq_core::backtest::engine::Outcome;
 use wq_core::expr::Value;
-use wq_core::strategy::{Choice, Strategy, Way};
+use wq_core::strategy::{Choice, Strategy, Way, decision_rows};
 use wq_store::Store;
 use wq_store::date::iso;
 
 use super::anomalies::choice;
 use super::backtest::{Play, located_at};
 use super::data::day_of;
+use super::known_days::{self, published};
 use super::panel::finite;
+use super::schedule;
 use super::screen::Names;
 use super::strategies::refused;
 use crate::json::{JsonValue, form_of};
-use crate::models::{HoldingAction, HoldingRow, Holdings, Keep, RuleCheck, SimulateSpec};
+use crate::models::{HoldingAction, HoldingRow, Holdings, Keep, RuleCheck, ScheduledDay, SimulateSpec};
 use crate::operations::Answer;
 use crate::types::Loc;
 
-/// Trading days a simulation starts before the screen's day by default.
+/// Trading days a simulation starts before the screen's day by default, or earlier, on a rebalance day: a backtest
+/// counts them from its start, which must not move with the screen's day.
 const YEAR: usize = 242;
 
 /// A strategy's backtest played to a day's close.
@@ -32,6 +35,8 @@ pub struct Simulation {
     /// The stocks by column.
     codes: Vec<String>,
     pub outcome: Outcome,
+    /// The rebalance days from its last day on, two at most.
+    rebalances: Vec<ScheduledDay>,
 }
 
 impl Simulation {
@@ -44,11 +49,9 @@ impl Simulation {
         (at, way): (&str, Way),
     ) -> Answer<Simulation> {
         let calendar = store.calendar();
-        let row = calendar.partition_point(|&before| before < day);
-        let first = strategy.anchor.map_or(calendar[0], |anchor| anchor.0);
         let start = match &spec.start {
             Some(start) => JsonValue::of(start),
-            None => JsonValue::String(iso(calendar[row.saturating_sub(YEAR)].max(first))),
+            None => JsonValue::String(iso(a_year_before(strategy, calendar, day))),
         };
         let text = |text: String| Value::Str(text);
         let form = Value::Dict(vec![
@@ -73,22 +76,29 @@ impl Simulation {
 
     /// Plays a backtest to its end.
     pub fn played(play: &Play, way: Way) -> Answer<Simulation> {
+        let published = published(play.home)?;
         play.with(way, |ready| {
             let days = ready.days.dates();
+            let (start, end) = (days[0], days[days.len() - 1]);
+            let known = known_days::from(start, play.store, published.as_ref());
             Ok(Simulation {
-                start: days[0],
-                end: days[days.len() - 1],
+                start,
+                end,
                 codes: ready.days.codes().to_vec(),
                 outcome: ready.play(&mut |_| (way.go_on)(1.0))?,
+                rebalances: schedule::next(&play.backtest.strategy, known, end, 2),
             })
         })
     }
 
-    /// The holdings at the day's close, and what the rules and the day's choice make of each.
+    /// The holdings at the day's close, and what the rules make of each, and the day's choice if it is a rebalance day:
+    /// that leaves one without a bar alone.
     pub fn told(&self, strategy: &Strategy, names: &Names, choice: &Choice) -> Holdings {
         let equity = self.outcome.ledger.daily.last().expect("the base day").equity;
+        let last = day_of(self.end);
+        let rebalance_day = self.rebalances.first().is_some_and(|day| day.date == last);
         let row = |held: Held| {
-            let leaves = !choice.target[held.col];
+            let leaves = rebalance_day && !choice.target[held.col] && held.close.is_some();
             let code = &self.codes[held.col];
             HoldingRow {
                 name: names.get(code).cloned().flatten(),
@@ -115,6 +125,8 @@ impl Simulation {
         Holdings {
             simulated_from: day_of(self.start),
             note: format!("模拟持仓：从 {start} 起按这个策略回测到 {end} 得到的持仓，不是你的实际持仓"),
+            rebalance_day,
+            next_rebalance: self.rebalances.iter().find(|day| day.date != last).cloned(),
             rows: self.outcome.holdings().into_iter().map(row).collect(),
         }
     }
@@ -132,6 +144,17 @@ impl Simulation {
         let checks = col.map(|col| self.outcome.checks(strategy, col));
         checks.into_iter().flatten().map(check).collect()
     }
+}
+
+/// The last rebalance day a year or more before day, of the days its schedule counts; else the first of these.
+fn a_year_before(strategy: &Strategy, calendar: &[i32], day: i32) -> i32 {
+    let first = strategy
+        .anchor
+        .map_or(0, |anchor| calendar.partition_point(|&day| day < anchor.0));
+    let days = &calendar[first..];
+    let latest = days.partition_point(|&before| before < day).saturating_sub(YEAR);
+    let rows = decision_rows(days, 0, latest + 1, strategy.period, &strategy.every);
+    days[*rows.last().expect("the first day is one")]
 }
 
 /// Where a request has what is at loc in the simulation's backtest: its own fields under simulate, the end being the
