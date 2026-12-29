@@ -68,7 +68,8 @@ function parseArgs(argv) {
   return { wq: get("--wq"), home: get("--home"), exports: get("--exports"), imports: get("--imports"), port: Number(get("--port")), dist: get("--static"), extra };
 }
 
-/** `wq serve-stdin`: ask(name, request) resolves to the HTTP answer of an operation, whichever is answered first;
+/** `wq serve-stdin`: ask(name, request, res) resolves to the HTTP answer of an operation, whichever is answered first; wq
+ * is told when the page closes res before that, as the App is when its page does not wait for an answer any more;
  * close() is the App's window closing, after which wq stops its jobs and ends; kill() is a power cut, or sends wq another
  * signal, and is false once there is no wq. Once wq has ended,
  * every question not answered, and every later one, is answered 500 with how it ended. */
@@ -98,12 +99,15 @@ function serveStdin(cfg) {
     waiting.delete(id);
   });
   return {
-    ask: (name, request) =>
+    ask: (name, request, res) =>
       new Promise((ok) => {
         if (ended !== null) return ok(broken(ended));
         const id = ++asked;
         waiting.set(id, ok);
         child.stdin.write(`${JSON.stringify({ id, name, body: request })}\n`);
+        res?.on("close", () => {
+          if (waiting.has(id) && ended === null) child.stdin.write(`${JSON.stringify({ unwanted: id })}\n`);
+        });
       }),
     close: () => child.stdin.end(),
     kill: (signal = "SIGKILL") => child.kill(signal),
@@ -219,7 +223,7 @@ export function bridge(cfg) {
     req.on("data", (b) => chunks.push(b));
     req.on("end", async () => {
       if (kept) return keepUpload(res, cfg.imports, upload[1], Buffer.concat(chunks));
-      const { status, body } = await wq.ask(name, Buffer.concat(chunks).toString("utf8"));
+      const { status, body } = await wq.ask(name, Buffer.concat(chunks).toString("utf8"), res);
       send(res, status, body, name);
     });
   });

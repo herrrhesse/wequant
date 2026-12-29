@@ -3,18 +3,23 @@
 import { Stock } from "../../components/Stock";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useMemo, useState } from "react";
-import { commandOf, useCall, useCallMutation, type Request } from "../../api/client";
+import { commandOf, useCall, useCallMutation, type Request, type Result } from "../../api/client";
+import { useAppBackend } from "../../api/app";
+import { current, newest, useJobs, useJustEnded, useOwnJob } from "../../api/jobs";
+import { jobView } from "../../api/jobstate";
 import type { OrderRow, RunDetail } from "../../api/types.gen";
 import { Problem, ReadFailed } from "../../components/Problem";
 import { Card } from "../../components/Card";
 import { Command } from "../../components/Command";
+import { JobBar } from "../../components/JobBar";
+import { StopJob } from "../../components/StopJob";
 import { cssVar, EChart, type ChartOption } from "../../components/EChart";
 import { VirtualTable } from "../../components/VirtualTable";
 import { WarningText } from "../../components/WarningText";
 import { localTime } from "../../format";
 import { useRunningSeconds } from "../../hooks";
 import { t } from "../../i18n";
-import { lb } from "../../labels";
+import { lb, useLabels } from "../../labels";
 import { href } from "../../router";
 import { useUi } from "../../ui";
 import { sameSettings } from "../../runs/again";
@@ -22,8 +27,10 @@ import { noRerun, type NoRerun } from "../../runs/records";
 import { around, metricShown, percent, shares } from "../../runs/display";
 import { ChainView } from "../../components/ChainView";
 import { named } from "../../runs/compare";
-import { AnomalyTable } from "./shared";
+import { AnomalyTable, failure } from "./shared";
 import { useScopes } from "../../components/IndexSeg";
+
+type RerunResult = Result<"runs_rerun">;
 
 const r = t.runs;
 const pct = (v: number | null | undefined) => (typeof v === "number" ? percent(v) : t.common.none);
@@ -623,7 +630,9 @@ function RunExplain({ id, date, code }: { id: string; date: string; code: string
 /** 重跑核对, or, for a run that cannot be, why, and a new run with the same settings; onStarted: its job. */
 export function Rerun({ run, onStarted }: { run: RunDetail; onStarted: (job: number) => void }) {
   const why = noRerun(run);
-  return why ? <Again run={run} why={why} onStarted={onStarted} /> : <Check id={run.id} />;
+  const app = useAppBackend();
+  if (why) return <Again run={run} why={why} onStarted={onStarted} />;
+  return app === null ? null : app ? <Check id={run.id} /> : <CheckAtOnce id={run.id} />;
 }
 
 function Again({ run, why, onStarted }: { run: RunDetail; why: NoRerun; onStarted: (job: number) => void }) {
@@ -646,39 +655,78 @@ function Again({ run, why, onStarted }: { run: RunDetail; why: NoRerun; onStarte
   );
 }
 
+/** The check as a job, which goes on while the user is elsewhere: it is found again in the list while it runs, and once it
+ * has ended until WeQuant is closed. */
 function Check({ id }: { id: string }) {
-  const ui = useUi();
+  const L = useLabels();
+  const { here, mine } = useJobs();
+  const justEnded = useJustEnded();
+  const begin = useCallMutation("jobs_start", ["jobs_list"]);
+  const own = mine.filter((j) => j.kind === "runs_rerun" && j.request.id === id);
+  const found = current(own) ?? newest(own.filter(justEnded), "runs_rerun");
+  const job = useOwnJob(begin.data ?? null, found?.id ?? null, here);
+  const active = jobView(job).active;
+  const result = useCall("jobs_result", job?.state === "succeeded" ? { id: job.id } : null);
+  return (
+    <Card title={r.rerun} command={commandOf("runs_rerun", { id })}>
+      <span className="note">{r.rerunNote}</span>
+      {job && active ? (
+        <JobBar job={job} label={r.rerunning}>
+          <StopJob key={job.id} job={job} label="取消" className="btn sm soft" />
+        </JobBar>
+      ) : (
+        <div className="cond-row">
+          <button type="button" className="cmd" disabled={begin.isPending} onClick={() => begin.mutate({ kind: "runs_rerun", request: { id } })}>
+            {r.rerunButton}
+          </button>
+        </div>
+      )}
+      {begin.isError && <Problem error={begin.error} />}
+      {!begin.isError && job?.state === "cancelled" && <span className="small sub">{L.stage(job.stage, job.params)}</span>}
+      {!begin.isError && job?.state === "failed" && <span className="small">{r.rerunFailed(failure(L, job))}</span>}
+      {!begin.isError && result.isError && <Problem error={result.error} />}
+      {!begin.isError && result.data && <Compared result={result.data as unknown as RerunResult} />}
+    </Card>
+  );
+}
+
+/** The Python version's: the operation itself, which answers once the run is computed. */
+function CheckAtOnce({ id }: { id: string }) {
   const rerun = useCallMutation("runs_rerun");
   const seconds = useRunningSeconds(rerun.isPending);
-  const result = rerun.data;
   return (
     <Card title={r.rerun} command={commandOf("runs_rerun", { id })}>
       <span className="note">{r.rerunNote}</span>
       <div className="cond-row">
         <button type="button" className="cmd" disabled={rerun.isPending} onClick={() => rerun.mutate({ id })}>
-          {rerun.isPending ? r.rerunning(seconds) : r.rerunButton}
+          {rerun.isPending ? r.rerunningFor(seconds) : r.rerunButton}
         </button>
       </div>
       {rerun.error && <Problem error={rerun.error} />}
-      {result && (
-        <div data-testid="rerun">
-          <p className={result.identical ? "lead" : "approx-note"}>{result.identical ? r.identical : r.different(Object.keys(result.differences).length)}</p>
-          {/* The backend's details are technical English: developer mode only. */}
-          {ui.dev &&
-            Object.entries(result.differences).map(([file, what]) => (
-              <div key={file} className="note mono">
-                {file}: {what}
-              </div>
-            ))}
-          {ui.dev &&
-            result.notes.map((n) => (
-              <div key={n} className="note mono">
-                {n}
-              </div>
-            ))}
-        </div>
-      )}
+      {rerun.data && <Compared result={rerun.data} />}
     </Card>
+  );
+}
+
+function Compared({ result }: { result: RerunResult }) {
+  const ui = useUi();
+  return (
+    <div data-testid="rerun">
+      <p className={result.identical ? "lead" : "approx-note"}>{result.identical ? r.identical : r.different(Object.keys(result.differences).length)}</p>
+      {/* The backend's details are technical English: developer mode only. */}
+      {ui.dev &&
+        Object.entries(result.differences).map(([file, what]) => (
+          <div key={file} className="note mono">
+            {file}: {what}
+          </div>
+        ))}
+      {ui.dev &&
+        result.notes.map((n) => (
+          <div key={n} className="note mono">
+            {n}
+          </div>
+        ))}
+    </div>
   );
 }
 

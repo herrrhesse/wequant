@@ -1,7 +1,7 @@
 //! WeQuant's desktop app (plan P6): one window over the React frontend (frontend/dist, or the Vite dev server in
-//! `cargo tauri dev`), one IPC command for the operations (`op`) and one for a text the page saves (`save_text`), one
-//! event for job progress (`wq:job`), the native open and save dialogs (exports, imports, the data folder), the
-//! updater, which the page drives with `update_check`, `update_download` (progress as `wq:update`) and
+//! `cargo tauri dev`), one IPC command for the operations (`op`), one that gives an answer up (`op_unwanted`) and
+//! one for a text the page saves (`save_text`), one event for job progress (`wq:job`), the native open and save dialogs
+//! (exports, imports, the data folder), the updater, which the page drives with `update_check`, `update_download` (progress as `wq:update`) and
 //! `update_install`, and a question before the window closes on background jobs. No network port is opened.
 
 pub mod closing;
@@ -27,8 +27,10 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::Found::default())
+        .manage(ops::Calls::default())
         .invoke_handler(tauri::generate_handler![
             ops::op,
+            ops::op_unwanted,
             files::save_text,
             updates::update_check,
             updates::update_download,
