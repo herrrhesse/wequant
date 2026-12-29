@@ -52,6 +52,14 @@ pub struct Section {
 }
 
 impl Section {
+    /// The same decisions, their rows counted from first on: those of a panel that starts there.
+    pub fn from_row(mut self, first: usize) -> Section {
+        for row in &mut self.rows {
+            *row -= first;
+        }
+        self
+    }
+
     /// The scored columns of decision row i, best rank first.
     pub fn ranked(&self, i: usize) -> Vec<usize> {
         let scored = self.scored.row(i).iter().filter(|&&s| s).count();

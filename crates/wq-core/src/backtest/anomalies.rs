@@ -1,8 +1,193 @@
-//! What a run's uses of anomalous data come to (wequant/backtest/anomalies.py, anomaly_params).
+//! Which anomalous data a run or a screen used, and what that comes to (wequant/backtest/anomalies.py): read by a
+//! decision's signals, traded on, or valued on. A decision counts by its own stock's cells; a ranking reads the other
+//! stocks' too, which is not tracked.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use wq_store::date::iso;
+use wq_store::issue_kinds::Anomaly;
+
+use crate::expr::{Expr, Value, fields, lookback};
+use crate::panel::{AnomalyCell, Panel, PanelError};
 use crate::record::Use;
+use crate::strategy::compile::Roots;
+use crate::strategy::{Choice, Section, SelectError, Strategy};
+use crate::warning::Warning;
+
+const PRICES: [&str; 5] = ["open", "high", "low", "close", "preclose"];
+const LIMIT_PRICES: [&str; 2] = ["limit_up_price", "limit_down_price"];
+const LIMITS: [&str; 4] = ["limit_up", "limit_down", "limit_locked", "limit_known"];
+
+/// A decision with a consequence: its row on the panel, the stock's column, and what was decided.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Decided {
+    pub row: usize,
+    pub col: usize,
+    /// buy, keep or sell of a run; target, backup or candidate of a screen.
+    pub decision: &'static str,
+}
+
+/// The scored stocks of a screen, each by its role.
+pub fn screened(section: &Section, choices: &[Choice]) -> Vec<Decided> {
+    let scored = section.scored.indexed_iter().filter(|&(_, &scored)| scored);
+    let decided = scored.map(|((i, col), _)| Decided {
+        row: section.rows[i],
+        col,
+        decision: match (choices[i].target[col], choices[i].backup[col]) {
+            (true, _) => "target",
+            (_, true) => "backup",
+            _ => "candidate",
+        },
+    });
+    decided.collect()
+}
+
+/// The cells the signals of some decisions read, by day, stock, the cell's day and kind: a cell counts when the window
+/// of one of the strategy's expressions holds it and the expression reads what it taints. The panel has every day the
+/// signals read. A window counts bars, so one that skips missing values reaches further than told here.
+pub fn signal_uses(strategy: &Strategy, panel: &Panel, decided: &[Decided]) -> Result<Vec<Use>, SelectError> {
+    let mut cells: HashMap<usize, Vec<&AnomalyCell>> = HashMap::new();
+    for cell in used_cells(panel)? {
+        cells.entry(cell.col).or_default().push(cell);
+    }
+    let cols: BTreeSet<usize> = decided
+        .iter()
+        .map(|one| one.col)
+        .filter(|col| cells.contains_key(col))
+        .collect();
+    let cols: Vec<usize> = cols.into_iter().collect();
+    if cols.is_empty() {
+        return Ok(Vec::new());
+    }
+    let roots = Roots::of(strategy)?;
+    let roots: Vec<Reads> = roots
+        .all()
+        .iter()
+        .filter(|(name, _)| *name != "pool")
+        .map(Reads::of)
+        .collect();
+    let few = panel.stocks(&cols)?;
+    let bars = Bars::of(&few)?;
+    let mut found = Vec::new();
+    for one in decided {
+        let Ok(at) = cols.binary_search(&one.col) else {
+            continue;
+        };
+        for cell in cells[&one.col].iter().filter(|cell| cell.row <= one.row) {
+            let window = Window {
+                last: bars.until(one.row, at),
+                cell: bars.until(cell.row, at),
+                before: cell.row.checked_sub(1).map_or(0, |row| bars.until(row, at)),
+            };
+            let Some(root) = roots.iter().find(|root| root.reads(cell.class, &window)) else {
+                continue;
+            };
+            found.push(Use {
+                root: Some((*root.name).into()),
+                full_history: Some(root.reach.is_none()),
+                decision: Some(one.decision.into()),
+                ..a_use(one.row, "signal", cell)
+            });
+        }
+    }
+    found.sort_by(|a, b| (a.row, a.col, a.anomaly_date, &a.kind).cmp(&(b.row, b.col, b.anomaly_date, &b.kind)));
+    Ok(found)
+}
+
+/// The anomalous cells whose values are read as they are.
+fn used_cells<'p>(panel: &'p Panel) -> Result<impl Iterator<Item = &'p AnomalyCell>, PanelError> {
+    Ok(panel.anomalies()?.iter().filter(|cell| !cell.excluded))
+}
+
+fn a_use(row: usize, channel: &'static str, cell: &AnomalyCell) -> Use {
+    Use {
+        row,
+        col: cell.col,
+        channel: channel.into(),
+        anomaly_date: cell.date,
+        kind: cell.kind.as_str().into(),
+        class: cell.class.name().into(),
+        level: cell.level.name().expect("an anomaly has a level").into(),
+        root: None,
+        full_history: None,
+        decision: None,
+        order_status: None,
+        seq: 0,
+        value: None,
+        share: None,
+    }
+}
+
+/// How many bars each stock has up to each day.
+struct Bars(Vec<Vec<usize>>);
+
+impl Bars {
+    fn of(panel: &Panel) -> Result<Bars, PanelError> {
+        let traded = panel.traded()?;
+        let counted = |col: usize| {
+            let bars = traded.column(col).iter().scan(0, |bars, &bar| {
+                *bars += usize::from(bar);
+                Some(*bars)
+            });
+            bars.collect()
+        };
+        Ok(Bars((0..traded.cols()).map(counted).collect()))
+    }
+
+    fn until(&self, row: usize, col: usize) -> usize {
+        self.0[col][row]
+    }
+}
+
+/// A stock's bars up to a decision, up to an anomalous day, and before that day.
+struct Window {
+    last: usize,
+    cell: usize,
+    before: usize,
+}
+
+/// What one expression of a strategy reads.
+struct Reads<'e> {
+    name: &'e str,
+    /// Bars back; None for the whole history.
+    reach: Option<usize>,
+    prices: bool,
+    volume: bool,
+    limits: bool,
+    adjusted: bool,
+    any: bool,
+}
+
+impl<'e> Reads<'e> {
+    fn of((name, expr): &(&'e str, &Expr)) -> Reads<'e> {
+        let read = fields(expr);
+        let reads = |names: &[&str]| read.iter().any(|field| names.contains(&field.as_str()));
+        let adjusted = read.iter().any(|field| field.starts_with("adj_"));
+        Reads {
+            name,
+            reach: lookback(expr).map(|bars| usize::try_from(bars).unwrap_or(usize::MAX)),
+            prices: adjusted || reads(&PRICES) || reads(&LIMIT_PRICES) || reads(&LIMITS),
+            volume: reads(&["volume", "amount"]),
+            limits: reads(&LIMIT_PRICES) || reads(&LIMITS),
+            adjusted: adjusted || reads(&["factor"]),
+            any: !read.is_empty(),
+        }
+    }
+
+    fn reads(&self, class: Anomaly, window: &Window) -> bool {
+        let first = self.reach.map_or(1, |reach| window.last.saturating_sub(reach).max(1));
+        let holds = window.cell >= first;
+        match class {
+            Anomaly::Price => self.prices && holds,
+            Anomaly::Volume => self.volume && holds,
+            Anomaly::Limits => self.limits && holds,
+            Anomaly::Bar | Anomaly::Status => self.any && holds,
+            // it moves what lies before it against what lies after
+            Anomaly::Adjustment => self.adjusted && window.before >= first && window.last > window.before,
+            Anomaly::Gap => false,
+        }
+    }
+}
 
 /// How much anomalous data a run used. A cell is a stock's day with a kind of anomaly.
 #[derive(Clone, Debug, PartialEq)]
@@ -43,6 +228,53 @@ pub fn used<'u>(uses: &'u [Use], excluded: &[&str]) -> Used<'u> {
         largest: shares.max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1))),
         unavoidable: uses.iter().filter(|used| excluded.contains(&&*used.level)).count(),
     }
+}
+
+/// The warning that a run or a screen used anomalous data; None without a use. The uses' rows are days of dates.
+pub fn data_anomaly(uses: &[Use], excluded: &[&str], dates: &[i32]) -> Option<Warning> {
+    if uses.is_empty() {
+        return None;
+    }
+    let found = used(uses, excluded);
+    let level = |name: &str| found.levels.get(name).copied().unwrap_or(0);
+    let (error, suspicious, notice) = (level("error"), level("suspicious"), level("notice"));
+    let held = found.largest.map(|(share, row)| (share, iso(dates[row])));
+    let unavoidable = (!excluded.is_empty()).then_some(found.unavoidable);
+    let mut text = format!(
+        "{} codes, {} anomalous cells used ({error} error, {suspicious} suspicious, {notice} notice): {} decisions \
+         read them in signal windows, {} orders on them, ",
+        found.codes, found.cells, found.decisions, found.fills
+    );
+    text += &match &held {
+        None => "no holding valued on them".to_string(),
+        Some((share, day)) => format!("holdings on them peaked at {:.1}% of equity on {day}", share * 100.0),
+    };
+    if let Some(uses) = unavoidable {
+        text += &format!("; {uses} uses of excluded levels no missing day removes");
+    }
+    let count = |name: &str, n: usize| (name.to_string(), Value::Int(n as i64));
+    let (share, day) = held.map_or((Value::Null, Value::Null), |(share, day)| {
+        (Value::Float(share), Value::Str(day))
+    });
+    Some(Warning {
+        code: "data_anomaly",
+        text,
+        params: vec![
+            count("codes", found.codes),
+            count("cells", found.cells),
+            count("error_cells", error),
+            count("suspicious_cells", suspicious),
+            count("notice_cells", notice),
+            count("decisions", found.decisions),
+            count("fills", found.fills),
+            ("max_share".into(), share),
+            ("max_share_day".into(), day),
+            (
+                "unavoidable".into(),
+                unavoidable.map_or(Value::Null, |n| Value::Int(n as i64)),
+            ),
+        ],
+    })
 }
 
 /// How often each name comes.

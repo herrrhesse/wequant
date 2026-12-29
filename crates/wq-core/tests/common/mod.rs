@@ -2,6 +2,7 @@
 
 #![allow(dead_code)] // each test file uses part of it
 
+pub mod home;
 pub mod market;
 pub mod section;
 
@@ -113,6 +114,18 @@ pub fn decode(tokens: &Json) -> Value {
     done.expect("the tokens hold a whole value")
 }
 
+/// A form written as JSON.
+pub fn value(json: &Json) -> Value {
+    match json {
+        Json::Null => Value::Null,
+        Json::Bool(b) => Value::Bool(*b),
+        Json::Number(n) => n.as_i64().map_or_else(|| Value::Float(n.as_f64().unwrap()), Value::Int),
+        Json::String(text) => Value::Str(text.clone()),
+        Json::Array(items) => Value::List(items.iter().map(value).collect()),
+        Json::Object(items) => Value::Dict(items.iter().map(|(key, item)| (key.clone(), value(item))).collect()),
+    }
+}
+
 /// Python's value of a decoded JSON again, to compare with what Rust holds (NaN equal to NaN).
 pub fn same(a: &Value, b: &Value) -> bool {
     match (a, b) {
@@ -141,6 +154,13 @@ pub struct Scratch(pub PathBuf);
 
 impl Scratch {
     pub fn of(data: &Path, name: &str) -> Scratch {
+        let scratch = Scratch::empty(name);
+        copy_dir(data, &scratch.0);
+        scratch
+    }
+
+    /// A folder of the test's own, not made yet.
+    pub fn empty(name: &str) -> Scratch {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -148,7 +168,6 @@ impl Scratch {
         static MADE: AtomicU64 = AtomicU64::new(0);
         let n = MADE.fetch_add(1, Ordering::Relaxed); // two threads may read the same nanosecond
         let to = std::env::temp_dir().join(format!("wq-core-{name}-{}-{nanos}-{n}", std::process::id()));
-        copy_dir(data, &to);
         Scratch(to)
     }
 }
