@@ -8,6 +8,7 @@ use wq_data::build::Before;
 use wq_store::relocate::{copy_of, obstacle, size};
 use wq_store::{TRADING_DAYS, TradingDays, read_manifest, read_version};
 
+use super::data::rebuildable;
 use super::homes::in_use;
 use super::scopes::scope_out;
 use crate::error::{Closed, closed};
@@ -45,6 +46,7 @@ pub fn folder_check(request: FolderCheckRequest, context: &Context) -> Answer<Fo
         scope: before.scope.as_ref().map(scope_out),
         pool_name: before.pool_name,
         copy,
+        rebuildable: rebuildable(&holds).is_some(),
     })
 }
 

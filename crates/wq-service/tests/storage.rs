@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use common::{broken_in_use, call, detail, files, homes, write};
+use common::{broken_in_use, call, detail, files, homes, manifest_lost, write};
 use serde_json::{Value, json};
 use wq_service::Context;
 use wq_store::WriteLock;
@@ -223,7 +223,6 @@ fn an_older_version_that_does_not_read_stops_the_clean_up_and_is_named() {
 /// It would be no comfort then that the current data still works.
 #[test]
 fn a_current_version_that_does_not_read_is_what_is_said_whatever_else_does_not() {
-    let unread = "这里的数据版本记录读不出来，打不开：请先从备份恢复数据；确定不要这些数据，就选一个空文件夹重新建库";
     for (broken, test, hint) in [
         (
             &["versions/3.json"][..],
@@ -235,7 +234,7 @@ fn a_current_version_that_does_not_read_is_what_is_said_whatever_else_does_not()
             "two",
             broken_in_use("versions/3.json", false, false),
         ),
-        (&["manifest.json"], "manifest", unread.into()),
+        (&["manifest.json"], "manifest", manifest_lost("坏了")),
     ] {
         let home = three(&format!("storage-current-unread-{test}"));
         for name in broken {
@@ -278,8 +277,7 @@ fn a_file_missing_from_a_version_that_stays_stops_the_clean_up() {
     write(&home.join("tmp/123-0-456.tmp"), b"x");
     fs::remove_file(home.join("manifest.json")).unwrap();
     write(&home.join("manifest.json/mine.txt"), b"x");
-    let hint = "这里有数据，但是 manifest.json 不见了，打不开：请先从备份恢复 manifest.json；确定不要这些数据，就选一个空文件夹重新建库";
-    refuses(&home, "USAGE", "data_root_incomplete", hint);
+    refuses(&home, "USAGE", "data_root_incomplete", &manifest_lost("不见了"));
 }
 
 /// Nor does anything tell which files are needed without any version: all of them would go. While a first build is at

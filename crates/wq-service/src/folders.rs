@@ -50,6 +50,8 @@ pub enum Incomplete {
     Unreadable,
     /// Versions, but no manifest.json that says which one is current.
     NoManifest,
+    /// Versions, and a manifest.json that does not read.
+    DamagedManifest,
     /// Data files, but neither, nor what a first build cut short leaves beside them.
     NoRecords,
 }
@@ -87,6 +89,9 @@ impl Holds {
             }
             Holds::Incomplete(Incomplete::NoManifest) => {
                 "这里有数据，但是 manifest.json 不见了，打不开：请先从备份恢复 manifest.json；确定不要这些数据，就选一个空文件夹重新建库".to_string()
+            }
+            Holds::Incomplete(Incomplete::DamagedManifest) => {
+                "这里有数据，但是 manifest.json 坏了，打不开：请先从备份恢复 manifest.json；确定不要这些数据，就选一个空文件夹重新建库".to_string()
             }
             Holds::Incomplete(Incomplete::NoRecords) => {
                 "这里有数据文件，但没有版本记录，打不开：有备份的话，请先恢复 manifest.json 和 versions 文件夹；没有就选一个空文件夹重新建库".to_string()
@@ -263,15 +268,23 @@ pub fn holds(folder: &Path) -> Result<Holds, Untold> {
 /// The Python version's manifest always lists its tables; the App's names its format instead.
 fn of_manifest(folder: &Path, text: &[u8]) -> Holds {
     let Ok(Value::Object(head)) = serde_json::from_slice(text) else {
-        return Holds::Incomplete(Incomplete::Unreadable);
+        return damaged_manifest(folder);
     };
     if head.contains_key("tables") {
         return Holds::PythonData;
     }
     match head.get("format").and_then(Value::as_u64) {
         Some(format) => app_data(folder, format),
-        None => Holds::Incomplete(Incomplete::Unreadable),
+        None => damaged_manifest(folder),
     }
+}
+
+/// What a manifest.json that is damaged leaves: with version files, data that they may give back.
+fn damaged_manifest(folder: &Path) -> Holds {
+    Holds::Incomplete(match wq_store::has_versions(folder) {
+        true => Incomplete::DamagedManifest,
+        false => Incomplete::Unreadable,
+    })
 }
 
 /// The Python version's kept versions without a current manifest (relocate.is_data_root).
@@ -292,7 +305,7 @@ fn app_data(folder: &Path, format: u64) -> Holds {
         return Holds::Incomplete(stale);
     }
     let Ok(Some(manifest)) = wq_store::read_manifest(folder) else {
-        return Holds::Incomplete(Incomplete::Unreadable);
+        return damaged_manifest(folder);
     };
     let version_file = folder.join("versions").join(format!("{}.json", manifest.current));
     let format = fs::read(&version_file)

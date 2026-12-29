@@ -6,7 +6,7 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use common::{broken_in_use, homes};
+use common::{broken_in_use, homes, manifest_lost};
 use serde_json::{Value, json};
 use wq_service::{Context, call_body};
 use wq_store::{TableData, fields, sha256_hex};
@@ -125,13 +125,19 @@ fn data_whose_current_version_does_not_read_is_refused_with_the_file_and_the_way
 }
 
 #[test]
-fn data_whose_manifest_does_not_read_is_refused_as_the_folder_check_says() {
+fn data_whose_manifest_does_not_read_is_refused_with_what_the_data_page_can_do() {
     let home = homes::versions("status-current-manifest", 2);
     cut_short(&home.join("manifest.json"));
     let folder = ask(&home, "folder_check", &json!({"path": home.to_str().unwrap()}));
-    let why = folder["why"].as_str().unwrap();
+    assert_eq!(folder["rebuildable"], true, "{folder}");
+    let hint = manifest_lost("坏了");
     let found = status(&home, json!({}));
-    let expected = (&json!("USAGE"), &json!("data_root_incomplete"), &json!([]), why);
+    let expected = (
+        &json!("USAGE"),
+        &json!("data_root_incomplete"),
+        &json!([]),
+        hint.as_str(),
+    );
     assert_eq!(refusal(&found), expected, "{found}");
 }
 
@@ -345,6 +351,7 @@ fn a_version_without_a_trading_day_is_refused_alike_by_data_status_and_strategy_
     }
 }
 
+/// Of a folder that is not the data root in use.
 const NO_MANIFEST: &str = "这里有数据，但是 manifest.json 不见了，打不开：请先从备份恢复 manifest.json；确定不要这些数据，就选一个空文件夹重新建库";
 
 /// Versions without the file that says which is current: data to be restored, never an empty folder to be built anew.
@@ -355,6 +362,7 @@ fn data_without_its_manifest_is_refused_with_what_to_restore() {
     let saved = ask(&home, "pools_save", &json!({"name": "自选", "codes": ["600000.SH"]}))["id"].take();
     fs::remove_file(home.join("manifest.json")).unwrap();
     let before = common::files(&home);
+    let hint_in_use = manifest_lost("不见了");
     let strategy = json!({"filters": [{"name": "上涨", "expr": {"text": "C > O"}}]});
     for (operation, body) in [
         ("data_status", json!({})),
@@ -379,7 +387,7 @@ fn data_without_its_manifest_is_refused_with_what_to_restore() {
         ("storage_cleanup", json!({"dry_run": true})),
     ] {
         let found = ask(&home, operation, &body);
-        let expected = (&json!("USAGE"), &json!("data_root_incomplete"), NO_MANIFEST);
+        let expected = (&json!("USAGE"), &json!("data_root_incomplete"), hint_in_use.as_str());
         let (name, code, _, hint) = refusal(&found);
         assert_eq!((name, code, hint), expected, "{operation} {body}: {found}");
     }

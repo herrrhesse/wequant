@@ -125,6 +125,13 @@ pub fn broken_in_use(path: &str, gone: bool, another_can_be_used: bool) -> Strin
     format!("正在使用的这一版的{what} {path} {how}：{way_out}")
 }
 
+/// What the user reads where only manifest.json of the data in use is lost, in words how.
+pub fn manifest_lost(how: &str) -> String {
+    format!(
+        "manifest.json {how}，打不开数据：有备份的话，请先恢复 manifest.json；没有备份，可以在「数据」页根据留着的数据版本重建它"
+    )
+}
+
 /// The code, place and hint of a refusal's one detail.
 pub fn detail(answer: &Value) -> (&str, &Value, &str) {
     let [detail] = &answer["detail"].as_array().unwrap()[..] else {
