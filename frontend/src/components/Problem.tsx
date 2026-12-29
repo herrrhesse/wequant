@@ -25,7 +25,6 @@ const NO_RETRY = new Set(["source_missing"]);
 export function Problem({ error, onRetry, head: what }: { error: unknown; onRetry?: () => void; head?: string }) {
   const { dev } = useUi();
   const L = useLabels();
-  const app = useAppBackend() === true;
   if (error instanceof Cancelled) return null;
   if (error instanceof Unreachable) return <p className="problem">{IPC ? p.appUnreachable : p.unreachable}</p>;
   if (error instanceof Failed) return <p className="problem">{error.message}</p>;
@@ -51,11 +50,7 @@ export function Problem({ error, onRetry, head: what }: { error: unknown; onRetr
           ))}
         </ul>
       )}
-      {app && broken && parse(location.hash).page !== "data" && (
-        <a className="link" href={href.data()}>
-          {p.toData}
-        </a>
-      )}
+      {broken && <ToData />}
       {error.status === 422 && b.complete === false && <div className="note">{p.incomplete}</div>}
       {dev && error.status >= 500 && error.status !== 503 && <CopyReport text={`${error.operation} ${error.status} ${b.name}: ${b.message}`} />}
       {(error.status === 409 || error.status === 503) && onRetry && !b.detail?.some((d) => NO_RETRY.has(d.code)) && (
@@ -64,6 +59,20 @@ export function Problem({ error, onRetry, head: what }: { error: unknown; onRetr
         </button>
       )}
     </div>
+  );
+}
+
+/** The way to the data page, in the desktop app; not on that page, nor in the setup wizard, which would only come back.
+ * A part of its own: it asks for the settings, and where those do not read, a Problem that asked for them again each time
+ * it is shown would come and go. */
+function ToData() {
+  const app = useAppBackend() === true;
+  const { page } = parse(location.hash);
+  if (!app || page === "data" || page === "setup") return null;
+  return (
+    <a className="link" href={href.data()}>
+      {p.toData}
+    </a>
   );
 }
 

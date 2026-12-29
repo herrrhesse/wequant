@@ -192,7 +192,7 @@ test("交易日历: one that does not read is said on the data page; where 调�
   for (const period of ["周线", "月线"]) {
     await box.getByRole("group", { name: "周期" }).getByRole("button", { name: period }).click();
     await box.getByRole("button", { name: "试算", exact: true }).click();
-    await expect(refused, period).toHaveText(`没有试算${why}`);
+    await expect(refused, period).toHaveText(`没有试算${why}去数据页 ›`); // an update there writes the calendar anew
     await expect(table, period).toHaveCount(0);
     await seenWhole(page, refused);
   }
