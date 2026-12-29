@@ -172,7 +172,7 @@ test.describe("halfway", () => {
     const there = () => statSync(join(to, OWN_FILE), { throwIfNoEntry: false })?.size ?? 0;
     const still = app.slow(there, BIG / 4);
     await start(to, "复制过去，旧位置保留");
-    await expect(card(page).getByRole("status", { name: "正在复制数据" })).toContainText(/已复制 \d+\/98 MB/, SOON);
+    await expect(card(page).getByRole("status", { name: "正在复制数据" })).toContainText(/已复制 \d+\/\d+ MB/, SOON);
     await still;
     expect(there()).toBeLessThan(BIG);
   };

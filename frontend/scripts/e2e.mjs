@@ -20,9 +20,9 @@
 //   WQ_BUILD_WQ      0: take that wq as it is        (default, rust backend with no WQ_WQ: cargo build -p wq-cli
 //                                                    first, so a run never takes a wq older than the source; a few
 //                                                    seconds when it is up to date. CI builds it in a step of its own)
-// The rust backend: the demo home is exported to the App's data format (tools.app_export; a failure fails the run,
-// it never falls back to Python) and scripts/wq-bridge.mjs answers the pages from `wq serve-stdin` on it, release
-// shape only.
+// The rust backend: `wq demo` makes the data (a failure fails the run, it never falls back to Python) and
+// scripts/wq-bridge.mjs answers the pages from `wq serve-stdin` on it, release shape only. The Python demo home is made
+// too, for the tests that show the App one or read a run Python made.
 // Each bridge is a fake App: a settings file of its own and two folders of the App's own (--settings, --protected,
 // all in the sandbox). The first-run bridge names no data root, so wq finds it as the App does, in a home folder of
 // the sandbox (HOME, USERPROFILE), never the user's own.
@@ -353,9 +353,8 @@ try {
   if (rust) {
     checkNoRealServer();
     const app = resolve(sandbox, "app-home");
-    const toApp = (from, to) => run(`${quote(cfg.uv)} run --frozen python -m tools.app_export.export --home ${quote(from)} --out ${quote(to)}`, repo);
-    toApp(cfg.home, app);
-    const fresh = resolve(sandbox, "app-fresh"); // as exported: a test that changes the data takes a copy of its own
+    run(`${quote(cfg.wq)} demo ${quote(app)}`, repo);
+    const fresh = resolve(sandbox, "app-fresh"); // as made: a test that changes the data takes a copy of its own
     cpSync(app, fresh, { recursive: true });
     // The App's own folders (program, settings): refused as data roots with what is inside them.
     const own = ["app-program", "app-config"].map((d) => resolve(sandbox, d));
@@ -375,10 +374,9 @@ try {
     empty = `http://127.0.0.1:${emptyPort}/`;
     Object.assign(rustEnv, { WQ_UV: cfg.uv, WQ_RUST_WQ: cfg.wq, WQ_RUST_APP_HOME: app, WQ_RUST_APP_FRESH: fresh, WQ_RUST_USER_HOME: userHome, WQ_RUST_SETTINGS_EMPTY: emptySettingsFile, WQ_RUST_PROTECTED: own.join(delimiter) });
     for (const s of SCOPED) {
-      const made = scopedHome(s);
-      if (!made) continue;
+      if (s.name === "layered") continue; // no operation of the App makes such data: its test skips
       const home = resolve(sandbox, `${s.name}-app`);
-      toApp(made, home);
+      run(`${quote(cfg.wq)} demo ${quote(home)} ${s.flag}`, repo);
       const port = await freePort();
       start(`bridge-${s.name}`, bridgeCmd(home, port, resolve(sandbox, `app-settings-${s.name}.json`), own), root, chosen);
       scopedUrls[s.env] = `http://127.0.0.1:${port}/`;
