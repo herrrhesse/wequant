@@ -216,8 +216,9 @@ def changes(home: Path) -> list[tuple[str, dict]]:
 
 
 def of_the_app(operation: str, answer: dict, home: Path) -> None:
-    """Make Python's answer about runs of home the one the App must give: converted, they cannot be run again, and a
-    report names the data version as the run noted it, also once it is gone."""
+    """Make Python's answer about runs of home the one the App must give: converted, they cannot be run again, those by
+    sell rules are of an engine the App has corrected since (outdated), and a report names the data version as the run
+    noted it, also once it is gone."""
     if operation == "runs_list" and "rows" in answer:
         for row in answer["rows"]:
             _convert(row)
@@ -237,9 +238,10 @@ def beyond_64_bits(operation: str, answer: dict) -> bool:
 
 def _convert(run: dict) -> None:
     fields = list(run.items())
-    after = list(run).index("pinned") + 1
+    after, engine = list(run).index("pinned") + 1, run["engine"]
     run.clear()
-    run.update([*fields[:after], ("from_python", True), *fields[after:]])
+    marks = [("from_python", True)] + [("outdated", True)] * (engine == "holding")
+    run.update([*fields[:after], *marks, *fields[after:]])
     run["rerunnable"] = False
 
 
