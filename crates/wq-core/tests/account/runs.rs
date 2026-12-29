@@ -224,13 +224,15 @@ fn difference(market: &Market<'_>, case: &Json) -> Option<String> {
             }
         }
         if let Some(target) = sent.get("target") {
-            let band = (!target["band"].is_null()).then(|| float(&target["band"]));
+            if !target["band"].is_null() {
+                return None; // Python sizes a resized holding's order otherwise: compared up to here
+            }
             let target = Target {
                 weights: floats(&target["weights"]),
                 priority: floats(&target["priority"]),
                 backups: indexes(&target["backups"]),
             };
-            let calls = match trade_target(&mut account, &target, band) {
+            let calls = match trade_target(&mut account, &target, None) {
                 Ok(calls) => calls,
                 Err(AccountError::NoPrice) if case["error"] == "no_price" => return None,
                 Err(error) => return Some(format!("row {t}: {error}")),

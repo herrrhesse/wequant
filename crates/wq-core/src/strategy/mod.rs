@@ -18,10 +18,10 @@ pub mod summary;
 mod warnings;
 
 pub use checks::{POOL_BOARDS, RESERVED};
-pub use choose::{Choice, choose};
+pub use choose::{Choice, choose, choose_with_rules};
 pub use errors::{FormError, Key, Position, SpecError, SpecErrors};
 pub use form::{Date, FORMULA, Int, Source, Sourced, identity};
-pub use frames::{Detail, Pick, SellReason, detail, picks};
+pub use frames::{Detail, Pick, SellReason, decided, detail, picks};
 pub use funnel::{FunnelRow, Reject, funnel, rejects};
 pub use schedule::{decision_rows, upcoming};
 pub use section::{Evaluated, Named, Percentiles, Section, cross_section, percentiles, py_sum, weight_shares};
