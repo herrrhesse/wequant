@@ -35,6 +35,7 @@ const test = base.extend<object, { app: App }>({
         const of = typeof strategy === "string" ? { saved: { id: strategy } } : { strategy };
         const { id } = await ask<{ id: number }>("jobs_start", { kind: "backtest", request: { ...of, start, end, save: true } });
         await expect.poll(async () => (await ask<{ state: string }>("jobs_show", { id })).state, { timeout: 60_000 }).toBe("succeeded");
+        await new Promise((ok) => setTimeout(ok, 1100)); // records of the same second are listed by their ids, which come as they may
         return (await ask<{ run_id: string }>("jobs_result", { id })).run_id;
       };
       for (const start of STARTS) await add("demo-momentum", start);
