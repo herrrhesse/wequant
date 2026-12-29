@@ -2,10 +2,8 @@
 // pool_unreadable in place of pool_drift. Both are the App's own, given from a route here for every case;
 // unreadable-rust.spec.ts shows wq-service's answers for a damaged file.
 import type { Page } from "@playwright/test";
-import { expect, test, withApi } from "./fixtures";
-import { doesNotNeed } from "./notNeeded";
+import { expect, test } from "./fixtures";
 
-test.skip(!withApi, "needs wequant serve (npm run e2e starts it)");
 
 const STAMP = Date.now();
 const factors = [{ name: "20 日涨跌幅", expr: { text: "C / REF(C, 20) - 1", period: "day" } }];
@@ -21,7 +19,7 @@ async function closed(page: Page, ids: string[]) {
   });
 }
 
-test("自定义名单: a strategy whose pool does not open says so in the selector and in the notes, calls it neither changed nor deleted, and lists the files on 展开", doesNotNeed("expr_indicators", "screen", "data_securities"), async ({ page, request }) => {
+test("自定义名单: a strategy whose pool does not open says so in the selector and in the notes, calls it neither changed nor deleted, and lists the files on 展开", async ({ page, request }) => {
   const post = async (op: string, data: object) => (await request.post(`api/${op}`, { data })).json();
   const codes = ["600030.SH", "600036.SH"];
   const name = `e2e-打不开-${STAMP}`;
@@ -60,7 +58,7 @@ test("自定义名单: a strategy whose pool does not open says so in the select
   await expect(note.filter({ hasText: "股票池现在读不出来" })).toHaveCount(0);
 });
 
-test("自定义名单: with every pool closed the selector does not say there is none; without the field nothing is said", doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
+test("自定义名单: with every pool closed the selector does not say there is none; without the field nothing is said", async ({ page, request }) => {
   const { id } = await (await request.post("api/strategy_save", { data: { strategy: { pool: { stocks: { codes: ["600030.SH"] } }, factors, top_n: 1 }, name: `e2e-没有股票池-${STAMP}` } })).json();
   await page.goto(`#/strategy?id=${id}`);
   const picker = page.locator(".pool-picker");
@@ -73,7 +71,7 @@ test("自定义名单: with every pool closed the selector does not say there is
   await expect(picker.getByText(`有 ${rows.length + 1} 个股票池打不开`, { exact: true })).toBeVisible();
 });
 
-test("自定义名单: a pool the strategy keeps no name of is not left blank, closed or deleted", doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
+test("自定义名单: a pool the strategy keeps no name of is not left blank, closed or deleted", async ({ page, request }) => {
   const post = async (op: string, data: object) => (await request.post(`api/${op}`, { data })).json();
   const codes = ["600030.SH"];
   const pool = await post("pools_save", { name: `e2e-无名-${STAMP}`, codes });

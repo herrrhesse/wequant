@@ -1,6 +1,7 @@
 // The run records (recent first; the shown run is marked; keep, export, delete and import) and the comparison of
 // 2 to 3 ticked runs (overlaid net values; for 2, the differing metrics and settings).
 import { useQueryClient } from "@tanstack/react-query";
+import { askAgain } from "../../api/again";
 import { useMemo, useState } from "react";
 import { useAppBackend } from "../../api/app";
 import { useCall, useCallMutation } from "../../api/client";
@@ -43,7 +44,7 @@ export function RunList({ runs, selected, cmp, nameOf }: { runs: RunsPage; selec
   const [all, setAll] = useState(false);
   // The recent runs, plus the shown one when it is older.
   const shown = all ? rows : rows.filter((r, i) => i < RECENT || r.id === selected);
-  const reread = (ops: Operation[]) => Promise.all(ops.map((op) => client.invalidateQueries({ queryKey: [op] })));
+  const reread = (ops: Operation[]) => Promise.all(ops.map((op) => askAgain(client, { queryKey: [op] })));
   // What an action says when done can depend on its result.
   const act = async <T,>(fn: () => Promise<T>, done: string | ((result: T) => string)) => {
     setErr(null);

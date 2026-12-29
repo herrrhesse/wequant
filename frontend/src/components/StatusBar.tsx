@@ -8,6 +8,7 @@
 // in use's; one going on in another folder has a line of its own.
 import { CARRIES_ON, givesWay, jobView } from "../api/jobstate";
 import { useQueryClient } from "@tanstack/react-query";
+import { askAgain } from "../api/again";
 import { useState, type ReactNode } from "react";
 import { useAppBackend } from "../api/app";
 import { unread, useCall, useCallMutation } from "../api/client";
@@ -104,7 +105,7 @@ export function StatusBar({ right }: { right?: ReactNode }) {
           disabled={back.isPending}
           onClick={() =>
             back.mutateAsync({ version: null }).then(
-              () => void client.invalidateQueries(),
+              () => void askAgain(client),
               () => undefined,
             )
           }

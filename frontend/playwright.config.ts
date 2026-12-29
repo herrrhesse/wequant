@@ -1,6 +1,6 @@
-// End-to-end tests against a running `wequant serve` on a demo home; `npm run e2e` (scripts/e2e.mjs) starts and stops
-// everything and passes the URL in WQ_WEB_URL. The browser is the machine's Chrome (channel "chrome"): no download.
-// Every request a test makes carries the token the serves were started with (WEQUANT_TOKEN), so tests that call the
+// End-to-end tests against wq on demo data; `npm run e2e` (scripts/e2e.mjs) starts and stops everything and passes the
+// URL in WQ_WEB_URL. The browser is the machine's Chrome (channel "chrome"): no download.
+// Every request a test makes carries the token the bridges were started with (WEQUANT_TOKEN), so tests that call the
 // API directly need not read it; e2e/token.spec.ts turns that off to check that the page finds the token itself.
 import { defineConfig } from "@playwright/test";
 

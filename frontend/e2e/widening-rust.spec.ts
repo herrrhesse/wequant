@@ -1,11 +1,10 @@
-// 扩大数据范围 in the desktop app for real (WQ_BACKEND=rust only): 中证500 is added to a data folder of 沪深300 whose history
+// 扩大数据范围 in the desktop app for real: 中证500 is added to a data folder of 沪深300 whose history
 // goes back to 2006, with `wq fake-baostock` in place of BaoStock. widening.spec.ts replays what this market never brings
 // about: a full disk, stocks BaoStock has no data of, a refusal.
 import type { Page } from "@playwright/test";
 import { DONE, history, next, pressed, setupOn, test } from "./builds";
-import { expect, rust } from "./fixtures";
+import { expect } from "./fixtures";
 
-test.skip(!rust, "the App's own widening, against the Rust version only (WQ_BACKEND=rust)");
 // What the pages ask that is not ported yet: Chrome logs its 422. The made-up market has as many stocks in each index:
 // 600000 and on in 沪深300, then those of 中证500.
 const EACH = 10;

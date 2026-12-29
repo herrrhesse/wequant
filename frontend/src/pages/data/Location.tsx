@@ -5,6 +5,7 @@
 // reads the new folder at once: all cached answers are dropped. The old folder of a copy is the user's to delete: no
 // delete button here.
 import { useQueryClient } from "@tanstack/react-query";
+import { askAgain } from "../../api/again";
 import { useState } from "react";
 import { useAppBackend } from "../../api/app";
 import { unread, useCall, useCallMutation } from "../../api/client";
@@ -85,7 +86,7 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
       const r = await useHome.mutateAsync({ path: to });
       setChosen(null);
       setDone(`已切换到 ${r.home}`);
-      void client.invalidateQueries();
+      void askAgain(client);
       return;
     }
     const j = await begin.mutateAsync({ kind: "data_relocate", request: { to, mode: m } });

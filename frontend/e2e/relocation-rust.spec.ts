@@ -1,4 +1,4 @@
-// 更改位置 in the desktop app, done for real (WQ_BACKEND=rust only): the data page starts it and wq-service copies the
+// 更改位置 in the desktop app, done for real: the data page starts it and wq-service copies the
 // files, checks them and uses them at the new place. Each test has an App of its own with a copy of the demo data;
 // where one is to be stopped halfway, the user's own big file in there gives it the time. relocation.spec.ts poses what
 // is not brought about here.
@@ -7,7 +7,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { asApp } from "./asApp";
-import { expect, rust, test as base } from "./fixtures";
+import { expect, test as base } from "./fixtures";
 import { openApp, ownFolder, standIn } from "./ownApp";
 
 /** Another disk than the tests' own, there on Linux: moving to it copies every file. */
@@ -61,7 +61,6 @@ const test = base.extend<{ big: boolean; moving: Moving }>({
   },
 });
 
-test.skip(!rust, "the App's own data folder, against the Rust version only (WQ_BACKEND=rust)");
 // What the data page asks that is not ported yet: Chrome logs its 422.
 test.use({ allowConsole: [/status of 422/] });
 test.setTimeout(120_000);

@@ -3,10 +3,9 @@
 // is posed. runs-rust.spec.ts has the app's own answers.
 import type { APIRequestContext, Page } from "@playwright/test";
 import { asApp, asPython } from "./backend";
-import { expect, rust, test, withApi } from "./fixtures";
+import { expect, test } from "./fixtures";
 import { replay } from "./replayJobs";
 
-test.skip(!withApi, "needs the API");
 test.use({ allowConsole: [/status of (404|500)/] });
 
 const ask = async <T>(request: APIRequestContext, op: string, data: object) => (await (await request.post(`api/${op}`, { data })).json()) as T;
@@ -263,10 +262,6 @@ test("保留 in the app keeps the record and not its data, which is said where i
   };
   await pose();
   await page.goto(`#/backtest?run=${run}`);
-  if (!rust) {
-    await row.getByRole("button", { name: "保留" }).click();
-    await expect(list.getByRole("status")).toHaveText("已保留");
-  }
   await page.unrouteAll();
   pinned = false;
   await asApp(page);
