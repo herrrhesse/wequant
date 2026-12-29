@@ -96,17 +96,18 @@ impl Book {
 
     // ------------------------------------------------------------ a day
 
-    /// The holdings that the open of row cleared, as shares has none of them left.
-    pub(super) fn opened(&mut self, row: usize, shares: &[f64]) {
+    /// The holdings that the open of row cleared, as shares has none of them left: their columns.
+    pub(super) fn opened(&mut self, row: usize, shares: &[f64]) -> Vec<usize> {
         let gone: Vec<usize> = self
             .holdings
             .keys()
             .copied()
             .filter(|&col| shares[col] <= 0.0)
             .collect();
-        for col in gone {
+        for &col in &gone {
             self.end(col, row);
         }
+        gone
     }
 
     /// The fills of row, in their order; at_open are the shares held before them.

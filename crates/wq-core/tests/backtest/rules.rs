@@ -4,7 +4,7 @@ use wq_core::backtest::engine::Outcome;
 use wq_core::record::Exit;
 use wq_core::strategy::{Int, Sell, Strategy};
 
-use super::{INF, NAN, condition, day, fills, grids, near, play, strategy};
+use super::{INF, NAN, condition, day, fills, grids, near, play, strategy, those};
 
 /// Buys the first stock on day 1 and never decides again.
 const ONCE: [(usize, [f64; 1]); 1] = [(0, [1.0])];
@@ -316,6 +316,25 @@ fn a_kept_stock_that_leaves_the_market_is_gone() {
     let found = play(&grids, &rule, 1e5, &[(0, [1.0]), (2, [NAN]), (3, [NAN])], [None; 2]).unwrap();
     assert_eq!(fills(&found).len(), 2, "bought, then cleared");
     assert_eq!((found.ledger.delisted.len(), found.holdings().len()), (1, 0));
+}
+
+/// The first is cashed at the open of day 3, its last close being the day before. That close keeps it in the only slot:
+/// the second gets it when the next close decides.
+#[test]
+fn a_decision_does_not_know_what_the_next_open_clears() {
+    let rule = with(Sell {
+        mode: "rules",
+        stop_loss: Some(0.5),
+        ..Sell::default()
+    });
+    let mut grids = grids(&[[10.0, 10.0], [10.0, 10.0], [10.0, 10.0], [NAN, 10.0], [NAN, 10.0]]);
+    grids.left(0, "2024-01-05", "merger", false);
+    let rows = [(0, [2.0, 1.0]), (2, [2.0, 1.0]), (3, [NAN, 1.0])];
+    let found = play(&grids, &rule, 1e5, &rows, [None; 2]).unwrap();
+    let chosen: Vec<Vec<usize>> = found.choices.iter().map(|choice| those(&choice.target)).collect();
+    assert_eq!(chosen, [[0], [0], [1]]);
+    let orders: Vec<_> = fills(&found).iter().map(|fill| (fill.0, fill.1, fill.2)).collect();
+    assert_eq!(orders, [(1, 0, "buy"), (3, 0, "sell"), (4, 1, "buy")]);
 }
 
 /// What a page shows of a holding: each set rule in the order they are looked at.

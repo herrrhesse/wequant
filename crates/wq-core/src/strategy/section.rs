@@ -144,8 +144,11 @@ fn scored(
     scored
 }
 
-/// The weighted mean of the factors' percentiles among the scored stocks; 1.0 for each without a factor. Dividing once,
-/// after the sum, keeps archived scores bit-identical.
+/// Scores are kept to this fraction: two that are the same must not differ by how their sums rounded, as the lower
+/// column is then to be first. Different ones are much further apart, by about a weight over the number of stocks.
+const SCORE_UNITS: f64 = 1e12;
+
+/// The weighted mean of the factors' percentiles among the scored stocks; 1.0 for each without a factor.
 fn score(strategy: &Strategy, factors: &[(String, Array2<f64>)], scored: &Array2<bool>) -> Array2<f64> {
     let ranking = strategy.ranking();
     if ranking.is_empty() {
@@ -157,7 +160,7 @@ fn score(strategy: &Strategy, factors: &[(String, Array2<f64>)], scored: &Array2
         total.zip_mut_with(&percentile, |t, &p| *t += factor.weight * p);
     }
     let weights = py_sum(ranking.iter().map(|f| f.weight));
-    total.mapv_into(|t| t / weights)
+    total.mapv_into(|t: f64| (t / weights * SCORE_UNITS).round() / SCORE_UNITS)
 }
 
 /// value's percentile among the scored stocks, or -value's, for a factor preferring low values; NaN where not scored.
