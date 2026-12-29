@@ -1,5 +1,4 @@
-//! Evaluating expressions on a panel (wequant/expr/evaluate.py): each distinct subexpression once, root results
-//! cached.
+//! Evaluating expressions on a panel (wequant/expr/evaluate.py): each distinct subexpression once.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -8,19 +7,19 @@ use std::sync::Arc;
 use wq_kernels::KernelError;
 
 use super::apply::{Operand, apply};
-use super::cache::{Cache, panel_key};
 use super::grid::{Grid, computed, to_matrix};
 use super::leaves::Bars;
 use super::tree::{Arg, Expr, Node};
 use super::vocab::period_of;
 use crate::panel::{Panel, PanelError, Period, PeriodView};
 
-/// Why an expression could not be evaluated: a panel matrix that did not load, or arguments an operator refused (a
-/// checked tree gives none).
+/// Why an expression could not be evaluated: a panel matrix that did not load, arguments an operator refused (a checked
+/// tree gives none), or the caller said to stop.
 #[derive(Debug)]
 pub enum EvalError {
     Panel(PanelError),
     Kernel(KernelError),
+    Stopped,
 }
 
 impl fmt::Display for EvalError {
@@ -28,6 +27,7 @@ impl fmt::Display for EvalError {
         match self {
             EvalError::Panel(error) => error.fmt(f),
             EvalError::Kernel(error) => error.fmt(f),
+            EvalError::Stopped => write!(f, "stopped"),
         }
     }
 }
@@ -47,27 +47,19 @@ impl From<KernelError> for EvalError {
 }
 
 /// expr on panel, as evaluate_all evaluates it.
-pub fn evaluate<'p>(
-    expr: &Expr,
-    panel: &'p Panel,
-    cache: Option<&Cache>,
-    seed: &HashMap<String, Grid<'p>>,
-) -> Result<Grid<'p>, EvalError> {
-    let mut found = evaluate_all(&[("", expr)], panel, cache, seed)?;
+pub fn evaluate<'p>(expr: &Expr, panel: &'p Panel, seed: &HashMap<String, Grid<'p>>) -> Result<Grid<'p>, EvalError> {
+    let mut found = evaluate_all(&[("", expr)], panel, seed)?;
     Ok(found.pop().expect("one expression").1)
 }
 
 /// Each named expression's grid on panel, in their order. A subexpression used more than once among them is computed
-/// once; a root whose key seed holds is that grid, never computed (seed maps keys to grids of this panel); a root the
-/// cache holds for this panel is read from it, and every root computed goes into it.
+/// once; one whose key seed holds is that grid, never computed (seed maps keys to grids of this panel).
 pub fn evaluate_all<'p>(
     exprs: &[(&str, &Expr)],
     panel: &'p Panel,
-    cache: Option<&Cache>,
     seed: &HashMap<String, Grid<'p>>,
 ) -> Result<Vec<(String, Grid<'p>)>, EvalError> {
-    let cache = cache.map(|cache| (cache, panel_key(panel)));
-    evaluate_on(exprs, Bars::Panel(panel), cache, seed)
+    evaluate_on(exprs, Bars::Panel(panel), seed)
 }
 
 /// Each named expression's (P, N) grid on a panel's ended weeks or months, one row a bar, in their order: what WEEK or
@@ -76,14 +68,13 @@ pub fn evaluate_periods<'a>(
     exprs: &[(&str, &Expr)],
     bars: &'a PeriodView<'_, '_>,
 ) -> Result<Vec<(String, Grid<'a>)>, EvalError> {
-    evaluate_on(exprs, Bars::Period(bars), None, &HashMap::new())
+    evaluate_on(exprs, Bars::Period(bars), &HashMap::new())
 }
 
-/// evaluate_all with the leaves read from bars, and the cache with the panel's name in it.
+/// evaluate_all with the leaves read from bars.
 fn evaluate_on<'a>(
     exprs: &[(&str, &Expr)],
     bars: Bars<'a, '_, '_>,
-    cache: Option<(&Cache, String)>,
     seed: &HashMap<String, Grid<'a>>,
 ) -> Result<Vec<(String, Grid<'a>)>, EvalError> {
     let mut keys = Keys::default();
@@ -94,25 +85,13 @@ fn evaluate_on<'a>(
             roots.push((key, expr));
         }
     }
-    let mut memo: HashMap<String, Grid<'a>> = seed.clone();
-    if let Some((cache, ident)) = &cache {
-        for (key, _) in &roots {
-            if !memo.contains_key(key)
-                && let Some(grid) = cache.get(&format!("{ident} {key}"))
-            {
-                memo.insert(key.clone(), Grid::Computed(grid));
-            }
-        }
-    }
+    let memo: HashMap<String, Grid<'a>> = seed.clone();
     let todo: Vec<&(String, &Expr)> = roots.iter().filter(|(key, _)| !memo.contains_key(key)).collect();
     let mut keep = repeated(todo.iter().map(|(_, expr)| *expr), &mut keys);
     keep.extend(todo.iter().map(|(key, _)| key.clone()));
     let mut run = Run { bars, memo, keep, keys };
-    for (key, expr) in todo {
+    for (_, expr) in todo {
         run.value(expr)?;
-        if let Some((cache, ident)) = &cache {
-            cache.put(&format!("{ident} {key}"), run.memo[key].shared());
-        }
     }
     let mut found = Vec::with_capacity(exprs.len());
     for &(name, expr) in exprs {

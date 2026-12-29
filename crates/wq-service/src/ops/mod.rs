@@ -1,14 +1,15 @@
 //! The operations the Rust version computes so far: those whose result is fixed content, read from no data, which
 //! folder is the data root (folder_check, data_use_home, setup_status, setup_save), what data it holds (data_status,
-//! data_calendar, data_index_bars, data_securities, data_bars, data_issues, data_delistings), which versions of it are
-//! kept and what for (data_versions, data_version_change), the indicators it has
-//! days for (expr_indicators), what it takes on disk (storage_usage, storage_cleanup) and its settings (settings_*),
-//! what a first build or more stocks would take (data_build_estimate, data_extend_estimate), the jobs that download
-//! data (data_build, data_update, data_backfill, data_extend) and the queue they run in (jobs_*), the saved strategies
-//! and a strategy's check against them, the stock pools and the data's scope (strategy_*), the stock pools themselves
-//! (pools_*), the archived backtests but running one again (runs_*), and a list that stays empty while the App has
-//! nothing to put in it (data_resolve_list).
+//! data_calendar, data_index_bars, data_securities, data_bars, data_issues, data_delistings), which versions of it
+//! are kept and what for (data_versions, data_version_change), the indicators it has days for (expr_indicators), what
+//! it takes on disk (storage_usage, storage_cleanup) and its settings (settings_*), what a first build or more stocks
+//! would take (data_build_estimate, data_extend_estimate), the jobs that download data (data_build, data_update,
+//! data_backfill, data_extend) and the queue they run in (jobs_*), the saved strategies and a strategy's check
+//! against them, the stock pools and the data's scope (strategy_*), what a strategy picks on a day and why (screen,
+//! explain), the stock pools themselves (pools_*), the archived backtests but running one again (runs_*), and a list
+//! that stays empty while the App has nothing to put in it (data_resolve_list).
 
+mod anomalies;
 pub mod backfill;
 pub mod bars;
 pub mod build;
@@ -16,7 +17,9 @@ pub mod calendar;
 pub mod code;
 pub mod code_reference;
 pub mod data;
+mod decision;
 pub mod delistings;
+pub mod explain;
 mod exports;
 pub mod expr;
 pub mod extend;
@@ -38,6 +41,7 @@ pub mod resolutions;
 pub mod runs;
 pub mod schedule;
 pub mod scopes;
+pub mod screen;
 pub mod securities;
 pub(crate) mod segments;
 pub mod status;

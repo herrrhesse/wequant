@@ -149,7 +149,7 @@ operations! {
     pools_from_index: IndexPoolRequest => IndexPool = ops::pools::pools_from_index;
     pools_export: PoolRequest => PoolCsv = ops::pools::pools_export;
     pools_import: PoolImportRequest => PoolImported = ops::pools::pools_import;
-    screen: ScreenRequest => ScreenResult;
+    screen: ScreenRequest => ScreenResult = ops::screen::screen;
     backtest: BacktestRequest => BacktestResult;
     runs_list: RunsListRequest => RunsPage = ops::runs::runs_list;
     runs_show: RunRequest => RunDetail = ops::runs::runs_show;
@@ -163,7 +163,7 @@ operations! {
     runs_delete: DeleteRunRequest => RunDeleted = ops::runs::runs_delete;
     runs_export: ExportRunRequest => Exported = ops::runs::runs_export;
     runs_import: ImportRequest => RunImported = ops::runs::runs_import;
-    explain: ExplainRequest => Explain;
+    explain: ExplainRequest => Explain = ops::explain::explain;
     jobs_start: JobStartRequest => JobInfo = ops::jobs::jobs_start;
     jobs_list: JobsListRequest => JobList = ops::jobs::jobs_list;
     jobs_show: JobRef => JobInfo = ops::jobs::jobs_show;

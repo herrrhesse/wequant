@@ -21,7 +21,6 @@ RANDOM_TEXTS, RANDOM_FILES, SEED = 900, 120, 20261222
 TOO_BIG = "这个数太大了，请改小一些"
 HALF = "{} 只是半个字符：这类转义要两个连着写，例如 \\ud83d\\ude00；请改成字符本身，或者删掉"
 NESTED = "公式里的括号、函数或正负号嵌套超过 500 层：请把里面的一部分拆成变量（名字 := ...）"
-NO_SCREEN = "试跑要按最新一天的数据选一次股，桌面版还不能做这一步"
 ANEW = "确定不要这些数据，就选一个空文件夹重新建库"
 UNREADABLE = {  # by the home of library_fixtures: what data_status says of it, {} the file broken there
     "broken-data": "正在使用的这一版的记录 {} 读不出来，或者不完整：可以在「数据」页退回到留着的另一版；"
@@ -84,10 +83,7 @@ def without_data() -> list[Case]:
 
 def differing(with_data: Path) -> list[Differing]:
     """Where the App's answer is its own, in a data root with data."""
-    found = _choices(with_data) + _integers(with_data) + _half_characters() + _numbers() + _nested(with_data)
-    for code in (changed(), changed(max_weight=0.1), code_texts.text(code_texts.FULL)):
-        found.append((check(code, trial=True), _tried(check(code), with_data, NO_SCREEN), "trial_failed"))
-    return found
+    return _choices(with_data) + _integers(with_data) + _half_characters() + _numbers() + _nested(with_data)
 
 
 def unreadable(without_data: Path, reason: str) -> list[Differing]:

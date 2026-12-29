@@ -813,11 +813,6 @@ pub const ERROR_CODES: &[Entry] = &[
         "任务做完了，结果读不出来",
         crate::jobs::UNREADABLE,
     ),
-    (
-        "trial_ranks_market",
-        "试算还不支持全市场排名",
-        "公式要和全市场的股票比排名，桌面版的试算还不支持",
-    ),
     ("no_space", "空间不够", "新位置所在的磁盘可用空间不够放下这些数据"),
     (
         "copy_mismatch",

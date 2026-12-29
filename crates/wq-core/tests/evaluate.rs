@@ -1,21 +1,18 @@
 //! evaluate_all against Python's (tools/diff/evaluate_fixtures.py): the panel fixture's data exported to the App format,
-//! every expression's grid compared cell for cell by its sha256 (LN within wq-kernels' one last bit), and the cache's
-//! counts after each call.
+//! every expression's grid compared cell for cell by its sha256 (LN within wq-kernels' one last bit).
 
 mod common;
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
-use std::sync::Arc;
 
-use common::{Scratch, copy_dir, decode};
+use common::{Scratch, decode};
 use serde_json::Value as Json;
-use wq_core::expr::{Cache, Expr, Grid, evaluate, evaluate_all, from_form, panel_key, vocab};
+use wq_core::expr::{Expr, Grid, evaluate, evaluate_all, from_form, vocab};
 use wq_core::panel::{Load, Panel, PanelError};
-use wq_kernels::ndarray::Array2;
 use wq_store::date::parse_iso;
-use wq_store::{Store, VersionMeta, Writer, sha256_hex};
+use wq_store::{Store, sha256_hex};
 
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/evaluate-fixtures");
 
@@ -79,7 +76,7 @@ fn named_exprs(pairs: &Json) -> Vec<(String, Expr)> {
 /// A seed as the fixture gives it ([[seeded form, form of its grid]...]): each seeded form's key with that grid.
 fn seeded<'p>(panel: &'p Panel, pairs: &Json) -> HashMap<String, Grid<'p>> {
     let pairs = pairs.as_array().into_iter().flatten();
-    let grid = |form| evaluate(&expr(form), panel, None, &HashMap::new()).unwrap();
+    let grid = |form| evaluate(&expr(form), panel, &HashMap::new()).unwrap();
     pairs.map(|pair| (expr(&pair[0]).key(), grid(&pair[1]))).collect()
 }
 
@@ -141,18 +138,15 @@ fn mismatch(grid: &Grid, result: &Json) -> Option<String> {
     (off > 0).then(|| format!("{off} cells more than {LIBM_ULPS} ulp from Python's"))
 }
 
-/// Every expression on every panel, all through one cache: a key that left out what tells two panels apart would
-/// give one the other's grid.
 #[test]
 fn every_expression_alone_gets_python_s_grid() {
     let copy = Scratch::of(&fixture().join("data"), "singles");
     let store = Store::open(&copy.0).unwrap();
-    let cache = Cache::default();
     let mut failed = Vec::new();
     for case in expected()["panels"].as_array().unwrap() {
         let panel = load(&store, &case["load"]).unwrap();
         for single in case["singles"].as_array().unwrap() {
-            let found = evaluate(&expr(&single["form"]), &panel, Some(&cache), &HashMap::new()).unwrap();
+            let found = evaluate(&expr(&single["form"]), &panel, &HashMap::new()).unwrap();
             if let Some(why) = mismatch(&found, single) {
                 failed.push(format!("{}: {:?}: {why}", case["name"], decode(&single["form"])));
             }
@@ -170,7 +164,7 @@ fn roots_sharing_subtrees_and_seeds_get_python_s_grids() {
         for roots in case["roots"].as_array().unwrap() {
             let exprs = named_exprs(&roots["roots"]);
             let named: Vec<(&str, &Expr)> = exprs.iter().map(|(name, e)| (name.as_str(), e)).collect();
-            let found = evaluate_all(&named, &panel, None, &seeded(&panel, &roots["seed"])).unwrap();
+            let found = evaluate_all(&named, &panel, &seeded(&panel, &roots["seed"])).unwrap();
             let names: Vec<&str> = found.iter().map(|(name, _)| name.as_str()).collect();
             assert_eq!(
                 names,
@@ -183,106 +177,6 @@ fn roots_sharing_subtrees_and_seeds_get_python_s_grids() {
             }
         }
     }
-}
-
-#[test]
-fn the_cache_counts_and_keeps_as_python_s() {
-    let copy = Scratch::of(&fixture().join("data"), "cache");
-    let store = Store::open(&copy.0).unwrap();
-    for sequence in expected()["cache"].as_array().unwrap() {
-        let panel = load(&store, &sequence["load"]).unwrap();
-        let cache = Cache::new(sequence["max_bytes"].as_u64().unwrap() as usize);
-        for call in sequence["calls"].as_array().unwrap() {
-            let exprs = named_exprs(&call["roots"]);
-            let named: Vec<(&str, &Expr)> = exprs.iter().map(|(name, e)| (name.as_str(), e)).collect();
-            let found = evaluate_all(&named, &panel, Some(&cache), &seeded(&panel, &call["seed"])).unwrap();
-            for (name, grid) in &found {
-                assert_eq!(digest(grid), call["digests"][name].as_str().unwrap(), "{name}");
-            }
-            let counts = (cache.hits(), cache.misses(), cache.nbytes() as u64);
-            let python = (
-                call["hits"].as_u64().unwrap(),
-                call["misses"].as_u64().unwrap(),
-                call["nbytes"].as_u64().unwrap(),
-            );
-            assert_eq!(counts, python, "{}: after {}", sequence["name"], call["roots"]);
-        }
-    }
-}
-
-/// One cache read in turn on two data directories that each hold a version 2 of other data, then on the first one
-/// rebuilt in place with yet other data: each panel gets its own values, as the key holds the version's content, not
-/// its id or its directory.
-#[test]
-fn one_cache_tells_apart_versions_of_the_same_id() {
-    let (first, second) = (
-        Scratch::of(&fixture().join("data"), "first"),
-        Scratch::of(&fixture().join("data"), "second"),
-    );
-    commit_changing_close(&first.0, 100);
-    commit_changing_close(&second.0, 200);
-    let ma = expr(&serde_json::json!([{"list": 3}, "MA", "close", {"int": "5"}]));
-    let cache = Cache::default();
-    let mut digests = Vec::new();
-    let mut evaluate_on = |root: &Path| {
-        let store = Store::open(root).unwrap();
-        assert_eq!(store.id(), 2, "every directory holds a version 2");
-        let panel = Panel::load(&store, Load::default()).unwrap();
-        let cached = evaluate(&ma, &panel, Some(&cache), &HashMap::new()).unwrap();
-        let fresh = evaluate(&ma, &panel, None, &HashMap::new()).unwrap();
-        assert_eq!(digest(&cached), digest(&fresh), "{}", root.display());
-        digests.push(digest(&cached));
-    };
-    for root in [&first.0, &second.0, &first.0, &second.0] {
-        evaluate_on(root);
-    }
-    fs::remove_dir_all(&first.0).unwrap();
-    copy_dir(&fixture().join("data"), &first.0);
-    commit_changing_close(&first.0, 300);
-    evaluate_on(&first.0);
-    assert_ne!(digests[0], digests[1], "the two directories' data differ");
-    assert_ne!(digests[4], digests[0], "the rebuilt directory's data differ");
-    let counts = (cache.hits(), cache.misses());
-    assert_eq!(counts, (2, 3), "each version computed once, then read from the cache");
-}
-
-/// A root the cache holds for the panel is read from it, not computed: a grid planted under its key comes back.
-#[test]
-fn a_cached_root_is_read_not_computed() {
-    let copy = Scratch::of(&fixture().join("data"), "planted");
-    let store = Store::open(&copy.0).unwrap();
-    let panel = Panel::load(&store, Load::default()).unwrap();
-    let ma = expr(&serde_json::json!([{"list": 3}, "MA", "close", {"int": "5"}]));
-    let cache = Cache::default();
-    let planted = Array2::from_elem((panel.dates().len(), panel.codes().len()), 7.0);
-    cache.put(&format!("{} {}", panel_key(&panel), ma.key()), Arc::new(planted));
-    let found = evaluate(&ma, &panel, Some(&cache), &HashMap::new()).unwrap();
-    assert!(found.view().iter().all(|&v| v == 7.0));
-}
-
-/// Commits version 2 of root: version 1 with every close raised by shift.
-fn commit_changing_close(root: &Path, shift: i32) {
-    let base = Store::open(root).unwrap();
-    assert_eq!(base.id(), 1, "the fixture holds one version");
-    let mut writer = Writer::begin(root).unwrap();
-    for key in base
-        .doc()
-        .files
-        .keys()
-        .chain(base.doc().grid.keys())
-        .filter(|key| *key != "close")
-    {
-        writer.keep(key).unwrap();
-    }
-    let all = 0..base.calendar().len();
-    let close = base.field::<i32>("close").unwrap().matrix(all).unwrap();
-    writer
-        .put_field(
-            "close",
-            &close.map(|price| if price > 0 { price + shift } else { price }),
-        )
-        .unwrap();
-    writer.commit(VersionMeta::new("test")).unwrap();
 }
 
 #[test]

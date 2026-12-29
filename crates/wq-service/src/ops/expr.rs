@@ -45,7 +45,7 @@ pub fn expr_eval(request: EvalRequest, context: &Context) -> Answer<EvalResult> 
         if first == panel.dates().len() {
             return Ok(None);
         }
-        let grid = evaluate(&expr, &panel, None, &HashMap::new())?;
+        let grid = evaluate(&expr, &panel, &HashMap::new())?;
         Ok(Some(cells(&panel, &[("value", grid)], first)?))
     })?;
     let shown = |day: Option<Date>| day.map_or("None".to_string(), |day| day.to_string());

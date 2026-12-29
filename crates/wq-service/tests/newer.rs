@@ -105,7 +105,11 @@ fn refused(answer: &Value) -> (&str, &str) {
 fn that_open_it() -> Vec<(&'static str, Value)> {
     let takes_saved = |model: &str| schema::defs()[model].to_json().contains(r#""saved":{"#);
     let ported = OPERATIONS.iter().filter(|o| o.ported && takes_saved(&(o.request)()));
-    let mut found: Vec<_> = ported.map(|o| (o.name, json!({"saved": {"id": "s1"}}))).collect();
+    let asked = |operation: &str| match operation {
+        "explain" => json!({"saved": {"id": "s1"}, "code": "600000.SH", "date": "2024-01-02"}),
+        _ => json!({"saved": {"id": "s1"}}),
+    };
+    let mut found: Vec<_> = ported.map(|o| (o.name, asked(o.name))).collect();
     assert!(found.len() >= 3, "{found:?}");
     found.push(("strategy_show", json!({"id": "s1"})));
     found.push(("strategy_export", json!({"ids": ["s1"]})));

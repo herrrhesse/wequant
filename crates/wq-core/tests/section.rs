@@ -4,15 +4,14 @@
 mod common;
 
 use std::path::Path;
-use std::sync::Arc;
 
 use common::section::{Python, all_bits, bits, ints, listed, strategy, text};
 use common::{Scratch, decode};
 use serde_json::Value as Json;
-use wq_core::expr::{Cache, from_form, panel_key};
+use wq_core::expr::{Cache, from_form};
 use wq_core::panel::{Load, Panel};
 use wq_core::strategy::compile::{Roots, comparison};
-use wq_core::strategy::{Evaluated, Section, SelectError, Strategy, choose, cross_section, percentiles, select};
+use wq_core::strategy::{Evaluated, Section, SelectError, Strategy, Way, choose, cross_section, percentiles, select};
 use wq_kernels::ndarray::Array2;
 use wq_store::Store;
 
@@ -175,7 +174,7 @@ fn equal_scores_rank_the_lower_column_first() {
     assert_eq!(targets, expected);
 }
 
-/// select on the demo home, one cache through every strategy, as a screen and a backtest share one.
+/// select on the demo home, one cache through every strategy, as the screens of one session share one.
 #[test]
 fn every_strategy_selects_as_python_does() {
     let copy = Scratch::of(&Path::new(FIXTURE).join("data"), "select");
@@ -187,7 +186,12 @@ fn every_strategy_selects_as_python_does() {
         listed(&expected["codes"]).iter().map(text).collect::<Vec<_>>()
     );
     let rows: Vec<usize> = ints(&expected["rows"]).iter().map(|&row| row as usize).collect();
-    let cache = Cache::default();
+    let cache = Cache::new(1 << 20);
+    let kept = Way {
+        cache: Some(&cache),
+        go_on: &|| true,
+    };
+    let afresh = Way { cache: None, ..kept };
     let mut differ = Vec::new();
     for case in listed(&expected["cases"]) {
         let (python, strategy) = (Python(case), strategy(case));
@@ -200,18 +204,22 @@ fn every_strategy_selects_as_python_does() {
         if named != listed(&case["roots"]) {
             differ.push(format!("{}: roots {named:?}", case["name"]));
         }
-        let section = select(&strategy, &panel, &rows, Some(&cache), true).unwrap();
+        let section = select(&strategy, &panel, &rows, true, &[], kept).unwrap().0;
         let fields = python.differing(&strategy, &section).into_iter();
         let found = fields.chain(python.choices_differing(&strategy, &section));
         differ.extend(found.map(|what| format!("{}: {what}", case["name"])));
         assert!(
-            select(&strategy, &panel, &rows, None, false).unwrap().values.is_empty(),
+            select(&strategy, &panel, &rows, false, &[], afresh)
+                .unwrap()
+                .0
+                .values
+                .is_empty(),
             "values only when asked for"
         );
     }
     common::report("strategies", listed(&expected["cases"]).len(), &differ);
     for case in listed(&expected["refused"]) {
-        let error = match select(&strategy(case), &panel, &rows, None, false) {
+        let error = match select(&strategy(case), &panel, &rows, false, &[], afresh) {
             Err(SelectError::Spec(error)) => error,
             other => panic!("{}: {other:?}", case["name"]),
         };
@@ -232,28 +240,4 @@ fn a_simple_comparison_has_its_constant_on_the_right() {
         });
         assert_eq!(found, pair[1], "{}", pair[0]);
     }
-}
-
-/// The pool is evaluated once: a later root that ranks within it gets the grid the pool's own evaluation gave, here one
-/// planted in the cache that admits no stock.
-#[test]
-fn a_root_that_ranks_within_the_pool_gets_the_pool_s_grid() {
-    let copy = Scratch::of(&Path::new(FIXTURE).join("data"), "pool");
-    let store = Store::open(&copy.0).unwrap();
-    let panel = Panel::load(&store, Load::default()).unwrap();
-    let form = serde_json::json!([
-        {"dict": 2}, "pool", {"dict": 1}, "exclude_st", true,
-        "factors", {"list": 1}, {"dict": 2}, "name", "x", "expr", {"list": 2}, "CS_PCT", "close"
-    ]);
-    let strategy = Strategy::from_form(&decode(&form)).unwrap();
-    let pool = Roots::of(&strategy).unwrap().pool;
-    let cache = Cache::default();
-    let nobody = Array2::zeros((panel.dates().len(), panel.codes().len()));
-    cache.put(&format!("{} {}", panel_key(&panel), pool.key()), Arc::new(nobody));
-    let scored = |cache: Option<&Cache>| select(&strategy, &panel, &[500], cache, false).unwrap().ranked(0).len();
-    assert_eq!(
-        (scored(None), scored(Some(&cache))),
-        (59, 0),
-        "60 stocks, one of them ST"
-    );
 }
