@@ -40,7 +40,9 @@ fn on_small_stack<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -
 }
 
 fn on_stack<T: Send + 'static>(bytes: usize, run: impl FnOnce() -> T + Send + 'static) -> T {
-    let thread = std::thread::Builder::new().stack_size(bytes).spawn(run).unwrap();
+    let test = std::thread::current().name().unwrap_or("depth").to_string(); // what an overflow is reported by
+    let thread = std::thread::Builder::new().name(test).stack_size(bytes);
+    let thread = thread.spawn(run).unwrap();
     thread.join().expect("the thread overflowed its stack or panicked")
 }
 
