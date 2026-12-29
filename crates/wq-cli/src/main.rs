@@ -1,11 +1,12 @@
 //! wq, the development command of the Rust rewrite: `wq op <name>` reads an operation's request as JSON on stdin and
-//! writes its result as JSON on stdout, or the ErrorBody of its failure, as `wequant <command> --json` does. The
-//! differential tests (tools/diff) run both and compare. `wq ops` lists the operations with whether each is ported,
-//! for the frontend's end-to-end tests, `wq serve-stdin` answers requests as long as stdin is open, with the background
-//! jobs the App runs, `wq source-check` says whether this build can reach BaoStock, and `wq fake-baostock <dir>` stands
-//! in for it. `wq validate <dir>` checks an App data directory, `wq rederive <dir>` recomputes its derived fields as a
-//! new version.
+//! writes its result as JSON on stdout, or the ErrorBody of its failure. `wq ops`
+//! lists the operations with whether each is ported, for the frontend's end-to-end tests, `wq serve-stdin` answers
+//! requests as long as stdin is open, with the background jobs the App runs, `wq source-check` says whether this build
+//! can reach BaoStock, and `wq fake-baostock <dir>` stands in for it. `wq demo <dir>` makes a data directory of made-up
+//! stocks to try WeQuant on. `wq validate <dir>` checks an App data directory, `wq rederive <dir>` recomputes its
+//! derived fields as a new version.
 
+mod demo;
 mod op;
 mod serve;
 
@@ -64,6 +65,15 @@ enum Command {
         /// days. The same market without --until has the days after it, for an update.
         #[arg(long, conflicts_with = "dir", value_parser = day)]
         until: Option<i32>,
+    },
+    /// Make an App data directory of the demo market, sixty made-up stocks over the three years to 2025, with two
+    /// strategies saved: print {"version", "first", "last", "days", "stocks"}. The same data every time.
+    Demo {
+        /// The directory, which must not be there yet.
+        dir: PathBuf,
+        /// The stocks it has data of.
+        #[arg(long, value_enum, default_value_t = demo::Scope::All)]
+        scope: demo::Scope,
     },
     /// List every operation of the contract, the App's own included, by name: a JSON array of {"name", "ported"} on
     /// stdout, ported when the Rust version computes it.
@@ -157,6 +167,16 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("wq fake-baostock: {error}");
+                ExitCode::from(1)
+            }
+        },
+        Command::Demo { dir, scope } => match demo::make(&dir, scope) {
+            Ok(made) => {
+                println!("{made}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("wq demo: {error}");
                 ExitCode::from(1)
             }
         },

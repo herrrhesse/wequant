@@ -11,6 +11,7 @@ mod sanity;
 mod structure;
 mod syntax;
 pub mod texts;
+pub mod trial;
 
 use wq_core::strategy::Strategy;
 

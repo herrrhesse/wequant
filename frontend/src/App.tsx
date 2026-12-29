@@ -56,7 +56,7 @@ export function App() {
   return (
     <UiContext.Provider value={{ dev: prefs.dev, conv: prefs.conv, look: `${prefs.theme}/${prefs.conv}` }}>
       <div className="app">
-        <Header page={route.page} {...prefs} />
+        <Header page={route.page} locked={needsSetup} {...prefs} />
         {down ? (
           <BackendDown onRetry={retry} />
         ) : (

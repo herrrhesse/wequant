@@ -17,13 +17,13 @@ import subprocess
 from pathlib import Path
 
 from tools.app_export import appfmt
-from tools.diff.__main__ import WQ
 from wequant.data.files import check_inside, read_bytes
 
 STRATEGIES, POOLS = "strategies", "pools"
 KINDS = {STRATEGIES: "策略", POOLS: "股票池"}
 META = "meta.json"
 WHOLE = "整个文件夹"
+WQ = Path(__file__).resolve().parents[2] / "target" / "debug" / ("wq.exe" if os.name == "nt" else "wq")
 
 
 def put(home: Path, app: Path, wq: Path | None = None) -> dict:

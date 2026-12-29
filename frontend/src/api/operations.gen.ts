@@ -3,26 +3,32 @@ import type * as M from "./types.gen";
 
 /** Each operation's request and result model. */
 export interface Operations {
+  data_check: { request: M.CheckRequest; result: M.CheckReport };
+  data_index_check: { request: M.IndexCheckRequest; result: M.IndexCheck };
+  data_names: { request: M.NamesRequest; result: M.NamesReport };
+  data_use_version: { request: M.UseVersionRequest; result: M.SettingsOut };
+  data_pin_version: { request: M.PinVersionRequest; result: M.SettingsOut };
+  data_export: { request: M.ExportVersionRequest; result: M.Exported };
+  data_import: { request: M.ImportRequest; result: M.VersionImported };
+  fs_places: { request: M.PlacesRequest; result: M.Places };
+  fs_list: { request: M.FolderRequest; result: M.Listing };
+  fs_mkdir: { request: M.MkdirRequest; result: M.Made };
+  data_own_check: { request: M.OwnRequest; result: M.OwnCheck };
+  data_own_import: { request: M.OwnRequest; result: M.OwnImported };
+  data_verify_submit: { request: M.VerifySubmitRequest; result: M.VerifySubmitResult };
+  data_verify_list: { request: M.VerifyListRequest; result: M.VerifyPage };
+  data_resolve_approve: { request: M.DecisionRequest; result: M.Decision };
+  data_resolve_reject: { request: M.DecisionRequest; result: M.Decision };
   data_status: { request: M.StatusRequest; result: M.DataStatus };
   data_calendar: { request: M.CalendarRequest; result: M.Calendar };
   data_securities: { request: M.SecuritiesRequest; result: M.Securities };
   data_bars: { request: M.BarsRequest; result: M.Bars };
   data_issues: { request: M.IssuesRequest; result: M.Issues };
-  data_check: { request: M.CheckRequest; result: M.CheckReport };
   data_delistings: { request: M.DelistingsRequest; result: M.Delistings };
-  data_index_check: { request: M.IndexCheckRequest; result: M.IndexCheck };
   data_index_bars: { request: M.IndexBarsRequest; result: M.IndexBars };
-  data_names: { request: M.NamesRequest; result: M.NamesReport };
   data_update: { request: M.UpdateRequest; result: M.UpdateResult };
-  data_use_version: { request: M.UseVersionRequest; result: M.SettingsOut };
-  data_pin_version: { request: M.PinVersionRequest; result: M.SettingsOut };
-  data_export: { request: M.ExportVersionRequest; result: M.Exported };
-  data_import: { request: M.ImportRequest; result: M.VersionImported };
   data_use_home: { request: M.UseHomeRequest; result: M.HomeSwitched };
   data_relocate: { request: M.RelocateRequest; result: M.Relocated };
-  fs_places: { request: M.PlacesRequest; result: M.Places };
-  fs_list: { request: M.FolderRequest; result: M.Listing };
-  fs_mkdir: { request: M.MkdirRequest; result: M.Made };
   setup_status: { request: M.SetupStatusRequest; result: M.SetupStatus };
   setup_save: { request: M.SetupSaveRequest; result: M.SetupStatus };
   data_build_estimate: { request: M.BuildEstimateRequest; result: M.BuildEstimate };
@@ -30,13 +36,7 @@ export interface Operations {
   data_backfill: { request: M.BackfillRequest; result: M.BackfillResult };
   data_extend_estimate: { request: M.ExtendEstimateRequest; result: M.ExtendEstimate };
   data_extend: { request: M.ExtendRequest; result: M.ExtendResult };
-  data_own_check: { request: M.OwnRequest; result: M.OwnCheck };
-  data_own_import: { request: M.OwnRequest; result: M.OwnImported };
-  data_verify_submit: { request: M.VerifySubmitRequest; result: M.VerifySubmitResult };
-  data_verify_list: { request: M.VerifyListRequest; result: M.VerifyPage };
   data_resolve_list: { request: M.ResolveListRequest; result: M.ResolvePage };
-  data_resolve_approve: { request: M.DecisionRequest; result: M.Decision };
-  data_resolve_reject: { request: M.DecisionRequest; result: M.Decision };
   expr_check: { request: M.ExprRequest; result: M.ExprCheck };
   expr_eval: { request: M.EvalRequest; result: M.EvalResult };
   expr_indicators: { request: M.IndicatorsRequest; result: M.Indicators };
@@ -96,32 +96,39 @@ export interface Operations {
   folder_check: { request: M.FolderCheckRequest; result: M.FolderCheck };
   data_versions: { request: M.KeptVersionsRequest; result: M.KeptVersions };
   data_version_change: { request: M.VersionChangeRequest; result: M.VersionChanged };
+  data_rebuild_manifest: { request: M.RebuildRequest; result: M.Rebuild };
 }
 
 export type Operation = keyof Operations;
 
 /** Each operation's HTTP route, as `wequant serve` declares it in the snapshot. */
 export const ROUTES: Record<Operation, { method: string; path: string }> = {
+  data_check: { method: "POST", path: "/api/data_check" },
+  data_index_check: { method: "POST", path: "/api/data_index_check" },
+  data_names: { method: "POST", path: "/api/data_names" },
+  data_use_version: { method: "POST", path: "/api/data_use_version" },
+  data_pin_version: { method: "POST", path: "/api/data_pin_version" },
+  data_export: { method: "POST", path: "/api/data_export" },
+  data_import: { method: "POST", path: "/api/data_import" },
+  fs_places: { method: "POST", path: "/api/fs_places" },
+  fs_list: { method: "POST", path: "/api/fs_list" },
+  fs_mkdir: { method: "POST", path: "/api/fs_mkdir" },
+  data_own_check: { method: "POST", path: "/api/data_own_check" },
+  data_own_import: { method: "POST", path: "/api/data_own_import" },
+  data_verify_submit: { method: "POST", path: "/api/data_verify_submit" },
+  data_verify_list: { method: "POST", path: "/api/data_verify_list" },
+  data_resolve_approve: { method: "POST", path: "/api/data_resolve_approve" },
+  data_resolve_reject: { method: "POST", path: "/api/data_resolve_reject" },
   data_status: { method: "POST", path: "/api/data_status" },
   data_calendar: { method: "POST", path: "/api/data_calendar" },
   data_securities: { method: "POST", path: "/api/data_securities" },
   data_bars: { method: "POST", path: "/api/data_bars" },
   data_issues: { method: "POST", path: "/api/data_issues" },
-  data_check: { method: "POST", path: "/api/data_check" },
   data_delistings: { method: "POST", path: "/api/data_delistings" },
-  data_index_check: { method: "POST", path: "/api/data_index_check" },
   data_index_bars: { method: "POST", path: "/api/data_index_bars" },
-  data_names: { method: "POST", path: "/api/data_names" },
   data_update: { method: "POST", path: "/api/data_update" },
-  data_use_version: { method: "POST", path: "/api/data_use_version" },
-  data_pin_version: { method: "POST", path: "/api/data_pin_version" },
-  data_export: { method: "POST", path: "/api/data_export" },
-  data_import: { method: "POST", path: "/api/data_import" },
   data_use_home: { method: "POST", path: "/api/data_use_home" },
   data_relocate: { method: "POST", path: "/api/data_relocate" },
-  fs_places: { method: "POST", path: "/api/fs_places" },
-  fs_list: { method: "POST", path: "/api/fs_list" },
-  fs_mkdir: { method: "POST", path: "/api/fs_mkdir" },
   setup_status: { method: "POST", path: "/api/setup_status" },
   setup_save: { method: "POST", path: "/api/setup_save" },
   data_build_estimate: { method: "POST", path: "/api/data_build_estimate" },
@@ -129,13 +136,7 @@ export const ROUTES: Record<Operation, { method: string; path: string }> = {
   data_backfill: { method: "POST", path: "/api/data_backfill" },
   data_extend_estimate: { method: "POST", path: "/api/data_extend_estimate" },
   data_extend: { method: "POST", path: "/api/data_extend" },
-  data_own_check: { method: "POST", path: "/api/data_own_check" },
-  data_own_import: { method: "POST", path: "/api/data_own_import" },
-  data_verify_submit: { method: "POST", path: "/api/data_verify_submit" },
-  data_verify_list: { method: "POST", path: "/api/data_verify_list" },
   data_resolve_list: { method: "POST", path: "/api/data_resolve_list" },
-  data_resolve_approve: { method: "POST", path: "/api/data_resolve_approve" },
-  data_resolve_reject: { method: "POST", path: "/api/data_resolve_reject" },
   expr_check: { method: "POST", path: "/api/expr_check" },
   expr_eval: { method: "POST", path: "/api/expr_eval" },
   expr_indicators: { method: "POST", path: "/api/expr_indicators" },
@@ -195,4 +196,5 @@ export const ROUTES: Record<Operation, { method: string; path: string }> = {
   folder_check: { method: "POST", path: "/api/folder_check" },
   data_versions: { method: "POST", path: "/api/data_versions" },
   data_version_change: { method: "POST", path: "/api/data_version_change" },
+  data_rebuild_manifest: { method: "POST", path: "/api/data_rebuild_manifest" },
 };

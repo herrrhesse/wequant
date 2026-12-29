@@ -4,12 +4,13 @@
 // and the run records at the bottom.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { commandOf, modelDefaults, useCall, useCallMutation } from "../../api/client";
+import { Command } from "../../components/Command";
 import { INDEX_CHOICES, indexName } from "../../components/IndexSeg";
 import { NEWEST_RUNS, noRunOf } from "../../runs/latest";
 import { NO_BENCHMARK, PRICE_NAMES, runName, SETTING_NAMES } from "../../runs/compare";
 import { current, useJobs, useOwnJob } from "../../api/jobs";
 import { jobView } from "../../api/jobstate";
-import type { BacktestRequest, DataSpec, ErrorBody, ExecutionSpec, JobInfo, RunRow } from "../../api/types.gen";
+import type { BacktestRequest, DataSpec, ExecutionSpec, JobInfo, RunRow } from "../../api/types.gen";
 import { Choice } from "../../components/Choice";
 import { NumInput } from "../../components/NumInput";
 import { Problem, ReadFailed } from "../../components/Problem";
@@ -17,7 +18,7 @@ import { StatusBar } from "../../components/StatusBar";
 import { StopJob } from "../../components/StopJob";
 import { useElapsed } from "../../hooks";
 import { t } from "../../i18n";
-import { useLabels, type LabelBook } from "../../labels";
+import { useLabels } from "../../labels";
 import { href, type Route } from "../../router";
 import { activeOf, archivedOf, EVERY } from "../../strategy/archived";
 import { draftGap, readPageDraft } from "../../strategy/pageDraft";
@@ -26,6 +27,7 @@ import { tx } from "../../text";
 import { useUi } from "../../ui";
 import { ResultView } from "./ResultView";
 import { Compare, RunList, type NameOf } from "./RunList";
+import { failure } from "./shared";
 
 type BacktestRoute = Extract<Route, { page: "backtest" }>;
 const DRAFT_NAME = "策略页的草稿";
@@ -38,6 +40,8 @@ export function BacktestPage({ route }: { route: BacktestRoute }) {
   const nameOf: NameOf = (r) => runName(r.saved_as, names);
   // The job started here last; again: with the settings of the run shown, not from the form.
   const [started, setStarted] = useState<{ id: number; again: boolean } | null>(null);
+  // A run was just ticked in the list, far below the comparison, which then comes into view.
+  const ticked = useRef(false);
   // The draft's content hash tells which runs were made from it (runs record the hash of what they ran).
   const draft = readPageDraft();
   // A draft not complete yet is not sent (the backend would refuse it); it has no runs either.
@@ -64,7 +68,7 @@ export function BacktestPage({ route }: { route: BacktestRoute }) {
       <NewBacktest use={route.use} chosen={chosen ?? ""} onChoose={choose} onStarted={(id) => setStarted({ id, again: false })} />
       <Running started={started?.id ?? null} again={started?.again ? started.id : null} names={names} />
       {runs.isError && <Problem error={runs.error} />}
-      {route.cmp.length >= 2 && <Compare ids={route.cmp} nameOf={nameOf} />}
+      {route.cmp.length >= 2 && <Compare ids={route.cmp} nameOf={nameOf} ticked={ticked} />}
       {id && <ResultView key={id} id={id} day={route.day} nameOf={nameOf} onAgain={(job) => setStarted({ id: job, again: true })} />}
       {!id && runs.isSuccess && (
         <section className="card" aria-label="回测结果">
@@ -81,7 +85,7 @@ export function BacktestPage({ route }: { route: BacktestRoute }) {
           )}
         </section>
       )}
-      {runs.data && <RunList runs={runs.data} selected={id} cmp={route.cmp} nameOf={nameOf} />}
+      {runs.data && <RunList runs={runs.data} selected={id} cmp={route.cmp} nameOf={nameOf} onTick={() => (ticked.current = true)} />}
     </main>
   );
 }
@@ -119,6 +123,7 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
   const to = end || last;
   const subject = chosen === "__draft" ? (draft && !gap ? { strategy: draft.spec } : null) : chosen ? { saved: { id: chosen } } : null;
   const request: BacktestRequest | null = subject && from && to ? { ...subject, start: from, end: to, cash: Number(cash), execution, data, benchmark: benchmark || null, save: true } : null;
+  const command = commandOf("backtest", request);
   const ex = <K extends keyof ExecutionSpec>(k: K, v: ExecutionSpec[K]) => setExecution({ ...execution, [k]: v });
   // A number field as typed: "0." stays while typing (Number("0.") is 0, which rewrote the field), and an emptied
   // field means the default again.
@@ -234,11 +239,9 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
       )}
       {begin.isError && <Problem error={begin.error} />}
       <ReadFailed of={[list, calendar]} />
-      {ui.dev && request && (
+      {ui.dev && command && (
         <div className="dev-row">
-          <button type="button" className="dev-btn" onClick={() => void navigator.clipboard?.writeText(commandOf("backtest", request))}>
-            复制回测命令
-          </button>
+          <Command command={command} label="复制回测命令" />
         </div>
       )}
     </section>
@@ -250,14 +253,6 @@ function jobName(job: JobInfo, names: Map<string, string>, draft: boolean): stri
   const saved = (job.request as { saved?: { id?: string } }).saved;
   if (saved?.id) return names.get(saved.id) ?? "已保存的策略";
   return draft ? DRAFT_NAME : runName([], names);
-}
-
-/** Why a job failed, in words a user reads: the error's Chinese labels, else the stage sentence. */
-function failure(L: LabelBook, job: JobInfo): string {
-  const e = job.error as ErrorBody | null;
-  const details = (e?.detail ?? []).map((d) => L.detail(d)).filter(Boolean);
-  if (details.length) return details.join("；");
-  return (e && L.help("exits", e.name)) || L.stage(job.stage, job.params) || "回测没有完成";
 }
 
 /** The backtest job in progress (or just ended): progress, time used and cancel; when it succeeds, its result opens, or
@@ -318,7 +313,7 @@ function Running({ started, again, names }: { started: number | null; again: num
       ) : (
         <div className="col tight">
           <span className="b">回测没有完成：{name}</span>
-          <span className="small">{failure(L, job)}</span>
+          <span className="small">{failure(L, job) || "回测没有完成"}</span>
         </div>
       )}
     </section>

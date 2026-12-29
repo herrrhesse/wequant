@@ -5,9 +5,8 @@
 // route where a test needs one running. The real commands are src-tauri/src/updates.rs, whose check and install the
 // desktop workflow's update test runs.
 import type { Page } from "@playwright/test";
-import { expect, test, withApi } from "./fixtures";
+import { expect, test } from "./fixtures";
 
-test.skip(!withApi, "needs wequant serve (npm run e2e starts it)");
 
 const NOTES = "修好了回测页的一个问题\n选股页可以按行业筛选";
 const RELEASE = { version: "0.2.0", notes: NOTES, date: "2026-12-20T08:00:00Z" };

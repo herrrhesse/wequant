@@ -3,6 +3,7 @@
 // IPC transport follows it instead (transport.ts). A job belongs to a data folder: a page shows those of the folder in
 // use only, but for the status bar's line about another one's.
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { askAgain } from "./again";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useCall } from "./client";
 import { call, withToken } from "./http";
@@ -25,8 +26,8 @@ export function useJob(id: number | null): JobInfo | null {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const done = (j: JobInfo) => {
       if (finished(j)) {
-        void client.invalidateQueries({ queryKey: ["runs_list"] });
-        void client.invalidateQueries({ queryKey: ["jobs_list"] });
+        void askAgain(client, { queryKey: ["runs_list"] });
+        void askAgain(client, { queryKey: ["jobs_list"] });
       }
     };
     if (IPC) {
@@ -126,7 +127,7 @@ export function useOwnJob(started: JobInfo | number | null, found: number | null
 }
 
 /** Every page reads the data again. What a job did (jobs_result) stays as it is. */
-export const readAgain = (client: QueryClient) => void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "jobs_result" });
+export const readAgain = (client: QueryClient) => void askAgain(client, { predicate: (q) => q.queryKey[0] !== "jobs_result" });
 
 /** On every page: once a move of the data folder uses the new place, every page reads the data again, from there. The
  * move may go on for a while then, deleting the old files. */
@@ -172,8 +173,10 @@ interface Noted {
   past: ReadonlySet<number> | null;
   /** The updates that had ended when the data were read to be up to date, or were gone back from. */
   over: ReadonlySet<number>;
+  /** The updates whose failure the user has closed. */
+  closed: ReadonlySet<number>;
 }
-let noted: Noted = { past: null, over: new Set() };
+let noted: Noted = { past: null, over: new Set(), closed: new Set() };
 const drawn = new Set<() => void>();
 function note(more: Partial<Noted>) {
   noted = { ...noted, ...more };
@@ -192,13 +195,21 @@ export function useJustEnded(): (job: JobInfo) => boolean {
   return (job) => finished(job) && past !== null && !past.has(job.id);
 }
 
+/** Whether the user has closed what is said of a failed update, and closing it: on every page. */
+export function useClosed(): [(update: JobInfo) => boolean, (update: JobInfo) => void] {
+  const { closed } = useNoted();
+  return [(update) => closed.has(update.id), (update) => note({ closed: new Set([...noted.closed, update.id]) })];
+}
+
 /** The jobs known to have ended; null: none listed yet. Only useReadAgain's effect goes by it. */
 let ended: ReadonlySet<number> | null = null;
 
+const LEAVES_DATA: JobInfo["kind"][] = ["backtest", "runs_rerun"];
+
 /** When a job of the data folder in use has ended, in any way, every page reads the data again: each part it committed is
  * a new data version. From the list, which is read again whenever a job followed ends and on every page: so it is
- * noticed on whatever page the user is by then. Not for the jobs that had ended before, nor for a backtest, which
- * leaves the data as it is. */
+ * noticed on whatever page the user is by then. Not for the jobs that had ended before, nor for those that
+ * leave the data as they are. */
 export function useReadAgain(jobs: JobInfo[] | undefined, here: string | null) {
   const client = useQueryClient();
   useEffect(() => {
@@ -207,7 +218,7 @@ export function useReadAgain(jobs: JobInfo[] | undefined, here: string | null) {
     const now = jobs.filter(finished);
     ended = new Set([...(before ?? []), ...now.map((j) => j.id)]);
     if (!noted.past) note({ past: ended });
-    if (before && now.some((j) => !before.has(j.id) && (isHere(j, here) || j.kind === "data_relocate") && j.kind !== "backtest"))
+    if (before && now.some((j) => !before.has(j.id) && (isHere(j, here) || j.kind === "data_relocate") && !LEAVES_DATA.includes(j.kind)))
       readAgain(client);
   }, [jobs, here, client]);
 }

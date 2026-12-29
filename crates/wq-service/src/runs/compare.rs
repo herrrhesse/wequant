@@ -42,6 +42,31 @@ impl Record {
         Ok(differ)
     }
 
+    /// How a part differs that differs_from names, in English for a developer.
+    pub fn difference(&self, other: &Record, name: &str) -> Result<String, NotRead> {
+        if self.part(name)?.is_none() {
+            return Ok("not archived".into());
+        }
+        if other.part(name)?.is_none() {
+            return Ok("not produced by the re-run".into());
+        }
+        if name == METRICS {
+            let (old, new) = (&self.summary.metrics, &other.summary.metrics);
+            let shown = |metric: Option<&MetricOut>| serde_json::to_string(&metric.map(|m| &m.value));
+            let changed = old.iter().filter(|(name, metric)| new.get(*name) != Some(metric));
+            let changed = changed.map(|(name, metric)| {
+                let (old, new) = (shown(Some(metric)), shown(new.get(name)));
+                format!("{name}: {} → {}", old.expect("a number"), new.expect("a number"))
+            });
+            return Ok(changed.collect::<Vec<_>>().join("; "));
+        }
+        let rows = |run: &Record| run.file.table(name).ok().flatten().map(|table| table.rows());
+        Ok(match (rows(self), rows(other)) {
+            (Some(old), Some(new)) if old != new => format!("rows {old} → {new}"),
+            _ => "other values".into(),
+        })
+    }
+
     fn picks(&self) -> Result<Vec<Pick>, NotRead> {
         self.tables()?.picks().map_err(|error| self.not_read(error))
     }

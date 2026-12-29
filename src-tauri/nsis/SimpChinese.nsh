@@ -1,5 +1,6 @@
-; tauri-bundler 2.11.0's SimpChinese.nsh with one line changed: webview2AbortError, which the installer shows when it
-; cannot install WebView2. With the embedded bootstrapper that is almost always for want of a network.
+; tauri-bundler 2.11.0's SimpChinese.nsh with two lines changed: webview2AbortError, which the installer shows when it
+; cannot install WebView2 (with the embedded bootstrapper that is almost always for want of a network), and
+; deleteAppData, the uninstaller's checkbox, which takes the app's own folders and never the user's data.
 ; tools/desktop/ci.py checks after each NSIS build that this file still defines every string the template uses.
 LangString addOrReinstall ${LANG_SIMPCHINESE} "添加/重新安装组件"
 LangString alreadyInstalled ${LANG_SIMPCHINESE} "已安装"
@@ -28,4 +29,4 @@ LangString webview2DownloadSuccess ${LANG_SIMPCHINESE} "WebView2 引导程序下
 LangString webview2Downloading ${LANG_SIMPCHINESE} "正在下载 WebView2 引导程序..."
 LangString webview2InstallError ${LANG_SIMPCHINESE} "错误：安装 WebView2 时失败，错误代码：$Webview2InstallExitCode"
 LangString webview2InstallSuccess ${LANG_SIMPCHINESE} "成功安装 WebView2"
-LangString deleteAppData ${LANG_SIMPCHINESE} "删除应用程序数据"
+LangString deleteAppData ${LANG_SIMPCHINESE} "同时删除设置和日志（行情、策略和回测不会删）"

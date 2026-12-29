@@ -5,11 +5,9 @@ import type { Page } from "@playwright/test";
 import type { FolderCheck, LeftFile, Relocated } from "../src/api/types.gen";
 import { asApp } from "./asApp";
 import { noVersions } from "./backend";
-import { expect, test, withApi } from "./fixtures";
-import { doesNotNeed } from "./notNeeded";
+import { expect, test } from "./fixtures";
 import { refusal } from "./replayJobs";
 
-test.skip(!withApi, "needs wequant serve (npm run e2e starts it)");
 
 const GB = 1024 ** 3;
 const OLD = "D:\\WeQuant";
@@ -202,7 +200,7 @@ test("a move uses the new folder before it has deleted the old files: the page h
 });
 
 for (const [mode, name] of [["copy", "复制"], ["move", "移动"]] as const)
-  test(`${name}: a strategy being changed keeps what is not saved while every page reads the new folder`, doesNotNeed("screen"), async ({ page }) => {
+  test(`${name}: a strategy being changed keeps what is not saved while every page reads the new folder`, async ({ page }) => {
     const world = new World(page);
     world.jobs = [job(7, "data_relocate", { request: { to: NEW, mode }, stage: "relocate_copy", params: { done_mb: 1, total_mb: 2 } })];
     await world.open("#/strategy?new=1");
@@ -221,7 +219,7 @@ for (const [mode, name] of [["copy", "复制"], ["move", "移动"]] as const)
 test.describe("a save refused", () => {
   test.use({ allowConsole: [/status of 409/] });
 
-  test("a strategy that cannot be saved while the new folder is taken into use: why is said, it stays as it was typed, and is saved the next time", doesNotNeed("screen"), async ({ page }) => {
+  test("a strategy that cannot be saved while the new folder is taken into use: why is said, it stays as it was typed, and is saved the next time", async ({ page }) => {
     const world = new World(page);
     world.jobs = [job(7, "data_relocate", { request: { to: NEW, mode: "copy" }, stage: "relocate_switch", fraction: 0.92, cancellable: false })];
     const strategy = { factors: [{ name: "20 日涨跌幅", expr: ["SUB", ["DIV", "adj_close", ["REF", "adj_close", 20]], 1], prefer: "high", weight: 1 }] };

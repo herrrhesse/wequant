@@ -1,4 +1,4 @@
-// The e2e tests' HTTP face of the Rust version (`npm run e2e` with WQ_BACKEND=rust): the pages and the tests speak
+// The HTTP face of the Rust version, for the e2e tests (`npm run e2e`) and `npm run dev`: the pages and the tests speak
 // HTTP to `wequant serve`; this answers them the same way from one `wq serve-stdin [--home <home>]`, which runs as long
 // as the bridge, as the App does behind its window: a job goes on from one request to the next. It serves the built
 // pages, answers GET /api/token, refuses what wequant/api/guard.py refuses (wrong Host, wrong or missing token, a write
@@ -7,8 +7,8 @@
 // them. A download is a file an export wrote into <home>/exports/, and needs the token as any other request. An upload
 // (PUT /api/imports/<name>) is kept in the folder --imports names, no part of the data as wq has no place for one: the
 // App's file dialog gives the path of a file that is there. Without that folder it answers not_ported.
-// An answer of not_ported carries the header x-wq-not-ported (the operation, or the method and path), so the e2e
-// fixtures see it without reading the body. For tests only: no TLS, nothing cached.
+// An answer of not_ported carries the header x-wq-not-ported (the operation, or the method and path). For tests and
+// development only: no TLS, nothing cached.
 //
 //   node scripts/wq-bridge.mjs --wq <wq binary> [--home <dir>] [--exports <dir>] [--imports <dir>] --port <port> [--static <dist>] [-- <more wq flags>]
 //   WEQUANT_TOKEN: the token (default: a new random one)
@@ -68,7 +68,8 @@ function parseArgs(argv) {
   return { wq: get("--wq"), home: get("--home"), exports: get("--exports"), imports: get("--imports"), port: Number(get("--port")), dist: get("--static"), extra };
 }
 
-/** `wq serve-stdin`: ask(name, request) resolves to the HTTP answer of an operation, whichever is answered first;
+/** `wq serve-stdin`: ask(name, request, res) resolves to the HTTP answer of an operation, whichever is answered first; wq
+ * is told when the page closes res before that, as the App is when its page does not wait for an answer any more;
  * close() is the App's window closing, after which wq stops its jobs and ends; kill() is a power cut, or sends wq another
  * signal, and is false once there is no wq. Once wq has ended,
  * every question not answered, and every later one, is answered 500 with how it ended. */
@@ -98,12 +99,15 @@ function serveStdin(cfg) {
     waiting.delete(id);
   });
   return {
-    ask: (name, request) =>
+    ask: (name, request, res) =>
       new Promise((ok) => {
         if (ended !== null) return ok(broken(ended));
         const id = ++asked;
         waiting.set(id, ok);
         child.stdin.write(`${JSON.stringify({ id, name, body: request })}\n`);
+        res?.on("close", () => {
+          if (waiting.has(id) && ended === null) child.stdin.write(`${JSON.stringify({ unwanted: id })}\n`);
+        });
       }),
     close: () => child.stdin.end(),
     kill: (signal = "SIGKILL") => child.kill(signal),
@@ -219,7 +223,7 @@ export function bridge(cfg) {
     req.on("data", (b) => chunks.push(b));
     req.on("end", async () => {
       if (kept) return keepUpload(res, cfg.imports, upload[1], Buffer.concat(chunks));
-      const { status, body } = await wq.ask(name, Buffer.concat(chunks).toString("utf8"));
+      const { status, body } = await wq.ask(name, Buffer.concat(chunks).toString("utf8"), res);
       send(res, status, body, name);
     });
   });

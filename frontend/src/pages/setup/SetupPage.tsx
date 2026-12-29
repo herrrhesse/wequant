@@ -5,6 +5,7 @@
 // (the backend keeps what it fetched and carries on when started again); going back from an import stops it with
 // nothing written. The backend remembers the step, so a closed browser comes back where it was.
 import { useQueryClient } from "@tanstack/react-query";
+import { askAgain } from "../../api/again";
 import { useEffect, useRef, useState } from "react";
 import { useOffered } from "../../api/app";
 import { unread, useCall, useCallMutation } from "../../api/client";
@@ -142,6 +143,8 @@ function Wizard({ status, named, imports }: { status: SetupStatus; named: string
   };
   const buildRequest = () => ({ years, scope: scopeOf(pick), pool_name: pick.choice === "stocks" ? pick.poolName.trim() : null });
 
+  // Opened with data there already: the setup run again, not for the first time.
+  const [again] = useState(status.has_data);
   // The data that was in use when the setup went on with another folder: said while this page is open.
   const [previous, setPrevious] = useState<string | null>(null);
 
@@ -184,8 +187,8 @@ function Wizard({ status, named, imports }: { status: SetupStatus; named: string
     if (!job || !finished(job) || handled.current === job.id) return;
     if (job.state === "succeeded" && !(result.data || result.error)) return;
     handled.current = job.id;
-    void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "jobs_result" && q.queryKey[0] !== "setup_status" });
-    const asked = client.invalidateQueries({ queryKey: ["setup_status"] });
+    void askAgain(client, { predicate: (q) => q.queryKey[0] !== "jobs_result" && q.queryKey[0] !== "setup_status" });
+    const asked = askAgain(client, { queryKey: ["setup_status"] });
     if (job.state !== "succeeded") return;
     const here = job.kind === "data_build" && step === "build";
     if (!result.data) {
@@ -220,7 +223,8 @@ function Wizard({ status, named, imports }: { status: SetupStatus; named: string
         <span className="small muted">首次启动 · {SOURCE_NAMES[source]}</span>
         <h1 className="setup-title">先把本地数据准备好</h1>
         <span className="small sub">数据存在你自己的电脑上。可以用 BaoStock 新建，{imports ? "也可以导入你已有的数据，或者" : "也可以"}直接用电脑上已有的 WeQuant 数据；任何一步都可以回到前面改。</span>
-        {status.has_data && step !== "ready" && (
+        {step === "source" && <span className="small sub">{tx.common.notAdvice}</span>}
+        {again && status.has_data && step !== "history" && step !== "ready" && (
           <span className="small note">
             现在的数据文件夹里已经有数据，重新运行向导不会删除它。<a href={href.data()}>回到数据页 ›</a>
           </span>

@@ -2,11 +2,9 @@
 // long time takes 250 days at most at a time in the App and saves each part before it asks for the next: `last_day` is
 // the day up to which the data are saved. The jobs are replayed in the browser (replayJobs.ts).
 import type { Page } from "@playwright/test";
-import { expect, test, withApi } from "./fixtures";
-import { doesNotNeed } from "./notNeeded";
+import { expect, test } from "./fixtures";
 import { type Job, replay } from "./replayJobs";
 
-test.skip(!withApi, "needs wequant serve (npm run e2e starts it)");
 
 const homeOf = async (page: Page) => (await (await page.request.post("api/setup_status", { data: {} })).json()).home as string;
 const bar = (page: Page) => page.getByRole("region", { name: "数据状态" });
@@ -100,7 +98,7 @@ for (const [name, why] of [
   ["cancelled", "任务中途停下了"],
   ["cut short by an error", "连不上 BaoStock，请检查网络，过一会儿再试"],
 ] as const)
-  test(`an update ${name} after a part was saved: the backend's sentence stays whole beside the button, on every page`, doesNotNeed("screen"), async ({ page }) => {
+  test(`an update ${name} after a part was saved: the backend's sentence stays whole beside the button, on every page`, async ({ page }) => {
     const text = `已经更新到 2026-12-25，后面还有 46 个交易日没有更新（${why}），再更新一次会从那里接着`;
     const jobs: Job[] = [];
     const data = { day: "2026-01-09", due: true };
@@ -125,7 +123,7 @@ for (const [name, why] of [
     await expect(bar(page)).not.toContainText("46 个交易日");
   });
 
-test("the sentence is said also to who was on another page when the update ended; not once the rest is updated", doesNotNeed("screen"), async ({ page }) => {
+test("the sentence is said also to who was on another page when the update ended; not once the rest is updated", async ({ page }) => {
   const text = "已经更新到 2026-12-25，后面还有 46 个交易日没有更新（任务中途停下了），再更新一次会从那里接着";
   const second = "已经更新到 2027-01-29，后面还有 21 个交易日没有更新（任务中途停下了），再更新一次会从那里接着";
   const jobs: Job[] = [];
@@ -184,20 +182,16 @@ test("an update that left nothing is not said again once there is a new day to u
   }
 });
 
-for (const [state, more] of [
-  ["failed", { params: { reason: "连不上 BaoStock" }, error: { exit: 4, name: "UNREACHABLE", message: "x", detail: [], complete: true } }],
-  ["cancelled", {}],
-] as const)
-  test(`an update that ${state === "failed" ? "failed" : "was cancelled"} with nothing saved is not said to who was on another page: only that there are days to update`, async ({ page }) => {
-    const jobs: Job[] = [];
-    await open(page, jobs, { day: "2026-12-22", due: true });
-    await update(page).click();
-    await expect(going(page)).toBeVisible();
-    await page.goto("#/data");
-    await expect(going(page)).toBeVisible();
-    Object.assign(jobs[0]!, { state, stage: state, ended_at: "2026-12-24T10:00:00Z", ...more });
-    await expect(update(page)).toBeEnabled();
-    await page.waitForTimeout(300);
-    await expect(bar(page).getByRole("status", { name: "上次更新" })).toHaveCount(0);
-    await expect(bar(page)).not.toContainText(/更新失败|更新完成/);
-  });
+test("an update that was cancelled with nothing saved is not said to who was on another page: only that there are days to update", async ({ page }) => {
+  const jobs: Job[] = [];
+  await open(page, jobs, { day: "2026-12-22", due: true });
+  await update(page).click();
+  await expect(going(page)).toBeVisible();
+  await page.goto("#/data");
+  await expect(going(page)).toBeVisible();
+  Object.assign(jobs[0]!, { state: "cancelled", stage: "cancelled", ended_at: "2026-12-24T10:00:00Z" });
+  await expect(update(page)).toBeEnabled();
+  await page.waitForTimeout(300);
+  await expect(bar(page).getByRole("status", { name: "上次更新" })).toHaveCount(0);
+  await expect(bar(page)).not.toContainText(/更新失败|更新完成/);
+});

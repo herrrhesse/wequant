@@ -1,18 +1,18 @@
-//! A strategy's cross-section on a panel (wequant/strategy/select.py): its roots evaluated once on the whole panel, kept
-//! on the decision rows.
+//! A strategy's cross-section on a panel (wequant/strategy/select.py): its roots evaluated over the panel's whole
+//! history, kept on the decision rows.
 
-use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
 use wq_kernels::ndarray::Array2;
 use wq_store::Matrix;
 use wq_store::date::iso;
 
-use crate::expr::{Cache, EvalError, Expr, ExprError, Grid, evaluate_all};
+use crate::expr::{Ask, Cache, Cells, EvalError, Expr, ExprError, GoOn, evaluate_market};
 use crate::panel::{Panel, PanelError};
-use crate::strategy::compile::{Roots, comparison, contains};
+use crate::strategy::compile::{Roots, comparison};
 use crate::strategy::errors::SpecError;
-use crate::strategy::section::{Evaluated, Named, Section, cross_section};
+use crate::strategy::section::{Evaluated, Section, cross_section};
 use crate::strategy::strategy::Strategy;
 
 /// Why a strategy has no cross-section on a panel.
@@ -61,77 +61,87 @@ impl From<ExprError> for SelectError {
     }
 }
 
-/// The strategy's Section on the panel's rows: the pool and its parts evaluated together, then every other root, given
-/// the pool's grid when one holds it, so the pool is computed once. values keeps each simple comparison's value side
-/// too. SpecError admits_beijing when the pool admits a Beijing code on one of the rows.
+/// What to compute a cross-section with.
+#[derive(Clone, Copy)]
+pub struct Way<'a> {
+    pub cache: Option<&'a Cache>,
+    pub go_on: GoOn<'a>,
+}
+
+/// The strategy's Section on some rows of a panel of every stock, and more expressions' values, all in one pass over
+/// the data. shown keeps each simple comparison's value side too. SpecError not_a_trading_day when the panel does not
+/// start at the strategy's anchor, admits_beijing when the pool admits a Beijing code on one of the rows.
 pub fn select(
     strategy: &Strategy,
     panel: &Panel,
     rows: &[usize],
-    cache: Option<&Cache>,
-    values: bool,
-) -> Result<Section, SelectError> {
+    shown: bool,
+    more: &[Ask],
+    way: Way,
+) -> Result<(Section, Vec<Arc<Cells>>), SelectError> {
+    check_anchor(strategy, panel)?;
     let roots = Roots::of(strategy)?;
-    let (mut verdicts, seed) = family(&roots, panel, rows, cache)?;
-    let mut sides = Vec::new();
-    for (name, expr) in &roots.conditions {
-        let side = if values { comparison(expr).map(|c| c.side) } else { None };
-        let exprs: Vec<(&str, &Expr)> = [("condition", expr)]
-            .into_iter()
-            .chain(side.iter().map(|side| ("side", side)))
-            .collect();
-        let grids = evaluate_all(&exprs, panel, cache, &seed)?;
-        verdicts.push((name.clone(), on_rows(&grids[0].1, rows, verdict)));
-        if let Some((_, side)) = grids.get(1) {
-            sides.push((name.clone(), on_rows(side, rows, |v| v)));
-        }
-    }
-    let number = |expr: &Expr| -> Result<Array2<f64>, SelectError> {
-        let grids = evaluate_all(&[("", expr)], panel, cache, &seed)?;
-        Ok(on_rows(&grids[0].1, rows, |v| v))
-    };
-    let mut factors = Vec::new();
-    for (name, expr) in &roots.factors {
-        factors.push((name.clone(), number(expr)?));
-    }
-    let found = Evaluated {
+    let compared = roots.conditions.iter().filter(|_| shown);
+    let sides: Vec<(&String, Expr)> = compared
+        .filter_map(|(name, expr)| Some((name, comparison(expr)?.side)))
+        .collect();
+    let verdicts = || roots.family.iter().chain(&roots.conditions);
+    let ask = |expr, verdicts| Ask { expr, rows, verdicts };
+    let mut asks: Vec<Ask> = vec![ask(&roots.pool, true)];
+    asks.extend(verdicts().map(|(_, expr)| ask(expr, true)));
+    asks.extend(roots.factors.iter().map(|(_, expr)| ask(expr, false)));
+    asks.extend(sides.iter().map(|(_, side)| ask(side, false)));
+    asks.extend(roots.formula.iter().map(|formula| ask(formula, false)));
+    asks.extend(more);
+    let mut found = evaluate_market(&asks, panel, way.cache, way.go_on)?.into_iter();
+    let mut next = || Arc::unwrap_or_clone(found.next().expect("a value of each ask"));
+    let pool = next().verdicts();
+    check_beijing(
+        panel,
+        rows,
+        &pool,
+        if roots.family.len() > 1 { "pool" } else { "universe" },
+    )?;
+    let first = rows.iter().min().copied().unwrap_or(0);
+    let near = panel.days(first..rows.iter().max().map_or(first, |last| last + 1))?; // enough: masks do not look back
+    let evaluated = Evaluated {
         rows: rows.to_vec(),
-        verdicts,
-        factors,
-        formula: roots.formula.as_ref().map(number).transpose()?,
-        values: sides,
-        listed: mask_on(panel.listed()?, rows),
-        traded: mask_on(panel.traded()?, rows),
+        verdicts: verdicts().map(|(name, _)| (name.clone(), next().verdicts())).collect(),
+        factors: roots
+            .factors
+            .iter()
+            .map(|(name, _)| (name.clone(), next().numbers()))
+            .collect(),
+        values: sides
+            .iter()
+            .map(|(name, _)| ((*name).clone(), next().numbers()))
+            .collect(),
+        formula: roots.formula.is_some().then(|| next().numbers()),
+        listed: on_rows(near.listed()?, rows, first),
+        traded: on_rows(near.traded()?, rows, first),
     };
-    Ok(cross_section(strategy, found))
+    Ok((cross_section(strategy, evaluated), found.collect()))
 }
 
-/// The universe's and the pool items' verdicts on rows, once the pool's are checked, and the pool's grid by its key when
-/// a later root holds it; no other full grid outlives the call.
-fn family<'p>(
-    roots: &Roots,
-    panel: &'p Panel,
-    rows: &[usize],
-    cache: Option<&Cache>,
-) -> Result<(Named<i8>, HashMap<String, Grid<'p>>), SelectError> {
-    let mut exprs: Vec<(&str, &Expr)> = roots.family.iter().map(|(name, expr)| (name.as_str(), expr)).collect();
-    exprs.push(("pool", &roots.pool));
-    let mut grids = evaluate_all(&exprs, panel, cache, &HashMap::new())?;
-    let (_, pool) = grids.pop().expect("the pool");
-    let field = if roots.family.len() > 1 { "pool" } else { "universe" };
-    check_beijing(panel, rows, &on_rows(&pool, rows, verdict), field)?;
-    let verdicts = grids
-        .iter()
-        .map(|(name, grid)| (name.clone(), on_rows(grid, rows, verdict)));
-    let key = roots.pool.key();
-    let mut later = roots
-        .conditions
-        .iter()
-        .chain(&roots.factors)
-        .map(|(_, expr)| expr)
-        .chain(&roots.formula);
-    let held = later.any(|expr| contains(expr, &key));
-    Ok((verdicts.collect(), held.then_some((key, pool)).into_iter().collect()))
+/// A strategy with an anchor counts its days from it, so its panel starts there.
+fn check_anchor(strategy: &Strategy, panel: &Panel) -> Result<(), SpecError> {
+    let first = panel.dates()[0];
+    match strategy.anchor {
+        Some(anchor) if anchor.0 != first => {
+            let message = format!(
+                "the strategy counts from {}, the panel from {}",
+                anchor.iso(),
+                iso(first)
+            );
+            Err(SpecError::new("not_a_trading_day", vec!["anchor".into()], message))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// mask, a panel's that starts at row first, on some rows.
+fn on_rows(mask: &Matrix<bool>, rows: &[usize], first: usize) -> Array2<bool> {
+    Array2::from_shape_fn((rows.len(), mask.cols()), |(i, col)| mask.get(rows[i] - first, col))
 }
 
 /// SpecError admits_beijing, naming the first day and code, when the pool passes a Beijing code.
@@ -146,19 +156,4 @@ fn check_beijing(panel: &Panel, rows: &[usize], pool: &Array2<i8>, field: &str) 
     let (code, day) = (&panel.codes()[col], iso(panel.dates()[rows[i]]));
     let message = format!("admits {code} on {day}: the rule book has no Beijing rules; add ~exchange@BJ");
     Err(SpecError::new("admits_beijing", vec![field.into()], message))
-}
-
-/// A condition's value as a verdict: 1 passes, 0 fails, -1 no value.
-fn verdict(value: f64) -> i8 {
-    if value.is_nan() { -1 } else { i8::from(value == 1.0) }
-}
-
-/// grid's rows through f, row by row.
-fn on_rows<T>(grid: &Grid, rows: &[usize], f: impl Fn(f64) -> T) -> Array2<T> {
-    let grid = grid.view();
-    Array2::from_shape_fn((rows.len(), grid.ncols()), |(i, col)| f(grid[[rows[i], col]]))
-}
-
-fn mask_on(mask: &Matrix<bool>, rows: &[usize]) -> Array2<bool> {
-    Array2::from_shape_fn((rows.len(), mask.cols()), |(i, col)| mask.get(rows[i], col))
 }

@@ -92,6 +92,7 @@ export interface ServiceModels {
   FactorScore?: FactorScore;
   FactorSpec?: FactorSpec;
   FeeRule?: FeeRule;
+  FilledDay?: FilledDay;
   FolderCheck?: FolderCheck;
   FolderCheckRequest?: FolderCheckRequest;
   FolderOut?: FolderOut;
@@ -110,6 +111,7 @@ export interface ServiceModels {
   FormulaSpec?: FormulaSpec;
   FormulaValue?: FormulaValue;
   FormulaVariable?: FormulaVariable;
+  FoundVersion?: FoundVersion;
   FunnelStep?: FunnelStep;
   GroupSpec?: GroupSpec;
   HoldingRow?: HoldingRow;
@@ -173,6 +175,7 @@ export interface ServiceModels {
   OwnRequest?: OwnRequest;
   ParseRequest?: ParseRequest;
   ParsedStocks?: ParsedStocks;
+  PassedOver?: PassedOver;
   PeriodRow?: PeriodRow;
   PeriodValue?: PeriodValue;
   Periods?: Periods;
@@ -196,6 +199,8 @@ export interface ServiceModels {
   PoolsListRequest?: PoolsListRequest;
   PositionRow?: PositionRow;
   ProfileReport?: ProfileReport;
+  Rebuild?: Rebuild;
+  RebuildRequest?: RebuildRequest;
   RefusedName?: RefusedName;
   Reject?: Reject;
   RelocateRequest?: RelocateRequest;
@@ -2512,6 +2517,24 @@ export interface MemberResult {
    * null: no value, which fails too.
    */
   passed: boolean | null;
+  /**
+   * A simple comparison's expression side; null otherwise or without a value.
+   */
+  value?: number | null;
+  /**
+   * The comparison, the constant moved to the right; null: not a simple comparison.
+   */
+  op?: ("gt" | "ge" | "lt" | "le" | "eq" | "between") | null;
+  threshold?: number | null;
+  /**
+   * between only.
+   */
+  threshold_hi?: number | null;
+  /**
+   * At a condition written as a formula, in a screen's rejects: the values of its lines, as Reject.formula_values;
+   * empty in an explanation, whose steps have them.
+   */
+  formula_values?: (number | null)[];
 }
 /**
  * Which week or month a weekly or monthly value came from.
@@ -2730,7 +2753,8 @@ export interface ExportRunRequest {
   path?: string | null;
 }
 /**
- * Saved strategies as one file: one strategy as itself, several (or with history) as an array of wrappers.
+ * Saved strategies as one file: one written as code as its text, one made in the form as a wrapper {name, mode, note,
+ * strategy}, several (or with history) as an array of wrappers.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
  * via the `definition` "ExportStrategyRequest".
@@ -2963,6 +2987,16 @@ export interface FeeRule {
   note: string | null;
 }
 /**
+ * The stocks whose missing rows of a day an update filled in.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "FilledDay".
+ */
+export interface FilledDay {
+  date: string;
+  codes: string[];
+}
+/**
  * What a folder holds, and the room on its disk.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
@@ -3001,6 +3035,11 @@ export interface FolderCheck {
    * The folder holds folders.
    */
   has_dirs: boolean;
+  /**
+   * For incomplete: only manifest.json is gone or damaged, and data_rebuild_manifest may make it anew where the
+   * folder is the data root in use; left out when false.
+   */
+  rebuildable?: boolean;
   /**
    * For app_data: files beside the versions that do not read, which stop some operations only; left out without any.
    */
@@ -3326,6 +3365,38 @@ export interface FormulaRequest {
    * counts 1/0); null: either.
    */
   role?: ("condition" | "factor" | "universe" | "formula" | "sell" | "keep") | null;
+}
+/**
+ * One version file.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "FoundVersion".
+ */
+export interface FoundVersion {
+  id: number;
+  /**
+   * Null, as all the record says, where it does not read.
+   */
+  name: string | null;
+  /**
+   * Empty: the next version, whatever makes it, deletes this one for good. A whole one stays once it is marked as
+   * reliable.
+   *
+   * Items: What a version is kept for.
+   */
+  roles: ("reliable" | "current" | "previous" | "candidate")[];
+  first_date: string | null;
+  last_trade_date: string | null;
+  scope_label: string | null;
+  stock_count: number | null;
+  /**
+   * What is wrong with it, in Chinese; null for a whole one.
+   */
+  problem: string | null;
+  /**
+   * The file that is gone or damaged, relative to the data root; null for a whole one.
+   */
+  file: string | null;
 }
 /**
  * A simulated holding at the screen day's close.
@@ -3984,6 +4055,11 @@ export interface UpdateResult {
    * New members of an index the data's scope names whose history was added (S2.11), as a version of its own.
    */
   joined?: number;
+  /**
+   * Rows of the days before this update that BaoStock had not published when they were asked for, filled in now as a
+   * version of their own; only those it filled in.
+   */
+  filled?: FilledDay[];
 }
 /**
  * A data root moved or copied and in use.
@@ -4059,11 +4135,19 @@ export interface JobRef {
  */
 export interface JobStartRequest {
   kind:
-    "backtest" | "data_update" | "data_relocate" | "data_build" | "data_backfill" | "data_own_import" | "data_extend";
+    | "backtest"
+    | "runs_rerun"
+    | "data_update"
+    | "data_relocate"
+    | "data_build"
+    | "data_backfill"
+    | "data_own_import"
+    | "data_extend";
   /**
-   * The request the operation takes (backtest: a BacktestRequest, data_update: {}); a null data_version is pinned to
-   * the version current now, so a version committed while the job waits or runs changes nothing. An update builds on
-   * the version current when it plans and commits nothing if the store moved on meanwhile.
+   * The request the operation takes (backtest: a BacktestRequest, runs_rerun: a RunRequest, data_update: {}); a null
+   * data_version is pinned to the version current now, so a version committed while the job waits or runs changes
+   * nothing. An update builds on the version current when it plans and commits nothing if the store moved on
+   * meanwhile.
    */
   request?: {
     [k: string]: JsonValue;
@@ -4636,6 +4720,36 @@ export interface UnparsedItem {
   candidates: PoolStock[];
 }
 /**
+ * What going on without a damaged version costs.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "PassedOver".
+ */
+export interface PassedOver {
+  id: number;
+  /**
+   * The history that would be missing, as the next field; null where none would, or its record does not read.
+   */
+  lost_from: string | null;
+  lost_to: string | null;
+  /**
+   * The stocks that would be missing because it was made for more of them.
+   */
+  lost_stocks: number;
+  /**
+   * About how long downloading them again takes at most; null where nothing is lost, or that is not known.
+   */
+  seconds: number | null;
+  /**
+   * An update brings back all that is missing.
+   */
+  update_restores: boolean;
+  /**
+   * All this in Chinese, and what to do first.
+   */
+  hint: string;
+}
+/**
  * One year or month of a run, not annualised.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
@@ -4965,6 +5079,49 @@ export interface Stage {
   calls: number;
 }
 /**
+ * The data by the version files. What only manifest.json knew is lost: which versions the user marked as reliable or
+ * as having problems, and whether the user had gone back to an older one.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "Rebuild".
+ */
+export interface Rebuild {
+  /**
+   * manifest.json was written; false: this is what it would be.
+   */
+  done: boolean;
+  /**
+   * The version in use: the newest whole one.
+   */
+  version: number;
+  /**
+   * Newest first.
+   */
+  versions: FoundVersion[];
+  /**
+   * The newer version that is damaged, and what the one in use lacks of it; null where the newest is whole.
+   */
+  passed_over: PassedOver | null;
+  /**
+   * The damaged manifest.json is kept under this name, in the same folder; null where it was gone.
+   */
+  copy: string | null;
+}
+/**
+ * Make manifest.json anew from the version files, where it is gone or damaged; without a version, only say what the
+ * data would be then.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "RebuildRequest".
+ */
+export interface RebuildRequest {
+  /**
+   * The version this operation says will be in use, once the user agrees to it: the files are looked at again, and
+   * nothing is changed where another version is found (versions_changed). Null: nothing is changed.
+   */
+  version?: number | null;
+}
+/**
  * A TDX name a formula cannot use, and the error code it gets.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
@@ -5017,7 +5174,7 @@ export interface Reject {
   note?: string | null;
   /**
    * At a condition written as a formula: the values of its lines (ScreenResult.formula_lines of the step, in that
-   * order) on the bar it read (S4.1); empty otherwise (a group's members, too).
+   * order) on the bar it read (S4.1); empty otherwise (a group's members have their own).
    */
   formula_values?: (number | null)[];
   /**
@@ -5696,8 +5853,8 @@ export interface ScreenResult {
   anomalies: DataAnomaly | null;
   warnings: Warning[];
   /**
-   * By condition name, for a condition written as a formula that turned stocks away: the lines each such reject's
-   * formula_values give, the variables its output line uses first, then its numbers (S4.1).
+   * By condition name, for a condition written as a formula that turned stocks away, or whose group did: the lines
+   * each such reject's formula_values give, the variables its output line uses first, then its numbers (S4.1).
    */
   formula_lines?: {
     [k: string]: FormulaLine[];

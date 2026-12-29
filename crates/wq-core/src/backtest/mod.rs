@@ -2,8 +2,13 @@
 //! conventions and data options, read from its form and checked.
 
 pub mod anomalies;
+pub mod book;
 pub mod causes;
+pub mod engine;
+pub mod play;
+pub mod result;
 pub mod versions;
+pub mod warnings;
 
 use wq_store::pytext::repr_str;
 
@@ -40,6 +45,11 @@ impl Default for DataOptions {
 }
 
 impl DataOptions {
+    /// The options a form describes.
+    pub fn from_form(form: &Value) -> Result<DataOptions, FormError> {
+        parse_form(form).map_err(|raised| raised.into_form_error())
+    }
+
     /// The levels of anomalies whose days a run reads as missing.
     pub fn excluded(&self) -> &'static [&'static str] {
         match (self.anomalies, self.exclude_suspicious) {

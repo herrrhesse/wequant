@@ -138,6 +138,11 @@ pub const PERIOD_FIELDS: &[&str] = &[
 ];
 
 /// The operators that rank within a day's pool (a set: sorted).
+/// The operators whose value on a day reads their arguments on that day alone.
+pub const SAME_DAY: &[&str] = &[
+    "GT", "GE", "LT", "LE", "EQ", "AND", "OR", "NOT", "IF", "BETWEEN", "MAX", "MIN", "ABS", "DIV", "LN", "ADD", "SUB",
+    "MUL",
+];
 pub const CROSS_SECTIONAL: &[&str] = &["CS_DEMEAN", "CS_PCT", "CS_RANK", "CS_ZSCORE"];
 
 use Role::{C, Count, S, W, X};

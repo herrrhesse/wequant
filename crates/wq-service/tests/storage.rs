@@ -1,6 +1,5 @@
-//! settings_show | _update and storage_usage | _cleanup where the App's answer is its own: what a clean-up deletes and
-//! what it never touches, when it is refused, and who may write at the same time. What they answer as Python does is in
-//! tests/library.rs and tests/writes.rs; what survives a clean-up cut short is in wq-store's tests.
+//! settings_show | _update and storage_usage | _cleanup: what a clean-up deletes and what it never touches, when it is
+//! refused, and who may write at the same time. What survives a clean-up cut short is in wq-store's tests.
 
 mod common;
 
@@ -9,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use common::{broken_in_use, call, copy, detail, files, write};
+use common::{broken_in_use, call, detail, files, homes, manifest_lost, write};
 use serde_json::{Value, json};
 use wq_service::Context;
 use wq_store::WriteLock;
@@ -62,9 +61,16 @@ const LEFT_BEHIND: [&str; 5] = [
     "readers/1.lock",
 ];
 
+/// A data root of version 3 in use and version 2 before it; version 1 went when 3 came. Nothing has locked it yet.
+fn three(test: &str) -> PathBuf {
+    let home = homes::versions(test, 3);
+    fs::remove_file(home.join(".lock")).unwrap();
+    home
+}
+
 /// A data root of version 3 and a version 2 no role keeps any more, with every kind of file beside them.
 fn littered(test: &str) -> PathBuf {
-    let home = copy("indexed", test);
+    let home = three(test);
     edit(&home.join("manifest.json"), |manifest| {
         manifest["previous"] = Value::Null
     });
@@ -143,7 +149,8 @@ fn a_clean_up_removes_what_no_version_needs_and_nothing_else() {
 /// The previous version stays whatever number of versions the settings of the Python version say.
 #[test]
 fn the_versions_the_roles_keep_stay_whatever_the_settings_say() {
-    let home = copy("indexed", "storage-roles");
+    let home = three("storage-roles");
+    write(&home.join("settings.json"), br#"{"keep_versions": 1}"#);
     let before = files(&home);
     let done = call(&context(&home), "storage_cleanup", &json!({}));
     assert_eq!(done["files_removed"], json!(0), "{done}");
@@ -193,7 +200,7 @@ fn refuses(home: &Path, name: &str, code: &str, hint: &str) {
 #[test]
 fn an_older_version_that_does_not_read_stops_the_clean_up_and_is_named() {
     for lost in [true, false] {
-        let home = copy("indexed", &format!("storage-old-unread-{lost}"));
+        let home = three(&format!("storage-old-unread-{lost}"));
         write(&home.join("tmp/123-0-456.tmp"), b"x");
         let record = home.join("versions/2.json");
         match lost {
@@ -216,7 +223,6 @@ fn an_older_version_that_does_not_read_stops_the_clean_up_and_is_named() {
 /// It would be no comfort then that the current data still works.
 #[test]
 fn a_current_version_that_does_not_read_is_what_is_said_whatever_else_does_not() {
-    let unread = "这里的数据版本记录读不出来，打不开：请先从备份恢复数据；确定不要这些数据，就选一个空文件夹重新建库";
     for (broken, test, hint) in [
         (
             &["versions/3.json"][..],
@@ -228,9 +234,9 @@ fn a_current_version_that_does_not_read_is_what_is_said_whatever_else_does_not()
             "two",
             broken_in_use("versions/3.json", false, false),
         ),
-        (&["manifest.json"], "manifest", unread.into()),
+        (&["manifest.json"], "manifest", manifest_lost("坏了")),
     ] {
-        let home = copy("indexed", &format!("storage-current-unread-{test}"));
+        let home = three(&format!("storage-current-unread-{test}"));
         for name in broken {
             fs::write(home.join(name), b"{").unwrap();
         }
@@ -250,7 +256,7 @@ fn a_file_missing_from_a_version_that_stays_stops_the_clean_up() {
         files.next().unwrap()
     };
     for (id, folder) in [(3, false), (3, true), (2, false), (2, true)] {
-        let home = copy("indexed", &format!("storage-lost-{id}-{folder}"));
+        let home = three(&format!("storage-lost-{id}-{folder}"));
         write(&home.join("tmp/123-0-456.tmp"), b"x");
         let lost = only(&home, id, 5 - id);
         let path = home.join(&lost);
@@ -267,19 +273,18 @@ fn a_file_missing_from_a_version_that_stays_stops_the_clean_up() {
         };
         refuses(&home, "USAGE", "data_root_incomplete", &hint);
     }
-    let home = copy("indexed", "storage-manifest-folder");
+    let home = three("storage-manifest-folder");
     write(&home.join("tmp/123-0-456.tmp"), b"x");
     fs::remove_file(home.join("manifest.json")).unwrap();
     write(&home.join("manifest.json/mine.txt"), b"x");
-    let hint = "这里有数据，但是 manifest.json 不见了，打不开：请先从备份恢复 manifest.json；确定不要这些数据，就选一个空文件夹重新建库";
-    refuses(&home, "USAGE", "data_root_incomplete", hint);
+    refuses(&home, "USAGE", "data_root_incomplete", &manifest_lost("不见了"));
 }
 
 /// Nor does anything tell which files are needed without any version: all of them would go. While a first build is at
 /// work, its version is still to come.
 #[test]
 fn data_files_without_any_version_are_never_cleaned_up() {
-    let home = copy("indexed", "storage-no-records");
+    let home = three("storage-no-records");
     fs::remove_file(home.join("manifest.json")).unwrap();
     fs::remove_dir_all(home.join("versions")).unwrap();
     write(&home.join("tmp/123-0-456.tmp"), b"x");
@@ -297,7 +302,7 @@ fn data_files_without_any_version_are_never_cleaned_up() {
 /// The answer is the same whether there would have been something to remove.
 #[test]
 fn a_clean_up_with_nothing_to_remove_is_refused_too_while_the_data_is_being_written() {
-    let home = copy("indexed", "storage-busy-clean");
+    let home = three("storage-busy-clean");
     let _lock = WriteLock::acquire(&home, Duration::ZERO).unwrap();
     let answer = call(&context(&home), "storage_cleanup", &json!({}));
     assert_eq!(detail(&answer).0, "store_busy", "{answer}");
@@ -370,10 +375,13 @@ fn settings_being_saved_elsewhere_are_waited_for_a_little_then_refused() {
     soon.join().unwrap();
 }
 
-/// None of these is a value Python gives, so the comparison with Python leaves them out.
+/// Kept in the file as they are, and used by nothing here.
 #[test]
 fn the_settings_only_python_uses_are_null_or_empty() {
-    let home = copy("settings", "storage-null");
+    let home = common::folder("storage-null");
+    let settings = br#"{"runs_limit_gb": 0.5, "pinned_runs": ["0123456789abcdef"], "colour": "red", "keep_versions": 7,
+        "version_in_use": 2, "pinned_versions": [1, 2]}"#;
+    write(&home.join("settings.json"), settings);
     let expected = |limit: f64| {
         json!({
             "runs_limit_gb": limit, "keep_versions": null, "version_in_use": null, "pinned_versions": [],
@@ -489,9 +497,10 @@ mod unix {
 
     #[test]
     fn settings_the_user_may_not_read_are_refused_and_never_written_over() {
-        let home = copy("indexed", "storage-closed");
+        let home = three("storage-closed");
         let path = home.join("settings.json");
-        let before = fs::read(&path).unwrap();
+        let before = br#"{"runs_limit_gb": 5}"#;
+        write(&path, before);
         fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
         if fs::read(&path).is_ok() {
             return; // root reads everything

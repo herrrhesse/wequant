@@ -1,111 +1,63 @@
-//! Evaluated expressions kept in memory, keyed by panel identity and canonical form (wequant/expr/cache.py).
+//! Values computed before, kept in memory: a strategy edited in one place needs only that place computed again.
 
-use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use wq_kernels::ndarray::Array2;
 use wq_store::date::iso;
 use wq_store::sha256_hex;
 
+use super::market::Cells;
 use crate::panel::Panel;
 
-/// Python's default size: 4 GiB.
-pub const MAX_BYTES: usize = 4 << 30;
-
-/// Results by key; the least recently used leave once max_bytes is exceeded, the newest always stays. Safe to share
-/// between threads (a resident server's requests).
+/// Values by key, up to max_bytes: the ones used longest ago go first. Safe to share between threads.
 pub struct Cache {
     max_bytes: usize,
-    inner: Mutex<Inner>,
+    held: Mutex<Held>,
 }
 
 #[derive(Default)]
-struct Inner {
-    /// Each key's grid and when it was last used.
-    grids: HashMap<String, (u64, Arc<Array2<f64>>)>,
-    /// Keys by last use, oldest first.
-    order: BTreeMap<u64, String>,
-    tick: u64,
+struct Held {
+    /// Each key's values and when they were last used.
+    values: HashMap<String, (u64, Arc<Cells>)>,
+    clock: u64,
     nbytes: usize,
-    hits: u64,
-    misses: u64,
-}
-
-impl Default for Cache {
-    fn default() -> Cache {
-        Cache::new(MAX_BYTES)
-    }
 }
 
 impl Cache {
     pub fn new(max_bytes: usize) -> Cache {
         Cache {
             max_bytes,
-            inner: Mutex::new(Inner::default()),
+            held: Mutex::default(),
         }
     }
 
-    /// Bytes of the grids held.
-    pub fn nbytes(&self) -> usize {
-        self.lock().nbytes
+    pub fn get(&self, key: &str) -> Option<Arc<Cells>> {
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        held.clock += 1;
+        let now = held.clock;
+        let (used, cells) = held.values.get_mut(key)?;
+        *used = now;
+        Some(Arc::clone(cells))
     }
 
-    /// Lookups that found a grid.
-    pub fn hits(&self) -> u64 {
-        self.lock().hits
-    }
-
-    /// Lookups that found none.
-    pub fn misses(&self) -> u64 {
-        self.lock().misses
-    }
-
-    /// The grid under key, now the most recently used, or None; counted as a hit or a miss.
-    pub fn get(&self, key: &str) -> Option<Arc<Array2<f64>>> {
-        let mut inner = self.lock();
-        let tick = inner.next_tick();
-        let Some((used, grid)) = inner.grids.get_mut(key) else {
-            inner.misses += 1;
-            return None;
-        };
-        let (old, grid) = (std::mem::replace(used, tick), Arc::clone(grid));
-        inner.order.remove(&old);
-        inner.order.insert(tick, key.to_string());
-        inner.hits += 1;
-        Some(grid)
-    }
-
-    /// Keep grid as the most recently used, then evict the least recently used beyond max_bytes.
-    pub fn put(&self, key: &str, grid: Arc<Array2<f64>>) {
-        let mut inner = self.lock();
-        inner.drop_key(key);
-        let tick = inner.next_tick();
-        inner.nbytes += grid.len() * size_of::<f64>();
-        inner.grids.insert(key.to_string(), (tick, grid));
-        inner.order.insert(tick, key.to_string());
-        while inner.grids.len() > 1 && inner.nbytes > self.max_bytes {
-            // Each grid has one place in the order; a stale place would name a key already gone, forever.
-            debug_assert_eq!(inner.order.len(), inner.grids.len(), "the order and the grids disagree");
-            let oldest = inner.order.values().next().expect("a grid is held").clone();
-            inner.drop_key(&oldest);
+    /// Keeps cells, unless they alone are more than the cache holds.
+    pub fn put(&self, key: &str, cells: Arc<Cells>) {
+        let bytes = cells.nbytes();
+        if bytes > self.max_bytes {
+            return;
         }
-    }
-
-    fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-}
-
-impl Inner {
-    fn next_tick(&mut self) -> u64 {
-        self.tick += 1;
-        self.tick
-    }
-
-    fn drop_key(&mut self, key: &str) {
-        if let Some((used, grid)) = self.grids.remove(key) {
-            self.order.remove(&used);
-            self.nbytes -= grid.len() * size_of::<f64>();
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        held.clock += 1;
+        let now = held.clock;
+        held.nbytes += bytes;
+        if let Some((_, before)) = held.values.insert(key.to_string(), (now, cells)) {
+            held.nbytes -= before.nbytes();
+        }
+        while held.nbytes > self.max_bytes {
+            let oldest = held.values.iter().min_by_key(|(_, (used, _))| *used);
+            let oldest = oldest.expect("bytes are held").0.clone();
+            let (_, gone) = held.values.remove(&oldest).expect("just found");
+            held.nbytes -= gone.nbytes();
         }
     }
 }
@@ -118,4 +70,26 @@ pub fn panel_key(panel: &Panel) -> String {
     let (first, last) = (day(panel.dates().first()), day(panel.dates().last()));
     let after = panel.after().map_or_else(String::new, |day| format!("-a{}", iso(day)));
     format!("{}-{first}-{last}-{codes}{after}", panel.key())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wq_kernels::ndarray::Array2;
+
+    /// 100 bytes hold three values of 32: a fourth takes the place of the one used longest ago.
+    #[test]
+    fn a_full_cache_drops_what_was_used_longest_ago() {
+        let cells = |value: f64| Arc::new(Cells::Numbers(Array2::from_elem((1, 4), value)));
+        let cache = Cache::new(100);
+        for (key, value) in [("a", 1.0), ("b", 2.0), ("c", 3.0)] {
+            cache.put(key, cells(value));
+        }
+        assert_eq!(cache.get("a"), Some(cells(1.0)));
+        cache.put("d", cells(4.0));
+        let held = ["a", "b", "c", "d"].map(|key| cache.get(key).is_some());
+        assert_eq!(held, [true, false, true, true]);
+        cache.put("large", Arc::new(Cells::Numbers(Array2::zeros((1, 13)))));
+        assert!(cache.get("large").is_none() && cache.get("a").is_some());
+    }
 }

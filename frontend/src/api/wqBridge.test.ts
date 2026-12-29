@@ -16,8 +16,9 @@ let port = 0;
 
 /** Answers as `wq serve-stdin` does: `echo` with its arguments and the request; `slow` once `fast` was asked, after its
  * answer; `refuse` with an ErrorBody; `die` by ending with 7; jobs_show with the next change of job 5, which is asked for
- * twice before it changes, with job 6 that never ends (`asked`: how often), with not_ported of job 7, and no other. It
- * writes a file when its stdin closes. */
+ * twice before it changes, with job 6 that never ends (`asked`: how often), with not_ported of job 7, and no other. A
+ * request nobody waits for any more it answers as stopped, and says which those are (`unwanted`). It writes a file when its
+ * stdin closes. */
 const FAKE = `
 import { createInterface } from "node:readline";
 import { writeFileSync } from "node:fs";
@@ -26,13 +27,18 @@ const refused = (code) => ({ name: "USAGE", exit: 2, message: code, detail: [{ c
 const changes = [[1, "queued"], [1, "queued"], [2, "running"], [2, "running"], [3, "succeeded"], [4, "never asked for"]];
 let slow = null;
 let asked = 0;
+const names = new Map();
+const givenUp = [];
 const show = {
   5: () => { const [seq, state] = changes.shift(); return [0, { id: 5, seq, state }]; },
   6: () => [0, { id: 6, seq: ++asked && 1, state: "running" }],
   7: () => [2, refused("not_ported")],
 };
 createInterface({ input: process.stdin }).on("line", (line) => {
-  const { id, name, body } = JSON.parse(line);
+  const { id, name, body, unwanted } = JSON.parse(line);
+  if (unwanted) { givenUp.push(names.get(unwanted)); return say(unwanted, 130, { ...refused("stopped"), name: "INTERRUPTED" }); }
+  names.set(id, name);
+  if (name === "unwanted") say(id, 0, givenUp);
   if (name === "echo") say(id, 0, { args: process.argv.slice(2), body, pid: process.pid });
   if (name === "slow") slow = id;
   if (name === "fast") { say(id, 0, "fast"); say(slow, 0, "slow"); }
@@ -129,6 +135,18 @@ test("a download needs the token", async () => {
   const path = `/api/exports/${encodeURIComponent("动量.json")}`;
   assert.equal((await get(path)).status, 403);
   assert.equal((await get(`${path}?token=wrong`)).status, 403);
+});
+
+test("wq is told of a request whose page goes away before it is answered, and of no other", async () => {
+  const { token } = JSON.parse((await get("/api/token")).text) as { token: string };
+  assert.equal((await op("echo")).status, 200);
+  const left = request({ host: "127.0.0.1", port, path: "/api/slow", method: "POST", headers: { "x-wequant-token": token, "content-type": "application/json" }, agent: false });
+  left.on("error", () => undefined).end("{}");
+  await new Promise((ok) => setTimeout(ok, 200)); // it is asked
+  left.destroy();
+  let told: unknown = [];
+  for (let i = 0; i < 100 && (told as string[]).length === 0; i++) told = (await op("unwanted")).body;
+  assert.deepEqual(told, ["slow"]);
 });
 
 test("one wq answers every operation, with the bridge's flags and the request as it came", async () => {

@@ -1,13 +1,20 @@
 // Pieces the screen and backtest pages share: warnings (code + backend text) and anomaly uses.
-import type { AnomalyUse, RunRow, Warning } from "../../api/types.gen";
+import type { AnomalyUse, ErrorBody, JobInfo, RunRow, Warning } from "../../api/types.gen";
 import { t } from "../../i18n";
 import { Stock } from "../../components/Stock";
 import { WarningText } from "../../components/WarningText";
 import { href } from "../../router";
-import { lb } from "../../labels";
+import { lb, type LabelBook } from "../../labels";
 import { named } from "../../runs/compare";
 
 const r = t.runs;
+
+/** Why a job failed, in words a user reads: the error's Chinese labels, else the stage sentence; "" for neither. */
+export function failure(L: LabelBook, job: JobInfo): string {
+  const e = job.error as ErrorBody | null;
+  const details = (e?.detail ?? []).map((d) => L.detail(d)).filter(Boolean);
+  return details.join("；") || (e && L.help("exits", e.name)) || L.stage(job.stage, job.params);
+}
 
 /** What the desktop app marks a run with, beside its name: from the Python version, by rules changed since. */
 export function RunMarks({ run }: { run: Pick<RunRow, "from_python" | "outdated"> }) {

@@ -81,8 +81,8 @@ pub struct ScreenResult {
     /// Anomalous data the scored stocks' signals read; null: none.
     pub anomalies: Option<DataAnomaly>,
     pub warnings: Vec<Warning>,
-    /// By condition name, for a condition written as a formula that turned stocks away: the lines each such reject's
-    /// formula_values give, the variables its output line uses first, then its numbers (S4.1).
+    /// By condition name, for a condition written as a formula that turned stocks away, or whose group did: the lines
+    /// each such reject's formula_values give, the variables its output line uses first, then its numbers (S4.1).
     #[serde(default)]
     pub formula_lines: IndexMap<String, Vec<FormulaLine>>,
     /// The simulated holdings at the day's close and what the rules make of them, when simulate was given (S4.2).
@@ -160,7 +160,7 @@ pub struct Reject {
     #[serde(default)]
     pub note: Option<String>,
     /// At a condition written as a formula: the values of its lines (ScreenResult.formula_lines of the step, in that
-    /// order) on the bar it read (S4.1); empty otherwise (a group's members, too).
+    /// order) on the bar it read (S4.1); empty otherwise (a group's members have their own).
     #[serde(default)]
     pub formula_values: Vec<Option<f64>>,
     /// At scored: the first factor without a value, or formula.
@@ -175,4 +175,19 @@ pub struct MemberResult {
     pub name: String,
     /// null: no value, which fails too.
     pub passed: Option<bool>,
+    /// A simple comparison's expression side; null otherwise or without a value.
+    #[serde(default)]
+    pub value: Option<f64>,
+    /// The comparison, the constant moved to the right; null: not a simple comparison.
+    #[serde(default)]
+    pub op: Option<Op>,
+    #[serde(default)]
+    pub threshold: Option<f64>,
+    /// between only.
+    #[serde(default)]
+    pub threshold_hi: Option<f64>,
+    /// At a condition written as a formula, in a screen's rejects: the values of its lines, as Reject.formula_values;
+    /// empty in an explanation, whose steps have them.
+    #[serde(default)]
+    pub formula_values: Vec<Option<f64>>,
 }

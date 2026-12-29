@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import { ApiError, backendState, isErrorBody, Unreachable } from "./http.ts";
-import { ipcTransport, JOB_EVENT, suggestedName, type Tauri } from "./ipc.ts";
+import { fileName, ipcTransport, JOB_EVENT, suggestedName, type Tauri } from "./ipc.ts";
 import { Cancelled, Failed } from "./transport.ts";
 import type { ErrorBody, JobInfo } from "./types.gen";
 
@@ -131,14 +131,24 @@ test("an operation the app does not know is its USAGE unknown_operation, as `wq 
   assert.equal(backendState.get(), false); // the app answered: no full-page notice
 });
 
-test("an aborted call rejects with the signal's reason and drops the late answer", async () => {
+test("an aborted call rejects with the signal's reason, tells the app that nobody waits for it, and drops the late answer", async () => {
   let answer: (v: unknown) => void = () => undefined;
-  const t = ipcTransport(fake(() => new Promise((ok) => (answer = ok))).tauri);
+  const f = fake((command) => (command === "op_unwanted" ? null : new Promise((ok) => (answer = ok))));
+  const t = ipcTransport(f.tauri);
   const controller = new AbortController();
   const pending = t.call("labels", {}, controller.signal);
+  const other = t.call("labels", {}, new AbortController().signal);
   controller.abort();
   await assert.rejects(pending, (e) => e instanceof Error && e.name === "AbortError");
+  const [first, second] = f.invoked.map(([, args]) => args.call as number);
+  assert.deepEqual(f.invoked, [
+    ["op", { name: "labels", request: {}, call: first }],
+    ["op", { name: "labels", request: {}, call: second }],
+    ["op_unwanted", { call: first }],
+  ]);
+  assert.notEqual(first, second);
   answer({});
+  await other;
   await assert.rejects(t.call("labels", {}, controller.signal), (e) => e instanceof Error && e.name === "AbortError");
 });
 
@@ -270,5 +280,19 @@ test("the save dialog suggests the backend's own file names, as far as the reque
   assert.equal(suggestedName("runs_export", { id: "20261107-ab12" }), "20261107-ab12.wqrun");
   assert.equal(suggestedName("data_export", { data_version: 12 }), "v12.wqver");
   assert.equal(suggestedName("data_export", {}), "数据版本.wqver");
-  assert.equal(suggestedName("strategy_export", { ids: ["a"] }, new Date(2026, 0, 5)), "策略-2026-01-05.json");
+  const day = new Date(2026, 0, 5);
+  assert.equal(suggestedName("strategy_export", { ids: ["a", "b"] }, undefined, day), "策略-2026-01-05.json");
+  assert.equal(suggestedName("strategy_export", { ids: ["a"] }, "20 日动量", day), "20 日动量.json");
+  assert.equal(suggestedName("strategy_export", { ids: ["a"] }, "???", day), "策略-2026-01-05.json");
+});
+
+test("a strategy's name as a file name: what Windows refuses goes, a long one is cut between characters", () => {
+  assert.equal(fileName('a\\b/c:d*e?f"g<h>i|j\n'), "abcdefghij");
+  assert.equal(fileName(" 动量 v1.5. . "), "动量 v1.5");
+  assert.equal(fileName(" . "), "");
+  assert.equal(fileName("nul"), "");
+  assert.equal(fileName("NUL.旧"), "");
+  assert.equal(fileName("null"), "null");
+  assert.equal(fileName("策".repeat(100)), "策".repeat(66)); // 198 bytes
+  assert.equal(fileName("🐻".repeat(80)), "🐻".repeat(50));
 });

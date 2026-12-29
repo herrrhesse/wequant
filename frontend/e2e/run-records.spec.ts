@@ -2,11 +2,10 @@
 // app keeps for a few days only, and what the app alone says of a record. The runs are real ones; what is wrong with them
 // is posed. runs-rust.spec.ts has the app's own answers.
 import type { APIRequestContext, Page } from "@playwright/test";
-import { asApp } from "./backend";
-import { expect, rust, test, withApi } from "./fixtures";
+import { asApp, asPython } from "./backend";
+import { expect, test } from "./fixtures";
 import { replay } from "./replayJobs";
 
-test.skip(!withApi, "needs the API");
 test.use({ allowConsole: [/status of (404|500)/] });
 
 const ask = async <T>(request: APIRequestContext, op: string, data: object) => (await (await request.post(`api/${op}`, { data })).json()) as T;
@@ -162,6 +161,7 @@ test("a run without the name of its data version: deleted in the Python version,
     await shown(page, { data_version_name: null });
     await listed(page, (list) => ({ ...list, rows: list.rows.map((r) => ({ ...r, data_version_name: null })) }));
   };
+  await asPython(page);
   await nameless();
   await page.goto(`#/backtest?run=${run}`);
   await expect(row.nth(6)).toHaveText("数据版本已清理");
@@ -262,10 +262,6 @@ test("保留 in the app keeps the record and not its data, which is said where i
   };
   await pose();
   await page.goto(`#/backtest?run=${run}`);
-  if (!rust) {
-    await row.getByRole("button", { name: "保留" }).click();
-    await expect(list.getByRole("status")).toHaveText("已保留");
-  }
   await page.unrouteAll();
   pinned = false;
   await asApp(page);

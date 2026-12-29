@@ -1,5 +1,4 @@
-//! The targets of one decision row given the holdings at its close (wequant/strategy/choose.py): who to hold, at what
-//! weight, and the stand-ins. What the sell rules keep or block (Python's forced and blocked) is not here yet.
+//! The targets of one decision row given the holdings at its close: who to hold, at what weight, and the stand-ins.
 
 use crate::numpy;
 use crate::strategy::section::Section;
@@ -11,10 +10,11 @@ const ROUNDING: f64 = 1e-12;
 /// One decision row's choice: masks over the panel's columns, and the weights of its targets in column order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Choice {
-    /// Shares at the decision day's close.
+    /// Shares at the decision day's close, but not of a stock a sell rule has marked: its sale is decided already.
     pub held: Vec<bool>,
     pub target: Vec<bool>,
-    /// Each target's weight of equity before max_weight.
+    /// Each target's weight of equity before max_weight; NaN for one kept without a score where scores or a formula
+    /// weigh: its holding is left alone.
     pub raw_weight: Vec<f64>,
     /// Each target's weight after max_weight.
     pub weight: Vec<f64>,
@@ -31,11 +31,51 @@ pub struct Choice {
 /// Decision row i given the codes held at its close: without hold_rank the top_n ranks whatever is held; with it a held
 /// stock stays while ranked within hold_rank, the best top_n of them, and new stocks fill the rest by rank.
 pub fn choose(strategy: &Strategy, section: &Section, i: usize, held: &[bool]) -> Choice {
+    let none = vec![false; held.len()];
+    choose_with_rules(strategy, section, i, held, &none, &none)
+}
+
+/// [`choose`] under the sell rules. The forced, held stocks that must stay, are targets whatever their rank and take
+/// their slots first; top_n leaves the others what is left of it. The blocked become neither targets nor backups.
+///
+/// Every target takes a slot of 1/top_n, or 1/targets when more than top_n must stay, so the weights never add up to
+/// more than 1. A forced stock without a score takes its slot from the others too, whatever weighs them.
+pub fn choose_with_rules(
+    strategy: &Strategy,
+    section: &Section,
+    i: usize,
+    held: &[bool],
+    forced: &[bool],
+    blocked: &[bool],
+) -> Choice {
     let ranked = section.ranked(i);
-    let (targets, slots) = targets(strategy, &ranked, held);
-    let target = mask(held.len(), &targets);
+    let free: Vec<usize> = ranked
+        .iter()
+        .copied()
+        .filter(|&col| !forced[col] && !blocked[col])
+        .collect();
+    let within = &ranked[..hold_rank(strategy).min(ranked.len())];
+    let kept = |col: &&usize| held[**col] && !forced[**col] && !blocked[**col];
+    let mut stay: Vec<usize> = within.iter().filter(kept).copied().collect();
+    let must = forced.iter().filter(|&&f| f).count();
+    let left = strategy
+        .top_n
+        .as_ref()
+        .map_or(usize::MAX, |n| n.count())
+        .saturating_sub(must);
+    let slots = stay.split_off(left.min(stay.len()));
     let buffered = strategy.hold_rank.is_some();
-    let stand_ins = ranked.iter().filter(|&&col| !target[col] && !(buffered && held[col]));
+    let new = free
+        .iter()
+        .filter(|&&col| !(buffered && held[col]))
+        .take(left - stay.len());
+    let mut target = forced.to_vec();
+    for &col in stay.iter().chain(new) {
+        target[col] = true;
+    }
+    // a held stock that is no target is sold tomorrow: it may be bought back only when it need not cool down
+    let sold = |col: usize| held[col] && (buffered || strategy.sell.cooldown_days != 0);
+    let stand_ins = free.iter().filter(|&&col| !target[col] && !sold(col));
     let backups: Vec<usize> = stand_ins.take(strategy.backups.count()).copied().collect();
     let raw_weight = weights(strategy, section, i, &target);
     let (weight, cut, cash) = capped(&raw_weight, strategy.max_weight);
@@ -53,45 +93,42 @@ pub fn choose(strategy: &Strategy, section: &Section, i: usize, held: &[bool]) -
     }
 }
 
-/// The columns of the targets, and those held within hold_rank that top_n leaves out, from the scored columns in rank
-/// order.
-fn targets(strategy: &Strategy, ranked: &[usize], held: &[bool]) -> (Vec<usize>, Vec<usize>) {
-    let n = strategy.top_n.as_ref().map_or(ranked.len(), |n| n.count());
-    let Some(hold_rank) = &strategy.hold_rank else {
-        return (ranked.iter().take(n).copied().collect(), Vec::new());
-    };
-    let within = ranked.iter().take(hold_rank.count());
-    let mut kept: Vec<usize> = within.copied().filter(|&col| held[col]).collect();
-    let slots = kept.split_off(n.min(kept.len()));
-    let new = ranked.iter().copied().filter(|&col| !held[col]);
-    kept.extend(new.take(n - kept.len()));
-    (kept, slots)
+/// How high a held stock must rank to stay for its rank alone; 0 when only top_n decides.
+fn hold_rank(strategy: &Strategy) -> usize {
+    strategy.hold_rank.as_ref().map_or(0, |rank| rank.count())
 }
 
-/// Each target's weight in slots of 1/top_n (1/targets without top_n): one slot each, or n slots shared by score or
-/// formula; unfilled slots stay in cash.
+/// Each target's weight in slots of 1/top_n, or 1/targets without top_n or with more targets than it: one slot each,
+/// or the slots of those with a score shared by score or formula, and NaN for one without. Unfilled slots stay in cash.
 fn weights(strategy: &Strategy, section: &Section, i: usize, target: &[bool]) -> Vec<f64> {
     let n = target.iter().filter(|&&t| t).count();
     let slot = match &strategy.top_n {
-        Some(top_n) => top_n.reciprocal(),
-        None => 1.0 / n.max(1) as f64,
+        Some(top_n) if top_n.count() >= n => top_n.reciprocal(),
+        _ => 1.0 / n.max(1) as f64,
     };
     let value = match (strategy.weighting, &section.formula) {
         ("equal", _) => return vec![slot; n],
         ("formula", Some(formula)) => formula.row(i),
         _ => section.score.row(i),
     };
+    let scored = section.scored.row(i);
+    let shares = |col: usize| target[col] && scored[col];
     // every stock's place counts in the order numpy adds in: the others are zeros there
-    let shared = value.iter().zip(target).map(|(&v, &t)| if t { v } else { 0.0 });
-    let total = numpy::sum(&shared.collect::<Vec<_>>());
-    let targets = value.iter().zip(target).filter(|&(_, &t)| t);
-    targets
-        .map(|(&v, _)| if total > 0.0 { n as f64 * slot * v / total } else { 0.0 })
-        .collect()
+    let shared: Vec<f64> = (0..target.len())
+        .map(|col| if shares(col) { value[col] } else { 0.0 })
+        .collect();
+    let total = numpy::sum(&shared);
+    let sharing = (0..target.len()).filter(|&col| shares(col)).count();
+    let weight = |col: usize| match (scored[col], total > 0.0) {
+        (false, _) => f64::NAN,
+        (true, true) => sharing as f64 * slot * value[col] / total,
+        (true, false) => 0.0,
+    };
+    (0..target.len()).filter(|&col| target[col]).map(weight).collect()
 }
 
 /// The weights with none above cap, which of them were cut, and what stays in cash: each round cuts the weights above
-/// cap and shares the excess among the others in proportion to their weight, until none can take it.
+/// cap and shares the excess among the others in proportion to their weight, until none can take it. A NaN stays one.
 fn capped(weight: &[f64], cap: Option<f64>) -> (Vec<f64>, Vec<bool>, f64) {
     let (mut weight, mut cut) = (weight.to_vec(), vec![false; weight.len()]);
     let Some(cap) = cap else {

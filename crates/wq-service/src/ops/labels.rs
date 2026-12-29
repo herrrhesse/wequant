@@ -1,7 +1,8 @@
 //! labels (labels.py; F-19, R-10, R-11): the Chinese name and sentence of every code the operations return. English
 //! stays in the text fields, for logs and the command line.
 //!
-//! The tables are labels.py's, in its order, the Chinese copied as it is.
+//! The tables are labels.py's, in its order, the Chinese copied as it is but for source_missing: here it is a build that
+//! never connects, not a Python package to install.
 
 use indexmap::IndexMap;
 use serde_json::Value;
@@ -68,6 +69,13 @@ pub const WARNINGS: &[Warning] = &[
         "legacy_index",
         "旧的范围选项",
         "{name}是旧的范围选项，新建策略不再提供；这个策略照样能校验和运行",
+        &[],
+        None,
+    ),
+    (
+        "index_not_in_data",
+        "没有成分股名单",
+        "这份数据里没有{name}的成分股名单，用它做范围一只股票也选不出来，请换一个范围",
         &[],
         None,
     ),
@@ -180,6 +188,13 @@ pub const WARNINGS: &[Warning] = &[
         "fees_unknown",
         "当时的费率没有记下来",
         "这次回测当时用的费率没有记下来，结果不受影响",
+        &[],
+        None,
+    ),
+    (
+        "run_replaced",
+        "替换了以前的结果",
+        "同样的回测以前存过一次，这次算出来的结果不一样，已经换成这次的：{what}",
         &[],
         None,
     ),
@@ -375,7 +390,7 @@ pub const ISSUE_KIND_TEXT: &[Entry] = &[
 ];
 
 /// The names and sentences of the kinds only the App's merge records, in the order of wq_store::issue_kinds'
-/// APP_ISSUE_KINDS (app_only: Python has none of them), which gives their table, class and level.
+/// APP_ISSUE_KINDS, which gives their table, class and level.
 pub const APP_ISSUE_KIND_TEXT: &[Entry] = &[
     (
         "price_order",
@@ -506,7 +521,7 @@ pub const ISSUE_ACTION_TEXT: &[Entry] = &[
     ("limits_voided", "涨跌停置为未知", "这天的涨跌停按未知处理"),
 ];
 
-/// What the App's merge does and Python's does not (app_only::ISSUE_ACTIONS).
+/// What the App's merge does.
 pub const APP_ISSUE_ACTION_TEXT: &[Entry] = &[
     (
         "value_dropped",
@@ -589,7 +604,7 @@ pub const METRIC_REASONS: &[Entry] = &[
     ("no_day_amounts", "缺当天成交额", "成交的股票当天成交额未知"),
 ];
 
-/// Why only the App leaves a metric out (app_only::METRIC_REASONS).
+/// Why only the App leaves a metric out.
 pub const APP_METRIC_REASON_TEXT: &[Entry] = &[(
     "too_large",
     "数太大，算不出来",
@@ -756,8 +771,8 @@ pub const ERROR_CODES: &[Entry] = &[
     ),
     (
         "source_missing",
-        "缺少 BaoStock 组件",
-        "没有安装 BaoStock 组件（Python 包 baostock），没法下载数据；数据库没有改动",
+        "这个试用版不连接 BaoStock，不能更新",
+        "这个试用版不连接 BaoStock，没法下载数据；数据库没有改动",
     ),
     (
         "store_exists",
@@ -813,11 +828,6 @@ pub const ERROR_CODES: &[Entry] = &[
         "任务做完了，结果读不出来",
         crate::jobs::UNREADABLE,
     ),
-    (
-        "trial_ranks_market",
-        "试算还不支持全市场排名",
-        "公式要和全市场的股票比排名，桌面版的试算还不支持",
-    ),
     ("no_space", "空间不够", "新位置所在的磁盘可用空间不够放下这些数据"),
     (
         "copy_mismatch",
@@ -860,6 +870,11 @@ pub const ERROR_CODES: &[Entry] = &[
         "saved_by_newer",
         "更新版本保存的",
         "这个文件是用更新版本的 WeQuant 保存的，它没有坏：把 WeQuant 更新到最新版就能打开",
+    ),
+    (
+        "run_outdated",
+        "计算规则改过了",
+        "这次回测以后，计算规则改过了，重新计算会得到别的结果",
     ),
     ("too_many_strategies", "策略太多", "一个文件最多 500 个策略，没有导入"),
     ("too_deep", "嵌套太深", "表达式嵌套层数太多"),
@@ -929,6 +944,11 @@ pub const VERSION_REASONS: &[Entry] = &[
         "扩大数据范围：{name}（{first_year}–{last_year}），{days} 个交易日",
     ),
     ("members_joined", "补新调入成分股", "补新调入的成分股 {count} 只的历史"),
+    (
+        "late_rows",
+        "补上晚到的行情",
+        "补上 {count} 只股票晚到的行情，涉及 {days} 个交易日",
+    ),
     ("names", "补充股票名称", "补充股票名称"),
     ("version_import", "从文件导入", "从文件导入（原版本 {name}）"),
     ("demo", "生成演示数据", "生成演示数据"),
@@ -1064,6 +1084,11 @@ pub const DAY_SOURCES: &[Entry] = &[
 
 pub const JOB_KINDS: &[Entry] = &[
     ("backtest", "回测", "按策略回测一段区间，结果存进运行记录"),
+    (
+        "runs_rerun",
+        "重跑核对",
+        "用当时的数据把一次回测再算一遍，看结果是不是一样；不会存成新的记录",
+    ),
     ("data_update", "每日更新", "从 BaoStock 补齐本地数据之后已收盘的交易日"),
     (
         "data_relocate",
@@ -1092,6 +1117,7 @@ pub const JOB_STAGES: &[Entry] = &[
     ("queued", "排队中", "排队中，排在第 {position} 位"),
     ("start", "启动中", "正在启动"),
     ("load", "读取数据", "正在读取数据"),
+    ("signals", "计算信号", "正在计算选股信号"),
     (
         "backtest",
         "回测中",
@@ -1127,6 +1153,11 @@ pub const JOB_STAGES: &[Entry] = &[
         "update_join",
         "补成分股历史",
         "正在补新调入成分股的历史：{code}（已完成 {done}/{total} 只）",
+    ),
+    (
+        "update_late",
+        "找晚到的行情",
+        "正在找前几天没有取到的行情（已完成 {done}/{total} 次查询）",
     ),
     ("build_calendar", "读取交易日历", "正在读取交易日历"),
     (
@@ -1180,7 +1211,7 @@ pub const POOL_ITEMS: &[Entry] = &[
     (
         "exclude_delisting",
         "剔除退市整理期",
-        "退市前最后一段交易日（简称里带“退”）的股票不参与",
+        "退市前最后一段交易日（简称里带“退”）的股票不参与。因股价、市值或成交量不达标退市的没有整理期，这个选项挡不住",
     ),
     ("min_list_days", "剔除次新股", "上市不足设定天数的股票不参与"),
     ("stocks", "自定义名单", "只留名单里的股票"),
@@ -1400,7 +1431,7 @@ pub const STRATEGY_FIELDS: &[Entry] = &[
     (
         "pool.exclude_delisting",
         "剔除退市整理期",
-        "true 时，退市前最后一段交易日（简称里带“退”）的股票不参与",
+        "true 时，退市前最后一段交易日（简称里带“退”）的股票不参与；因股价、市值或成交量不达标退市的没有整理期，挡不住",
     ),
     (
         "pool.min_list_days",

@@ -4,11 +4,9 @@
 import type { Page } from "@playwright/test";
 import type { KeptVersion, KeptVersions, RolledBackFrom, VersionChanged } from "../src/api/types.gen";
 import type { Role } from "../src/api/versionRoles";
-import { expect, test, withApi } from "./fixtures";
-import { doesNotNeed } from "./notNeeded";
+import { expect, test } from "./fixtures";
 import { type Job, refusal, replay } from "./replayJobs";
 
-test.skip(!withApi, "needs wequant serve (npm run e2e starts it)");
 
 const version = (id: number, day: string, roles: Role[], more: Partial<KeptVersion> = {}): KeptVersion => ({
   id, name: `${day.replaceAll("-", "")}.1`, roles, readable: true, hint: null, reliable_by: roles.includes("reliable") ? "auto" : null, first_date: "2006-01-04", last_trade_date: day,
@@ -96,7 +94,7 @@ test("the versions kept: the one in use on top, then the newest, each with what 
   await expect(notice(page)).toHaveCount(0);
 });
 
-test("going back is asked first, with what it changes; done, every page reads the older data and says so, and going on to the newer version undoes it without a question", doesNotNeed("screen"), async ({ page }) => {
+test("going back is asked first, with what it changes; done, every page reads the older data and says so, and going on to the newer version undoes it without a question", async ({ page }) => {
   const given: Given = {
     list: listOf([GOOD, WATCHED, BEFORE, NOW]),
     would: { removed: [BEFORE], removed_by_next_version: [NOW], next_update_from: "2026-12-21" },
@@ -147,7 +145,7 @@ test("going back is asked first, with what it changes; done, every page reads th
   expect(asked.slice(3)).toEqual([{ action: "use", version: NOW.id, state: "b", dry_run: false }]);
 });
 
-test("what an update cut short did is not said of the data gone back to; that the next one failed is", doesNotNeed("screen"), async ({ page }) => {
+test("what an update cut short did is not said of the data gone back to; that the next one failed is", async ({ page }) => {
   const LEFT = "已经更新到 2026-12-23，后面还有 3 个交易日没有更新（任务中途停下了），再更新一次会从那里接着";
   const given: Given = {
     list: listOf([GOOD, WATCHED, NOW]),
@@ -338,7 +336,7 @@ test("while a job changes the data no version can be changed, here or above the 
 test.describe("refused, or not to be read", () => {
   test.use({ allowConsole: [/status of 4(04|09|22)/] });
 
-  test("the version in use does not read: every page says so and leads to the versions kept, where only going back is left", doesNotNeed("screen"), async ({ page }) => {
+  test("the version in use does not read: every page says so and leads to the versions kept, where only going back is left", async ({ page }) => {
     // A file of its data is missing: its record still says what it holds. Of the older one the record itself does not read.
     const broken: KeptVersion = { ...NOW, readable: false, hint: "数据版本 9 缺了一个数据文件。〔后端〕" };
     const lost: KeptVersion = { ...WATCHED, readable: false, hint: "数据版本 6 的记录读不出来。〔后端〕", name: null, first_date: null, last_trade_date: null, scope_label: null, stock_count: null, reason: null, created_at: null };
@@ -356,7 +354,8 @@ test.describe("refused, or not to be read", () => {
     const bar = page.getByRole("region", { name: "数据状态" });
     await expect(bar.getByRole("alert")).toContainText(BROKEN);
     await bar.getByRole("link", { name: "退回到留着的一版 ›" }).click();
-    await expect.poll(async () => (await card(page).boundingBox())!.y).toBeLessThan(50); // brought to the top of the window
+    await expect(card(page).getByRole("heading")).toBeInViewport();
+    await expect(page.getByRole("main").getByRole("alert")).toHaveCount(1); // and nothing else of the page says it again
     await expect(row(page, NOW).locator(".tag")).toHaveText(["正在使用", "读不出来"]);
     await expect(row(page, NOW).locator("span.small")).toHaveText([
       "2006-01-04 至 2026-12-23 · 沪深300 + 中证500 · 1,412 只",
@@ -382,7 +381,7 @@ test.describe("refused, or not to be read", () => {
     await expect(notice(page).getByRole("button")).toHaveCount(0);
   });
 
-  test("a file of the version in use is damaged, which the data status does not need: every page says which and leads to the versions kept, until another one is used", doesNotNeed("screen"), async ({ page }) => {
+  test("a file of the version in use is damaged, which the data status does not need: every page says which and leads to the versions kept, until another one is used", async ({ page }) => {
     const HINT = "这一版的数据文件 grid/close/2026.d2b7bbc4.bin 不见了，要用到它的地方会出错。〔后端〕";
     const broken: KeptVersion = { ...NOW, readable: false, hint: HINT };
     const given: Given = {
@@ -417,7 +416,7 @@ test.describe("refused, or not to be read", () => {
     await expect(damaged).toHaveCount(0);
   });
 
-  test("whether a file is damaged is asked once for all pages, and again on coming back to the window: put back, it is said no more", doesNotNeed("screen"), async ({ page }) => {
+  test("whether a file is damaged is asked once for all pages, and again on coming back to the window: put back, it is said no more", async ({ page }) => {
     const given: Given = { list: listOf([BEFORE, { ...NOW, readable: false, hint: "缺了一个数据文件。〔后端〕" }]) };
     const asked = { versions: 0, issues: 0 };
     let answer!: () => void;

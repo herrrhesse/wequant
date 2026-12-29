@@ -8,12 +8,14 @@
 // in use's; one going on in another folder has a line of its own.
 import { CARRIES_ON, givesWay, jobView } from "../api/jobstate";
 import { useQueryClient } from "@tanstack/react-query";
+import { askAgain } from "../api/again";
 import { useState, type ReactNode } from "react";
 import { useAppBackend } from "../api/app";
 import { unread, useCall, useCallMutation } from "../api/client";
-import { current, finished, useJob, useJobs, useJustEnded, useMoved, useOver, useOwnJob, useReadAgain, useReadEachPiece, useStoppedFor } from "../api/jobs";
+import { current, finished, newest, useClosed, useJob, useJobs, useJustEnded, useMoved, useOver, useOwnJob, useReadAgain, useReadEachPiece, useStoppedFor } from "../api/jobs";
 import { about, fillYears } from "./JobBar";
 import { useNewDays } from "../api/newDays";
+import { useUnopened } from "../api/unopened";
 import type { JobInfo, UpdateResult } from "../api/types.gen";
 import { localTime } from "../format";
 import { useRunningSeconds } from "../hooks";
@@ -42,13 +44,6 @@ function heldBy(own: JobInfo | null, elsewhere: JobInfo[]): string {
   return "";
 }
 
-/** The newest update of these jobs, when it did something and is news: it ended since the page was loaded and left days to
- * be had. One that failed or was cancelled with nothing saved is said only where it was started. */
-function updatedLast(jobs: JobInfo[], news: (update: JobInfo) => boolean): JobInfo | null {
-  const newest = jobs.filter((j) => j.kind === "data_update").reduce<JobInfo | null>((a, j) => (!a || j.id > a.id ? j : a), null);
-  return newest?.state === "succeeded" && news(newest) ? newest : null;
-}
-
 export function StatusBar({ right }: { right?: ReactNode }) {
   const L = useLabels();
   const client = useQueryClient();
@@ -73,14 +68,20 @@ export function StatusBar({ right }: { right?: ReactNode }) {
   useReadEachPiece(followed);
   const fill = finished(followed) ? null : followed;
   // An update that ended is said where it was started, until there are new days to update; with something that stopped
-  // for it, or days still to be had (it was cut short after a part was saved, say), on every page.
+  // for it, or days still to be had (it was cut short after a part was saved, say), on every page. One that failed since
+  // WeQuant was opened is said on every page until the next one, or until the user closes it: it takes a while, and the
+  // user is elsewhere by then. One the user cancelled needs no word.
   const left = useStoppedFor(jobs.data?.jobs, here);
-  const s = status.data;
+  const unopened = useUnopened();
+  const s = unopened ? undefined : status.data;
   const gone = s?.rolled_back_from ?? null;
   const justEnded = useJustEnded();
   const isOver = useOver(mine, s?.update_due, gone?.id ?? null);
-  const cut = s?.update_due ? updatedLast(mine, (j) => justEnded(j) && !isOver(j)) : null;
-  const job = useOwnJob(s?.update_due && started && isOver(started) ? null : started, running?.id ?? left?.update.id ?? cut?.id ?? null, here) ?? running;
+  const last = newest(mine, "data_update");
+  const news = last && justEnded(last) && (last.state === "failed" || (last.state === "succeeded" && s?.update_due && !isOver(last))) ? last : null;
+  const job = useOwnJob(s?.update_due && started && isOver(started) ? null : started, running?.id ?? left?.update.id ?? news?.id ?? null, here) ?? running;
+  const [isClosed, close] = useClosed();
+  const shut = !!job && isClosed(job);
   useReadEachPiece(job);
   const result = useCall("jobs_result", job?.state === "succeeded" && job.kind === "data_update" ? { id: job.id } : null);
   const out = result.data && "status" in result.data ? (result.data as UpdateResult) : null;
@@ -104,7 +105,7 @@ export function StatusBar({ right }: { right?: ReactNode }) {
           disabled={back.isPending}
           onClick={() =>
             back.mutateAsync({ version: null }).then(
-              () => void client.invalidateQueries(),
+              () => void askAgain(client),
               () => undefined,
             )
           }
@@ -119,7 +120,12 @@ export function StatusBar({ right }: { right?: ReactNode }) {
     {s && <Damaged status={s} />}
     <OldFiles />
     <section className="statusbar" aria-label={tx.status.label}>
-      {s ? (
+      {unopened ? (
+        <>
+          <Problem error={unopened} />
+          <OtherVersions />
+        </>
+      ) : s ? (
         <span className="status-day">
           <span className={active ? "dot warn" : "dot ok"} />
           {tx.status.latest} <b>{s.last_trade_date ?? tx.common.none}</b>
@@ -142,7 +148,7 @@ export function StatusBar({ right }: { right?: ReactNode }) {
       )}
       {/* One failure at a time, the first of: the data status (above), how many problems wait, which jobs run, the
           labels, the setup's progress (the page is then the right one: without data, App opens the setup). */}
-      {status.isError ? null : pending.isError || jobs.isError ? (
+      {unopened || status.isError ? null : pending.isError || jobs.isError ? (
         <ReadFailed of={[pending, jobs]} />
       ) : unread(labels) ? (
         <LabelsFailed />
@@ -177,9 +183,9 @@ export function StatusBar({ right }: { right?: ReactNode }) {
             <StopJob key={fill.id} job={fill} label="暂停" className="btn sm ghost" />
           </span>
         )}
-        {!active && out && (out.status === "rejected" ? <Rejected out={out} /> : <span className={out.ok ? "small ok" : "small warn-text"}>{out.text}</span>)}
+        {!active && out && (out.status === "rejected" ? !shut && <Rejected out={out} onClose={() => close(job!)} /> : <span className={out.ok ? "small ok" : "small warn-text"}>{out.text}</span>)}
         {!active && result.isError && <Problem error={result.error} />}
-        {!active && job && job.kind === "data_update" && job.state === "failed" && <UpdateFailed job={job} L={L} />}
+        {!active && job && job.kind === "data_update" && job.state === "failed" && !shut && <UpdateFailed job={job} L={L} onClose={() => close(job)} />}
         {!active &&
           job?.id === left?.update.id &&
           left?.stopped
@@ -280,7 +286,7 @@ function Elsewhere({ jobs, halted }: { jobs: JobInfo[]; halted: JobInfo | undefi
 }
 
 /** An update that took nothing, as the rows BaoStock sent did not pass the checks: said as a failure, with what is wrong. */
-function Rejected({ out }: { out: UpdateResult }) {
+function Rejected({ out, onClose }: { out: UpdateResult; onClose: () => void }) {
   return (
     <div className="problem" role="alert">
       <strong>{out.text}</strong>
@@ -289,13 +295,18 @@ function Rejected({ out }: { out: UpdateResult }) {
           <li key={problem}>{problem}</li>
         ))}
       </ul>
+      <div className="row">
+        <button type="button" className="btn sm soft push" onClick={onClose}>
+          知道了
+        </button>
+      </div>
     </div>
   );
 }
 
 /** A failed update, with its time (so an old failure on a page left open does not read as a new one), the error's
  * short name, and the backend's whole explanation (each hint, e.g. how to install a missing component) on 查看原因. */
-function UpdateFailed({ job, L }: { job: JobInfo; L: LabelBook }) {
+function UpdateFailed({ job, L, onClose }: { job: JobInfo; L: LabelBook; onClose: () => void }) {
   const details = job.error?.detail ?? [];
   const reason = typeof job.params.reason === "string" && job.params.reason ? job.params.reason : L.stage(job.stage, job.params) || job.text;
   // The short name of the first error code; without one, the reason itself.
@@ -322,6 +333,9 @@ function UpdateFailed({ job, L }: { job: JobInfo; L: LabelBook }) {
           }
         />
       )}
+      <button type="button" className="btn sm soft" onClick={onClose}>
+        知道了
+      </button>
     </span>
   );
 }

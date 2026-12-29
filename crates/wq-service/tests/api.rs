@@ -25,19 +25,12 @@ fn call_fails_with_the_error_body() {
     assert_eq!(failure["exit"], 2);
     assert_eq!(failure["detail"][0]["code"], "out_of_range");
     assert_eq!(failure["detail"][0]["hint"], "至少要选一个代码");
-    assert_eq!(
-        call("screen", json!({"strategy": {}})).unwrap_err()["detail"][0]["code"],
-        "not_ported"
-    );
     let missing = call("data_check", json!({"anything": 1})).unwrap_err();
     assert_eq!(
         (&missing["detail"][0]["code"], &missing["complete"]),
         (&json!("not_ported"), &json!(true))
     );
-    assert_eq!(
-        missing["detail"][0]["hint"],
-        "桌面版还没有这个功能，请先用 Python 版（wequant）"
-    );
+    assert_eq!(missing["detail"][0]["hint"], "桌面版还没有这个功能");
     assert_eq!(
         call("nothing", json!({})).unwrap_err()["detail"][0]["code"],
         "unknown_operation"

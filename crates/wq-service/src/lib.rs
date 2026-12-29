@@ -4,10 +4,9 @@
 //! wequant/service/details.py `validated`).
 //!
 //! The JSON written is the Python version's: the same fields in the same order, null for an unset field, enums as
-//! their strings. Every model's JSON Schema equals frontend/contract/service-models.schema.json byte for byte
-//! (tests/schema.rs), but for what only the App has (app_only.rs). A request is checked as pydantic checks it, with the same error details (validate.rs).
+//! their strings. The models' JSON Schema is frontend/contract/app-models.schema.json (tests/schema.rs). A request is
+//! checked as pydantic checks it, with the same error details (validate.rs).
 
-pub mod app_only;
 mod code;
 mod disk;
 pub mod error;
@@ -38,6 +37,7 @@ pub mod validate;
 use std::hash::{BuildHasher, RandomState};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use error::usage;
 pub use models::{ErrorBody, ErrorDetail};
@@ -68,6 +68,16 @@ pub struct Context {
     pub jobs: Option<Arc<jobs::Queue>>,
     /// The job this call runs as; the default is none.
     pub progress: jobs::Progress,
+    /// Set by the caller once it does not wait for the answer any more: a screen or an explanation then ends with
+    /// INTERRUPTED. What writes does not look at it.
+    pub unwanted: Option<Arc<AtomicBool>>,
+}
+
+impl Context {
+    pub(crate) fn is_wanted(&self) -> bool {
+        let unwanted = self.unwanted.as_ref();
+        !unwanted.is_some_and(|unwanted| unwanted.load(Ordering::Relaxed))
+    }
 }
 
 /// The time and the new ids a write takes from outside; a test gives its own.
@@ -180,7 +190,12 @@ fn respond(
     }
     let gate = context.jobs.as_ref().map(|queue| queue.gate.enter(name));
     let _inside = gate.transpose()?;
-    if jobs::gate::saves_unlocked(name) {
+    run(operation, request, context)
+}
+
+/// The operation's answer, called or as a job. One that saves in the data root does so in the place that is asked now.
+fn run(operation: &operations::Operation, request: json::JsonValue, context: &Context) -> Result<String, ErrorBody> {
+    if jobs::gate::saves_unlocked(operation.name) {
         let there = ops::homes::begin_use(context)?;
         ops::relocate::cut_here();
         return (operation.run)(request, &there);
@@ -215,7 +230,7 @@ pub fn is_operation(name: &str) -> bool {
 /// The hint wq op gives an unknown operation.
 pub const UNKNOWN_HINT: &str = "没有这个操作，操作名单见 wequant schema";
 
-/// The hint of a body nesting deeper than pyjson::MAX_DEPTH, which only the App refuses (app_only::DIFFERENT_ANSWERS).
+/// The hint of a body nesting deeper than pyjson::MAX_DEPTH.
 pub const TOO_DEEP_HINT: &str = "请求嵌套的层数太多（超过 500 层），请检查请求内容";
 
 fn not_json(error: impl std::fmt::Display) -> ErrorBody {

@@ -1,5 +1,6 @@
-; tauri-bundler 2.11.0's English.nsh with one line changed: webview2AbortError, which the installer shows when it
-; cannot install WebView2. With the embedded bootstrapper that is almost always for want of a network.
+; tauri-bundler 2.11.0's English.nsh with two lines changed: webview2AbortError, which the installer shows when it
+; cannot install WebView2 (with the embedded bootstrapper that is almost always for want of a network), and
+; deleteAppData, the uninstaller's checkbox, which takes the app's own folders and never the user's data.
 ; tools/desktop/ci.py checks after each NSIS build that this file still defines every string the template uses.
 LangString addOrReinstall ${LANG_ENGLISH} "Add/Reinstall components"
 LangString alreadyInstalled ${LANG_ENGLISH} "Already Installed"
@@ -28,4 +29,4 @@ LangString webview2DownloadSuccess ${LANG_ENGLISH} "WebView2 bootstrapper downlo
 LangString webview2Downloading ${LANG_ENGLISH} "Downloading WebView2 bootstrapper..."
 LangString webview2InstallError ${LANG_ENGLISH} "Error: Installing WebView2 failed with exit code $Webview2InstallExitCode"
 LangString webview2InstallSuccess ${LANG_ENGLISH} "WebView2 installed successfully"
-LangString deleteAppData ${LANG_ENGLISH} "Delete the application data"
+LangString deleteAppData ${LANG_ENGLISH} "Also delete the settings and logs (your data is kept)"

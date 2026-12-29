@@ -44,6 +44,7 @@ pub const BUILT_IN_REASONS: &[&str] = &[
     "history_backfill",
     "scope_extend",
     "members_joined",
+    "late_rows",
 ];
 
 // ------------------------------------------------------------------ data issues

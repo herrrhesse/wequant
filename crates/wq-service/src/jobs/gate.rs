@@ -15,7 +15,8 @@ use crate::types::Exit;
 const PATIENCE: Duration = Duration::from_secs(10);
 
 /// What saves the user's own in the data root, or deletes it, without its write lock.
-pub(crate) const SAVES: [&str; 11] = [
+pub(crate) const SAVES: [&str; 12] = [
+    "backtest",
     "strategy_save",
     "strategy_archive",
     "strategy_import",
@@ -29,7 +30,12 @@ pub(crate) const SAVES: [&str; 11] = [
     "storage_cleanup",
 ];
 /// What else changes the data root, or queues a job that does.
-const CHANGES: [&str; 3] = ["data_version_change", "data_use_home", "jobs_start"];
+const CHANGES: [&str; 4] = [
+    "data_version_change",
+    "data_rebuild_manifest",
+    "data_use_home",
+    "jobs_start",
+];
 /// What opens nothing in the data root: a page follows the job with it, and cancels it. And what changes the place.
 const FREE: [&str; 5] = ["jobs_list", "jobs_show", "jobs_cancel", "jobs_result", "data_relocate"];
 
@@ -166,7 +172,7 @@ mod tests {
 
     /// A name that is misspelled here would let its operation through.
     #[test]
-    fn the_gate_knows_operations_of_the_app_only() {
+    fn the_gate_knows_only_the_app_s_operations() {
         for name in SAVES.iter().chain(&CHANGES).chain(&FREE) {
             assert!(crate::operations::ported(name).is_some(), "{name}");
         }
@@ -175,7 +181,7 @@ mod tests {
     /// What saves with the write lock, which nobody gets while the data goes to its new place.
     const WITH_THE_LOCK: [&str; 4] = ["data_update", "data_build", "data_backfill", "data_extend"];
     /// What saves nothing in the data root, or a new file no copy goes over (strategy_export, runs_export).
-    const READS: [&str; 50] = [
+    const READS: [&str; 53] = [
         "data_status",
         "data_calendar",
         "data_securities",
@@ -207,6 +213,8 @@ mod tests {
         "strategy_templates",
         "strategy_code_check",
         "strategy_code_reference",
+        "screen",
+        "explain",
         "pools_list",
         "pools_show",
         "pools_parse",
@@ -215,6 +223,7 @@ mod tests {
         "runs_list",
         "runs_show",
         "runs_report",
+        "runs_rerun",
         "runs_diff",
         "runs_orders",
         "runs_day",

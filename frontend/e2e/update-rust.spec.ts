@@ -1,4 +1,4 @@
-// 更新到今天 in the desktop app, done for real (WQ_BACKEND=rust only): the page starts the update, wq-service runs it as
+// 更新到今天 in the desktop app, done for real: the page starts the update, wq-service runs it as
 // a job, and `wq fake-baostock` on this computer stands in for BaoStock, with a made-up market that trades on for two
 // days after the data's last one. Each test has an App of its own: a copy of the demo data as it was exported, a
 // settings file (the jobs' records are beside it) and a bridge. jobs-home.spec.ts replays the answers that this market
@@ -7,7 +7,7 @@
 import type { Page } from "@playwright/test";
 import { cpSync } from "node:fs";
 import { join } from "node:path";
-import { expect, rust, test as base } from "./fixtures";
+import { expect, test as base } from "./fixtures";
 import { heldLine, openApp, ownFolder, standIn } from "./ownApp";
 
 interface App {
@@ -45,7 +45,6 @@ const test = base.extend<{ source: boolean; days: number; holdAt: string; app: A
   baseURL: async ({ app }, use) => use(app.url),
 });
 
-test.skip(!rust, "the App's own update, against the Rust version only (WQ_BACKEND=rust)");
 // What the data page asks that is not ported yet, and a job another App refuses: Chrome logs their 422.
 test.use({ allowConsole: [/status of 422/] });
 
@@ -86,9 +85,35 @@ test("BaoStock cannot be reached: the update can be cancelled while it tries, el
   const last = bar(page).getByRole("status", { name: "上次更新" });
   await expect(last).toContainText("更新失败", { timeout: 40_000 });
   await last.getByText("查看原因").click();
-  await expect(page.getByText("连不上 BaoStock，已下载的保留，请检查网络后继续")).toBeVisible();
+  await expect(page.getByText("连不上 BaoStock，已经下载的不会丢，请检查网络后再试一次")).toBeVisible();
   await expect(button(page)).toBeEnabled();
   expect(await statusOf(page)).toEqual(before);
+});
+
+test("an update that fails while the user is on another page is said on every page, until the next one starts or the user closes it", async ({ page, app }) => {
+  await app.cutOff();
+  await page.goto("#/data");
+  await button(page).click();
+  await expect(going(page)).toBeVisible();
+  await page.goto("#/backtest");
+  await expect(going(page)).toBeVisible();
+  const last = bar(page).getByRole("status", { name: "上次更新" });
+  await expect(last).toContainText("更新失败", { timeout: 40_000 });
+  for (const at of ["#/strategy?view=list", "#/data"]) {
+    await page.goto(at);
+    await expect(last).toContainText("更新失败");
+  }
+  await button(page).click();
+  await expect(going(page)).toBeVisible();
+  await expect(last).toHaveCount(0);
+  await page.goto("#/");
+  await expect(last).toContainText("更新失败", { timeout: 40_000 });
+  await last.getByRole("button", { name: "知道了" }).click();
+  await expect(last).toHaveCount(0);
+  await page.goto("#/data");
+  await expect(button(page)).toBeEnabled();
+  await page.waitForTimeout(500);
+  await expect(last).toHaveCount(0);
 });
 
 test("the App opened a second time: no update starts there while the first one's goes on, and it says who has it", async ({ page, context, app }) => {
@@ -146,8 +171,8 @@ test.describe("a build that never connects", () => {
     await page.goto("#/");
     await button(page).click();
     const last = bar(page).getByRole("status", { name: "上次更新" });
-    await expect(last).toContainText("更新失败");
+    await expect(last).toContainText("更新失败：这个试用版不连接 BaoStock，不能更新");
     await last.getByText("查看原因").click();
-    await expect(page.getByText("这是开发版，不连接 BaoStock，没法下载数据；数据库没有改动")).toBeVisible();
+    await expect(page.getByText("这个试用版不连接 BaoStock，没法下载数据；数据库没有改动")).toBeVisible();
   });
 });

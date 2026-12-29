@@ -4,11 +4,14 @@
 //! Every stock and index moves by about one percent a day, with the same index members throughout and no adjustment
 //! event. [`after`] goes on where a directory's data ends: some trading days right after its last one; after them no
 //! day trades, so an update that has them all is up to date whatever the clock says. [`made_up`] needs no data: every
-//! weekday trades, past and to come.
+//! weekday trades, past and to come. [`demo`] is a small market that looks like one, to try WeQuant on.
+
+mod demo;
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
+pub use demo::demo;
 use wq_source::fake::{Answer, Answers};
 use wq_source::{Query, Table};
 use wq_store::date::{iso, parse_iso};
@@ -39,8 +42,8 @@ struct Market {
     days: Vec<i32>,
     stocks: Vec<Quoted>,
     indexes: Vec<Quoted>,
-    /// Each index's members.
-    members: BTreeMap<String, Vec<String>>,
+    /// Each index's members, by the day a list of them is dated.
+    members: BTreeMap<String, BTreeMap<i32, Vec<String>>>,
 }
 
 /// A stock or an index with its last close, in 0.001 yuan or points.
@@ -50,15 +53,25 @@ struct Quoted {
     listed: String,
     delisted: Option<String>,
     close: i32,
+    /// What it did, day by day; without, it moves by about one percent.
+    course: Option<Course>,
+}
+
+struct Course {
+    /// The texts of each day's fields.
+    bars: BTreeMap<i32, BTreeMap<&'static str, String>>,
+    /// The ex days, each with the back-adjustment factor from then on.
+    events: Vec<(i32, f64)>,
 }
 
 impl Market {
     fn after(store: &Store, days: usize) -> Result<Market> {
         let known = store.calendar().to_vec();
         let last = known[known.len() - 1];
-        let mut members = BTreeMap::<String, Vec<String>>::new();
+        let mut members = BTreeMap::<String, BTreeMap<i32, Vec<String>>>::new();
         for span in members::stored(store)?.into_iter().filter(|span| span.end == last) {
-            members.entry(span.index).or_default().push(to_baostock(&span.code));
+            let lists = members.entry(span.index).or_default();
+            lists.entry(i32::MIN).or_default().push(to_baostock(&span.code));
         }
         let mut closes = BTreeMap::new();
         for ((code, _), bar) in indexes::stored(store)? {
@@ -69,6 +82,7 @@ impl Market {
             listed: iso(known[0]),
             delisted: None,
             close,
+            course: None,
             code: to_baostock(&code),
         };
         Ok(Market {
@@ -94,17 +108,19 @@ impl Market {
             },
             delisted: None,
             close: 5_000 + (n * 370 % 50_000) as i32,
+            course: None,
             code,
         };
         let stocks: Vec<Quoted> = codes.enumerate().map(stock).collect();
         let (large, small) = (300.min(stocks.len() / 3), 500.min(stocks.len() / 3));
-        let codes = |of: &[Quoted]| of.iter().map(|stock| stock.code.clone()).collect();
+        let codes = |of: &[Quoted]| BTreeMap::from([(i32::MIN, of.iter().map(|stock| stock.code.clone()).collect())]);
         let index = |(code, close): (&str, i32)| Quoted {
             code: to_baostock(code),
             name: code.into(),
             listed: "2005-01-04".into(),
             delisted: None,
             close,
+            course: None,
         };
         Market {
             known: weekdays(day("1990-12-19")..=day("2099-12-31")).collect(),
@@ -175,7 +191,20 @@ impl Market {
             }
             Query::Hs300Stocks { date } => self.members_of(CSI300, date),
             Query::Zz500Stocks { date } => self.members_of(CSI500, date),
-            Query::AdjustFactor { .. } | Query::DailyAdjustFactor { .. } => table(&factors::FIELDS, Vec::new()),
+            Query::AdjustFactor {
+                code,
+                start_date,
+                end_date,
+            } => {
+                let stocks = self.stocks.iter().filter(|stock| stock.code == *code);
+                let rows = stocks.flat_map(|stock| stock.events(between(start_date, end_date)));
+                table(&factors::FIELDS, rows.collect())
+            }
+            Query::DailyAdjustFactor { date } => {
+                let day = parse_iso(date).expect("a day");
+                let rows = self.stocks.iter().flat_map(|stock| stock.events(day..=day));
+                table(&factors::FIELDS, rows.collect())
+            }
             query => panic!("an update does not ask for {}", query.label()),
         }
     }
@@ -185,16 +214,24 @@ impl Market {
         let first = self.days.partition_point(|day| day < asked.start());
         let days = (first..).zip(&self.days[first..]);
         let trades = |day: &str| of.listed.as_str() <= day && of.delisted.as_deref().is_none_or(|out| day < out);
+        let told = |day: &i32| of.course.as_ref().is_none_or(|course| course.bars.contains_key(day));
         let row = |(n, day): (usize, &i32)| fields.iter().map(|field| of.cell(field, n, *day)).collect();
         days.take_while(|(_, day)| *day <= asked.end())
-            .filter(|(_, day)| trades(&iso(**day)))
+            .filter(|(_, day)| trades(&iso(**day)) && told(day))
             .map(row)
             .collect()
     }
 
     fn members_of(&self, stored_as: &str, date: &str) -> Table {
-        let members = self.members.get(stored_as).into_iter().flatten();
-        let rows = members.map(|code| vec![date.to_string(), code.clone(), String::new()]);
+        let asked = parse_iso(date).expect("a day");
+        let lists = self.members.get(stored_as).into_iter();
+        let list = lists.flat_map(|lists| lists.range(..=asked).next_back());
+        let rows = list.flat_map(|(&dated, codes)| {
+            let dated = if dated == i32::MIN { asked } else { dated };
+            codes
+                .iter()
+                .map(move |code| vec![iso(dated), code.clone(), String::new()])
+        });
         table(&members::FIELDS, rows.collect())
     }
 }
@@ -210,13 +247,25 @@ impl Quoted {
         self.close + step * [1, 2, 1, 0][n % 4]
     }
 
+    /// The rows of the factors that change on the days asked for.
+    fn events(&self, asked: std::ops::RangeInclusive<i32>) -> Vec<Vec<String>> {
+        let events = self.course.iter().flat_map(|course| &course.events);
+        let row = |(day, factor): &(i32, f64)| {
+            let factor = format!("{factor:.6}");
+            vec![self.code.clone(), iso(*day), String::new(), factor.clone(), factor]
+        };
+        events.filter(|(day, _)| asked.contains(day)).map(row).collect()
+    }
+
     fn cell(&self, field: &str, n: usize, day: i32) -> String {
         const VOLUME: i64 = 1_000_000;
+        if let Some(text) = self.course.as_ref().and_then(|course| course.bars[&day].get(field)) {
+            return text.clone();
+        }
         let (open, close) = (
             n.checked_sub(1).map_or(self.close, |before| self.close(before)),
             self.close(n),
         );
-        let price = |li: i32| format!("{}.{:03}0", li / 1000, li % 1000);
         match field {
             "date" => iso(day),
             "code" => self.code.clone(),
@@ -261,9 +310,15 @@ fn stocks(store: &Store) -> Result<Vec<Quoted>> {
             listed: security.list_date.clone().unwrap_or_default(),
             delisted: security.delist_date.clone(),
             close: bars.find(|&close| close != NA_I32)?,
+            course: None,
         })
     };
     Ok(store.securities()?.iter().enumerate().filter_map(quoted).collect())
+}
+
+/// 0.001 yuan or points, as BaoStock writes them.
+fn price(li: i32) -> String {
+    format!("{}.{:03}0", li / 1000, li % 1000)
 }
 
 fn between(first: &str, last: &str) -> std::ops::RangeInclusive<i32> {

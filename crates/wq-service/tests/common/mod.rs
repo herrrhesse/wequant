@@ -3,16 +3,19 @@
 
 #![allow(dead_code)]
 
+#[path = "../../../wq-core/tests/common/home.rs"]
+#[allow(dead_code)]
+pub mod home;
+pub mod homes;
 pub mod market;
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{MAIN_SEPARATOR, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use wq_core::record::{Frames, Tables};
-use wq_service::json::JsonValue;
-use wq_service::{Context, app_only, call_body};
+use wq_service::{Context, call_body};
 use wq_store::version::{CalendarInfo, FileEntry, Manifest, Reason, VERSION_FORMAT, VersionDoc};
 
 /// A fresh folder for one test, not made yet.
@@ -65,34 +68,6 @@ pub fn app_data(dir: &Path, listed: &[&str], written: &[&str]) -> u64 {
     total + written.iter().map(|path| write(&dir.join(path), b"data")).sum::<u64>()
 }
 
-/// A copy of a home of the library fixture for one test, its files as old as the fixture's: Windows copies the time
-/// along, other systems do not.
-pub fn copy(home: &str, test: &str) -> PathBuf {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/library-fixtures/homes")
-        .join(home);
-    let target = folder(test);
-    let mut todo = vec![PathBuf::new()];
-    while let Some(folder) = todo.pop() {
-        fs::create_dir_all(target.join(&folder)).unwrap();
-        let entries = fs::read_dir(source.join(&folder))
-            .unwrap_or_else(|e| panic!("{}: {e}; run uv run python -m tools.fixtures library", source.display()));
-        for entry in entries {
-            let entry = entry.unwrap();
-            let path = folder.join(entry.file_name());
-            if entry.file_type().unwrap().is_dir() {
-                todo.push(path);
-                continue;
-            }
-            let time = entry.metadata().unwrap().modified().unwrap();
-            fs::copy(entry.path(), target.join(&path)).unwrap();
-            let copied = fs::File::options().write(true).open(target.join(&path)).unwrap();
-            copied.set_modified(time).unwrap();
-        }
-    }
-    target
-}
-
 /// Every file under home, each path from it with its bytes; of a lock file, which Windows lets nobody read while it is
 /// held, zeros of its size.
 pub fn files(home: &Path) -> BTreeMap<String, Vec<u8>> {
@@ -128,74 +103,6 @@ fn is_lock(name: &str) -> bool {
 /// A data file named as WeQuant names one: the days of some version.
 pub const A_DATA_FILE: &str = "axis/calendar.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.bin";
 
-/// An operation's answer without the fields whose value is the App's own (app_only::DIFFERENT_FIELDS), everything else as
-/// it was written; settings_update and runs_pin answer as settings_show, whose problem_hints only the App has.
-pub fn shared(operation: &str, answer: &str) -> String {
-    let operation = match operation {
-        "settings_update" | "runs_pin" => "settings_show",
-        other => other,
-    };
-    let listed = app_only::DIFFERENT_FIELDS.iter().filter(|(o, ..)| *o == operation);
-    let mut fields: Vec<&str> = listed.map(|(_, field, _)| *field).collect();
-    if operation == "settings_show" {
-        fields.push("problem_hints");
-    }
-    let answer = app_only::python_part(operation, answer);
-    if fields.is_empty() {
-        return answer;
-    }
-    let mut value = JsonValue::parse(&answer).unwrap();
-    for field in fields {
-        value.as_object_mut().unwrap().shift_remove(field);
-    }
-    value.to_json()
-}
-
-/// The changes of the runs in a copy of the demo home, one after another (tools/diff/run_fixtures.py, changes): each
-/// request, the App's answer, and the one it must give, which is Python's or marked differs. And the copy after them,
-/// with the text Python leaves in its settings.
-pub fn changed(test: &str) -> (Vec<(Value, String, String)>, PathBuf, String) {
-    let home = copy("demo", test);
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/library-fixtures/run-changes.json");
-    let changes: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-    let text = |value: &Value| placed(value.as_str().unwrap(), &home, MAIN_SEPARATOR);
-    let context = Context {
-        home: Some(home.clone()),
-        ..Context::default()
-    };
-    let steps = changes["steps"].as_array().unwrap().iter().map(|step| {
-        let operation = step["operation"].as_str().unwrap();
-        let (answer, _) = call_body(&context, operation, text(&step["body"]).as_bytes());
-        (step.clone(), answer, text(&step["answer"]))
-    });
-    (
-        steps.collect(),
-        home.clone(),
-        changes["settings"].as_str().unwrap().to_string(),
-    )
-}
-
-/// text, JSON of a fixture, with home's path for each {home}, and separator for each `/` of the path that goes on from
-/// it: the fixture writes `/` in the answers it makes itself. That path ends at a space, a quote or a colon; every other
-/// `/` stays.
-pub fn placed(text: &str, home: &Path, separator: char) -> String {
-    let json = |text: &str| {
-        let quoted = serde_json::to_string(text).unwrap();
-        quoted[1..quoted.len() - 1].to_string()
-    };
-    let (home, separator) = (json(home.to_str().unwrap()), json(&separator.to_string()));
-    let ends = |c: char| c.is_whitespace() || matches!(c, '"' | ':' | '：');
-    let mut parts = text.split("{home}");
-    let mut found = parts.next().unwrap().to_string();
-    for part in parts {
-        let (path, rest) = part.split_at(part.find(ends).unwrap_or(part.len()));
-        found += &home;
-        found += &path.replace('/', &separator);
-        found += rest;
-    }
-    found
-}
-
 pub fn call(context: &Context, operation: &str, body: &Value) -> Value {
     let (answer, _) = call_body(context, operation, body.to_string().as_bytes());
     serde_json::from_str(&answer).unwrap()
@@ -216,6 +123,13 @@ pub fn broken_in_use(path: &str, gone: bool, another_can_be_used: bool) -> Strin
         false => "请先从备份恢复这个文件；确定不要这些数据，就选一个空文件夹重新建库",
     };
     format!("正在使用的这一版的{what} {path} {how}：{way_out}")
+}
+
+/// What the user reads where only manifest.json of the data in use is lost, in words how.
+pub fn manifest_lost(how: &str) -> String {
+    format!(
+        "manifest.json {how}，打不开数据：有备份的话，请先恢复 manifest.json；没有备份，可以在「数据」页根据留着的数据版本重建它"
+    )
 }
 
 /// The code, place and hint of a refusal's one detail.

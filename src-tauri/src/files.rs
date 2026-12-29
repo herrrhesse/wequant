@@ -1,4 +1,4 @@
-//! `save_text`, the app's one command besides `op`: a text the page made itself (the first-run setup's example CSV
+//! `save_text`: a text the page made itself (the first-run setup's example CSV
 //! files) saved where the user says. The save dialog opens here and the page never names a path, so the command can
 //! only write the file the user has just chosen.
 

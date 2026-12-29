@@ -1,4 +1,4 @@
-//! data_versions, data_version_change and data_status' rolled_back_from, on a copy of the library fixture's data that
+//! data_versions, data_version_change and data_status' rolled_back_from, on a copy of the demo market that
 //! updates go on from (wq_data::fake). What a change does to the roles is tested in wq-store, tests/changes.rs.
 
 mod common;
@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use common::market::waited;
-use common::{broken_in_use, call, copy, detail, files, folder};
+use common::{broken_in_use, call, detail, files, folder, homes};
 use serde_json::{Value, json};
 use wq_service::Context;
 use wq_service::jobs::Queue;
@@ -18,10 +18,10 @@ use wq_store::date::{parse_timestamp, timestamp};
 
 /// The evenings of the trading days after the data's last one, Wednesday 2025-12-31.
 const EVENINGS: [fn() -> String; 4] = [
+    || "2026-01-01T11:00:00+00:00".into(),
+    || "2026-01-02T11:00:00+00:00".into(),
     || "2026-01-05T11:00:00+00:00".into(),
     || "2026-01-06T11:00:00+00:00".into(),
-    || "2026-01-07T11:00:00+00:00".into(),
-    || "2026-01-08T11:00:00+00:00".into(),
 ];
 
 struct Demo {
@@ -33,7 +33,7 @@ struct Demo {
 impl Demo {
     /// With so many updates, one a day: version 2 is the data's own, each update adds one.
     fn updated(times: usize, test: &str) -> Demo {
-        let home = copy("demo", test);
+        let home = homes::demo(test);
         let settings = folder(&format!("{test}-settings")).join("settings.json");
         fs::create_dir_all(settings.parent().unwrap()).unwrap();
         let server = FakeServer::answering(wq_data::fake::after(&Store::open(&home).unwrap(), EVENINGS.len()).unwrap());
@@ -246,7 +246,7 @@ fn the_only_version_kept_has_no_way_out_but_its_file() {
     for (n, (of_the_record, gone)) in [(true, false), (true, true), (false, true)].into_iter().enumerate() {
         let demo = Demo::updated(0, &format!("versions-only-{n}"));
         let mut manifest = demo.manifest();
-        manifest["previous"] = Value::Null;
+        (manifest["previous"], manifest["marks"]) = (Value::Null, json!({}));
         fs::write(demo.file("manifest.json"), manifest.to_string()).unwrap();
         fs::remove_file(demo.file("versions/1.json")).unwrap();
         let path = match of_the_record {
@@ -345,7 +345,10 @@ fn a_version_made_after_going_back_is_not_built_on_the_one_left() {
 /// 3 is watched until the user marks it, then 4 is, until the user goes back behind it.
 #[test]
 fn a_change_says_what_is_reliable_what_is_watched_and_where_the_next_update_begins() {
-    let demo = Demo::updated(2, "versions-after");
+    let mut demo = Demo::updated(0, "versions-after");
+    demo.change("mark_reliable", 2);
+    demo.update(0);
+    demo.update(1);
     let reliable = json!({"id": 3, "name": demo.version(3)["name"]});
     let marked = demo.change("mark_reliable", 3);
     let fourth = demo.version(4);
@@ -355,13 +358,13 @@ fn a_change_says_what_is_reliable_what_is_watched_and_where_the_next_update_begi
         (&marked["reliable_after"], &marked["candidate_after"]),
         (&reliable, &watched)
     );
-    assert_eq!(marked["next_update_from"], "2026-01-07");
+    assert_eq!(marked["next_update_from"], "2026-01-05");
     let back = demo.change("use", 3);
     assert_eq!(
         (&back["reliable_after"], &back["candidate_after"]),
         (&reliable, &Value::Null)
     );
-    assert_eq!(back["next_update_from"], "2026-01-06");
+    assert_eq!(back["next_update_from"], "2026-01-02");
     fs::remove_file(demo.file("trading_days.json")).unwrap();
     let cleared = demo.change("clear_reliable", 3);
     assert_eq!(
@@ -411,7 +414,7 @@ fn a_change_that_is_refused_says_why_at_the_field_it_is_about() {
 fn nothing_is_changed_while_a_job_of_the_same_data_is_not_finished() {
     let demo = Demo::updated(1, "versions-jobs");
     let mut elsewhere = demo.context.clone();
-    elsewhere.home = Some(copy("demo", "versions-jobs-elsewhere"));
+    elsewhere.home = Some(homes::demo("versions-jobs-elsewhere"));
     demo.server
         .fault(Fault::new("query_trade_dates", Action::Stall).times(100));
     let start =

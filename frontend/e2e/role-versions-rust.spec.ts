@@ -1,12 +1,12 @@
-// 版本历史 in the desktop app, done for real (WQ_BACKEND=rust only): the versions are made by updates over a made-up
+// 版本历史 in the desktop app, done for real: the versions are made by updates over a made-up
 // market (`wq fake-baostock` on this computer), days apart by a clock the test sets, and wq-service itself keeps them,
-// goes back, marks them and says what is wrong with one. Every sentence for every case is versionWords.test.ts's, and the
+// goes back, marks them, says what is wrong with one, and makes manifest.json anew from them. Every sentence for every case is versionWords.test.ts's, and the
 // answers these updates never bring about are role-versions.spec.ts's.
 import type { Page } from "@playwright/test";
-import { cpSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { KeptVersions } from "../src/api/types.gen";
-import { expect, rust, test as base } from "./fixtures";
+import { expect, test as base } from "./fixtures";
 import { openApp, ownFolder, setClock, standIn } from "./ownApp";
 
 interface App {
@@ -32,7 +32,6 @@ const test = base.extend<{ app: App }>({
   baseURL: async ({ app }, use) => use(app.url),
 });
 
-test.skip(!rust, "the App's own versions, against the Rust version only (WQ_BACKEND=rust)");
 // What the pages ask that is not ported yet: Chrome logs its 422.
 test.use({ allowConsole: [/status of 422/] });
 
@@ -174,3 +173,83 @@ for (const [what, file, statusReads] of [
     await expect(bar(page).getByText("更新完成：新增 1 个交易日，数据到 2026-01-05", { exact: true })).toBeVisible();
     await expect(page.locator("body")).not.toContainText(/读不出来|不见了/);
   });
+
+const mend = (page: Page) => page.getByRole("region", { name: "重建 manifest.json" });
+const rebuild = (page: Page) => mend(page).getByRole("button", { name: "重建 manifest.json…" });
+
+test("manifest.json is gone: every page leads to the data page, where it is made anew once the user agrees, and updates go on", async ({ page, app }) => {
+  await updates(page, app, "2026-01-02", "2026-01-05", "2026-01-06");
+  const before = await kept(page);
+  const manifest = join(app.data, "manifest.json");
+  rmSync(manifest);
+  await page.goto("#/stock/600030.SH");
+  await page.getByRole("main").getByRole("link", { name: "去数据页 ›" }).first().click();
+  await rebuild(page).click();
+  const asked = mend(page).getByRole("alertdialog", { name: "重建 manifest.json，使用版本 20260106.1？" });
+  await expect(asked.locator(".tag")).toHaveText(["正在使用", "上一版", "观察中"]);
+  await page.keyboard.press("Escape");
+  await expect(asked).toHaveCount(0);
+  await expect(rebuild(page)).toBeFocused();
+  expect(existsSync(manifest)).toBe(false);
+  await rebuild(page).click();
+  await asked.getByRole("button", { name: "重建", exact: true }).click();
+  await expect(mend(page)).toContainText("manifest.json 重建好了，正在使用版本 20260106.1。");
+  await expect(rebuild(page)).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText("数据打不开");
+  expect(await kept(page)).toEqual(before);
+  await updates(page, app, "2026-01-07");
+  expect((await kept(page))[0]).toBe("20260107.1 current");
+});
+
+test("manifest.json damaged while WeQuant is open: the first page that asks finds out, the data page says it once with the way to mend it right below, steadily, and the data can still be left for others", async ({ page, app }) => {
+  await updates(page, app, "2026-01-02");
+  await page.goto("#/data");
+  await expect(page.getByRole("region", { name: "数据范围" })).toBeVisible();
+  writeFileSync(join(app.data, "manifest.json"), "{");
+  await page.goto("#/stock/600030.SH");
+  await expect(bar(page)).toContainText("manifest.json 坏了");
+  await page.goto("#/data");
+  await expect(rebuild(page)).toBeInViewport();
+  await expect(page.getByRole("main").getByRole("alert")).toHaveCount(1);
+  await expect(page.getByRole("region")).toHaveCount(3); // the status bar, the rebuilding and 存储位置
+  await expect(page.getByRole("region", { name: "存储位置" }).getByRole("button", { name: "更改位置…" })).toBeEnabled();
+  // Nothing comes and goes: neither on the page nor what is asked for it.
+  let asked = 0;
+  page.on("request", (request) => (asked += Number(request.url().includes("/api/"))));
+  await page.evaluate(() => {
+    const seen = new MutationObserver((changes) => (document.body.dataset.changes = String(Number(document.body.dataset.changes ?? 0) + changes.length)));
+    seen.observe(document.querySelector("main")!, { childList: true, subtree: true });
+  });
+  await page.waitForTimeout(1500);
+  expect(await page.evaluate(() => document.body.dataset.changes ?? "0")).toBe("0");
+  expect(asked).toBe(0);
+  await page.screenshot({ path: `${process.env.WQ_E2E_SHOTS ?? test.info().outputDir}/unopened.png`, fullPage: true });
+  await rebuild(page).click();
+  await mend(page).getByRole("alertdialog").getByRole("button", { name: "重建", exact: true }).click();
+  await expect(mend(page)).toContainText("manifest.json 重建好了");
+  await expect(bar(page)).toContainText("本地最新交易日 2026-01-02");
+  await expect(page.getByRole("region", { name: "数据范围" })).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("数据打不开");
+});
+
+test("manifest.json and the newest version are damaged: what is missing is said with the file to look for, and the version before it is used", async ({ page, app }) => {
+  await updates(page, app, "2026-01-02", "2026-01-05");
+  const lost = /axis\/calendar\.[0-9a-f]+\.bin/.exec(readFileSync(join(app.data, "versions", "3.json"), "utf8"))![0];
+  rmSync(join(app.data, lost));
+  writeFileSync(join(app.data, "manifest.json"), "{");
+  await page.goto("#/data");
+  await rebuild(page).click();
+  const asked = mend(page).getByRole("alertdialog", { name: "重建 manifest.json，使用版本 20260102.1？" });
+  await expect(asked).toContainText(lost);
+  await expect(asked).toContainText("更新一次就能补上");
+  await expect(asked.getByRole("listitem").first()).toContainText("不完整");
+  for (const width of [1024, 420]) {
+    await page.setViewportSize({ width, height: 800 });
+    expect(await asked.evaluate((x) => [x, ...x.querySelectorAll("*")].every((y) => y.scrollWidth <= y.clientWidth + 1 || getComputedStyle(y).display === "inline")), `${width}`).toBe(true);
+    await asked.screenshot({ path: `${process.env.WQ_E2E_SHOTS ?? test.info().outputDir}/rebuild-${width}.png` });
+  }
+  await asked.getByRole("button", { name: "重建", exact: true }).click();
+  await expect(bar(page)).toContainText("本地最新交易日 2026-01-02");
+  await update(page).click();
+  await expect(bar(page).getByText("更新完成：新增 1 个交易日，数据到 2026-01-05", { exact: true })).toBeVisible();
+});

@@ -143,14 +143,6 @@ impl Roots {
     }
 }
 
-/// The node with this key is expr or one of its subexpressions.
-pub fn contains(expr: &Expr, key: &str) -> bool {
-    let Node::Op { args, .. } = expr.node() else {
-        return expr.key() == key;
-    };
-    expr.key() == key || args.iter().any(|arg| matches!(arg, Arg::Expr(a) if contains(a, key)))
-}
-
 /// A simple comparison: its expression side against a constant, or between two constants.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Comparison {

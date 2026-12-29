@@ -1,5 +1,4 @@
-//! The data version a request reads (base.py's read_version and manifest), and what the App says when it does not read
-//! (app_only::DIFFERENT_ANSWERS, data_root_incomplete).
+//! The data version a request reads (base.py's read_version and manifest), and what the App says when it does not read.
 
 use std::path::Path;
 
@@ -87,6 +86,19 @@ pub(crate) fn damaged(home: &Path, error: &wq_store::Error) -> ErrorBody {
     failure
 }
 
+/// The way out for the data in use where only manifest.json is gone or damaged: data_rebuild_manifest. None otherwise.
+pub(super) fn rebuildable(holds: &Holds) -> Option<&'static str> {
+    match holds {
+        Holds::Incomplete(Incomplete::NoManifest) => Some(
+            "manifest.json 不见了，打不开数据：有备份的话，请先恢复 manifest.json；没有备份，可以在「数据」页根据留着的数据版本重建它",
+        ),
+        Holds::Incomplete(Incomplete::DamagedManifest) => Some(
+            "manifest.json 坏了，打不开数据：有备份的话，请先恢复 manifest.json；没有备份，可以在「数据」页根据留着的数据版本重建它",
+        ),
+        _ => None,
+    }
+}
+
 fn unusable(home: &Path, error: &wq_store::Error) -> ErrorBody {
     let no_manifest = matches!(error, wq_store::Error::NoManifest { .. });
     match folders::holds(home) {
@@ -101,6 +113,9 @@ fn unusable(home: &Path, error: &wq_store::Error) -> ErrorBody {
         Ok(holds) => {
             let mut failure = refusal(home, &holds, false);
             failure.detail[0].loc.clear();
+            if let Some(hint) = rebuildable(&holds) {
+                failure.detail[0].hint = Some(hint.into());
+            }
             failure
         }
         Err(why) => unreadable(home, why),
@@ -114,6 +129,15 @@ pub(crate) fn reading<T>(home: &Path, store: &Store, read: impl Fn(&Store) -> wq
         Err(current) => damaged(home, &current),
         Ok(_) => damaged_version(home, store.id(), &error),
     })
+}
+
+/// Why a version that was opened does not read after all.
+pub(crate) fn not_readable(home: &Path, store: &Store, error: &wq_store::Error) -> ErrorBody {
+    match Store::open(home) {
+        Ok(current) if current.id() != store.id() => damaged_version(home, store.id(), error),
+        Ok(_) => damaged(home, error),
+        Err(current) => damaged(home, &current),
+    }
 }
 
 /// The version's first and last trading day.

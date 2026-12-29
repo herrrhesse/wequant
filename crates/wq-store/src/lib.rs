@@ -29,6 +29,7 @@ pub mod preclose;
 pub mod pytext;
 pub mod pyunicode;
 mod read;
+mod rebuild;
 mod record;
 pub mod relocate;
 pub mod roles;
@@ -49,13 +50,14 @@ pub use check::{CHECK_FORMAT, CheckRecord, read_check, record_check, record_chec
 pub use clean::{Collected, Usage, gc, has_data_files, has_versions, is_blank, removable, usage};
 pub use delistings::Delisting;
 pub use dtype::{Code, DType, Element, Fill, GridElement, code_bytes, code_str};
-pub use encode::{TableData, grid_bytes, sha256_hex};
+pub use encode::{Digest, TableData, grid_bytes, sha256_hex};
 pub use error::{Error, Refusal, Result};
 pub use first_build::{BUILD, BuildPlan, Unfinished, finish_first, unfinished};
 pub use lock::WriteLock;
 pub use read::{
     Block, Field, Matrix, SecuritiesDoc, Security, Store, Table, read_manifest, read_version, version_digest,
 };
+pub use rebuild::{Found, Rebuilt, rebuild_manifest};
 pub use record::{Part, PartTable, RECORD_FORMAT, RUNS, RecordFile, record_bytes};
 pub use roles::{Advanced, Changed, advance};
 pub use trading_days::{Published, TRADING_DAYS, TradingDays};

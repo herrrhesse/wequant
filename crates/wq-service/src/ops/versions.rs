@@ -145,7 +145,7 @@ fn kept_version(home: &Path, m: &Manifest, id: u64) -> KeptVersion {
     }
 }
 
-fn roles(m: &Manifest, id: u64) -> Vec<VersionRole> {
+pub(super) fn roles(m: &Manifest, id: u64) -> Vec<VersionRole> {
     let holders = [
         (Some(m.current), VersionRole::Current),
         (m.previous, VersionRole::Previous),
@@ -225,7 +225,7 @@ fn damage(home: &Path, m: &Manifest, id: u64, problem: &Problem) -> String {
     format!("{}{follows}{and}。", wrong(home, id, problem))
 }
 
-fn wrong(home: &Path, id: u64, problem: &Problem) -> String {
+pub(super) fn wrong(home: &Path, id: u64, problem: &Problem) -> String {
     let what = match read_version(home, id) {
         Err(wq_store::Error::OtherFormat { found, reads, .. }) if found > u64::from(reads) => {
             return "这一版是更新的 WeQuant 写的，请先更新 WeQuant 才能打开它".into();
@@ -317,7 +317,7 @@ fn at(field: &str, mut refusal: ErrorBody) -> ErrorBody {
 }
 
 /// The refusal while a job of this data is not finished.
-fn busy() -> ErrorBody {
+pub(super) fn busy() -> ErrorBody {
     refused(
         Exit::Locked,
         "store_busy",

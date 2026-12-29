@@ -188,10 +188,3 @@ export function curl<O extends Operation>(op: O, request: Operations[O]["request
   const body = JSON.stringify(request).replaceAll("'", "'\\''");
   return `curl -s -X ${method} ${origin}${path} -H 'content-type: application/json' -H "${TOKEN_HEADER}: $WEQUANT_TOKEN" -d '${body}'`;
 }
-
-/** The same request for `wq op`, the Rust version's development command, which answers as the desktop app does: the
- * request as JSON on stdin. */
-export function wqCommand<O extends Operation>(op: O, request: Operations[O]["request"]): string {
-  const body = JSON.stringify(request).replaceAll("'", "'\\''");
-  return `printf '%s' '${body}' | wq op ${op}`;
-}

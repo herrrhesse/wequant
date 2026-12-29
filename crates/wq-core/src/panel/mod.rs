@@ -6,8 +6,10 @@ mod anomalies;
 mod delistings;
 mod error;
 mod periods;
+mod reader;
 mod select;
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::OnceLock;
 
@@ -21,6 +23,7 @@ pub use delistings::Delisted;
 pub use error::{PanelError, Result};
 pub(crate) use periods::starts;
 pub use periods::{Period, PeriodView, period_ends, weekday};
+pub use reader::Reader;
 
 /// The raw bar fields, in Python's RAW_FIELDS order.
 pub const RAW_FIELDS: [&str; 7] = ["open", "high", "low", "close", "preclose", "volume", "amount"];
@@ -96,6 +99,43 @@ impl<'s> Panel<'s> {
         })
     }
 
+    /// The panel of some of its stocks, by column.
+    pub fn stocks(&self, cols: &[usize]) -> Result<Panel<'s>> {
+        self.part(0..self.rows.len(), cols)
+    }
+
+    /// The panel of some of its days, by row.
+    pub fn days(&self, rows: Range<usize>) -> Result<Panel<'s>> {
+        let cols: Vec<usize> = (0..self.cols.len()).collect();
+        self.part(rows, &cols)
+    }
+
+    fn part(&self, rows: Range<usize>, cols: &[usize]) -> Result<Panel<'s>> {
+        let grids = Grids::default();
+        if !self.excluded.is_empty() {
+            let at: HashMap<usize, usize> = cols.iter().enumerate().map(|(at, &col)| (col, at)).collect();
+            let cells = self.anomalies()?.iter().filter(|cell| rows.contains(&cell.row));
+            let cells = cells.filter_map(|cell| {
+                Some(AnomalyCell {
+                    row: cell.row - rows.start,
+                    col: *at.get(&cell.col)?,
+                    ..cell.clone()
+                })
+            });
+            let _ = grids.anomalies.set(cells.collect());
+        }
+        Ok(Panel {
+            store: self.store,
+            rows: self.rows.start + rows.start..self.rows.start + rows.end,
+            cols: cols.iter().map(|&col| self.cols[col]).collect(),
+            codes: cols.iter().map(|&col| self.codes[col].clone()).collect(),
+            held: cols.iter().map(|&col| self.held[col]).collect(),
+            excluded: self.excluded.clone(),
+            following: self.following,
+            grids,
+        })
+    }
+
     /// The panel's trading days, ascending (days since 1970-01-01).
     pub fn dates(&self) -> &[i32] {
         &self.store.calendar()[self.rows.clone()]
@@ -128,6 +168,11 @@ impl<'s> Panel<'s> {
     /// knows it.
     pub fn after(&self) -> Option<i32> {
         self.store.calendar().get(self.rows.end).copied().or(self.following)
+    }
+
+    /// Whether the panel's last day is the store's.
+    pub fn to_the_end(&self) -> bool {
+        self.rows.end == self.store.calendar().len()
     }
 
     /// The row of a trading day; NotInPanel when it is not one of the panel's days.

@@ -5,9 +5,9 @@ import { useCall } from "../../api/client";
 import type { ImportPreview, StrategySpec } from "../../api/types.gen";
 import { Problem } from "../../components/Problem";
 import { StatusBar } from "../../components/StatusBar";
-import { useScopes } from "../../components/IndexSeg";
+import { useCovers, useScopes } from "../../components/IndexSeg";
 import { href } from "../../router";
-import { boxes } from "../../strategy/model";
+import { boxes, scopeInstead } from "../../strategy/model";
 import { st } from "./text";
 import { PAGE_DRAFT as DRAFT } from "../../strategy/pageDraft";
 import { useCodeReference } from "../../strategy/code";
@@ -59,6 +59,20 @@ export function startDraft(spec: StrategySpec | null, name: string) {
   location.hash = href.draftStrategy();
 }
 
+/** Opens the editor on a template. One whose scope the data does not hold starts with a scope it does, and says so.
+ * there: whether there is data (useCovers). */
+export function useStartTemplate(there = true) {
+  const { scopes, name } = useScopes();
+  const covers = useCovers(there);
+  return (t: { name: string; strategy: StrategySpec }) => {
+    const to = covers && scopeInstead(t.strategy, scopes, covers.partial);
+    if (!to) return startDraft(t.strategy, t.name);
+    const index = (to === "all" ? null : to) as Exclude<NonNullable<StrategySpec["pool"]>["index"], undefined>;
+    setOpenedNote(st.scope.swapped(name(t.strategy.pool?.index ?? null), name(index)));
+    startDraft({ ...t.strategy, pool: { ...t.strategy.pool, index } }, t.name);
+  };
+}
+
 /** The settings a template card lists: scope, conditions, factors, hold count, rebalancing. */
 export function facts(s: StrategySpec, scopeName: (code: string | null) => string): string[] {
   const conds = boxes(s).reduce((n, b) => n + b.items.length, 0);
@@ -89,6 +103,7 @@ export function NewStrategy() {
   };
   const templates = useCall("strategy_templates", {});
   const { name } = useScopes();
+  const startTemplate = useStartTemplate();
   const [left] = useState(leftOver);
   const ref = useCodeReference();
   return (
@@ -164,7 +179,7 @@ export function NewStrategy() {
             {ref.isError && <Problem error={ref.error} />}
           </div>
           {(templates.data?.rows ?? []).map((t) => (
-            <button key={t.id} type="button" className="inner tpl-card" aria-label={`模板：${t.name}`} onClick={() => startDraft(t.strategy, t.name)}>
+            <button key={t.id} type="button" className="inner tpl-card" aria-label={`模板：${t.name}`} onClick={() => startTemplate(t)}>
               <span className="b big">{t.name}</span>
               <span className="small sub">{t.description}</span>
               <span className="tpl-facts">

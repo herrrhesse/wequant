@@ -25,9 +25,11 @@ serde = "1.0.228"
 serde_json = "1.0.157"
 tauri = { version = "2.13.0", features = [] }
 tauri-plugin-dialog = "2.9.0"
+tauri-plugin-single-instance = "=2.5.5"
 tauri-plugin-updater = "2.14.1"
 wq-service = { path = "../crates/wq-service" }
 wq-source = { path = "../crates/wq-source", optional = true }
+wq-store = { path = "../crates/wq-store" }
 
 [dev-dependencies]
 # Tauri's mock runtime (tauri::test): src/ops.rs's tests call the op command through its IPC.

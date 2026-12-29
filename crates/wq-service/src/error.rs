@@ -127,8 +127,7 @@ pub fn not_deleted(error: &NotWritten) -> ErrorBody {
     usage(vec![detail], true)
 }
 
-/// A file that was not written, at loc. One in use is the Python version's own refusal (base.failure): LOCKED, at no
-/// loc and in the code's general sentence; the others fail it (app_only::DIFFERENT_ANSWERS).
+/// A file that was not written, at loc. One in use is LOCKED, at no loc and in the code's general sentence.
 pub fn not_written(error: &NotWritten, loc: Vec<Loc>) -> ErrorBody {
     let path = error.path.display();
     let name = error.path.file_name().unwrap_or_default().display();

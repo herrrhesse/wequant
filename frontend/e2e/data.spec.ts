@@ -5,10 +5,8 @@
 // checked is what the page sends and says. Synthetic values only (D20).
 import type { Locator, Page, Route } from "@playwright/test";
 import { asApp, asPython } from "./backend";
-import { expect, rust, test, withApi } from "./fixtures";
-import { doesNotNeed } from "./notNeeded";
+import { expect, test } from "./fixtures";
 
-test.skip(!withApi, "needs the API");
 test.use({ allowConsole: [/status of (409|500)/] });
 
 const fail = (status: number) => (route: Route) =>
@@ -51,58 +49,6 @@ test("数据问题 while read: no tab says there is nothing to decide; each tab'
   await page.reload();
   await expect(card.getByRole("alert")).toBeVisible();
   await expect(card.locator(".empty")).toHaveCount(0);
-});
-
-test("数据问题 to decide: a proposal shows its level, kind and help; 批准 sends the 批注 typed and 驳回 its default; a failed decision is said; 在 K 线上查看 opens the stock on that day; a link for one stock and day lists only those, × lists all", async ({ page }) => {
-  await asPython(page);
-  const row = { code: "600030.SH", date: "2024-03-01", kind: "price_mismatch", fields: ["close", "amount"], take: "seed", values: {}, category: "rule", level: "suspicious", verifications: [], evidence: "closes 10.00 and 10.10; the stored close repeats the seed's", status: "proposed", approval: "" };
-  const other = { ...row, code: "000001.SZ", date: "2024-03-04", take: "mystery", fields: ["turnover"], evidence: "" };
-  const asked: Record<string, unknown>[] = [];
-  await page.route("**/api/data_resolve_list", async (route) => {
-    const body = route.request().postDataJSON() as Record<string, unknown>;
-    asked.push(body);
-    const rows = body.status !== "proposed" ? [] : [row, other].filter((r) => !body.code || (r.code === body.code && r.date === body.date));
-    await route.fulfill({ json: { total: rows.length, offset: 0, limit: 200, counts: [], rows } });
-  });
-  const sent: Record<string, unknown>[] = [];
-  await page.route("**/api/data_resolve_approve", async (route) => {
-    sent.push(route.request().postDataJSON());
-    await route.fulfill({ json: { status: "approved", matched: 1, changed: 1 } });
-  });
-  await page.route("**/api/data_resolve_reject", fail(409));
-  await page.goto("#/data");
-  const card = region(page, "数据问题");
-  await expect(card.locator(".issue")).toHaveCount(2);
-  const item = card.locator(".issue").first();
-  await expect(item.locator(".badge")).toHaveText("可疑");
-  await expect(item).toContainText("价格不一致（已改正）");
-  await expect(item).toContainText("两个来源的开高低收不一致");
-  // What it suggests, by name; the backend's English sentence folded away; a take or field with no name as it is.
-  await expect(item).toContainText("建议：保留本地原有的数据（收盘价、成交额）");
-  const raw = item.locator("details");
-  await expect(raw.locator("summary")).toHaveText("原始说明（英文）");
-  await expect(raw.getByText(row.evidence)).toBeHidden();
-  await raw.locator("summary").click();
-  await expect(raw.getByText(row.evidence)).toBeVisible();
-  await expect(card.locator(".issue").nth(1)).toContainText("建议：采用 mystery（turnover）");
-  await expect(card.locator(".issue").nth(1).locator("details")).toHaveCount(0);
-  await item.getByLabel("批注").fill("已核对交易所公告");
-  await item.getByRole("button", { name: "批准" }).click();
-  await expect.poll(() => sent).toEqual([{ code: "600030.SH", date: "2024-03-01", kind: "price_mismatch", note: "已核对交易所公告" }]);
-  await item.getByLabel("批注").fill("");
-  await item.getByRole("button", { name: "驳回" }).click();
-  await expect(item.getByRole("alert")).toBeVisible();
-  await item.getByRole("link", { name: "在 K 线上查看 ›" }).click();
-  await expect(page).toHaveURL(/#\/stock\/600030\.SH\?date=2024-03-01&from=data$/);
-  asked.length = 0;
-  await page.goto("#/data?code=600030.SH&date=2024-03-01");
-  await expect(card.locator(".tag.acc")).toContainText("只看 600030.SH 2024-03-01");
-  await expect.poll(() => asked.at(-1)).toMatchObject({ code: "600030.SH", date: "2024-03-01" });
-  await expect(card.locator(".issue")).toHaveCount(1);
-  await card.getByRole("link", { name: "看全部" }).click();
-  await expect(page).toHaveURL(/#\/data$/);
-  await expect(card.locator(".tag.acc")).toHaveCount(0);
-  await expect(card.locator(".issue")).toHaveCount(2);
 });
 
 test("导入时的改动: folded with the backend's count; 展开 lists each change with its stock linked on that day, 收起 folds it; a failed read is said, folded or not", async ({ page, request }) => {
@@ -318,7 +264,8 @@ test("the App has no data problems to decide on: no card, no count in the status
   await expect(region(page, "导入时的改动")).toContainText("条");
   await page.waitForLoadState("networkidle");
   await expect(region(page, "数据状态")).toContainText("本地最新交易日");
-  await expect(page.locator("body")).not.toContainText("数据问题");
+  // 版本历史 may lead to what a first build found wrong; there is nothing to decide on there
+  await expect(page.getByText("数据问题").filter({ hasNotText: "看数据问题" })).toHaveCount(0);
   expect(asked).not.toContain("data_resolve_list");
 });
 
@@ -452,43 +399,6 @@ test("退市处理: a table of overrides used is said, and what the App says of 
   }
 });
 
-test("版本历史: each version with its reason; 导出 downloads it; 从文件导入版本 sends the file and says what it imported; a failed 固定, switch or import is said", async ({ page }) => {
-  await page.goto("#/data");
-  const card = region(page, "版本历史");
-  const rows = card.locator(".version-row");
-  await expect(rows.first()).toBeVisible();
-  await expect(rows.first().locator(".tag", { hasText: "最新" })).toBeVisible();
-  await expect(rows.first().getByRole("button", { name: "切换到这个版本使用" })).toBeDisabled();
-  await expect(rows.first()).toContainText(/ · 生成于 \d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
-  const download = page.waitForEvent("download");
-  await rows.first().getByRole("button", { name: "导出" }).click();
-  const file = await download;
-  expect(file.suggestedFilename()).toMatch(/\.wqver$/);
-  await expect(card.getByRole("status")).toHaveText("已导出，浏览器开始下载");
-  // The import, answered here: an imported version would change the versions later tests see.
-  const imported: unknown[] = [];
-  await page.route("**/api/data_import", async (route) => {
-    imported.push(route.request().postDataJSON());
-    await route.fulfill({ json: { data_version: 99, data_version_name: "20251231.9" } });
-  });
-  await card.locator('input[type=file][accept=".wqver"]').setInputFiles({ name: file.suggestedFilename(), mimeType: "application/octet-stream", buffer: (await import("node:fs")).readFileSync((await file.path())!) });
-  await expect(card.getByRole("status")).toHaveText("已导入版本 20251231.9");
-  expect(imported).toEqual([{ path: expect.stringMatching(/\.wqver$/) }]);
-  for (const [op, click] of [
-    ["data_import", () => card.locator('input[type=file][accept=".wqver"]').setInputFiles({ name: "x.wqver", mimeType: "application/octet-stream", buffer: Buffer.from("x") })],
-    ["data_pin_version", () => rows.nth(1).getByRole("button", { name: /固定/ }).click()],
-    ["data_use_version", () => rows.nth(1).getByRole("button", { name: "切换到这个版本使用" }).click()],
-  ] as const) {
-    await page.unroute("**/api/data_import");
-    await page.route(`**/api/${op}`, fail(500));
-    await click();
-    await expect(card.getByRole("alert"), op).toBeVisible();
-    await page.unroute(`**/api/${op}`);
-    await page.reload();
-  }
-  await expect(page.getByRole("region", { name: "正在使用旧版本" })).toHaveCount(0);
-});
-
 test("存储: 清理 offers what it would free and says what it removed; the archive limit and versions kept are saved when the box is left, never key by key (a version count whole); 0 or less refused beside the box and not saved; a failed preview, change or cleanup is said", async ({ page }) => {
   const cleanups: unknown[] = [];
   await page.route("**/api/storage_cleanup", async (route) => {
@@ -554,17 +464,6 @@ test("存储: 清理 offers what it would free and says what it removed; the arc
   await limit.fill("4");
   await limit.press("Tab");
   await expect(card.getByRole("alert")).toBeVisible();
-});
-
-test("版本历史 and 存储 with a number of versions to keep: said with the number, a box to change it, and each version can be pinned", async ({ page, request }) => {
-  const { keep_versions: n } = (await (await request.post("api/settings_show", { data: {} })).json()) as { keep_versions: number | null };
-  test.skip(n === null, "this backend keeps versions by their roles");
-  await page.goto("#/data");
-  await expect(region(page, "版本历史")).toContainText(`的第 2 版。自动保留最近 ${n} 个版本，另外保留固定的版本。切换到旧版本后`);
-  await expect(region(page, "存储").getByLabel("数据版本保留个数")).toHaveValue(String(n));
-  await expect(region(page, "存储")).toContainText("保留的存档和固定的版本不会被自动删除。");
-  const rows = region(page, "版本历史").locator(".version-row");
-  await expect(rows.getByRole("button", { name: "固定", exact: true })).toHaveCount(await rows.getByRole("button", { name: "导出" }).count());
 });
 
 test("存储: what is wrong in the settings is said, a line for each, until a save answers without it; typing the limit it reads as now is saved then, not otherwise", async ({ page }) => {
@@ -682,7 +581,7 @@ test.describe("读不出来的文件", () => {
   // As wq-service answers over HTTP: it has no fs_list, and folder_check in its place.
   test.use({ allowConsole: [/status of 422/] });
 
-  test("a file of the data folder that does not read (the App's folder_check) is named above the page's cards in the backend's words, until it reads again", doesNotNeed("fs_list"), async ({ page }) => {
+  test("a file of the data folder that does not read (the App's folder_check) is named above the page's cards in the backend's words, until it reads again", async ({ page }) => {
     const hints = ["〔后端〕交易日历读不出来：周线、月线的选股现在不能用。", "〔后端〕另一个文件读不出来。"];
     let unreadable: { file: string; hint: string }[] | undefined = hints.map((hint, i) => ({ file: `${i}.json`, hint }));
     const detail = [{ code: "not_ported", message: "", loc: [], path: null, position: null, hint: null }];
@@ -824,32 +723,34 @@ test.describe("存储 refused", () => {
     await expect(card.getByRole("alert")).toHaveText([`没有保存设置${saving}`, "没有清理〔后端〕正在更新数据"]);
   });
 
-  test("data that does not open: every part of the page says so, none that the request was wrong", async ({ page }) => {
+  test("data that does not open: said once, at the top, not that the request was wrong; the parts that could only say it again are left out", async ({ page }) => {
     const why = "这里有数据，但是 manifest.json 不见了，打不开：请先从备份恢复 manifest.json";
     for (const op of ["data_status", "data_calendar", "data_issues", "data_versions", "storage_usage", "storage_cleanup"]) await page.route(`**/api/${op}`, refuse(422, "data_root_incomplete", why));
     await page.goto("#/data");
     const main = page.getByRole("main");
-    for (const [name, head] of [["数据状态", "数据打不开"], ["版本历史", "数据打不开"], ["存储", "没有统计"], ["导入时的改动", "数据打不开"], ["数据范围", "数据打不开"], ["存储位置", "数据打不开"]] as const)
-      await expect(region(page, name).getByRole("alert").first(), name).toHaveText(`${head}${why}`);
+    await expect(main.getByRole("alert")).toHaveText([`数据打不开${why}`]);
+    await expect(region(page, "数据状态").getByRole("alert")).toBeVisible();
+    for (const name of ["版本历史", "存储", "导入时的改动", "数据范围"]) await expect(region(page, name), name).toHaveCount(0);
+    await expect(region(page, "存储位置").getByRole("button", { name: "更改位置…" })).toBeEnabled();
     await expect(main).not.toContainText("请求不合法");
   });
 
   test("存储位置 without the usage: the disk's free space alone, no dot before it", async ({ page }) => {
     const facts = region(page, "存储位置").locator(".card-head .small.muted");
     await page.goto("#/data");
-    await expect(facts).toHaveText(rust ? /^共 .+，下载的原始数据也算在内 · 所在磁盘还有 .+ 可用$/ : /^数据、版本和回测存档共 .+ · 缓存 .+ · 所在磁盘还有 .+ 可用$/);
+    await expect(facts).toHaveText(/^共 .+，下载的原始数据也算在内 · 所在磁盘还有 .+ 可用$/);
     await page.route("**/api/storage_usage", refuse(422, "data_root_incomplete", "〔后端〕读不出来"));
     await page.reload();
     await expect(facts).toHaveText(/^所在磁盘还有 .+ 可用$/);
   });
 });
 
-test("存储位置: the trading calendar's span and how many days; a failed status read is said, and 更改位置… is greyed but in the App, which may leave such data; 重新运行首次启动向导 opens the setup", async ({ page, request }) => {
+test("存储位置: the trading calendar's span and how many days; a failed status read is said, and 更改位置… stays, to leave such data; 重新运行首次启动向导 opens the setup", async ({ page, request }) => {
   const cal = (await (await request.post("api/data_calendar", { data: {} })).json()) as { first: string; last: string; dates: string[] };
   await page.goto("#/data");
   const card = region(page, "存储位置");
   await expect(card).toContainText(`交易日历 ${cal.first} 至 ${cal.last}，共 ${cal.dates.length.toLocaleString("en-US")} 个交易日`);
-  await expect(card).toContainText(rust ? /共 [\d.]+ (KB|MB|GB)，下载的原始数据也算在内/ : /数据、版本和回测存档共 [\d.]+ (KB|MB|GB) · 缓存/);
+  await expect(card).toContainText(/共 [\d.]+ (KB|MB|GB)，下载的原始数据也算在内/);
   await expect(card.getByRole("button", { name: "更改位置…" })).toBeEnabled();
   await card.getByRole("link", { name: "重新运行首次启动向导 ›" }).click();
   await expect(page).toHaveURL(/#\/setup$/);
@@ -857,7 +758,7 @@ test("存储位置: the trading calendar's span and how many days; a failed stat
   await page.goto("#/data");
   await page.reload();
   await expect(card.getByRole("alert")).toBeVisible();
-  await expect(card.getByRole("button", { name: "更改位置…" })).toBeEnabled({ enabled: rust });
+  await expect(card.getByRole("button", { name: "更改位置…" })).toBeEnabled();
 });
 
 test("更新到今天: shown only when the backend says an update is due; one that cannot start is said beside it, and nothing starts", async ({ page }) => {
@@ -879,7 +780,7 @@ test("更新到今天: shown only when the backend says an update is due; one th
   await expect(bar.getByRole("status", { name: "正在更新" })).toHaveCount(0);
 });
 
-test("回到最新版本 that fails is said under the notice, which stays", doesNotNeed("data_use_version"), async ({ page }) => {
+test("回到最新版本 that fails is said under the notice, which stays", async ({ page }) => {
   await changed(page, "data_status", (s) => ({ using_old_version: true, version_in_use: (s.version_list as { id: number }[]).at(-1)?.id ?? s.current_version }));
   await page.route("**/api/data_use_version", fail(500));
   await page.goto("#/");

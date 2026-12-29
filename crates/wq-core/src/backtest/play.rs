@@ -1,0 +1,325 @@
+//! A backtest on a version of the data, from its settings to all its record keeps: the panel its signals read, what
+//! its strategy says of each decision day, the engine's play of the run's days, and what it relied on.
+
+use std::fmt;
+use std::sync::Arc;
+
+use wq_kernels::ndarray::Array2;
+use wq_rules::RULES_TOML;
+use wq_store::date::iso;
+use wq_store::{Digest, RECORD_FORMAT, Store, code_bytes, sha256_hex};
+
+use crate::account::{AccountError, Market};
+use crate::analytics::{BadRecords, Metrics};
+use crate::backtest::Backtest;
+use crate::backtest::anomalies::{account_uses, acted, data_anomaly, signal_uses};
+use crate::backtest::engine::{self, Inputs, Outcome, Progress, RunError};
+use crate::backtest::result::{Finished, finish};
+use crate::backtest::versions;
+use crate::backtest::warnings::account_warnings;
+use crate::expr::{Ask, EvalError, Value, periods};
+use crate::panel::{Load, Panel};
+use crate::record::{Frames, Use};
+use crate::strategy::compile::{pool_expr, wrap};
+use crate::strategy::errors::SpecError;
+use crate::strategy::form::{Date, identity};
+use crate::strategy::{Choice, Condition, Section, SelectError, Way, decision_rows, decision_warnings, select};
+use crate::warning::Warning;
+
+/// The order a run's warnings come in (wequant/backtest/messages.py, TEXTS).
+const WARNINGS: [&str; 11] = [
+    "st_unknown",
+    "st_band_fills",
+    "stale_holdings",
+    "no_picks",
+    "delisting_unknown",
+    "index_uncovered",
+    "list_days_approximate",
+    "max_weight_cash",
+    "delisted_holdings",
+    "delisting_approximate",
+    "data_anomaly",
+];
+
+/// A backtest with everything the engine plays it from.
+pub struct Ready<'a> {
+    pub backtest: &'a Backtest,
+    /// Every stock, from the day the strategy counts from to the run's last.
+    pub panel: Panel<'a>,
+    /// The panel's row of the base day.
+    base: usize,
+    /// The run's days alone, the base day first.
+    pub days: Panel<'a>,
+    /// Its rows are those of days.
+    section: Section,
+    sell: Option<Array2<i8>>,
+    keep: Option<Array2<i8>>,
+    benchmark: Option<Vec<f64>>,
+}
+
+/// A finished backtest: what its record keeps beside how it was made.
+pub struct Whole {
+    pub frames: Frames,
+    pub metrics: Metrics,
+    /// In the order of WARNINGS.
+    pub warnings: Vec<Warning>,
+    pub looked_at: LookedAt,
+}
+
+/// Every stock each decision day looked at, of which the frames keep the held and the chosen ones: how many, and the
+/// sha256 of what was found of them (docs/app-format.md, run.json's detail).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LookedAt {
+    pub rows: u64,
+    pub sha256: String,
+}
+
+/// Why a backtest has no result.
+#[derive(Debug)]
+pub enum NotPlayed {
+    Cancelled,
+    /// The backtest does not fit the data, or these do not read.
+    Select(SelectError),
+    Account(AccountError),
+    Records(BadRecords),
+}
+
+impl fmt::Display for NotPlayed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            NotPlayed::Cancelled => RunError::Cancelled.fmt(f),
+            NotPlayed::Select(error) => error.fmt(f),
+            NotPlayed::Account(error) => error.fmt(f),
+            NotPlayed::Records(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for NotPlayed {}
+
+impl<E: Into<SelectError>> From<E> for NotPlayed {
+    fn from(error: E) -> NotPlayed {
+        match error.into() {
+            SelectError::Eval(EvalError::Stopped) => NotPlayed::Cancelled,
+            error => NotPlayed::Select(error),
+        }
+    }
+}
+
+impl From<RunError> for NotPlayed {
+    fn from(error: RunError) -> NotPlayed {
+        match error {
+            RunError::Cancelled => NotPlayed::Cancelled,
+            RunError::Account(error) => NotPlayed::Account(error),
+        }
+    }
+}
+
+impl From<BadRecords> for NotPlayed {
+    fn from(error: BadRecords) -> NotPlayed {
+        NotPlayed::Records(error)
+    }
+}
+
+impl<'a> Ready<'a> {
+    /// The backtest on store; after is the trading day after the data's last, for one that runs to it.
+    pub fn of(backtest: &'a Backtest, store: &'a Store, after: Option<i32>, way: Way) -> Result<Ready<'a>, NotPlayed> {
+        let strategy = &backtest.strategy;
+        let load = Load {
+            start: strategy.anchor.map(|anchor| anchor.0),
+            end: backtest.end.map(|end| end.0),
+            codes: None,
+            exclude: backtest.data.excluded(),
+            after,
+        };
+        let panel = Panel::load(store, load)?;
+        let (base, last) = span(backtest, panel.dates())?;
+        let benchmark = benchmark(backtest, &panel, base, last)?;
+        let rows = decision_rows(panel.dates(), base, last, strategy.period, &strategy.every);
+        let every_day: Vec<usize> = (base..=last).collect();
+        let pool = pool_expr(strategy)?;
+        let within = |condition: &Option<Condition>| {
+            let set = condition.as_ref().filter(|condition| condition.enabled);
+            set.map(|condition| wrap(&condition.expr.expr, &pool)).transpose()
+        };
+        let formulas = [within(&strategy.sell.sell_when)?, within(&strategy.sell.keep_when)?];
+        let ask = |expr| Ask {
+            expr,
+            rows: &every_day,
+            verdicts: true,
+        };
+        let asks: Vec<Ask> = formulas.iter().flatten().map(ask).collect();
+        let (section, found) = select(strategy, &panel, &rows, false, &asks, way)?;
+        let mut found = found.into_iter().map(|cells| Arc::unwrap_or_clone(cells).verdicts());
+        let [sell, keep] = formulas
+            .each_ref()
+            .map(|formula| formula.as_ref().and_then(|_| found.next()));
+        Ok(Ready {
+            backtest,
+            days: panel.days(base..last + 1)?,
+            panel,
+            base,
+            section: section.from_row(base),
+            sell,
+            keep,
+            benchmark,
+        })
+    }
+
+    /// Plays it, report hearing how far it is; false stops it.
+    pub fn play(&self, report: &mut dyn FnMut(Progress) -> bool) -> Result<Outcome, NotPlayed> {
+        let market = Market::of(&self.days)?;
+        Ok(engine::run(&self.inputs(&market), report)?)
+    }
+
+    /// Plays it and draws up what its record keeps.
+    pub fn whole(&self, report: &mut dyn FnMut(Progress) -> bool) -> Result<Whole, NotPlayed> {
+        let (strategy, section, market) = (&self.backtest.strategy, &self.section, Market::of(&self.days)?);
+        let inputs = self.inputs(&market);
+        let outcome = engine::run(&inputs, report)?;
+        let uses = self.uses(&outcome)?;
+        let mut warnings = decision_warnings(strategy, &self.days, section, &outcome.choices)?;
+        let (st_known, preclose) = (self.days.st_known()?, self.days.read_price("preclose")?);
+        warnings.extend(account_warnings(&market, st_known, &preclose, &outcome.ledger));
+        warnings.extend(data_anomaly(&uses, self.days.excluded(), self.days.dates()));
+        warnings.sort_by_key(|warning| WARNINGS.iter().position(|code| *code == warning.code));
+        let looked_at = looked_at(section, &outcome.choices, &self.days);
+        let finished = finish(&inputs, self.days.codes(), outcome, self.benchmark.clone())?;
+        let Finished { mut frames, metrics } = finished;
+        frames.anomalies = uses;
+        Ok(Whole {
+            frames,
+            metrics,
+            warnings,
+            looked_at,
+        })
+    }
+
+    fn inputs<'i>(&'i self, market: &'i Market<'i>) -> Inputs<'i> {
+        Inputs {
+            backtest: self.backtest,
+            market,
+            section: &self.section,
+            sell: self.sell.as_ref(),
+            keep: self.keep.as_ref(),
+        }
+    }
+
+    /// The anomalous data the run used, as rows of days: the signals of what it decided read the panel's whole history.
+    fn uses(&self, outcome: &Outcome) -> Result<Vec<Use>, NotPlayed> {
+        let mut decided = acted(&self.section, &outcome.choices);
+        for one in &mut decided {
+            one.row += self.base;
+        }
+        let mut uses = signal_uses(&self.backtest.strategy, &self.panel, &decided)?;
+        for found in &mut uses {
+            found.row -= self.base;
+        }
+        uses.extend(account_uses(&self.days, &outcome.ledger)?);
+        Ok(uses)
+    }
+
+    /// What decides the results, known before it is played: the digest of it is the run's id (docs/app-format.md,
+    /// run.json's inputs). data_key is the version file's sha256.
+    pub fn decided_by(&self, data_key: &str) -> Value {
+        let text = |text: &str| Value::Str(text.into());
+        let dict = |pairs: Vec<(&str, Value)>| {
+            Value::Dict(pairs.into_iter().map(|(key, value)| (key.into(), value)).collect())
+        };
+        let strategy = &self.backtest.strategy;
+        let (first, last) = (self.panel.dates()[0], self.panel.dates()[self.panel.dates().len() - 1]);
+        let versions = versions::used(strategy)
+            .into_iter()
+            .map(|(name, version)| (name, Value::Int(version)));
+        let mut inputs = vec![
+            ("format", Value::Int(i64::from(RECORD_FORMAT))),
+            ("engine", text(versions::engine(strategy).0)),
+            ("description", identity(&self.backtest.form())),
+            ("data_key", text(data_key)),
+            ("rules_key", text(&sha256_hex(RULES_TOML.as_bytes()))),
+            (
+                "panel",
+                dict(vec![
+                    ("first", text(&iso(first))),
+                    ("last", text(&iso(last))),
+                    ("codes", text(&sha256_hex(self.panel.codes().join("\n").as_bytes()))),
+                ]),
+            ),
+            ("versions", dict(versions.collect())),
+        ];
+        // of the day after the data's last, only the marks of the last close know
+        if let Some(after) = self.panel.after().filter(|_| self.reads_periods_to_the_end()) {
+            inputs.push(("next_open", text(&iso(after))));
+        }
+        dict(inputs)
+    }
+
+    /// Whether a sell or keep formula reads weeks or months and the run goes to the data's last day.
+    fn reads_periods_to_the_end(&self) -> bool {
+        let sell = &self.backtest.strategy.sell;
+        let set = [&sell.sell_when, &sell.keep_when].into_iter().flatten();
+        let mut set = set.filter(|condition| condition.enabled);
+        self.panel.to_the_end() && set.any(|condition| !periods(&condition.expr.expr).is_empty())
+    }
+}
+
+/// The base day's row and the last run day's; SpecError for a start before the panel or no run day.
+fn span(backtest: &Backtest, dates: &[i32]) -> Result<(usize, usize), SpecError> {
+    let (first, last) = (dates[0], dates.len() - 1); // the panel ends with the run
+    let day = |day: Option<Date>| day.map_or("None".into(), |day| day.iso());
+    if let Some(start) = backtest.start.filter(|start| start.0 < first) {
+        let message = format!("{} is before the panel's first day {}", start.iso(), iso(first));
+        return Err(SpecError::at("out_of_range", "start", message));
+    }
+    let base = backtest
+        .start
+        .map_or(0, |start| dates.partition_point(|&day| day < start.0));
+    if base >= last {
+        let (start, end) = (day(backtest.start), day(backtest.end));
+        let message = format!("no run day: the panel has no trading day after a base day between {start} and {end}");
+        return Err(SpecError::at("out_of_range", "end", message));
+    }
+    Ok((base, last))
+}
+
+/// The benchmark's close on each run day; SpecError when it has none.
+fn benchmark(backtest: &Backtest, panel: &Panel, base: usize, last: usize) -> Result<Option<Vec<f64>>, NotPlayed> {
+    let Some(code) = &backtest.benchmark else {
+        return Ok(None);
+    };
+    let closes = panel.index_close(code)?[base..=last].to_vec();
+    if closes.iter().all(|close| close.is_nan()) {
+        let message = format!("{code} has no close on any run day");
+        return Err(SelectError::from(SpecError::at("no_data", "benchmark", message)).into());
+    }
+    Ok(Some(closes))
+}
+
+/// The digest of every stock of the universe or held, day by day, a row each: day (i32), code (16 bytes), each verdict
+/// and whether it is scored (i8, -1 without a value), its rank (i32, -1 for none).
+fn looked_at(section: &Section, choices: &[Choice], days: &Panel) -> LookedAt {
+    let codes: Vec<_> = days
+        .codes()
+        .iter()
+        .map(|code| code_bytes(code).expect("a code of the data"))
+        .collect();
+    let universe = &section.steps[0].1;
+    let (mut digest, mut rows) = (Digest::default(), 0);
+    for (i, choice) in choices.iter().enumerate() {
+        let mut found = Vec::new();
+        for col in (0..codes.len()).filter(|&col| universe[(i, col)] == 1 || choice.held[col]) {
+            found.extend(days.dates()[section.rows[i]].to_le_bytes());
+            found.extend(codes[col]);
+            found.extend(section.steps.iter().map(|(_, verdict)| verdict[(i, col)] as u8));
+            found.push(u8::from(section.scored[(i, col)]));
+            let rank = section.rank[(i, col)];
+            found.extend(if rank > 0 { rank as i32 } else { -1 }.to_le_bytes());
+            rows += 1;
+        }
+        digest.update(&found);
+    }
+    LookedAt {
+        rows,
+        sha256: digest.hex(),
+    }
+}

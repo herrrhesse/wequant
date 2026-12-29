@@ -11,9 +11,10 @@ import { Problem, ReadFailed } from "../../components/Problem";
 import { UnreadableFiles } from "../../components/UnreadableFiles";
 import { useLabels } from "../../labels";
 import { href } from "../../router";
-import { facts, startDraft } from "../strategy/NewStrategy";
+import { facts, useStartTemplate } from "../strategy/NewStrategy";
 import { useScopes } from "../../components/IndexSeg";
 import { useQueryClient } from "@tanstack/react-query";
+import { askAgain } from "../../api/again";
 import {
   type Ctx,
   JobFailure,
@@ -79,8 +80,8 @@ export function SourceStep(props: {
       );
       ctx.switched(home, previous);
       // Which folder is in use is read first: the job started next is that one's.
-      await client.invalidateQueries({ queryKey: ["setup_status"] });
-      void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "setup_status" });
+      await askAgain(client, { queryKey: ["setup_status"] });
+      void askAgain(client, { predicate: (q) => q.queryKey[0] !== "setup_status" });
     }
     if (source === "existing") ctx.go("ready", { source, home: folder });
     else if (source === "baostock")
@@ -273,7 +274,7 @@ export function BuildStep({
       )}
       {running && (
         <span className="small muted">
-          {leaving(job)}
+          {leaving(job, there)}
         </span>
       )}
       {!running && (
@@ -716,6 +717,7 @@ export function ImportStep({
 export function ReadyStep({ ctx, back }: { ctx: Ctx; back: () => void }) {
   const templates = useCall("strategy_templates", {});
   const { name } = useScopes();
+  const startTemplate = useStartTemplate(ctx.status.has_data);
   const save = useCallMutation("setup_save");
   const finish = async () => {
     await save.mutateAsync({ clear: true }).catch(() => undefined);
@@ -736,7 +738,7 @@ export function ReadyStep({ ctx, back }: { ctx: Ctx; back: () => void }) {
             aria-label={`模板：${t.name}`}
             onClick={async () => {
               await finish();
-              startDraft(t.strategy, t.name);
+              startTemplate(t);
             }}
           >
             <span className="b">{t.name}</span>

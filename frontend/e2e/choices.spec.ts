@@ -2,15 +2,13 @@
 // it refuses shows only then. And what a result or a comparison calls a setting, one it has no name for included.
 import { readFileSync } from "node:fs";
 import type { APIRequestContext, Page } from "@playwright/test";
-import { expect, test, withApi } from "./fixtures";
-import { doesNotNeed } from "./notNeeded";
+import { expect, test } from "./fixtures";
 
-test.skip(!withApi, "needs the API");
 
 const STAMP = Date.now();
 const factor = { name: "20 日涨跌幅", expr: ["SUB", ["DIV", "adj_close", ["REF", "adj_close", 20]], 1], prefer: "high", weight: 1 };
 const RANGE = { start: "2024-03-01", end: "2024-06-28" };
-const contract = JSON.parse(readFileSync(new URL("../contract/service-models.schema.json", import.meta.url), "utf8")) as { $defs: { ExecutionSpec: { properties: Record<"price" | "delisting", { enum: string[] }> } } };
+const contract = JSON.parse(readFileSync(new URL("../contract/app-models.schema.json", import.meta.url), "utf8")) as { $defs: { ExecutionSpec: { properties: Record<"price" | "delisting", { enum: string[] }> } } };
 const accepted = contract.$defs.ExecutionSpec.properties;
 const DELISTING: Record<string, string> = { auto: "按原因自动", write_down: "减记", sell_at_last_close: "按最后收盘价卖出", hold: "照旧持有" };
 
@@ -106,7 +104,7 @@ test("a setting, an order's side and its status without a name (a run of a newer
   await expect(order).toContainText("new_status");
 });
 
-test("strategy editor 权重: from 公式 to another the strategy still checks and saves, and 公式 again brings the same formula back", doesNotNeed("expr_indicators", "screen"), async ({ page, request }) => {
+test("strategy editor 权重: from 公式 to another the strategy still checks and saves, and 公式 again brings the same formula back", async ({ page, request }) => {
   const id = await saved(request, "权重", { top_n: 18, weighting: "formula", formula: { text: "1/C", period: "day" } });
   const now = async () => (await (await request.post("api/strategy_show", { data: { id } })).json()).strategy as { weighting: string; formula: { text: string } | null };
   await page.goto(`#/strategy?id=${id}`);
@@ -160,7 +158,7 @@ const left = { ...kept, top_n: 20, formula: { text: "1/C", period: "day" } };
 // Only the unused formula goes; everything else stays as it was left.
 const mended = { ...left, formula: null };
 
-test("strategy editor: a draft an earlier version left with a formula beside 等权 saves as it is on opening, of a saved strategy or a new one; a formula in use stays", doesNotNeed("expr_indicators", "runs_show", "screen"), async ({ page, request }) => {
+test("strategy editor: a draft an earlier version left with a formula beside 等权 saves as it is on opening, of a saved strategy or a new one; a formula in use stays", async ({ page, request }) => {
   /** Open the strategy page on this draft of a new strategy. The editor open before writes its own draft when its check
    * answers, which may be late: it is left first. */
   const openNew = async (d: Record<string, unknown>) => {
@@ -215,7 +213,7 @@ test("新建回测: a draft an earlier version left with a formula beside 等权
 test.describe("errors", () => {
   // The backend refuses the drafts below on purpose.
   test.use({ allowConsole: [/status of 422/] });
-  test("strategy editor: an error no control shows is said at the top in the backend's words, one folded away until it is unfolded; one beside its control is said only there", doesNotNeed("expr_indicators", "pools_list"), async ({ page, request }) => {
+  test("strategy editor: an error no control shows is said at the top in the backend's words, one folded away until it is unfolded; one beside its control is said only there", async ({ page, request }) => {
     const spec = { pool: { index: "000300.SH", stocks: { codes: ["600000.SH"] } }, factors: [factor], top_n: 10, hold_rank: 5, band: -1 };
     /** What the backend says of the draft: each error's place and words. */
     const said = async (s: object) => ((await (await request.post("api/strategy_validate", { data: { strategy: s } })).json()).detail as { loc: string[]; hint: string }[]).map((d) => [d.loc.slice(1).join("."), d.hint]);

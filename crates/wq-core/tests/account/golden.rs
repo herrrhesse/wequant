@@ -1,20 +1,71 @@
-//! The golden run (tests/account/test_golden.py): three stocks, 20 days and 19 orders through a store, its panel and
-//! the packaged rules, every number computed by hand. The store is tests/account/golden.py's in the App format.
+//! The golden run: three stocks, 20 days and 19 orders under the packaged rules, every number computed by hand.
 
 use wq_core::account::{Account, Execution, Market};
-use wq_core::panel::{Load, Panel};
-use wq_store::Store;
-use wq_store::date::iso;
+use wq_rules::limits::{Bar, price_limit};
+use wq_rules::{Board, RuleBook};
+use wq_store::date::parse_iso;
 
-use crate::common::Scratch;
-use crate::{li, money, outcome, runs, yuan};
+use crate::market::Grids;
+use crate::{li, money, outcome, yuan};
 
 const INF: f64 = f64::INFINITY;
+const NAN: f64 = f64::NAN;
 /// 600000.SH, 000001.SZ and 688001.SH (STAR).
 const A: usize = 0;
 const B: usize = 1;
 const C: usize = 2;
 const CODES: [&str; 3] = ["600000.SH", "000001.SZ", "688001.SH"];
+
+const DAYS: [&str; 20] = [
+    "2024-03-01",
+    "2024-03-04",
+    "2024-03-05",
+    "2024-03-06",
+    "2024-03-07",
+    "2024-03-08",
+    "2024-03-11",
+    "2024-03-12",
+    "2024-03-13",
+    "2024-03-14",
+    "2024-03-15",
+    "2024-03-18",
+    "2024-03-19",
+    "2024-03-20",
+    "2024-03-21",
+    "2024-03-22",
+    "2024-03-25",
+    "2024-03-26",
+    "2024-03-27",
+    "2024-03-28",
+];
+
+/// A day without a bar.
+const NONE: [f64; 3] = [NAN; 3];
+/// Open, close and preclose of each stock on d1..d20.
+const BARS: [[[f64; 3]; 3]; 20] = [
+    [[10.0, 10.0, 10.0], [8.0, 8.0, 8.0], [50.0, 50.0, 50.0]],
+    [[10.0, 10.1, 10.0], [8.0, 8.1, 8.0], [50.0, 50.5, 50.0]],
+    [[10.2, 10.3, 10.1], [8.1, 8.1, 8.1], [50.6, 51.0, 50.5]],
+    [[10.4, 10.5, 10.3], [8.1, 8.2, 8.1], NONE],
+    [[11.55, 11.55, 10.5], [8.2, 8.2, 8.2], NONE],
+    [[7.7, 7.8, 7.7], [8.2, 8.2, 8.2], NONE],
+    [[7.8, 7.8, 7.8], [7.38, 7.38, 8.2], NONE],
+    [[7.9, 8.58, 7.8], [7.0, 7.1, 7.38], [41.0, 41.5, 40.8]],
+    [[8.6, 8.7, 8.58], [7.1, 7.1, 7.1], [41.6, 41.8, 41.5]],
+    [[8.7, 8.8, 8.7], [7.1, 7.1, 7.1], [41.8, 42.0, 41.8]],
+    [[8.8, 8.9, 8.8], [7.2, 7.2, 7.1], [42.0, 42.2, 42.0]],
+    [[8.9, 9.0, 8.9], [7.3, 7.3, 7.2], [42.2, 42.4, 42.2]],
+    [[9.0, 9.1, 9.0], [7.3, 7.3, 7.3], [42.4, 42.6, 42.4]],
+    [[9.1, 9.2, 9.1], [7.3, 7.3, NAN], [42.6, 42.8, 42.6]],
+    [[9.2, 9.3, 9.2], [7.3, 7.3, 7.3], [42.8, 43.0, 42.8]],
+    [[9.3, 9.3, 9.3], [7.3, 7.3, 7.3], [43.0, 43.2, 43.0]],
+    [[9.3, 9.3, 9.3], [7.3, 7.3, 7.3], [43.2, 42.5, 43.2]],
+    [[9.3, 9.3, 9.3], [7.3, 7.3, 7.3], [40.0, 40.2, 40.0]],
+    [[9.3, 9.3, 9.3], [7.3, 7.3, 7.3], [40.2, 40.4, 40.2]],
+    [[9.3, 9.3, 9.3], [7.3, 7.3, 7.3], [40.4, 40.6, 40.4]],
+];
+/// Stock, and the day from which its factor is this one: an ex-date of A on day 6, of C on days 5 and 18.
+const FACTORS: [(usize, usize, f64); 3] = [(A, 6, 1.5), (C, 5, 1.25), (C, 18, 1.328_125)];
 
 /// The stocks and quantities of one call.
 type Call = &'static [(usize, f64)];
@@ -315,21 +366,36 @@ fn at(expected: f64, found: f64) {
     );
 }
 
-/// The panel of the golden store with its stocks in the order A, B, C.
-fn on_the_panel(run: impl FnOnce(&Market<'_>)) {
-    let copy = Scratch::of(&runs::root().join("golden"), "golden");
-    let store = Store::open(&copy.0).unwrap();
-    let codes = CODES.map(String::from);
-    let load = Load {
-        codes: Some(&codes),
-        ..Load::default()
+/// The market of BARS and FACTORS, its limits by the rules; every bar trades 1e7 yuan.
+fn on_the_market(run: impl FnOnce(&Market<'_>)) {
+    let of = |part: usize| BARS.map(|day| day.map(|bar| bar[part]));
+    let limits = |side: fn(&wq_rules::limits::Limit<'_>) -> Option<i64>| {
+        std::array::from_fn::<_, 20, _>(|row| {
+            std::array::from_fn::<_, 3, _>(|col| {
+                let preclose = BARS[row][col][2];
+                let bar = Bar {
+                    board: Some(if col == C { Board::Star } else { Board::Main }),
+                    date: parse_iso(DAYS[row]).unwrap(),
+                    preclose: preclose.is_finite().then(|| li(preclose) as i32),
+                    is_st: Some(false),
+                    list_date: None,
+                    listing_day: None,
+                };
+                side(&price_limit(RuleBook::packaged(), &bar)).map_or(NAN, |li| li as f64 / 1000.0)
+            })
+        })
     };
-    let panel = Panel::load(&store, load).unwrap();
-    assert_eq!(
-        (panel.dates().len(), iso(panel.dates()[0]).as_str()),
-        (20, "2024-03-01")
-    );
-    run(&Market::of(&panel).unwrap());
+    let mut factor = [[1.0; 3]; 20];
+    for (col, day, value) in FACTORS {
+        factor[day - 1..].iter_mut().for_each(|row| row[col] = value);
+    }
+    let mut grids = Grids::new(&DAYS, &CODES, "main", &of(0))
+        .close(&of(1))
+        .factor(&factor)
+        .limits(&limits(|limit| limit.up), &limits(|limit| limit.down))
+        .board(C, "star");
+    grids.amount = grids.open.map(|open| if open.is_nan() { NAN } else { 1e7 });
+    run(&grids.market());
 }
 
 /// What the scenario stands on: A opens day 5 at its up limit, B day 7 at its down limit, B's limits of day 14 are
@@ -343,7 +409,7 @@ fn check_the_market(market: &Market<'_>) {
 
 #[test]
 fn the_golden_run_is_the_one_computed_by_hand() {
-    on_the_panel(|market| {
+    on_the_market(|market| {
         check_the_market(market);
         let execution = Execution {
             slippage_bps: 0.0,
@@ -406,7 +472,7 @@ fn the_golden_run_is_the_one_computed_by_hand() {
 
 #[test]
 fn a_buy_at_a_close_at_the_up_limit_is_refused() {
-    on_the_panel(|market| {
+    on_the_market(|market| {
         let execution = Execution {
             price: "close",
             ..Execution::default()

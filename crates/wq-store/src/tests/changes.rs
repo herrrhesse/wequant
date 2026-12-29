@@ -7,7 +7,7 @@ use super::*;
 use crate::version::{FileEntry, Manifest, Rollback, Why};
 
 /// v1 reliable, v8 the candidate, v9 previous, v10 current.
-fn four(name: &str) -> Sim {
+pub(super) fn four(name: &str) -> Sim {
     let mut sim = Sim::new(name);
     sim.days(10);
     let m = sim.manifest();
@@ -37,7 +37,7 @@ const DAMAGES: [(&str, Damage); 4] = [
 ];
 
 /// A data file of version id that no other version on disk has.
-fn own_file(root: &Path, id: u64) -> PathBuf {
+pub(super) fn own_file(root: &Path, id: u64) -> PathBuf {
     let files = |id| -> Vec<String> {
         let doc = read_version(root, id).unwrap();
         doc.all_files().iter().map(|file| file.0.to_string()).collect()
@@ -47,7 +47,7 @@ fn own_file(root: &Path, id: u64) -> PathBuf {
     root.join(own.expect("a file of its own"))
 }
 
-fn on_the_disk(root: &Path) -> BTreeMap<String, Vec<u8>> {
+pub(super) fn on_the_disk(root: &Path) -> BTreeMap<String, Vec<u8>> {
     super::clean::files(root)
 }
 

@@ -1,8 +1,9 @@
-// The Tauri IPC transport (see transport.ts), for the desktop app's own pages. Operations go through the app's one
-// command, invoke("op", {name, request}), which answers with the result's JSON text as raw bytes or rejects with the
+// The Tauri IPC transport (see transport.ts), for the desktop app's own pages. Operations go through the app's
+// command invoke("op", {name, request}), which answers with the result's JSON text as raw bytes or rejects with the
 // ErrorBody's JSON text (src-tauri/src/ops.rs): the text as wq-service writes it, the bytes `wequant serve` sends, so
 // the page reads the same objects as over HTTP, keys in the same order, which some maps are shown in (a delisting's
-// counts, a run's metrics); job progress comes as the "wq:job" event, a JobInfo at each change (src-tauri/src/jobs.rs);
+// counts, a run's metrics); a call the page does not wait for any more is given up with invoke("op_unwanted", {call}), by
+// the number op was given; job progress comes as the "wq:job" event, a JobInfo at each change (src-tauri/src/jobs.rs);
 // files go through the system's open and save dialogs, and only their paths reach the export and import ops: nothing
 // is uploaded or downloaded. A text the page made (an example file) goes to the app's save_text command, which asks
 // where with the save dialog and writes it (src-tauri/src/files.rs). transport.ts loads this module on first use, and
@@ -49,23 +50,43 @@ const DIALOGS: Record<ExportOp | ImportOp, { title: string; filter: Filter }> = 
   runs_import: { title: "导入回测存档", filter: WQRUN },
 };
 
-/** The file name the save dialog suggests, after the backend's own (wequant/service/transfer.py, strategy_files.py);
- * the page has no strategy's or version's name here. */
-export function suggestedName<O extends ExportOp>(op: O, request: Request<O>, now = new Date()): string {
+/** name as a file name every system takes: without the characters Windows refuses, no dot or blank at the ends, and no
+ * longer than Linux takes (255 bytes, of which 200 here). "" where nothing is left, or a name Windows keeps for itself. */
+export function fileName(name: string): string {
+  // eslint-disable-next-line no-control-regex
+  const taken = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "");
+  let [cut, bytes] = ["", 0];
+  for (const c of taken) {
+    bytes += new TextEncoder().encode(c).length;
+    if (bytes > 200) break;
+    cut += c;
+  }
+  cut = cut.trim().replace(/[. ]+$/, "");
+  return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(cut) ? "" : cut;
+}
+
+/** The file name the save dialog suggests, after the backend's own (wequant/service/transfer.py, strategy_files.py).
+ * name: the one strategy's exported. */
+export function suggestedName<O extends ExportOp>(op: O, request: Request<O>, name = "", now = new Date()): string {
   if (op === "runs_export") return `${(request as Request<"runs_export">).id}.wqrun`;
   if (op === "data_export") {
     const version = (request as Request<"data_export">).data_version;
     return version ? `v${version}.wqver` : "数据版本.wqver";
   }
+  const own = fileName(name);
+  if (own) return `${own}.json`;
   const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
   return `策略-${day}.json`;
 }
 
-/** p, or the signal's reason once it aborts: an IPC call cannot be taken back, its late answer is dropped. */
-function abortable<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return p;
+/** p, or the signal's reason once it aborts: an IPC call cannot be taken back, its late answer is dropped. giveUp: then
+ * told, so that the app stops what it computes for it. */
+function abortable<T>(p: Promise<T>, signal: AbortSignal, giveUp: () => void): Promise<T> {
   return new Promise((ok, fail) => {
-    const abort = () => fail(signal.reason);
+    const abort = () => {
+      giveUp();
+      fail(signal.reason);
+    };
     signal.addEventListener("abort", abort, { once: true });
     p.then(ok, fail).finally(() => signal.removeEventListener("abort", abort));
   });
@@ -98,13 +119,22 @@ function quietly(unlisten: () => void) {
 
 /** The IPC transport over the given functions of @tauri-apps/*. */
 export function ipcTransport(tauri: Tauri): Transport & Dialogs {
+  /** The last number given to a call that may be given up. From the time on, so that none is of a call the page made
+   * before it was loaded again. */
+  let numbered = Date.now();
+  const ask = (name: string, request: unknown, signal?: AbortSignal): Promise<unknown> => {
+    if (!signal) return tauri.invoke("op", { name, request });
+    const call = ++numbered;
+    // Nothing is lost if this is refused: the answer comes, and is dropped.
+    return abortable(tauri.invoke("op", { name, request, call }), signal, () => void tauri.invoke("op_unwanted", { call }).catch(() => undefined));
+  };
   /** The operation's result; its ErrorBody as ApiError; no answer from the app at all (no Tauri, the call refused)
    * as Unreachable, like HTTP without a server. */
   const call = async <O extends Operation>(op: O, request: Request<O>, signal?: AbortSignal): Promise<Result<O>> => {
     if (signal?.aborted) throw signal.reason;
     let raw: unknown;
     try {
-      raw = await abortable(tauri.invoke("op", { name: op, request }), signal);
+      raw = await ask(op, request, signal);
     } catch (e) {
       if (signal?.aborted) throw e;
       const body = errorBody(e);
@@ -160,9 +190,9 @@ export function ipcTransport(tauri: Tauri): Transport & Dialogs {
     return stop;
   };
 
-  const exportFile = async <O extends ExportOp>(op: O, request: Request<O>) => {
+  const exportFile = async <O extends ExportOp>(op: O, request: Request<O>, name?: string) => {
     const { title, filter } = DIALOGS[op];
-    const path = await tauri.save({ title, defaultPath: suggestedName(op, request), filters: [filter] });
+    const path = await tauri.save({ title, defaultPath: suggestedName(op, request, name), filters: [filter] });
     if (path === null) throw new Cancelled();
     await call(op, { ...request, path } as Request<O>);
   };

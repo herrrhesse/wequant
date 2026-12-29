@@ -5,6 +5,7 @@
 // reads the new folder at once: all cached answers are dropped. The old folder of a copy is the user's to delete: no
 // delete button here.
 import { useQueryClient } from "@tanstack/react-query";
+import { askAgain } from "../../api/again";
 import { useState } from "react";
 import { useAppBackend } from "../../api/app";
 import { unread, useCall, useCallMutation } from "../../api/client";
@@ -12,6 +13,7 @@ import { size } from "../../api/files";
 import { current, finished, newest, useJob, useJobs, useJustEnded } from "../../api/jobs";
 import { useFolderCheck } from "../../api/folders";
 import type { JobInfo, Relocated } from "../../api/types.gen";
+import { useUnopened } from "../../api/unopened";
 import { FolderPicker, FolderProblem } from "../../components/FolderPicker";
 import { join } from "../../components/paths";
 import { Problem, ReadFailed } from "../../components/Problem";
@@ -34,6 +36,7 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
   const L = useLabels();
   const client = useQueryClient();
   const app = useAppBackend() === true;
+  const unopened = useUnopened() !== null;
   const status = useCall("data_status", {});
   const setup = useCall("setup_status", {}).data;
   // Also while they are asked again: what is shown for them does not come and go.
@@ -85,7 +88,7 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
       const r = await useHome.mutateAsync({ path: to });
       setChosen(null);
       setDone(`已切换到 ${r.home}`);
-      void client.invalidateQueries();
+      void askAgain(client);
       return;
     }
     const j = await begin.mutateAsync({ kind: "data_relocate", request: { to, mode: m } });
@@ -125,7 +128,8 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
           数据位置是启动 WeQuant 时指定的，在这里改不了。
         </span>
       )}
-      <ReadFailed of={[status, usage]} />
+      {/* The status bar says that the data do not open; the way to other data stays. */}
+      {!(app && unopened) && <ReadFailed of={[status, usage]} />}
       {cut && chosen === null && <CutShort key={cut.id} job={cut} home={at} busy={busy || given} onGo={go} />}
       {chosen !== null && !active && app && (
         <MoveTo

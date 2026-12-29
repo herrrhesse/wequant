@@ -1,7 +1,5 @@
-//! A small market with the fields an account reads, built from hand-written grids or a fixture's
-//! (tests/account/fake.py's FakePanel).
+//! A small market with the fields an account reads, built from hand-written grids.
 
-use serde_json::Value as Json;
 use wq_core::account::Market;
 use wq_core::panel::Delisted;
 use wq_rules::{Board, Exchange};
@@ -94,61 +92,19 @@ impl Grids {
         });
     }
 
-    /// A market of tools/diff/account_fixtures.py (_grids).
-    pub fn read(found: &Json) -> Grids {
-        let items = |name: &str| found[name].as_array().unwrap();
-        let texts = |name: &str| items(name).iter().map(|text| text.as_str().unwrap());
-        let dates: Vec<i32> = items("dates").iter().map(day).collect();
-        let boards: Vec<Board> = texts("boards").map(|name| Board::parse(name).unwrap()).collect();
-        let (rows, cols) = (dates.len(), boards.len());
-        let grid = |name: &str| {
-            let cells = items(name).iter().map(|bits| f64::from_bits(bits.as_u64().unwrap()));
-            by_day(rows, cols, &cells.collect::<Vec<f64>>())
-        };
-        let traded: Vec<bool> = items("traded").iter().map(|cell| cell.as_bool().unwrap()).collect();
-        Grids {
-            exchanges: texts("exchanges").map(|name| Exchange::parse(name).unwrap()).collect(),
-            traded: by_day(rows, cols, &traded),
-            open: grid("open"),
-            close: grid("close"),
-            amount: grid("amount"),
-            factor: grid("factor"),
-            limit_up: grid("limit_up"),
-            limit_down: grid("limit_down"),
-            delistings: items("delistings").iter().map(delisted).collect(),
-            dates,
-            boards,
-        }
-    }
-
     pub fn market(&self) -> Market<'_> {
         Market {
             dates: &self.dates,
             boards: self.boards.clone(),
             exchanges: self.exchanges.clone(),
             traded: &self.traded,
-            open: &self.open,
-            close: &self.close,
-            amount: &self.amount,
-            factor: &self.factor,
-            limit_up: &self.limit_up,
-            limit_down: &self.limit_down,
+            open: (&self.open).into(),
+            close: (&self.close).into(),
+            amount: (&self.amount).into(),
+            factor: (&self.factor).into(),
+            limit_up: (&self.limit_up).into(),
+            limit_down: (&self.limit_down).into(),
             delistings: self.delistings.clone(),
         }
-    }
-}
-
-fn day(found: &Json) -> i32 {
-    i32::try_from(found.as_i64().unwrap()).unwrap()
-}
-
-/// [column, day, approximate, kind].
-fn delisted(found: &Json) -> Delisted {
-    Delisted {
-        col: usize::try_from(found[0].as_u64().unwrap()).unwrap(),
-        day: (!found[1].is_null()).then(|| day(&found[1])),
-        approximate: found[2].as_bool().unwrap(),
-        last_bar: None,
-        kind: found[3].as_str().unwrap().into(),
     }
 }

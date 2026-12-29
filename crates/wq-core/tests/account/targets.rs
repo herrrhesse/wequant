@@ -2,8 +2,8 @@
 
 use wq_core::account::{Account, AccountError, Execution, Order, Target, trade_target};
 
-use crate::common::market::Grids;
 use crate::li;
+use crate::market::Grids;
 use crate::orders::no_slippage;
 
 const INF: f64 = f64::INFINITY;
@@ -82,7 +82,8 @@ fn buys_share_the_cash_and_a_stock_without_a_price_today_is_sized_at_yesterday_s
     assert_eq!(li(account.cash()), li(15_973.96));
 }
 
-/// |value - goal| > band × goal: 0 trades both holdings, 0.13 only the one 14% off, no band none.
+/// |value - goal| > band × goal at the last close, 10: 0 trades both holdings, 0.13 only the one 14% off, no band none.
+/// The goal of 49,984.655 yuan is 4,760.4 shares at today's 10.5 and 5,261.5 at 9.5.
 #[test]
 fn a_band_trades_the_holdings_outside_it() {
     let grids = Grids::new(
@@ -100,10 +101,10 @@ fn a_band_trades_the_holdings_outside_it() {
         (told(&got), li(account.cash()))
     };
     let both = vec![
-        vec![filled(0, -572.0, 500.0, 10.5, [5_250.0, 5.0, 2.63, 0.05])],
-        vec![filled(1, 653.0, 600.0, 9.5, [5_700.0, 5.0, 0.0, 0.06])],
+        vec![filled(0, -839.0, 800.0, 10.5, [8_400.0, 5.0, 4.2, 0.08])],
+        vec![filled(1, 961.0, 900.0, 9.5, [8_550.0, 5.0, 0.0, 0.09])],
     ];
-    assert_eq!(run(Some(0.0)), (both, li(506.57)));
+    assert_eq!(run(Some(0.0)), (both, li(804.94)));
     let one = vec![vec![filled(1, 102.0, 100.0, 9.5, [950.0, 5.0, 0.0, 0.01])]];
     assert_eq!(run(Some(0.13)), (one, li(14.30)));
     assert_eq!(run(None), (vec![], li(969.31)));
@@ -137,7 +138,7 @@ fn a_day_of_an_exit_a_top_up_and_a_stand_in_for_a_buy_at_its_limit() {
         vec![filled(0, -INF, 1000.0, 10.2, [10_200.0, 5.0, 5.10, 0.10])],
         vec![
             filled(2, 4999.0, 4900.0, 5.1, [24_990.0, 7.50, 0.0, 0.25]),
-            filled(1, 160.0, 100.0, 21.8, [2_180.0, 5.0, 0.0, 0.02]),
+            filled(1, 169.0, 100.0, 21.8, [2_180.0, 5.0, 0.0, 0.02]),
             refused(3, 2897.0, Some(8.8), "limit_up"),
         ],
         vec![filled(4, 6374.0, 6300.0, 4.0, [25_200.0, 7.56, 0.0, 0.25])],
@@ -278,8 +279,7 @@ fn an_account_that_lost_everything_goes_on_without_orders() {
 }
 
 /// A stock the strategy's sell rules keep (rules, min_hold_days and keep_when each do) and that has had no price since
-/// yesterday cannot be resized. Python fails there, which fails the backtest; the holding stays as it is, and what its
-/// weight held is given to nobody.
+/// yesterday cannot be resized; the holding stays as it is, and what its weight held is given to nobody.
 #[test]
 fn a_kept_holding_without_a_price_today_or_yesterday_keeps_its_shares_and_its_slot() {
     let prices = [[10.0, 10.0], [10.0, 10.0], [NAN, 10.0], [NAN, 10.0]];

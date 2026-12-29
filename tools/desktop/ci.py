@@ -10,8 +10,8 @@ deb on Linux, an NSIS installer on Windows.
       --key: signed with that throwaway key, whose public half goes into the build. --update-test adds the
       update-test feature and points the updater at http://127.0.0.1:PORT/latest.json instead.
       --release: the public key committed in src-tauri/tauri.conf.json and the private key in
-      TAURI_SIGNING_PRIVATE_KEY (with _PASSWORD). Refuses to build if either is missing, and fails if a signature
-      was made by a key other than the committed one.
+      TAURI_SIGNING_PRIVATE_KEY (with _PASSWORD). Refuses to build if either is missing or CHANGELOG.md says
+      nothing of the version, and fails if a signature was made by a key other than the committed one.
       --real-server: the app can download from BaoStock, as every --release build can and no other: for a trial by a
       person, never for a build CI starts by itself.
       An NSIS build also fails unless the installer's language files (src-tauri/nsis) define every text the
@@ -22,7 +22,8 @@ deb on Linux, an NSIS installer on Windows.
       The newest glibc symbol version the deb's programs need; fails above --max.
   python tools/desktop/ci.py assets --version V --out DIR DIR...
       A release's files from the installers in DIR...: the installers, latest.json (one entry per install format),
-      SHA256SUMS.txt and release-notes.md; then the check-assets checks on them.
+      SHA256SUMS.txt and release-notes.md, both notes with the version's part of CHANGELOG.md; then the check-assets
+      checks on them.
   python tools/desktop/ci.py check-assets DIR [--version V] [--pubkey-from-config]
       latest.json has exactly the two format entries, each pointing at a file here with a signature bound to the
       release's version (and made by the committed key with --pubkey-from-config); SHA256SUMS.txt matches the files.
@@ -36,7 +37,7 @@ deb on Linux, an NSIS installer on Windows.
       update-test build of 0.1.0 finds at http://127.0.0.1:PORT/latest.json, until interrupted.
   python tools/desktop/ci.py webview2-check DIR
       Windows: removes the system's WebView2 Runtime, installs the NSIS installer in DIR silently, and checks that
-      WebView2 came back and the app's window opens.
+      WebView2 came back, the app's window opens, and a second start ends by itself.
   python tools/desktop/ci.py version
       The workspace's version (Cargo.toml), which a release tag must match.
 
@@ -47,6 +48,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import ctypes
 import datetime
 import functools
 import getpass
@@ -71,6 +73,8 @@ ROOT = Path(__file__).resolve().parents[2]
 TAURI = ROOT / "src-tauri"
 CONFIG = TAURI / "tauri.conf.json"
 NOTES = Path(__file__).with_name("release-notes.md")
+# What is new in each version, for its users: the release's page and the app's update question take their text from it.
+CHANGELOG = ROOT / "CHANGELOG.md"
 BUNDLES = ROOT / "target" / "release" / "bundle"
 # Where cargo tauri writes the NSIS script it compiles, with its includes and language files.
 NSIS_SCRIPT = ROOT / "target" / "release" / "nsis" / "x64"
@@ -143,6 +147,16 @@ def release_keys(pubkey: str, env: Mapping[str, str]) -> bytes:
     return found
 
 
+def changes(version: str, text: str | None = None) -> str:
+    """What CHANGELOG.md says of the version, the lines under its heading; exits when there are none."""
+    text = CHANGELOG.read_text(encoding="utf-8") if text is None else text
+    parts = re.split(r"^## +(.+?) *$", text, flags=re.MULTILINE)
+    said = dict(zip(parts[1::2], parts[2::2], strict=True)).get(version, "").strip()
+    if not said:
+        sys.exit(f"CHANGELOG.md has no text under a heading '## {version}': say what is new in it")
+    return said
+
+
 def key(out: Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
     generate = ["cargo", "tauri", "signer", "generate", "--ci", "--force", "-w", str(out / "test.key")]
@@ -163,6 +177,7 @@ def build(args: argparse.Namespace) -> None:
     env = dict(os.environ) | {"WQ_APP_VERSION": args.version}
     if args.release:
         expected = release_keys(committed_pubkey(), env)
+        changes(args.version)
     else:
         pubkey = (args.key / "test.key.pub").read_text().strip()
         updater["pubkey"], expected = pubkey, key_id(pubkey, "public key")
@@ -298,7 +313,7 @@ def assets(version: str, out: Path, dirs: list[Path]) -> None:
         signature = Path(f"{file}.sig").read_text().strip()
         platforms[target] = {"signature": signature, "url": DOWNLOAD.format(version=version, name=quote(file.name))}
         sums.append(f"{sha256(file)}  {file.name}")
-    latest = {"version": version, "notes": f"WeQuant {version}", "pub_date": now(), "platforms": platforms}
+    latest = {"version": version, "notes": changes(version), "pub_date": now(), "platforms": platforms}
     (out / "latest.json").write_text(json.dumps(latest, indent=2) + "\n")
     (out / "SHA256SUMS.txt").write_text("\n".join(sums) + "\n")
     (out / "release-notes.md").write_text(notes(version, out, found), encoding="utf-8")
@@ -316,7 +331,9 @@ def notes(version: str, out: Path, found: dict[str, Path]) -> str:
     rows = [f"| Windows 10/11 | `{exe}` | {size[exe]} |", f"| Linux | `{deb}` | {size[deb]} |"]
     sums = (out / "SHA256SUMS.txt").read_text().rstrip()
     template = string.Template(NOTES.read_text(encoding="utf-8"))
-    return template.substitute(version=version, files="\n".join(rows), deb=deb, exe=exe, sums=sums)
+    return template.substitute(
+        version=version, changes=changes(version), files="\n".join(rows), deb=deb, exe=exe, sums=sums
+    )
 
 
 def check_assets(d: Path, version: str | None = None, pubkey: str | None = None) -> None:
@@ -582,22 +599,50 @@ class Windows:
         return lines(log)
 
     def genuine(self, work: Path) -> list[str]:
-        """The real update: the app exits inside the install and the installer starts the new version (/R), which
-        says it is up to date."""
+        """The real update: the app exits inside the install and the installer opens the new version (/R).
+
+        An installer run by an administrator, as in CI, opens it as the plain user and without this script's
+        environment: it opens as it does for a user and writes nothing to the log. So its window is looked for, then
+        it is closed and the new version started once more to say which it is: while it is open, a second start ends."""
         log = work / "genuine.log"
 
-        def new_version_spoke(said: list[str]) -> bool:
-            return any(line.startswith("0.2.0 ") for line in said)
+        def new_version_spoke() -> bool:
+            return any(line.startswith("0.2.0 ") for line in lines(log))
 
-        self.run(log, new_version_spoke)
-        wait(lambda: new_version_spoke(lines(log)), 120)
-        if not new_version_spoke(lines(log)):
-            self.run(log, new_version_spoke)
+        self.run(log, lambda _: False)
+        wait(lambda: app_window() is not None or new_version_spoke(), 120)
+        window = app_window()
+        opened = window is not None or new_version_spoke()
+        if window:
+            subprocess.run(["taskkill", "/F", "/PID", str(window[1])], capture_output=True)
+            wait(lambda: app_window() is None, 30)
+        if not new_version_spoke():
+            self.run(log, lambda _: new_version_spoke())
         said, version = lines(log), self.version()
-        ok = any(line.startswith("0.1.0 install") for line in said) and "0.2.0 up-to-date" in said
+        ok = opened and any(line.startswith("0.1.0 install") for line in said) and "0.2.0 up-to-date" in said
         ok = ok and version == "0.2.0"
-        print(f"real update: {'OK' if ok else 'FAILED'}; app said {said}; installed ProductVersion {version}")
+        print(
+            f"real update: {'OK' if ok else 'FAILED'}; the new version {'opened' if opened else 'DID NOT OPEN'} by itself; app said {said}; installed ProductVersion {version}"
+        )
         return [] if ok else ["real update"]
+
+
+def app_window() -> tuple[int, int] | None:
+    """The app's window and its process, by the title in tauri.conf.json: the process has a second, unseen window with
+    a title of its own (tauri-plugin-single-instance), which PowerShell's MainWindowTitle may name instead."""
+    title = json.loads(CONFIG.read_text(encoding="utf-8"))["app"]["windows"][0]["title"]
+    user32 = ctypes.WinDLL("user32")
+    user32.FindWindowW.restype = ctypes.c_void_p
+    user32.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    window, process = user32.FindWindowW(None, title), ctypes.c_ulong()
+    if not window:
+        return None
+    user32.GetWindowThreadProcessId(window, ctypes.byref(process))
+    return window, process.value
+
+
+def minimized(window: int) -> bool:
+    return bool(ctypes.WinDLL("user32").IsIconic(ctypes.c_void_p(window)))
 
 
 def execution_level(exe: Path) -> str:
@@ -663,13 +708,22 @@ def webview2_check(d: Path) -> None:
         sys.exit("the installer did not install WebView2")
     running = subprocess.Popen([str(app)])
     time.sleep(20)
-    query = f"(Get-Process -Id {running.pid} -ErrorAction SilentlyContinue).MainWindowTitle"
-    title = subprocess.run(["powershell", "-NoProfile", "-Command", query], capture_output=True, text=True).stdout
-    alive = running.poll() is None
-    running.kill()
-    print(f"the app after 20 s: {'running' if alive else 'exited'}, window title {title.strip()!r}")
-    if not alive or not title.strip():
+    window = app_window()
+    print(f"the app after 20 s: {'exited' if running.poll() is not None else 'window open' if window else 'no window'}")
+    if running.poll() is not None or not window or window[1] != running.pid:
         sys.exit("the app did not open its window on the WebView2 the installer installed")
+    # A second start brings the first one's window to the front and ends (src-tauri/src/lib.rs).
+    ctypes.WinDLL("user32").ShowWindowAsync(ctypes.c_void_p(window[0]), 6)  # SW_MINIMIZE
+    was_minimized = wait(lambda: minimized(window[0]), 20)
+    second = subprocess.run([str(app)], timeout=60).returncode
+    back = wait(lambda: not minimized(window[0]), 20)
+    alone = running.poll() is None
+    running.kill()
+    print(
+        f"a second start ended with {second}; the first {'goes on' if alone else 'ended too'}, its window {'minimized before' if was_minimized else 'NOT MINIMIZED'} and {'back' if back else 'NOT BACK'} after"
+    )
+    if second != 0 or not alone or not was_minimized or not back:
+        sys.exit("a second start must end by itself, leave the first one open and bring its window back")
 
 
 def workspace_version() -> str:

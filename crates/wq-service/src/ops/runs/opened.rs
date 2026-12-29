@@ -1,19 +1,14 @@
 //! One archived run as its answers read it: the parts of the record they share, checked.
 
 use serde::Deserialize;
-use serde::de::IntoDeserializer;
-use serde::de::value::Error as Mismatch;
 use wq_core::account::{Ledger, Order, Status};
 use wq_core::analytics::{BadRecords, Records, Span, daily_view, period_view};
 use wq_core::backtest::Backtest;
-use wq_core::backtest::anomalies::{counted, used};
+use wq_core::backtest::anomalies::counted;
 use wq_core::record::{Tables, Use};
-use wq_store::date::iso;
 
-use crate::models::{
-    AnomaliesRequest, AnomalyUse, Channel, DailyRow, DataAnomaly, DelistedRow, LevelCounts, OrderCounts, PeriodRow,
-    Warning,
-};
+use crate::models::{AnomalyUse, Channel, DailyRow, DataAnomaly, DelistedRow, OrderCounts, PeriodRow, Warning};
+use crate::ops::anomalies::{self, Axes, anomaly_use, data_anomaly};
 use crate::ops::strategies;
 use crate::runs::{NotRead, Record, Summary};
 use crate::types::Date;
@@ -83,60 +78,19 @@ impl Opened {
 
     /// What the run used of anomalous data; None without a use.
     pub fn anomalies(&self) -> Result<Option<DataAnomaly>, NotRead> {
-        if self.uses.is_empty() {
-            return Ok(None);
-        }
-        let found = used(&self.uses, self.backtest.data.excluded());
-        let level = |name: &str| found.levels.get(name).map_or(0, |&n| n as i64);
-        let largest = found
-            .largest
-            .map(|(share, row)| Ok((share, self.date(self.dates[row])?)));
-        let largest = largest.transpose()?;
-        Ok(Some(DataAnomaly {
-            codes: found.codes as i64,
-            cells: found.cells as i64,
-            levels: LevelCounts {
-                error: level("error"),
-                suspicious: level("suspicious"),
-                notice: level("notice"),
-            },
-            kinds: found
-                .kinds
-                .iter()
-                .map(|(kind, &n)| ((*kind).to_string(), n as i64))
-                .collect(),
-            decisions: found.decisions as i64,
-            fills: found.fills as i64,
-            max_share: largest.map_or(0.0, |(share, _)| share),
-            max_share_day: largest.map(|(_, day)| day),
-            unavoidable: found.unavoidable as i64,
-            sample: self
-                .uses
-                .iter()
-                .take(SAMPLE)
-                .map(|used| self.anomaly_use(used))
-                .collect::<Result<_, _>>()?,
-        }))
+        let found = data_anomaly(&self.uses, self.backtest.data.excluded(), self.axes(), SAMPLE);
+        found.map_err(|why| self.record.damaged(why))
     }
 
     pub fn anomaly_use(&self, used: &Use) -> Result<AnomalyUse, NotRead> {
-        let text = |name: &Option<wq_core::record::Name>| name.as_ref().map(ToString::to_string);
-        Ok(AnomalyUse {
-            date: self.date(self.dates[used.row])?,
-            code: self.codes[used.col].clone(),
-            channel: self.choice(&used.channel)?,
-            anomaly_date: self.date(used.anomaly_date)?,
-            kind: used.kind.to_string(),
-            anomaly_class: self.choice(&used.class)?,
-            level: self.choice(&used.level)?,
-            root: text(&used.root),
-            full_history: used.full_history,
-            decision: used.decision.as_ref().map(|name| self.choice(name)).transpose()?,
-            order_status: text(&used.order_status),
-            value: used.value,
-            share: used.share,
-            seq: i64::from(used.seq),
-        })
+        anomaly_use(used, self.axes()).map_err(|why| self.record.damaged(why))
+    }
+
+    fn axes(&self) -> Axes<'_> {
+        Axes {
+            dates: &self.dates,
+            codes: &self.codes,
+        }
     }
 
     pub fn daily(&self) -> Result<Vec<DailyRow>, NotRead> {
@@ -174,9 +128,8 @@ impl Opened {
     }
 
     /// The uses of anomalous data the filters let through, in the record's order.
-    pub fn uses(&self, asked: &AnomaliesRequest) -> Vec<&Use> {
-        let channel = asked.channel.map(Channel::as_str);
-        let code = asked.code.as_deref().filter(|code| !code.is_empty());
+    pub fn uses(&self, channel: Option<Channel>, code: Option<&str>) -> Vec<&Use> {
+        let channel = channel.map(Channel::as_str);
         let found = self.uses.iter().filter(|used| {
             channel.is_none_or(|channel| *used.channel == *channel)
                 && code.is_none_or(|code| self.codes[used.col] == code)
@@ -210,12 +163,12 @@ impl Opened {
     }
 
     pub fn date(&self, days: i32) -> Result<Date, NotRead> {
-        Date::parse(&iso(days)).ok_or_else(|| self.record.damaged(format!("its day {days} is no date")))
+        anomalies::date(days).map_err(|why| self.record.damaged(why))
     }
 
     /// The choice a name of the record stands for.
     pub fn choice<'de, T: Deserialize<'de>>(&self, name: &'de str) -> Result<T, NotRead> {
-        T::deserialize(name.into_deserializer()).map_err(|why: Mismatch| self.record.damaged(why))
+        anomalies::choice(name).map_err(|why| self.record.damaged(why))
     }
 }
 

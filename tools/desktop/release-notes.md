@@ -1,5 +1,7 @@
 WeQuant 微框 $version
 
+$changes
+
 ## 下载
 
 | 系统 | 文件 | 大小 |
@@ -7,7 +9,7 @@ WeQuant 微框 $version
 $files
 
 - **Windows 10 / 11（64 位）**：下载 `$exe`，双击安装。程序装在当前用户自己的目录里，不需要管理员权限。电脑上没有 WebView2 时，安装程序会联网下载并安装它，所以第一次安装时要联网。
-- **Linux（64 位；Ubuntu 22.04 及以后、Debian 12 及以后）**：下载 `$deb`，在下载目录里运行 `sudo apt install ./$deb`。
+- **Linux（64 位；Ubuntu 22.04 和 24.04）**：下载 `$deb`，在下载目录里运行 `sudo apt install ./$deb`。
 
 ## 安装包没有代码签名
 

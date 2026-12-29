@@ -1,6 +1,7 @@
 // The kept data versions by their roles, in the desktop app, which keeps four at most: the one in use, the one before
 // it, one being watched and the reliable one.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { askAgain } from "./again";
 import { useCall } from "./client";
 import { ApiError, call } from "./http";
 import type { KeptVersion, KeptVersions, VersionChangeRequest } from "./types.gen";
@@ -18,8 +19,8 @@ export function useVersionChange() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (request: VersionChangeRequest) => call("data_version_change", request),
-    onSuccess: (_, request) => (request.dry_run ? undefined : client.invalidateQueries()),
-    onError: (error) => (outdated(error) ? client.invalidateQueries() : undefined),
+    onSuccess: (_, request) => (request.dry_run ? undefined : askAgain(client)),
+    onError: (error) => (outdated(error) ? askAgain(client) : undefined),
   });
 }
 

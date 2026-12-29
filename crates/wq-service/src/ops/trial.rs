@@ -3,7 +3,9 @@
 
 use std::collections::HashMap;
 
-use wq_core::expr::{Arg, EvalError, Expr, Grid, Node, evaluate_all, evaluate_periods, vocab::CROSS_SECTIONAL};
+use wq_core::expr::{
+    Arg, Ask, EvalError, Expr, Grid, Node, Rankings, evaluate_all, evaluate_periods, vocab::CROSS_SECTIONAL,
+};
 use wq_core::formula::{CompileError, Compiled, LOT, Term, compile_formula};
 use wq_core::panel::{self, Load, Panel};
 use wq_store::Matrix;
@@ -16,17 +18,10 @@ use super::known_days::{following, published};
 use super::panel::{finite, of_panel};
 use crate::Context;
 use crate::error::usage;
-use crate::models::{
-    ErrorBody, ErrorDetail, Period, TdxPrices, TextPosition, Trial, TrialColumn, TrialRequest, TrialRow,
-};
+use crate::models::{ErrorDetail, Period, TdxPrices, TextPosition, Trial, TrialColumn, TrialRequest, TrialRow};
 use crate::operations::Answer;
 
-const RANKED_HINT: &str =
-    "这个公式要和全市场的股票比排名，桌面版的试算还不支持：请先去掉公式里比排名的函数，或者用 Python 版（wequant）试算";
-
 /// The formula's every variable and output on each bar of one stock from start to end, computed from the anchor.
-// TODO: a formula that ranks among every stock is computed in batches, as a screen will be (its panel is thousands of
-// stocks wide); until then it is refused. trial_ranks_market goes then, from here, the labels and app_only.
 pub fn formula_trial(request: TrialRequest, context: &Context) -> Answer<Trial> {
     let compiled = compiled(&request.text, request.period)?;
     let lines: Vec<(&str, &Expr, bool)> = compiled
@@ -39,9 +34,6 @@ pub fn formula_trial(request: TrialRequest, context: &Context) -> Answer<Trial> 
         .collect();
     let (home, _) = home(context)?;
     let store = open(&home, request.data_version)?;
-    if lines.iter().any(|(_, expr, _)| ranks(expr)) {
-        return Err(ranked());
-    }
     let code = [request.code.0.clone()];
     let after = match (request.period, store.calendar().last()) {
         (Period::Week | Period::Month, Some(&last)) => Some(following(last, published(&home)?.as_ref()).0),
@@ -54,7 +46,8 @@ pub fn formula_trial(request: TrialRequest, context: &Context) -> Answer<Trial> 
         ..Load::default()
     };
     let (rows, open_period) = of_panel(&home, &store, [Some("code"), Some("anchor")], |store| {
-        shown(&Panel::load(store, load)?, &request, &lines)
+        let everyone = Panel::load(store, Load { codes: None, ..load })?;
+        shown(&Panel::load(store, load)?, &everyone, &request, &lines)
     })?;
     Ok(Trial {
         data_version: store.id() as i64,
@@ -103,13 +96,28 @@ fn ranks(expr: &Expr) -> bool {
     CROSS_SECTIONAL.contains(name) || args.iter().any(|arg| matches!(arg, Arg::Expr(expr) if ranks(expr)))
 }
 
-fn ranked() -> ErrorBody {
-    let message = "the App does not try a formula that ranks among every stock yet";
-    let detail = ErrorDetail {
-        hint: Some(RANKED_HINT.to_string()),
-        ..ErrorDetail::new("trial_ranks_market", message, vec!["text".into()])
-    };
-    usage(vec![detail], true)
+/// The lines' values on every day of panel, one stock's; what a line ranks is ranked among every stock the data has.
+fn on_days<'p>(
+    lines: &[(&str, &Expr)],
+    panel: &'p Panel,
+    everyone: &Panel,
+) -> Result<Vec<(String, Grid<'p>)>, EvalError> {
+    let days: Vec<usize> = (0..panel.dates().len()).collect();
+    let ranking = lines.iter().filter(|(_, expr)| ranks(expr)).map(|&(_, expr)| Ask {
+        expr,
+        rows: &days,
+        verdicts: false,
+    });
+    let ranking: Vec<Ask> = ranking.collect();
+    if ranking.is_empty() {
+        return evaluate_all(lines, panel, &HashMap::new());
+    }
+    let col = everyone
+        .codes()
+        .binary_search(&panel.codes()[0])
+        .expect("one of every stock");
+    let ranked = Rankings::of(&ranking, everyone, &|_| true)?;
+    evaluate_all(lines, panel, &ranked.seed(col..col + 1))
 }
 
 /// The bars a formula reads, a day each or a week or month, of the panel's one stock.
@@ -132,6 +140,7 @@ const PRICES: [&str; 4] = ["open", "high", "low", "close"];
 /// The request's bars of the panel's one stock, and the panel's last day when its week or month has not ended.
 fn shown(
     panel: &Panel,
+    everyone: &Panel,
     request: &TrialRequest,
     lines: &[(&str, &Expr, bool)],
 ) -> Result<(Vec<TrialRow>, Option<i32>), EvalError> {
@@ -146,7 +155,7 @@ fn shown(
                 adjusted: [open?, high?, low?, close?],
                 volume: panel.raw("volume")?,
                 raw_close: panel.raw("close")?,
-                lines: evaluate_all(&exprs, panel, None, &HashMap::new())?,
+                lines: on_days(&exprs, panel, everyone)?,
             };
             return Ok((bars.rows(panel, request)?, None));
         }

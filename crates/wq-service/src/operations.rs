@@ -69,7 +69,7 @@ pub fn not_ported(name: &str) -> ErrorBody {
     body
 }
 
-pub const NOT_PORTED_HINT: &str = "桌面版还没有这个功能，请先用 Python 版（wequant）";
+pub const NOT_PORTED_HINT: &str = "桌面版还没有这个功能";
 
 macro_rules! operations {
     ($($name:ident: $request:ty => $result:ty $(= $operation:path $(as $text:ident)?)?;)*) => {
@@ -149,12 +149,12 @@ operations! {
     pools_from_index: IndexPoolRequest => IndexPool = ops::pools::pools_from_index;
     pools_export: PoolRequest => PoolCsv = ops::pools::pools_export;
     pools_import: PoolImportRequest => PoolImported = ops::pools::pools_import;
-    screen: ScreenRequest => ScreenResult;
-    backtest: BacktestRequest => BacktestResult;
+    screen: ScreenRequest => ScreenResult = ops::screen::screen;
+    backtest: BacktestRequest => BacktestResult = ops::backtest::backtest;
     runs_list: RunsListRequest => RunsPage = ops::runs::runs_list;
     runs_show: RunRequest => RunDetail = ops::runs::runs_show;
     runs_report: RunRequest => RunReport = ops::runs::runs_report;
-    runs_rerun: RunRequest => RunComparison;
+    runs_rerun: RunRequest => RunComparison = ops::runs::runs_rerun;
     runs_diff: RunDiffRequest => RunDiff = ops::runs::runs_diff;
     runs_orders: OrdersRequest => OrdersPage = ops::runs::runs_orders;
     runs_day: RunDayRequest => RunDay = ops::runs::runs_day;
@@ -163,7 +163,7 @@ operations! {
     runs_delete: DeleteRunRequest => RunDeleted = ops::runs::runs_delete;
     runs_export: ExportRunRequest => Exported = ops::runs::runs_export;
     runs_import: ImportRequest => RunImported = ops::runs::runs_import;
-    explain: ExplainRequest => Explain;
+    explain: ExplainRequest => Explain = ops::explain::explain;
     jobs_start: JobStartRequest => JobInfo = ops::jobs::jobs_start;
     jobs_list: JobsListRequest => JobList = ops::jobs::jobs_list;
     jobs_show: JobRef => JobInfo = ops::jobs::jobs_show;
@@ -178,6 +178,7 @@ operations! {
     folder_check: FolderCheckRequest => FolderCheck = ops::folder_check::folder_check;
     data_versions: KeptVersionsRequest => KeptVersions = ops::versions::data_versions;
     data_version_change: VersionChangeRequest => VersionChanged = ops::versions::data_version_change;
+    data_rebuild_manifest: RebuildRequest => Rebuild = ops::rebuild::data_rebuild_manifest;
 }
 
 /// Every operation of the contract, the App's own included, by name, with whether the Rust version computes it.

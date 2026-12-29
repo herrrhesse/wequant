@@ -60,7 +60,7 @@ export function Damaged({ status }: { status: DataStatus }) {
 /** Beside why the data in use do not read. */
 export function OtherVersions() {
   const kept = useKeptVersions(useAppBackend() === true);
-  if (!kept.data?.versions.some((v) => v.readable && !v.roles.includes("current"))) return null;
+  if (kept.isError || !kept.data?.versions.some((v) => v.readable && !v.roles.includes("current"))) return null;
   return (
     <a className="link small" href={href.dataVersions()}>
       退回到留着的一版 ›

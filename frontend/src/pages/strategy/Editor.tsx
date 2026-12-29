@@ -30,6 +30,7 @@ import { metricUnit } from "../../strategy/fields";
 import { cnDate, tx } from "../../text";
 import { st } from "./text";
 import { formulaExpr } from "../../strategy/formula";
+import { addPriceFloor, hasPriceFloor, PRICE_FLOOR } from "../../strategy/priceFloor";
 import { ErrText, type Err } from "./ErrText";
 import { ExprFormula, useExample } from "./ExprFormula";
 
@@ -156,6 +157,11 @@ export function ScopeCard({ spec, edit, errors, hl, setHl, stNone, delistingNone
               {L.help("pool_items", "exclude_delisting") || st.scope.delistingText}
             </label>
             {delistingNone && (pool.exclude_delisting ?? false) && <span className="warn-text small">{delistingNone}</span>}
+            {!hasPriceFloor(spec) && (
+              <button type="button" className="btn sm soft" style={{ alignSelf: "flex-start" }} onClick={() => edit(addPriceFloor)}>
+                加上条件：{PRICE_FLOOR}
+              </button>
+            )}
           </>,
           ["pool", "exclude_delisting"],
         )}

@@ -11,10 +11,8 @@
 import type { Page } from "@playwright/test";
 import { join } from "node:path";
 import { noVersions } from "./backend";
-import { expect, test, withApi } from "./fixtures";
-import { doesNotNeed } from "./notNeeded";
+import { expect, test } from "./fixtures";
 
-test.skip(!withApi, "needs wequant serve (npm run e2e starts it)");
 
 const GB = 1024 ** 3;
 const HOME = "C:\\Users\\u\\WeQuant";
@@ -143,6 +141,7 @@ async function fakeApp(page: Page, setup: Setup) {
             if ("fail" in dialog) throw dialog.fail;
             return dialog.pick;
           }
+          if (command === "op_unwanted") return null;
           if (command === "update_check") return { current: "0.1.0", os: "windows", update: null };
           if (command === "plugin:event|listen") return next++;
           if (command === "plugin:event|unlisten") return null;
@@ -192,6 +191,11 @@ async function choose(page: Page, path: string) {
 test("App 首次启动: the default folder, not made yet, says it will be made; 下一步 has the backend make it (data_use_home, empty_ok)", async ({ page }) => {
   await open(page);
   await expect(page.getByLabel("数据文件夹")).toHaveText(HOME);
+  // Every page is this one until there is data: the menu and the search say so.
+  const menu = page.getByRole("navigation", { name: "主导航" });
+  await expect(menu.getByRole("link")).toHaveCount(0);
+  await expect(menu.getByText("回测", { exact: true })).toHaveAttribute("title", "先把数据准备好");
+  await expect(page.getByRole("searchbox", { name: "搜索股票" })).toBeDisabled();
   await expect(facts(page)).toHaveText("所在磁盘还有 120.00 GB 可用。这个文件夹还不存在，下一步时会新建。");
   await expect(page.getByRole("status", { name: "预计耗时" })).toBeVisible();
   await expect(page.getByRole("note", { name: "磁盘空间" })).toHaveCount(0);
@@ -225,7 +229,7 @@ for (const step of ["import_folder", "import_check", "import"])
       expect((await seen(page)).http).not.toContain("data_own_check");
     });
 
-test("App 首次启动: the Python version's data folder cannot be used: the backend's reason, and no 下一步", doesNotNeed("data_build_estimate"), async ({ page }) => {
+test("App 首次启动: the Python version's data folder cannot be used: the backend's reason, and no 下一步", async ({ page }) => {
   await open(page);
   await choose(page, PYTHON);
   await expect(blocked(page)).toHaveText(PYTHON_WHY);
@@ -284,7 +288,7 @@ test("App 首次启动: what a build cut short left counts for the folder chosen
   expect([...new Set((await seen(page)).estimates)]).toEqual([HOME, SMALL, INSIDE]);
 });
 
-test("App 首次启动: data with a file that does not read is used all the same: 使用已有的数据 says the backend's words for the file and goes on; the other choices, and data without one, say nothing", doesNotNeed("data_build_estimate"), async ({ page }) => {
+test("App 首次启动: data with a file that does not read is used all the same: 使用已有的数据 says the backend's words for the file and goes on; the other choices, and data without one, say nothing", async ({ page }) => {
   const [damaged, whole] = ["D:\\Data", "D:\\Whole"];
   const hint = "〔后端〕交易日历读不出来：周线、月线的选股现在不能用。更新一次数据会重新写好它。";
   const data = { kind: "app_data", free_bytes: 120 * GB, data_bytes: GB, has_dirs: true };
@@ -356,7 +360,7 @@ test("App 首次启动: with the earlier history filled in after the build, its 
   await expect(warning).toHaveText(`所在磁盘只剩 1.50 GB，建库加上补齐更早的历史预计要占约 11.00 GB，${room}不补更早的历史，并且少选一些股票。`);
 });
 
-test("App 首次启动: should the system's folder dialog fail, it says so with 重试, which opens it again; no folder browser in the app", doesNotNeed("data_build_estimate"), async ({ page }) => {
+test("App 首次启动: should the system's folder dialog fail, it says so with 重试, which opens it again; no folder browser in the app", async ({ page }) => {
   await open(page, { dialog: { fail: "dialog plugin unavailable" } });
   await page.getByRole("button", { name: "浏览…" }).click();
   const failed = page.getByRole("alertdialog", { name: "选择数据存放的文件夹" });
@@ -386,7 +390,7 @@ const resumes = (page: Page) => page.getByRole("note", { name: "上次的建库"
 const years = (page: Page, n: number) => page.getByRole("group", { name: "建最近几年" }).getByRole("button", { name: `${n} 年`, exact: true });
 const stocks = (page: Page, name: RegExp) => page.getByRole("group", { name: "下载哪些股票" }).getByRole("button", { name });
 
-test("App 首次启动: a folder where a build was cut short goes on as it was asked for; other years are said to download again, and the user's choice stays", doesNotNeed("data_build_estimate"), async ({ page }) => {
+test("App 首次启动: a folder where a build was cut short goes on as it was asked for; other years are said to download again, and the user's choice stays", async ({ page }) => {
   await open(page, { folders: UNFINISHED });
   await expect(years(page, 3)).toHaveAttribute("aria-pressed", "true");
   await choose(page, OLD);
@@ -430,7 +434,7 @@ test("App 首次启动: a folder where a build was cut short goes on as it was a
 test.describe("App 自定义名单", () => {
   test.use({ allowConsole: [/status of (409|503)/] });
 
-  test("App 首次启动: a list that cannot be read now stays as it was pasted, with the reason; while it is read the setup says so, and what is chosen meanwhile stays", doesNotNeed("data_build_estimate"), async ({ page }) => {
+  test("App 首次启动: a list that cannot be read now stays as it was pasted, with the reason; while it is read the setup says so, and what is chosen meanwhile stays", async ({ page }) => {
     await open(page);
     await stocks(page, /^自定义名单/).click();
     const text = page.getByLabel("粘贴股票清单");
@@ -470,7 +474,7 @@ test.describe("App 自定义名单", () => {
   });
 });
 
-test("App 首次启动: a build cut short whose record does not read: the years and stocks are to be chosen again, and it can go on", doesNotNeed("data_build_estimate"), async ({ page }) => {
+test("App 首次启动: a build cut short whose record does not read: the years and stocks are to be chosen again, and it can go on", async ({ page }) => {
   await open(page, { folders: UNFINISHED });
   await years(page, 5).click();
   await choose(page, LOST);
@@ -538,6 +542,7 @@ test("inside the app there are no data problems to decide on, whatever its setti
   // The number of versions that the Python version keeps: here the settings are those of `wequant serve`.
   await expect.poll(async () => (await seen(page)).http).toContain("settings_show");
   await page.waitForTimeout(300);
-  await expect(page.locator("body")).not.toContainText("数据问题");
+  // 版本历史 may lead to what a first build found wrong; there is nothing to decide on there
+  await expect(page.getByText("数据问题").filter({ hasNotText: "看数据问题" })).toHaveCount(0);
   expect((await seen(page)).http).not.toContain("data_resolve_list");
 });

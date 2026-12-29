@@ -1,17 +1,16 @@
-// The first build in the desktop app, done for real (WQ_BACKEND=rust only): the setup starts it, wq-service runs it as a
+// The first build in the desktop app, done for real: the setup starts it, wq-service runs it as a
 // job, and `wq fake-baostock` stands in for BaoStock with a made-up market of so many stocks that a build can be
 // stopped halfway. Each test has an App of its own (builds.ts), which has data already, a copy of the demo data, but for
 // the one with nothing at all.
 // setup-build.spec.ts replays what this market never brings about.
 import type { Page } from "@playwright/test";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { DONE, history, next, pressed, setupOn, test } from "./builds";
-import { expect, rust } from "./fixtures";
+import { expect } from "./fixtures";
 import { openApp } from "./ownApp";
 
-test.skip(!rust, "the App's own first build, against the Rust version only (WQ_BACKEND=rust)");
 // What the pages ask that is not ported yet: Chrome logs its 422.
 test.use({ allowConsole: [/status of 422/] });
 test.setTimeout(150_000);
@@ -133,6 +132,7 @@ test("the user's own list where there is no data at all: read against BaoStock's
 
 test("the data in use does not open: a list is read all the same for a build in an empty folder, and neither folder is written to", async ({ page, apps: { data, fresh, open } }) => {
   mkdirSync(fresh);
+  rmSync(join(data, "raw"), { recursive: true }); // the list of stocks downloaded with the data: another market's
   writeFileSync(join(data, "manifest.json"), "{ not a manifest");
   const before = contents(data);
   const { url } = await open();
@@ -155,7 +155,7 @@ test.describe("no stand-in", () => {
     const before = contents(data);
     const { url } = await open();
     await start(page, url, fresh);
-    await expect(page.getByRole("alert")).toContainText("这是开发版，不连接 BaoStock，没法下载数据");
+    await expect(page.getByRole("alert")).toContainText("这个试用版不连接 BaoStock，没法下载数据");
     await expect(building(page)).toHaveCount(0);
     await expect(page.getByRole("button", { name: "再试一次" })).toBeEnabled();
     expect(Object.keys(contents(fresh)).filter((path) => path.startsWith(join(fresh, "raw")))).toEqual([]);

@@ -1,11 +1,15 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "The main window may call the app's five commands, op (the operations), save_text (a text the page made, written where the save dialog the app opens says), update_check, update_download and update_install (the updater, which downloads and installs only the version the last check found), listen to job and update events and open the native dialogs: open and save for files and folders, and message, which answers window.confirm once the dialog plugin has replaced it; nothing else.",
+  "description": "The main window may call the app's nine commands, op (the operations), op_unwanted (an answer the page does not wait for any more), save_text (a text the page made, written where the save dialog the app opens says), log_path (where the app's log is), page_failed (an error of the page for that log), show (the log's folder or the page for reports, opened in the system's own program), update_check, update_download and update_install (the updater, which downloads and installs only the version the last check found), listen to job and update events and open the native dialogs: open and save for files and folders, and message, which answers window.confirm once the dialog plugin has replaced it; nothing else.",
   "windows": ["main"],
   "permissions": [
     "allow-op",
+    "allow-op-unwanted",
     "allow-save-text",
+    "allow-log-path",
+    "allow-page-failed",
+    "allow-show",
     "allow-update-check",
     "allow-update-download",
     "allow-update-install",
