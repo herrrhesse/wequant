@@ -1071,6 +1071,11 @@ pub const DAY_SOURCES: &[Entry] = &[
 
 pub const JOB_KINDS: &[Entry] = &[
     ("backtest", "回测", "按策略回测一段区间，结果存进运行记录"),
+    (
+        "runs_rerun",
+        "重跑核对",
+        "用当时的数据把一次回测再算一遍，看结果是不是一样；不会存成新的记录",
+    ),
     ("data_update", "每日更新", "从 BaoStock 补齐本地数据之后已收盘的交易日"),
     (
         "data_relocate",
@@ -1099,6 +1104,7 @@ pub const JOB_STAGES: &[Entry] = &[
     ("queued", "排队中", "排队中，排在第 {position} 位"),
     ("start", "启动中", "正在启动"),
     ("load", "读取数据", "正在读取数据"),
+    ("signals", "计算信号", "正在计算选股信号"),
     (
         "backtest",
         "回测中",

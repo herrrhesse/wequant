@@ -796,6 +796,7 @@ impl IssueLevel {
 #[schemars(inline)]
 pub enum JobKind {
     Backtest,
+    RunsRerun,
     DataUpdate,
     DataRelocate,
     DataBuild,
@@ -809,6 +810,7 @@ impl JobKind {
     pub fn as_str(self) -> &'static str {
         match self {
             JobKind::Backtest => "backtest",
+            JobKind::RunsRerun => "runs_rerun",
             JobKind::DataUpdate => "data_update",
             JobKind::DataRelocate => "data_relocate",
             JobKind::DataBuild => "data_build",

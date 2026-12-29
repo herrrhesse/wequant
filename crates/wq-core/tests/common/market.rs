@@ -98,12 +98,12 @@ impl Grids {
             boards: self.boards.clone(),
             exchanges: self.exchanges.clone(),
             traded: &self.traded,
-            open: &self.open,
-            close: &self.close,
-            amount: &self.amount,
-            factor: &self.factor,
-            limit_up: &self.limit_up,
-            limit_down: &self.limit_down,
+            open: (&self.open).into(),
+            close: (&self.close).into(),
+            amount: (&self.amount).into(),
+            factor: (&self.factor).into(),
+            limit_up: (&self.limit_up).into(),
+            limit_down: (&self.limit_down).into(),
             delistings: self.delistings.clone(),
         }
     }

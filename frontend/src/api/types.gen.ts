@@ -4059,11 +4059,19 @@ export interface JobRef {
  */
 export interface JobStartRequest {
   kind:
-    "backtest" | "data_update" | "data_relocate" | "data_build" | "data_backfill" | "data_own_import" | "data_extend";
+    | "backtest"
+    | "runs_rerun"
+    | "data_update"
+    | "data_relocate"
+    | "data_build"
+    | "data_backfill"
+    | "data_own_import"
+    | "data_extend";
   /**
-   * The request the operation takes (backtest: a BacktestRequest, data_update: {}); a null data_version is pinned to
-   * the version current now, so a version committed while the job waits or runs changes nothing. An update builds on
-   * the version current when it plans and commits nothing if the store moved on meanwhile.
+   * The request the operation takes (backtest: a BacktestRequest, runs_rerun: a RunRequest, data_update: {}); a null
+   * data_version is pinned to the version current now, so a version committed while the job waits or runs changes
+   * nothing. An update builds on the version current when it plans and commits nothing if the store moved on
+   * meanwhile.
    */
   request?: {
     [k: string]: JsonValue;

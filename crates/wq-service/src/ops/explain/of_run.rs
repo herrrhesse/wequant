@@ -6,7 +6,7 @@ use std::path::Path;
 use wq_core::account::Order;
 use wq_core::backtest::Backtest;
 use wq_core::backtest::versions::HOLDING;
-use wq_core::strategy::Date;
+use wq_core::strategy::{Date, Way};
 use wq_store::Store;
 
 use super::{explained, no_code};
@@ -15,7 +15,7 @@ use crate::models::{Action, ErrorDetail, Explain, ExplainRequest, OrderRow, Role
 use crate::operations::Answer;
 use crate::ops::backtest::Play;
 use crate::ops::data::{day_of, epoch_days, names_of};
-use crate::ops::decision::{Asked, on_day, way};
+use crate::ops::decision::{Asked, on_day};
 use crate::ops::holdings::Simulation;
 use crate::ops::runs::opened::Opened;
 use crate::ops::runs::orders::Decided;
@@ -26,7 +26,7 @@ use crate::types::Loc;
 const NO_DECISION: &str =
     "这一天这次回测既没有选股，也没有按前一天的选股成交，没有可以解释的；请选一个选股日，或者它的下一个交易日";
 
-pub fn explain_run(home: &Path, id: &str, request: &ExplainRequest) -> Answer<Explain> {
+pub fn explain_run(home: &Path, id: &str, request: &ExplainRequest, way: Way) -> Answer<Explain> {
     let refused = |why| located(why, vec!["run".into()]);
     only_the_run(request)?;
     let run = opened_at(home, id, "run")?;
@@ -36,7 +36,7 @@ pub fn explain_run(home: &Path, id: &str, request: &ExplainRequest) -> Answer<Ex
     let names = names_of(home, &store, std::slice::from_ref(code))?;
     let name = names.get(code).cloned().flatten();
     let day = Some(day_of(run.dates[row]));
-    let found = on_day(home, &store, &asked, day, |decision| {
+    let found = on_day(home, &store, &asked, day, way, |decision| {
         explained(decision, &asked, code, name.as_ref())
     })?;
     let found = found.ok_or_else(|| no_code(&store, code))?;
@@ -61,7 +61,7 @@ pub fn explain_run(home: &Path, id: &str, request: &ExplainRequest) -> Answer<Ex
         sell_reason: made.and_then(|made| made.sell_reason),
         execution: Some(execution),
         anomalies: anomalies.map_err(refused)?,
-        rules: rules(home, &store, &run, row, code)?,
+        rules: rules((home, &store), &run, row, code, way)?,
         ..found
     })
 }
@@ -105,7 +105,13 @@ fn decision_day(run: &Opened, day: i32) -> Answer<(usize, Option<usize>)> {
 
 /// The sell rules' states on the stock at the close of a run's day, played again to it; None for a run without sell
 /// rules and for a stock not held then.
-fn rules(home: &Path, store: &Store, run: &Opened, row: usize, code: &str) -> Answer<Option<Vec<RuleCheck>>> {
+fn rules(
+    (home, store): (&Path, &Store),
+    run: &Opened,
+    row: usize,
+    code: &str,
+    way: Way,
+) -> Answer<Option<Vec<RuleCheck>>> {
     if run.summary.ran.engine != HOLDING || row == 0 {
         return Ok(None);
     }
@@ -120,6 +126,6 @@ fn rules(home: &Path, store: &Store, run: &Opened, row: usize, code: &str) -> An
         backtest: &backtest,
         at: &|_: Vec<Loc>| vec!["run".into()],
     };
-    let checks = Simulation::played(&play, way())?.rules(&backtest.strategy, code);
+    let checks = Simulation::played(&play, way)?.rules(&backtest.strategy, code);
     Ok(Some(checks).filter(|checks| !checks.is_empty()))
 }

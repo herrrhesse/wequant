@@ -79,7 +79,7 @@ impl Simulation {
                 start: days[0],
                 end: days[days.len() - 1],
                 codes: ready.days.codes().to_vec(),
-                outcome: ready.play(&mut |_| true)?,
+                outcome: ready.play(&mut |_| (way.go_on)(1.0))?,
             })
         })
     }

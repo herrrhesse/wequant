@@ -242,7 +242,7 @@ fn whole(store: &Store) -> Panel<'_> {
 
 const WAY: Way = Way {
     cache: None,
-    go_on: &|| true,
+    go_on: &|_| true,
 };
 
 /// Of five stocks one is ST, one of another board, one listed too late and one not on the list.

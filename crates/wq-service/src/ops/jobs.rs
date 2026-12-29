@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::folder_check::shown;
-use super::{homes, relocate};
+use super::{homes, relocate, runs};
 use crate::error::{Closed, closed, usage};
 use crate::jobs::{self, Queue, job_info};
 use crate::json::{JsonValue, Object};
@@ -27,15 +27,22 @@ pub fn jobs_start(request: JobStartRequest, context: &Context) -> Answer<JobInfo
     if request.kind == JobKind::DataRelocate {
         relocate::not_given(context)?;
     }
-    let request = checked(operation, request.request)?;
+    let asked = checked(operation, request.request)?;
     let (home, _) = homes::home(context)?;
+    if let (JobKind::RunsRerun, Some(JsonValue::String(id))) = (request.kind, asked.get("id")) {
+        // rather than once the job has waited
+        runs::again(&home, id).map_err(|mut refusal| {
+            under_request(&mut refusal.detail);
+            refusal
+        })?;
+    }
     let named = shown(&home);
     let context = Context {
         home: Some(home),
         home_from_environment: false,
         ..context.clone()
     };
-    queue.submit(operation, request, context, named)
+    queue.submit(operation, asked, context, named)
 }
 
 /// The unfinished jobs first, in queue order, then the finished ones of the data root in use, newest first. Without a
@@ -92,14 +99,18 @@ fn queue(context: &Context) -> Answer<&Arc<Queue>> {
 fn checked(operation: &Operation, request: Object) -> Answer<Object> {
     let given = pyjson::loads(&JsonValue::Object(request).to_json()).expect("a request's own JSON reads");
     let checked = validate::validated(&(operation.request)(), &given).map_err(|(mut details, complete)| {
-        for detail in &mut details {
-            detail.loc.insert(0, "request".into());
-        }
+        under_request(&mut details);
         usage(details, complete)
     })?;
     match checked {
         JsonValue::Object(request) => Ok(request),
         other => unreachable!("a request model gives an object, not {}", other.to_json()),
+    }
+}
+
+fn under_request(details: &mut [ErrorDetail]) {
+    for detail in details {
+        detail.loc.insert(0, "request".into());
     }
 }
 

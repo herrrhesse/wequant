@@ -8,6 +8,7 @@ use wq_core::backtest::versions::{newer, outdated};
 use wq_store::Store;
 
 use super::diff::json_differences;
+use super::opened::Opened;
 use super::{located, opened};
 use crate::Context;
 use crate::error::usage;
@@ -28,7 +29,31 @@ const BY_NEWER: &str = "这次回测是用更新版本的 WeQuant 算的：把 W
 pub fn runs_rerun(request: RunRequest, context: &Context) -> Answer<RunComparison> {
     let (home, _) = home(context)?;
     let refused = |why| located(why, vec!["id".into()]);
-    let run = opened(&home, &request.id)?;
+    let (run, store) = again(&home, &request.id)?;
+    let play = Play {
+        home: &home,
+        store: &store,
+        backtest: &run.backtest,
+        at: &|_: Vec<Loc>| vec!["id".into()],
+    };
+    let again = play.record(context)?;
+    let there = run.record();
+    let mut differences = IndexMap::new();
+    for part in there.differs_from(&again).map_err(refused)? {
+        let what = there.difference(&again, &part).map_err(refused)?;
+        differences.insert(part, what);
+    }
+    Ok(RunComparison {
+        id: request.id,
+        identical: differences.is_empty(),
+        differences,
+        notes: notes(there, &again),
+    })
+}
+
+/// The run and the data it read, to play it again; refused where the rules have changed since, or the data is gone.
+pub fn again(home: &Path, id: &str) -> Answer<(Opened, Store)> {
+    let run = opened(home, id)?;
     let versions = || {
         run.summary
             .ran
@@ -50,26 +75,8 @@ pub fn runs_rerun(request: RunRequest, context: &Context) -> Answer<RunCompariso
             BY_NEWER,
         ));
     }
-    let store = data_of(&home, &run.summary, "id")?;
-    let play = Play {
-        home: &home,
-        store: &store,
-        backtest: &run.backtest,
-        at: &|_: Vec<Loc>| vec!["id".into()],
-    };
-    let again = play.record(context)?;
-    let there = run.record();
-    let mut differences = IndexMap::new();
-    for part in there.differs_from(&again).map_err(refused)? {
-        let what = there.difference(&again, &part).map_err(refused)?;
-        differences.insert(part, what);
-    }
-    Ok(RunComparison {
-        id: request.id,
-        identical: differences.is_empty(),
-        differences,
-        notes: notes(there, &again),
-    })
+    let store = data_of(home, &run.summary, "id")?;
+    Ok((run, store))
 }
 
 /// The version of home's data that a run read, opened; refused at field where it is gone.

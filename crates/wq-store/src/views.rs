@@ -11,13 +11,16 @@ use crate::read::{Matrix, Store};
 
 /// 厘 to yuan (index points): v / 1000 as f64, NaN where NA (Panel.raw of a price field).
 pub fn yuan(prices: &Matrix<i32>) -> Matrix<f64> {
-    prices.map(|v| {
-        if v == NA_I32 {
-            f64::NAN
-        } else {
-            f64::from(v) / PRICE_SCALE
-        }
-    })
+    prices.map(to_yuan)
+}
+
+/// One price of [`yuan`].
+pub fn to_yuan(price: i32) -> f64 {
+    if price == NA_I32 {
+        f64::NAN
+    } else {
+        f64::from(price) / PRICE_SCALE
+    }
 }
 
 /// Shares as f64, NaN where NA (Panel.raw("volume")).
@@ -28,11 +31,16 @@ pub fn shares(volume: &Matrix<i64>) -> Matrix<f64> {
 /// A limit in yuan: the price where limited, free (±inf) where a rule sets no limit, NaN elsewhere
 /// (Panel.limit_up_price with free = +inf, limit_down_price with free = -inf).
 pub fn limit_yuan(price: &Matrix<i32>, state: &Matrix<i8>, free: f64) -> Matrix<f64> {
-    price.zip(state, |p, s| match s {
-        LIMITED => f64::from(p) / PRICE_SCALE,
+    price.zip(state, |p, s| to_limit(p, s, free))
+}
+
+/// One limit of [`limit_yuan`].
+pub fn to_limit(price: i32, state: i8, free: f64) -> f64 {
+    match state {
+        LIMITED => f64::from(price) / PRICE_SCALE,
         FREE => free,
         _ => f64::NAN,
-    })
+    }
 }
 
 /// The back-adjustment factor in force on each day of rows for every code (Panel.factor): the last event on or before
@@ -44,8 +52,27 @@ pub fn factor(store: &Store, rows: Range<usize>) -> Result<Matrix<f64>> {
 
 /// [`factor`] for the given columns of the axis, in that order.
 pub fn factor_of(store: &Store, rows: Range<usize>, of: &[usize]) -> Result<Matrix<f64>> {
+    let days = store.calendar().len();
+    check_rows(&rows, days)?;
+    let events = factor_events(store, of)?;
+    Ok(Matrix::from_columns(rows.len(), of.len(), |at, column| {
+        column.fill(1.0);
+        // Each event holds from its first trading day to the next one's.
+        let events = &events[at];
+        for (e, &(row, value)) in events.iter().enumerate() {
+            let end = events.get(e + 1).map_or(days, |next| next.0);
+            let (a, b) = (row.max(rows.start), end.min(rows.end));
+            if a < b {
+                column[a - rows.start..b - rows.start].fill(value);
+            }
+        }
+    }))
+}
+
+/// The factor events of the given columns of the axis: for each the calendar's row from which it counts, and the
+/// factor, in time order.
+pub fn factor_events(store: &Store, of: &[usize]) -> Result<Vec<Vec<(usize, f64)>>> {
     let calendar = store.calendar();
-    check_rows(&rows, calendar.len())?;
     check_columns(of, store.codes().len())?;
     let table = store.table(fields::FACTORS.role)?;
     let (cols, ex_dates, factors) = (
@@ -60,24 +87,13 @@ pub fn factor_of(store: &Store, rows: Range<usize>, of: &[usize]) -> Result<Matr
             store.codes().len()
         )));
     }
-    Ok(Matrix::from_columns(rows.len(), of.len(), |at, column| {
-        column.fill(1.0);
-        let col = of[at];
+    let of = of.iter().map(|&col| {
         let lo = cols.partition_point(|&c| (c as usize) < col);
         let hi = cols.partition_point(|&c| (c as usize) <= col);
-        // Each event holds from its first trading day to the next one's.
-        let events: Vec<(usize, f64)> = (lo..hi)
-            .map(|k| (calendar.partition_point(|&d| d < ex_dates[k]), factors[k]))
-            .take_while(|&(row, _)| row < calendar.len())
-            .collect();
-        for (e, &(row, value)) in events.iter().enumerate() {
-            let end = events.get(e + 1).map_or(calendar.len(), |next| next.0);
-            let (a, b) = (row.max(rows.start), end.min(rows.end));
-            if a < b {
-                column[a - rows.start..b - rows.start].fill(value);
-            }
-        }
-    }))
+        let events = (lo..hi).map(|k| (calendar.partition_point(|&d| d < ex_dates[k]), factors[k]));
+        events.take_while(|&(row, _)| row < calendar.len()).collect()
+    });
+    Ok(of.collect())
 }
 
 /// Membership of an index on each day of rows for every code (Panel.member): 1 from a member's start to its end

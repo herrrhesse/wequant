@@ -10,7 +10,7 @@ use std::sync::LazyLock;
 use indexmap::IndexMap;
 use wq_core::backtest::anomalies::{data_anomaly, screened, signal_uses};
 use wq_core::backtest::{Backtest, DataOptions};
-use wq_core::expr::{Ask, Cache, EvalError, Value};
+use wq_core::expr::{Ask, Cache, EvalError, GoOn, Value};
 use wq_core::panel::{Load, Panel, PanelError};
 use wq_core::record::Use;
 use wq_core::strategy::{
@@ -29,6 +29,7 @@ use super::known_days::{following, published};
 use super::scopes::beyond_data;
 use super::strategies::{refused, resolve, spec_details};
 use crate::error::usage;
+use crate::jobs::interrupted;
 use crate::json::{JsonValue, form_of};
 use crate::library::{Library, warning};
 use crate::models::{DataSpec, DaySource, SimulateSpec, StrategyRequest, Warning};
@@ -130,11 +131,11 @@ pub struct Decision<'s> {
     estimated: Option<i32>,
 }
 
-/// To compute with what is kept.
-pub fn way() -> Way<'static> {
+/// To compute with what is kept, as long as go_on says so.
+pub fn way(go_on: GoOn) -> Way {
     Way {
         cache: Some(&KEPT),
-        go_on: &|| true,
+        go_on,
     }
 }
 
@@ -144,12 +145,13 @@ pub fn on_day<T>(
     store: &Store,
     asked: &Asked,
     day: Option<Date>,
+    way: Way,
     answer: impl Fn(&Decision) -> Result<T, SelectError>,
 ) -> Answer<T> {
     let day = asked.day(store, day)?;
     let held = asked.simulate.as_ref().map(|spec| {
         let played = (&asked.strategy, asked.data.form());
-        Simulation::of((home, store), played, day, spec, (asked.at, way()))
+        Simulation::of((home, store), played, day, spec, (asked.at, way))
     });
     let held = held.transpose()?;
     let after = match store.calendar().last() {
@@ -170,7 +172,8 @@ pub fn on_day<T>(
         .map(|(day, _)| day);
     let read = |store: &Store| {
         let decided = Panel::load(store, load).map_err(SelectError::from);
-        let decided = decided.and_then(|panel| Decision::of(&asked.strategy, store, panel, held.as_ref(), estimated));
+        let decided =
+            decided.and_then(|panel| Decision::of(&asked.strategy, (store, panel), held.as_ref(), estimated, way));
         match decided.and_then(|decision| answer(&decision)) {
             Err(SelectError::Eval(EvalError::Panel(PanelError::Store(error)))) => Err(error),
             Err(SelectError::Eval(EvalError::Panel(PanelError::Invalid(what)))) => Err(wq_store::Error::Invalid(what)),
@@ -178,6 +181,7 @@ pub fn on_day<T>(
         }
     };
     reading(home, store, read)?.map_err(|error| match error {
+        SelectError::Eval(EvalError::Stopped) => interrupted(),
         SelectError::Spec(error) => usage(spec_details(&SpecErrors::from(error), &[asked.at]), true),
         error => unreachable!("a checked strategy on every stock of a day the data has: {error}"),
     })
@@ -186,16 +190,16 @@ pub fn on_day<T>(
 impl<'s> Decision<'s> {
     fn of(
         strategy: &'s Strategy,
-        store: &'s Store,
-        panel: Panel<'s>,
+        (store, panel): (&'s Store, Panel<'s>),
         held: Option<&'s Simulation>,
         estimated: Option<i32>,
+        way: Way,
     ) -> Result<Decision<'s>, SelectError> {
         let row = panel.dates().len() - 1;
         let lines = AskedLines::of(strategy)?;
         let rows = [row];
         let more: Vec<Ask> = lines.asks(&rows);
-        let (section, values) = select(strategy, &panel, &rows, true, &more, way())?;
+        let (section, values) = select(strategy, &panel, &rows, true, &more, way)?;
         let choice = match held {
             Some(held) => held.outcome.choose(strategy, &section, 0),
             None => choose(strategy, &section, 0, &vec![false; panel.codes().len()]),

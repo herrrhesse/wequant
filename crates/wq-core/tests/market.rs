@@ -4,6 +4,7 @@
 mod common;
 
 use std::collections::HashMap;
+use std::sync::Mutex;
 
 use common::home::{Home, Stock, market, weekdays};
 use common::stored;
@@ -26,7 +27,7 @@ fn values(formula: &str, panel: &Panel, rows: &[usize]) -> Vec<Vec<f64>> {
         rows,
         verdicts: false,
     };
-    let found = evaluate_market(&[ask], panel, None, &|| true).unwrap();
+    let found = evaluate_market(&[ask], panel, None, &|_| true).unwrap();
     let cells = Cells::clone(&found[0]).numbers();
     cells.rows().into_iter().map(|row| row.to_vec()).collect()
 }
@@ -85,6 +86,29 @@ fn a_market_in_parts_gives_what_the_whole_gives() {
     }
 }
 
+/// 45 stocks are six parts of the work, gone through three times: for each of two rankings, one inside the other, and
+/// for what reads them.
+#[test]
+fn an_evaluation_says_how_much_of_it_is_done() {
+    let (_folder, store) = stored(&market("2024-01-02", 5, 45, 7), "done");
+    let panel = Panel::load(&store, Load::default()).unwrap();
+    let expr = tree("CS_RANK(CS_RANK(V)+C)*2");
+    let ask = Ask {
+        expr: &expr,
+        rows: &[4],
+        verdicts: false,
+    };
+    let heard = Mutex::new(Vec::new());
+    let go_on = |done: f64| {
+        heard.lock().unwrap().push((done * 18.0).round() as usize);
+        true
+    };
+    evaluate_market(&[ask], &panel, None, &go_on).unwrap();
+    let mut heard = heard.into_inner().unwrap();
+    heard.sort_unstable();
+    assert_eq!(heard, (0..18).collect::<Vec<_>>());
+}
+
 #[test]
 fn an_evaluation_told_to_stop_gives_no_values() {
     let (_folder, store) = stored(&three(), "stopped");
@@ -95,7 +119,7 @@ fn an_evaluation_told_to_stop_gives_no_values() {
         rows: &[0],
         verdicts: false,
     };
-    let found = evaluate_market(&[ask], &panel, None, &|| false);
+    let found = evaluate_market(&[ask], &panel, None, &|_| false);
     assert!(matches!(found, Err(EvalError::Stopped)));
 }
 
@@ -114,7 +138,7 @@ fn kept_values_are_of_the_data_they_were_computed_from() {
     };
     let close = |store: &Store| {
         let panel = Panel::load(store, Load::default()).unwrap();
-        let found = evaluate_market(&[ask], &panel, Some(&cache), &|| true).unwrap();
+        let found = evaluate_market(&[ask], &panel, Some(&cache), &|_| true).unwrap();
         Cells::clone(&found[0]).numbers()[(0, 0)]
     };
     assert_eq!([close(&before), close(&after), close(&before)], [4.0, 40.0, 4.0]);
@@ -140,7 +164,7 @@ fn weights_and_cash_come_to_the_whole() {
         let strategy = strategy(form);
         let way = Way {
             cache: None,
-            go_on: &|| true,
+            go_on: &|_| true,
         };
         let (section, _) = select(&strategy, &panel, &rows, false, &[], way).unwrap();
         let nobody = vec![false; panel.codes().len()];

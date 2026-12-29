@@ -116,7 +116,7 @@ fn on_days<'p>(
         .codes()
         .binary_search(&panel.codes()[0])
         .expect("one of every stock");
-    let ranked = Rankings::of(&ranking, everyone, &|| true)?;
+    let ranked = Rankings::of(&ranking, everyone, &|_| true)?;
     evaluate_all(lines, panel, &ranked.seed(col..col + 1))
 }
 

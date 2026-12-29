@@ -3,7 +3,7 @@
 use wq_rules::{Board, Exchange};
 use wq_store::Matrix;
 
-use crate::panel::{Delisted, Panel, PanelError};
+use crate::panel::{Delisted, Panel, PanelError, Reader};
 
 /// A panel as an account reads it, day × stock; prices and amounts in yuan, NaN where a stock did not trade.
 pub struct Market<'a> {
@@ -11,14 +11,14 @@ pub struct Market<'a> {
     pub boards: Vec<Board>,
     pub exchanges: Vec<Exchange>,
     pub traded: &'a Matrix<bool>,
-    pub open: &'a Matrix<f64>,
-    pub close: &'a Matrix<f64>,
-    pub amount: &'a Matrix<f64>,
+    pub open: Reader<'a>,
+    pub close: Reader<'a>,
+    pub amount: Reader<'a>,
     /// The back-adjustment factor in force, never NaN.
-    pub factor: &'a Matrix<f64>,
+    pub factor: Reader<'a>,
     /// NaN where the limit is unknown, infinite where there is none.
-    pub limit_up: &'a Matrix<f64>,
-    pub limit_down: &'a Matrix<f64>,
+    pub limit_up: Reader<'a>,
+    pub limit_down: Reader<'a>,
     pub delistings: Vec<Delisted>,
 }
 
@@ -36,12 +36,12 @@ impl<'a> Market<'a> {
                 .map(|name| Exchange::parse(name).ok_or_else(|| unknown("exchange", name)))
                 .collect::<Result<_, _>>()?,
             traded: panel.traded()?,
-            open: panel.raw("open")?,
-            close: panel.raw("close")?,
-            amount: panel.raw("amount")?,
-            factor: panel.factor()?,
-            limit_up: panel.limit_up_price()?,
-            limit_down: panel.limit_down_price()?,
+            open: panel.read_price("open")?,
+            close: panel.read_price("close")?,
+            amount: panel.read_amount()?,
+            factor: panel.read_factor()?,
+            limit_up: panel.read_limit_up()?,
+            limit_down: panel.read_limit_down()?,
             delistings: panel.delistings()?,
         })
     }
@@ -52,7 +52,7 @@ impl<'a> Market<'a> {
     }
 
     /// The prices orders fill at, by an execution's price.
-    pub(super) fn fill_prices(&self, price: &str) -> &'a Matrix<f64> {
-        if price == "close" { self.close } else { self.open }
+    pub(super) fn fill_prices(&self, price: &str) -> &Reader<'a> {
+        if price == "close" { &self.close } else { &self.open }
     }
 }

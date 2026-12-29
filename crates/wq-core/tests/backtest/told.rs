@@ -12,7 +12,7 @@ use crate::common::market::{Grids, grid};
 fn warnings(market: &Market<'_>, ledger: &Ledger, st_known: bool, preclose: f64) -> Vec<Warning> {
     let (rows, cols) = (market.traded.rows(), market.traded.cols());
     let known = Matrix::filled(rows, cols, st_known);
-    account_warnings(market, &known, &Matrix::filled(rows, cols, preclose), ledger)
+    account_warnings(market, &known, &(&Matrix::filled(rows, cols, preclose)).into(), ledger)
 }
 
 /// The first stock bought on day 1 of the grids and held.

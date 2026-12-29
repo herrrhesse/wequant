@@ -10,7 +10,7 @@ use wq_store::Store;
 use self::of_run::explain_run;
 use super::anomalies::anomaly_use;
 use super::data::{day_of, names_of, not_found, open};
-use super::decision::{Asked, Decision, on_day, stock_period_values};
+use super::decision::{Asked, Decision, on_day, stock_period_values, way};
 use super::homes::home;
 use super::panel::finite;
 use super::screen::{Factors, members, passed, role, scored};
@@ -28,8 +28,9 @@ use crate::types::PoolCheckValue;
 /// did.
 pub fn explain(request: ExplainRequest, context: &Context) -> Answer<Explain> {
     let (home, _) = home(context)?;
+    let go_on = |_: f64| context.is_wanted();
     if let Some(run) = &request.run {
-        return explain_run(&home, run, &request);
+        return explain_run(&home, run, &request, way(&go_on));
     }
     let library = library(&home);
     let ExplainRequest { strategy, saved, .. } = request;
@@ -43,7 +44,7 @@ pub fn explain(request: ExplainRequest, context: &Context) -> Answer<Explain> {
     let name = names_of(&home, &store, std::slice::from_ref(&code))?
         .swap_remove(&code)
         .flatten();
-    let found = on_day(&home, &store, &asked, Some(request.date), |decision| {
+    let found = on_day(&home, &store, &asked, Some(request.date), way(&go_on), |decision| {
         explained(decision, &asked, &code, name.as_ref())
     })?;
     found.ok_or_else(|| no_code(&store, &code))
