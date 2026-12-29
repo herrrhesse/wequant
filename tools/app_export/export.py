@@ -61,7 +61,7 @@ def export(
     days up to then, the codes listed by then, their bar ranges and delistings as known then, adjustment events and
     index spans up to then (spans still open end there), index bars and issues up to then. For measuring what keeping
     versions of different days costs (tools.app_export.retention). preclose_sources (code, date, preclose_source)
-    gives derived precloses their source codes where the home's own rule cannot tell (tools.app_merge.preclose).
+    gives derived precloses their source codes where the home's own rule cannot tell.
     The home's published trading calendar goes with it (trading_days.put), and with the whole of its newest version its
     saved strategies and stock pools (library.put, which has the program wq read the copies) and its backtest records
     (runs.put). Returns what was written."""

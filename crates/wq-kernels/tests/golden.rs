@@ -1,9 +1,7 @@
-//! Hand-computed values, from tests/ops/test_golden.py: one stock with a suspended day, masks, cross sections and a
-//! TDX indicator.
+//! Values worked out by hand: one stock with a suspended day, masks, cross sections and a TDX indicator.
 //!
-//! Each value pins a TDX convention independently of the fixtures: windows count bars, STD is the sample deviation,
-//! EMA starts at the first bar, SUM(x, 0) is anchored at the first row, ties go to the latest bar and TS_RANK gives
-//! ties their average rank. The tolerance is the Python test's (relative 1e-12); the fixtures check the bits.
+//! They pin the TDX conventions: windows count bars, STD is the sample deviation, EMA starts at the first bar,
+//! SUM(x, 0) is anchored at the first row, ties go to the latest bar and TS_RANK gives ties their average rank.
 
 use ndarray::{Array2, ArrayView2, array};
 use wq_kernels as k;
@@ -28,7 +26,9 @@ fn same(actual: &Grid, expected: &[f64], rel: f64) {
     }
 }
 
-fn windowed(op: fn(ArrayView2<f64>, i64) -> k::Result, n: i64, x: &[f64]) -> Grid {
+type Windowed = fn(ArrayView2<f64>, i64) -> k::Result;
+
+fn windowed(op: Windowed, n: i64, x: &[f64]) -> Grid {
     op(stock(x).view(), n).unwrap()
 }
 
@@ -58,6 +58,112 @@ fn windows_count_bars_not_rows() {
         1e-12,
     );
     same(&windowed(k::hhvbars, 3, &TIE), &[NAN, NAN, 0.0, NAN, 1.0], 1e-12);
+}
+
+#[test]
+fn the_other_windows() {
+    let two_thirds: f64 = 2.0 / 3.0;
+    let expected: [(Windowed, [f64; 5]); 8] = [
+        (k::wma, [68.0 / 6.0, 68.0 / 6.0, 73.0 / 6.0, 79.0 / 6.0, 77.0 / 6.0]), // (10 + 2 × 11 + 3 × 12) / 6 first
+        (
+            k::stdp,
+            [
+                two_thirds.sqrt(),
+                2f64.sqrt() / 3.0,
+                two_thirds.sqrt(),
+                14f64.sqrt() / 3.0,
+                two_thirds.sqrt(),
+            ],
+        ),
+        (k::avedev, [two_thirds, 4.0 / 9.0, two_thirds, 10.0 / 9.0, two_thirds]),
+        (k::slope, [1.0, 0.0, 0.5, 1.5, -0.5]), // of three bars: half of the last less the first
+        (k::hhv, [12.0, 12.0, 13.0, 14.0, 14.0]),
+        (k::llv, [10.0, 11.0, 11.0, 11.0, 12.0]),
+        (k::hhvbars, [0.0, 1.0, 0.0, 0.0, 1.0]),
+        (k::llvbars, [2.0, 0.0, 1.0, 2.0, 0.0]), // 11 twice: the later one
+    ];
+    for (op, [a, b, c, d, e]) in expected {
+        same(&windowed(op, 3, &X), &[NAN, NAN, a, b, c, NAN, d, e], 1e-12);
+    }
+    same(
+        &windowed(k::hhv, 0, &X),
+        &[10.0, 11.0, 12.0, 12.0, 13.0, NAN, 14.0, 14.0],
+        1e-12,
+    );
+    same(
+        &windowed(k::ref_, 2, &X),
+        &[NAN, NAN, 10.0, 11.0, 12.0, NAN, 11.0, 13.0],
+        1e-12,
+    );
+    let sma = k::sma(stock(&[3.0, 6.0, 9.0]).view(), 3, 1).unwrap(); // (6 + 2 × 3) / 3, then (9 + 2 × 4) / 3
+    same(&sma, &[3.0, 4.0, 17.0 / 3.0], 1e-12);
+}
+
+#[test]
+fn conditions_over_time() {
+    let cond = stock(&[0.0, 1.0, 0.0, NAN, 1.0, 1.0]);
+    same(&k::every(cond.view(), 2).unwrap(), &[NAN, 0.0, 0.0, NAN, 0.0, 1.0], 0.0);
+    same(&k::exist(cond.view(), 2).unwrap(), &[NAN, 1.0, 1.0, NAN, 1.0, 1.0], 0.0);
+    same(
+        &k::barslast(stock(&[0.0, 1.0, 0.0, NAN, 0.0, 1.0]).view()).unwrap(),
+        &[NAN, 0.0, 1.0, NAN, 2.0, 0.0],
+        0.0,
+    );
+    same(
+        &k::barscount(stock(&X).view()),
+        &[1.0, 2.0, 3.0, 4.0, 5.0, NAN, 6.0, 7.0],
+        0.0,
+    );
+    let held = k::valuewhen(
+        stock(&[0.0, 1.0, 0.0, 1.0, NAN, 0.0]).view(),
+        &stock(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
+    );
+    same(&held.unwrap(), &[NAN, 2.0, 2.0, 4.0, NAN, 4.0], 0.0);
+}
+
+/// Cell by cell; a cell without a value on either side has none, nor has a division by zero or the logarithm of 0.
+#[test]
+fn numbers_and_conditions_cell_by_cell() {
+    let (a, b) = (stock(&[1.0, 2.0, 3.0, NAN]), stock(&[2.0, 2.0, 0.0, 1.0]));
+    for (found, expected) in [
+        (k::add(&a, &b), [3.0, 4.0, 3.0]),
+        (k::sub(&a, &b), [-1.0, 0.0, 3.0]),
+        (k::mul(&a, &b), [2.0, 4.0, 0.0]),
+        (k::div(&a, &b), [0.5, 1.0, NAN]),
+        (k::max(&a, &b), [2.0, 2.0, 3.0]),
+        (k::min(&a, &b), [1.0, 2.0, 0.0]),
+        (k::gt(&a, &b), [0.0, 0.0, 1.0]),
+        (k::ge(&a, &b), [0.0, 1.0, 1.0]),
+        (k::lt(&a, &b), [1.0, 0.0, 0.0]),
+        (k::le(&a, &b), [1.0, 1.0, 0.0]),
+        (k::eq(&a, &b), [0.0, 1.0, 0.0]),
+        (k::and(&a, &b), [1.0, 1.0, 0.0]),
+        (k::or(&a, &b), [1.0, 1.0, 1.0]),
+        (k::not(&b), [0.0, 0.0, 1.0]),
+        (k::between(&a, 3.0, 2.0), [0.0, 1.0, 1.0]), // in either order
+    ] {
+        let last = if found.as_ref().unwrap()[[3, 0]].is_nan() {
+            NAN
+        } else {
+            0.0
+        }; // NOT alone reads b, which has one
+        same(&found.unwrap(), &[expected[0], expected[1], expected[2], last], 0.0);
+    }
+    same(&k::abs(&stock(&[-1.5, 0.0, 2.0])).unwrap(), &[1.5, 0.0, 2.0], 0.0);
+    same(
+        &k::ln(&stock(&[1.0, std::f64::consts::E, 0.0, -1.0])).unwrap(),
+        &[0.0, 1.0, NAN, NAN],
+        1e-15,
+    );
+    let grid = array![[1.0, 2.0], [3.0, 4.0]];
+    assert_eq!(
+        k::add(&grid, &array![[10.0, 20.0]]).unwrap(),
+        array![[11.0, 22.0], [13.0, 24.0]]
+    ); // a row on each date
+    assert_eq!(
+        k::add(&grid, &array![[10.0], [20.0]]).unwrap(),
+        array![[11.0, 12.0], [23.0, 24.0]]
+    ); // a column
 }
 
 #[test]
@@ -98,6 +204,17 @@ fn cross_sections() {
     let row = array![[3.0, 1.0, NAN, 3.0, 2.0]];
     same(&k::cs_rank(row.view()), &[3.5, 1.0, NAN, 3.5, 2.0], 1e-12);
     same(&k::cs_pct(row.view()), &[0.875, 0.25, NAN, 0.875, 0.5], 1e-12);
+    same(
+        &k::cs_demean(array![[3.0, 1.0, NAN, 4.0, 0.0]].view()),
+        &[1.0, -1.0, NAN, 2.0, -2.0],
+        1e-12,
+    );
+    let far = 1.5f64.sqrt(); // 2 from the mean, over the root of 8 / 3
+    same(
+        &k::cs_zscore(array![[3.0, 1.0, NAN, 5.0]].view()),
+        &[0.0, -far, NAN, far],
+        1e-12,
+    );
     let single = array![[NAN, 4.0, NAN]];
     same(&k::cs_rank(single.view()), &[NAN, 1.0, NAN], 1e-12);
     same(&k::cs_pct(single.view()), &[NAN, 1.0, NAN], 1e-12);

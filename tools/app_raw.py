@@ -12,11 +12,11 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import re
 from pathlib import Path
 
 import polars as pl
 
-from tools.app_merge.reference import _newest
 from wequant.data.raw import META_COLUMNS, BaoStockRaw
 
 
@@ -34,6 +34,11 @@ def convert(raw_root: Path, out: Path, start: dt.date | None = None, end: dt.dat
     spec = {"days": [d.isoformat() for d in days], "factor_codes": [], "client": _newest(versions)}
     _json(out / "merge.json", spec | {"stop": None, "refill": True})
     return len(days)
+
+
+def _newest(versions: set[str]) -> str:
+    """The highest version, compared number by number."""
+    return max(versions, key=lambda v: [int(n) for n in re.findall(r"[0-9]+", v)])
 
 
 def _days(raw: BaoStockRaw) -> list[dt.date]:

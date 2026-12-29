@@ -1,6 +1,6 @@
 [package]
 name = "wq-rules"
-description = "Exchange trading rules by board and date: price limits, lots, fees and delisting periods, bit for bit the Python wequant.rules."
+description = "Exchange trading rules by board and date: price limits, lots, fees and delisting periods."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,6 +13,3 @@ workspace = true
 
 [dependencies]
 toml = "1.2.3"
-
-[dev-dependencies]
-serde_json = "1.0.157"

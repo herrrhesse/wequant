@@ -1,29 +1,15 @@
-//! Timings of the operators the plan names, on 2500 dates × 5500 stocks: the grids close.npy and volume.npy in
-//! $WQ_BENCH_DIR, which `uv run python -m tools.diff.kernel_bench --out DIR` writes after timing numba on them; else a
-//! synthetic grid of that size. RAYON_NUM_THREADS=1 times one thread.
+//! Timings of the slower operators on made-up grids of 2500 dates × 5500 stocks. RAYON_NUM_THREADS=1 times one thread.
 
 use std::hint::black_box;
-use std::path::Path;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use wq_kernels::{self as k, Grid};
 
-#[path = "../tests/common/npy.rs"]
-mod npy;
-
 const ROWS: usize = 2500;
 const COLS: usize = 5500;
 
-/// The grid name of $WQ_BENCH_DIR, else a synthetic one from seed.
-fn grid(name: &str, seed: u64) -> Grid {
-    match std::env::var_os("WQ_BENCH_DIR") {
-        Some(dir) => npy::read_npy(&Path::new(&dir).join(format!("{name}.npy"))),
-        None => synthetic(seed),
-    }
-}
-
 /// A random walk per stock with a day in thirty suspended, from a fixed xorshift generator.
-fn synthetic(seed: u64) -> Grid {
+fn grid(seed: u64) -> Grid {
     let mut state = seed | 1;
     let mut next = move || {
         state ^= state << 13;
@@ -47,7 +33,7 @@ fn synthetic(seed: u64) -> Grid {
 }
 
 fn operators(c: &mut Criterion) {
-    let (x, y) = (grid("close", 1), grid("volume", 2));
+    let (x, y) = (grid(1), grid(2));
     let mut group = c.benchmark_group(format!("{}x{}", x.nrows(), x.ncols()));
     group.sample_size(10);
     group.bench_function("MA(20)", |b| b.iter(|| k::ma(black_box(x.view()), 20)));

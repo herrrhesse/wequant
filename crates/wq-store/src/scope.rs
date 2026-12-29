@@ -250,6 +250,8 @@ fn is_code(code: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     const CSI300: &str = "000300.SH";
@@ -295,6 +297,58 @@ mod tests {
             layer(csi300, 1),
         ];
         assert_eq!(widen(&held, &list, 5), widened);
+    }
+
+    /// The layers of a version file whose scope key is this JSON and whose first trading day is 2023-12-11.
+    fn read(key: serde_json::Value) -> Result<Vec<Layer>, String> {
+        #[derive(Deserialize)]
+        struct Keys {
+            #[serde(default, deserialize_with = "read_key")]
+            scope: Option<DataScope>,
+        }
+        let keys: Keys = serde_json::from_value(key).unwrap();
+        layers(keys.scope.as_ref(), date::parse_iso("2023-12-11").unwrap())
+    }
+
+    #[test]
+    fn a_scope_key_reads_whole_and_in_order_and_an_empty_or_missing_one_is_every_stock() {
+        let (first, later) = (
+            date::parse_iso("2023-12-11").unwrap(),
+            date::parse_iso("2025-07-01").unwrap(),
+        );
+        let every = [layer(Scope::every_stock(), first)];
+        assert_eq!(read(json!({})).unwrap(), every);
+        for empty in [json!(null), json!({}), json!([]), json!(false), json!(0), json!("")] {
+            assert_eq!(read(json!({ "scope": empty })).unwrap(), every);
+        }
+        let written = json!({"scope": {"layers": [
+            {"all": true, "since": "2025-07-01"},
+            {"indexes": [CSI500, CSI300, CSI500], "stocks": ["600030.SH", "000001.SZ", "600030.SH"], "since": "2023-12-11"},
+        ]}});
+        let found = read(written).unwrap();
+        let older = layer(of(&[CSI300, CSI500], &["000001.SZ", "600030.SH"]), first);
+        assert_eq!(found, [layer(Scope::every_stock(), later), older]);
+        assert_eq!(covers(&found)[..3], [("all", later), (CSI300, first), (CSI500, first)]);
+    }
+
+    #[test]
+    fn a_layer_no_scope_can_be_is_refused_with_what_is_wrong() {
+        for (layer, wrong) in [
+            (
+                json!({"all": true, "indexes": [CSI300]}),
+                "a scope of every stock names no index and no stock",
+            ),
+            (json!({}), "a scope needs every stock, an index or a stock"),
+            (
+                json!({"indexes": [CSI300, "000906.SH"]}),
+                "not an offered index: 000906.SH",
+            ),
+            (json!({"stocks": ["600000", "600000.SH"]}), "not a stock code: 600000"),
+        ] {
+            let mut layer = layer;
+            layer["since"] = json!("2023-12-11");
+            assert_eq!(read(json!({"scope": {"layers": [layer]}})), Err(wrong.to_string()));
+        }
     }
 
     #[test]

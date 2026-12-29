@@ -17,8 +17,8 @@ from unittest import mock
 
 from tests.test_panel import BARS, DAYS, TABLE_ROWS, A, B, C, D, E, bar, commit, issue, security, status_row
 from tools.app_export.fixture import STAMP
-from tools.diff.account_fixtures import DAYS as LEFT_DAYS
-from tools.diff.account_fixtures import LEAVERS, leavers_store
+from tools.diff.leavers import DAYS as LEFT_DAYS
+from tools.diff.leavers import LEAVERS, leavers_store
 from wequant.data.delistings import OVERRIDES
 from wequant.data.store import Store
 from wequant.service import delistings

@@ -1,5 +1,5 @@
-"""The App format exporter: what it writes reads back as the Python panel's values, the committed Rust fixture is what
-it writes today, and its versions follow the protocol crates/wq-store implements (two kept, axis only appended, one
+"""The App format exporter: what it writes reads back as the Python panel's values, and its
+versions follow the protocol crates/wq-store implements (two kept, axis only appended, one
 writer)."""
 
 import datetime as dt
@@ -61,22 +61,6 @@ def test_the_export_reads_back_as_the_python_panel_bit_for_bit(demo):
     limited = np.where(up == appfmt.NA_I32, np.nan, up / 1000.0)
     up_yuan = np.where(state == 1, limited, np.where(state == 2, np.inf, np.nan))
     assert np.array_equal(bits(up_yuan), bits(panel.limit_up_price))
-
-
-def test_the_rust_fixture_is_generated_byte_for_byte_the_same(tmp_path):
-    """The fixture is generated, not committed (D20): two generations write the same bytes, so a cached copy is as
-    good as a new one."""
-    fixture.build(tmp_path / "one")
-    fixture.build(tmp_path / "two")
-
-    def files(root):
-        return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
-
-    one = files(tmp_path / "one")
-    assert one == files(tmp_path / "two")
-    doc = json.loads(one["data/versions/1.json"])
-    assert doc["created_at"] == fixture.STAMP and doc["source"]["code_version"] == fixture.STAMPED
-    assert "readers/" not in "".join(one) and ".lock" not in "".join(one)
 
 
 def test_a_new_version_appends_to_the_code_axis_and_only_two_versions_stay(demo, tmp_path):

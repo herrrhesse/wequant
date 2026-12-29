@@ -1,9 +1,9 @@
-//! TDX-style operators on date × stock grids, the Rust port of the Python `wequant.ops`.
+//! TDX-style operators on date × stock grids.
 //!
 //! A grid has one row per trading day and one column per stock; NaN (and ±inf) means no value. Time-series
 //! operators run over each stock's bars, skipping the days without one, and write their results back to the same
-//! rows; cross-sectional operators run over each date's stocks with a value. Every operator does its arithmetic in
-//! the order the Python version does, so the results are the same bit for bit.
+//! rows; cross-sectional operators run over each date's stocks with a value. A result has the same bits however the
+//! grid lies in memory and however many threads run.
 
 mod arith;
 mod drivers;

@@ -107,19 +107,13 @@ jobs:
         uses: actions/cache@v4
         with:
           path: |
-            crates/wq-core/tests/account-fixtures
             crates/wq-core/tests/evaluate-fixtures
             crates/wq-core/tests/fixtures
             crates/wq-core/tests/frames-fixtures
             crates/wq-core/tests/panel-fixtures
             crates/wq-core/tests/section-fixtures
-            crates/wq-data/tests/fixtures
-            crates/wq-data/tests/merge-fixtures
-            crates/wq-kernels/tests/fixtures
-            crates/wq-rules/tests/fixtures
             crates/wq-service/tests/fixtures
             crates/wq-service/tests/library-fixtures
-            crates/wq-store/tests/fixtures/demo-small
           key: fixtures-${{ runner.os }}-${{ hashFiles('uv.lock', 'tools/**', '!tools/desktop/**', '!tools/tests/**', 'tests/**/*.py', 'wequant/**') }}
       - uses: astral-sh/setup-uv@v6
         with:
@@ -128,8 +122,7 @@ jobs:
       - name: The test fixtures, generated (the cache had none for this key)
         if: steps.fixtures.outputs.cache-hit != 'true'
         run: uv run --frozen python -m tools.fixtures
-      # Prints how many LN cells differ from the fixtures here, for the record.
-      - run: cargo test ${{ matrix.tests }} --no-fail-fast -- --show-output
+      - run: cargo test ${{ matrix.tests }} --no-fail-fast
       - run: cargo test -p wq-source --features real-server
         if: ${{ !matrix.only_tests }}
       - run: cargo test --release -p wq-service --test depth  # the stack the build that ships takes
