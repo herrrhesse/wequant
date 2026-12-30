@@ -51,8 +51,9 @@ pub struct Play<'a> {
 }
 
 impl Play<'_> {
-    /// Plays it as the job of context: the run's record, which is not saved.
-    pub fn record(&self, context: &Context) -> Answer<Record> {
+    /// Plays it as the job of context: the run's record, which is not saved. Then is the job's stage once every day is
+    /// played, as a large record takes seconds.
+    pub fn record(&self, context: &Context, then: Option<&str>) -> Answer<Record> {
         let progress = &context.progress;
         let told = Mutex::new(-STEP);
         // called from several threads, whose steps may come out of order
@@ -80,9 +81,14 @@ impl Play<'_> {
             let params = params.map(|(name, value)| (name.to_string(), Some(value)));
             let done = SIGNALS + (1.0 - SIGNALS) * at.done as f64 / at.total as f64;
             progress.report("backtest", done, Params::from(params));
+            if let Some(then) = then.filter(|_| at.done == at.total) {
+                progress.report(then, 1.0, Params::new());
+            }
             progress.check().is_ok()
         };
-        self.with(way, |ready| Ok(self.recorded(ready, ready.whole(&mut heard)?, context)))?
+        let record = self.with(way, |ready| Ok(self.recorded(ready, ready.whole(&mut heard)?, context)))??;
+        progress.check()?;
+        Ok(record)
     }
 
     /// answer of the backtest, ready to be played.

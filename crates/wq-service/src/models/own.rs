@@ -47,13 +47,13 @@ pub struct OwnFile {
 pub enum OwnRule {
     /// A file lacks a required column: nothing can be imported.
     MissingColumns,
-    /// The code, the date or a number does not read.
+    /// The code, the date or a number does not read, or a price is not above zero.
     Unreadable,
     /// The code is no A-share's: an index, a fund, a B-share.
     NotAStock,
     /// An earlier row has the same code and date.
     Duplicate,
-    /// The four prices contradict each other, or one is not above zero.
+    /// The four prices contradict each other.
     PriceOrder,
     /// A price has more than two decimals: it may be an adjusted one.
     PriceDecimals,
@@ -109,6 +109,10 @@ pub enum OwnCaveatKind {
     Beijing,
     /// Stocks listed later do not come by themselves.
     NewStocks,
+    /// Days without a row between a stock's first bar and its last one: taken for suspended.
+    MissingRows,
+    /// The longest time no stock has a row in, longer than any holiday.
+    Gap,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -132,7 +136,7 @@ pub struct OwnCheck {
     pub files: Vec<OwnFile>,
     /// The rows of daily bars, those not imported among them.
     pub rows: i64,
-    /// The rows that say a stock was suspended (tradestatus 0, or no volume).
+    /// The rows of a day without trading (tradestatus 0, or no volume): they give no bar.
     pub suspended: i64,
     pub codes: i64,
     pub days: i64,

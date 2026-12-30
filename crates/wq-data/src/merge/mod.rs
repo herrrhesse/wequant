@@ -20,6 +20,7 @@ mod late;
 mod limit;
 pub(crate) mod members;
 pub(crate) mod names;
+pub(crate) mod own;
 mod preclose;
 mod rederive;
 mod refill;
@@ -52,27 +53,34 @@ use crate::derive::inputs::{issue_cells, listed};
 use crate::derive::overrides::Loaded;
 use crate::{Derived, Inputs, derive};
 use audit::{STATE, Version};
-use factors::{Around, Factors, Published};
-use grid::{Cells as _, Grids, Onto};
-use issues::{day, issue};
+pub(crate) use factors::Factors;
+use factors::{Around, Published};
+use grid::{Cells as _, Onto};
+use issues::day;
+pub(crate) use issues::issue;
+use own::Seam;
 use scope::Kept;
 use securities::Spans;
 
 pub use ahead::{Ahead, ahead};
 pub(crate) use codes::{from_baostock, is_beijing, to_baostock};
+pub(crate) use detect::paid;
 pub use error::{MergeError, Result, Stop};
 pub(crate) use factors::check_factors;
 pub use flags::{Check, KINDS};
+pub(crate) use grid::Grids;
 pub use histories::{Histories, HistoryInput, first_stocks};
 pub(crate) use history::{FIELDS as HISTORY_FIELDS, check_history};
 pub(crate) use indexes::FIELDS as INDEX_FIELDS;
 pub use joining::joining_since;
 pub use late::{Gaps, Late, gaps};
 pub use members::{MEMBERS_SINCE, days_to_ask};
+pub use own::own_until;
 pub use rederive::{is_current, rederive};
 pub use refill::Refill;
 pub use scope::Wanted;
 pub use shares::{Share, is_held, shares};
+pub(crate) use snapshot::Bar;
 pub use snapshot::Day;
 
 /// The raw answers a merge reads, as wq-source gives them.
@@ -140,7 +148,15 @@ pub fn plan(store: &Store, mut raw: RawInput, params: &Params) -> Result<Plan> {
     let mut base = Base::of(store)?;
     let members = member_spans(store, &base.issues, raw, (&days, &source))?;
     let last_day = *days.last().expect("days to merge");
-    let kept = Kept::of(store, &members.spans, last_day)?;
+    let published = Published {
+        own: &raw.factors,
+        daily: &raw.daily_factors,
+    };
+    let mut seam = Seam::of(store)?;
+    if let Some(seam) = &mut seam {
+        seam.compare(&days, &snapshots, published)?;
+    }
+    let kept = Kept::of(store, &members.spans, last_day, seam.as_ref())?;
     snapshots.iter_mut().for_each(|snapshot| kept.cut(snapshot));
     let (calendar, moved) = days::merged(store.calendar(), &days);
     let rows: Vec<usize> = days
@@ -181,20 +197,24 @@ pub fn plan(store: &Store, mut raw: RawInput, params: &Params) -> Result<Plan> {
     let (mut securities, removed) = securities::securities(base_securities, &axis, &spans, &calendar, &source);
     record.extend(removed);
     let bar_rows: Vec<Vec<usize>> = (0..axis.len()).map(|col| grids.bar_rows(col).collect()).collect();
+    let own = seam
+        .as_ref()
+        .map(|seam| seam.ends(&axis, &calendar, &bar_rows))
+        .unwrap_or_default();
     let around = Around {
         axis: &axis,
         spans: &spans,
         calendar: &calendar,
         bar_rows: &bar_rows,
+        own: &own,
     };
     let base_factors = stored_factors(store, axis.len())?;
-    let published = Published {
-        own: &raw.factors,
-        daily: &raw.daily_factors,
-    };
     let factor_codes: Vec<String> = params.factor_codes.iter().filter(|c| kept.has(c)).cloned().collect();
     let (factors, factor_issues) = factors::merge(&base_factors, published, &factor_codes, &around, last_day, &source)?;
     record.extend(factor_issues);
+    if let Some(seam) = &seam {
+        record.extend(seam.issues(store, &source)?);
+    }
     if let Some(basic) = &raw.stock_basic {
         record.extend(names::apply(&mut securities, &axis, basic, last_day, &source));
     }
@@ -269,6 +289,7 @@ impl Written<'_> {
 pub(crate) struct Base {
     pub id: u64,
     pub issues: Vec<Issue>,
+    pub own_until: Option<i32>,
 }
 
 impl Base {
@@ -276,6 +297,7 @@ impl Base {
         Ok(Base {
             id: store.id(),
             issues: store.issues()?,
+            own_until: own_until(store.doc()),
         })
     }
 
@@ -284,6 +306,7 @@ impl Base {
         Base {
             id: 0,
             issues: Vec::new(),
+            own_until: None,
         }
     }
 }
@@ -312,8 +335,9 @@ pub(crate) fn conclude(
     mut record: Vec<Issue>,
     written: Written,
     source: Option<&str>,
-    (reason, meta): (Reason, serde_json::Value),
+    (reason, mut meta): (Reason, serde_json::Value),
 ) -> Result<Plan> {
+    own::carry(&mut meta, base.own_until);
     let Merged {
         calendar,
         axis,
@@ -567,6 +591,9 @@ fn clear_early(
     let mut issues = Vec::new();
     for (col, code) in axis.iter().enumerate() {
         let first = spans[col].map(|(first, _)| first);
+        if first.is_none() && is_beijing(code) {
+            continue;
+        }
         for (row, &day) in calendar.iter().enumerate().take(first.unwrap_or(calendar.len())) {
             let Some(tradestatus) = grids.status(row, col) else {
                 continue;

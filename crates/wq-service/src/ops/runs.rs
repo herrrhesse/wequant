@@ -352,6 +352,7 @@ impl Around {
             end: about.end,
             strategy_hash: run.strategy_hash.clone(),
             saved_as: self.saved.saved_as(&run.strategy_hash),
+            cash: run.cash,
             total_return: headline("total_return"),
             annual_return: headline("annual_return"),
             sharpe: headline("sharpe"),

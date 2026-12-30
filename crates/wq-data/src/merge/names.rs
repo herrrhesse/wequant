@@ -14,6 +14,7 @@ use super::codes::from_baostock;
 use super::factors::ex_date;
 use super::flags::{self, Check};
 use super::issues::{issue, quoted};
+use super::own;
 
 /// query_stock_basic's fields.
 pub const FIELDS: [&str; 6] = ["code", "code_name", "ipoDate", "outDate", "type", "status"];
@@ -63,6 +64,11 @@ pub fn apply(
         };
         if !row[1].is_empty() {
             security.name = Some(row[1].clone());
+        }
+        if own::is_own(security) {
+            security.list_date = security.list_date.take().or(list_date); // the user's own stays
+            security.delist_date = security.delist_date.take().or(delist_date);
+            continue;
         }
         (security.list_date, security.delist_date) = (list_date, delist_date);
     }

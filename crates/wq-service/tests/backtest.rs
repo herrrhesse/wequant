@@ -4,7 +4,7 @@
 mod common;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -476,11 +476,11 @@ fn a_backtest_and_the_same_again_run_as_jobs() {
     let app = with_jobs(app, "backtest-job-queue");
     let unused = app.0.home.as_ref().unwrap().join(wq_store::relocate::MARK);
     std::fs::write(&unused, "{}").unwrap();
-    let (heard, cancels) = (Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicBool::new(false)));
+    let (heard, cancels) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new("")));
     let (hears, stops, context) = (heard.clone(), cancels.clone(), app.0.clone());
     events::listen(Box::new(move |job| {
         hears.lock().unwrap().push(job.clone());
-        if job.stage == "signals" && stops.load(Ordering::Relaxed) {
+        if job.stage == *stops.lock().unwrap() {
             call(&context, "jobs_cancel", &json!({"id": job.id}));
         }
     }));
@@ -495,17 +495,26 @@ fn a_backtest_and_the_same_again_run_as_jobs() {
         true,
         "{again}"
     );
-    for job in [&backtest, &again] {
+    for (job, last) in [(&backtest, "run_save"), (&again, "run_compare")] {
         let own = heard_to_the_end(&heard, &job["id"]);
         let mut stages: Vec<&str> = own.iter().map(|job| job.stage.as_str()).collect();
         stages.dedup();
-        assert_eq!(stages, ["queued", "start", "signals", "backtest", "done"]);
+        assert_eq!(stages, ["queued", "start", "signals", "backtest", last, "done"]);
         assert!(own.is_sorted_by_key(|job| job.fraction), "{own:?}");
     }
     let kept = std::fs::read(app.run_file(&run["id"])).unwrap();
-    cancels.store(true, Ordering::Relaxed);
+    *cancels.lock().unwrap() = "signals";
     assert_eq!(finished(&app, "runs_rerun", run.clone())["state"], "cancelled");
+    *cancels.lock().unwrap() = "run_save";
+    let other = json!({"strategy": ruled(), "cash": 50_000.0});
+    assert_eq!(finished(&app, "backtest", other)["state"], "cancelled");
     events::stop_listening();
+    let listed = app.ask("runs_list", json!({}));
+    let runs: Vec<_> = list(&listed, "rows")
+        .iter()
+        .map(|run| (&run["id"], &run["cash"]))
+        .collect();
+    assert_eq!(runs, [(&run["id"], &json!(1_000_000.0))]);
     assert_eq!(std::fs::read(app.run_file(&run["id"])).unwrap(), kept);
 }
 

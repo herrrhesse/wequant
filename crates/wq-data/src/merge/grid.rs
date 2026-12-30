@@ -101,6 +101,18 @@ impl Grids {
         }
     }
 
+    /// Grids of a calendar's days and cols columns without a cell filled, for a version.
+    pub fn blank(calendar: &[i32], cols: usize) -> Grids {
+        let rows = &[];
+        let onto = Onto { rows, calendar, cols };
+        let pieces = Pieces {
+            cells: Grids::empty(0, 1),
+            days: &[],
+            places: Vec::new(),
+        };
+        Grids::with(None, onto, pieces).expect("no version to read")
+    }
+
     /// store's grids (None: empty ones) on the version's, with pieces put on them; each field of the pieces' cells goes
     /// as it is put down.
     pub fn with(store: Option<&Store>, onto: Onto, pieces: Pieces) -> wq_store::Result<Grids> {

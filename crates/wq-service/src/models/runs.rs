@@ -101,6 +101,8 @@ pub struct RunRow {
     #[schemars(regex(pattern = r"^[0-9a-f]{16}$"))]
     pub strategy_hash: String,
     pub saved_as: Vec<SavedRef>,
+    /// What it began with, in yuan.
+    pub cash: f64,
     pub total_return: Option<f64>,
     pub annual_return: Option<f64>,
     pub sharpe: Option<f64>,

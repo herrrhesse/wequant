@@ -10,6 +10,7 @@ use wq_store::date::parse_iso;
 use wq_store::scope::{Scope, reach, widen};
 
 use super::error::Result;
+use super::own::first_bars;
 use super::scope::{Wanted, due, owed};
 use super::{check_fields, layers_of, members, to_baostock};
 
@@ -41,10 +42,7 @@ pub fn shares(store: &Store, added: &Scope, basic: &Table, first_of: impl Fn(i32
     check_fields(Some(basic), &BTreeMap::new(), std::iter::empty())?;
     let (calendar, spans) = (store.calendar(), members::stored(store)?);
     let last = calendar[calendar.len() - 1];
-    let mut bars: HashMap<String, i32> = HashMap::new();
-    for stock in store.securities()?.iter().flatten() {
-        bars.extend(parse_iso(&stock.first_date).map(|day| (stock.code.clone(), day)));
-    }
+    let mut bars = first_bars(store)?;
     let dates = basic
         .rows
         .iter()

@@ -5,10 +5,10 @@ use std::collections::{BTreeSet, HashMap};
 
 use wq_source::Table;
 use wq_store::Store;
-use wq_store::date::parse_iso;
 
 use super::codes::{board, from_baostock};
 use super::error::Result;
+use super::own::{Seam, first_bars};
 use super::scope::{Kept, due, owed};
 use super::{Day, Members, RawInput, check_fields, days, joining_since, layers_of, lists, member_spans};
 
@@ -29,20 +29,17 @@ pub fn ahead(store: &Store, raw: &RawInput, days: &[i32]) -> Result<Ahead> {
     let days = days::check(store.calendar(), days)?;
     let last = days[days.len() - 1];
     let Members { spans, before, .. } = member_spans(store, &store.issues()?, raw, (&days, ""))?;
-    let kept = Kept::of(store, &spans, last)?;
-    let securities: HashMap<&str, Option<i32>> = store
-        .securities()?
-        .iter()
-        .flatten()
-        .map(|s| (s.code.as_str(), parse_iso(&s.first_date)))
-        .collect();
-    let stored = |code: &str| securities.contains_key(code);
+    let seam = Seam::of(store)?;
+    let kept = Kept::of(store, &spans, last, seam.as_ref())?;
+    let first_bars = first_bars(store)?;
+    let stored = |code: &str| first_bars.contains_key(code);
     let mut given = codes(raw.histories.values(), 1);
     given.extend(raw.snapshots.values().flat_map(Day::codes).map(str::to_string));
     let events = codes(raw.daily_factors.values(), 0);
     let with_event = events.into_iter().filter(|code| given.contains(code) || stored(code));
     let new = given.iter().filter(|code| !stored(code)).cloned();
-    let factors: BTreeSet<String> = with_event.chain(new).filter(|code| kept.has(code)).collect();
+    let mut factors: BTreeSet<String> = with_event.chain(new).filter(|code| kept.has(code)).collect();
+    factors.extend(seam.iter().flat_map(|seam| seam.with_unknown_events(&given)).cloned());
 
     let (none, layers) = (Table::default(), layers_of(store)?);
     let basic = raw.stock_basic.as_ref().unwrap_or(&none);
@@ -56,7 +53,7 @@ pub fn ahead(store: &Store, raw: &RawInput, days: &[i32]) -> Result<Ahead> {
     }
     let new = first_rows.into_iter();
     let bars: HashMap<&str, i32> = new
-        .chain(securities.iter().filter_map(|(&code, &first)| Some((code, first?))))
+        .chain(first_bars.iter().map(|(code, &first)| (code.as_str(), first)))
         .collect();
     let (calendar, _) = days::merged(store.calendar(), &days);
     Ok(Ahead {

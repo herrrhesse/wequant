@@ -4208,7 +4208,17 @@ export interface OwnCaveat {
   /**
    * What the files lack or the import does another way.
    */
-  what: "factor" | "st" | "name" | "list_date" | "members" | "index_bars" | "beijing" | "new_stocks";
+  what:
+    | "factor"
+    | "st"
+    | "name"
+    | "list_date"
+    | "members"
+    | "index_bars"
+    | "beijing"
+    | "new_stocks"
+    | "missing_rows"
+    | "gap";
   /**
    * What does not work because of it, or works differently, for the user.
    */
@@ -4739,7 +4749,7 @@ export interface OwnCheck {
    */
   rows: number;
   /**
-   * The rows that say a stock was suspended (tradestatus 0, or no volume).
+   * The rows of a day without trading (tradestatus 0, or no volume): they give no bar.
    */
   suspended: number;
   codes: number;
@@ -5592,6 +5602,10 @@ export interface RunRow {
   end: string;
   strategy_hash: string;
   saved_as: SavedRef[];
+  /**
+   * What it began with, in yuan.
+   */
+  cash: number;
   total_return: number | null;
   annual_return: number | null;
   sharpe: number | null;
