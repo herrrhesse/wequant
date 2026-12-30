@@ -38,21 +38,14 @@ import { ImportDialog, PickOne, readForCode } from "./StrategyFiles";
 import type { ImportPreview } from "../../api/types.gen";
 import { askImport, askNewCode, clearOpenedNote, peekOpenedNote, setImported, setOpenedNote, useDragging, useDropTarget, useImportAsk, useNewCodeAsk, useWindowFileDrop, type ImportAsk, type NewCodeAsk } from "../../strategy/fileDrop";
 import { st } from "./text";
-import { LAST, useSave } from "./useSave";
+import { LAST, readLast } from "../../strategy/last";
+import { useSave } from "./useSave";
 
 interface Origin {
   id: string;
   name: string;
   /** The version saved now: a restored older version has the same id but is not it. */
   n: number;
-}
-
-function readLast(): string | null {
-  try {
-    return localStorage.getItem(LAST);
-  } catch {
-    return null;
-  }
 }
 
 export function StrategyPage({ route }: { route: Extract<Route, { page: "strategy" }> }) {

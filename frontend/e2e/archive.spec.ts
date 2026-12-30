@@ -128,7 +128,7 @@ test("选股 and 回测 name an archived strategy a link opens, as archived, and
   await page.reload();
   const chosen = page.getByLabel("策略", { exact: true }).locator("option:checked");
   await expect(chosen).toHaveText(`${s.name}（已归档）`);
-  await expect(page.getByRole("region", { name: "运行记录" }).getByRole("row").filter({ hasText: s.name }).first()).toBeVisible();
+  await expect(page.getByRole("region", { name: "回测记录" }).getByRole("row").filter({ hasText: s.name }).first()).toBeVisible();
   await page.goto(`#/picks?id=${s.id}`);
   await expect(chosen).toHaveText(`${s.name}（已归档）`);
   await archivedFirst(page);

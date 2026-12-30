@@ -62,14 +62,14 @@ fn strategies() -> [(&'static str, &'static str, Value); 2] {
         (
             "demo-momentum",
             "演示：20 日动量前 10",
-            json!({"factors": [{"name": "mom20", "expr": gain}], "top_n": 10}),
+            json!({"factors": [{"name": "20 日动量", "expr": gain}], "top_n": 10}),
         ),
         (
             "demo-csi300",
             "演示：000300 成分里低波动前 5",
             json!({
                 "pool": {"index": "000300.SH", "exclude_st": true},
-                "factors": [{"name": "lowvol", "expr": calm}],
+                "factors": [{"name": "低波动", "expr": calm}],
                 "top_n": 5,
             }),
         ),

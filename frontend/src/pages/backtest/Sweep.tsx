@@ -274,7 +274,7 @@ function Groups({ found, asked, tried, onRun }: { found: SweepResult; asked: Req
   );
   const everywhere = shared(found.rows.filter((r) => r.metrics).map((r) => r.warnings));
   const own = (r: SweepRow) => r.warnings.filter((w) => !everywhere.some((x) => x.w.code === w.code));
-  const specOf = (r: SweepRow) => renamed(r.request!.strategy!, base, found.vary.map((v) => v.at));
+  const specOf = (r: SweepRow) => renamed(r.request!.strategy!, base, vars, vars.map((_, i) => shown(r, i)));
   // The draft holds the strategy; a cost of the backtest is no part of it.
   const drafts = found.vary.some((v) => v.at[0] === "strategy");
   /** A run of the numbers of now is one of the strategy as it is, named as from the form: a saved one's shows its name. */
@@ -388,7 +388,7 @@ function Groups({ found, asked, tried, onRun }: { found: SweepResult; asked: Req
                 <td className="r sweep-do">
                   {r.metrics && r.request && (
                     <>
-                      <button type="button" className="btn sm soft" disabled={begin.isPending} title="单独回测这一组，存进运行记录" onClick={() => void run(r)}>
+                      <button type="button" className="btn sm soft" disabled={begin.isPending} title="单独回测这一组，存进回测记录" onClick={() => void run(r)}>
                         用这组参数回测
                       </button>
                       {drafts && (

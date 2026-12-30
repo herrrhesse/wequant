@@ -230,7 +230,7 @@ test("an export asks where with the save dialog and the op writes there; a close
   const t = ipcTransport(f.tauri);
   f.choose("/home/u/r1.wqrun");
   await t.exportFile("runs_export", { id: "r1" });
-  assert.deepEqual(f.dialogs, [["save", { title: "导出回测存档", defaultPath: "r1.wqrun", filters: [{ name: "WeQuant 回测存档", extensions: ["wqrun"] }] }]]);
+  assert.deepEqual(f.dialogs, [["save", { title: "导出回测记录", defaultPath: "r1.wqrun", filters: [{ name: "WeQuant 回测记录", extensions: ["wqrun"] }] }]]);
   assert.deepEqual(f.invoked, [["op", { name: "runs_export", request: { id: "r1", path: "/home/u/r1.wqrun" } }]]);
   f.choose(null);
   await assert.rejects(t.exportFile("strategy_export", { ids: ["a"] }), (e) => e instanceof Cancelled);

@@ -24,6 +24,7 @@ import { t } from "../../i18n";
 import { useLabels } from "../../labels";
 import { href, type Route } from "../../router";
 import { activeOf, archivedOf, EVERY } from "../../strategy/archived";
+import { lastOr } from "../../strategy/last";
 import { draftGap, readPageDraft } from "../../strategy/pageDraft";
 import { byNewer, countOf, strategyNames, unreadableName, unreadableOf } from "../../strategy/unreadable";
 import { tx } from "../../text";
@@ -57,14 +58,15 @@ export function BacktestPage({ route }: { route: BacktestRoute }) {
   const draftHash = draftCheck.data?.strategy_hash ?? null;
   const rows = runs.data?.rows ?? [];
   const keyOf = (r: Pick<RunRow, "saved_as" | "strategy_hash">): string | null => r.saved_as[0]?.id ?? (draftHash && r.strategy_hash === draftHash ? DRAFT_KEY : null);
-  // The chosen strategy: as opened (?use), else the strategy of the run shown, else of the newest run.
+  // The chosen strategy: as opened (?use), else the strategy of the run shown, else of the newest run; where those are
+  // not saved, the one opened last on 策略.
   // A run asked for that is not among those read (an older one) is asked for by itself, as its result below is: the
   // form would else name another strategy than the result's.
   const listed = route.run ? rows.find((r) => r.id === route.run) : rows[0];
   const older = useCall("runs_show", route.run && !listed && !runs.isPending ? { id: route.run } : null);
   const shownRun = listed ?? older.data;
   const chosen =
-    (route.use === "draft" ? (draft ? DRAFT_KEY : null) : route.use) ?? (shownRun ? keyOf(shownRun) : null) ?? activeOf(list.data)[0]?.id ?? (draft ? DRAFT_KEY : null);
+    (route.use === "draft" ? (draft ? DRAFT_KEY : null) : route.use) ?? (shownRun ? keyOf(shownRun) : null) ?? lastOr(activeOf(list.data)) ?? (draft ? DRAFT_KEY : null);
   // The result shown: the run asked for, else the chosen strategy's latest run.
   const latest = chosen ? rows.find((r) => (chosen === DRAFT_KEY ? !!draftHash && r.strategy_hash === draftHash : r.saved_as.some((x) => x.id === chosen))) : undefined;
   const id = route.run ?? latest?.id ?? null;
@@ -94,7 +96,7 @@ export function BacktestPage({ route }: { route: BacktestRoute }) {
           )}
         </section>
       )}
-      {runs.data && <RunList runs={runs.data} selected={id} cmp={route.cmp} names={names} onTick={() => (ticked.current = true)} />}
+      {runs.data && <RunList runs={runs.data} selected={id} cmp={route.cmp} use={route.use} useOf={(r) => (keyOf(r) ? null : chosen === DRAFT_KEY ? "draft" : chosen)} names={names} onTick={() => (ticked.current = true)} />}
     </main>
   );
 }

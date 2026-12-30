@@ -61,7 +61,7 @@ test.afterEach(({ app }) => {
   rmSync(kept, { recursive: true, force: true });
 });
 
-const records = (page: Page) => page.getByRole("region", { name: "运行记录" });
+const records = (page: Page) => page.getByRole("region", { name: "回测记录" });
 const rows = (page: Page) => records(page).locator("tbody tr");
 const listOf = async (page: Page, app: App) => (await (await page.request.post(`${app.url}api/runs_list`, { data: {} })).json()) as { rows: { id: string }[] };
 const rowsById = (list: { rows: { id: string }[] }) => list.rows.map((r) => r.id);
@@ -562,7 +562,7 @@ test("保留, 导出, 删除 and 导入: a kept record is not deleted, a deleted
   expect(asked.filter((a) => a.includes(newest!) && !a.startsWith("runs_delete"))).toEqual([]);
 
   await choose.setInputFiles({ name: file, mimeType: "application/octet-stream", buffer: whole });
-  await expect(said).toHaveText("已导入回测存档");
+  await expect(said).toHaveText("已导入回测记录");
   await expect(rows(page)).toHaveCount(2);
   await expect(page).toHaveURL(new RegExp(`run=${newest}`));
   expect(whole.equals(readFileSync(join(app.data, "runs", file)))).toBe(true);
@@ -586,24 +586,24 @@ test("存储: over the limit it is said by how much and what will go, at once wh
   const total = bytes(newest!) + bytes(older!);
   await page.goto(`${app.url}#/data`);
   const card = page.getByRole("region", { name: "存储", exact: true });
-  const over = card.getByRole("note", { name: "回测存档的清理" });
+  const over = card.getByRole("note", { name: "回测记录的清理" });
   const limit = async (n: number) => {
-    await card.getByLabel("回测存档上限").fill(String(n / 2 ** 30));
-    await card.getByLabel("回测存档上限").press("Enter");
+    await card.getByLabel("回测记录上限").fill(String(n / 2 ** 30));
+    await card.getByLabel("回测记录上限").press("Enter");
   };
-  await expect(card).toContainText("回测存档上限");
+  await expect(card).toContainText("回测记录上限");
   await expect(card.locator(".swatch").first()).toBeVisible();
   await expect(over).toHaveCount(0);
   await limit(total - 10 * 1024);
-  await expect(over).toHaveText("回测存档超过上限 10 KB，下次保存回测时会从最旧的删起，保留的不删。");
+  await expect(over).toHaveText("回测记录超过上限 10 KB，下次保存回测时会从最旧的删起，保留的不删。");
   expect(files(app.data)).toHaveLength(2);
   // The older one goes, and the newer one, kept, is over the limit by itself.
   await page.request.post(`${app.url}api/runs_pin`, { data: { id: newest, pinned: true } });
   await limit(bytes(newest!) - 20 * 1024);
-  await expect(over).toHaveText(/^回测存档超过上限 \d+ KB，下次保存回测时会从最旧的删起。保留的和读不出来的不会自动删，删完其他的还会超过；可以提高上限、取消几条保留，或者删掉坏了的记录。$/);
+  await expect(over).toHaveText(/^回测记录超过上限 \d+ KB，下次保存回测时会从最旧的删起。保留的和读不出来的不会自动删，删完其他的还会超过；可以提高上限、取消几条保留，或者删掉坏了的记录。$/);
   await card.getByRole("button", { name: /^清理可清理的部分/ }).click();
-  await expect(card.getByRole("status")).toContainText("1 个回测存档");
-  await expect(over).toHaveText("回测存档超过上限 20 KB。剩下的都是保留的和读不出来的，不会自动删；可以提高上限、取消几条保留，或者删掉坏了的记录。");
+  await expect(card.getByRole("status")).toContainText("1 条回测记录");
+  await expect(over).toHaveText("回测记录超过上限 20 KB。剩下的都是保留的和读不出来的，不会自动删；可以提高上限、取消几条保留，或者删掉坏了的记录。");
   expect(files(app.data)).toEqual([`${newest}.wqrun`]);
 });
 
@@ -613,7 +613,7 @@ test("settings that do not read: no record is cleaned up, said beside 保留 and
   const usage = async () => (await (await page.request.post(`${app.url}api/storage_usage`, { data: {} })).json()) as { runs_kept?: string; free_runs: number };
   await page.goto(`${app.url}#/backtest`);
   await expect(rows(page)).toHaveCount(2);
-  const note = page.getByRole("note", { name: "回测存档的清理" });
+  const note = page.getByRole("note", { name: "回测记录的清理" });
   await expect(note).toHaveCount(0);
   writeFileSync(settings, '{"runs_limit_gb": 0.0001, "pinned_runs": ["');
   await page.reload();
@@ -629,7 +629,7 @@ test("settings that do not read: no record is cleaned up, said beside 保留 and
   await expect(card.getByText(why, { exact: true })).toHaveCount(1);
   await expect(card.getByRole("button", { name: /^清理可清理的部分/ })).toBeVisible();
   expect((await usage()).free_runs).toBe(0);
-  const limit = card.getByLabel("回测存档上限");
+  const limit = card.getByLabel("回测记录上限");
   await expect(limit).toHaveValue("2");
   await limit.click();
   await limit.press("Tab");

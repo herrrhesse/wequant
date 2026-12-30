@@ -43,15 +43,15 @@ export interface Tauri {
 }
 
 const WQVER = { name: "WeQuant 数据版本", extensions: ["wqver"] };
-const WQRUN = { name: "WeQuant 回测存档", extensions: ["wqrun"] };
+const WQRUN = { name: "WeQuant 回测记录", extensions: ["wqrun"] };
 /** The dialog of each file op: its title and the files it shows. */
 const DIALOGS: Record<ExportOp | ImportOp, { title: string; filter: Filter }> = {
   data_export: { title: "导出数据版本", filter: WQVER },
-  runs_export: { title: "导出回测存档", filter: WQRUN },
+  runs_export: { title: "导出回测记录", filter: WQRUN },
   runs_table_export: { title: "导出表格", filter: { name: "CSV 表格", extensions: ["csv"] } },
   strategy_export: { title: "导出策略", filter: { name: "策略文件", extensions: ["json"] } },
   data_import: { title: "导入数据版本", filter: WQVER },
-  runs_import: { title: "导入回测存档", filter: WQRUN },
+  runs_import: { title: "导入回测记录", filter: WQRUN },
 };
 
 /** The file name the save dialog suggests, after the backend's own (wequant/service/transfer.py, strategy_files.py).

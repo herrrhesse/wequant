@@ -153,7 +153,7 @@ test("存储: what is wrong in settings.json is said in wq-service's words; the 
   const lines = card.getByRole("note", { name: "设置的问题" }).locator("span");
   const unknown = "settings.json 里的“later”不是设置项，没有用到；保存设置时会原样留着";
   await expect(lines).toHaveText([unknown, /^回测..上限（runs_limit_gb）不是大于 0 的数，现在按 2 GB 算，也不清理回测..：请重新设置上限$/]);
-  const limit = card.getByLabel("回测存档上限");
+  const limit = card.getByLabel("回测记录上限");
   await expect(limit).toHaveValue("2");
   await limit.fill("2");
   await limit.press("Tab");
@@ -178,7 +178,7 @@ test("交易日历: one that does not read is said on the data page; where 调�
   const { rows } = (await (await request.post("api/data_securities", { data: { query: "60", limit: 1 } })).json()) as { rows: { code: string }[] };
   await page.goto("#/strategy?new=1");
   await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();
-  await page.getByRole("button", { name: /自定义公式/ }).click();
+  await page.getByRole("button", { name: /公式条件/ }).click();
   const row = page.locator(".cond").filter({ has: page.getByLabel("公式", { exact: true }) });
   await row.getByLabel("公式", { exact: true }).fill("M:=MA(C,5);\nXG:C>M;");
   await row.getByRole("button", { name: "展开编辑、帮助和试算" }).click();

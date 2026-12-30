@@ -6,11 +6,9 @@ import type { StrategySpec } from "../../api/types.gen";
 import { href, nowAt } from "../../router";
 import { draftAfterSave } from "../../strategy/draftAfterSave";
 import { changeDraft, dropDraft, writePageDraft, type PageDraft } from "../../strategy/pageDraft";
+import { LAST } from "../../strategy/last";
 import { nameToCopy, nameToSave, shownName } from "../../strategy/savedName";
 import { st } from "./text";
-
-/** The strategy opened last (its id): 策略 opens it again. */
-export const LAST = "wequant.strategy.last";
 
 /** An archived strategy is not the one 策略 opens again. */
 export function forgetLast(id: string) {
