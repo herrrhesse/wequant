@@ -208,26 +208,18 @@ test("App 首次启动: the default folder, not made yet, says it will be made; 
   expect(s.http.filter((op) => op.startsWith("fs_"))).toEqual([]);
 });
 
-test("App 首次启动: the user's own data cannot be imported yet, so that is not there to choose, nor spoken of", async ({ page }) => {
+test("App 首次启动: three sources to choose from; left after several files were chosen, the import asks for them again", async ({ page }) => {
   await open(page);
   const setup = page.getByRole("region", { name: "首次启动" });
-  await expect(setup.locator(".setup-sources:not(.scope-cards)").getByRole("button")).toHaveText([/^用 BaoStock 新建/, /^使用已有的数据/]);
-  await expect(setup).toContainText("可以用 BaoStock 新建，也可以直接用电脑上已有的 WeQuant 数据；");
-  await expect(setup).not.toContainText(/导入(?!一份名单)/);
+  await expect(setup.locator(".setup-sources:not(.scope-cards)").getByRole("button")).toHaveText([/^用 BaoStock 新建/, /^导入自己的数据/, /^使用已有的数据/]);
+  await fakeApp(page, { folders: FOLDERS, dialog: { pick: null }, need: 3 * GB, saved: { step: "import_check", source: "import", import_path: null, home: HOME } });
+  await page.goto("#/setup");
+  await page.reload();
+  const steps = page.getByRole("list", { name: "步骤" }).getByRole("button");
+  await expect(steps).toHaveText([/位置和来源/, /选择文件/, /检查/, /导入/, /准备好了/]);
+  await expect(steps.nth(1)).toHaveAttribute("aria-current", "step");
+  await expect(page.getByRole("button", { name: "检查这些数据" })).toBeDisabled();
 });
-
-for (const step of ["import_folder", "import_check", "import"])
-  for (const data of [false, true])
-    test(`App 首次启动: left at ${step} by a version that offered it, ${data ? "with" : "without"} data: it starts over at the first step`, async ({ page }) => {
-      await fakeApp(page, { folders: data ? { [HOME]: { kind: "app_data" } } : FOLDERS, dialog: { pick: null }, need: 3 * GB, data, saved: { step, source: "import", import_path: "D:\\我的数据", home: HOME } });
-      await page.goto("#/setup");
-      const steps = page.getByRole("list", { name: "步骤" }).getByRole("button");
-      await expect(steps).toHaveText(data ? [/位置和来源/, /准备好了/] : [/位置和来源/, /建最近 3 年/, /补全更早的历史/, /准备好了/]);
-      await expect(steps.first()).toHaveAttribute("aria-current", "step");
-      await expect(page.getByRole("button", { name: data ? /^使用已有的数据/ : /^用 BaoStock 新建/ })).toHaveAttribute("aria-pressed", "true");
-      await expect(page.getByLabel("数据文件夹")).toHaveText(HOME);
-      expect((await seen(page)).http).not.toContain("data_own_check");
-    });
 
 test("App 首次启动: the Python version's data folder cannot be used: the backend's reason, and no 下一步", async ({ page }) => {
   await open(page);

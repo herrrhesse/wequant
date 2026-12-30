@@ -7,7 +7,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { askAgain } from "../../api/again";
 import { useEffect, useRef, useState } from "react";
-import { useOffered } from "../../api/app";
+import { useAppBackend } from "../../api/app";
 import { unread, useCall, useCallMutation } from "../../api/client";
 import type { FolderCheck } from "../../api/folderCheck";
 import { finished, useOwnJob } from "../../api/jobs";
@@ -17,7 +17,8 @@ import { useLabels } from "../../labels";
 import { href } from "../../router";
 import { tx } from "../../text";
 import { DEFAULT_PICK, type Pick, pickOf, scopeOf } from "./Scope";
-import { BuildStep, HistoryStep, ImportCheckStep, ImportFolderStep, ImportStep, ReadyStep, SourceStep } from "./steps";
+import { CheckStep, ChooseStep, ImportStep } from "./OwnData";
+import { BuildStep, HistoryStep, ReadyStep, SourceStep } from "./steps";
 import type { DataScope } from "../../api/types.gen";
 
 export type Source = "baostock" | "import" | "existing";
@@ -38,7 +39,7 @@ function stepName(step: Step, years: Years): string {
     source: "位置和来源",
     build: `建最近 ${years} 年`,
     history: "补全更早的历史",
-    import_folder: "选择文件夹",
+    import_folder: "选择文件",
     import_check: "检查",
     import: "导入",
     ready: "准备好了",
@@ -48,7 +49,8 @@ function stepName(step: Step, years: Years): string {
 /** folder: the one a link here names for a new build (接着建 on the data page). It only fills in the first step. */
 export function SetupPage({ folder }: { folder: string | null }) {
   const status = useCall("setup_status", {});
-  const imports = useOffered("data_own_check");
+  // The Python version's import takes one folder with files of set names: not by this page.
+  const imports = useAppBackend();
   return (
     <main className="page">
       <LabelsFailed />
@@ -82,7 +84,8 @@ export interface Ctx {
   years: Years;
   backfill: boolean;
   folder: string;
-  importPath: string;
+  /** The user's own files to import, or the one folder they are in. */
+  importPaths: string[];
   /** Which stocks a BaoStock build downloads. */
   pick: Pick;
   /** The build's request: the years and the stocks chosen. */
@@ -107,12 +110,14 @@ function Wizard({ status, named, imports }: { status: SetupStatus; named: string
   const saved = status.setup;
   // Left in the middle of an import that is not offered here: it starts over, as if no source had been chosen.
   const left = saved.source === "import" && !imports;
-  const savedStep = !named && !left && STEPS.includes(saved.step as Step) ? (saved.step as Step) : "source";
+  // Several files chosen are not kept: they are chosen again.
+  const unchosen = saved.step === "import_check" && !saved.import_path;
+  const savedStep = unchosen && !named && !left ? "import_folder" : !named && !left && STEPS.includes(saved.step as Step) ? (saved.step as Step) : "source";
   const [source, setSource] = useState<Source>(named ? "baostock" : ((left ? null : saved.source) ?? (status.has_data ? "existing" : "baostock")));
   const [years, setYears] = useState<Years>(saved.years ?? 3);
   const [backfill, setBackfill] = useState(saved.backfill ?? true);
   const [folder, setFolder] = useState(named ?? saved.home ?? status.home);
-  const [importPath, setImportPath] = useState(saved.import_path ?? "");
+  const [importPaths, setImportPaths] = useState<string[]>(saved.import_path ? [saved.import_path] : []);
   const [step, setStep] = useState<Step>(savedStep);
   const [jobId, setJobId] = useState<number | null>(named ? null : (saved.job_id ?? null));
   const [pick, setPick] = useState<Pick>(DEFAULT_PICK);
@@ -124,13 +129,14 @@ function Wizard({ status, named, imports }: { status: SetupStatus; named: string
   const job = useOwnJob(jobId, null, status.home);
   const cancel = useCallMutation("jobs_cancel");
   const at = Math.max(0, flow.indexOf(step));
-  // After a reload the stocks chosen come back from the build's own request (the backend remembers the job).
+  // After a reload the stocks or files chosen come back from the job's own request (the backend remembers the job).
   const restored = useRef(false);
   useEffect(() => {
     if (restored.current || !job) return;
     restored.current = true;
     const back = job.kind === "data_build" ? pickOf(job.request.scope as DataScope | undefined, job.request.pool_name as string | null | undefined) : null;
     if (back) setPick(back);
+    if (job.kind === "data_own_import") setImportPaths(job.request.paths as string[]);
   }, [job]);
   const looked = useRef<string | null>(null);
   const found = ({ path, kind, years: asked, scope, pool_name }: FolderCheck) => {
@@ -203,7 +209,7 @@ function Wizard({ status, named, imports }: { status: SetupStatus; named: string
 
   // What the user does next takes away what was said of a result that did not read.
   const ctx: Ctx = {
-    status, imports, source, years, backfill, folder, importPath, pick, buildRequest, job, stop, goOn, found, built,
+    status, imports, source, years, backfill, folder, importPaths, pick, buildRequest, job, stop, goOn, found, built,
     switched: (home, before) => setPrevious((kept) => (status.has_data ? before : home === kept ? null : kept)),
     go: (next, patch) => {
       setBuilt(null);
@@ -269,8 +275,8 @@ function Wizard({ status, named, imports }: { status: SetupStatus; named: string
       )}
       {step === "build" && <BuildStep ctx={ctx} back={back} result={(result.data as BuildResult | undefined) ?? null} lost={lost !== null} busy={begin.isPending} />}
       {step === "history" && <HistoryStep ctx={ctx} back={back} />}
-      {step === "import_folder" && <ImportFolderStep ctx={ctx} back={back} setImportPath={setImportPath} />}
-      {step === "import_check" && <ImportCheckStep ctx={ctx} back={back} busy={begin.isPending} />}
+      {step === "import_folder" && <ChooseStep ctx={ctx} back={back} setImportPaths={setImportPaths} />}
+      {step === "import_check" && <CheckStep ctx={ctx} back={back} busy={begin.isPending} />}
       {step === "import" && <ImportStep ctx={ctx} back={back} result={(result.data as OwnImported | undefined) ?? null} />}
       {step === "ready" && <ReadyStep ctx={ctx} back={back} />}
     </section>

@@ -49,6 +49,7 @@ function fake(answer: (command: string, args: Record<string, unknown>) => unknow
       };
     },
     open: async (o) => (dialogs.push(["open", o]), chosen),
+    openMany: async (o) => (dialogs.push(["openMany", o]), chosen === null ? null : chosen.split("|")),
     save: async (o) => (dialogs.push(["save", o]), chosen),
   };
   const emit = (payload: unknown) => [...handlers].forEach((h) => h({ payload }));
@@ -246,6 +247,17 @@ test("an import asks for the file with the open dialog and the op reads its path
   f.choose(null);
   await assert.rejects(t.importFile("runs_import"), (e) => e instanceof Cancelled);
   assert.equal(f.invoked.length, 1);
+});
+
+test("the file dialog for several files gives their paths; a closed one is Cancelled", async () => {
+  const f = fake(() => ({}));
+  const t = ipcTransport(f.tauri);
+  const asked = { title: "选择", filter: { name: "CSV 表格", extensions: ["csv"] } };
+  f.choose("/d/a.csv|/d/b.csv");
+  assert.deepEqual(await t.pickFiles(asked), ["/d/a.csv", "/d/b.csv"]);
+  assert.deepEqual(f.dialogs, [["openMany", { title: "选择", filters: [asked.filter] }]]);
+  f.choose(null);
+  await assert.rejects(t.pickFiles(asked), (e) => e instanceof Cancelled);
 });
 
 test("the folder dialog opens in the folder the page starts from", async () => {
