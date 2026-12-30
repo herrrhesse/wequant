@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use super::*;
 use crate::types::{Date, Loc};
 
-/// A backtest (the fields of a BacktestRequest) with one or two of its numbers varied: played once with each value, with
-/// two of them once with each pair, at most 30 times. No run is archived.
+/// A backtest (the fields of a BacktestRequest) with one or two of its numbers varied: played once with each value, or
+/// with each pair of values of two, at most 30 times. No run is archived.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(transform = crate::schema::ordered::<Self>)]

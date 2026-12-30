@@ -1,5 +1,5 @@
-//! backtest_sweep: a backtest played with several values of one or two of its numbers, to be compared. The data are read
-//! once, no run is archived, and each row is what a backtest of its own comes to.
+//! backtest_sweep: a backtest played with several values of one or two of its numbers, to be compared. The data are
+//! read once, no run is archived, and each row is what a backtest of its own comes to.
 
 use std::path::Path;
 

@@ -6708,8 +6708,8 @@ export interface UnreadableVersion {
   hint: string;
 }
 /**
- * A backtest (the fields of a BacktestRequest) with one or two of its numbers varied: played once with each value, with
- * two of them once with each pair, at most 30 times. No run is archived.
+ * A backtest (the fields of a BacktestRequest) with one or two of its numbers varied: played once with each value, or
+ * with each pair of values of two, at most 30 times. No run is archived.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
  * via the `definition` "SweepRequest".
