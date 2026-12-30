@@ -52,7 +52,7 @@ export function NavChart({ daily, look, selected, onPick, shade, extra }: Props)
     const grids = [
       { outerBoundsMode: "none", left: 56, right: 16, top: 8, height: bench ? 230 : 324 },
       { outerBoundsMode: "none", left: 56, right: 16, top: bench ? 252 : 332, height: bench ? 80 : 0 },
-      { outerBoundsMode: "none", left: 56, right: 16, top: 346, height: 80 },
+      { outerBoundsMode: "none", left: 56, right: 16, top: 346, height: 72 },
     ];
     const x = (i: number) => ({
       type: "category",
