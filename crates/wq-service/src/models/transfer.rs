@@ -47,4 +47,6 @@ pub struct RunImported {
     pub id: String,
     /// False: it was archived here already, with the same content.
     pub added: bool,
+    /// The name it has here now: the one it had here, else the file's; null: neither has one.
+    pub name: Option<String>,
 }

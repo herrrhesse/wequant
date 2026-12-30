@@ -88,6 +88,8 @@ pub struct UnreadableRun {
 #[schemars(transform = crate::schema::ordered::<Self>)]
 pub struct RunRow {
     pub id: String,
+    /// What the user calls it; null: it has no name of its own.
+    pub name: Option<String>,
     pub engine: String,
     pub created_at: String,
     pub code_version: String,
@@ -137,6 +139,8 @@ pub struct RunRequest {
 #[schemars(transform = crate::schema::ordered::<Self>)]
 pub struct RunDetail {
     pub id: String,
+    /// What the user calls it; null: it has no name of its own.
+    pub name: Option<String>,
     pub engine: String,
     pub created_at: String,
     pub code_version: String,

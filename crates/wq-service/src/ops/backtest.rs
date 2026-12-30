@@ -18,7 +18,7 @@ use super::homes::home;
 use super::labels::METRICS;
 use super::market;
 use super::runs::opened::{Opened, order_counts};
-use super::runs::{located, not_saved, report};
+use super::runs::{given_name, located, not_saved, report};
 use super::storage::clean_runs_beside;
 use super::strategies::{library, refused, resolve};
 use crate::Context;
@@ -54,12 +54,15 @@ pub fn backtest(request: BacktestRequest, context: &Context) -> Answer<BacktestR
         at: &at,
     };
     let record = play.record(context, request.save.then_some("run_save"))?;
+    let mut name = None;
     if request.save {
-        warnings.extend(keep(&home, &record, context)?);
+        let (kept, replaced) = keep(&home, &record, given_name(request.name.clone()), context)?;
+        name = kept;
+        warnings.extend(replaced);
     }
     let saved_as = library.saved_as(&record.summary.strategy_hash);
     let run = Opened::of(record);
-    let told = run.and_then(|run| result(&run, &request, saved_as, warnings));
+    let told = run.and_then(|run| result(&run, &request, name, saved_as, warnings));
     told.map_err(|why| located(why, vec![]))
 }
 
@@ -85,6 +88,7 @@ pub fn located_at(mut refusal: ErrorBody, at: &dyn Fn(Vec<Loc>) -> Vec<Loc>) -> 
 fn result(
     run: &Opened,
     request: &BacktestRequest,
+    name: Option<String>,
     saved_as: Vec<SavedRef>,
     mut warnings: Vec<Warning>,
 ) -> Result<BacktestResult, NotRead> {
@@ -94,6 +98,7 @@ fn result(
     Ok(BacktestResult {
         run_id: about.id.clone(),
         saved: request.save,
+        name,
         data_version: made.store_version,
         data_version_name: made.store_version_name.clone().expect("noted when it was played"),
         strategy_hash: run.summary.strategy_hash.clone(),
@@ -112,22 +117,33 @@ fn result(
     })
 }
 
-/// Archives the run. One that is there with the same results stays as it is; one with others is replaced, as the
-/// warning says.
-fn keep(home: &Path, run: &Record, context: &Context) -> Answer<Option<Warning>> {
+/// Archives the run: the name it has then, and the warning where it replaces one with other results. One that is there
+/// with the same results stays as it is, and its name stays in either case: name is for a run that has none.
+fn keep(
+    home: &Path,
+    run: &Record,
+    name: Option<String>,
+    context: &Context,
+) -> Answer<(Option<String>, Option<Warning>)> {
     let (archive, id) = (Archive::new(home), &run.summary.about.id);
-    let replaced = match archive.open(id).and_then(|there| other_results(&there, run)) {
-        Ok(None) => return Ok(None),
-        Ok(replaced) => replaced,
-        Err(NotRead::Unknown(_) | NotRead::Damaged(..)) => None,
+    let there = archive.open(id);
+    let had = there.as_ref().ok().and_then(|there| there.summary.made.name.clone());
+    let is_named = had.is_some();
+    let name = had.or(name);
+    let compared = there.and_then(|there| Ok((other_results(&there, run)?, there)));
+    let (whole, replaced) = match compared {
+        Ok((None, _)) if is_named || name.is_none() => return Ok((name, None)),
+        Ok((None, there)) => (there.whole_named(name.as_deref()), None),
+        Ok((replaced, _)) => (run.whole_named(name.as_deref()), replaced),
+        Err(NotRead::Unknown(_) | NotRead::Damaged(..)) => (run.whole_named(name.as_deref()), None),
         Err(why) => return Err(located(why, vec![])),
     };
-    let whole = run.whole().map_err(|why| located(why, vec![]))?;
+    let whole = whole.map_err(|why| located(why, vec![]))?;
     context.progress.commit()?.until_the_end();
     let saved = archive.save(id, &whole);
     saved.map_err(|why| not_saved(why, |error| not_written(error, vec![])))?;
     clean_runs_beside(home, &archive, id, context);
-    Ok(replaced)
+    Ok((name, replaced))
 }
 
 /// How the results of the run that is there differ from this one's; None where they are the same.
