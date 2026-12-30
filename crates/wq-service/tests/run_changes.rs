@@ -122,7 +122,7 @@ fn an_exported_run_is_imported_as_it_was() {
     assert_eq!(files(&other), before);
 }
 
-/// A rename changes its name and nothing that another part of its record says; with the name taken off again, the file is
+/// A rename changes its name and nothing that another part of its record says; with the name off again, the file is
 /// what it was.
 #[test]
 fn a_run_is_renamed_and_nothing_else_of_it_changes() {
