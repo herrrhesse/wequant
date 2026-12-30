@@ -1,7 +1,7 @@
-// What two runs differ in beyond their numbers (the settings, the sell rules) and what a run is called. Only
+// What two runs differ in beyond their numbers (the settings, the sell rules). Only
 // selection and wording of what the backend returned: no number here is computed (D20/F6).
 import { MODEL_DEFAULTS } from "../api/contract.gen.ts";
-import type { ConditionSpec, ExecutionSpec, RunDetail, SavedRef, SellSpec } from "../api/types.gen";
+import type { ConditionSpec, ExecutionSpec, RunDetail, SellSpec } from "../api/types.gen";
 import { runs } from "../i18n/runs.zh.ts";
 import { formulaOf } from "../strategy/formula.ts";
 import { noVersionName } from "./records.ts";
@@ -112,17 +112,4 @@ export function sellDiff(a: SellSpec | null | undefined, b: SellSpec | null | un
     }
     return [{ name: w.of("strategy_fields", `sell.${field}`), a: sa, b: sb }];
   });
-}
-
-/** How many saved strategies a run's name lists before it counts the rest. */
-const NAMED = 2;
-
-/** A run by the saved strategies with its content: every one, since nothing records which of them started it (none
- * is guessed); past two, the rest counted. 未保存的策略 when none of them is saved (or kept) any more. */
-export function runName(saved: SavedRef[], names: Map<string, string>): string {
-  const all = [...new Set(saved.map((s) => s.id))].flatMap((id) => (names.has(id) ? [names.get(id)!] : []));
-  if (!all.length) return "未保存的策略";
-  if (all.length === 1) return all[0]!;
-  const shown = all.slice(0, NAMED).join("、");
-  return all.length > NAMED ? `${shown} 等 ${all.length} 个（内容相同）` : `${shown}（内容相同）`;
 }

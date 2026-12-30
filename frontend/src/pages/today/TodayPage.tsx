@@ -18,7 +18,7 @@ import { stopsBuying } from "../../strategy/market";
 import { cnDate, tx, weekday } from "../../text";
 import { pct, tone } from "../../format";
 import { st } from "../strategy/text";
-import { runName } from "../../runs/compare";
+import { runName } from "../../runs/names";
 import { unreadableRuns } from "../../runs/records";
 import { activeOf, EVERY } from "../../strategy/archived";
 import { byNewer, strategyNames, unreadableName, unreadableOf } from "../../strategy/unreadable";
@@ -270,7 +270,7 @@ function RecentRuns() {
           {runs.data.rows.map((r) => {
             return (
               <a key={r.id} className="line" href={href.backtest({ run: r.id })}>
-                <span className="b ellipsis">{runName(r.saved_as, names)}</span>
+                <span className="b ellipsis">{runName(r, names)}</span>
                 <span className="sub small">{tt.runs.span(r.start, r.end)}</span>
                 <span className={`num r b ${r.annual_return === null ? "" : r.annual_return >= 0 ? "up" : "down"}`}>{pct(r.annual_return, 1, true)}</span>
                 <span className="num r">{pct(r.max_drawdown, 1)}</span>

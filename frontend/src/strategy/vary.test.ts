@@ -42,6 +42,21 @@ test("a value goes out in the backend's unit, and comes back as typed", () => {
   for (const [v, x] of [[amount, 0.7], [top, 35], [stop, 7.5]] as const) assert.equal(v.toShown(v.toBackend(x)), x);
 });
 
+test("a value is said in few words, as a backtest is named by it", () => {
+  const say = (key: string, v: number | null) => variables({ ...spec, factors: [{ name: "a：b（c）", expr: "close" }, { name: "d", expr: "open" }] } as unknown as StrategySpec, { slippage_bps: 5 }).find((x) => x.key === key)!.say(v);
+  assert.equal(say("strategy.top_n", 10), "持有 10 只");
+  assert.equal(say("strategy.top_n", null), "持有 不设");
+  assert.equal(say("strategy.every", 2), "调仓间隔 2 周");
+  assert.equal(say("strategy.sell.stop_loss", 7.5), "止损 7.5%");
+  assert.equal(say("strategy.sell.max_hold_days", 20), "持满卖出 20 个交易日");
+  assert.equal(say("strategy.hold_rank", 15), "已持有的在前几名就继续持有 15");
+  assert.equal(say("execution.slippage_bps", 10), "滑点万分之 10");
+  assert.equal(say("strategy.filters.0", 0.5), "20 日平均成交额大于 0.5亿元"); // the condition's own words
+  assert.equal(say("strategy.filters.1.conditions.0", 20), "强势 20%");
+  assert.equal(say("strategy.filters.2.expr.3", 90), "条件“价格”里的第 2 个数 90");
+  assert.equal(say("strategy.factors.0.weight", 2), "因子“a：b（c）”的权重 2"); // the user's words stay whole
+});
+
 test("the values typed: separated by anything usual; 不设 where the number can be left out; what is wrong is said", () => {
   const whole = { whole: true, optional: true };
   assert.deepEqual(readValues("5，10 20、不设", whole), { values: [5, 10, 20, null], wrong: null });
