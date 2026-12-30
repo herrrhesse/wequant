@@ -246,8 +246,8 @@ strategies/ 和 pools/ 是用户文件，不属于任何版本，清理和校验
 **接上 BaoStock 的新数据**（`wq_data::merge::own`）。更新时，每只自备的股票在自己的最后一根 bar 上接：
 
 - BaoStock 以后的因子都乘上同一个数：用户在那根 bar 上的因子除以 BaoStock 在同一天的因子。所以接缝前后的复权价涨跌幅，和一直用同一份因子的一样；用户那一段的 bar 和因子一个都不改。最后一根 bar 之后才有的除权（停牌期间的）记在复牌那天。
-- 不接的有三种：北京的股票（`beijing`），没有复权因子的（`no_factor`），BaoStock 第一根新 bar 的昨收和用户最后的收盘价对不上的（`price`）。它们停在最后一根 bar，各记一行 `own_not_joined`，以后的更新也不再加它们。
-- 一只都接不上时，更新停下，什么都不写：全都没有因子的，连接 BaoStock 之前就停。
+- 不接的有四种：北京的股票（`beijing`），BaoStock 不认识的（`not_found`：股票名单里没有，新的日子里也没有行），没有复权因子的（`no_factor`），BaoStock 第一根新 bar 的昨收和用户最后的收盘价对不上的（`price`）。它们停在最后一根 bar，各记一行 `own_not_joined`，以后的更新也不再加它们。它们只是没有后面的数据，不是退市：没有退市日期的，`delisting` 的 `kind` 是 `suspension`，回测里照旧持有，按最后的收盘价算。
+- 一只都接不上时，更新停下，什么都不写：全都没有因子或者都是北京的，连接 BaoStock 之前就停。
 - 自备数据不能补历史（`data_backfill` 答 `own_data`），也不能按指数扩大范围，因为接缝以前没有成分名单；可以加沪深全部或一份名单，加进来的股票从版本第一天补起，自备的股票仍然不变。
 - 指数日线在第一次更新时补齐整段；成分名单从接缝以后才有。
 
@@ -430,7 +430,7 @@ strategies/ 和 pools/ 是用户文件，不属于任何版本，清理和校验
 `meta/securities` 每项的 `delisting`：这只股票还没离开市场时（没有退市日期，数据也一直到日历最后一天）是 null；离开了是 `{"kind", "by", "evidence", "source"}`：
 
 - `kind` 是 `forced`、`merger`、`suspension`、`unknown` 之一，`by` 是 `rule`（按规则）或 `override`（按覆盖文件）。`evidence`（依据）和 `source`（依据从哪来）只在 `by` 为 `override` 时有值。
-- 规则和 Python 的 `wequant.data.delistings.classify` 相同：覆盖文件里有这只股票就用它的类型；否则正式日期显示仍在上市的是 `suspension`；名称里有“退”或最后收盘低于面值的是 `forced`；有名称的正式退市是 `merger`；其余是 `unknown`。导出器用 Python 的 classify 算，两边逐只相同。
+- 规则和 Python 的 `wequant.data.delistings.classify` 相同：覆盖文件里有这只股票就用它的类型；否则正式日期显示仍在上市的是 `suspension`，没有退市日期、又没有接上 BaoStock 新数据的自备股票（`own_not_joined`）也是；名称里有“退”或最后收盘低于面值的是 `forced`；有名称的正式退市是 `merger`；其余是 `unknown`。导出器用 Python 的 classify 算，两边逐只相同。
 
 覆盖文件是数据目录下的 `overrides/delisting.toml`，格式和 Python 版的相同：每只股票一节，写 `kind`（`forced`、`merger`、`suspension` 之一）、`evidence` 和 `source`。它由用户维护，不属于任何版本；导出器把 Python 数据目录里的这个文件一起复制过来。
 
@@ -620,7 +620,7 @@ Python 版更新一次提交两个版本（合并，再查一遍涨跌停价）�
 | `factor_unusable` | notice | adjustment | 保留已存的值，什么都没算错；如果因此漏了除权，`event_missing` 会另外记下 |
 | `code_malformed` | none | 无 | 不是沪深股票的行（代码读不出，或是 B 股、基金），不碰任何股票的格子，同 `invalid_member_code` |
 | `turn_malformed` | none | 无 | 换手率还不是回测会读的字段 |
-| `own_not_joined` | none | 无 | 自备的股票没有接上 BaoStock 的新数据，停在自备数据的最后一天；存下的格子都没有错。`detail` 的 `reason` 是 `beijing`、`no_factor` 或 `price` |
+| `own_not_joined` | none | 无 | 自备的股票没有接上 BaoStock 的新数据，停在自备数据的最后一天；存下的格子都没有错。`detail` 的 `reason` 是 `beijing`、`not_found`、`no_factor` 或 `price` |
 
 wq-data 的测试保证合并能记的每一种都有级别；wq-store 的测试把这张表和 `issue_kinds::APP_ISSUE_KINDS` 逐项核对，改级别或类别要两边一起改。不认识的 kind 级别未知，按 error 级算（比如更新的 WeQuant 写的种类）。
 

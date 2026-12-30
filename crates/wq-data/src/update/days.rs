@@ -95,6 +95,11 @@ impl Update<'_> {
             None => self.published(due)?,
             Some(histories) => reached(histories, due),
         };
+        if there == 0
+            && let Some(mut seam) = Seam::of(&store)?
+        {
+            seam.look_up(&self.basic()?, &[])?; // waiting for stocks BaoStock does not know has no end
+        }
         self.outcome.waiting = due.get(there).copied();
         costs.days = there;
         let rows = Rows {

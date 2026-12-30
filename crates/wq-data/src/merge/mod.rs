@@ -49,7 +49,7 @@ use wq_store::scope::{DataScope, Layer, held};
 use wq_store::version::Reason;
 use wq_store::{Matrix, Security, Store, TableData, VersionMeta, Writer, sha256_hex};
 
-use crate::derive::inputs::{issue_cells, listed};
+use crate::derive::inputs::{issue_cells, listed, not_joined};
 use crate::derive::overrides::Loaded;
 use crate::{Derived, Inputs, derive};
 use audit::{STATE, Version};
@@ -154,6 +154,9 @@ pub fn plan(store: &Store, mut raw: RawInput, params: &Params) -> Result<Plan> {
     };
     let mut seam = Seam::of(store)?;
     if let Some(seam) = &mut seam {
+        if let Some(basic) = &raw.stock_basic {
+            seam.look_up(basic, &snapshots)?;
+        }
         seam.compare(&days, &snapshots, published)?;
     }
     let kept = Kept::of(store, &members.spans, last_day, seam.as_ref())?;
@@ -860,6 +863,7 @@ fn derived(
         st: take(&mut grids.st),
         dropped,
         voided: Vec::new(),
+        not_joined: not_joined(axis, issues),
         overrides: overrides.columns(axis),
     };
     let mut out = derive(&inputs);

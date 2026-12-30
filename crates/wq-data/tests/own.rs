@@ -418,14 +418,17 @@ fn baostock_s_days_go_on_from_the_user_s_without_a_jump_whatever_the_factors_cou
     }
 }
 
-/// 600010.SH has no factor; 600020.SH has another price on its last day, as adjusted ones are.
+/// 600010.SH has no factor; 600020.SH has another price on its last day, as adjusted ones are; BaoStock does not know
+/// 600998.SH.
 #[test]
 fn a_stock_that_does_not_go_on_ends_with_the_user_s_data_and_a_row_says_why() {
     let exchange = splitting();
     let home = Home::empty(&exchange.market);
     let mut text = own_file(&exchange.market, LAST, &[("600000.SH", 7.0), ("600010.SH", 0.0)]);
     for &day in &exchange.market.days[..=LAST] {
-        text += &format!("600020.SH,{},3,3,3,3,100,300,1\n", iso(day));
+        for code in ["600020.SH", "600998.SH"] {
+            text += &format!("{code},{},3,3,3,3,100,300,1\n", iso(day));
+        }
     }
     let files = Folder::of("some-off", &[("a.csv", text.as_bytes())]);
     let paths = std::slice::from_ref(&files.0);
@@ -452,7 +455,8 @@ fn a_stock_that_does_not_go_on_ends_with_the_user_s_data_and_a_row_says_why() {
             why,
             [
                 ("600010.SH", r#"{"reason": "no_factor"}"#),
-                ("600020.SH", r#"{"reason": "price"}"#)
+                ("600020.SH", r#"{"reason": "price"}"#),
+                ("600998.SH", r#"{"reason": "not_found"}"#)
             ]
             .into()
         );
@@ -488,6 +492,19 @@ fn an_update_that_no_stock_goes_on_with_is_refused_and_changes_nothing() {
     assert_eq!(
         stop(exchange.update_for(&home, DAYS - 1, Arc::default())),
         Stop::NotJoined { stocks: 1 }
+    );
+    assert_eq!(home.store().id(), 1);
+
+    let unknown = Folder::of(
+        "unknown",
+        &[("a.csv", days.replace("600020.SH", "600998.SH").as_bytes())],
+    );
+    let home = Home::empty(&exchange.market);
+    let paths = std::slice::from_ref(&unknown.0);
+    own::import(&home.root, paths, exchange.evening(LAST), Arc::<Listener>::default()).unwrap();
+    assert_eq!(
+        stop(exchange.update_for(&home, DAYS - 1, Arc::default())),
+        Stop::NoFactors
     );
     assert_eq!(home.store().id(), 1);
 }

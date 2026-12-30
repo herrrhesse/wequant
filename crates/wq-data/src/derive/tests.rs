@@ -45,6 +45,7 @@ fn market(cols: usize) -> Inputs {
         st: Matrix::filled(ROWS, cols, -1),
         dropped: Vec::new(),
         voided: Vec::new(),
+        not_joined: Default::default(),
         overrides: vec![None; cols],
     }
 }
@@ -235,30 +236,37 @@ fn the_limits_of_a_bar_follow_its_board_and_whether_it_is_st() {
     assert_eq!(limits(3), (UNKNOWN, NA_I32, NA_I32)); // no close before it to count from
 }
 
-/// Every stock here left the market but the first two; the last closed at 10.00 元 but where it says so.
+/// Every stock here left the market but the first two; the last closed at 10.00 元 but where it says so. The last
+/// three are the user's own that BaoStock's days did not go on from, without a listing date.
 #[test]
 fn why_a_stock_left_is_told_from_its_dates_its_name_and_its_last_close() {
-    let mut inputs = market(9);
+    let mut inputs = market(12);
     let (gone, left) = (inputs.calendar[5], Some(inputs.calendar[7]));
-    for col in 0..9 {
+    for col in 0..12 {
         bar(&mut inputs, 5, col);
         listed(&mut inputs, col).last_date = gone;
+    }
+    inputs.not_joined = (9..12).collect();
+    for col in 9..12 {
+        listed(&mut inputs, col).list_date = None;
     }
     listed(&mut inputs, 0).last_date = inputs.calendar[ROWS - 1]; // has data to the end
     listed(&mut inputs, 1).last_date = inputs.calendar[ROWS - 1];
     inputs.close.set(5, 1, 900); // a low price alone is no delisting
-    for col in [3, 4, 5, 6, 8] {
+    for col in [3, 4, 5, 6, 8, 10] {
         listed(&mut inputs, col).delist_date = left;
     }
     listed(&mut inputs, 3).name = Some("退市股票".into());
     inputs.close.set(5, 4, 990); // below one yuan
     listed(&mut inputs, 6).name = None;
     listed(&mut inputs, 7).list_date = None; // no date at all
-    inputs.overrides[8] = Some(super::overrides::Override {
-        kind: "forced".into(),
-        evidence: "公告".into(),
-        source: "交易所".into(),
-    });
+    for col in [8, 11] {
+        inputs.overrides[col] = Some(super::overrides::Override {
+            kind: "forced".into(),
+            evidence: "公告".into(),
+            source: "交易所".into(),
+        });
+    }
     let found = derive(&inputs).delistings;
     let found: Vec<_> = found
         .iter()
@@ -276,6 +284,9 @@ fn why_a_stock_left_is_told_from_its_dates_its_name_and_its_last_close() {
             rule("merger"),
             rule("unknown"),
             rule("unknown"),
+            Some(("forced", "override")),
+            rule("suspension"), // only its data end
+            rule("merger"),     // the user's list has its delisting date
             Some(("forced", "override")),
         ]
     );

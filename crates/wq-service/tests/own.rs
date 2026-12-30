@@ -181,3 +181,58 @@ fn a_check_nobody_waits_for_ends() {
     let answer = call(&setup.context, "data_own_check", &json!({"paths": [dir]}));
     assert_eq!(answer["name"], "INTERRUPTED", "{answer}");
 }
+
+/// Three stocks BaoStock does not have, without a listing date, at 100 yuan on every weekday of 2025 up to the first of
+/// December: one of Beijing, and two of Shanghai that a strategy holds when their data end.
+#[test]
+fn a_stock_that_does_not_go_on_is_held_at_its_last_price_not_written_off() {
+    let setup = Setup::new("own-held");
+    let mut text = format!("{HEADER}\n");
+    for line in bars().lines().skip(1).filter(|line| &line[10..20] <= "2025-12-01") {
+        text += &format!("{line}\n");
+        if let Some(rest) = line.strip_prefix("600000.SH,") {
+            for (code, factor) in [("430047.BJ", "1"), ("600998.SH", "1"), ("600999.SH", "")] {
+                text += &format!("{code},{},100,100,100,100,1000000,100000000,{factor}\n", &rest[..10]);
+            }
+        }
+    }
+    let dir = files("held", &[("bars.csv", text.as_bytes())]);
+    let made = setup.ask("data_own_import", json!({"paths": [dir]}));
+    assert_eq!(made["codes"], 6, "{made}");
+    let updated = setup.ask("data_update", json!({}));
+    assert_eq!(
+        updated["issues"]["own_not_joined"], 4,
+        "600002.SH has no factor: {updated}"
+    );
+    let left = setup.ask("data_delistings", json!({}));
+    let left: Vec<_> = left["rows"].as_array().unwrap().iter().collect();
+    assert_eq!(left.len(), 4);
+    for row in left {
+        assert_eq!(
+            (&row["kind"], &row["treatment"]),
+            (&json!("suspension"), &json!("hold"))
+        );
+        assert_eq!(
+            (&row["day"], &row["approximate"]),
+            (&Value::Null, &json!(false)),
+            "{row}"
+        );
+    }
+
+    let pool = json!({"stocks": {"codes": ["600998.SH", "600999.SH"]}});
+    let strategy = json!({"pool": pool, "factors": [{"name": "a", "expr": {"text": "C"}}], "top_n": 2});
+    let period = json!({"strategy": strategy, "start": "2025-11-03", "end": "2026-01-09", "benchmark": null});
+    let run = setup.ask("backtest", period);
+    assert_eq!((&run["delisted"], &run["orders"]["forced"]), (&json!([]), &json!({})));
+    assert_eq!(run["warnings"][0]["code"], "stale_holdings", "{run}");
+    assert_eq!(run["warnings"].as_array().unwrap().len(), 1, "{run}");
+    let last = setup.ask("runs_day", json!({"id": run["run_id"], "date": "2026-01-09"}));
+    let held: Vec<_> = last["positions"].as_array().unwrap().iter().collect();
+    let held: Vec<_> = held
+        .iter()
+        .map(|p| (p["code"].as_str().unwrap(), p["value"].as_f64()))
+        .collect();
+    assert_eq!(held, [("600998.SH", Some(500_000.0)), ("600999.SH", Some(490_000.0))]);
+    // a million less 0.1% slippage, 0.03% commission and 0.001% transfer fee on 990,000
+    assert_eq!(last["equity"], 1_000_000.0 - 990.0 - 297.0 - 9.9);
+}

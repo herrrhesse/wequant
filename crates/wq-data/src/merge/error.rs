@@ -135,7 +135,7 @@ impl fmt::Display for Stop {
             ),
             Stop::NoFactors => write!(
                 f,
-                "你导入的股票没有一只能接上 BaoStock 的新数据：它们没有复权因子，或者是北京的股票（BaoStock 没有）。\
+                "你导入的股票没有一只能接上 BaoStock 的新数据：它们没有复权因子，或者 BaoStock 没有它们（比如北京的股票）。\
                  没有因子硬接上去，复权价会在接缝处跳一下，涨跌幅就算错了。要接着更新，请给日线文件加上 factor 列（后复权因子），再导入到一个空文件夹"
             ),
             Stop::NotJoined { stocks } => write!(
