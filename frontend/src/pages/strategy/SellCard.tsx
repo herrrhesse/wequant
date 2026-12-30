@@ -100,7 +100,7 @@ export function SellCard({ spec, edit, errors }: EditorProps) {
   };
   const modeErrs = errsAt(errors, ["sell"]).filter((e) => e.loc.length <= 2 && (e.loc[1] === undefined || e.loc[1] === "mode"));
   return (
-    <section className="card" aria-label="卖出规则">
+    <section className="card" data-section="sell" tabIndex={-1} aria-label="卖出规则">
       <div className="card-head">
         <h2>{st.sell.title}</h2>
         <Help text={st.help.sell} />

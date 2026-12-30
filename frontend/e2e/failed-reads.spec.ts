@@ -268,7 +268,7 @@ test("a stock search that fails says 搜索失败, never that no stock matches: 
   await failed(pool.getByRole("searchbox", { name: "添加股票" }));
   await pool.getByRole("button", { name: "关闭" }).click();
   await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();
-  await page.getByRole("button", { name: /公式条件/ }).click();
+  await page.getByRole("button", { name: /^公式条件/ }).click();
   await page.getByRole("button", { name: "展开编辑、帮助和试算" }).click();
   await failed(page.getByRole("dialog").getByRole("searchbox", { name: "试算的股票" }));
 });

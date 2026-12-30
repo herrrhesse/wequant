@@ -128,6 +128,19 @@ export function NewStrategy() {
             <span className="b big">空白策略</span>
             <span className="small sub">什么都不设，自己从范围、条件、打分到交易一项项写。</span>
           </button>
+          {(templates.data?.rows ?? []).map((t) => (
+            <button key={t.id} type="button" className="inner tpl-card" aria-label={`模板：${t.name}`} onClick={() => startTemplate(t)}>
+              <span className="b big">{t.name}</span>
+              <span className="small sub">{t.description}</span>
+              <span className="tpl-facts">
+                {facts(t.strategy, name).map((f) => (
+                  <span key={f} className="tag">
+                    {f}
+                  </span>
+                ))}
+              </span>
+            </button>
+          ))}
           <div className="inner tpl-card code-card" role="group" aria-label="代码模式">
             <span className="row">
               <span className="b big">代码模式</span>
@@ -164,19 +177,6 @@ export function NewStrategy() {
             )}
             {ref.isError && <Problem error={ref.error} />}
           </div>
-          {(templates.data?.rows ?? []).map((t) => (
-            <button key={t.id} type="button" className="inner tpl-card" aria-label={`模板：${t.name}`} onClick={() => startTemplate(t)}>
-              <span className="b big">{t.name}</span>
-              <span className="small sub">{t.description}</span>
-              <span className="tpl-facts">
-                {facts(t.strategy, name).map((f) => (
-                  <span key={f} className="tag">
-                    {f}
-                  </span>
-                ))}
-              </span>
-            </button>
-          ))}
         </div>
         {templates.isError && <Problem error={templates.error} />}
       </section>

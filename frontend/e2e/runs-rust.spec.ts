@@ -83,7 +83,16 @@ test("the records are listed, the newest first, open with their numbers, and one
   await expect(result.getByRole("heading").first()).toHaveText(NAME);
   await expect(result).toContainText("2024-02-01 至 2024-10-31 · 基准 沪深300 · 数据版本 20251231.1 · ");
   await expect(result.locator(".stat").filter({ hasText: "年化收益" }).first().locator(".stat-v")).toHaveText(/^-?\d+\.\d+%$/);
-  await expect(result.locator(".stat-l").first()).toHaveText("总收益");
+  const main = result.locator(".kpis").first().locator(".stat");
+  await expect(main.locator(".stat-l")).toHaveText(["总收益", "年化收益", "超额收益", "最大回撤", "夏普比率", "年化换手率"]);
+  await expect(main.nth(2).locator(".stat-v")).toHaveText(/^-?\d+\.\d+%$/);
+  // The others are folded, until the user opens them for good.
+  const more = result.locator("details").filter({ hasText: "其他指标" });
+  await expect(more.locator(".stat").first()).toBeHidden();
+  await more.getByText("其他指标").click();
+  await expect(more.locator(".stat").filter({ hasText: "信息比率" })).toBeVisible();
+  await page.reload();
+  await expect(more.locator(".stat").filter({ hasText: "信息比率" })).toBeVisible();
   await page.getByRole("tab", { name: "持仓" }).click();
   const [held] = await Promise.all([page.waitForEvent("download"), page.getByRole("tabpanel").getByRole("button", { name: "导出表格" }).click()]);
   expect(readFileSync(await held.path(), "utf8")).toMatch(/^\uFEFF日期,代码,名称,股数,市值（元）,权重（%）\r\n2024-02-\d\d,\d{6}\.S[HZ],演示\d+,\d+,[\d.]+,[\d.]+\r\n/);
@@ -155,7 +164,8 @@ test("two records compared: what differs is their range alone", async ({ page, a
   for (const i of [0, 1]) await rows(page).nth(i).getByRole("checkbox").click();
   const cmp = page.getByRole("region", { name: "比较" });
   await expect(cmp.getByRole("region", { name: "设置不同" }).locator("tbody tr")).toHaveText(["区间2024-03-01 至 2024-10-312024-02-01 至 2024-10-31"]);
-  await expect(cmp.locator("table").first().locator("tbody tr").filter({ hasText: "年化收益" }).first()).toBeVisible();
+  // What was set, then what came of it.
+  await expect(cmp.locator("table").last().locator("tbody tr").filter({ hasText: "年化收益" }).first()).toBeVisible();
 });
 
 test("a record without the rates of its day says so where they would be, for developers, and is not marked as having something to be noticed", async ({ page, app }) => {
