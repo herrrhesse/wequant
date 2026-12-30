@@ -938,7 +938,7 @@ test("indicators: the condition picker shows each one's name, category and expla
   if (off) {
     const offCard = panel.locator(".add-grid button").filter({ hasText: off.label });
     await expect(offCard).toBeDisabled();
-    await expect(offCard).toContainText("BaoStock");
+    await expect(offCard).toContainText("以后的版本会加上");
   }
   // Browse by category: only that category's indicators are listed.
   await panel.getByRole("group", { name: "指标分类" }).getByRole("button", { name: catLabel }).click();
