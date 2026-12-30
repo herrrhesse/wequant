@@ -1,7 +1,7 @@
 // One run's results: the header, metrics and the net value chart stay on top (a picked day opens under the chart);
 // the rest is in tabs so the page stays two to three screens tall: periods, holdings, orders, delistings with
 // anomalies and warnings (marked when there are warnings), and run information.
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useAppBackend } from "../../api/app";
 import { commandOf, useCall } from "../../api/client";
 import type { RunDetail } from "../../api/types.gen";
@@ -14,6 +14,11 @@ import { href } from "../../router";
 import { tx } from "../../text";
 import { noVersionName } from "../../runs/records";
 import { useUi } from "../../ui";
+import { runNote, type RunNote } from "../../runs/notes";
+import { hundred } from "../../table/csv";
+import { ExportTable } from "../../components/ExportTable";
+import { useKept } from "../../kept";
+import { useLabels } from "../../labels";
 import { NavChart } from "./NavChart";
 import type { NameOf } from "./RunList";
 import { Anomalies, Day, Delisted, FEES_UNKNOWN, Info, Kpis, Orders, Periods, Report, Rerun } from "./RunResult";
@@ -28,7 +33,7 @@ export function ResultView({ id, day, nameOf, onAgain }: { id: string; day: stri
   const run = show.data;
   const saved = run?.saved_as[0];
   const now = useCall("strategy_show", saved ? { id: saved.id } : null);
-  const [tab, setTab] = useState<Tab>("periods");
+  const [tab, setTab] = useKept<Tab>("tab", "periods");
   const { name: scopeName } = useScopes();
   const app = useAppBackend();
   if (show.isError) return <Problem error={show.error} />;
@@ -90,8 +95,23 @@ export function ResultView({ id, day, nameOf, onAgain }: { id: string; day: stri
               <WarningText w={w} />
             </span>
           ))}
+        <WhatHappened run={run} />
         <Kpis run={run} />
-        <NavChart daily={run.daily} look={ui.look} selected={day} onPick={pick} />
+        <NavChart
+          daily={run.daily}
+          look={ui.look}
+          selected={day}
+          onPick={pick}
+          extra={
+            <ExportTable
+              name={[nameOf(run), "每日净值", run.start, run.end]}
+              table={() => ({
+                head: ["日期", "净值", "基准净值", "超额（%）", "回撤（%）", "总资产（元）", "现金（元）", "持仓数", "仓位（%）", "当天买入（元）", "当天卖出（元）"],
+                rows: run.daily.map((d) => [d.date, d.nav, d.benchmark_nav, hundred(d.excess), hundred(d.drawdown), d.equity, d.cash, d.positions, hundred(d.exposure), d.bought, d.sold]),
+              })}
+            />
+          }
+        />
       </section>
       {day && <Day run={run} day={day} onPick={pick} />}
       <section className="card result-tabs" aria-label="更多结果">
@@ -104,7 +124,7 @@ export function ResultView({ id, day, nameOf, onAgain }: { id: string; day: stri
           ))}
         </div>
         <div role="tabpanel" className="col">
-          {tab === "periods" && <Periods run={run} look={ui.look} conv={ui.conv} />}
+          {tab === "periods" && <Periods run={run} look={ui.look} conv={ui.conv} name={nameOf(run)} />}
           {tab === "holdings" && <Holdings run={run} />}
           {tab === "orders" && <Orders run={run} />}
           {tab === "risks" && (
@@ -129,6 +149,37 @@ export function ResultView({ id, day, nameOf, onAgain }: { id: string; day: stri
         </div>
       </section>
     </>
+  );
+}
+
+const count = (v: number) => v.toLocaleString("zh-CN");
+
+/** What runs/notes.ts found, in words. reason: an order_reasons name. */
+function noteText(note: RunNote, cash: number, reason: (code: string) => string): string {
+  const poor = (stocks: string) => `初始资金是 ${count(cash)} 元，分到${stocks}股票上不够买一手。`;
+  switch (note.kind) {
+    case "none_picked":
+      return "这次回测从头到尾没有选出一只股票，一直是现金，所以下面的收益和回撤都是 0。去选股页看漏斗里哪一级剔除得最多，再去策略页放宽那一条。";
+    case "no_orders":
+      return `选出过股票，但一单也没有下，一直是现金。多半是钱太少：${poor("每只")}`;
+    case "nothing_filled":
+      return `下了 ${count(note.orders)} 单，一单也没有成交，一直是现金。最多的原因是“${reason(note.reason)}”。${note.reason === "lot" ? poor("每只") : ""}`;
+    case "most_rejected":
+      return `下了 ${count(note.orders)} 单，${count(note.rejected)} 单没有成交，最多的原因是“${reason(note.reason)}”（${count(note.count)} 单）。${note.reason === "lot" ? poor("很多") : ""}结果和策略本来的样子会差得比较多。`;
+    case "late_start":
+      return `${note.from} 才开始有持仓，之前 ${count(note.days)} 个交易日一直是现金，年化收益也把这段算在内。条件或因子要用到前面一段时间的数据时，数据开头那段选不出股票；把开始日往后挪，就没有这段空档。`;
+  }
+}
+
+/** Above the figures: what they do not tell by themselves. */
+function WhatHappened({ run }: { run: RunDetail }) {
+  const L = useLabels();
+  const note = runNote(run);
+  if (!note) return null;
+  return (
+    <span className="warnbox" role="note" aria-label="这次回测要注意">
+      {noteText(note, run.cash, (code) => L.name("order_reasons", code))}
+    </span>
   );
 }
 

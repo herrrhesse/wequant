@@ -8,6 +8,7 @@
 //! checked as pydantic checks it, with the same error details (validate.rs).
 
 mod code;
+mod csv;
 mod disk;
 pub mod error;
 pub mod events;
@@ -66,6 +67,8 @@ pub struct Context {
     pub baostock: Option<String>,
     /// The queue of background jobs, which the App keeps while it is open; None: this caller runs none (wq op).
     pub jobs: Option<Arc<jobs::Queue>>,
+    /// Of a caller without jobs: the settings file of the App that may be open beside it, whose jobs ask BaoStock too.
+    pub app_settings: Option<PathBuf>,
     /// The job this call runs as; the default is none.
     pub progress: jobs::Progress,
     /// Set by the caller once it does not wait for the answer any more: a screen or an explanation then ends with

@@ -23,10 +23,25 @@ pub fn context(home: Option<PathBuf>, settings: Option<PathBuf>, protected_dirs:
         home_from_environment: home.is_none() && environment.is_some(),
         home: home.or(environment),
         default_home: std::env::home_dir().map(|home| home.join(folders::DEFAULT_HOME)),
+        app_settings: settings.clone().or_else(installed),
         settings,
         protected_dirs,
         ..Context::default()
     }
+}
+
+/// The settings file of the App installed on this computer, whether it is there or not (Tauri's app_config_dir).
+fn installed() -> Option<PathBuf> {
+    let set = |name: &str| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
+    let config = match cfg!(windows) {
+        true => set("APPDATA"),
+        false => set("XDG_CONFIG_HOME").or_else(|| Some(std::env::home_dir()?.join(".config"))),
+    };
+    Some(config?.join("io.github.herrrhesse.wequant").join("settings.json"))
 }
 
 #[cfg(test)]

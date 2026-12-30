@@ -234,8 +234,8 @@ test("backtest: default settings run; metrics show a value or a reason; a picked
   await page.getByRole("tab", { name: "订单" }).click();
   await expect(page.getByRole("region", { name: "订单" })).toBeVisible();
   await page.getByRole("tab", { name: "运行信息" }).click();
-  await page.getByRole("button", { name: "重跑并逐字节比对" }).click();
-  await expect(page.getByTestId("rerun")).toContainText("逐字节一致", { timeout: 90_000 });
+  await page.getByRole("button", { name: "重跑核对" }).click();
+  await expect(page.getByTestId("rerun")).toContainText("和原来的结果完全一样", { timeout: 90_000 });
   // The backend's rerun details are technical English: not on the ordinary page.
   expect(await page.getByRole("region", { name: "重跑核对" }).innerText()).not.toMatch(/[A-Za-z]{3,}/);
 });
@@ -938,7 +938,7 @@ test("indicators: the condition picker shows each one's name, category and expla
   if (off) {
     const offCard = panel.locator(".add-grid button").filter({ hasText: off.label });
     await expect(offCard).toBeDisabled();
-    await expect(offCard).toContainText("BaoStock");
+    await expect(offCard).toContainText("以后的版本会加上");
   }
   // Browse by category: only that category's indicators are listed.
   await panel.getByRole("group", { name: "指标分类" }).getByRole("button", { name: catLabel }).click();
@@ -2159,7 +2159,7 @@ test("新建策略: a strategy file dropped on the page starts a new code strate
   await page.goto("#/strategy?new=pick");
   await dropFiles(page, page.locator(".list-grid"), [{ name: "另一个.txt", text: '{"top_n": 3}\n' }]);
   const ask = page.getByRole("alertdialog", { name: "新建代码策略" });
-  await expect(ask).toContainText("还有没保存的修改。用 另一个.txt 新建代码策略，这些修改会丢掉。");
+  await expect(ask).toContainText("有一个新策略还没保存。用 另一个.txt 新建代码策略，会替换掉它。");
   await ask.getByRole("button", { name: "取消" }).click();
   await expect(ask).toHaveCount(0);
   await expect(page.locator(".list-grid")).toBeVisible();

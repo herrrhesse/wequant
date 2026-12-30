@@ -222,6 +222,8 @@ export interface ServiceModels {
   RunReport?: RunReport;
   RunRequest?: RunRequest;
   RunRow?: RunRow;
+  RunTableRequest?: RunTableRequest;
+  RunTableWritten?: RunTableWritten;
   RunsListRequest?: RunsListRequest;
   RunsPage?: RunsPage;
   SaveRequest?: SaveRequest;
@@ -3427,7 +3429,7 @@ export interface HoldingRow {
    */
   peak_close: number | null;
   /**
-   * sell: a rule marked it at this close, or the next rebalance leaves it out.
+   * sell: a rule marked it at this close, or the day is a rebalance day and leaves it out.
    */
   action: "sell" | "keep";
   /**
@@ -3446,7 +3448,30 @@ export interface Holdings {
    * The page's sentence: these holdings are simulated, from when.
    */
   note: string;
+  /**
+   * The day is a rebalance day: its close decides what the next trading day buys and sells. On any other only the
+   * rules sell.
+   */
+  rebalance_day: boolean;
+  /**
+   * The first rebalance day after it; null where the days known here hold none.
+   */
+  next_rebalance: ScheduledDay | null;
   rows: HoldingRow[];
+}
+/**
+ * One rebalance day: its close decides, the next trading day trades.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "ScheduledDay".
+ */
+export interface ScheduledDay {
+  date: string;
+  /**
+   * stored: a trading day of the store; calendar: BaoStock's published calendar; estimated: a weekday after it,
+   * which a holiday may move (labels.day_sources).
+   */
+  source: "stored" | "calendar" | "estimated";
 }
 /**
  * The data root now in use, and the one before.
@@ -5506,6 +5531,57 @@ export interface RunRow {
   outdated?: boolean;
 }
 /**
+ * Write a table of an archived run to a CSV file for a spreadsheet: UTF-8 with a BOM, every number in full.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "RunTableRequest".
+ */
+export interface RunTableRequest {
+  id: string;
+  /**
+   * A table of a run that a CSV file can have: every order, or what was held at each day's close.
+   */
+  table: "orders" | "positions";
+  /**
+   * Only the orders of this status; null: all. For table orders alone.
+   */
+  status?: ("filled" | "partial" | "rejected") | null;
+  /**
+   * Only the orders with this reason; null: all. For table orders alone.
+   */
+  reason?:
+    | (
+        | "no_position"
+        | "no_bar"
+        | "limit_unknown"
+        | "limit_up"
+        | "limit_down"
+        | "t1"
+        | "lot"
+        | "cash"
+        | "delist_write_down"
+        | "delist_exit"
+      )
+    | null;
+  /**
+   * Where to write it; null: <home>/exports/<id>-<table>.csv.
+   */
+  path?: string | null;
+}
+/**
+ * The file written.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "RunTableWritten".
+ */
+export interface RunTableWritten {
+  path: string;
+  /**
+   * Without the header.
+   */
+  rows: number;
+}
+/**
  * Archived runs, newest first.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
@@ -5663,20 +5739,6 @@ export interface Schedule {
    * The last day BaoStock's published calendar covers; null without it in the raw layer.
    */
   calendar_until: string | null;
-}
-/**
- * One rebalance day: its close decides, the next trading day trades.
- *
- * This interface was referenced by `ServiceModels`'s JSON-Schema
- * via the `definition` "ScheduledDay".
- */
-export interface ScheduledDay {
-  date: string;
-  /**
-   * stored: a trading day of the store; calendar: BaoStock's published calendar; estimated: a weekday after it,
-   * which a holiday may move (labels.day_sources).
-   */
-  source: "stored" | "calendar" | "estimated";
 }
 /**
  * A strategy's next rebalance days.

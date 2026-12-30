@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use wq_core::panel::weekday;
-use wq_store::TradingDays;
+use wq_store::{Store, TradingDays};
 
 use super::data::incomplete;
 use crate::models::DaySource;
@@ -27,6 +27,15 @@ pub(super) fn later(last: i32, published: Option<&TradingDays>) -> impl Iterator
     let estimated = (covered + 1..=covered + ESTIMATED_DAYS).filter(|&day| weekday(day) < 5);
     let known = days.iter().map(|&day| (day, DaySource::Calendar));
     known.chain(estimated.map(|day| (day, DaySource::Estimated)))
+}
+
+/// The trading days from first on, the data's and those after them, each with where it is known from.
+pub(super) fn from(first: i32, store: &Store, published: Option<&TradingDays>) -> (Vec<i32>, Vec<DaySource>) {
+    let calendar = store.calendar();
+    let stored = calendar.iter().map(|&day| (day, DaySource::Stored));
+    let after = calendar.last().map(|&last| later(last, published));
+    let known = stored.chain(after.into_iter().flatten());
+    known.filter(|&(day, _)| day >= first).unzip()
 }
 
 /// The trading day after last: it tells whether the week and the month of last have ended.

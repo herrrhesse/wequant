@@ -7,16 +7,15 @@ use crate::analytics::METRICS_VERSION;
 use crate::expr::vocab::EXPR_VERSION;
 use crate::strategy::{STRATEGY_VERSION, Sell, Strategy};
 
-/// The engine of a strategy without sell rules, and how it makes orders of decisions.
+/// The engine of a strategy without sell rules, and how it scores stocks and makes orders of decisions. 1 and 2, the
+/// latter for a band, could rank stocks of the same score against their order, and decided as if what the next open
+/// clears were gone already.
 pub const REBALANCE: &str = "rebalance";
-pub const REBALANCE_VERSION: i64 = 1;
-/// The same with a band: 2 sizes a holding's order by today's price for all of it, 1 for what is off the goal at
-/// yesterday's (Python's). Only Python ran 1, so no run needs to be told outdated for it.
-pub const BAND_VERSION: i64 = 2;
-/// The engine of a strategy with sell rules, and how these decide sales. 1 is Python's: it held more than top_n, gave
-/// the slot of a holding without a score away, and could buy back what a rule was to keep out.
+pub const REBALANCE_VERSION: i64 = 3;
+/// The engine of a strategy with sell rules, and how these decide sales. 2 did as the other's 1. 1 is Python's: it held
+/// more than top_n, gave the slot of a holding without a score away, and could buy back what a rule was to keep out.
 pub const HOLDING: &str = "holding";
-pub const HOLDING_VERSION: i64 = 2;
+pub const HOLDING_VERSION: i64 = 3;
 
 /// Each algorithm by its name in a run's inputs, as the App computes it. A run names those it used, so of the engines
 /// only its own.
@@ -32,10 +31,9 @@ const CURRENT: [(&str, i64); 7] = [
 
 /// The engine a strategy runs on, and its version.
 pub fn engine(strategy: &Strategy) -> (&'static str, i64) {
-    match (strategy.sell == Sell::default(), strategy.band) {
-        (false, _) => (HOLDING, HOLDING_VERSION),
-        (true, Some(_)) => (REBALANCE, BAND_VERSION),
-        (true, None) => (REBALANCE, REBALANCE_VERSION),
+    match strategy.sell == Sell::default() {
+        true => (REBALANCE, REBALANCE_VERSION),
+        false => (HOLDING, HOLDING_VERSION),
     }
 }
 

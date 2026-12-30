@@ -59,8 +59,8 @@ impl Progress {
         }
     }
 
-    /// The job has added a version. [`Progress::added`] tells them all, also those from before the job gave way to an
-    /// update and its operation was run again.
+    /// The job has added a version. [`Progress::added`] tells them all, also those from before the job gave way and
+    /// its operation was run again.
     pub(crate) fn add(&self, version: Segment) {
         self.keep(|entry| entry.added.push(version));
     }

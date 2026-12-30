@@ -115,6 +115,8 @@ export function CodeEditor({ origin, savedCode, initial, opened, instead }: { or
   // The text as typed survives a reload; 选股 and 回测 run the strategy of the last text without errors, and only
   // when this text has none (they read the error count of exactly this text, else not known yet).
   const known = !stale && !!shown;
+  // Saved exactly as written: any change of the text is a change (the backend stores a new version for it).
+  const dirty = !!instead || !origin || text !== savedCode || name !== origin.name;
   const { save, doSave, keep } = useSave(origin, name, setNote);
   useEffect(() => {
     keep({
@@ -123,11 +125,10 @@ export function CodeEditor({ origin, savedCode, initial, opened, instead }: { or
       name,
       code: text,
       errors: known ? nErr : undefined,
+      dirty,
     });
-  }, [origin, good, name, text, known, nErr]);
+  }, [origin, good, name, text, known, nErr, dirty]);
 
-  // Saved exactly as written: any change of the text is a change (the backend stores a new version for it).
-  const dirty = !!instead || !origin || text !== savedCode || name !== origin.name;
   const state = known && nErr ? "errors" : !origin ? "never" : dirty ? "dirty" : "saved";
   const why = stale || !shown ? st.code.checking : nErr > 0 ? st.code.cannotSave(nErr) : null;
 
@@ -159,7 +160,6 @@ export function CodeEditor({ origin, savedCode, initial, opened, instead }: { or
           <input id="s-name" className="input name-big" value={name} onChange={(e) => setName(e.target.value)} />
           <span className="tag code-tag">{st.code.tag}</span>
           <span className={`state ${state}`}>{state === "errors" ? st.state.errors(nErr) : state === "never" ? st.state.never : state === "dirty" ? st.state.dirty : st.state.saved}</span>
-          {screen.data && <span className="small muted">{st.latest(screen.data.date)}</span>}
           <div className="row push">
             {why && (
               <span className="small muted" role="note" aria-label="保存说明">
@@ -172,6 +172,19 @@ export function CodeEditor({ origin, savedCode, initial, opened, instead }: { or
                 <span className="knob" aria-hidden="true" />
                 {st.follow}
               </label>
+            )}
+            {origin && dirty && !instead && (
+              <button
+                type="button"
+                className="btn soft"
+                title={st.giveUpTitle}
+                onClick={() => {
+                  if (text !== savedCode) box.current?.replace(savedCode);
+                  setName(origin.name);
+                }}
+              >
+                {st.giveUp}
+              </button>
             )}
             <button type="button" className="btn" disabled={!ok || !name.trim() || (!dirty && !!origin) || save.isPending} onClick={() => void doSave({ code: text }, false)}>
               {st.save}

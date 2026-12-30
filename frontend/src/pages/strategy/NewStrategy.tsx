@@ -9,7 +9,7 @@ import { useCovers, useScopes } from "../../components/IndexSeg";
 import { href } from "../../router";
 import { boxes, scopeInstead } from "../../strategy/model";
 import { st } from "./text";
-import { PAGE_DRAFT as DRAFT } from "../../strategy/pageDraft";
+import { draftOf, dropDraft, hasChanges, writePageDraft, type PageDraft } from "../../strategy/pageDraft";
 import { useCodeReference } from "../../strategy/code";
 import { setOpenedNote } from "../../strategy/fileDrop";
 import { FileButton } from "../../components/FileButton";
@@ -19,26 +19,14 @@ import type { ImportAsk } from "../../strategy/fileDrop";
 
 
 /** An unsaved new strategy (not yet saved under any id) the page was left with, if one was begun. */
-export function leftOver(): { spec: StrategySpec; name: string; code?: string } | null {
-  try {
-    const v = JSON.parse(localStorage.getItem(DRAFT) ?? "null") as { id: string | null; spec: StrategySpec; name: string; code?: string } | null;
-    if (!v || v.id !== null) return null;
-    // An untouched blank strategy (or empty code) is nothing to continue.
-    if (typeof v.code === "string") return v.code.replace(/\s/g, "") !== "{}" && v.code.trim() ? { spec: v.spec ?? {}, name: v.name, code: v.code } : null;
-    const begun = (v.spec.filters ?? []).length > 0 || (v.spec.factors ?? []).length > 0;
-    return begun ? { spec: v.spec, name: v.name } : null;
-  } catch {
-    return null;
-  }
+export function leftOver(): PageDraft | null {
+  const left = draftOf(null);
+  return left && hasChanges(left) ? left : null;
 }
 
 /** Open the code editor on a new unsaved code strategy with this text. */
 export function startCodeDraft(code: string, name: string) {
-  try {
-    localStorage.setItem(DRAFT, JSON.stringify({ id: null, spec: {}, code, name }));
-  } catch {
-    // storage unavailable: the editor starts from an empty object
-  }
+  writePageDraft({ id: null, spec: {} as StrategySpec, code, name });
   generation++;
   // Already on a new strategy (e.g. a choice made from its code window): the route is the same, the editor reopens.
   if (location.hash === href.draftStrategy()) window.dispatchEvent(new HashChangeEvent("hashchange"));
@@ -50,12 +38,8 @@ export const draftGeneration = () => generation;
 
 /** Open the editor on a new unsaved strategy: the template's, or a blank one. */
 export function startDraft(spec: StrategySpec | null, name: string) {
-  try {
-    if (spec) localStorage.setItem(DRAFT, JSON.stringify({ id: null, spec, name }));
-    else localStorage.removeItem(DRAFT);
-  } catch {
-    // storage unavailable: the editor starts blank
-  }
+  dropDraft(null);
+  if (spec) writePageDraft({ id: null, spec, name });
   location.hash = href.draftStrategy();
 }
 

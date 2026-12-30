@@ -3,19 +3,25 @@
 // is the backend's; the page selects and lays out.
 import { Stock } from "../../components/Stock";
 import { keepPreviousData } from "@tanstack/react-query";
+import type { ColumnDef } from "@tanstack/react-table";
 import { useMemo, useState } from "react";
 import { commandOf, useCall, useCallMutation } from "../../api/client";
 import { IndexSeg, scopeOf } from "../../components/IndexSeg";
 import { fromPool, PoolPicker } from "../strategy/PoolPicker";
 import type { ScreenResult, ScreenRow, StrategySpec } from "../../api/types.gen";
 import { Command } from "../../components/Command";
+import { ExportTable } from "../../components/ExportTable";
+import { TooFew } from "../../components/TooFew";
+import { VirtualTable } from "../../components/VirtualTable";
 import { Problem, ReadFailed } from "../../components/Problem";
 import { StatusBar } from "../../components/StatusBar";
 import { WarningNote } from "../../components/WarningText";
 import { pct } from "../../format";
-import { useLabels } from "../../labels";
+import { useLabels, type LabelBook } from "../../labels";
+import { useKept } from "../../kept";
 import { href, type Route } from "../../router";
 import { byNewer, countOf, unreadableName, unreadableOf } from "../../strategy/unreadable";
+import { hundred, type Table } from "../../table/csv";
 import { tx } from "../../text";
 import { useUi } from "../../ui";
 import { stepName } from "../strategy/Preview";
@@ -67,8 +73,8 @@ export function PicksPage({ route }: { route: PicksRoute }) {
   const [tweak, setTweak] = useState(false);
   const [custom, setCustom] = useState(false);
   const [date, setDate] = useState(route.date ?? "");
-  const [step, setStep] = useState<string | null>(null);
-  const [code, setCode] = useState<string | null>(null);
+  const [step, setStep] = useKept<string | null>("step", null);
+  const [code, setCode] = useKept<string | null>("code", null);
   const spec = variant ?? base;
   // A draft not complete yet is not sent (the backend would refuse it): the page says what is missing instead.
   const gap = d ? draftGap(variant ? { ...d, spec: variant, errors: undefined } : d) : null;
@@ -79,6 +85,9 @@ export function PicksPage({ route }: { route: PicksRoute }) {
   const screen = useCall("screen", request, { placeholderData: keepPreviousData });
   const save = useCallMutation("strategy_save", ["strategy_list"]);
   const r = screen.data;
+  // That nothing was picked is said where the picks would be, with what to do.
+  const warnings = (r?.warnings ?? []).filter((w) => w.code !== "no_picks");
+  const name = variant ? `${baseName}（变体）` : baseName;
 
   const go = (opts: { id?: string | null; draft?: boolean; date?: string | null }) => {
     setVariant(null);
@@ -228,21 +237,21 @@ export function PicksPage({ route }: { route: PicksRoute }) {
         </section>
       )}
       {screen.isError && <Problem error={screen.error} />}
-      {r && r.warnings.length > 0 && (
+      {r && warnings.length > 0 && (
         <div className="notes-line">
-          {r.warnings.map((w, i) => (
+          {warnings.map((w, i) => (
             <span key={i} className="warnbox">
               <WarningNote w={w} />
             </span>
           ))}
         </div>
       )}
-      {r?.holdings && <Holdings h={r.holdings} date={r.date} pick={setCode} />}
+      {r?.holdings && <Holdings h={r.holdings} date={r.date} pick={setCode} name={name} />}
       {r && (
         <div className={`picks-layout ${screen.isFetching ? "pending" : ""}`}>
           <Funnel r={r} step={step} setStep={(s) => setStep(s === step ? null : s)} />
           <section className="card picks-main" aria-label="结果">
-            {step ? <Rejects r={r} step={step} back={() => setStep(null)} pick={setCode} spec={spec} /> : <Scored r={r} pick={setCode} />}
+            {step ? <Rejects r={r} step={step} back={() => setStep(null)} pick={setCode} spec={spec} name={name} /> : <Scored r={r} pick={setCode} spec={spec} name={name} code={code} />}
           </section>
           {code && subject && <Side code={code} date={r.date} subject={subject} spec={spec} row={r.rows.find((x) => x.code === code) ?? null} close={() => setCode(null)} />}
         </div>
@@ -295,15 +304,77 @@ function Funnel({ r, step, setStep }: { r: ScreenResult; step: string | null; se
   );
 }
 
-function Scored({ r, pick }: { r: ScreenResult; pick: (c: string) => void }) {
+const roleName = (x: ScreenRow, L: LabelBook) => (x.role === "none" ? "有分未入选" : L.of("funnel_kinds", ROLE_STEP[x.role]));
+
+/** Every stock with a score: what its factors and conditions read, in full. */
+function scoredTable(r: ScreenResult, L: LabelBook): Table {
+  const factors = r.rows[0]?.factors.map((f) => f.name) ?? [];
+  const conditions = [...new Set(r.rows.flatMap((x) => Object.keys(x.values)))];
+  const byFormula = r.rows.some((x) => x.formula !== null);
+  return {
+    head: ["名次", "代码", "名称", "角色", "综合分", ...factors.flatMap((f) => [`${f} 值`, `${f} 百分位`, `${f} 贡献`]), ...conditions.map((c) => `“${c}”的值（原始数）`), ...(byFormula ? ["权重公式的值"] : []), "目标权重（%）", "触顶"],
+    rows: r.rows.map((x) => [
+      x.rank,
+      x.code,
+      x.name,
+      roleName(x, L),
+      hundred(x.score),
+      ...x.factors.flatMap((f) => [f.value, hundred(f.pct), hundred(f.contribution)]),
+      ...conditions.map((c) => x.values[c]),
+      ...(byFormula ? [x.formula] : []),
+      hundred(x.weight),
+      x.capped,
+    ]),
+  };
+}
+
+/** Every stock left out, at whatever step, and why. */
+function rejectsTable(r: ScreenResult, spec: StrategySpec | null, L: LabelBook): Table {
+  return { head: ["代码", "名称", "被剔除在", "实际值和要求", "实际值（原始数）"], rows: r.rejects.map((x) => [x.code, x.name, stepName(x.step, x.kind, L.of), why(x, spec, r), x.value]) };
+}
+
+function Scored({ r, pick, spec, name, code }: { r: ScreenResult; pick: (c: string) => void; spec: StrategySpec | null; name: string; code: string | null }) {
   const L = useLabels();
-  const heads = r.rows[0]?.factors.map((f) => f.name) ?? [];
   const capped = r.rows.some((x) => x.capped);
+  const picked = r.rows.filter((x) => x.role === "target").length;
+  const columns = useMemo<ColumnDef<ScreenRow, unknown>[]>(() => {
+    const right = { className: "num r" };
+    return [
+      { header: "名次", accessorKey: "rank", meta: { className: "num muted" } },
+      { header: "股票", id: "code", cell: (c) => <Stock code={c.row.original.code} name={c.row.original.name} to={href.stock(c.row.original.code, { date: r.date, from: "picks" })} /> },
+      { header: "角色", id: "role", cell: (c) => <span className={`role ${c.row.original.role}`}>{roleName(c.row.original, L)}</span> },
+      { header: "综合分", id: "score", meta: right, cell: (c) => (c.row.original.score * 100).toFixed(1) },
+      ...(r.rows[0]?.factors ?? []).map(
+        (f, i): ColumnDef<ScreenRow, unknown> => ({
+          header: `${f.name} 贡献`,
+          id: `factor/${i}`,
+          meta: { className: "num r muted" },
+          cell: (c) => ((c.row.original.factors[i]?.contribution ?? 0) * 100).toFixed(1),
+        }),
+      ),
+      {
+        header: "目标权重",
+        id: "weight",
+        meta: right,
+        cell: (c) => (
+          <>
+            {c.row.original.weight === null ? "—" : pct(c.row.original.weight, 1)}
+            {c.row.original.capped && (
+              <span className="tag" title="被单股上限截过">
+                触顶
+              </span>
+            )}
+          </>
+        ),
+      },
+    ];
+  }, [r, L]);
   return (
     <>
       <div className="card-head">
         <h2>有分股票 {r.rows.length} 只</h2>
-        <span className="push small muted">按综合分排序；点一行看因子明细和判断链</span>
+        <span className="small muted">按综合分排序；点一行看因子明细和判断链</span>
+        {r.rows.length > 0 && <ExportTable name={[name, "选股", r.date]} table={() => scoredTable(r, L)} />}
       </div>
       {r.rows.length === 0 && (
         <div className="empty">
@@ -313,63 +384,36 @@ function Scored({ r, pick }: { r: ScreenResult; pick: (c: string) => void }) {
           </a>
         </div>
       )}
-      {r.rows.length > 0 && (
-        <div className="tbl-wrap">
-          <table className="tbl">
-            <thead>
-              <tr>
-                <th>名次</th>
-                <th>股票</th>
-                <th>角色</th>
-                <th className="r">综合分</th>
-                {heads.map((h) => (
-                  <th key={h} className="r">
-                    {h} 贡献
-                  </th>
-                ))}
-                <th className="r">目标权重</th>
-              </tr>
-            </thead>
-            <tbody>
-              {r.rows.map((x: ScreenRow) => (
-                <tr key={x.code} className="clickable" onClick={() => pick(x.code)}>
-                  <td className="num muted">{x.rank}</td>
-                  <td><Stock code={x.code} name={x.name} to={href.stock(x.code, { date: r.date, from: "picks" })} /></td>
-                  <td>
-                    <span className={`role ${x.role}`}>{x.role === "none" ? "有分未入选" : L.of("funnel_kinds", ROLE_STEP[x.role])}</span>
-                  </td>
-                  <td className="num r">{(x.score * 100).toFixed(1)}</td>
-                  {x.factors.map((f) => (
-                    <td key={f.name} className="num r muted">
-                      {(f.contribution * 100).toFixed(1)}
-                    </td>
-                  ))}
-                  <td className="num r">
-                    {x.weight === null ? "—" : pct(x.weight, 1)}
-                    {x.capped && (
-                      <span className="tag" title="被单股上限截过">
-                        触顶
-                      </span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      {spec && <TooFew spec={spec} picked={picked} />}
+      {r.rows.length > 0 && <VirtualTable rows={r.rows} columns={columns} rowKey={(x) => x.code} onRow={(x) => pick(x.code)} selected={code} height={560} label="有分股票" keep={r.date} />}
       {capped && <span className="note">标“触顶”的股票被单股上限截过，截下的部分留作现金。</span>}
     </>
   );
 }
 
-function Rejects({ r, step, back, pick, spec }: { r: ScreenResult; step: string; back: () => void; pick: (c: string) => void; spec: StrategySpec | null }) {
+function Rejects({ r, step, back, pick, spec, name }: { r: ScreenResult; step: string; back: () => void; pick: (c: string) => void; spec: StrategySpec | null; name: string }) {
   const L = useLabels();
-  const rows = r.rejects.filter((x) => x.step === step);
+  const rows = useMemo(() => r.rejects.filter((x) => x.step === step).map((x) => ({ ...x, why: why(x, spec, r) })), [r, step, spec]);
   const kind = rows[0]?.kind ?? "condition";
-  const reasons = rows.map((x) => why(x, spec, r));
   // Some steps (剔除 ST, 剔除次新股, no bar) come with no value or requirement from the backend: no empty column then.
-  const withReasons = reasons.some((s) => s !== "");
+  const withReasons = rows.some((x) => x.why !== "");
+  const columns = useMemo<ColumnDef<(typeof rows)[number], unknown>[]>(
+    () => [
+      { header: "股票", id: "code", cell: (c) => <Stock code={c.row.original.code} name={c.row.original.name} to={href.stock(c.row.original.code, { date: r.date, from: "picks" })} /> },
+      {
+        header: "被剔除在",
+        id: "step",
+        cell: (c) => (
+          <>
+            {stepName(c.row.original.step, c.row.original.kind, L.of)}
+            <PeriodTag value={r.periods?.[c.row.original.step]} />
+          </>
+        ),
+      },
+      ...(withReasons ? [{ header: "实际值和要求", accessorKey: "why", meta: { className: "sub num" } }] : []),
+    ],
+    [r, L, withReasons],
+  );
   return (
     <>
       <div className="card-head">
@@ -377,33 +421,12 @@ function Rejects({ r, step, back, pick, spec }: { r: ScreenResult; step: string;
           被“{stepName(step, kind, L.of)}”剔除 {rows.length} 只
           <PeriodTag value={r.periods?.[step]} />
         </h2>
-        <button type="button" className="btn sm soft push" onClick={back}>
+        <button type="button" className="btn sm soft" onClick={back}>
           ← 回到有分股票
         </button>
+        <ExportTable name={[name, "被剔除的股票", r.date]} table={() => rejectsTable(r, spec, L)} title="存成 CSV 文件，Excel 能直接打开；漏斗每一级剔除的股票都在里面" />
       </div>
-      <div className="tbl-wrap">
-        <table className="tbl" aria-label="被剔除的股票">
-          <thead>
-            <tr>
-              <th>股票</th>
-              <th>被剔除在</th>
-              {withReasons && <th>实际值和要求</th>}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((x, i) => (
-              <tr key={x.code} className="clickable" onClick={() => pick(x.code)}>
-                <td><Stock code={x.code} name={x.name} to={href.stock(x.code, { date: r.date, from: "picks" })} /></td>
-                <td>
-                  {stepName(x.step, x.kind, L.of)}
-                  <PeriodTag value={r.periods?.[x.step]} />
-                </td>
-                {withReasons && <td className="sub num">{reasons[i]}</td>}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <VirtualTable rows={rows} columns={columns} rowKey={(x) => x.code} onRow={(x) => pick(x.code)} height={560} label="被剔除的股票" keep={`${r.date}/${step}`} />
     </>
   );
 }

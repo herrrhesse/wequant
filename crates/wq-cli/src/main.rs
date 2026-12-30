@@ -65,6 +65,10 @@ enum Command {
         /// days. The same market without --until has the days after it, for an update.
         #[arg(long, conflicts_with = "dir", value_parser = day)]
         until: Option<i32>,
+        /// Without a directory: prices rise and fall for weeks, each stock's in its own time, so that a strategy's
+        /// picks change.
+        #[arg(long, conflicts_with = "dir")]
+        lively: bool,
     },
     /// Make an App data directory of the demo market, sixty made-up stocks over the three years to 2025, with two
     /// strategies saved: print {"version", "first", "last", "days", "stocks"}. The same data every time.
@@ -163,7 +167,8 @@ fn main() -> ExitCode {
             days,
             stocks,
             until,
-        } => match fake_baostock(dir.as_deref(), days, (stocks.into(), until)) {
+            lively,
+        } => match fake_baostock(dir.as_deref(), days, (stocks.into(), until, lively)) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("wq fake-baostock: {error}");
@@ -223,11 +228,17 @@ fn rederive(dir: &Path) -> wq_data::merge::Result<serde_json::Value> {
     Ok(serde_json::json!({ "version": version, "parent": parent, "delistings_changed": changed }))
 }
 
-fn fake_baostock(dir: Option<&Path>, days: usize, (stocks, until): (usize, Option<i32>)) -> wq_store::Result<()> {
-    let answers = match (dir, until) {
-        (Some(dir), _) => wq_data::fake::after(&wq_store::Store::open(dir)?, days)?,
-        (None, Some(last)) => wq_data::fake::made_up_until(stocks, last),
-        (None, None) => wq_data::fake::made_up(stocks),
+fn fake_baostock(
+    dir: Option<&Path>,
+    days: usize,
+    (stocks, until, lively): (usize, Option<i32>, bool),
+) -> wq_store::Result<()> {
+    use wq_data::fake;
+    let last = || until.unwrap_or_else(|| wq_store::date::parse_iso("2099-12-31").expect("a day"));
+    let answers = match dir {
+        Some(dir) => fake::after(&wq_store::Store::open(dir)?, days)?,
+        None if lively => fake::lively_until(stocks, last()),
+        None => fake::made_up_until(stocks, last()),
     };
     let server = wq_source::fake::FakeServer::answering(answers);
     println!("{}", server.address());
@@ -252,9 +263,6 @@ fn absolute(text: &str) -> Result<PathBuf, String> {
     wq_service::folders::normalized(Path::new(text)).map_err(|error| error.to_string())
 }
 
-// TODO: before wq is given to users, an operation run by itself takes jobs/.lock too when it connects to BaoStock:
-// pools_parse and pools_import (for its list of stocks), data_update and data_build take none, and their login ends the
-// one of a job that the App runs.
 fn op_main(name: &str, context: wq_service::Context) -> ExitCode {
     let mut request = Vec::new();
     if let Err(error) = std::io::stdin().read_to_end(&mut request) {

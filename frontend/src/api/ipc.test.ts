@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import { ApiError, backendState, isErrorBody, Unreachable } from "./http.ts";
-import { fileName, ipcTransport, JOB_EVENT, suggestedName, type Tauri } from "./ipc.ts";
+import { fileName } from "./fileName.ts";
+import { ipcTransport, JOB_EVENT, suggestedName, type Tauri } from "./ipc.ts";
 import { Cancelled, Failed } from "./transport.ts";
 import type { ErrorBody, JobInfo } from "./types.gen";
 

@@ -1,6 +1,6 @@
 // The left column of the strategy editor: scope, filters, ranking and trading. Each row shows the backend's funnel
 // numbers for it ("剩余" = the step's left, "单独剔除" = pool size minus the step's own pass) and flashes the change.
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ConditionSpec, FactorSpec, GroupSpec, PoolDrift, Schedule, StrategySpec } from "../../api/types.gen";
 import { Help } from "../../components/Help";
 import { useLabels } from "../../labels";
@@ -196,6 +196,24 @@ export function ScopeCard({ spec, edit, errors, hl, setHl, stNone, delistingNone
   );
 }
 
+/** Where the keyboard goes once the change just made is drawn: to what it brought, or, when what had it is gone (lost),
+ * to the button beside. The last match in the card. */
+function useNextFocus() {
+  const card = useRef<HTMLElement>(null);
+  const next = useRef<{ to: string; lost: boolean } | null>(null);
+  useEffect(() => {
+    if (!next.current) return;
+    const { to, lost } = next.current;
+    next.current = null;
+    if (lost && document.activeElement !== document.body) return;
+    const el = [...(card.current?.querySelectorAll<HTMLElement>(to) ?? [])].pop();
+    el?.focus();
+    if (el instanceof HTMLInputElement) el.select();
+  });
+  return { card, to: (to: string) => (next.current = { to, lost: false }), ifLost: (to: string) => (next.current = { to, lost: true }) };
+}
+const ADD = "[data-add]";
+
 /* ---------- 2 · filters ---------- */
 
 export function FiltersCard({ spec, edit, errors, hl, setHl }: EditorProps) {
@@ -205,6 +223,7 @@ export function FiltersCard({ spec, edit, errors, hl, setHl }: EditorProps) {
   const ind = useIndicators();
   const example = useExample("condition");
   const list = boxes(spec);
+  const { card, to, ifLost } = useNextFocus();
   const at = (d: StrategySpec, path: Loc): ConditionSpec => {
     const f = d.filters![path[1] as number]!;
     return path.length === 2 ? (f as ConditionSpec) : (f as GroupSpec).conditions[path[3] as number]!;
@@ -216,6 +235,8 @@ export function FiltersCard({ spec, edit, errors, hl, setHl }: EditorProps) {
       const expr = metric ? (writeCondition({ custom: false, metric, mode: "gt", dir: "high", value: "0", unit: metricUnit(metric) }) ?? exprOf(metricForm(metric))) : formulaExpr(example?.text ?? "", example?.period ?? "day");
       const row = readCondition(expr);
       const c: ConditionSpec = { name: uniqueName(autoName(row), namesIn(d)), expr };
+      const place = `[data-step="${CSS.escape(c.name)}"]`;
+      to(`${place} input[inputmode=decimal], ${place} textarea`);
       if (!b) d.filters = [...(d.filters ?? []), c];
       else if (b.group !== null) (d.filters![b.group] as GroupSpec).conditions.push(c);
       else {
@@ -223,9 +244,28 @@ export function FiltersCard({ spec, edit, errors, hl, setHl }: EditorProps) {
         d.filters!.splice(last + 1, 0, c);
       }
     });
+  const close = () => {
+    setAdding(null);
+    ifLost(ADD);
+  };
   const addPanel = (bi: number) => (
-                <div className="add-panel">
-                  <input className="input" aria-label={st.filters.addSearch} placeholder={st.filters.addPlaceholder} value={query} onChange={(e) => setQuery(e.target.value)} />
+                <div className="add-panel" onKeyDown={(e) => e.key === "Escape" && close()}>
+                  <input
+                    className="input"
+                    autoFocus
+                    aria-label={st.filters.addSearch}
+                    placeholder={st.filters.addPlaceholder}
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      // The first found; not the Enter that ends a word in an input method.
+                      const first = q ? shown.find((i) => i.available) : undefined;
+                      if (e.key !== "Enter" || e.nativeEvent.isComposing || !first) return;
+                      e.preventDefault();
+                      addTo(bi, first.metric);
+                      setAdding(null);
+                    }}
+                  />
                   {ind.categories.length > 0 && (
                     <div className="seg" role="group" aria-label="指标分类">
                       <button type="button" aria-pressed={cat === ""} onClick={() => setCat("")}>
@@ -270,7 +310,7 @@ export function FiltersCard({ spec, edit, errors, hl, setHl }: EditorProps) {
                       <span className="tiny muted">{example ? st.filters.customItemDesc(example.text, example.title) : st.filters.customItemPlain}</span>
                     </button>
                   </div>
-                  <button type="button" className="btn sm soft push" onClick={() => setAdding(null)}>
+                  <button type="button" className="btn sm soft push" onClick={close}>
                     {st.filters.collapse}
                   </button>
                 </div>
@@ -278,7 +318,7 @@ export function FiltersCard({ spec, edit, errors, hl, setHl }: EditorProps) {
   const q = query.trim();
   const shown = ind.list.filter((i) => !i.legacy && (!cat || i.category === cat) && (!q || i.label.includes(q) || i.help.includes(q)));
   return (
-    <section className="card" aria-label="筛选条件">
+    <section ref={card} className="card" aria-label="筛选条件">
       <div className="card-head">
         <h2>{st.filters.title}</h2>
         <Help text={st.help.filters} />
@@ -287,7 +327,7 @@ export function FiltersCard({ spec, edit, errors, hl, setHl }: EditorProps) {
         <div className="fgroup">
           <span className="note">{st.filters.empty}</span>
           <div className="row">
-            <button type="button" className="btn sm card-btn" onClick={() => setAdding(adding === -1 ? null : -1)}>
+            <button type="button" className="btn sm card-btn" data-add aria-expanded={adding === -1} onClick={() => setAdding(adding === -1 ? null : -1)}>
               {st.filters.add}
             </button>
           </div>
@@ -331,6 +371,7 @@ export function FiltersCard({ spec, edit, errors, hl, setHl }: EditorProps) {
                     edit((d) => {
                       const idx = b.group !== null ? [b.group] : b.items.map((i) => i.path[1] as number);
                       d.filters!.splice(idx[0]!, idx.length);
+                      ifLost(ADD);
                     })
                   }
                 >
@@ -358,12 +399,13 @@ export function FiltersCard({ spec, edit, errors, hl, setHl }: EditorProps) {
                       if (g.conditions.length === 1) d.filters!.splice(path[1] as number, 1);
                       else g.conditions.splice(path[3] as number, 1);
                     }
+                    ifLost(ADD);
                   })
                 }
               />
             ))}
             <div className="row">
-              <button type="button" className="btn sm card-btn" onClick={() => setAdding(adding === bi ? null : bi)}>
+              <button type="button" className="btn sm card-btn" data-add aria-expanded={adding === bi} onClick={() => setAdding(adding === bi ? null : bi)}>
                 {st.filters.add}
               </button>
             </div>
@@ -513,8 +555,9 @@ export function FactorsCard({ spec, edit, errors, shares }: EditorProps & { shar
   const up = (i: number, fn: (f: FactorSpec) => void) => edit((d) => fn(d.factors![i]!));
   const errs = errsAt(errors, ["factors"]);
   const factorExample = useExample("factor");
+  const { card, to, ifLost } = useNextFocus();
   return (
-    <section id="loc-factors" className={`card ${errs.some((e) => e.loc.length === 1) ? "has-err" : ""}`} aria-label="排名打分">
+    <section ref={card} id="loc-factors" className={`card ${errs.some((e) => e.loc.length === 1) ? "has-err" : ""}`} aria-label="排名打分">
       <div className="card-head">
         <h2>{st.factors.title}</h2>
         <Help text={st.help.factors} />
@@ -585,7 +628,10 @@ export function FactorsCard({ spec, edit, errors, shares }: EditorProps & { shar
                 </div>
                 <NumInput aria-label={st.factors.weight} style={{ width: 64, justifySelf: "end" }} value={f.weight ?? 1} onValue={(v) => v !== null && up(i, (x) => void (x.weight = v))} />
                 <span className="num r">{share === undefined || f.enabled === false ? "—" : `${Math.round(share * 100)}%`}</span>
-                <button type="button" className="icon-btn" aria-label={st.factors.remove} onClick={() => edit((d) => void d.factors!.splice(i, 1))}>
+                <button type="button" className="icon-btn" aria-label={st.factors.remove} onClick={() => {
+                  edit((d) => void d.factors!.splice(i, 1));
+                  ifLost(ADD);
+                }}>
                   ×
                 </button>
                 <ErrText errors={fe} />
@@ -599,12 +645,14 @@ export function FactorsCard({ spec, edit, errors, shares }: EditorProps & { shar
         type="button"
         className="btn sm soft"
         style={{ alignSelf: "flex-start" }}
-        onClick={() =>
+        data-add
+        onClick={() => {
           edit((d) => {
             const m: Metric = { kind: "change", n: 60 };
             d.factors = [...(d.factors ?? []), { name: uniqueName(metricName(m), namesIn(d)), expr: exprOf(metricForm(m)), prefer: "high", weight: 1 }];
-          })
-        }
+          });
+          to(".factor-row:last-child .tight :is(select, button)");
+        }}
       >
         {st.factors.add}
       </button>
@@ -613,7 +661,10 @@ export function FactorsCard({ spec, edit, errors, shares }: EditorProps & { shar
           type="button"
           className="btn sm soft"
           style={{ alignSelf: "flex-start" }}
-          onClick={() => edit((d) => void (d.factors = [...(d.factors ?? []), { name: uniqueName(st.factors.formula, namesIn(d)), expr: formulaExpr(factorExample.text, factorExample.period), prefer: "high", weight: 1 }]))}
+          onClick={() => {
+            edit((d) => void (d.factors = [...(d.factors ?? []), { name: uniqueName(st.factors.formula, namesIn(d)), expr: formulaExpr(factorExample.text, factorExample.period), prefer: "high", weight: 1 }]));
+            to(".factor-row:last-child textarea");
+          }}
         >
           {st.factors.addFormula}
         </button>

@@ -469,6 +469,10 @@ fn the_stages_only_go_forward() {
         let app = world.open();
         let id = world.start(&app, How::Renamed);
         assert_eq!(ended(&app, id)["state"], "succeeded");
+        let is_told = || told.lock().unwrap().iter().any(|(_, stage)| stage == "done");
+        while !is_told() {
+            thread::sleep(Duration::from_millis(1)); // a moment after jobs_show knows it
+        }
         events::stop_listening();
         if refused {
             may_write(&world.from(), true); // what could not be deleted there

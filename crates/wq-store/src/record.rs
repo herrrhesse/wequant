@@ -89,7 +89,7 @@ pub struct RecordFile {
 #[derive(Debug)]
 enum Source {
     File(File),
-    /// Of a record that is not saved yet.
+    /// Of a record that is not saved yet, or read whole.
     Bytes(Vec<u8>),
 }
 
@@ -107,6 +107,13 @@ impl RecordFile {
         let file = File::open(path).at(path)?;
         let length = file.metadata().at(path)?.len();
         RecordFile::of(path, Source::File(file), length)
+    }
+
+    /// The record at path, read whole: who keeps it does not keep its file open, which Windows would not let go.
+    pub fn load(path: &Path) -> Result<RecordFile> {
+        let bytes = std::fs::read(path).at(path)?;
+        let length = bytes.len() as u64;
+        RecordFile::of(path, Source::Bytes(bytes), length)
     }
 
     /// The record that these bytes are the file of (record_bytes), before it is saved.

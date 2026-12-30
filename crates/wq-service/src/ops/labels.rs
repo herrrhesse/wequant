@@ -10,7 +10,8 @@ use wq_store::version::Reason;
 
 use crate::hints;
 use crate::models::{
-    IssueKindLabel, Label, Labels, LabelsRequest, ScopeKind, ScopeLabel, TemplateLabel, UpdateResult, WarningLabel,
+    IssueKindLabel, Label, Labels, LabelsRequest, OrderCause, ScopeKind, ScopeLabel, TemplateLabel, UpdateResult,
+    WarningLabel,
 };
 use crate::operations::Answer;
 use crate::pyfmt::grouped;
@@ -1123,7 +1124,7 @@ pub const JOB_STAGES: &[Entry] = &[
         "回测中",
         "正在回测 {day}：第 {done}/{total} 个交易日，总资产 {equity:,.2f} 元",
     ),
-    ("giving_way", "先做更新", "先更新到今天，做完接着{what}"),
+    ("giving_way", "先做别的任务", "先{first}，做完接着{what}"),
     ("cancelling", "取消中", "正在取消，没做完的部分不会保存"),
     ("done", "已完成", "已完成"),
     ("failed", "失败", "失败：{reason}"),
@@ -1881,6 +1882,18 @@ pub fn update_text(result: &UpdateResult) -> String {
     fill(template, &params.map(|(name, value)| (name.to_string(), value)).into())
 }
 
+/// The Chinese sentence of why an order was placed (ORDER_CAUSES), as the page has it: — for what a run does not know.
+pub fn order_cause_text(cause: OrderCause, params: &Params) -> String {
+    let found = ORDER_CAUSES.iter().find(|(code, ..)| *code == cause.as_str());
+    let (_, _, template) = found.expect("every cause has a sentence");
+    let mut words = words(params);
+    for (name, _) in params.iter().filter(|(_, value)| value.is_none()) {
+        let unknown = ["", ":.1%", ":+.1%", ":.2f"].map(|form| (format!("{name}{form}"), Some("—".to_string())));
+        words.splice(0..0, unknown);
+    }
+    hints::format(template, &words).expect("a cause is given its params")
+}
+
 /// The Chinese sentence of an exit.
 pub fn exit_text(exit: Exit) -> &'static str {
     let found = EXITS.iter().find(|(name, ..)| *name == exit.name());
@@ -1893,14 +1906,16 @@ fn fill(template: &str, params: &Params) -> String {
 }
 
 /// The params as the templates write them, a number also as a percent, with commas, and with commas and two decimal
-/// places: {x}, {x:.1%}, {x:.0%}, {x:,} and {x:,.2f}.
+/// places: {x}, {x:.1%}, {x:+.1%}, {x:.0%}, {x:,}, {x:.2f} and {x:,.2f}.
 fn words(params: &Params) -> Vec<(String, Option<String>)> {
     let mut words: Vec<(String, Option<String>)> = Vec::new();
     for (name, value) in params {
         words.push((name.clone(), value.as_ref().map(Param::to_string)));
         if let Some(x) = value.as_ref().and_then(Param::as_f64) {
             words.push((format!("{name}:.1%"), Some(format!("{:.1}%", x * 100.0))));
+            words.push((format!("{name}:+.1%"), Some(format!("{:+.1}%", x * 100.0))));
             words.push((format!("{name}:.0%"), Some(format!("{:.0}%", x * 100.0))));
+            words.push((format!("{name}:.2f"), Some(format!("{x:.2}"))));
             words.push((format!("{name}:,.2f"), Some(grouped(&format!("{x:.2}")))));
         }
         if let Some(Param::Int(n)) = value {

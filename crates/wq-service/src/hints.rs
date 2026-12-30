@@ -373,7 +373,7 @@ pub const HINTS: &[(&str, Option<&str>, &str, &str)] = &[
         "not_available",
         None,
         r#"^turn is not available"#,
-        "换手率要等 BaoStock 数据正式合并（S2.4b）以后才有",
+        "换手率还不能用在条件和公式里，以后的版本会加上",
     ),
     (
         "no_data",

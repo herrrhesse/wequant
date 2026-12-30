@@ -117,6 +117,27 @@ fn equal_scores_rank_the_lower_column_first() {
     assert_eq!(section.ranked(0), best_first);
 }
 
+/// By x, which counts twice, the first is second and by y the best; the second is the best and the last: 2 × 2 + 3 and
+/// 2 × 3 + 1 are the same, though not as sums of thirds in floating point.
+#[test]
+fn stocks_of_one_score_by_different_factors_rank_the_lower_column_first() {
+    let form = json!({
+        "factors": [{"name": "x", "expr": "close", "weight": 2}, {"name": "y", "expr": "high"}],
+        "top_n": 1,
+    });
+    let strategy = Strategy::from_form(&value(&form)).unwrap();
+    let found = Evaluated {
+        rows: vec![0],
+        verdicts: vec![("universe".into(), day([1, 1, 1]))],
+        factors: vec![("x".into(), day([2.0, 3.0, 1.0])), ("y".into(), day([3.0, 1.0, 2.0]))],
+        formula: None,
+        values: Vec::new(),
+        listed: day([true; 3]),
+        traded: day([true; 3]),
+    };
+    assert_eq!(cross_section(&strategy, found).ranked(0), [0, 1, 2]);
+}
+
 /// The day of the strategy with 0, 2, 3, 4, 5 and 7 held: 1 and 5 are chosen, 2 is next.
 fn decided() -> (Strategy, Section, Choice) {
     let strategy = strategy();

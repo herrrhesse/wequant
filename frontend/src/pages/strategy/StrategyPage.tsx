@@ -19,7 +19,7 @@ import { follows, setFollow } from "../../local";
 import { href, type Route } from "../../router";
 import { strategyLoc } from "../../strategy/locate";
 import { activeOf, EVERY } from "../../strategy/archived";
-import { PAGE_DRAFT as DRAFT, mendedDraft, writePageDraft } from "../../strategy/pageDraft";
+import { draftOf, writePageDraft, type PageDraft } from "../../strategy/pageDraft";
 import { blank } from "../../strategy/model";
 import { shownName } from "../../strategy/savedName";
 import { unreadableOf } from "../../strategy/unreadable";
@@ -35,7 +35,7 @@ import { Preview } from "./Preview";
 import { CodeEditor } from "./CodePage";
 import { ImportDialog, PickOne, readForCode } from "./StrategyFiles";
 import type { ImportPreview } from "../../api/types.gen";
-import { askImport, askNewCode, clearOpenedNote, hasUnsaved, peekOpenedNote, setImported, setOpenedNote, useDragging, useDropTarget, useImportAsk, useNewCodeAsk, useUnsavedMark, useWindowFileDrop, type ImportAsk, type NewCodeAsk } from "../../strategy/fileDrop";
+import { askImport, askNewCode, clearOpenedNote, peekOpenedNote, setImported, setOpenedNote, useDragging, useDropTarget, useImportAsk, useNewCodeAsk, useWindowFileDrop, type ImportAsk, type NewCodeAsk } from "../../strategy/fileDrop";
 import { st } from "./text";
 import { LAST, useSave } from "./useSave";
 
@@ -89,7 +89,7 @@ function FileDropLayer() {
     if (!newCode) return;
     askNewCode(null);
     askImport(null);
-    if (hasUnsaved() || leftOver()) setAsk(newCode);
+    if (leftOver()) setAsk(newCode);
     else start(newCode);
   }, [newCode]);
   useWindowFileDrop(async (files) => {
@@ -168,7 +168,7 @@ function Loader({ id }: { id: string | null }) {
   // one just before the route follows, and a blank form would open in between and take the draft's place.
   const { id: savedId = null, n } = saved.data ?? {};
   const generation = draftGeneration();
-  const draft = useMemo(() => storedDraft(savedId), [savedId, n, generation]);
+  const draft = useMemo(() => draftOf(savedId), [savedId, n, generation]);
   // What to go on with where the newest version does not open: until one is saved that does.
   const [instead, setInstead] = useState<Instead | null>(null);
   if (instead && saved.isSuccess) setInstead(null);
@@ -204,7 +204,7 @@ const NONE: Warning[] = [];
 interface Instead {
   origin: Origin;
   asCopy: boolean;
-  from: SavedStrategy | NonNullable<ReturnType<typeof storedDraft>>;
+  from: SavedStrategy | PageDraft;
 }
 
 /** The editor on what stands for a version that does not open: not saved, whatever the backend knows of its content. */
@@ -231,7 +231,7 @@ function OpenFailed({ error, head, id, onInstead }: { error: unknown; head?: str
   const versions = useCall("strategy_versions", id && refused !== null ? { id } : null);
   const [history, setHistory] = useState(false);
   const [ask, setAsk] = useState<SavedStrategy | null>(null);
-  const [draft] = useState(() => (id ? storedDraft(id) : null));
+  const [draft] = useState(() => (id ? draftOf(id) : null));
   const newest = versions.data?.rows.find((r) => r.current);
   const bad = new Set(versions.data?.unreadable?.map((u) => u.n));
   const older = !!newest && versions.data!.rows.some((r) => !r.current && !bad.has(r.n));
@@ -297,21 +297,11 @@ function withOpened(live: Warning[], opened: Warning[], asRead: boolean): Warnin
   return [...live, ...openedNow(opened, asRead).filter((w) => !live.some((c) => c.code === w.code))];
 }
 
-/** A stored unsaved draft of this strategy (null: a new one), if the page was left with one. */
-function storedDraft(id: string | null): { spec: StrategySpec; name: string; code?: string } | null {
-  try {
-    const v = JSON.parse(localStorage.getItem(DRAFT) ?? "null") as { id: string | null; spec: StrategySpec; name: string; code?: string } | null;
-    return v && v.id === id ? { spec: mendedDraft(v.spec), name: v.name, ...(typeof v.code === "string" ? { code: v.code } : {}) } : null;
-  } catch {
-    return null;
-  }
-}
-
 /** instead: what this is in place of a newest version that does not open, for as long as it is not saved. */
 function Editor({ origin, savedSpec, opened, instead }: { origin: Origin | null; savedSpec: StrategySpec; opened: Warning[]; instead?: string }) {
   const ui = useUi();
   const L = useLabels();
-  const [initial] = useState(() => storedDraft(origin?.id ?? null));
+  const [initial] = useState(() => draftOf(origin?.id ?? null));
   const [spec, setSpec] = useState<StrategySpec>(initial?.spec ?? savedSpec);
   const [typed, setName] = useState(initial?.name ?? origin?.name ?? st.newName);
   const name = shownName(typed, origin);
@@ -367,9 +357,6 @@ function Editor({ origin, savedSpec, opened, instead }: { origin: Origin | null;
   // known yet): those pages do not send a draft the backend would refuse.
   const { save, doSave, keep } = useSave(origin, name, setNote);
   const checked = spec === settled && !check.isFetching && !check.isPlaceholderData && (check.isSuccess || !!apiErr);
-  useEffect(() => {
-    keep({ id: origin?.id ?? null, spec, name, errors: checked ? errors.length : undefined });
-  }, [spec, name, origin, checked, errors.length]);
   // Updating from the moment of the edit (not only once the debounce ends) until the newest preview has arrived.
   const updating = !blocked && (spec !== settled || check.isFetching || screen.isFetching || check.isPlaceholderData || screen.isPlaceholderData);
   const st0 = screen.data?.warnings.find((w) => w.code === "st_unknown");
@@ -390,8 +377,9 @@ function Editor({ origin, savedSpec, opened, instead }: { origin: Origin | null;
   const told = spec === settled && !check.isPlaceholderData ? check.data : undefined;
   const dirty = instead ? true : told ? !origin || !told.saved_as.some((s) => s.id === origin.id && s.n === origin.n) || name !== origin.name || textsChanged : name !== origin?.name || JSON.stringify(spec) !== JSON.stringify(savedSpec);
   const state = errors.length ? "errors" : !origin ? "never" : dirty ? "dirty" : "saved";
-  // A file dropped on the page would start a new strategy in place of these changes: it asks first.
-  useUnsavedMark(!!origin && dirty);
+  useEffect(() => {
+    keep({ id: origin?.id ?? null, spec, name, errors: checked ? errors.length : undefined, dirty });
+  }, [spec, name, origin, checked, errors.length, dirty]);
 
   const nT = screen.data?.rows.filter((r) => r.role === "target").length ?? 0;
   const nB = screen.data?.rows.filter((r) => r.role === "backup").length ?? 0;
@@ -420,7 +408,6 @@ function Editor({ origin, savedSpec, opened, instead }: { origin: Origin | null;
           <span className={`state ${state}`}>
             {state === "errors" ? st.state.errors(errors.length) : state === "never" ? st.state.never : state === "dirty" ? st.state.dirty : st.state.saved}
           </span>
-          {screen.data && <span className="small muted">{st.latest(screen.data.date)}</span>}
           <div className="row push">
             {origin && (
               <label className="switch" title={st.followTitle}>
@@ -443,6 +430,21 @@ function Editor({ origin, savedSpec, opened, instead }: { origin: Origin | null;
             >
               {st.undo}
             </button>
+            {origin && dirty && !instead && (
+              <button
+                type="button"
+                className="btn soft"
+                title={st.giveUpTitle}
+                onClick={() => {
+                  setUndo((u) => [...u.slice(-49), { spec, name }]);
+                  setNote("");
+                  setSpec(savedSpec);
+                  setName(origin.name);
+                }}
+              >
+                {st.giveUp}
+              </button>
+            )}
             <button type="button" className="btn" title={noFactors ? st.factors.empty : undefined} disabled={blocked || noFactors || !name.trim() || (!dirty && !!origin) || save.isPending} onClick={() => void doSave({ strategy: spec }, false)}>
               {st.save}
             </button>

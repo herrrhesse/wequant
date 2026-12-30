@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
+use wq_service::lock::Lock;
 use wq_service::{Context, call_in};
 
 /// A new empty folder for one test.
@@ -152,4 +153,25 @@ fn a_data_root_windows_takes_for_no_folder_is_refused() {
         "{answer}"
     );
     assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
+}
+
+/// A second login would end the one of the job. Who asks a server on this computer takes none.
+#[test]
+fn what_asks_baostock_waits_for_the_jobs_of_an_open_wequant() {
+    let base = folder("busy");
+    let (home, settings) = (base.join("home"), base.join("settings.json"));
+    fs::create_dir_all(base.join("jobs")).unwrap();
+    let _jobs = Lock::take(&base.join("jobs").join(".lock"), "2026-01-05T11:00:00+00:00").unwrap();
+    let app = [
+        "--home".as_ref(),
+        home.as_os_str(),
+        "--settings".as_ref(),
+        settings.as_os_str(),
+    ];
+    let list = json!({"text": "600519"}); // without data, its name is BaoStock's to say
+    let (_, busy) = wq(&base, "pools_parse", &app, &list);
+    assert_eq!(busy["detail"][0]["code"], "store_busy", "{busy}");
+    let closed = ["--baostock".as_ref(), "127.0.0.1:9".as_ref()];
+    let (_, unreachable) = wq(&base, "pools_parse", &[&app[..], &closed].concat(), &list);
+    assert_eq!(unreachable["detail"][0]["code"], "source_unreachable", "{unreachable}");
 }

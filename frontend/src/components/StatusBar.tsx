@@ -88,7 +88,9 @@ export function StatusBar({ right }: { right?: ReactNode }) {
   const begin = useCallMutation("jobs_start", ["jobs_list"]);
   const active = jobView(job).active;
   useNewDays(active || fill !== null);
-  const canUpdate = !!s && !active && s.update_due === true;
+  // The status read before the update ended still says there are days to update.
+  const before = job?.kind === "data_update" && job.state === "succeeded" && !!job.ended_at && status.dataUpdatedAt < Date.parse(job.ended_at);
+  const canUpdate = !!s && !active && !before && s.update_due === true;
   const held = heldBy(fill, elsewhere);
   // What an update stops, or is stopping: here or in another folder.
   const inTheWay = (fill ? [fill, ...elsewhere] : elsewhere).find((j) => givesWay(j) && j.state === "running");

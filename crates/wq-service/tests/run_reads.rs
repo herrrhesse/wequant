@@ -498,3 +498,114 @@ fn unnamed(answer: &mut Value) -> usize {
     }
     names
 }
+
+/// The lines of a CSV file of runs_table_export, each its cells; none of them has a comma of its own here.
+fn table(home: &Path, request: &Value) -> Vec<Vec<String>> {
+    let written = call(&context(home), "runs_table_export", request);
+    let text = fs::read_to_string(written["path"].as_str().unwrap_or_else(|| panic!("{written}"))).unwrap();
+    let lines = text.strip_prefix('\u{feff}').unwrap().strip_suffix("\r\n").unwrap();
+    let lines: Vec<Vec<String>> = lines
+        .split("\r\n")
+        .map(|line| line.split(',').map(String::from).collect())
+        .collect();
+    assert_eq!(written["rows"], lines.len() - 1, "without the header");
+    lines
+}
+
+/// The numbers of an answer's row, as the file has them.
+fn cells(row: &Value, names: &[&str]) -> Vec<String> {
+    let cell = |name: &&str| match &row[*name] {
+        Value::Null => String::new(),
+        Value::String(text) => text.clone(),
+        number => number.as_f64().unwrap().to_string(),
+    };
+    names.iter().map(cell).collect()
+}
+
+#[test]
+fn a_run_s_orders_are_written_as_the_page_has_them() {
+    let home = homes::demo("runs-orders-table");
+    let id = ids(&home).remove(0);
+    let page = |body: Value| call(&context(&home), "runs_orders", &body)["rows"].clone();
+    let lines = table(&home, &json!({"id": id, "table": "orders"}));
+    let rows = page(json!({"id": id, "limit": 500}));
+    let rows = rows.as_array().unwrap();
+    assert!(!rows.is_empty() && rows.len() < 500);
+    assert_eq!(lines.len(), rows.len() + 1);
+    let numbers = [
+        "shares",
+        "price",
+        "value",
+        "commission",
+        "stamp_tax",
+        "transfer_fee",
+        "slippage",
+    ];
+    for (line, row) in lines[1..].iter().zip(rows) {
+        assert_eq!(line[..3], cells(row, &["date", "code", "name"]));
+        assert_eq!(line[3], if row["side"] == "buy" { "买" } else { "卖" });
+        let whole = row["requested"].is_null();
+        assert_eq!(line[5] == "全部持仓", whole, "{line:?}");
+        assert_eq!(line[6..13], cells(row, &numbers));
+        assert_eq!(line[14].is_empty(), row["reason"].is_null(), "{line:?}");
+    }
+    let first = &rows[0];
+    let bought = format!("新进入持有名单买入（排第 {} 名）", first["cause_params"]["rank"]);
+    assert_eq!((&first["cause"], &lines[1][13]), (&json!("enter"), &bought));
+
+    let missed: Vec<&Value> = rows.iter().filter(|row| row["reason"] == "limit_up").collect();
+    let request = json!({"id": id, "table": "orders", "status": "rejected", "reason": "limit_up"});
+    assert_eq!(table(&home, &request).len(), missed.len() + 1);
+}
+
+/// 5.35 rather than 5.350000000000001 for a weight of 0.0535.
+#[test]
+fn what_a_run_held_each_day_is_written_as_the_page_has_it() {
+    let home = homes::demo("runs-positions-table");
+    let id = ids(&home).remove(0);
+    let lines = table(&home, &json!({"id": id, "table": "positions"}));
+    let shown = show(&home, &id);
+    let days = shown["daily"].as_array().unwrap();
+    let held: u64 = days.iter().map(|day| day["positions"].as_u64().unwrap()).sum();
+    assert_eq!(lines.len() as u64, held + 1);
+    assert!(lines[1..].is_sorted_by_key(|line| &line[0]));
+    let day = &lines[lines.len() / 2][0];
+    let on_the_day = lines.iter().filter(|line| line[0] == *day);
+    let shown = call(&context(&home), "runs_day", &json!({"id": id, "date": day}))["positions"].clone();
+    let shown = shown.as_array().unwrap();
+    assert_eq!(on_the_day.clone().count(), shown.len());
+    for (line, row) in on_the_day.zip(shown) {
+        assert_eq!(line[1..5], cells(row, &["code", "name", "shares", "value"]));
+        let (written, weight) = (line[5].parse::<f64>().unwrap(), row["weight"].as_f64().unwrap());
+        assert!(
+            (written - weight * 100.0).abs() < 1e-9 && line[5].len() < 14,
+            "{line:?}"
+        );
+    }
+    let refused = json!({"id": id, "table": "positions", "status": "rejected"});
+    let refused = call(&context(&home), "runs_table_export", &refused);
+    assert_eq!(
+        (detail(&refused).0, detail(&refused).1),
+        ("requires", &json!(["status"]))
+    );
+}
+
+/// What is kept of the run opened last is of its file as it is now.
+#[test]
+fn a_run_opened_again_is_read_again_once_its_file_changed_or_is_gone() {
+    let home = homes::demo("runs-last");
+    let id = ids(&home).remove(0);
+    let orders = || call(&context(&home), "runs_orders", &json!({"id": id}));
+    let before = File::options().write(true).open(path_of(&home, &id)).unwrap();
+    before
+        .set_modified(UNIX_EPOCH + Duration::from_secs(1_772_600_767))
+        .unwrap();
+    drop(before);
+    let first = orders();
+    assert_eq!(orders(), first);
+    let last = fs::metadata(path_of(&home, &id)).unwrap().len() as usize - 9;
+    with_byte(&path_of(&home, &id), last, 0x5a);
+    assert_eq!(detail(&orders()).0, "bad_file");
+    fs::remove_file(path_of(&home, &id)).unwrap();
+    assert_eq!(orders()["detail"][0]["code"], "unknown_run");
+}
