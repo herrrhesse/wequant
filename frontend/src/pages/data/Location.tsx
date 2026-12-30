@@ -105,7 +105,7 @@ export function Location({ calendar }: { calendar?: React.ReactNode }) {
         </span>
         <span className="small muted">
           {[
-            whole ? `共 ${size(whole.bytes)}，下载的原始数据也算在内` : usage.data && `数据、版本和回测存档共 ${size(total)} · 缓存 ${size(usage.data.cache)}`,
+            whole ? `共 ${size(whole.bytes)}，下载的原始数据也算在内` : usage.data && `数据、版本和回测记录共 ${size(total)} · 缓存 ${size(usage.data.cache)}`,
             here.check?.free_bytes != null && `所在磁盘还有 ${size(here.check.free_bytes)} 可用`,
           ]
             .filter(Boolean)

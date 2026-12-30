@@ -95,7 +95,7 @@ function Ask({ found, busy, onGo, onStay }: { found: Found; busy: boolean; onGo:
 
 /** What a version holds and what becomes of it; told: what is wrong with it is said above. */
 function Version({ v, told }: { v: FoundVersion; told: boolean }) {
-  const facts = [v.first_date && `${v.first_date} 至 ${show(v.last_trade_date)}`, v.scope_label, v.stock_count !== null && `${show(v.stock_count)} 只`];
+  const facts = [v.first_date && `${v.first_date} 至 ${show(v.last_trade_date)}`, v.scope_label, v.stock_count !== null && !v.scope_label?.endsWith(` ${v.stock_count} 只`) && `${show(v.stock_count)} 只`];
   return (
     <>
       <span className="b">{nameOf(v)}</span>{" "}

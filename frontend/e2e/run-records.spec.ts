@@ -128,7 +128,7 @@ const listed = (page: Page, change: (list: { rows: { id: string }[] }) => object
 test("a record by old rules is marked so, in the list and over its result, and 运行信息 says that this is no fault; one of the Python version's is that first", async ({ page, request }) => {
   await asApp(page);
   const { run } = await runOf(request, 11, false);
-  const row = page.getByRole("region", { name: "运行记录" }).locator("tbody tr[aria-selected=true] td");
+  const row = page.getByRole("region", { name: "回测记录" }).locator("tbody tr[aria-selected=true] td");
   const heading = page.getByRole("region", { name: "回测结果" }).getByRole("heading").first();
   const card = page.getByRole("region", { name: "重跑核对" });
   for (const { fields, marks, why, short } of [
@@ -155,7 +155,7 @@ test("a record by old rules is marked so, in the list and over its result, and �
 
 test("a run without the name of its data version: deleted in the Python version, only not known in the app", async ({ page, request }) => {
   const { run } = await runOf(request, 12, false);
-  const row = page.getByRole("region", { name: "运行记录" }).locator("tbody tr[aria-selected=true] td");
+  const row = page.getByRole("region", { name: "回测记录" }).locator("tbody tr[aria-selected=true] td");
   const result = page.getByRole("region", { name: "回测结果" });
   const nameless = async () => {
     await shown(page, { data_version_name: null });
@@ -203,7 +203,7 @@ test("records that do not read are listed by size and file, with the day only wh
   await listed(page, () => ({ total: 0, offset: 0, limit: 500, rows: [], unreadable }));
   await page.setViewportSize({ width: 420, height: 800 });
   await page.goto("#/backtest");
-  const records = page.getByRole("region", { name: "运行记录" });
+  const records = page.getByRole("region", { name: "回测记录" });
   await expect(records.locator("summary")).toHaveText("有 2 条记录读不出来");
   await records.locator("summary").click();
   const items = records.getByRole("listitem");
@@ -230,7 +230,7 @@ test("of the records that do not read only a damaged one known by its id can be 
     await route.fulfill({ json: { id, bytes: 900 } });
   });
   await page.goto("#/backtest");
-  const block = page.getByRole("region", { name: "运行记录" }).locator("details");
+  const block = page.getByRole("region", { name: "回测记录" }).locator("details");
   await block.locator("summary").click();
   await expect(block.getByRole("listitem")).toHaveCount(8);
   const button = block.getByRole("button", { name: "删除" });
@@ -250,7 +250,7 @@ test("of the records that do not read only a damaged one known by its id can be 
 
 test("保留 in the app keeps the record and not its data, which is said where it could be run again; a refusal is said as one, and the list is read again", async ({ page, request }) => {
   const { run } = await runOf(request, 14, false);
-  const list = page.getByRole("region", { name: "运行记录" });
+  const list = page.getByRole("region", { name: "回测记录" });
   const row = list.locator("tbody tr[aria-selected=true]");
   let pinned = false;
   const pose = async () => {
@@ -281,7 +281,7 @@ test("保留 in the app keeps the record and not its data, which is said where i
   await page.route("**/api/runs_export", (route) => route.fulfill({ status: 404, json: { name: "NOT_FOUND", exit: 3, message: "no archived run", detail: [{ code: "unknown_run", message: "no archived run", loc: ["id"], path: null, position: null, hint: null }], complete: true } }));
   await row.getByRole("button", { name: "导出" }).click();
   await expect(list.getByRole("alert")).toContainText("没有导出");
-  await expect(list.getByRole("alert")).toContainText("运行记录里没有这个编号");
+  await expect(list.getByRole("alert")).toContainText(/记录里没有这个编号/);
   await expect(list.getByRole("status")).toHaveCount(0);
   await expect(row).toHaveCount(0);
 });

@@ -17,6 +17,14 @@ body { margin: 0; background: var(--bg); }
   font-size: 14px;
 }
 button, input, select, textarea { font-family: inherit; font-size: inherit; color: inherit; }
+/* Drawn here: the desktop app's own on Linux are white squares in the dark theme too, brighter than the ticked ones. */
+input[type="checkbox"] { appearance: none; flex: none; display: inline-grid; place-content: center; width: 14px; height: 14px; margin: 2px 3px; border: 1.5px solid var(--muted); border-radius: 4px; background: transparent; }
+input[type="checkbox"]::before { content: ""; width: 9px; height: 9px; background: #fff; clip-path: polygon(12% 48%, 0 62%, 38% 98%, 100% 18%, 86% 6%, 36% 70%); transform: scale(0); }
+input[type="checkbox"]:is(:checked, :indeterminate) { border-color: var(--acc); background: var(--acc); }
+input[type="checkbox"]:is(:checked, :indeterminate)::before { transform: none; }
+input[type="checkbox"]:indeterminate::before { height: 2px; clip-path: none; }
+input[type="checkbox"]:disabled { opacity: 0.45; }
+input[type="checkbox"]:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
 a { color: inherit; text-decoration: none; }
 .num { font-family: "Space Grotesk", Inter, "Noto Sans SC", system-ui, sans-serif; font-variant-numeric: tabular-nums; }
 .mono { font-family: var(--mono); font-size: 12px; }

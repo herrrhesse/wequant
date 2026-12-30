@@ -2,9 +2,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { FunnelStep, StrategySpec } from "../api/types.gen";
-import { boxes, counts, cutAlone, deltas, readCondition, rejectWords, scopeInstead, stepValue, uniqueName, writeCondition } from "./model.ts";
+import { boxes, counts, cutAlone, deltas, metricKey, metricName, nextFactor, readCondition, rejectWords, scopeInstead, stepValue, uniqueName, writeCondition } from "./model.ts";
 
 const step = (name: string, kind: FunnelStep["kind"], passed: number, left: number | null): FunnelStep => ({ step: name, kind, chain: left !== null, passed, left, mode: null, members: null });
+
+test("a factor added is one the strategy has not yet", () => {
+  const factors = [];
+  for (let i = 0; i < 4; i++) {
+    const m = nextFactor(factors);
+    factors.push({ name: metricName(m), expr: JSON.parse(metricKey(m)) });
+  }
+  assert.deepEqual(factors.map((f) => f.name), ["60 日涨跌幅", "20 日涨跌幅", "60 日波动率", "20 日平均成交额"]);
+});
 
 test("consecutive plain conditions share one box; each group is its own box, in filter order", () => {
   const c = (name: string) => ({ name, expr: ["GT", "close", 1] });
@@ -89,6 +98,7 @@ test("a template whose scope the data does not hold starts with the first one it
   assert.equal(scopeInstead(all, scopes, holds("all", "000300.SH", "000905.SH")), null);
   assert.equal(scopeInstead(all, scopes, holds()), null); // a list of the user's own: no scope is whole
   assert.equal(scopeInstead(all, scopes, holds("000906.SH")), null);
+  assert.equal(scopeInstead({ pool: { index: "000300.SH" } }, scopes, holds()), "all");
   assert.equal(scopeInstead({ pool: { index: "000300.SH" } }, scopes, holds("000300.SH")), null);
   assert.equal(scopeInstead({ pool: { stocks: { codes: ["600000.SH"] } } as StrategySpec["pool"] }, scopes, holds("000300.SH")), null);
 });

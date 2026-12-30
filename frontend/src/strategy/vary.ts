@@ -16,6 +16,9 @@ export interface Variable {
   name: string;
   /** Of a number within a formula: as the backend found it. */
   found?: StrategyNumber;
+  /** Of those, where the user's name of the condition or factor has the number in it ("在 120 日均线之上"): that name with
+   * another one. */
+  named?: (shown: number) => string;
   /** Of those, the days of what the form built: its name says enough without the formula. */
   days?: boolean;
   /** Its value now, as shown; null: not set. */
@@ -109,9 +112,17 @@ function ofFormulas(spec: StrategySpec, numbers: StrategyNumber[], known: Set<st
     const alike = found.filter((x) => x.whose === whose && x.n.written === n.written && !x.days);
     const name = days ? `${whose}的天数` : `${whose}里的${alike.length > 1 ? `第 ${alike.findIndex((x) => x.n === n) + 1} 个` : ""} ${n.written}`;
     const owner = n.at.slice(0, n.at.indexOf("expr"));
-    const say: Variable["say"] = (v, spec) => (auto ? nameIn(spec, owner) : days ? `${name} ${v}` : `${name} 改为 ${v}`);
-    return { ...plain(n.at, name, n.value, { whole: n.whole, say }), found: n, days };
+    const named = auto || days || alike.length > 1 || owner.length < 2 ? undefined : withNumber((valueAt(spec, owner.slice(1)) as Owner).name ?? "", n.written);
+    const say: Variable["say"] = (v, spec) => (auto ? nameIn(spec, owner) : named ? named(v!) : days ? `${name} ${v}` : `${name} 改为 ${v}`);
+    return { ...plain(n.at, name, n.value, { whole: n.whole, say }), found: n, named, days };
   });
+}
+
+/** A name with another number in the place of this one, which it has once by itself; undefined: it has not. */
+function withNumber(name: string, written: string): Variable["named"] {
+  const parts = name.split(/(\d+(?:\.\d+)?)/);
+  const at = parts.indexOf(written);
+  return at < 0 || parts.indexOf(written, at + 1) >= 0 ? undefined : (v) => parts.map((p, i) => (i === at ? String(v) : p)).join("");
 }
 
 /** What can be tried for this strategy, what it uses first. numbers: those the backend finds within its formulas. */
@@ -183,17 +194,19 @@ function valueAt(root: unknown, at: At): unknown {
   return at.reduce<unknown>((x, k) => (x === null || x === undefined ? x : (x as Record<string | number, unknown>)[k]), root);
 }
 
-/** A group's strategy as the form would have written it: a condition or a factor the form named after its numbers is
- * named after the new ones. The numbers are the backend's; before: the strategy they were tried on. */
-export function renamed(spec: StrategySpec, before: StrategySpec, ats: At[]): StrategySpec {
+/** A group's strategy as the form would have written it: a condition or a factor named after its numbers, by the form or
+ * by the user, is named after the new ones. The numbers are the backend's; before: the strategy they were tried on;
+ * shown: the group's values. */
+export function renamed(spec: StrategySpec, before: StrategySpec, vars: Pick<Variable, "at" | "named">[], shown: (number | null)[]): StrategySpec {
   const next = structuredClone(spec);
-  for (const at of ats) {
+  for (const [i, { at, named }] of vars.entries()) {
     const cut = at.indexOf("expr");
     const where = at.slice(1, cut);
     const [old, now] = (cut < 0 ? [] : [valueAt(before, where), valueAt(next, where)]) as (ConditionSpec | undefined)[];
     const auto = at[1] === "factors" ? ofFactor : ofForm;
-    const [was, is] = [old && auto(old), now && auto(now)];
-    if (!old || !now || !was || !is || !isAuto(old.name, was)) continue;
+    const [was, form] = [old && auto(old), now && auto(now)];
+    const is = named ? named(shown[i]!) : old && was && isAuto(old.name, was) ? form : null;
+    if (!now || !is) continue;
     const others = namesIn(next);
     others.delete(now.name);
     now.name = uniqueName(is, others);

@@ -116,7 +116,7 @@ test.describe("今日", () => {
     await expect(followed.locator(".empty")).toContainText("还没有关注的策略");
     await expect(followed.locator(".card-head")).not.toContainText("收盘算");
     await expect(region(page, "最近的回测").locator("a.line").first()).toBeVisible();
-    await expect(region(page, "指数行情")).toContainText("本地数据里没有 沪深 300、中证 500 的行情");
+    await expect(region(page, "指数行情")).toContainText("本地数据里没有沪深300、中证500的行情");
     await expect(region(page, "指数行情").locator(".index-row")).toHaveCount(0);
     await expect(region(page, "待处理的数据问题")).toHaveCount(0);
     // Hiding the three blocks: the data problems' block only shows with some waiting, so the page is all hidden.
@@ -248,7 +248,7 @@ test.describe("今日", () => {
     await expect(block).toHaveCount(0);
   });
 
-  test("今日 最近的回测: the backend's five latest in its order, each named as the backtest page names it (every saved strategy with its content); a row opens its run, 全部运行记录 the list", async ({ page, request }) => {
+  test("今日 最近的回测: the backend's five latest in its order, each named as the backtest page names it (every saved strategy with its content); a row opens its run, 全部回测记录 the list", async ({ page, request }) => {
     const shared = { filters: [{ ...spec.filters[0]!, name: `今日同内容-${STAMP}` }] };
     const names = [`今日甲-${STAMP}`, `今日乙-${STAMP}`];
     const ids = [await save(request, names[0]!, shared), await save(request, names[1]!, shared)];
@@ -267,7 +267,7 @@ test.describe("今日", () => {
     await expect(page).toHaveURL(new RegExp(`#/backtest\\?run=${run}$`));
     await expect(page.getByRole("region", { name: "回测结果" }).getByRole("heading", { level: 2 }).first()).toHaveText(named);
     await page.goBack();
-    await region(page, "最近的回测").getByRole("link", { name: "全部运行记录 ›" }).click();
+    await region(page, "最近的回测").getByRole("link", { name: "全部回测记录 ›" }).click();
     await expect(page).toHaveURL(/#\/backtest$/);
   });
 
@@ -279,16 +279,16 @@ test.describe("今日", () => {
     });
     await page.goto("#/");
     const block = region(page, "指数行情");
-    await expect(block).toContainText("本地数据里没有 中证 500 的行情");
+    await expect(block).toContainText("本地数据里没有中证500的行情");
     await expect(block.locator(".index-row")).toHaveCount(1);
-    await expect(block.locator(".index-row")).toContainText("沪深 300");
+    await expect(block.locator(".index-row")).toContainText("沪深300");
   });
 
   test("今日 指数行情: each index with quotes shows its name, its latest close and change as the backend gives them", async ({ page }) => {
     const answer = page.waitForResponse((r) => r.url().endsWith("/api/data_index_bars"));
     await page.goto("#/");
     const body = (await (await answer).json()) as { rows: { code: string; close: number; change: number | null }[] };
-    const names: Record<string, string> = { "000300.SH": "沪深 300", "000905.SH": "中证 500" };
+    const names: Record<string, string> = { "000300.SH": "沪深300", "000905.SH": "中证500" };
     const shown = Object.keys(names).filter((code) => body.rows.some((r) => r.code === code));
     expect(shown.length).toBeGreaterThan(0);
     const rows = region(page, "指数行情").locator(".index-row");

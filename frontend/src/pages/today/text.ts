@@ -45,7 +45,7 @@ export const tt = {
   },
   runs: {
     title: "最近的回测",
-    all: "全部运行记录 ›",
+    all: "全部回测记录 ›",
     none: "还没有回测过。在回测页选一个策略、设好日期和资金，就能看到它过去的表现。",
     go: "去回测",
     unreadable: "回测记录都读不出来，文件还在，没有被删除。",
@@ -60,7 +60,7 @@ export const tt = {
   index: {
     title: "指数行情",
     lead: (d: string) => `${d} · 近 60 个交易日`,
-    missing: (names: string) => `本地数据里没有 ${names} 的行情`,
+    missing: (names: string) => `本地数据里没有${names}的行情`,
   },
   issues: {
     title: "待处理的数据问题",

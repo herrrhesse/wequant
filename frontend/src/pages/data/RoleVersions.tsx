@@ -158,7 +158,7 @@ function Row(props: { v: KeptVersion; list: KeptVersions; busy: boolean; onAsk: 
       </div>
       {/* Of one that does not read: what its record still says. */}
       {[
-        [v.first_date && `${v.first_date} 至 ${show(v.last_trade_date)}`, v.scope_label, v.stock_count !== null && `${show(v.stock_count)} 只`],
+        [v.first_date && `${v.first_date} 至 ${show(v.last_trade_date)}`, v.scope_label, v.stock_count !== null && !v.scope_label?.endsWith(` ${v.stock_count} 只`) && `${show(v.stock_count)} 只`],
         [reason, v.created_at && `存于 ${localTime(v.created_at)}`],
       ].map((facts, i) => {
         const known = facts.filter(Boolean).join(" · ");
