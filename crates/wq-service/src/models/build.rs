@@ -68,10 +68,14 @@ pub struct BuildEstimate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-optional" = true))]
     pub history_bytes: Option<i64>,
+    /// The days it takes at as many requests a day as BaoStock allows, today's so far taken off: mostly 1.
+    pub calendar_days: i64,
     /// About how long that data_backfill takes, in seconds. Only where there are earlier years.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-optional" = true))]
     pub history_seconds: Option<i64>,
+    /// The days it takes, as calendar_days, without the requests of the build; null where there are no earlier years.
+    pub history_calendar_days: Option<i64>,
 }
 
 /// A first build of an empty data root from BaoStock: the last `years` years of a scope.
@@ -116,6 +120,14 @@ pub struct BuildResult {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     #[schemars(extend("x-optional" = true))]
     pub text: String,
+    /// The stocks whose data is not all there; left out when it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub missing: Option<Missing>,
+    /// Why BaoStock kept it from doing all of it; left out when it did, and when something else was in the way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub stopped: Option<StoppedShort>,
 }
 
 /// The history before the data root's first day, back to the start of `oldest`, one version per segment.
@@ -144,6 +156,10 @@ pub struct BackfillResult {
     /// Set when the history stops at the first member list of an index of the oldest layer (S2.11).
     #[serde(default)]
     pub floor: Option<BackfillFloor>,
+    /// The stocks whose data is not all there; left out when it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub missing: Option<Missing>,
 }
 
 /// How long adding scope to the data's widest layer will take.
@@ -168,6 +184,8 @@ pub struct ExtendEstimate {
     pub stocks: i64,
     pub requests: i64,
     pub seconds: i64,
+    /// The days it takes at as many requests a day as BaoStock allows, today's so far taken off: mostly 1.
+    pub calendar_days: i64,
     /// The day the added stocks reach back to: the data's first day.
     pub since: Date,
     /// About how much more of the disk the data takes with them, the downloads included.
@@ -206,4 +224,8 @@ pub struct ExtendResult {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     #[schemars(extend("x-optional" = true))]
     pub text: String,
+    /// The stocks whose data is not all there; left out when it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub missing: Option<Missing>,
 }

@@ -21,6 +21,24 @@ pub fn listen(listener: JobListener) {
     *LISTENER.write().unwrap_or_else(PoisonError::into_inner) = Some(listener);
 }
 
+/// What receives each line about BaoStock for the log: a failure, a new login, a stock put aside, a stop.
+pub type LogListener = Box<dyn Fn(&str) + Send + Sync>;
+
+static LOG: RwLock<Option<LogListener>> = RwLock::new(None);
+
+/// Sends every such line to listener from now on, in place of the one before. The line says neither when it is from nor
+/// where the data is.
+pub fn listen_log(listener: LogListener) {
+    *LOG.write().unwrap_or_else(PoisonError::into_inner) = Some(listener);
+}
+
+/// Something about BaoStock for the log: the listener, if any, receives it.
+pub fn log(line: &str) {
+    if let Some(listener) = LOG.read().unwrap_or_else(PoisonError::into_inner).as_ref() {
+        listener(line);
+    }
+}
+
 /// Sends job changes to no one.
 pub fn stop_listening() {
     *LISTENER.write().unwrap_or_else(PoisonError::into_inner) = None;

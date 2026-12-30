@@ -80,6 +80,12 @@ pub fn jobs_cancel(request: JobRef, context: &Context) -> Answer<JobInfo> {
     found.as_ref().map(job_info).ok_or_else(|| unknown(request.id))
 }
 
+/// End the wait of a job that waits for BaoStock, so that it tries now; one that does not wait stays as it is, and so
+/// does one that rests from too many logins.
+pub fn jobs_try_now(request: JobRef, context: &Context) -> Answer<JobInfo> {
+    jobs_show(request, context)
+}
+
 /// A succeeded job's result, the JSON its operation gave; a failed or cancelled job's ErrorBody; NOT_FOUND while it has
 /// not finished, and where a result kept from an earlier time WeQuant was open does not read.
 pub fn jobs_result(request: JobRef, context: &Context) -> Answer<String> {

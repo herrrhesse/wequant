@@ -88,6 +88,7 @@ export interface Operations {
   jobs_list: { request: M.JobsListRequest; result: M.JobList };
   jobs_show: { request: M.JobRef; result: M.JobInfo };
   jobs_cancel: { request: M.JobRef; result: M.JobInfo };
+  jobs_try_now: { request: M.JobRef; result: M.JobInfo };
   jobs_result: { request: M.JobRef; result: M.JobOutput };
   storage_usage: { request: M.UsageRequest; result: M.StorageUsage };
   storage_cleanup: { request: M.CleanupRequest; result: M.Cleanup };
@@ -193,6 +194,7 @@ export const ROUTES: Record<Operation, { method: string; path: string }> = {
   jobs_list: { method: "POST", path: "/api/jobs_list" },
   jobs_show: { method: "POST", path: "/api/jobs_show" },
   jobs_cancel: { method: "POST", path: "/api/jobs_cancel" },
+  jobs_try_now: { method: "POST", path: "/api/jobs_try_now" },
   jobs_result: { method: "POST", path: "/api/jobs_result" },
   storage_usage: { method: "POST", path: "/api/storage_usage" },
   storage_cleanup: { method: "POST", path: "/api/storage_cleanup" },

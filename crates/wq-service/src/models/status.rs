@@ -67,6 +67,10 @@ pub struct DataStatus {
     pub home: String,
     /// The stocks the version holds bars for, in layers by first day, and the strategy scopes they cover (S2.11).
     pub scope: ScopeStatus,
+    /// The stocks whose data is not all there; left out when it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub missing: Option<Missing>,
 }
 
 /// A kept version whose record does not read (the App's own model).

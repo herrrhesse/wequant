@@ -851,6 +851,76 @@ pub const ERROR_CODES: &[Entry] = &[
         "BaoStock 无法访问或登录失败，数据库没有改动",
     ),
     (
+        "source_no_network",
+        "没有联网",
+        "查不到 BaoStock 的地址，多半是这台电脑没有联网；已经下载的都还在",
+    ),
+    (
+        "source_no_connection",
+        "连不上 BaoStock 的服务器",
+        "网络是通的，但 BaoStock 的服务器不接受连接：可能在维护，也可能被防火墙或代理挡住了；已经下载的都还在",
+    ),
+    (
+        "source_no_answer",
+        "BaoStock 没有回答",
+        "连上了 BaoStock，但它不回答，或者说到一半断开了；已经下载的都还在",
+    ),
+    (
+        "source_garbled",
+        "BaoStock 的回答读不出来",
+        "BaoStock 传来的内容不完整或者格式不对，没有用上；已经下载的都还在",
+    ),
+    (
+        "source_server_error",
+        "BaoStock 自己出错了",
+        "BaoStock 的服务器说它那边出了错，只能等它恢复；已经下载的都还在",
+    ),
+    (
+        "source_blocked",
+        "BaoStock 封了你的网络地址",
+        "BaoStock 把你的网络地址放进了黑名单，WeQuant 已经停下，不再发请求；已经下载的都还在",
+    ),
+    (
+        "source_login_full",
+        "BaoStock 的登录数满了",
+        "BaoStock 说现在登录的人太多，要过几分钟再登录；已经下载的都还在",
+    ),
+    (
+        "source_login_refused",
+        "BaoStock 不让登录",
+        "BaoStock 拒绝了登录，再试也没有用；已经下载的都还在",
+    ),
+    (
+        "source_outdated",
+        "BaoStock 要求新版本",
+        "BaoStock 换了新的接口，要先更新 WeQuant 才能下载；已经下载的都还在",
+    ),
+    (
+        "source_taken_over",
+        "别的程序在用 BaoStock",
+        "BaoStock 同一时间只让一个程序用，别的程序抢走了登录；已经下载的都还在",
+    ),
+    (
+        "source_many_logins",
+        "登录太频繁，歇一会儿",
+        "十分钟里已经登录了 10 次，再登录可能被 BaoStock 封掉，所以先歇一会儿",
+    ),
+    (
+        "source_day_limit",
+        "今天的次数快用完了",
+        "BaoStock 每天允许的请求次数今天快用完了，明天接着下；已经下载的都还在",
+    ),
+    (
+        "source_too_many_missing",
+        "缺的股票太多",
+        "没有取到的股票太多，用这样的数据回测会不准，所以没有存成数据；已经下载的都还在",
+    ),
+    (
+        "source_bad_request",
+        "BaoStock 不接受这个请求",
+        "BaoStock 说请求不对，再试也没有用：可能它的接口变了，请看看 WeQuant 有没有新版本",
+    ),
+    (
         "source_missing",
         "这个试用版不连接 BaoStock，不能更新",
         "这个试用版不连接 BaoStock，没法下载数据；数据库没有改动",
@@ -1252,6 +1322,7 @@ pub const JOB_STAGES: &[Entry] = &[
     ("run_save", "保存结果", "正在保存结果"),
     ("run_compare", "比较结果", "正在和原来的结果比较"),
     ("giving_way", "先做别的任务", "先{first}，做完接着{what}"),
+    ("source_wait", "等 BaoStock", "{why}，{wait}后再试；已经下载的不会丢"),
     ("cancelling", "取消中", "正在取消，没做完的部分不会保存"),
     ("done", "已完成", "已完成"),
     ("failed", "失败", "失败：{reason}"),

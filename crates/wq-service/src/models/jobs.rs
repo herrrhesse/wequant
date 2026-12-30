@@ -64,6 +64,14 @@ pub struct JobInfo {
     pub eta_seconds: Option<f64>,
     /// Why a failed or cancelled job has no result; null otherwise.
     pub error: Option<ErrorBody>,
+    /// What is wrong with BaoStock, while the job waits for it, and once that ended it or it was cancelled waiting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub source: Option<SourceState>,
+    /// What there is already: while a job that adds data waits, and once it failed or was cancelled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub kept: Option<Kept>,
     pub created_at: String,
     pub started_at: Option<String>,
     pub ended_at: Option<String>,

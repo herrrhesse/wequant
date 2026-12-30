@@ -46,6 +46,7 @@ pub fn data_backfill(request: BackfillRequest, context: &Context) -> Answer<Back
         segments: segments.versions(),
         status: Complete::Complete,
         floor,
+        missing: None,
     })
 }
 

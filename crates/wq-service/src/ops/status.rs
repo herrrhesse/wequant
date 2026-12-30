@@ -76,6 +76,7 @@ pub fn data_status(request: StatusRequest, context: &Context) -> Answer<DataStat
         ]),
         home: shown(&home),
         scope: reading(&home, &store, scope_status)?,
+        missing: None,
     })
 }
 

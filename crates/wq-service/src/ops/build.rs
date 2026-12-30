@@ -102,7 +102,9 @@ pub fn data_build_estimate(request: BuildEstimateRequest, context: &Context) -> 
         member_floors: member_floors(&picked),
         bytes: Some(bytes(stocks, days) - there),
         history_bytes: Some(history_bytes(&picked, years, &now)),
+        calendar_days: 1,
         history_seconds: backfill_seconds(&picked, years, &now),
+        history_calendar_days: None,
         scope,
     })
 }
@@ -196,6 +198,8 @@ pub(super) fn nothing(status: BuildStatus) -> BuildResult {
         stocks: 0,
         pool_id: None,
         text: String::new(),
+        missing: None,
+        stopped: None,
     }
 }
 

@@ -51,6 +51,7 @@ pub fn data_extend_estimate(request: ExtendEstimateRequest, context: &Context) -
         stocks: of(|work| work.stocks),
         requests: of(|work| work.histories + work.new + 2), // the login and the list of stocks too
         seconds: of(|work| work.seconds.round_ties_even() as usize),
+        calendar_days: 1,
         since: day_of(store.calendar()[0]),
         bytes: Some(work.as_ref().map_or(0, |work| bytes(work, store.calendar().len()))),
     })
@@ -99,6 +100,7 @@ pub fn data_extend(request: ExtendRequest, context: &Context) -> Answer<ExtendRe
         added: new,
         pool_id: pool.ok().flatten(),
         text: text.into_iter().flatten().collect::<Vec<_>>().join("。"),
+        missing: None,
     })
 }
 

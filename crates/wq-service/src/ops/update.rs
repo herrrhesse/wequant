@@ -127,6 +127,8 @@ fn result(home: &Path, outcome: Outcome) -> Answer<UpdateResult> {
         requests: outcome.requests as i64,
         joined: outcome.joined as i64,
         filled: filled(&outcome),
+        missing: None,
+        stopped: None,
     };
     let whole = (outcome.left == 0).then(|| update_text(&result));
     let sentences: Vec<String> = whole.into_iter().chain(more(home, outcome)).collect();
