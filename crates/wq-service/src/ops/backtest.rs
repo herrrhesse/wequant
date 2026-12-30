@@ -5,6 +5,7 @@ mod play;
 mod sweep;
 mod vary;
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use wq_core::backtest::Backtest;
@@ -131,15 +132,21 @@ fn keep(
     let had = there.as_ref().ok().and_then(|there| there.summary.made.name.clone());
     let is_named = had.is_some();
     let name = had.or(name);
-    let compared = there.and_then(|there| Ok((other_results(&there, run)?, there)));
+    // the one there is closed before another takes its place
+    let compared = there.and_then(|there| {
+        let replaced = other_results(&there, run)?;
+        let takes_it = replaced.is_none() && !is_named && name.is_some();
+        let named = || there.whole_named(name.as_deref()).map(Cow::into_owned);
+        Ok((replaced, takes_it.then(named).transpose()?))
+    });
+    let made = || run.whole_named(name.as_deref()).map_err(|why| located(why, vec![]));
     let (whole, replaced) = match compared {
-        Ok((None, _)) if is_named || name.is_none() => return Ok((name, None)),
-        Ok((None, there)) => (there.whole_named(name.as_deref()), None),
-        Ok((replaced, _)) => (run.whole_named(name.as_deref()), replaced),
-        Err(NotRead::Unknown(_) | NotRead::Damaged(..)) => (run.whole_named(name.as_deref()), None),
+        Ok((None, None)) => return Ok((name, None)),
+        Ok((None, Some(named))) => (Cow::Owned(named), None),
+        Ok((replaced, _)) => (made()?, replaced),
+        Err(NotRead::Unknown(_) | NotRead::Damaged(..)) => (made()?, None),
         Err(why) => return Err(located(why, vec![])),
     };
-    let whole = whole.map_err(|why| located(why, vec![]))?;
     context.progress.commit()?.until_the_end();
     let saved = archive.save(id, &whole);
     saved.map_err(|why| not_saved(why, |error| not_written(error, vec![])))?;

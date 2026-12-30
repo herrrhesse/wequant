@@ -28,8 +28,8 @@ pub struct Frames {
     pub benchmark: Option<Vec<f64>>,
     pub picks: Vec<Pick>,
     pub funnel: Vec<Step>,
-    /// What each verdict of a decision is of: the universe, each pool item, each step.
-    pub verdicts: Vec<Name>,
+    /// Of the universe, each pool item and each step.
+    pub verdicts: Vec<Judged>,
     pub decisions: Vec<Decision>,
     pub anomalies: Vec<Use>,
     /// None for a strategy that marks nothing to be sold.
@@ -61,14 +61,19 @@ pub struct Step {
     pub left: Option<u32>,
 }
 
+/// What one thing a stock is judged by said of each of the decisions, in their order; None without a value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Judged {
+    pub name: Name,
+    pub verdicts: Vec<Option<bool>>,
+}
+
 /// What a decision day made of a stock that was held, a target or a backup. Every other one was looked at and left
 /// alone.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Decision {
     pub row: usize,
     pub col: usize,
-    /// In the order of [`Frames::verdicts`]; None without a value.
-    pub verdicts: Vec<Option<bool>>,
     pub scored: bool,
     pub rank: Option<u32>,
     pub held: bool,

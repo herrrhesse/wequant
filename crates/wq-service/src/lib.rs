@@ -20,6 +20,7 @@ pub mod json;
 mod jsontext;
 pub mod library;
 pub mod lock;
+pub mod memory;
 pub mod models;
 pub mod operations;
 pub mod ops;
@@ -39,6 +40,7 @@ use std::hash::{BuildHasher, RandomState};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 pub use error::usage;
 pub use models::{ErrorBody, ErrorDetail};
@@ -193,7 +195,12 @@ fn respond(
     }
     let gate = context.jobs.as_ref().map(|queue| queue.gate.enter(name));
     let _inside = gate.transpose()?;
-    run(operation, request, context)
+    let began = Instant::now();
+    let answer = run(operation, request, context);
+    if began.elapsed() > memory::LONG {
+        memory::give_back();
+    }
+    answer
 }
 
 /// The operation's answer, called or as a job. One that saves in the data root does so in the place that is asked now.

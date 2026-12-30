@@ -146,6 +146,7 @@ fn follow(clock: &Path) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    wq_service::memory::keep_little();
     match Cli::parse().command {
         Command::Op { name, app } => op_main(&name, app.context()),
         Command::ServeStdin { app } => match serve::serve(std::io::stdin().lock(), std::io::stdout(), app.context()) {

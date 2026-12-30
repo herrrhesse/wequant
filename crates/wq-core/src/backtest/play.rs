@@ -10,7 +10,7 @@ use wq_rules::RULES_TOML;
 use wq_store::date::iso;
 use wq_store::{Digest, Store, code_bytes, record_format, sha256_hex};
 
-use crate::account::{AccountError, Market};
+use crate::account::{AccountError, Ledger, Market};
 use crate::analytics::{BadRecords, Metrics};
 use crate::backtest::Backtest;
 use crate::backtest::anomalies::{account_uses, acted, data_anomaly, signal_uses};
@@ -244,9 +244,9 @@ impl Playable<'_> {
     }
 
     /// The anomalous data the run used, as rows of days: the signals of what it decided read the panel's whole history.
-    fn uses(&self, outcome: &Outcome) -> Result<Vec<Use>, NotPlayed> {
+    fn uses(&self, choices: &[Choice], ledger: &Ledger) -> Result<Vec<Use>, NotPlayed> {
         let (ground, strategy) = (self.ground, &self.backtest.strategy);
-        let mut decided = acted(self.section, &outcome.choices);
+        let mut decided = acted(self.section, choices);
         for one in &mut decided {
             one.row += ground.base;
         }
@@ -254,17 +254,17 @@ impl Playable<'_> {
         for found in &mut uses {
             found.row -= ground.base;
         }
-        uses.extend(account_uses(&ground.days, &outcome.ledger)?);
+        uses.extend(account_uses(&ground.days, ledger)?);
         Ok(uses)
     }
 
     /// In the order of WARNINGS.
-    fn warnings(&self, outcome: &Outcome, uses: &[Use]) -> Result<Vec<Warning>, NotPlayed> {
+    fn warnings(&self, choices: &[Choice], outcome: &Outcome, uses: &[Use]) -> Result<Vec<Warning>, NotPlayed> {
         let (strategy, days) = (&self.backtest.strategy, &self.ground.days);
-        let mut warnings = decision_warnings(strategy, days, self.section, &outcome.choices)?;
+        let mut warnings = decision_warnings(strategy, days, self.section, choices)?;
         let (st_known, preclose) = (days.st_known()?, days.read_price("preclose")?);
         if let (Some(market), Some(days)) = (strategy.market(), &outcome.market) {
-            warnings.extend(market_warnings(market, days, &outcome.choices, self.market.dates));
+            warnings.extend(market_warnings(market, days, choices, self.market.dates));
         }
         warnings.extend(account_warnings(self.market, st_known, &preclose, &outcome.ledger));
         warnings.extend(data_anomaly(uses, days.excluded(), days.dates()));
@@ -305,16 +305,23 @@ impl<'a> Ready<'a> {
         Ok(engine::run(&self.playable(&market).inputs(), report)?)
     }
 
-    /// Plays it and draws up what its record keeps.
-    pub fn whole(&self, report: &mut dyn FnMut(Progress) -> bool) -> Result<Whole, NotPlayed> {
+    /// Plays it and draws up what its record keeps. What it was played from is let go then: it takes more memory than a
+    /// record.
+    pub fn whole(self, report: &mut dyn FnMut(Progress) -> bool) -> Result<Whole, NotPlayed> {
         let (days, market) = (&self.ground.days, Market::of(&self.ground.days)?);
         let playable = self.playable(&market);
-        let outcome = engine::run(&playable.inputs(), report)?;
-        let uses = playable.uses(&outcome)?;
-        let warnings = playable.warnings(&outcome, &uses)?;
-        let looked_at = looked_at(&self.section, &outcome.choices, days);
-        let finished = finish(&playable.inputs(), days.codes(), outcome, self.ground.benchmark.clone())?;
-        let Finished { mut frames, metrics } = finished;
+        let mut outcome = engine::run(&playable.inputs(), report)?;
+        let choices = std::mem::take(&mut outcome.choices);
+        let drawn_up = || {
+            let uses = playable.uses(&choices, &outcome.ledger)?;
+            let warnings = playable.warnings(&choices, &outcome, &uses)?;
+            let benchmark = self.ground.benchmark.clone();
+            let finished = finish(&playable.inputs(), days.codes(), &choices, outcome, benchmark)?;
+            Ok::<_, NotPlayed>((uses, warnings, finished))
+        };
+        // the digest takes as long as all the rest
+        let (looked_at, drawn_up) = rayon::join(|| looked_at(&self.section, &choices, days), drawn_up);
+        let (uses, warnings, Finished { mut frames, metrics }) = drawn_up?;
         frames.anomalies = uses;
         Ok(Whole {
             frames,

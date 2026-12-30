@@ -64,6 +64,13 @@ impl TableData {
         self.columns.iter().map(|(n, d, _)| (n.as_str(), *d)).collect()
     }
 
+    /// Add the columns of another table of as many rows.
+    pub fn beside(mut self, other: TableData) -> TableData {
+        assert_eq!(self.rows, other.rows, "rows of one table");
+        self.columns.extend(other.columns);
+        self
+    }
+
     pub fn bytes(&self) -> Vec<u8> {
         let dtypes: Vec<DType> = self.columns.iter().map(|c| c.1).collect();
         let (offsets, length) = table_layout(self.rows as u64, &dtypes);

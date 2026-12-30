@@ -41,7 +41,7 @@ impl App {
     fn change(&self, id: &Value, document: &str, change: impl Fn(&mut Value)) {
         let path = self.run_file(id);
         let file = RecordFile::open(&path).unwrap();
-        let part = |name: &str| file.part(name).unwrap().unwrap();
+        let part = |name: &str| file.part(name).unwrap().unwrap().into_owned();
         let changed = |name: &str| match name == document {
             true => {
                 let mut value: Value = serde_json::from_slice(&part(name)).unwrap();

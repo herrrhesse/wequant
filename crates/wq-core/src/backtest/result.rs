@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use crate::analytics::{BadRecords, Metrics, Records, compute_metrics};
 use crate::backtest::engine::{Inputs, Outcome};
-use crate::record::{Decision, Frames, Name, Sell, Step};
+use crate::record::{Decision, Frames, Judged, Name, Sell, Step};
 use crate::strategy::form::Int;
 use crate::strategy::{Choice, Section, Strategy, decided, funnel, picks};
 
@@ -15,24 +15,25 @@ pub struct Finished {
     pub metrics: Metrics,
 }
 
-/// The tables and metrics of a backtest that was played; codes are the market's stocks, benchmark its close on each day
-/// of the market, NaN where it has none.
+/// The tables and metrics of a backtest that was played; codes are the market's stocks, choices what the outcome had of
+/// them, benchmark its close on each day of the market, NaN where it has none.
 pub fn finish(
     inputs: &Inputs<'_>,
     codes: &[String],
+    choices: &[Choice],
     outcome: Outcome,
     benchmark: Option<Vec<f64>>,
 ) -> Result<Finished, BadRecords> {
     let (strategy, section) = (&inputs.backtest.strategy, inputs.section);
     let mut names = Names::default();
-    let verdicts = section.steps.iter().map(|(name, _)| names.of(name)).collect();
+    let (verdicts, decisions) = decisions(strategy, section, choices, &mut names);
     let frames = Frames {
         dates: inputs.market.dates.to_vec(),
         codes: codes.to_vec(),
-        picks: picks(section, &outcome.choices),
-        funnel: steps(strategy, section, &outcome.choices, &mut names),
+        picks: picks(section, choices),
+        funnel: steps(strategy, section, choices, &mut names),
         verdicts,
-        decisions: decisions(strategy, section, &outcome.choices, &mut names),
+        decisions,
         ledger: outcome.ledger,
         benchmark,
         anomalies: Vec::new(),
@@ -59,15 +60,19 @@ fn steps(strategy: &Strategy, section: &Section, choices: &[Choice], names: &mut
     steps.collect()
 }
 
-/// What each decision day made of the stocks held, chosen or standing by.
-fn decisions(strategy: &Strategy, section: &Section, choices: &[Choice], names: &mut Names) -> Vec<Decision> {
+/// What each decision day made of the stocks held, chosen or standing by, and what each was judged by.
+fn decisions(
+    strategy: &Strategy,
+    section: &Section,
+    choices: &[Choice],
+    names: &mut Names,
+) -> (Vec<Judged>, Vec<Decision>) {
     let found = decided(strategy, section, choices);
     let limit = |limit: &Int| count(limit.count());
     let rows = found.cells.iter().enumerate();
     let decisions = rows.map(|(k, &(row, col))| Decision {
         row,
         col,
-        verdicts: found.verdicts.iter().map(|(_, verdict)| verdict[k]).collect(),
         scored: found.scored[k],
         rank: found.rank[k],
         held: found.held[k],
@@ -79,7 +84,12 @@ fn decisions(strategy: &Strategy, section: &Section, choices: &[Choice], names: 
             limit: sell.limit.map(limit),
         }),
     });
-    decisions.collect()
+    let decisions = decisions.collect();
+    let judged = found.verdicts.into_iter().map(|(name, verdicts)| Judged {
+        name: names.of(name),
+        verdicts,
+    });
+    (judged.collect(), decisions)
 }
 
 /// As a record counts; what is beyond is as good as no limit.

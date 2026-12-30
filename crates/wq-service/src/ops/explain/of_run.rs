@@ -19,6 +19,7 @@ use crate::ops::decision::{Asked, on_day};
 use crate::ops::holdings::Simulation;
 use crate::ops::market;
 use crate::ops::runs::opened::Opened;
+use crate::ops::runs::orders::Decided;
 use crate::ops::runs::{data_of, located, opened_at};
 use crate::runs::NotRead;
 use crate::types::Loc;
@@ -41,11 +42,11 @@ pub fn explain_run(home: &Path, id: &str, request: &ExplainRequest, way: Way) ->
     })?;
     let found = found.ok_or_else(|| no_code(&store, code))?;
 
-    let decided = run.decided().map_err(refused)?;
-    let decisions = decided.decisions(&run, row, &names).map_err(refused)?;
-    let made = decisions.into_iter().find(|made| made.code == *code);
     let of_the_fill = |order: &&Order| Some(order.row) == fill && run.codes[order.col] == *code;
     let orders: Vec<&Order> = run.ledger.orders.iter().filter(of_the_fill).collect();
+    let decided = Decided::before(&run, &orders, Some(row)).map_err(refused)?;
+    let decisions = decided.decisions(&run, row, &names).map_err(refused)?;
+    let made = decisions.into_iter().find(|made| made.code == *code);
     let execution = decided.orders(&run, &orders, &names);
     let execution = execution.collect::<Result<Vec<OrderRow>, _>>().map_err(refused)?;
     let uses = run.uses(None, Some(code)).into_iter();

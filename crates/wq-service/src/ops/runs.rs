@@ -6,7 +6,7 @@
 
 mod changes;
 mod diff;
-mod last;
+pub(super) mod last;
 pub(super) mod opened;
 pub(super) mod orders;
 pub(super) mod report;
@@ -31,7 +31,7 @@ pub(super) use self::changes::not_saved;
 pub use self::changes::{given_name, runs_delete, runs_export, runs_import, runs_pin, runs_rename};
 use self::diff::json_differences;
 use self::opened::{Opened, order_counts};
-use self::orders::{Names, positions};
+use self::orders::{Decided, Names, positions};
 pub use self::rerun::{again, data_of, runs_rerun};
 pub use self::table::runs_table_export;
 pub use self::trades::runs_trades;
@@ -183,7 +183,6 @@ pub fn runs_orders(request: OrdersRequest, context: &Context) -> Answer<OrdersPa
     let (home, _) = home(context)?;
     let refused = |why| located(why, vec!["id".into()]);
     let run = opened(&home, &request.id)?;
-    let decided = run.decided().map_err(refused)?;
     let code = request.code.as_deref().filter(|code| !code.is_empty());
     let status = request.status.map(OrderStatus::as_str);
     let side = request.side.map(Side::as_str);
@@ -199,6 +198,7 @@ pub fn runs_orders(request: OrdersRequest, context: &Context) -> Answer<OrdersPa
     let orders: Vec<&Order> = run.ledger.orders.iter().filter(asked).collect();
     let window = page(&orders, request.offset, request.limit);
     let names = names(&home, window.iter().map(|order| &run.codes[order.col]));
+    let decided = Decided::before(&run, window, None).map_err(refused)?;
     Ok(OrdersPage {
         total: orders.len() as i64,
         offset: request.offset,
@@ -221,8 +221,8 @@ pub fn runs_day(request: RunDayRequest, context: &Context) -> Answer<RunDay> {
         let detail = ErrorDetail::new("not_a_trading_day", message.clone(), vec!["date".into()]);
         return Err(ErrorBody::new(Exit::NotFound, message, vec![detail], true));
     };
-    let decided = run.decided().map_err(refused)?;
     let orders: Vec<&Order> = run.ledger.orders.iter().filter(|order| order.row == day.row).collect();
+    let decided = Decided::before(&run, &orders, Some(day.row)).map_err(refused)?;
     let held = run.ledger.positions.iter().filter(|one| one.row == day.row);
     let held: Vec<&Holding> = held.collect();
     let cols = held

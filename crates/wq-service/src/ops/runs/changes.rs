@@ -2,12 +2,14 @@
 //! what changes the run archive or takes a record out of it. A record is one file, so an export is that file, checked,
 //! and an import puts it back byte for byte.
 
+use std::borrow::Cow;
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
 use super::located;
 use super::opened::Opened;
+use super::orders::Decided;
 use crate::Context;
 use crate::error::{not_deleted, not_written, usage};
 use crate::files::NotWritten;
@@ -48,7 +50,8 @@ pub fn runs_rename(request: RenameRunRequest, context: &Context) -> Answer<RunRe
     // the record is closed before another takes its place, which Windows would not let happen else
     let named = archive.open(&id).and_then(|run| {
         let differs = run.summary.made.name != name;
-        differs.then(|| run.whole_named(name.as_deref())).transpose()
+        let whole = || run.whole_named(name.as_deref()).map(Cow::into_owned);
+        differs.then(whole).transpose()
     });
     if let Some(whole) = named.map_err(|why| located(why, vec!["id".into()]))? {
         let saved = archive.replace(&id, &whole);
@@ -86,7 +89,7 @@ pub fn runs_delete(request: DeleteRunRequest, context: &Context) -> Answer<RunDe
 pub fn runs_export(request: ExportRunRequest, context: &Context) -> Answer<Exported> {
     let (home, _) = home(context)?;
     let run = archive_with(&home, &request.id)?.open(&request.id);
-    let whole = run.and_then(|run| run.whole());
+    let whole = run.and_then(|run| run.whole().map(Cow::into_owned));
     let whole = whole.map_err(|why| located(why, vec!["id".into()]))?;
     let name = || format!("{}{EXTENSION}", request.id);
     exported(&home, request.path.as_deref(), name, &whole)
@@ -106,7 +109,8 @@ pub fn runs_import(request: ImportRequest, context: &Context) -> Answer<RunImpor
         let parts = there.differs_from(run.record())?;
         let had = there.summary.made.name.clone();
         let takes_it = parts.is_empty() && had.is_none() && name.is_some();
-        let named = takes_it.then(|| there.whole_named(name.as_deref())).transpose()?;
+        let whole = || there.whole_named(name.as_deref()).map(Cow::into_owned);
+        let named = takes_it.then(whole).transpose()?;
         Ok((parts, had, named))
     });
     match compared {
@@ -148,8 +152,8 @@ fn read(path: &Path) -> Result<(Opened, Vec<u8>), NotRead> {
         return Err(NotRead::Unknown(format!("no file {}", path.display())));
     }
     let run = Opened::of(Record::open(path)?)?;
-    run.decided()?;
-    let whole = run.record().whole()?;
+    Decided::of(&run, |_, _| true)?;
+    let whole = run.record().whole()?.into_owned();
     Ok((run, whole))
 }
 

@@ -8,7 +8,7 @@ use wq_core::account::{Holding, Order};
 use wq_core::backtest::trades::Trade;
 
 use super::opened::Opened;
-use super::orders::{by_day, positions};
+use super::orders::{Decided, by_day, positions};
 use super::trades::rows;
 use super::{located, names, opened};
 use crate::Context;
@@ -116,7 +116,8 @@ fn only_of_orders(request: &RunTableRequest) -> Answer<()> {
 fn orders(home: &Path, run: &Opened, asked: &[&Order]) -> Result<Csv, NotRead> {
     let names = names(home, traded(run, asked.iter().map(|order| order.col)));
     let mut csv = Csv::new(ORDERS);
-    for row in run.decided()?.orders(run, asked, &names) {
+    let decided = Decided::before(run, asked, None)?;
+    for row in decided.orders(run, asked, &names) {
         order(&mut csv, &row?);
     }
     Ok(csv)

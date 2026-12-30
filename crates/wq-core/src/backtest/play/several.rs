@@ -229,7 +229,10 @@ impl Sets<'_> {
             metrics: compute_metrics(&records, &backtest.metrics)?,
             trades: Tally::of(&ended),
             years: period_view(&records, Span::Year)?,
-            warnings: playable.warnings(&outcome, &playable.uses(&outcome)?)?,
+            warnings: {
+                let uses = playable.uses(&outcome.choices, &outcome.ledger)?;
+                playable.warnings(&outcome.choices, &outcome, &uses)?
+            },
         })
     }
 }

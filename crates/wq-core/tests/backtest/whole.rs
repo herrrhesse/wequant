@@ -1,6 +1,7 @@
 //! Whole backtests on a made-up market of a year: what must hold of any run, and the record it leaves.
 
 use std::collections::HashMap;
+use std::fmt::Debug;
 use std::fs;
 
 use wq_core::account::{Market, Order};
@@ -191,10 +192,11 @@ fn finished(backtest: &Backtest, market: &Market<'_>, codes: &[String]) -> (Fini
         keep: backtest.strategy.sell.keep_when.as_ref().map(|_| &keep),
         verdicts: backtest.strategy.market().map(|_| &*verdicts),
     };
-    let outcome = run(&inputs, &mut |_| true).unwrap();
+    let mut outcome = run(&inputs, &mut |_| true).unwrap();
     let last: Vec<usize> = outcome.holdings().iter().map(|held| held.col).collect();
     let benchmark = (0..DAYS).map(|row| 3000.0 + row as f64).collect();
-    let finished = finish(&inputs, codes, outcome, Some(benchmark)).unwrap();
+    let choices = std::mem::take(&mut outcome.choices);
+    let finished = finish(&inputs, codes, &choices, outcome, Some(benchmark)).unwrap();
     let positions = finished
         .frames
         .ledger
@@ -288,15 +290,35 @@ fn check_the_record(name: &str, frames: &Frames) {
         codes: tables.codes.clone(),
         ledger: tables.ledger().unwrap(),
         benchmark: tables.benchmark().unwrap(),
-        picks: tables.picks().unwrap(),
+        picks: tables.picks(|_, _| true).unwrap(),
         funnel: tables.funnel().unwrap(),
-        verdicts: frames.verdicts.clone(),
-        decisions: tables.decisions().unwrap(),
+        verdicts: tables.verdicts().unwrap(),
+        decisions: tables.decisions(|_, _| true).unwrap(),
         anomalies: tables.anomalies().unwrap(),
-        exits: tables.exits().unwrap(),
+        exits: tables.exits(|_, _| true).unwrap(),
         market: tables.market().unwrap(),
     };
     assert!(parts(&back).unwrap() == made, "{name}");
+    check_a_part_of(name, &tables, &back);
+}
+
+/// What a run decided about some stocks on some days is what all of it says of them.
+fn check_a_part_of(name: &str, tables: &Tables<'_>, all: &Frames) {
+    let is_asked = |row: usize, col: usize| row.is_multiple_of(3) && col.is_multiple_of(2);
+    let same = |found: &dyn Debug, all: &dyn Debug| {
+        assert_eq!(format!("{found:?}"), format!("{all:?}"), "{name}"); // a NaN too
+    };
+    let mut decisions = all.decisions.clone();
+    decisions.retain(|made| is_asked(made.row, made.col));
+    same(&tables.decisions(is_asked).unwrap(), &decisions);
+    let mut picks = all.picks.clone();
+    picks.retain(|pick| is_asked(pick.row, pick.col));
+    same(&tables.picks(is_asked).unwrap(), &picks);
+    let mut exits = all.exits.clone();
+    exits
+        .iter_mut()
+        .for_each(|exits| exits.retain(|exit| is_asked(exit.row, exit.col)));
+    same(&tables.exits(is_asked).unwrap(), &exits);
 }
 
 #[test]

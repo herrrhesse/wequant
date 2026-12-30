@@ -16,6 +16,12 @@ struct Last {
     run: Arc<Opened>,
 }
 
+/// Keeps none, before what needs much memory itself.
+pub fn let_go() {
+    let run = LAST.lock().unwrap_or_else(PoisonError::into_inner).take();
+    drop(run); // not under the lock: a large one takes a while
+}
+
 /// The run id, its record checked: the one kept where its file is the same still.
 pub fn open(archive: &Archive, id: &str, now: SystemTime) -> Result<Arc<Opened>, NotRead> {
     let last = || LAST.lock().unwrap_or_else(PoisonError::into_inner);

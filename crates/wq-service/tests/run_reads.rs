@@ -56,7 +56,7 @@ fn saved(home: &Path, change: impl FnOnce(&mut Value, &mut Value)) -> String {
 /// So, with the tables given for its own.
 fn saved_with(home: &Path, change: impl FnOnce(&mut Value, &mut Value), tables: Vec<(&str, Vec<u8>)>) -> String {
     let file = RecordFile::open(&path_of(home, &ids(home)[0])).unwrap();
-    let read = |name: &str| file.part(name).unwrap().unwrap();
+    let read = |name: &str| file.part(name).unwrap().unwrap().into_owned();
     let document = |name: &str| loads(&String::from_utf8(read(name)).unwrap()).unwrap().to_serde();
     let (mut run, mut made) = (document("run.json"), document("made.json"));
     change(&mut run, &mut made);

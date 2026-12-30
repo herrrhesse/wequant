@@ -51,8 +51,7 @@ impl<'r> Causes<'r> {
         (decisions, picks, exits): (&'r [Decision], &'r [Pick], &'r [Exit]),
         orders: &[&Order],
     ) -> Causes<'r> {
-        let decided = |order: &&Order| Some((day_before(&ledger.daily, order)?.row, order.col));
-        let cells: HashSet<(usize, usize)> = orders.iter().filter_map(decided).collect();
+        let cells = decided_on(ledger, orders);
         let decisions = decisions.iter().filter(|one| cells.contains(&(one.row, one.col)));
         let picks = picks.iter().filter(|one| cells.contains(&(one.row, one.col)));
         let exits = exits.iter().filter(|one| cells.contains(&(one.row, one.col)));
@@ -98,6 +97,12 @@ impl<'r> Causes<'r> {
             _ => Cause::Unrecorded,
         }
     }
+}
+
+/// The day some orders were decided on and the stock of each: what is known of these tells why they were placed.
+pub fn decided_on(ledger: &Ledger, orders: &[&Order]) -> HashSet<(usize, usize)> {
+    let cell = |order: &&Order| Some((day_before(&ledger.daily, order)?.row, order.col));
+    orders.iter().filter_map(cell).collect()
 }
 
 /// The day at whose close the order was decided on.
@@ -165,7 +170,6 @@ mod tests {
         Decision {
             row,
             col: 0,
-            verdicts: vec![],
             scored: true,
             rank: Some(7),
             held: true,

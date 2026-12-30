@@ -10,7 +10,7 @@ use wq_core::backtest::Backtest;
 use wq_core::backtest::engine::Progress as Played;
 use wq_core::backtest::play::several::{Brief, several};
 use wq_core::backtest::play::{Ground, NotPlayed, Ready, Whole};
-use wq_core::expr::{EvalError, GoOn};
+use wq_core::expr::{EvalError, GoOn, Value};
 use wq_core::panel::PanelError;
 use wq_core::record::parts;
 use wq_core::strategy::{SelectError, SpecErrors, Way};
@@ -29,6 +29,7 @@ use crate::operations::Answer;
 use crate::ops::data::{day_of, not_found, not_readable};
 use crate::ops::decision::said;
 use crate::ops::known_days::{following, published};
+use crate::ops::runs::last;
 use crate::ops::scopes::beyond_data;
 use crate::ops::strategies::spec_details;
 use crate::runs::{About, Made, NextOpen, Origin, Record, Whole as Detail};
@@ -55,6 +56,7 @@ impl Play<'_> {
     /// Plays it as the job of context: the run's record, which is not saved. Then is the job's stage once every day is
     /// played, as a large record takes seconds.
     pub fn record(&self, context: &Context, then: Option<&str>) -> Answer<Record> {
+        last::let_go();
         let progress = &context.progress;
         let goes_on = signals(progress);
         let way = way(&goes_on);
@@ -73,7 +75,10 @@ impl Play<'_> {
             }
             progress.check().is_ok()
         };
-        let record = self.with(way, |ready| Ok(self.recorded(ready, ready.whole(&mut heard)?, context)))??;
+        let record = self.with(way, |ready| {
+            let (ran, anchor) = (ready.decided_by(self.store.digest()), ready.ground.panel.dates()[0]);
+            Ok(self.recorded(ran, anchor, ready.whole(&mut heard)?, context))
+        })??;
         progress.check()?;
         Ok(record)
     }
@@ -87,6 +92,7 @@ impl Play<'_> {
         total: usize,
         context: &Context,
     ) -> Answer<(Vec<i32>, Vec<Answer<Brief>>)> {
+        last::let_go();
         let progress = &context.progress;
         let (after, _) = self.next_open()?;
         let far = Mutex::new(Far::of(backtests.len(), total));
@@ -123,10 +129,10 @@ impl Play<'_> {
     }
 
     /// answer of the backtest, ready to be played.
-    pub fn with<T>(&self, way: Way, answer: impl FnOnce(&Ready) -> Result<T, NotPlayed>) -> Answer<T> {
+    pub fn with<T>(&self, way: Way, answer: impl FnOnce(Ready) -> Result<T, NotPlayed>) -> Answer<T> {
         let (after, _) = self.next_open()?;
         let ready = Ready::of(self.backtest, self.store, Some(after), way);
-        ready.and_then(|ready| answer(&ready)).map_err(|why| self.refusal(why))
+        ready.and_then(answer).map_err(|why| self.refusal(why))
     }
 
     /// The first trading day after the data.
@@ -158,13 +164,14 @@ impl Play<'_> {
         }
     }
 
-    fn recorded(&self, ready: &Ready, found: Whole, context: &Context) -> Answer<Record> {
-        let (store, days) = (self.store, ready.ground.days.dates());
+    /// The record of what was found: ran decided it, anchor is the first day of the data it read.
+    fn recorded(&self, ran: Value, anchor: i32, found: Whole, context: &Context) -> Answer<Record> {
+        let (store, days) = (self.store, &found.frames.dates);
         let (start, end) = (days[0], days[days.len() - 1]);
         let (next, source) = self.next_open()?;
         let about = |id| About {
             id,
-            anchor: day_of(ready.ground.panel.dates()[0]),
+            anchor: day_of(anchor),
             start: day_of(start),
             end: day_of(end),
             next_open: Some(NextOpen {
@@ -193,7 +200,7 @@ impl Play<'_> {
         let metrics = metrics_json(&found.metrics, &self.backtest.metrics);
         let warnings: Vec<Warning> = found.warnings.into_iter().map(said).collect();
         let tables = parts(&found.frames).expect("the tables of a run this program played");
-        let ran = ready.decided_by(store.digest());
+        drop(found.frames);
         Ok(Record::new(ran, about, &made, metrics, &warnings, tables))
     }
 }

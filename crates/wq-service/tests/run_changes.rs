@@ -43,7 +43,7 @@ fn import(home: &Path, path: &Path) -> Value {
 /// The record at path with a part made of its own by change.
 fn with_part(path: &Path, name: &str, change: impl Fn(String) -> String) -> Vec<u8> {
     let file = RecordFile::open(path).unwrap();
-    let bytes = |part: &str| file.part(part).unwrap().unwrap();
+    let bytes = |part: &str| file.part(part).unwrap().unwrap().into_owned();
     let parts = file.parts().iter().map(|part| match part.name == name {
         true => (name, change(String::from_utf8(bytes(name)).unwrap()).into_bytes()),
         false => (part.name.as_str(), bytes(&part.name)),
@@ -55,7 +55,7 @@ fn without_part(path: &Path, name: &str) -> Vec<u8> {
     let file = RecordFile::open(path).unwrap();
     let others = file.parts().iter().filter(|part| part.name != name);
     let others: Vec<_> = others
-        .map(|part| (part.name.as_str(), file.part(&part.name).unwrap().unwrap()))
+        .map(|part| (part.name.as_str(), file.part(&part.name).unwrap().unwrap().into_owned()))
         .collect();
     assert_eq!(others.len() + 1, file.parts().len(), "it has {name}");
     record_bytes(&others).unwrap()
@@ -71,7 +71,7 @@ fn with_tables(path: &Path, change: impl Fn(&mut Frames)) -> Vec<u8> {
         let bytes = tables.remove(part.name.as_str());
         (
             part.name.as_str(),
-            bytes.unwrap_or_else(|| file.part(&part.name).unwrap().unwrap()),
+            bytes.unwrap_or_else(|| file.part(&part.name).unwrap().unwrap().into_owned()),
         )
     });
     record_bytes(&all.collect::<Vec<_>>()).unwrap()
@@ -160,7 +160,10 @@ fn a_run_is_renamed_and_nothing_else_of_it_changes() {
         fs::read(path_of(&home, &all[1])).unwrap(),
     );
     let parts = |bytes: &[u8]| {
-        let file = RecordFile::unsaved(bytes.to_vec()).unwrap();
+        let path = folder("runs-renamed-parts").join("a.wqrun");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, bytes).unwrap();
+        let file = RecordFile::open(&path).unwrap();
         let others = file.parts().iter().filter(|part| part.name != "made.json");
         others.map(|part| (part.name.clone(), part.sha256)).collect::<Vec<_>>()
     };

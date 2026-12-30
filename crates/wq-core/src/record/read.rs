@@ -1,6 +1,8 @@
+use std::cell::Cell;
+
 use wq_store::{Code, Error, PartTable, RecordFile, Result, code_str};
 
-use super::{Decision, Exit, MarketDay, Name, Sell, Step, Use};
+use super::{Decision, Exit, Judged, MarketDay, Name, Sell, Step, Use};
 use crate::account::{Cleared, Day, Holding, Ledger, Order, Reason, Status, Treatment};
 use crate::strategy::Pick;
 
@@ -46,10 +48,10 @@ impl<'f> Tables<'f> {
         of.each(|row| {
             Ok(Day {
                 row,
-                equity: equity[row],
-                cash: cash[row],
-                bought: bought[row],
-                sold: sold[row],
+                equity: equity(row),
+                cash: cash(row),
+                bought: bought(row),
+                sold: sold(row),
             })
         })
     }
@@ -57,11 +59,8 @@ impl<'f> Tables<'f> {
     /// The benchmark's close on each day, NaN where it has none; None for a run without a benchmark.
     pub fn benchmark(&self) -> Result<Option<Vec<f64>>> {
         let daily = self.columns("daily")?;
-        daily
-            .table
-            .has("benchmark")
-            .then(|| daily.reals("benchmark"))
-            .transpose()
+        let has = daily.table.has("benchmark");
+        has.then(|| daily.table.column("benchmark")).transpose()
     }
 
     pub fn positions(&self) -> Result<Vec<Holding>> {
@@ -70,10 +69,10 @@ impl<'f> Tables<'f> {
         let (shares, value) = (of.reals("shares")?, of.reals("value")?);
         of.each(|i| {
             Ok(Holding {
-                row: rows[i],
-                col: cols[i],
-                shares: shares[i],
-                value: value[i],
+                row: rows(i)?,
+                col: cols(i)?,
+                shares: shares(i),
+                value: value(i),
             })
         })
     }
@@ -88,20 +87,20 @@ impl<'f> Tables<'f> {
         let (transfer_fee, slippage) = (of.reals("transfer_fee")?, of.reals("slippage")?);
         of.each(|i| {
             Ok(Order {
-                row: rows[i],
-                col: cols[i],
-                status: of.known("status", &status[i], &Status::ALL, Status::name)?,
-                side: of.known("side", &side[i], &["buy", "sell"], |side| side)?,
-                requested: requested[i],
-                shares: shares[i],
-                price: real(price[i]),
-                value: value[i],
-                day_amount: real(day_amount[i]),
-                commission: commission[i],
-                stamp_tax: stamp_tax[i],
-                transfer_fee: transfer_fee[i],
-                slippage: slippage[i],
-                reason: match &reason[i] {
+                row: rows(i)?,
+                col: cols(i)?,
+                status: of.known("status", &status(i)?, &Status::ALL, Status::name)?,
+                side: of.known("side", &side(i)?, &["buy", "sell"], |side| side)?,
+                requested: requested(i),
+                shares: shares(i),
+                price: real(price(i)),
+                value: value(i),
+                day_amount: real(day_amount(i)),
+                commission: commission(i),
+                stamp_tax: stamp_tax(i),
+                transfer_fee: transfer_fee(i),
+                slippage: slippage(i),
+                reason: match &reason(i)? {
                     Some(name) => Some(of.known("reason", name, &Reason::ALL, Reason::name)?),
                     None => None,
                 },
@@ -116,32 +115,32 @@ impl<'f> Tables<'f> {
         let cleared = [Treatment::WriteDown, Treatment::Exit];
         of.each(|i| {
             Ok(Cleared {
-                row: rows[i],
-                col: cols[i],
-                treatment: of.known("treatment", &treatment[i], &cleared, Treatment::name)?,
-                shares: shares[i],
-                value: value[i],
-                cash: cash[i],
+                row: rows(i)?,
+                col: cols(i)?,
+                treatment: of.known("treatment", &treatment(i)?, &cleared, Treatment::name)?,
+                shares: shares(i),
+                value: value(i),
+                cash: cash(i),
             })
         })
     }
 
-    /// Each decision day's targets by rank, then its backups by rank.
-    pub fn picks(&self) -> Result<Vec<Pick>> {
+    /// Each decision day's targets by rank, then its backups by rank: those of the days and stocks asked for.
+    pub fn picks(&self, is_asked: impl Fn(usize, usize) -> bool) -> Result<Vec<Pick>> {
         let of = self.columns("picks")?;
         let (rows, cols, role) = (of.rows()?, of.cols()?, of.names("role")?);
         let (rank, score, capped) = (of.numbers("rank")?, of.reals("score")?, of.truths("capped")?);
         let (weight, raw_weight) = (of.reals("weight")?, of.reals("raw_weight")?);
-        of.each(|i| {
+        of.those(is_asked, |i| {
             Ok(Pick {
-                row: rows[i],
-                col: cols[i],
-                role: of.known("role", &role[i], &["target", "backup"], |role| role)?,
-                rank: rank[i],
-                score: score[i],
-                weight: real(weight[i]),
-                raw_weight: real(raw_weight[i]),
-                capped: capped[i],
+                row: rows(i)?,
+                col: cols(i)?,
+                role: of.known("role", &role(i)?, &["target", "backup"], |role| role)?,
+                rank: rank(i)?,
+                score: score(i),
+                weight: real(weight(i)),
+                raw_weight: real(raw_weight(i)),
+                capped: capped(i)?,
             })
         })
     }
@@ -152,44 +151,52 @@ impl<'f> Tables<'f> {
         let (passed, left) = (of.numbers("passed")?, of.counts("left")?);
         of.each(|i| {
             Ok(Step {
-                row: rows[i],
-                step: step[i].clone(),
-                passed: passed[i],
-                left: left[i],
+                row: rows(i)?,
+                step: step(i)?,
+                passed: passed(i)?,
+                left: left(i),
             })
         })
     }
 
-    /// What the verdicts of [`Tables::decisions`] are of.
-    pub fn verdicts(&self) -> Result<Vec<Name>> {
-        self.columns("verdicts")?.names("name")
+    /// What the universe, each pool item and each step said of each of the decisions.
+    pub fn verdicts(&self) -> Result<Vec<Judged>> {
+        let (of, detail) = (self.columns("verdicts")?, self.columns("detail")?);
+        let name = of.names("name")?;
+        of.each(|i| {
+            let verdict = format!("v{i}");
+            let verdict = detail.flags(&verdict)?;
+            Ok(Judged {
+                name: name(i)?,
+                verdicts: detail.each(|k| Ok(verdict(k)))?,
+            })
+        })
     }
 
-    /// Each decision day's held, targeted and backup stocks.
-    pub fn decisions(&self) -> Result<Vec<Decision>> {
+    /// Each decision day's held, targeted and backup stocks: those of the days and stocks asked for.
+    pub fn decisions(&self, is_asked: impl Fn(usize, usize) -> bool) -> Result<Vec<Decision>> {
         let of = self.columns("detail")?;
-        let verdicts = 0..self.verdicts()?.len();
-        let verdicts: Vec<Vec<Option<bool>>> = verdicts.map(|i| of.flags(&format!("v{i}"))).collect::<Result<_>>()?;
         let (rows, cols, action) = (of.rows()?, of.cols()?, of.names("action")?);
         let (scored, rank, held) = (of.truths("scored")?, of.counts("rank")?, of.truths("held")?);
         let (kind, step) = (of.texts("sell_kind")?, of.texts("sell_step")?);
         let (sell_rank, limit) = (of.counts("sell_rank")?, of.counts("sell_limit")?);
-        of.each(|i| {
-            let sell = kind[i].as_ref().map(|kind| Sell {
-                kind: kind.clone(),
-                step: step[i].clone(),
-                rank: sell_rank[i],
-                limit: limit[i],
-            });
+        let sell = |i, kind| -> Result<Sell> {
+            Ok(Sell {
+                kind,
+                step: step(i)?,
+                rank: sell_rank(i),
+                limit: limit(i),
+            })
+        };
+        of.those(is_asked, |i| {
             Ok(Decision {
-                row: rows[i],
-                col: cols[i],
-                verdicts: verdicts.iter().map(|verdict| verdict[i]).collect(),
-                scored: scored[i],
-                rank: rank[i],
-                held: held[i],
-                action: action[i].clone(),
-                sell,
+                row: rows(i)?,
+                col: cols(i)?,
+                scored: scored(i)?,
+                rank: rank(i),
+                held: held(i)?,
+                action: action(i)?,
+                sell: kind(i)?.map(|kind| sell(i, kind)).transpose()?,
             })
         })
     }
@@ -204,20 +211,20 @@ impl<'f> Tables<'f> {
         let (value, share, seq) = (of.reals("value")?, of.reals("share")?, of.numbers("seq")?);
         of.each(|i| {
             Ok(Use {
-                row: rows[i],
-                col: cols[i],
-                channel: channel[i].clone(),
-                anomaly_date: date[i],
-                kind: kind[i].clone(),
-                class: class[i].clone(),
-                level: level[i].clone(),
-                root: root[i].clone(),
-                full_history: full_history[i],
-                decision: decision[i].clone(),
-                order_status: status[i].clone(),
-                seq: seq[i],
-                value: real(value[i]),
-                share: real(share[i]),
+                row: rows(i)?,
+                col: cols(i)?,
+                channel: channel(i)?,
+                anomaly_date: date(i),
+                kind: kind(i)?,
+                class: class(i)?,
+                level: level(i)?,
+                root: root(i)?,
+                full_history: full_history(i),
+                decision: decision(i)?,
+                order_status: status(i)?,
+                seq: seq(i)?,
+                value: real(value(i)),
+                share: real(share(i)),
             })
         })
     }
@@ -232,11 +239,11 @@ impl<'f> Tables<'f> {
         let (looked, action) = (of.truths("looked")?, of.texts("action")?);
         let days = of.each(|i| {
             Ok(MarketDay {
-                row: rows[i],
-                holds: holds[i],
-                reason: reason[i].clone(),
-                looked: looked[i],
-                action: action[i].clone(),
+                row: rows(i)?,
+                holds: holds(i),
+                reason: reason(i)?,
+                looked: looked(i)?,
+                action: action(i)?,
             })
         });
         days.map(Some)
@@ -246,8 +253,8 @@ impl<'f> Tables<'f> {
         self.file.parts().iter().any(|part| part.name == name)
     }
 
-    /// None for a strategy that marks nothing to be sold.
-    pub fn exits(&self) -> Result<Option<Vec<Exit>>> {
+    /// Those of the days and stocks asked for; None for a strategy that marks nothing to be sold.
+    pub fn exits(&self, is_asked: impl Fn(usize, usize) -> bool) -> Result<Option<Vec<Exit>>> {
         if !self.has("exits") {
             return Ok(None);
         }
@@ -257,20 +264,20 @@ impl<'f> Tables<'f> {
         let (close, peak) = (of.reals("close")?, of.reals("peak")?);
         let (days, limit) = (of.counts("days")?, of.counts("limit")?);
         let (name, period) = (of.texts("name")?, of.texts("period")?);
-        let exits = of.each(|i| {
+        let exits = of.those(is_asked, |i| {
             Ok(Exit {
-                row: rows[i],
-                col: cols[i],
-                rule: rule[i].clone(),
-                first: first[i],
-                value: real(value[i]),
-                cost: cost[i],
-                close: real(close[i]),
-                peak: peak[i],
-                days: days[i],
-                limit: limit[i],
-                name: name[i].clone(),
-                period: period[i].clone(),
+                row: rows(i)?,
+                col: cols(i)?,
+                rule: rule(i)?,
+                first: first(i),
+                value: real(value(i)),
+                cost: cost(i),
+                close: real(close(i)),
+                peak: peak(i),
+                days: days(i),
+                limit: limit(i),
+                name: name(i)?,
+                period: period(i)?,
             })
         });
         exits.map(Some)
@@ -282,7 +289,7 @@ impl<'f> Tables<'f> {
     }
 }
 
-fn table(file: &RecordFile, name: &str) -> Result<PartTable> {
+fn table<'f>(file: &'f RecordFile, name: &str) -> Result<PartTable<'f>> {
     file.table(name)?
         .ok_or_else(|| file.damaged(format!("it has no table {name}")))
 }
@@ -290,7 +297,9 @@ fn table(file: &RecordFile, name: &str) -> Result<PartTable> {
 /// The texts, each from the end of the one before it.
 fn texts(file: &RecordFile) -> Result<Vec<Name>> {
     let ends: Vec<u32> = table(file, "texts")?.column("end")?;
-    let utf8 = file.part("utf8")?.and_then(|bytes| String::from_utf8(bytes).ok());
+    let utf8 = file
+        .part("utf8")?
+        .and_then(|bytes| String::from_utf8(bytes.into_owned()).ok());
     let utf8 = utf8.ok_or_else(|| file.damaged("it has no part utf8 of text"))?;
     let starts = [0].into_iter().chain(ends.iter().copied());
     let text = |(from, to): (u32, &u32)| utf8.get(from as usize..*to as usize).map(Name::from);
@@ -302,10 +311,10 @@ fn real(value: f64) -> Option<f64> {
     (!value.is_nan()).then_some(value)
 }
 
-/// The columns of a table, each as what it means.
+/// The columns of a table, each as what it means in a row, which is read when it is asked for.
 struct Columns<'t> {
     tables: &'t Tables<'t>,
-    table: PartTable,
+    table: PartTable<'t>,
 }
 
 impl Columns<'_> {
@@ -313,68 +322,85 @@ impl Columns<'_> {
         (0..self.table.rows()).map(row).collect()
     }
 
+    /// Of the rows whose day and stock are asked for.
+    fn those<T>(&self, is_asked: impl Fn(usize, usize) -> bool, row: impl Fn(usize) -> Result<T>) -> Result<Vec<T>> {
+        let (rows, cols, mut found) = (self.rows()?, self.cols()?, Vec::new());
+        for i in 0..self.table.rows() {
+            if is_asked(rows(i)?, cols(i)?) {
+                found.push(row(i)?);
+            }
+        }
+        Ok(found)
+    }
+
     /// The column date, as rows of the run's days.
-    fn rows(&self) -> Result<Vec<usize>> {
-        let days: Vec<i32> = self.table.column("date")?;
-        let row = |day| self.tables.dates.binary_search(day).map_err(|_| self.none("date", day));
-        days.iter().map(row).collect()
+    fn rows(&self) -> Result<impl Fn(usize) -> Result<usize> + '_> {
+        let (day, dates) = (self.table.values::<i32>("date")?, &self.tables.dates);
+        let last = Cell::new(0); // rows of one day follow each other
+        Ok(move |i| {
+            let day = day(i);
+            if dates.get(last.get()) != Some(&day) {
+                last.set(dates.binary_search(&day).map_err(|_| self.none("date", &day))?);
+            }
+            Ok(last.get())
+        })
     }
 
     /// The column code, as columns of the record's codes.
-    fn cols(&self) -> Result<Vec<usize>> {
-        let count = self.tables.codes.len();
-        let cols: Vec<i32> = self.table.column("code")?;
-        let col = |&col| usize::try_from(col).ok().filter(|&col| col < count);
-        cols.iter()
-            .map(|at| col(at).ok_or_else(|| self.none("code", at)))
-            .collect()
+    fn cols(&self) -> Result<impl Fn(usize) -> Result<usize> + '_> {
+        let (col, count) = (self.table.values::<i32>("code")?, self.tables.codes.len());
+        Ok(move |i| {
+            let found = usize::try_from(col(i)).ok().filter(|&col| col < count);
+            found.ok_or_else(|| self.none("code", &col(i)))
+        })
     }
 
-    fn dates(&self, name: &str) -> Result<Vec<i32>> {
-        self.table.column(name)
+    fn dates(&self, name: &str) -> Result<impl Fn(usize) -> i32 + '_> {
+        self.table.values(name)
     }
 
-    fn reals(&self, name: &str) -> Result<Vec<f64>> {
-        self.table.column(name)
+    fn reals(&self, name: &str) -> Result<impl Fn(usize) -> f64 + '_> {
+        self.table.values(name)
     }
 
-    fn texts(&self, name: &str) -> Result<Vec<Option<Name>>> {
-        let places: Vec<i16> = self.table.column(name)?;
-        let text = |at: &i16| match usize::try_from(*at) {
+    fn texts<'c>(&'c self, name: &'c str) -> Result<impl Fn(usize) -> Result<Option<Name>> + 'c> {
+        let place = self.table.values::<i16>(name)?;
+        Ok(move |i| match usize::try_from(place(i)) {
             Err(_) => Ok(None),
-            Ok(place) => {
-                let text = self.tables.texts.get(place).ok_or_else(|| self.none(name, at))?;
-                Ok(Some(text.clone()))
-            }
-        };
-        places.iter().map(text).collect()
+            Ok(at) => match self.tables.texts.get(at) {
+                Some(text) => Ok(Some(text.clone())),
+                None => Err(self.none(name, &at)),
+            },
+        })
     }
 
-    fn names(&self, name: &str) -> Result<Vec<Name>> {
-        self.whole(name, self.texts(name)?)
+    fn names<'c>(&'c self, name: &'c str) -> Result<impl Fn(usize) -> Result<Name> + 'c> {
+        let text = self.texts(name)?;
+        Ok(move |i| text(i)?.ok_or_else(|| self.empty(name)))
     }
 
-    fn counts(&self, name: &str) -> Result<Vec<Option<u32>>> {
-        let values: Vec<i32> = self.table.column(name)?;
-        Ok(values.iter().map(|&value| u32::try_from(value).ok()).collect())
+    fn counts(&self, name: &str) -> Result<impl Fn(usize) -> Option<u32> + '_> {
+        let value = self.table.values::<i32>(name)?;
+        Ok(move |i| u32::try_from(value(i)).ok())
     }
 
-    fn numbers(&self, name: &str) -> Result<Vec<u32>> {
-        self.whole(name, self.counts(name)?)
+    fn numbers<'c>(&'c self, name: &'c str) -> Result<impl Fn(usize) -> Result<u32> + 'c> {
+        let count = self.counts(name)?;
+        Ok(move |i| count(i).ok_or_else(|| self.empty(name)))
     }
 
-    fn flags(&self, name: &str) -> Result<Vec<Option<bool>>> {
-        let values: Vec<i8> = self.table.column(name)?;
-        Ok(values.iter().map(|&value| (value >= 0).then_some(value > 0)).collect())
+    fn flags(&self, name: &str) -> Result<impl Fn(usize) -> Option<bool> + '_> {
+        let value = self.table.values::<i8>(name)?;
+        Ok(move |i| Some(value(i)).filter(|&value| value >= 0).map(|value| value > 0))
     }
 
-    fn truths(&self, name: &str) -> Result<Vec<bool>> {
-        self.whole(name, self.flags(name)?)
+    fn truths<'c>(&'c self, name: &'c str) -> Result<impl Fn(usize) -> Result<bool> + 'c> {
+        let flag = self.flags(name)?;
+        Ok(move |i| flag(i).ok_or_else(|| self.empty(name)))
     }
 
-    fn whole<T>(&self, name: &str, values: Vec<Option<T>>) -> Result<Vec<T>> {
-        let empty = || self.table.damaged(format!("has a row without {name}"));
-        values.into_iter().map(|value| value.ok_or_else(empty)).collect()
+    fn empty(&self, name: &str) -> Error {
+        self.table.damaged(format!("has a row without {name}"))
     }
 
     /// Which of known text names.
