@@ -3,7 +3,7 @@
 import type { StrategySpec } from "../api/types.gen";
 import { sellOf } from "./formula.ts";
 import type { Loc } from "./locate.ts";
-import { boxes } from "./model.ts";
+import { isGroup } from "./model.ts";
 
 export const SECTIONS = ["scope", "filters", "factors", "trade", "sell", "market"] as const;
 export type SectionId = (typeof SECTIONS)[number];
@@ -16,7 +16,7 @@ const on = (c: { enabled?: boolean } | null | undefined) => !!c && c.enabled !==
 /** 范围 and 交易与仓位 always say something; the others are in use once something is set in them. */
 function used(spec: StrategySpec, id: SectionId): boolean {
   const s = sellOf(spec);
-  if (id === "filters") return boxes(spec).some((b) => b.items.some((i) => on(i.c)));
+  if (id === "filters") return (spec.filters ?? []).some((f) => on(f) && (!isGroup(f) || f.conditions.some(on)));
   if (id === "factors") return (spec.factors ?? []).some(on);
   if (id === "sell") return s.mode === "rules" || [s.stop_loss, s.take_profit, s.trailing_stop, s.max_hold_days, s.min_hold_days].some((v) => v != null) || !!s.cooldown_days || on(s.sell_when) || on(s.keep_when);
   return id === "market" ? on(spec.market) : true;

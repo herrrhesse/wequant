@@ -11,7 +11,7 @@ test("a section is in use once something is set in it; scope and trading always 
   const c = { name: "a", expr: ["GT", "close", 1] };
   const full = { ...blank(), filters: [{ name: "g", conditions: [c] }], factors: [c], sell: { cooldown_days: 3 }, market: { index: "000300.SH", expr: { text: "C>1" } } } as unknown as StrategySpec;
   assert.ok(sectionStates(full, []).every((s) => s.used));
-  const off = { ...blank(), filters: [{ ...c, enabled: false }], factors: [{ ...c, enabled: false }], sell: { sell_when: { ...c, enabled: false }, cooldown_days: 0 }, market: { index: "000300.SH", expr: { text: "C>1" }, enabled: false } } as unknown as StrategySpec;
+  const off = { ...blank(), filters: [{ ...c, enabled: false }, { name: "g", enabled: false, conditions: [c] }, { name: "h", conditions: [{ ...c, enabled: false }] }], factors: [{ ...c, enabled: false }], sell: { sell_when: { ...c, enabled: false }, cooldown_days: 0 }, market: { index: "000300.SH", expr: { text: "C>1" }, enabled: false } } as unknown as StrategySpec;
   assert.deepEqual(said(off), said(blank()));
 });
 
