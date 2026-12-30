@@ -277,6 +277,7 @@ test("试几组参数: two numbers of the strategy, every combination in one tab
   await five.getByRole("button", { name: "用这组参数回测" }).click();
   await expect(page).toHaveURL(/#\/backtest\?use=demo-momentum&run=[0-9a-f]+/, { timeout: 60_000 });
   await expect(page.getByRole("region", { name: "回测结果" }).locator(".stat").filter({ hasText: "夏普比率" }).first().locator(".stat-v")).toHaveText(sharpe);
+  await expect(page.getByRole("region", { name: "回测结果" }).getByRole("heading", { level: 2 }).first()).toBeInViewport(); // it is far below the table
   expect(files(app.data)).toHaveLength(3);
   // Left and come back to, the table is still there; one goes into the draft, and nothing is saved over the strategy.
   await page.getByRole("link", { name: "选股", exact: true }).click();
@@ -304,6 +305,83 @@ test("试几组参数 is not offered by the Python version, which does not have 
   await expect(page.getByRole("button", { name: "试几组参数" })).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "订单" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "交易" })).toHaveCount(0);
+});
+
+test("大盘条件: switched on and written, the preview, the picks and 今日 say when it is not met; a backtest counts those days as the index has them, shades them and sells on them; switched off nothing of it is left", async ({ page, app }) => {
+  const ask = async <T>(op: string, data: object) => (await (await page.request.post(`${app.url}api/${op}`, { data })).json()) as T;
+  await page.goto(`${app.url}#/strategy?id=demo-momentum`);
+  const card = page.getByRole("region", { name: "大盘条件" });
+  const use = card.getByRole("checkbox");
+  await expect(use).not.toBeChecked();
+  await use.check();
+  await expect(card.getByLabel("均线天数")).toHaveValue("60");
+  await expect(card.getByRole("button", { name: "不买新的" })).toHaveAttribute("aria-pressed", "true");
+  // One that no day meets.
+  await card.getByRole("button", { name: "写公式" }).click();
+  const formula = card.getByRole("textbox");
+  await formula.fill("C > 100000");
+  await formula.blur();
+  const said = page.getByRole("note", { name: "大盘条件" });
+  const never = "大盘条件不满足：沪深300不满足 C > 100000，下一个交易日不买新的，手里的照常。";
+  await expect(said).toHaveText(never);
+  await page.getByRole("link", { name: "选股页 ›" }).click();
+  await expect(page).toHaveURL(/#\/picks/);
+  await expect(said).toHaveText(never);
+  await page.goBack();
+  // What only stocks have is refused where it stands.
+  await formula.fill("C > ST");
+  await formula.blur();
+  await expect(card).toContainText("第 1 行第 5 列：ST 是个股才有的，指数没有");
+  await formula.fill("C > MA(C, 20)");
+  await formula.blur();
+  await card.getByRole("button", { name: "看均线" }).click();
+  await expect(card.getByLabel("均线天数")).toHaveValue("20");
+  await card.getByRole("button", { name: "全部卖出" }).click();
+
+  await page.goto(`${app.url}#/backtest?use=draft`);
+  await page.getByLabel("开始日").fill(STARTS[0]);
+  await page.getByLabel("结束日").fill(END);
+  await page.getByRole("button", { name: "开始回测" }).click();
+  // The closes under the average of 20, worked out here from the index's own.
+  const { rows: bars } = await ask<{ rows: { date: string; close: number }[] }>("data_index_bars", { codes: ["000300.SH"], end: END });
+  const mean = (i: number) => bars.slice(i - 19, i + 1).reduce((sum, bar) => sum + bar.close, 0) / 20;
+  const looked = bars.map(({ date, close }, i) => ({ date, met: close > mean(i) })).filter(({ date }) => date >= STARTS[0]);
+  const under = looked.filter(({ met }) => !met).map(({ date }) => date);
+  expect(under.length).toBeGreaterThan(5);
+  const result = page.getByRole("region", { name: "回测结果" });
+  await expect(result).toContainText(`大盘条件：沪深300收盘在 20 日均线之上，不满足时全部卖出。看了 ${looked.length} 个交易日，${under.length} 个不满足。`, { timeout: 60_000 });
+  await expect(result.getByText("大盘条件不满足", { exact: true })).toBeVisible(); // the shade's name
+  await page.getByRole("tab", { name: "交易" }).click();
+  await expect(page.getByRole("tabpanel")).toContainText("大盘条件");
+  // The first of those days with something held: all of it is to be sold.
+  const { rows: runs } = await listOf(page, app);
+  const first = under.find((day) => day > "2024-02-05")!;
+  await page.goto(`${app.url}#/backtest?run=${runs[0]!.id}&day=${first}`);
+  await expect(page.getByTestId("day").getByRole("note", { name: "大盘条件" })).toHaveText("大盘条件不满足：沪深300没有收在 20 日均线之上，下一个交易日全部卖出。");
+
+  await page.goto(`${app.url}#/strategy?id=demo-momentum`);
+  await use.uncheck();
+  await expect(card.getByLabel("均线天数")).toHaveCount(0);
+  await expect(page.getByText("草稿：有未保存的修改")).toHaveCount(0); // as it is saved
+});
+
+test("大盘条件 in 今日: a followed strategy says that it is not met", async ({ page, app }) => {
+  const ask = async <T>(op: string, data: object) => (await (await page.request.post(`${app.url}api/${op}`, { data })).json()) as T;
+  const { strategy } = await ask<{ strategy: object }>("strategy_show", { id: "demo-momentum" });
+  const market = { index: "000300.SH", expr: { text: "C > 100000" }, otherwise: "sell_all" };
+  const { id } = await ask<{ id: string }>("strategy_save", { name: "看大盘的", strategy: { ...strategy, market } });
+  await page.addInitScript((v) => localStorage.setItem("wequant.follow", v), JSON.stringify([id]));
+  await page.goto(`${app.url}#/`);
+  const followed = page.getByRole("region", { name: "我关注的策略" });
+  await expect(followed.getByRole("note", { name: "大盘条件" })).toContainText("大盘条件不满足：沪深300不满足 C > 100000", { timeout: 30_000 });
+  await ask("strategy_archive", { id }); // out of the way of the others
+});
+
+test("大盘条件 is not offered by the Python version, which refuses it", async ({ page, app }) => {
+  await asPython(page);
+  await page.goto(`${app.url}#/strategy?id=demo-momentum`);
+  await expect(page.getByRole("region", { name: "入选名单" })).toContainText("演示");
+  await expect(page.getByRole("region", { name: "大盘条件" })).toHaveCount(0);
 });
 
 test("用到的异常数据: the whole list is read, each use with its day and what it was used for", async ({ page, app }) => {

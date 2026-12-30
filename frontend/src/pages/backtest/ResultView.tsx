@@ -1,7 +1,7 @@
 // One run's results: the header, metrics and the net value chart stay on top (a picked day opens under the chart);
 // the rest is in tabs so the page stays two to three screens tall: periods, holdings, orders, delistings with
 // anomalies and warnings (marked when there are warnings), and run information.
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useAppBackend } from "../../api/app";
 import { commandOf, useCall } from "../../api/client";
 import type { RunDetail } from "../../api/types.gen";
@@ -20,6 +20,7 @@ import { exportFile } from "../../api/files";
 import { ExportTable } from "../../components/ExportTable";
 import { useKept } from "../../kept";
 import { useLabels } from "../../labels";
+import { bands, runWords } from "../../strategy/market";
 import { NavChart } from "./NavChart";
 import type { NameOf } from "./RunList";
 import { Anomalies, Day, Delisted, FEES_UNKNOWN, Info, Kpis, Orders, Periods, Report, Rerun } from "./RunResult";
@@ -28,8 +29,18 @@ import { Trades } from "./Trades";
 
 type Tab = "periods" | "trades" | "holdings" | "orders" | "risks" | "info";
 
-/** onAgain: the job of a new run with this one's settings. */
-export function ResultView({ id, day, nameOf, onAgain }: { id: string; day: string | null; nameOf: NameOf; onAgain: (job: number) => void }) {
+interface Props {
+  id: string;
+  day: string | null;
+  nameOf: NameOf;
+  /** It was just made, out of sight: it comes into view once it is read, and says so with onBrought. */
+  bring: boolean;
+  onBrought: () => void;
+  /** The job of a new run with this one's settings. */
+  onAgain: (job: number) => void;
+}
+
+export function ResultView({ id, day, nameOf, bring, onBrought, onAgain }: Props) {
   const ui = useUi();
   const show = useCall("runs_show", { id });
   const run = show.data;
@@ -38,6 +49,15 @@ export function ResultView({ id, day, nameOf, onAgain }: { id: string; day: stri
   const [tab, setTab] = useKept<Tab>("tab", "periods");
   const { name: scopeName } = useScopes();
   const app = useAppBackend();
+  const market = run?.market ?? null;
+  const shade = useMemo(() => (run && market ? { bands: bands(run.daily.map((d) => d.date), market.periods), name: "大盘条件不满足" } : null), [run, market]);
+  const top = useRef<HTMLElement>(null);
+  const arrives = bring && !!run;
+  useEffect(() => {
+    if (!arrives) return;
+    top.current?.scrollIntoView({ block: "start" });
+    onBrought();
+  }, [arrives, onBrought]);
   if (show.isError) return <Problem error={show.error} />;
   if (!run)
     return (
@@ -63,7 +83,7 @@ export function ResultView({ id, day, nameOf, onAgain }: { id: string; day: stri
   ];
   return (
     <>
-      <section className="card" aria-label="回测结果">
+      <section ref={top} className="card" aria-label="回测结果">
         <div className="card-head">
           <h2>
             {nameOf(run)}
@@ -101,7 +121,13 @@ export function ResultView({ id, day, nameOf, onAgain }: { id: string; day: stri
           ))}
         <WhatHappened run={run} />
         <Kpis run={run} />
+        {market && (
+          <span className="small sub" role="note" aria-label="大盘条件">
+            {runWords(market)}
+          </span>
+        )}
         <NavChart
+          shade={shade}
           daily={run.daily}
           look={ui.look}
           selected={day}
@@ -163,6 +189,8 @@ const count = (v: number) => v.toLocaleString("zh-CN");
 function noteText(note: RunNote, cash: number, reason: (code: string) => string): string {
   const poor = (stocks: string) => `初始资金是 ${count(cash)} 元，分到${stocks}股票上不够买一手。`;
   switch (note.kind) {
+    case "market_never":
+      return "大盘条件在每个调仓日都不满足或算不出来，所以从头到尾没有买过，一直是现金。把条件放宽，或者换一段回测日期。";
     case "none_picked":
       return "这次回测从头到尾没有选出一只股票，一直是现金，所以下面的收益和回撤都是 0。去选股页看漏斗里哪一级剔除得最多，再去策略页放宽那一条。";
     case "no_orders":
@@ -172,7 +200,7 @@ function noteText(note: RunNote, cash: number, reason: (code: string) => string)
     case "most_rejected":
       return `下了 ${count(note.orders)} 单，${count(note.rejected)} 单没有成交，最多的原因是“${reason(note.reason)}”（${count(note.count)} 单）。${note.reason === "lot" ? poor("很多") : ""}结果和策略本来的样子会差得比较多。`;
     case "late_start":
-      return `${note.from} 才开始有持仓，之前 ${count(note.days)} 个交易日一直是现金，年化收益也把这段算在内。条件或因子要用到前面一段时间的数据时，数据开头那段选不出股票；把开始日往后挪，就没有这段空档。`;
+      return `${note.from} 才开始有持仓，之前 ${count(note.days)} 个交易日一直是现金，年化收益也把这段算在内。${note.market ? "这段里有大盘条件不满足或算不出来的日子。" : ""}条件或因子要用到前面一段时间的数据时，数据开头那段选不出股票；把开始日往后挪，就没有这段空档。`;
   }
 }
 
