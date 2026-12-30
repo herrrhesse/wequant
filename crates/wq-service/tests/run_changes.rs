@@ -122,8 +122,8 @@ fn an_exported_run_is_imported_as_it_was() {
     assert_eq!(files(&other), before);
 }
 
-/// Its name in the list and what every other part of its record says are all that a rename changes; taken off again, the
-/// file is what it was.
+/// A rename changes its name and nothing that another part of its record says; with the name taken off again, the file is
+/// what it was.
 #[test]
 fn a_run_is_renamed_and_nothing_else_of_it_changes() {
     let home = homes::demo("runs-renamed");

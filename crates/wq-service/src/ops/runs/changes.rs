@@ -1,6 +1,6 @@
-//! runs pin | rename | delete (wequant/service/storage.py) and runs export | import (wequant/service/transfer.py): what changes
-//! the run archive or takes a record out of it. A record is one file, so an export is that file, checked, and an import
-//! puts it back byte for byte.
+//! runs pin | rename | delete (wequant/service/storage.py) and runs export | import (wequant/service/transfer.py):
+//! what changes the run archive or takes a record out of it. A record is one file, so an export is that file, checked,
+//! and an import puts it back byte for byte.
 
 use std::fs::File;
 use std::io::Read;
@@ -92,8 +92,8 @@ pub fn runs_export(request: ExportRunRequest, context: &Context) -> Answer<Expor
     exported(&home, request.path.as_deref(), name, &whole)
 }
 
-/// Archive the run in a file. One that is here stays as it is: with the same results only a name is taken from the file,
-/// if it has none; with others the file is refused.
+/// Archive the run in a file. One that is here stays as it is: with the same results it only takes the file's name, if
+/// it has none; with others the file is refused.
 pub fn runs_import(request: ImportRequest, context: &Context) -> Answer<RunImported> {
     let (home, _) = home(context)?;
     let path = Path::new(&request.path);
