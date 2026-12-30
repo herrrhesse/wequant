@@ -7,14 +7,17 @@ import { commandOf, useCall, useCallMutation, type Request, type Result } from "
 import { useAppBackend } from "../../api/app";
 import { current, newest, useJobs, useJustEnded, useOwnJob } from "../../api/jobs";
 import { jobView } from "../../api/jobstate";
-import type { OrderRow, RunDetail } from "../../api/types.gen";
+import type { OrderRow, PeriodRow, RunDetail } from "../../api/types.gen";
 import { Problem, ReadFailed } from "../../components/Problem";
 import { Card } from "../../components/Card";
 import { Command } from "../../components/Command";
 import { JobBar } from "../../components/JobBar";
 import { StopJob } from "../../components/StopJob";
 import { cssVar, EChart, type ChartOption } from "../../components/EChart";
+import { ExportTable } from "../../components/ExportTable";
 import { VirtualTable } from "../../components/VirtualTable";
+import { hundred, type Table } from "../../table/csv";
+import { useKept } from "../../kept";
 import { WarningText } from "../../components/WarningText";
 import { localTime } from "../../format";
 import { useRunningSeconds } from "../../hooks";
@@ -164,7 +167,6 @@ export function Kpis({ run }: { run: RunDetail }) {
   };
   return (
     <Card title={r.kpi}>
-      <span className="note">{r.kpiNote}</span>
       <div className="grid kpis">{KPIS.map(tile)}</div>
       <details className="sources">
         <summary>{r.otherMetrics}</summary>
@@ -174,7 +176,12 @@ export function Kpis({ run }: { run: RunDetail }) {
   );
 }
 
-export function Periods({ run, look, conv }: { run: RunDetail; look: string; conv: "cn" | "intl" }) {
+const periodTable = (first: string, rows: PeriodRow[]): Table => ({
+  head: [first, `${r.ret}（%）`, `${r.bench}（%）`, `${r.excess}（%）`, `${r.periodMdd}（%）`],
+  rows: rows.map((p) => [p.period, hundred(p.return), hundred(p.benchmark_return), hundred(p.excess), hundred(p.max_drawdown)]),
+});
+
+export function Periods({ run, look, conv, name }: { run: RunDetail; look: string; conv: "cn" | "intl"; name: string }) {
   const option = useMemo<ChartOption>(() => {
     const months = run.periods.month;
     // Layout only: "2024-03" is placed at row 2024, column 03.
@@ -205,7 +212,10 @@ export function Periods({ run, look, conv }: { run: RunDetail; look: string; con
     <Card title={r.periods}>
       <div className="row2">
         <div>
-          <h3 className="sub-h">{r.year}</h3>
+          <div className="card-head">
+            <h3 className="sub-h">{r.year}</h3>
+            <ExportTable name={[name, "年度收益", run.start, run.end]} table={() => periodTable(r.year, run.periods.year)} />
+          </div>
           <table className="tbl">
             <thead>
               <tr>
@@ -230,7 +240,10 @@ export function Periods({ run, look, conv }: { run: RunDetail; look: string; con
           </table>
         </div>
         <div>
-          <h3 className="sub-h">{r.monthHeat}</h3>
+          <div className="card-head">
+            <h3 className="sub-h">{r.monthHeat}</h3>
+            <ExportTable name={[name, "月度收益", run.start, run.end]} table={() => periodTable("月份", run.periods.month)} />
+          </div>
           <EChart option={option} height={Math.max(160, 40 * new Set(run.periods.month.map((m) => m.period.slice(0, 4))).size + 70)} look={`${look}/${conv}`} label={r.monthHeat} />
         </div>
       </div>
@@ -241,7 +254,7 @@ export function Periods({ run, look, conv }: { run: RunDetail; look: string; con
 /** Why an order was placed (labels.order_causes) and, when it did not fill, why not. */
 function orderWhy(o: OrderRow): string {
   const cause = lb().cause(o.cause, o.cause_params);
-  const miss = o.reason ? `没成交：${lb().name("order_reasons", o.reason)}` : "";
+  const miss = o.reason ? `${o.status === "partial" ? "没有全部成交" : "没成交"}：${lb().name("order_reasons", o.reason)}` : "";
   return [cause, miss].filter(Boolean).join("；");
 }
 
@@ -252,8 +265,8 @@ const ORDERS_PAGE = 500;
 
 export function Orders({ run }: { run: RunDetail }) {
   const counts = run.orders;
-  const [filter, setFilter] = useState<OrderFilter>({ status: "all", reason: "" });
-  const [offset, setOffset] = useState(0);
+  const [filter, setFilter] = useKept<OrderFilter>("orders", { status: "all", reason: "" });
+  const [offset, setOffset] = useKept("orders/offset", 0);
   const request: Request<"runs_orders"> = { id: run.id, status: filter.status === "rejected" ? "rejected" : null, limit: ORDERS_PAGE, offset };
   const page = useCall("runs_orders", request, { placeholderData: (prev) => prev });
   const failed = page.isError && !page.data;
@@ -329,6 +342,7 @@ export function Orders({ run }: { run: RunDetail }) {
               setOffset(0);
             }}
             aria-label={r.ocols.reason}
+            className="select"
           >
             <option value="">{r.reasonAll}</option>
             {[...Object.keys(counts.rejected_by_reason), ...Object.keys(counts.forced)].map((k) => (
@@ -367,6 +381,7 @@ export function Orders({ run }: { run: RunDetail }) {
             onRow={(o) => (location.hash = href.stock(o.code, { date: o.date, run: run.id, from: "run" }))}
             height={420}
             label={r.orders}
+            keep={`${filter.status}/${filter.reason}/${offset}`}
           />
         </div>
       )}

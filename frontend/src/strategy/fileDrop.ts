@@ -13,7 +13,6 @@ export type DropKind = "code" | "import";
 
 let target: { kind: DropKind; load: Load } | null = null;
 let dragging = false;
-let unsaved = false;
 let opened: string | null = null;
 const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
@@ -76,17 +75,6 @@ export const askNewCode = (x: NewCodeAsk | null) => ((newCodeAsk = x), emit());
 export const useNewCodeAsk = () => useSyncExternalStore(subscribe, () => newCodeAsk);
 export const setImported = (x: Imported | null) => ((imported = x), emit());
 export const useImported = () => useSyncExternalStore(subscribe, () => imported);
-
-/** The form editor says whether it has unsaved changes, which a new strategy from a dropped file would replace. */
-export function useUnsavedMark(on: boolean) {
-  useEffect(() => {
-    unsaved = on;
-    return () => {
-      unsaved = false;
-    };
-  }, [on]);
-}
-export const hasUnsaved = () => unsaved;
 
 /** What the editor says when it opens on a strategy just made from a file or a template. */
 export function setOpenedNote(note: string) {

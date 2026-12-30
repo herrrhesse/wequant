@@ -2,7 +2,7 @@
 // range buttons, a crosshair with axis labels and no floating tooltip; the hovered day's values show in the legend
 // row above. A click without dragging picks the day. Every value is the backend's daily row.
 import { AxisPointerComponent } from "echarts/components";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { DailyRow } from "../../api/types.gen";
 import { cssVar, echarts } from "../../components/EChart";
 import { pct, tone } from "../../format";
@@ -23,9 +23,11 @@ interface Props {
   look: string;
   selected: string | null;
   onPick: (date: string) => void;
+  /** At the right of the heading. */
+  extra?: ReactNode;
 }
 
-export function NavChart({ daily, look, selected, onPick }: Props) {
+export function NavChart({ daily, look, selected, onPick, extra }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const chart = useRef<echarts.ECharts | null>(null);
   const [hover, setHover] = useState<number | null>(null);
@@ -156,6 +158,7 @@ export function NavChart({ daily, look, selected, onPick }: Props) {
             );
           })}
         </div>
+        {extra}
       </div>
       {d && (
         <div className="row small legend-row" aria-live="polite">

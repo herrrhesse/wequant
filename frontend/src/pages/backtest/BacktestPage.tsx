@@ -122,7 +122,10 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
   const from = start || first;
   const to = end || last;
   const subject = chosen === "__draft" ? (draft && !gap ? { strategy: draft.spec } : null) : chosen ? { saved: { id: chosen } } : null;
-  const request: BacktestRequest | null = subject && from && to ? { ...subject, start: from, end: to, cash: Number(cash), execution, data, benchmark: benchmark || null, save: true } : null;
+  // 1,000,000 is as good as 1000000.
+  const money = cash.trim() ? Number(cash.replace(/[,，\s]/g, "")) : Number.NaN;
+  const paid = Number.isFinite(money) && money > 0;
+  const request: BacktestRequest | null = subject && from && to && paid ? { ...subject, start: from, end: to, cash: money, execution, data, benchmark: benchmark || null, save: true } : null;
   const command = commandOf("backtest", request);
   const ex = <K extends keyof ExecutionSpec>(k: K, v: ExecutionSpec[K]) => setExecution({ ...execution, [k]: v });
   // A number field as typed: "0." stays while typing (Number("0.") is 0, which rewrote the field), and an emptied
@@ -166,7 +169,7 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
         </label>
         <label className="field">
           初始资金（元）
-          <input className="input num" inputMode="decimal" aria-label="初始资金" value={cash} onChange={(e) => setCash(e.target.value)} />
+          <input className="input num" inputMode="decimal" aria-label="初始资金" aria-invalid={!paid} value={cash} onChange={(e) => setCash(e.target.value)} />
         </label>
         <label className="field">
           {SETTING_NAMES.benchmark}
@@ -195,6 +198,11 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
           开始回测
         </button>
       </div>
+      {!paid && (
+        <span className="small warn-text" role="note" aria-label="初始资金不对">
+          初始资金要填一个大于 0 的数，例如 1000000。
+        </span>
+      )}
       {gap ? (
         <span className="row small" role="note" aria-label="为什么不能回测">
           <span className="warn-text">
@@ -259,7 +267,7 @@ function jobName(job: JobInfo, names: Map<string, string>, draft: boolean): stri
  * its strategy's latest run when what the job answered does not read. again: the job that repeats a run's settings. */
 function Running({ started, again, names }: { started: number | null; again: number | null; names: Map<string, string> }) {
   const L = useLabels();
-  const { here, mine } = useJobs();
+  const { here, mine, elsewhere } = useJobs();
   const live = current(mine.filter((j) => j.kind === "backtest"));
   // Keep following the job seen running here, so its end (cancelled, failed) stays on the card.
   const [followed, setFollowed] = useState<number | null>(null);
@@ -287,6 +295,8 @@ function Running({ started, again, names }: { started: number | null; again: num
   }, [seen]);
   if (!job || job.kind !== "backtest") return null;
   const name = jobName(job, names, job.id !== again);
+  // What it waits for: the job at work, here or in another data folder.
+  const ahead = job.state === "queued" ? [...mine, ...elsewhere].find((j) => j.id !== job.id && j.state === "running") : undefined;
   if (job.state === "succeeded")
     return result.isError ? (
       <section className="card" aria-label="回测做完了">
@@ -300,7 +310,10 @@ function Running({ started, again, names }: { started: number | null; again: num
         <>
           <div className="row">
             <span className="b big">正在回测：{name}</span>
-            <span className="small sub">{L.stage(job.stage, job.params)}</span>
+            <span className="small sub">
+              {L.stage(job.stage, job.params)}
+              {ahead && `，等“${L.name("job_kinds", ahead.kind)}”做完或停下`}
+            </span>
             <span className="push small muted num">已用 {seconds} 秒</span>
             <StopJob key={job.id} job={job} label="取消" className="btn sm ghost" />
           </div>

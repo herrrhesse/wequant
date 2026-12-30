@@ -2,13 +2,17 @@
 // running the strategy from a year back to today (the backend's simulation), never from the user's own account; the
 // backend's sentence says so above the table.
 import type { Holdings as Simulated, HoldingRow } from "../../api/types.gen";
+import { ExportTable } from "../../components/ExportTable";
 import { Stock } from "../../components/Stock";
+import { hundred } from "../../table/csv";
 import { href } from "../../router";
 import { pct } from "../../format";
 import { useLabels } from "../../labels";
 import { ruleWords } from "../../strategy/formula";
 
-export function Holdings({ h, date, pick }: { h: Simulated; date: string; pick: (code: string) => void }) {
+const ACTIONS = { sell: "卖出", keep: "继续持有" };
+
+export function Holdings({ h, date, pick, name }: { h: Simulated; date: string; pick: (code: string) => void; name: string }) {
   const L = useLabels();
   const rows = [...h.rows].sort((a, b) => (a.action === b.action ? 0 : a.action === "sell" ? -1 : 1));
   const sells = rows.filter((x) => x.action === "sell").length;
@@ -28,6 +32,15 @@ export function Holdings({ h, date, pick }: { h: Simulated; date: string; pick: 
       <div className="card-head">
         <h2>{sells > 0 ? `今天要按规则卖出 ${sells} 只` : "今天没有要卖出的持仓"}</h2>
         <span className="small muted">模拟持仓 {rows.length} 只</span>
+        {rows.length > 0 && (
+          <ExportTable
+            name={[name, "模拟持仓", date]}
+            table={() => ({
+              head: ["代码", "名称", "今天", "原因", "持有天数", "股数", "成本", "收盘", "盈亏（%）", "权重（%）"],
+              rows: rows.map((x) => [x.code, x.name, ACTIONS[x.action], why(x), x.hold_days, x.shares, x.cost, x.close, hundred(x.change), hundred(x.weight)]),
+            })}
+          />
+        )}
       </div>
       <span className="note" role="note" aria-label="持仓来源">
         {h.note}
@@ -53,7 +66,7 @@ export function Holdings({ h, date, pick }: { h: Simulated; date: string; pick: 
                   <td>
                     <Stock code={x.code} name={x.name} to={href.stock(x.code, { date, from: "picks" })} />
                   </td>
-                  <td className={x.action === "sell" ? "bad b" : "muted"}>{x.action === "sell" ? "卖出" : "继续持有"}</td>
+                  <td className={x.action === "sell" ? "bad b" : "muted"}>{ACTIONS[x.action]}</td>
                   <td className="small">{why(x)}</td>
                   <td className="r num">{x.hold_days}</td>
                   <td className="r num">{x.cost.toFixed(2)}</td>

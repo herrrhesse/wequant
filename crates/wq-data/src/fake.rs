@@ -9,6 +9,7 @@
 mod demo;
 
 use std::collections::BTreeMap;
+use std::f64::consts::TAU;
 use std::path::Path;
 
 pub use demo::demo;
@@ -36,6 +37,15 @@ pub fn made_up_until(stocks: usize, last: i32) -> Answers {
     Market::made_up(stocks, last).answers()
 }
 
+/// The answers of [`made_up_until`] with prices that rise and fall for weeks, each stock's in its own time, so that a
+/// strategy's picks change: for trying WeQuant on data of real size.
+pub fn lively_until(stocks: usize, last: i32) -> Answers {
+    let mut market = Market::made_up(stocks, last);
+    let all = market.stocks.iter_mut().chain(&mut market.indexes);
+    all.zip(1..).for_each(|(of, seed)| of.waves = Some(seed));
+    market.answers()
+}
+
 struct Market {
     /// The calendar has the days of both, the market rows of the second's alone.
     known: Vec<i32>,
@@ -55,6 +65,8 @@ struct Quoted {
     close: i32,
     /// What it did, day by day; without, it moves by about one percent.
     course: Option<Course>,
+    /// Without a course: it goes in waves of its own, from this number.
+    waves: Option<u32>,
 }
 
 struct Course {
@@ -83,6 +95,7 @@ impl Market {
             delisted: None,
             close,
             course: None,
+            waves: None,
             code: to_baostock(&code),
         };
         Ok(Market {
@@ -109,6 +122,7 @@ impl Market {
             delisted: None,
             close: 5_000 + (n * 370 % 50_000) as i32,
             course: None,
+            waves: None,
             code,
         };
         let stocks: Vec<Quoted> = codes.enumerate().map(stock).collect();
@@ -121,6 +135,7 @@ impl Market {
             delisted: None,
             close,
             course: None,
+            waves: None,
         };
         Market {
             known: weekdays(day("1990-12-19")..=day("2099-12-31")).collect(),
@@ -243,6 +258,14 @@ const CSI500: &str = "000905.SH";
 impl Quoted {
     /// The close of the n-th day, from 0: up twice, then down again.
     fn close(&self, n: usize) -> i32 {
+        if let Some(seed) = self.waves {
+            // The golden ratio's multiples spread the lengths and starts evenly. No day moves by as much as 7 percent.
+            let part = |k: u32| (f64::from(seed * k) * 0.618_033_988_75).fract();
+            let wave = |days: f64, start: f64| (TAU * (n as f64 / days + start)).sin();
+            let height = 0.12 * wave(24.0 + 30.0 * part(1), part(2)) + 0.25 * wave(150.0 + 200.0 * part(3), part(5));
+            let trend = 1.0 + 0.4 * wave(2500.0 + 3000.0 * part(7), part(11));
+            return (f64::from(self.close) * trend * (1.0 + height) / 10.0) as i32 * 10;
+        }
         let step = (self.close / 100 / 10 * 10).max(10); // whole 0.01 yuan
         self.close + step * [1, 2, 1, 0][n % 4]
     }
@@ -311,6 +334,7 @@ fn stocks(store: &Store) -> Result<Vec<Quoted>> {
             delisted: security.delist_date.clone(),
             close: bars.find(|&close| close != NA_I32)?,
             course: None,
+            waves: None,
         })
     };
     Ok(store.securities()?.iter().enumerate().filter_map(quoted).collect())

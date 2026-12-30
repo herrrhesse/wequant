@@ -196,7 +196,8 @@ function Wizard({ status, named, imports }: { status: SetupStatus; named: string
       if (here) void asked.then(() => client.getQueryData<SetupStatus>(["setup_status", {}])?.has_data && goOn());
     } else if (here && ["built", "exists"].includes((result.data as BuildResult).status)) {
       setBuilt(result.data as BuildResult);
-      goOn();
+      // Only once the App knows of the data (App.tsx), read or not: until then it leads every page back to here.
+      void asked.then(goOn);
     }
   }, [job, result.data, result.error, step, backfill, client]); // eslint-disable-line react-hooks/exhaustive-deps
 
