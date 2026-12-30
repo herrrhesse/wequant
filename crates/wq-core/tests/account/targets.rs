@@ -15,6 +15,7 @@ fn target(weights: &[f64], priority: &[f64], backups: &[usize]) -> Target {
         weights: weights.to_vec(),
         priority: priority.to_vec(),
         backups: backups.to_vec(),
+        sells_only: false,
     }
 }
 

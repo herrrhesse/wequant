@@ -1,5 +1,7 @@
 //! The targets of one decision row given the holdings at its close: who to hold, at what weight, and the stand-ins.
 
+use std::iter::zip;
+
 use crate::numpy;
 use crate::strategy::section::Section;
 use crate::strategy::strategy::Strategy;
@@ -26,6 +28,34 @@ pub struct Choice {
     pub slots: Vec<bool>,
     /// The weight max_weight left in cash because no target could take it.
     pub cash: f64,
+    /// Nothing may be bought: no target is new, nothing stands in, and no holding is added to.
+    pub sells_only: bool,
+}
+
+impl Choice {
+    /// The decision when nothing may be bought: a held target stays at its weight, and every other slot is cash.
+    pub fn without_buys(self) -> Choice {
+        let kept: Vec<bool> = (0..self.held.len())
+            .filter(|&col| self.target[col])
+            .map(|col| self.held[col])
+            .collect();
+        let of_kept = |weights: &[f64]| {
+            zip(weights, &kept)
+                .filter_map(|(&w, &kept)| kept.then_some(w))
+                .collect()
+        };
+        let held = |mask: &[bool]| zip(mask, &self.held).map(|(&m, &held)| m && held).collect();
+        Choice {
+            target: held(&self.target),
+            raw_weight: of_kept(&self.raw_weight),
+            weight: of_kept(&self.weight),
+            capped: held(&self.capped),
+            backup: vec![false; self.held.len()],
+            cash: 0.0,
+            sells_only: true,
+            ..self
+        }
+    }
 }
 
 /// Decision row i given the codes held at its close: without hold_rank the top_n ranks whatever is held; with it a held
@@ -90,6 +120,7 @@ pub fn choose_with_rules(
         raw_weight,
         weight,
         cash,
+        sells_only: false,
     }
 }
 

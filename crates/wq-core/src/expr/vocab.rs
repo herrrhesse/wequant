@@ -133,12 +133,17 @@ pub const PERIOD_FIELDS: &[&str] = &[
     "volume",
 ];
 
-/// The operators that rank within a day's pool (a set: sorted).
+/// The field is one of an index's bars, which are a period's but for the turnover rate.
+pub fn of_index_bars(field: &str) -> bool {
+    field != "turn" && PERIOD_FIELDS.contains(&field)
+}
+
 /// The operators whose value on a day reads their arguments on that day alone.
 pub const SAME_DAY: &[&str] = &[
     "GT", "GE", "LT", "LE", "EQ", "AND", "OR", "NOT", "IF", "BETWEEN", "MAX", "MIN", "ABS", "DIV", "LN", "ADD", "SUB",
     "MUL",
 ];
+/// The operators that rank within a day's pool (a set: sorted).
 pub const CROSS_SECTIONAL: &[&str] = &["CS_DEMEAN", "CS_PCT", "CS_RANK", "CS_ZSCORE"];
 
 use Role::{C, Count, S, W, X};

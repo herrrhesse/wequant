@@ -10,12 +10,12 @@ use wq_core::backtest::engine::{Inputs, run};
 use wq_core::backtest::result::{Finished, finish};
 use wq_core::backtest::{Backtest, versions};
 use wq_core::record::{Frames, Tables, parts};
-use wq_core::strategy::{Evaluated, Int, Section, Sell, Strategy, cross_section};
+use wq_core::strategy::{Evaluated, Int, SELL_ALL, Section, Sell, Strategy, Unknown, Verdict, cross_section};
 use wq_kernels::ndarray::Array2;
 use wq_store::date::iso;
 use wq_store::{RecordFile, record_bytes};
 
-use super::{NAN, backtest, condition, day, strategy};
+use super::{NAN, backtest, condition, day, market_condition, strategy};
 use crate::common::Scratch;
 use crate::common::market::Grids;
 
@@ -118,6 +118,14 @@ fn strategies() -> Vec<(&'static str, Strategy)> {
     };
     vec![
         ("plain", of(Some(8))),
+        (
+            "with the market",
+            Strategy {
+                band: Some(0.1),
+                market: market_condition(SELL_ALL),
+                ..of(Some(8))
+            },
+        ),
         ("everyone", of(None)),
         (
             "banded",
@@ -169,12 +177,19 @@ fn finished(backtest: &Backtest, market: &Market<'_>, codes: &[String]) -> (Fini
     let mut draw = draws(3);
     let mut formula = |of: f64| Array2::from_shape_simple_fn((DAYS, STOCKS), || i8::from(draw() < of));
     let (sell, keep) = (formula(0.02), formula(0.1));
+    let verdict = |row: usize| match row % 40 {
+        0..20 => Verdict::Met,
+        20..38 => Verdict::NotMet,
+        _ => Verdict::Unknown(Unknown::NoBar),
+    };
+    let verdicts: Vec<Verdict> = (0..DAYS).map(verdict).collect();
     let inputs = Inputs {
         backtest,
         market,
         section: &section,
         sell: backtest.strategy.sell.sell_when.as_ref().map(|_| &sell),
         keep: backtest.strategy.sell.keep_when.as_ref().map(|_| &keep),
+        verdicts: backtest.strategy.market().map(|_| &*verdicts),
     };
     let outcome = run(&inputs, &mut |_| true).unwrap();
     let last: Vec<usize> = outcome.holdings().iter().map(|held| held.col).collect();
@@ -279,6 +294,7 @@ fn check_the_record(name: &str, frames: &Frames) {
         decisions: tables.decisions().unwrap(),
         anomalies: tables.anomalies().unwrap(),
         exits: tables.exits().unwrap(),
+        market: tables.market().unwrap(),
     };
     assert!(parts(&back).unwrap() == made, "{name}");
 }
@@ -315,7 +331,14 @@ fn every_kind_of_strategy_runs_a_year_and_leaves_its_record() {
         );
         rules_seen.extend(frames.exits.iter().flatten().map(|exit| exit.rule.to_string()));
     }
-    for rule in ["stop_loss", "take_profit", "trailing_stop", "max_hold", "sell_formula"] {
+    for rule in [
+        "stop_loss",
+        "take_profit",
+        "trailing_stop",
+        "max_hold",
+        "sell_formula",
+        "market",
+    ] {
         assert!(rules_seen.iter().any(|seen| seen == rule), "no {rule} in any run");
     }
 }

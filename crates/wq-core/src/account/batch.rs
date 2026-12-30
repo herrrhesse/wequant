@@ -15,6 +15,8 @@ pub struct Target {
     pub priority: Vec<f64>,
     /// Columns, best first, that stand in for new buys that get no shares.
     pub backups: Vec<usize>,
+    /// Nothing is bought, to add to a holding neither.
+    pub sells_only: bool,
 }
 
 /// The open day's first trades toward target: sells by column, buys by priority, then stand-ins for refused buys; the
@@ -44,6 +46,8 @@ struct Morning<'a, 'm> {
     weights: Vec<f64>,
     /// The stocks held at the open.
     held: Vec<bool>,
+    /// Those not to be bought this morning, whoever asks: a target, a holding below its weight or a stand-in.
+    barred: Vec<bool>,
     /// Yuan to buy to reach the goal at the sizing prices, below 0 to sell, -inf for all of it; NaN to do nothing.
     gaps: Vec<f64>,
     calls: Vec<Vec<Order>>,
@@ -68,7 +72,15 @@ impl<'a, 'm> Morning<'a, 'm> {
             (weight, true) => weight * equity - shares[col] * price(col),
             (weight, false) => weight * equity,
         };
-        let gaps: Vec<f64> = (0..weights.len()).map(gap).collect();
+        let mut gaps: Vec<f64> = (0..weights.len()).map(gap).collect();
+        let barred = vec![target.sells_only; weights.len()];
+        for (col, gap) in gaps
+            .iter_mut()
+            .enumerate()
+            .filter(|(col, gap)| **gap > 0.0 && barred[*col])
+        {
+            (weights[col], *gap) = (f64::NAN, f64::NAN);
+        }
         let sized = (0..gaps.len()).filter(|&col| weights[col] > 0.0 && gaps[col] != 0.0);
         if sized
             .chain(target.backups.iter().copied())
@@ -81,6 +93,7 @@ impl<'a, 'm> Morning<'a, 'm> {
             equity,
             weights,
             held,
+            barred,
             gaps,
             calls: Vec::new(),
         })
@@ -120,7 +133,7 @@ impl<'a, 'm> Morning<'a, 'm> {
         let queue: Vec<usize> = backups
             .iter()
             .copied()
-            .filter(|&col| shares[col] == 0.0 && !wanted(col))
+            .filter(|&col| shares[col] == 0.0 && !wanted(col) && !self.barred[col])
             .collect();
         let mut queue = queue.as_slice();
         while !slots.is_empty() && !queue.is_empty() {

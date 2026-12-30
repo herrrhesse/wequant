@@ -24,11 +24,18 @@ use crate::record::{Frames, Use};
 use crate::strategy::compile::{pool_expr, wrap};
 use crate::strategy::errors::SpecError;
 use crate::strategy::form::{Date, identity};
-use crate::strategy::{Choice, Condition, Plan, Section, SelectError, Strategy, Way, decision_rows, decision_warnings};
+use crate::strategy::{
+    Choice, Condition, MarketCondition, Plan, Section, SelectError, Strategy, Verdict, Way, decision_rows,
+    decision_warnings, market_warnings,
+};
 use crate::warning::Warning;
 
-/// The order a run's warnings come in (wequant/backtest/messages.py, TEXTS, and the App's turnover_unknown).
-const WARNINGS: [&str; 12] = [
+/// The order a run's warnings come in (wequant/backtest/messages.py, TEXTS, and the App's of the market and the turnover rate).
+const WARNINGS: [&str; 16] = [
+    "market_no_bar",
+    "market_too_few_bars",
+    "market_no_value",
+    "market_never_met",
     "st_unknown",
     "turnover_unknown",
     "st_band_fills",
@@ -61,7 +68,11 @@ pub struct Ready<'a> {
     /// Its rows are those of the ground's days.
     section: Section,
     formulas: Formulas,
+    verdicts: Verdicts,
 }
+
+/// What the market condition says at each close of the run; None for a strategy without one.
+type Verdicts = Option<Vec<Verdict>>;
 
 /// The enabled sell and keep formulas on every day of the run.
 type Formulas = [Option<Arc<Cells>>; 2];
@@ -163,6 +174,7 @@ struct Asked<'s> {
     decisions: Vec<usize>,
     /// Its enabled sell and keep formulas, within its pool.
     formulas: [Option<Expr>; 2],
+    verdicts: Verdicts,
 }
 
 impl<'s> Asked<'s> {
@@ -176,6 +188,7 @@ impl<'s> Asked<'s> {
             plan: Plan::of(strategy, &ground.panel, false)?,
             decisions: decision_rows(dates, ground.base, dates.len() - 1, strategy.period, &strategy.every),
             formulas: [within(&strategy.sell.sell_when)?, within(&strategy.sell.keep_when)?],
+            verdicts: strategy.market().map(|market| verdicts(market, ground)).transpose()?,
         })
     }
 
@@ -210,6 +223,7 @@ struct Playable<'r> {
     market: &'r Market<'r>,
     section: &'r Section,
     formulas: &'r Formulas,
+    verdicts: &'r Verdicts,
 }
 
 impl Playable<'_> {
@@ -224,6 +238,7 @@ impl Playable<'_> {
             section: self.section,
             sell,
             keep,
+            verdicts: self.verdicts.as_deref(),
         }
     }
 
@@ -247,6 +262,9 @@ impl Playable<'_> {
         let (strategy, days) = (&self.backtest.strategy, &self.ground.days);
         let mut warnings = decision_warnings(strategy, days, self.section, &outcome.choices)?;
         let (st_known, preclose) = (days.st_known()?, days.read_price("preclose")?);
+        if let (Some(market), Some(days)) = (strategy.market(), &outcome.market) {
+            warnings.extend(market_warnings(market, days, &outcome.choices, self.market.dates));
+        }
         warnings.extend(account_warnings(self.market, st_known, &preclose, &outcome.ledger));
         warnings.extend(data_anomaly(uses, days.excluded(), days.dates()));
         warnings.sort_by_key(|warning| WARNINGS.iter().position(|code| *code == warning.code));
@@ -263,6 +281,7 @@ impl<'a> Ready<'a> {
         Ok(Ready {
             section: asked.section(&ground, &mut found)?,
             formulas: asked.formulas(&mut found),
+            verdicts: asked.verdicts,
             backtest,
             ground,
         })
@@ -275,6 +294,7 @@ impl<'a> Ready<'a> {
             market,
             section: &self.section,
             formulas: &self.formulas,
+            verdicts: &self.verdicts,
         }
     }
 
@@ -332,19 +352,25 @@ impl<'a> Ready<'a> {
             ),
             ("versions", dict(versions.collect())),
         ];
-        // of the day after the data's last, only the marks of the last close know
+        // of the day after the data's last, only the marks and the market's verdict of the last close know
         if let Some(after) = panel.after().filter(|_| self.reads_periods_to_the_end()) {
             inputs.push(("next_open", text(&iso(after))));
         }
         dict(inputs)
     }
 
-    /// Whether a sell or keep formula reads weeks or months and the run goes to the data's last day.
+    /// Whether a sell or keep formula or the market condition reads weeks or months and the run goes to the data's last
+    /// day.
     fn reads_periods_to_the_end(&self) -> bool {
-        let sell = &self.backtest.strategy.sell;
-        let set = [&sell.sell_when, &sell.keep_when].into_iter().flatten();
-        let mut set = set.filter(|condition| condition.enabled);
-        self.ground.panel.to_the_end() && set.any(|condition| !periods(&condition.expr.expr).is_empty())
+        let strategy = &self.backtest.strategy;
+        let set = [&strategy.sell.sell_when, &strategy.sell.keep_when]
+            .into_iter()
+            .flatten();
+        let set = set
+            .filter(|condition| condition.enabled)
+            .map(|condition| &condition.expr);
+        let mut set = set.chain(strategy.market().map(|market| &market.expr));
+        self.ground.panel.to_the_end() && set.any(|formula| !periods(&formula.expr).is_empty())
     }
 }
 
@@ -365,6 +391,17 @@ fn span(backtest: &Backtest, dates: &[i32]) -> Result<(usize, usize), SpecError>
         return Err(SpecError::at("out_of_range", "end", message));
     }
     Ok((base, last))
+}
+
+/// What a market condition says at each close of the run; SpecError when it has a value at none.
+fn verdicts(market: &MarketCondition, ground: &Ground) -> Result<Vec<Verdict>, NotPlayed> {
+    let verdicts = market.verdicts(&ground.panel)?.split_off(ground.base);
+    if verdicts.iter().all(|verdict| verdict.unknown().is_some()) {
+        let loc = vec!["market".into(), "expr".into()];
+        let message = format!("the condition on {} has no value on any run day", market.index);
+        return Err(SelectError::from(SpecError::new("market_unknown", loc, message)).into());
+    }
+    Ok(verdicts)
 }
 
 /// The benchmark's close on each run day; SpecError when it has none.

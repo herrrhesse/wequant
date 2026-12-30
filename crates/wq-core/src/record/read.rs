@@ -1,6 +1,6 @@
 use wq_store::{Code, Error, PartTable, RecordFile, Result, code_str};
 
-use super::{Decision, Exit, Name, Sell, Step, Use};
+use super::{Decision, Exit, MarketDay, Name, Sell, Step, Use};
 use crate::account::{Cleared, Day, Holding, Ledger, Order, Reason, Status, Treatment};
 use crate::strategy::Pick;
 
@@ -222,9 +222,33 @@ impl<'f> Tables<'f> {
         })
     }
 
-    /// None for an engine without sell rules.
+    /// None for a strategy without a market condition.
+    pub fn market(&self) -> Result<Option<Vec<MarketDay>>> {
+        if !self.has("market") {
+            return Ok(None);
+        }
+        let of = self.columns("market")?;
+        let (rows, holds, reason) = (of.rows()?, of.flags("holds")?, of.texts("reason")?);
+        let (looked, action) = (of.truths("looked")?, of.texts("action")?);
+        let days = of.each(|i| {
+            Ok(MarketDay {
+                row: rows[i],
+                holds: holds[i],
+                reason: reason[i].clone(),
+                looked: looked[i],
+                action: action[i].clone(),
+            })
+        });
+        days.map(Some)
+    }
+
+    fn has(&self, name: &str) -> bool {
+        self.file.parts().iter().any(|part| part.name == name)
+    }
+
+    /// None for a strategy that marks nothing to be sold.
     pub fn exits(&self) -> Result<Option<Vec<Exit>>> {
-        if !self.file.parts().iter().any(|part| part.name == "exits") {
+        if !self.has("exits") {
             return Ok(None);
         }
         let of = self.columns("exits")?;

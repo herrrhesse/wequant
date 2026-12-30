@@ -9,8 +9,8 @@ use wq_kernels::ndarray::Array2;
 use crate::account::{Account, AccountError, Ledger, Market, Target, trade_target};
 use crate::backtest::Backtest;
 use crate::backtest::book::{Book, Check, Held};
-use crate::record::Exit;
-use crate::strategy::{Choice, Section, Sell, Strategy};
+use crate::record::{Exit, MarketDay};
+use crate::strategy::{Choice, MarketCondition, NO_BUYS, SELL_ALL, Section, Strategy, Verdict};
 
 /// Run days between two reports of a run's progress.
 const PROGRESS_DAYS: usize = 20;
@@ -26,6 +26,8 @@ pub struct Inputs<'a> {
     /// The enabled sell and keep formulas on every day × stock: 1 true, 0 false, -1 no value.
     pub sell: Option<&'a Array2<i8>>,
     pub keep: Option<&'a Array2<i8>>,
+    /// What the market condition says at each close; None for a strategy without one.
+    pub verdicts: Option<&'a [Verdict]>,
 }
 
 /// How far a run is: the run days closed of all, the last one closed and the equity at its close.
@@ -68,8 +70,10 @@ pub struct Outcome {
     pub ledger: Ledger,
     /// One for each row of the section.
     pub choices: Vec<Choice>,
-    /// The marks standing at each close, by day, then column; None for a strategy without sell rules.
+    /// The marks standing at each close, by day, then column; None for a strategy that marks nothing.
     pub exits: Option<Vec<Exit>>,
+    /// What the market condition said at each close; None for a strategy without one.
+    pub market: Option<Vec<MarketDay>>,
     /// The holdings at the last close.
     pub book: Book,
 }
@@ -77,7 +81,12 @@ pub struct Outcome {
 impl Outcome {
     /// What the strategy would choose after the last close, given what is held then; row i of the section is that day.
     pub fn choose(&self, strategy: &Strategy, section: &Section, i: usize) -> Choice {
-        self.book.choose(strategy, section, i)
+        let choice = self.book.choose(strategy, section, i);
+        let last = self.market.as_ref().and_then(|days| days.last());
+        match last.is_none_or(|day| day.holds == Some(true)) {
+            true => choice,
+            false => choice.without_buys(),
+        }
     }
 
     /// The holdings at the last close, by column.
@@ -104,6 +113,7 @@ pub fn run(inputs: &Inputs<'_>, report: &mut dyn FnMut(Progress) -> bool) -> Res
         section,
         sell,
         keep,
+        verdicts,
     } = inputs;
     let (strategy, total) = (&backtest.strategy, market.dates.len() - 1);
     let mut account = Account::new(market, backtest.cash, 0, &backtest.execution)?;
@@ -122,13 +132,20 @@ pub fn run(inputs: &Inputs<'_>, report: &mut dyn FnMut(Progress) -> bool) -> Res
             Err(RunError::Cancelled)
         }
     };
+    let says = |t: usize| verdicts.map(|verdicts| verdicts[t]);
+    let sells_all = strategy.market().is_some_and(MarketCondition::sells);
+    let mut days = Vec::new();
+    days.extend(says(0).map(|verdict| market_day(0, verdict, section.rows.first() == Some(&0), sells_all, &book)));
     told(0, account.equity())?;
     for t in 1..=total {
         // decided at the close before, so of what is held then, though the open may clear some of it
         let mut target = None;
         if section.rows.get(choices.len()) == Some(&(t - 1)) {
             let i = choices.len();
-            let choice = book.choose(strategy, section, i);
+            let mut choice = book.choose(strategy, section, i);
+            if says(t - 1).is_some_and(|verdict| verdict != Verdict::Met) {
+                choice = choice.without_buys();
+            }
             target = Some(of_choice(section, i, &choice));
             choices.push(choice);
         }
@@ -147,7 +164,10 @@ pub fn run(inputs: &Inputs<'_>, report: &mut dyn FnMut(Progress) -> bool) -> Res
         }
         let equity = account.end()?;
         let formulas = [sell, keep].map(|grid| grid.map(|grid| grid.row(t)));
-        exits.extend(book.closed(t, market, &strategy.sell, formulas));
+        let leave = sells_all && says(t) == Some(Verdict::NotMet);
+        exits.extend(book.closed(t, market, &strategy.sell, formulas, leave));
+        let decides = section.rows.get(choices.len()) == Some(&t);
+        days.extend(says(t).map(|verdict| market_day(t, verdict, decides, sells_all, &book)));
         if t % PROGRESS_DAYS == 0 || t == total {
             told(t, equity)?;
         }
@@ -155,7 +175,8 @@ pub fn run(inputs: &Inputs<'_>, report: &mut dyn FnMut(Progress) -> bool) -> Res
     Ok(Outcome {
         ledger: account.into_ledger()?,
         choices,
-        exits: (strategy.sell != Sell::default()).then_some(exits),
+        exits: strategy.marks().then_some(exits),
+        market: verdicts.map(|_| days),
         book,
     })
 }
@@ -178,6 +199,24 @@ fn of_choice(section: &Section, i: usize, choice: &Choice) -> Target {
             .into_iter()
             .filter(|&col| choice.backup[col])
             .collect(),
+        sells_only: choice.sells_only,
+    }
+}
+
+/// What the market condition said at the close of row, whose marks the book has: what came of it is what was done, so
+/// a strategy that sells all does nothing with nothing to sell.
+fn market_day(row: usize, verdict: Verdict, decides: bool, sells_all: bool, book: &Book) -> MarketDay {
+    let action = match verdict {
+        Verdict::Met => None,
+        Verdict::NotMet if sells_all && book.leaves() => Some(SELL_ALL),
+        _ => decides.then_some(NO_BUYS),
+    };
+    MarketDay {
+        row,
+        holds: verdict.holds(),
+        reason: verdict.unknown().map(|why| why.name().into()),
+        looked: sells_all || decides,
+        action: action.map(Into::into),
     }
 }
 
@@ -187,5 +226,6 @@ fn nothing(stocks: usize) -> Target {
         weights: vec![f64::NAN; stocks],
         priority: vec![f64::NAN; stocks],
         backups: Vec::new(),
+        sells_only: false,
     }
 }
