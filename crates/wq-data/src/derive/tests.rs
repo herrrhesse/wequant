@@ -190,14 +190,62 @@ fn a_void_on_a_bar_inside_its_limits_voids_it_without_a_breach() {
 }
 
 #[test]
-fn new_listing_days_count_from_first_date_unless_it_is_the_exchanges_earliest() {
+fn without_a_listing_date_new_listing_days_count_from_the_first_bar_unless_it_is_the_exchanges_earliest() {
     let mut inputs = market(2);
+    (0..2).for_each(|col| listed(&mut inputs, col).list_date = None);
     listed(&mut inputs, 1).first_date = inputs.calendar[1]; // later than column 0's: its first bar is listing day 1
     bar(&mut inputs, 1, 0);
     bar(&mut inputs, 1, 1);
     let derived = derive(&inputs);
     assert_eq!(derived.limit_state.get(1, 0), LIMITED);
-    assert_eq!(derived.limit_state.get(1, 1), FREE); // ipo-main-2023: five free days, whatever list_date says
+    assert_eq!(derived.limit_state.get(1, 1), FREE); // ipo-main-2023: five free days
+}
+
+/// Main-board stocks in June 2024, where the first five days have no limit; the calendar begins on Monday the third.
+#[test]
+fn new_listing_days_count_from_the_listing_date() {
+    let date = |month, day| days_from_civil(2024, month, day);
+    // the listing date, the row of the first bar, and how many bars from there on have no limit
+    for (listing, first, free) in [
+        (days_from_civil(2010, 1, 4), 3, 0), // suspended when the data begin
+        (date(6, 5), 2, 5),                  // new
+        (date(6, 5), 4, 3),                  // new, its first two days missing
+        (date(6, 3), 0, 5),                  // new on the calendar's first day
+        (date(5, 30), 0, 3),                 // a Thursday: Monday is its third day
+        (date(6, 7), 0, 0),                  // after its first bar, which counts then: here the exchange's earliest
+    ] {
+        let mut inputs = market(1);
+        listed(&mut inputs, 0).list_date = Some(listing);
+        listed(&mut inputs, 0).first_date = inputs.calendar[first];
+        (first..ROWS).for_each(|row| bar(&mut inputs, row, 0));
+        let states = derive(&inputs).limit_state.column(0)[first..].to_vec();
+        let expected: Vec<i8> = (first..ROWS)
+            .map(|row| if row < first + free { FREE } else { LIMITED })
+            .collect();
+        assert_eq!(states, expected, "{listing} {first}");
+    }
+}
+
+/// From 2014 to 2023 a main-board stock may rise by 44% and fall by 36% on its first day, and by 10% after it.
+#[test]
+fn the_first_day_s_band_is_the_listing_date_s() {
+    let mut inputs = market(1);
+    let monday = days_from_civil(2015, 6, 1);
+    inputs.calendar = (0..ROWS as i32).map(|n| monday + n + n / 5 * 2).collect();
+    let (listing, last) = (inputs.calendar[2], inputs.calendar[ROWS - 1]);
+    let stock = listed(&mut inputs, 0);
+    (stock.list_date, stock.first_date, stock.last_date) = (Some(listing), listing, last);
+    (2..ROWS).for_each(|row| bar(&mut inputs, row, 0));
+    let derived = derive(&inputs);
+    let limits = |row| {
+        (
+            derived.limit_state.get(row, 0),
+            derived.limit_up.get(row, 0),
+            derived.limit_down.get(row, 0),
+        )
+    };
+    assert_eq!(limits(2), (LIMITED, 14_400, 6_400));
+    assert_eq!(limits(3), (LIMITED, 11_000, 9_000));
 }
 
 #[test]

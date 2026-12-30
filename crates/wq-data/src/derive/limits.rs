@@ -9,7 +9,8 @@ use wq_rules::limits::{Bar, Limit, UNKNOWN, price_limit};
 use wq_store::Matrix;
 use wq_store::fields::{NA_I32, NO_BAR};
 
-use super::{Breach, Inputs, row_on_or_after};
+use super::listing::weekdays;
+use super::{Breach, Inputs, Listed, row_on_or_after};
 
 pub struct Limits {
     pub state: Matrix<i8>,
@@ -27,7 +28,7 @@ pub fn limits(inputs: &Inputs) -> Limits {
     for &(row, col) in &inputs.voided {
         voided.set(row, col, true);
     }
-    let list_dates = list_dates(inputs);
+    let listings = listings(inputs);
     let mut out = Limits {
         state: Matrix::filled(rows, cols, NO_BAR),
         up: Matrix::filled(rows, cols, NA_I32),
@@ -36,16 +37,15 @@ pub fn limits(inputs: &Inputs) -> Limits {
     };
     for (col, listed) in inputs.securities.iter().enumerate() {
         let Some(listed) = listed else { continue };
-        let list_date = list_dates[col];
-        let list_row = list_date.map(|d| row_on_or_after(&inputs.calendar, d) as i32);
+        let listing = listings[col];
         for row in (0..rows).filter(|&row| inputs.bar(row, col)) {
             let bar = Bar {
                 board: listed.board,
                 date: inputs.calendar[row],
                 preclose: known(inputs.preclose.get(row, col)),
                 is_st: st(inputs.st.get(row, col)),
-                list_date,
-                listing_day: list_row.map(|first| row as i32 - first + 1),
+                list_date: listing.map(|listing| listing.date),
+                listing_day: listing.map(|listing| row as i32 - listing.row + 1),
             };
             let limit = price_limit(book, &bar);
             if breaches(
@@ -79,20 +79,40 @@ fn void(limit: Limit<'_>) -> Limit<'_> {
     }
 }
 
-/// The listing date the limits count new-listing days from (wequant.rules.phase.list_dates): first_date, or none when
-/// it is its exchange's earliest first_date (listed before the data starts). Not the list_date of list_days.
-fn list_dates(inputs: &Inputs) -> Vec<Option<i32>> {
+/// What a stock's new-listing days count from.
+#[derive(Clone, Copy)]
+struct Listing {
+    /// Which rule for new listings holds.
+    date: i32,
+    /// The calendar's row of day 1; below 0 for one before the calendar.
+    row: i32,
+}
+
+/// Each stock's listing: on its list_date, unless it has none or a bar before it. Then it is its first bar, or None
+/// where that is its exchange's earliest, as the stock was there before the data.
+fn listings(inputs: &Inputs) -> Vec<Option<Listing>> {
     let mut earliest: HashMap<&str, i32> = HashMap::new();
     for listed in inputs.securities.iter().flatten() {
         let first = earliest.entry(listed.exchange.as_str()).or_insert(listed.first_date);
         *first = (*first).min(listed.first_date);
     }
-    let later = |l: &super::Listed| (l.first_date > earliest[l.exchange.as_str()]).then_some(l.first_date);
-    inputs
-        .securities
-        .iter()
-        .map(|listed| listed.as_ref().and_then(later))
-        .collect()
+    let listing = |listed: &Listed| {
+        let known = listed.list_date.filter(|&day| day <= listed.first_date);
+        let date = known.or((listed.first_date > earliest[listed.exchange.as_str()]).then_some(listed.first_date))?;
+        let row = row_on_or_after(&inputs.calendar, date) as i32 - before(&inputs.calendar, date);
+        Some(Listing { date, row })
+    };
+    let stocks = inputs.securities.iter();
+    stocks.map(|listed| listed.as_ref().and_then(listing)).collect()
+}
+
+/// The days from a date to the calendar's first, by the week: a holiday among them ends the days without a limit
+/// early, which may refuse a trade but never allows one.
+fn before(calendar: &[i32], date: i32) -> i32 {
+    match calendar.first() {
+        Some(&first) if date < first => weekdays(date, first) as i32,
+        _ => 0,
+    }
 }
 
 /// A price cell's value; None for NA.

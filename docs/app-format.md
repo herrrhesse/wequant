@@ -333,6 +333,9 @@ strategies/ 和 pools/ 是用户文件，不属于任何版本，清理和校验
 - list_days：由上市日（list_date，未知时用 first_date）和日历决定；上市早于日历时加上下界估计（`earlier_days`）。
 - delisting：由名称里的“退”、退市日期和 `delisting.toml` 的整理期天数决定。
 - limit_state、limit_up、limit_down：由规则书（`rules.toml`）的涨跌幅、最小价位、新股规则，板块、ST、上市第几天、昨收，以及 limit_breach 作废记录决定。计划原文把“涨跌停价”列为按需计算，但它需要规则书和四张表，按计划自己的分界标准属于存盘一类，所以存厘价；按需的只是换成元以及无涨跌幅时的 ±inf。
+  - **上市第几天**从上市日期（list_date）数起，那天算第 1 天。上市日期早于日历的，中间的日子按周一到周五数；里面有假日就多数了几天，新股没有涨跌停限制的那几天会早一点结束，宁可少成交，不多成交。
+  - 没有上市日期的，或者在上市日期之前就有 bar 的，从第一根 bar 数起；它的第一根 bar 是同一交易所里最早的，就当成数据开始以前早已上市。
+  - `limits_format` 是这套算法的编号，同样的数据算出来会不一样时加 1；编号不同的版本照样能用，下一次更新时重新计算。现在是 2：1 是 Python 的算法，一律从第一根 bar 数起。
 - 每只股票的退市整理期天数（delisting_days），以及 list_days 是否只是下界（list_days_bound：上市日未知或早于算 list_days 时的日历首日），存进 `meta/securities`。list_days_bound 和 list_days 一起算：日历向前延长后两者都要重算。
 - 每只股票的退市类型（delisting），存进 `meta/securities`，见“退市类型和覆盖文件”。
 
