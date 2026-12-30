@@ -1,6 +1,7 @@
 // 大盘条件 (a strategy's market section): a condition on an index. 不买新的 looks at it when the strategy rebalances,
 // 全部卖出 at every close. What the backend found for a day or a run, in the words of the pages; it decides, they say.
 import type { MarketReading, MarketSpec, MarketSummary, StrategySpec } from "../api/types.gen";
+import { show } from "../format.ts";
 import { formulaExpr, formulaOf, type FormulaPeriod } from "./formula.ts";
 
 type Asked = Pick<MarketReading, "name" | "text" | "period">;
@@ -64,8 +65,8 @@ export const stopsBuying = (screen: { market?: MarketReading | null }): boolean 
 /** How often a run found it not met. */
 export function runWords(m: MarketSummary): string {
   const all = m.otherwise === "sell_all";
-  const met = `大盘条件：${conditionWords(m)}，不满足时${all ? "全部卖出" : "不买新的"}。看了 ${m.days} 个${all ? "交易日" : "调仓日"}，${m.not_met ? `${m.not_met} 个不满足` : "都满足"}`;
-  return `${met}${m.unknown ? `，${m.unknown.days} 个算不出来（${m.unknown.start} 至 ${m.unknown.end}），那时也没有买` : ""}。`;
+  const met = `大盘条件：${conditionWords(m)}，不满足时${all ? "全部卖出" : "不买新的"}。看了 ${show(m.days)} 个${all ? "交易日" : "调仓日"}，${m.not_met ? `${show(m.not_met)} 个不满足` : "都满足"}`;
+  return `${met}${m.unknown ? `，${show(m.unknown.days)} 个算不出来（${m.unknown.start} 至 ${m.unknown.end}），那时也没有买` : ""}。`;
 }
 
 /** The spans as places among the run's days, for the chart: each to the day after its last, as a day alone has no width

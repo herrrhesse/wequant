@@ -10,6 +10,7 @@ import { MarketNote } from "../../components/MarketNote";
 import { Problem, ReadFailed } from "../../components/Problem";
 import { Stock } from "../../components/Stock";
 import { TooFew } from "../../components/TooFew";
+import { show } from "../../format";
 import { useLabels } from "../../labels";
 import { href } from "../../router";
 import { stopsBuying } from "../../strategy/market";
@@ -149,13 +150,13 @@ function Funnel(props: Props & { fading: string }) {
                       </span>
                       <PeriodTag value={screen.periods?.[s.step]} />
                     </span>
-                    {alone !== null && s.left !== null && <span className="tiny muted funnel-alone">{st.filters.cut(alone)}</span>}
+                    {alone !== null && s.left !== null && <span className="tiny muted funnel-alone">{st.filters.cut(show(alone))}</span>}
                   </span>
                   <span className="funnel-bar">
                     <span style={{ width: `${Math.max(1, (n / top) * 100)}%` }} />
                   </span>
-                  <span className="num b">{n}</span>
-                  <span className="num funnel-out">{out > 0 ? `−${out}` : ""}</span>
+                  <span className="num b">{show(n)}</span>
+                  <span className="num funnel-out">{out > 0 ? `−${show(out)}` : ""}</span>
                 </button>
               </li>
             );
