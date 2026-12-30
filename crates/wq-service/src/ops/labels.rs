@@ -139,7 +139,7 @@ pub const WARNINGS: &[Warning] = &[
     (
         "scope_beyond_data",
         "范围超出数据",
-        "这份数据只下载了{data}的股票，选“{scope}”实际只在这些股票里选。可以在数据页扩大数据范围",
+        "这份数据只有{data}的股票，选“{scope}”实际只在这些股票里选。可以在数据页扩大数据范围",
         &[],
         None,
     ),
@@ -288,13 +288,13 @@ pub const WARNINGS: &[Warning] = &[
 pub const ISSUE_KIND_TEXT: &[Entry] = &[
     (
         "own_row_dropped",
-        "自备数据的行没有导入",
-        "自备数据里这一行有数字读不出来，或者价格不大于 0，没有导入",
+        "自己的数据里有行没有导入",
+        "自己的数据里这一行有数字读不出来，或者价格不大于 0，没有导入",
     ),
     (
         "own_price_order",
-        "自备数据价格不合理",
-        "自备数据里这根 K 线的开高低收对不上（最高价低于其他价格，或者最低价高于其他价格），按原样导入",
+        "自己的数据价格不合理",
+        "自己的数据里这根 K 线的开高低收对不上（最高价低于其他价格，或者最低价高于其他价格），按原样导入",
     ),
     (
         "off_scale",
@@ -536,7 +536,7 @@ pub const APP_ISSUE_KIND_TEXT: &[Entry] = &[
     ),
     (
         "own_not_joined",
-        "自备数据没有接上新数据",
+        "自己的数据没有接上新数据",
         "导入的这只股票没有接着更新，停在导入的最后一天：它没有复权因子，或者 BaoStock 没有它（比如北京的股票），或者 BaoStock 的前收盘价和导入的最后一个收盘价对不上。回测里按停牌算，不当成退市",
     ),
 ];
@@ -775,7 +775,7 @@ pub const ERROR_CODES: &[Entry] = &[
     (
         "cannot_vary",
         "不能试这个数字",
-        "这一项不能用来试几组：只能选策略和成交设置里直接填的数字，公式里面的数字不行",
+        "这一项不能用来试几组：只能选策略和成交设置里填的数字，停用的条件和因子里的不行",
     ),
     (
         "code_has_errors",
@@ -921,6 +921,11 @@ pub const ERROR_CODES: &[Entry] = &[
     ("not_a_trading_day", "不是交易日", "这一天不是交易日"),
     ("not_json", "不是 JSON", "内容不是合法的 JSON"),
     ("not_utf8", "不是 UTF-8 文字", "文件不是 UTF-8 编码的文字"),
+    (
+        "number_changed",
+        "公式改过了",
+        "公式改过以后，这个位置上已经不是原来那个数字：请重新选要试的数字",
+    ),
     ("out_of_range", "超出范围", "数值超出允许的范围"),
     (
         "pick_has_errors",
@@ -972,7 +977,7 @@ pub const ERROR_CODES: &[Entry] = &[
     ("unknown_pool", "没有这个股票池", "没有这个股票池，可能已经删除"),
     ("unknown_key", "多余的字段", "出现了不认识的字段"),
     ("unknown_operator", "没有这个函数", "表达式里用了不存在的函数"),
-    ("unknown_run", "没有这次运行", "运行记录里没有这个编号"),
+    ("unknown_run", "没有这次运行", "回测记录里没有这个编号"),
     ("unknown_strategy", "没有这个策略", "没有保存过这个策略"),
     ("unknown_version", "没有这个版本", "这个策略没有这个版本"),
     ("version_not_kept", "数据版本已清理", "这个数据版本已经不在了"),
@@ -1022,7 +1027,7 @@ pub const VERSION_REASONS: &[Entry] = &[
         "补齐历史",
         "补齐历史 {first_year}–{last_year}，{days} 个交易日",
     ),
-    ("own_import", "导入自备数据", "导入自备数据，{days} 个交易日"),
+    ("own_import", "导入自己的数据", "导入自己的数据，{days} 个交易日"),
     (
         "scope_extend",
         "扩大数据范围",
@@ -1194,7 +1199,7 @@ pub const DAY_SOURCES: &[Entry] = &[
 ];
 
 pub const JOB_KINDS: &[Entry] = &[
-    ("backtest", "回测", "按策略回测一段区间，结果存进运行记录"),
+    ("backtest", "回测", "按策略回测一段区间，结果存进回测记录"),
     (
         "backtest_sweep",
         "试几组参数",
@@ -1213,7 +1218,11 @@ pub const JOB_KINDS: &[Entry] = &[
     ),
     ("data_build", "首次建库", "从 BaoStock 建好最近几年的数据"),
     ("data_backfill", "补齐历史", "在后台把更早的历史一段一段补进来"),
-    ("data_own_import", "导入自备数据", "把自己的数据文件导入成一个数据版本"),
+    (
+        "data_own_import",
+        "导入自己的数据",
+        "把自己的数据文件导入成一个数据版本",
+    ),
     (
         "data_extend",
         "扩大数据范围",
@@ -1302,8 +1311,8 @@ pub const JOB_STAGES: &[Entry] = &[
         "成分名单最早到这里",
         "{name}的成分名单最早到 {date}，更早的历史补不了；要补更早的历史，请把数据范围扩大到沪深全部",
     ),
-    ("own_read", "读取并检查文件", "正在读取并检查自备数据"),
-    ("own_commit", "写入版本", "正在把自备数据写成数据版本"),
+    ("own_read", "读取并检查文件", "正在读取并检查自己的数据"),
+    ("own_commit", "写入版本", "正在把自己的数据写成数据版本"),
     ("relocate_check", "检查目标位置", "正在检查目标文件夹和可用空间"),
     (
         "relocate_copy",

@@ -79,6 +79,19 @@ pub const HINTS: &[(&str, Option<&str>, &str, &str)] = &[
         r#""#,
         "缺少 BaoStock 组件（Python 包 baostock），没法下载数据，数据库没有改动：请在 wequant 目录里运行 uv sync --extra server 装上它，再重新启动 wequant",
     ),
+    ("wrong_type", Some("name"), "at most 80 characters", "名字最多 80 个字"),
+    (
+        "wrong_type",
+        Some("values"),
+        "of an expression cannot be left out",
+        "公式里的数字不能不设：请填一个数",
+    ),
+    (
+        "wrong_type",
+        Some("name"),
+        "should match pattern",
+        "名字要写在一行里，不能有换行",
+    ),
     (
         "duplicate_value",
         Some("at"),

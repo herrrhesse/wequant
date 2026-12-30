@@ -47,7 +47,7 @@ test.describe("an invalid strategy on purpose", () => {
     await page.getByRole("button", { name: "＋ 添加因子" }).click();
     await expect(page.locator(".strat-aside table tbody tr").first()).toBeVisible();
     await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();
-    await page.getByRole("button", { name: /自定义公式/ }).click();
+    await page.getByRole("button", { name: /^公式条件/ }).click();
     const formula = page.getByLabel("公式", { exact: true });
     await formula.fill("MA(AMOUT,5)>MA(AMOUNT,20)");
     await blur(page);
@@ -218,7 +218,7 @@ test("backtest: default settings run; metrics show a value or a reason; a picked
   const blocks = order.filter((l) => l !== "数据状态");
   expect(blocks[0]).toBe("新建回测");
   expect(blocks.indexOf("回测结果")).toBeGreaterThan(0);
-  expect(blocks[blocks.length - 1]).toBe("运行记录");
+  expect(blocks[blocks.length - 1]).toBe("回测记录");
   const tiles = page.locator(".kpis").first().locator(".stat");
   await expect(tiles.first()).toBeVisible();
   for (const tile of await tiles.all()) {
@@ -424,7 +424,7 @@ test("backtest results follow the chosen strategy: its latest run, or an empty s
   await expect(result).toContainText("这个策略还没有回测过");
   await page.getByLabel("策略", { exact: true }).selectOption(preset);
   await expect(result.locator(".card-head h2").first()).toHaveText(`e2e-preset-${STAMP}`);
-  const rows = page.getByRole("region", { name: "运行记录" }).locator("tbody tr");
+  const rows = page.getByRole("region", { name: "回测记录" }).locator("tbody tr");
   await rows.last().click();
   await expect(rows.last().locator(".current-tag")).toBeVisible();
 });
@@ -1329,6 +1329,7 @@ test.describe("data scope, 沪深300 only", () => {
     await expect(page.locator(".statusbar")).not.toContainText(/扩大数据范围|继续扩大/);
     await page.getByRole("link", { name: "数据", exact: true }).click();
     await card.getByRole("button", { name: /^继续扩大/ }).click();
+    await expect.poll(() => starts.length).toBe(2);
     expect(starts.at(-1)).toEqual(starts.at(-2));
     await expect(bar).toBeVisible();
     Object.assign([...jobs.values()].at(-1)!, { state: "succeeded", fraction: 1 });
@@ -1351,7 +1352,7 @@ test.describe("data scope, 沪深300 only", () => {
     await expect(notes).toBeHidden();
     await scope.getByRole("button", { name: /^沪深全部/ }).click();
     await expect(swapped).toHaveCount(0);
-    await expect(notes).toContainText("这份数据只下载了沪深300的股票");
+    await expect(notes).toContainText("这份数据只有沪深300的股票");
     await scope.getByRole("button", { name: /^沪深300/ }).click();
     await expect(notes).toBeHidden();
     await scope.getByRole("button", { name: /^沪深全部/ }).click();
@@ -1625,7 +1626,7 @@ test("公式: the user's weekly KDJ pasted into a condition passes, on 周线, a
   await page.goto("#/strategy?new=1");
   await page.getByRole("button", { name: "＋ 添加因子" }).click();
   await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();
-  await page.getByRole("button", { name: /自定义公式/ }).click();
+  await page.getByRole("button", { name: /^公式条件/ }).click();
   const row = page.locator(".cond").filter({ has: page.getByLabel("公式", { exact: true }) });
   const box = row.getByLabel("公式", { exact: true });
   // The backend's one-line example is where a new formula starts.
@@ -1651,7 +1652,7 @@ test("公式: the user's weekly KDJ pasted into a condition passes, on 周线, a
 test("公式: a misspelt function is underlined where it is, its line marked, with the backend's Chinese hint", async ({ page }) => {
   await page.goto("#/strategy?new=1");
   await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();
-  await page.getByRole("button", { name: /自定义公式/ }).click();
+  await page.getByRole("button", { name: /^公式条件/ }).click();
   const row = page.locator(".cond").filter({ has: page.getByLabel("公式", { exact: true }) });
   await row.getByLabel("公式", { exact: true }).fill("N:=9;\nK:=SMAA(C,N,1);\nXG:K>50;");
   const problem = row.getByRole("alert", { name: "公式有问题" });
@@ -1678,7 +1679,7 @@ test("公式: the trial lists one row per weekly bar of the stock in the dates, 
   expect(weeks).toBeGreaterThan(5);
   await page.goto("#/strategy?new=1");
   await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();
-  await page.getByRole("button", { name: /自定义公式/ }).click();
+  await page.getByRole("button", { name: /^公式条件/ }).click();
   const row = page.locator(".cond").filter({ has: page.getByLabel("公式", { exact: true }) });
   await row.getByLabel("公式", { exact: true }).fill(KDJ);
   await row.getByRole("button", { name: "展开编辑、帮助和试算" }).click();
@@ -2017,7 +2018,7 @@ test("代码模式: long lines wrap by default with one number per line; an erro
 test("公式: a comment with an emoji before a misspelt name: the place and the underline still land on the name (columns in UTF-16)", async ({ page }) => {
   await page.goto("#/strategy?new=1");
   await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();
-  await page.getByRole("button", { name: /自定义公式/ }).click();
+  await page.getByRole("button", { name: /^公式条件/ }).click();
   const formula = page.getByLabel("公式", { exact: true });
   await formula.fill("{📈}MA(AMOUT,5)>1");
   await expect(page.getByRole("alert", { name: "公式有问题" })).toContainText(/第 1 行第 8 列：不认识 AMOUT/);
@@ -2632,7 +2633,7 @@ test("backtest 高级: a number typed key by key stays as typed (0.0005, not 5),
   const done = await (await page.request.post("api/runs_show", { data: { id: run } })).json();
   expect(done.execution).toMatchObject({ commission_rate: 0.0005, slippage_bps: 2.5, min_commission: Number(leastDefault), price: "close" });
   // 保留: the run cannot be deleted while kept; taken back, it can.
-  const row = page.getByRole("region", { name: "运行记录" }).locator("tbody tr").filter({ has: page.locator(".current-tag") });
+  const row = page.getByRole("region", { name: "回测记录" }).locator("tbody tr").filter({ has: page.locator(".current-tag") });
   const keep = row.getByRole("button", { name: /^(保留|已保留)$/ });
   await expect(keep).toHaveText("保留");
   await expect(row.getByRole("button", { name: "删除" })).toBeEnabled();
@@ -2778,7 +2779,7 @@ test("compare: two ticked runs are lettered in the order ticked, the chart names
   const b = await apiRun(request, { start: "2024-02-01", end: "2024-11-29", cash: 2_000_000 });
   total += 2;
   await page.goto(`#/backtest?run=${b}`);
-  const list = page.getByRole("region", { name: "运行记录" });
+  const list = page.getByRole("region", { name: "回测记录" });
   const rows = list.locator("tbody tr");
   await expect(rows).toHaveCount(5);
   await list.getByRole("button", { name: `全部 ${total} 条` }).click();
@@ -2803,7 +2804,7 @@ test("compare: two ticked runs are lettered in the order ticked, the chart names
   const named = async (row: Locator) =>
     `${await row.locator("td").nth(1).evaluate((td) => td.firstChild?.textContent ?? "")} · ${(await row.locator("td").nth(7).innerText()).trim()}`;
   await expect(cmp.getByRole("img", { name: /^叠加净值：/ })).toHaveAttribute("aria-label", `叠加净值：A · ${await named(rowA)}；B · ${await named(rowB)}`);
-  await expect(cmp.locator("table").first().locator("thead th")).toHaveText(["指标", "A", "B"]);
+  await expect(cmp.locator("table").last().locator("thead th")).toHaveText(["指标", "A", "B"]);
   // The same strategy and settings but the range (and the cash): those alone, by the form's names.
   await expect(cmp.getByRole("region", { name: "设置不同" }).locator("tbody tr")).toHaveText(["区间2024-01-03 至 2024-11-292024-02-01 至 2024-11-29", "初始资金1,000,000 元2,000,000 元"]);
   await expect(cmp.getByRole("region", { name: "策略不同" })).toHaveCount(0);
@@ -2873,7 +2874,7 @@ test("a run made from content several saved strategies share is named by all of 
   const head = page.getByRole("region", { name: "回测结果" }).getByRole("heading", { level: 2 }).first();
   const pair = new RegExp(`^(${names[0]}、${names[1]}|${names[1]}、${names[0]})（内容相同）$`);
   await expect(head).toHaveText(pair);
-  const cell = page.getByRole("region", { name: "运行记录" }).locator("tbody tr").filter({ has: page.locator(".current-tag") }).locator("td").nth(1);
+  const cell = page.getByRole("region", { name: "回测记录" }).locator("tbody tr").filter({ has: page.locator(".current-tag") }).locator("td").nth(1);
   expect(await cell.evaluate((td) => td.firstChild?.textContent ?? "")).toMatch(pair);
   ids.push(await savedVariant(request, names[2]!, shared));
   await page.reload();

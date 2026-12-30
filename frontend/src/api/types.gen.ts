@@ -214,6 +214,7 @@ export interface ServiceModels {
   Reject?: Reject;
   RelocateRequest?: RelocateRequest;
   Relocated?: Relocated;
+  RenameRunRequest?: RenameRunRequest;
   Resolution?: Resolution;
   ResolveListRequest?: ResolveListRequest;
   ResolvePage?: ResolvePage;
@@ -228,6 +229,7 @@ export interface ServiceModels {
   RunDiff?: RunDiff;
   RunDiffRequest?: RunDiffRequest;
   RunImported?: RunImported;
+  RunRenamed?: RunRenamed;
   RunReport?: RunReport;
   RunRequest?: RunRequest;
   RunRow?: RunRow;
@@ -280,6 +282,8 @@ export interface ServiceModels {
   StrategyInfo?: StrategyInfo;
   StrategyList?: StrategyList;
   StrategyListRequest?: StrategyListRequest;
+  StrategyNumber?: StrategyNumber;
+  StrategyNumbers?: StrategyNumbers;
   StrategyRef?: StrategyRef;
   StrategyRequest?: StrategyRequest;
   StrategySchema?: StrategySchema;
@@ -538,6 +542,11 @@ export interface BacktestRequest {
    * Attach a Markdown report.
    */
   report?: boolean;
+  /**
+   * What to call the archived run, at most 80 characters in one line, blanks around them dropped; it changes neither
+   * the results nor the id. The same run archived before keeps the name it has. Null or blank: no name.
+   */
+  name?: string | null;
 }
 /**
  * What a rebalance strategy holds and when; defaults are left out of its canonical form.
@@ -851,6 +860,10 @@ export interface BacktestResult {
    * Archived (also when an identical run was already).
    */
   saved: boolean;
+  /**
+   * The archived run's name: the one it had before, else the request's; null: none, or not archived.
+   */
+  name: string | null;
   data_version: number;
   /**
    * The version's display name, YYYYMMDD.N: its last trade date, then which version of that day.
@@ -5488,6 +5501,19 @@ export interface RelocateRequest {
   mode: "move" | "copy";
 }
 /**
+ * Name an archived run, or take its name off (the App's own request).
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "RenameRunRequest".
+ */
+export interface RenameRunRequest {
+  id: string;
+  /**
+   * At most 80 characters in one line, blanks around them dropped; null or blank: no name.
+   */
+  name: string | null;
+}
+/**
  * One entry of the resolutions file.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
@@ -5642,6 +5668,10 @@ export interface RunDeleted {
  */
 export interface RunDetail {
   id: string;
+  /**
+   * What the user calls it; null: it has no name of its own.
+   */
+  name: string | null;
   engine: string;
   created_at: string;
   code_version: string;
@@ -5738,6 +5768,20 @@ export interface RunImported {
    * False: it was archived here already, with the same content.
    */
   added: boolean;
+  /**
+   * The name it has here now: the one it had here, else the file's; null: neither has one.
+   */
+  name: string | null;
+}
+/**
+ * The run and the name it has now.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "RunRenamed".
+ */
+export interface RunRenamed {
+  id: string;
+  name: string | null;
 }
 /**
  * An archived run's Markdown report.
@@ -5769,6 +5813,10 @@ export interface RunRequest {
  */
 export interface RunRow {
   id: string;
+  /**
+   * What the user calls it; null: it has no name of its own.
+   */
+  name: string | null;
   engine: string;
   created_at: string;
   code_version: string;
@@ -6753,6 +6801,43 @@ export interface StrategyListRequest {
   archived?: boolean;
 }
 /**
+ * A number that backtest_sweep can vary, with the text around it.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "StrategyNumber".
+ */
+export interface StrategyNumber {
+  /**
+   * Its place for backtest_sweep: in a formula "text", then which of its numbers it is, from 0.
+   */
+  at: (string | number)[];
+  value: number;
+  /**
+   * Its line of the formula up to it, on one line and cut where it is long; the number as written; and what follows.
+   */
+  before: string;
+  written: string;
+  after: string;
+  /**
+   * Only a whole number can stand there, such as a count of days.
+   */
+  whole: boolean;
+  /**
+   * Part of what a condition of the page's form means, such as the 1 of a gain: not for the user to try.
+   */
+  fixed: boolean;
+}
+/**
+ * The numbers in a strategy's expressions in use: of its filters, factors, sell and keep conditions, weighting formula
+ * and market condition. The same strategy has the same ones in the same order.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "StrategyNumbers".
+ */
+export interface StrategyNumbers {
+  numbers: StrategyNumber[];
+}
+/**
  * A strategy to check or summarise.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
@@ -6969,6 +7054,7 @@ export interface Varied {
   /**
    * Where the request has it, as ErrorDetail.loc says it: from "strategy" on, of a saved strategy too, or from
    * "execution". It may be left out there.
+   * Or a number of an expression, as strategy_numbers says it.
    */
   at: (string | number)[];
   /**
@@ -6977,6 +7063,11 @@ export interface Varied {
    * @minItems 1
    */
   values: [number | null, ...(number | null)[]];
+  /**
+   * What strategy_numbers said it is now: the request is refused when another number is there. A number of a
+   * formula's text needs it; for one that is of no expression it is not read.
+   */
+  now?: number | null;
 }
 /**
  * What a backtest came to with each of some values.

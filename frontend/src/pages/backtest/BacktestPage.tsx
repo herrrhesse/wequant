@@ -9,7 +9,8 @@ import { useIndexQuotes } from "../../api/indexQuotes";
 import { Command } from "../../components/Command";
 import { INDEX_CHOICES, indexName } from "../../components/IndexSeg";
 import { NEWEST_RUNS, noRunOf } from "../../runs/latest";
-import { NO_BENCHMARK, PRICE_NAMES, runName, SETTING_NAMES } from "../../runs/compare";
+import { NO_BENCHMARK, PRICE_NAMES, SETTING_NAMES } from "../../runs/compare";
+import { draftRunName, runName, UNSAVED } from "../../runs/names";
 import { current, useJobs, useOwnJob } from "../../api/jobs";
 import { jobView } from "../../api/jobstate";
 import type { BacktestRequest, DataSpec, ExecutionSpec, JobInfo, RunRow } from "../../api/types.gen";
@@ -23,6 +24,7 @@ import { t } from "../../i18n";
 import { useLabels } from "../../labels";
 import { href, type Route } from "../../router";
 import { activeOf, archivedOf, EVERY } from "../../strategy/archived";
+import { lastOr } from "../../strategy/last";
 import { draftGap, readPageDraft } from "../../strategy/pageDraft";
 import { byNewer, countOf, strategyNames, unreadableName, unreadableOf } from "../../strategy/unreadable";
 import { tx } from "../../text";
@@ -40,7 +42,7 @@ export function BacktestPage({ route }: { route: BacktestRoute }) {
   const runs = useCall("runs_list", NEWEST_RUNS);
   const list = useCall("strategy_list", EVERY);
   const names = useMemo(() => strategyNames(list.data), [list.data]);
-  const nameOf: NameOf = (r) => runName(r.saved_as, names);
+  const nameOf: NameOf = (r) => runName(r, names);
   // The job started here last; again: with the settings of the run shown, not from the form.
   const [started, setStarted] = useState<{ id: number; again: boolean; use?: string | null } | null>(null);
   const app = useAppBackend();
@@ -56,14 +58,15 @@ export function BacktestPage({ route }: { route: BacktestRoute }) {
   const draftHash = draftCheck.data?.strategy_hash ?? null;
   const rows = runs.data?.rows ?? [];
   const keyOf = (r: Pick<RunRow, "saved_as" | "strategy_hash">): string | null => r.saved_as[0]?.id ?? (draftHash && r.strategy_hash === draftHash ? DRAFT_KEY : null);
-  // The chosen strategy: as opened (?use), else the strategy of the run shown, else of the newest run.
+  // The chosen strategy: as opened (?use), else the strategy of the run shown, else of the newest run; where those are
+  // not saved, the one opened last on 策略.
   // A run asked for that is not among those read (an older one) is asked for by itself, as its result below is: the
   // form would else name another strategy than the result's.
   const listed = route.run ? rows.find((r) => r.id === route.run) : rows[0];
   const older = useCall("runs_show", route.run && !listed && !runs.isPending ? { id: route.run } : null);
   const shownRun = listed ?? older.data;
   const chosen =
-    (route.use === "draft" ? (draft ? DRAFT_KEY : null) : route.use) ?? (shownRun ? keyOf(shownRun) : null) ?? activeOf(list.data)[0]?.id ?? (draft ? DRAFT_KEY : null);
+    (route.use === "draft" ? (draft ? DRAFT_KEY : null) : route.use) ?? (shownRun ? keyOf(shownRun) : null) ?? lastOr(activeOf(list.data)) ?? (draft ? DRAFT_KEY : null);
   // The result shown: the run asked for, else the chosen strategy's latest run.
   const latest = chosen ? rows.find((r) => (chosen === DRAFT_KEY ? !!draftHash && r.strategy_hash === draftHash : r.saved_as.some((x) => x.id === chosen))) : undefined;
   const id = route.run ?? latest?.id ?? null;
@@ -77,7 +80,7 @@ export function BacktestPage({ route }: { route: BacktestRoute }) {
       {app && tried && <SweepCard key={tried.job} tried={tried} onClose={() => setTried(null)} onRun={(id, use) => setStarted({ id, again: true, use })} />}
       {runs.isError && <Problem error={runs.error} />}
       {route.cmp.length >= 2 && <Compare ids={route.cmp} nameOf={nameOf} ticked={ticked} />}
-      {id && <ResultView key={id} id={id} day={route.day} nameOf={nameOf} bring={bring === id} onBrought={() => setBring(null)} onAgain={(job) => setStarted({ id: job, again: true })} />}
+      {id && <ResultView key={id} id={id} day={route.day} names={names} bring={bring === id} onBrought={() => setBring(null)} onAgain={(job) => setStarted({ id: job, again: true })} />}
       {!id && runs.isSuccess && (
         <section className="card" aria-label="回测结果">
           <div className="empty">{chosen ? `${noRunOf(runs.data)}，设好日期和资金后点开始回测。` : noneReads ? tx.unreadable.all(...countOf(unreadableOf(list.data))) : "还没有策略。先在策略页写一个策略，再回来回测。"}</div>
@@ -93,7 +96,7 @@ export function BacktestPage({ route }: { route: BacktestRoute }) {
           )}
         </section>
       )}
-      {runs.data && <RunList runs={runs.data} selected={id} cmp={route.cmp} nameOf={nameOf} onTick={() => (ticked.current = true)} />}
+      {runs.data && <RunList runs={runs.data} selected={id} cmp={route.cmp} use={route.use} useOf={(r) => (keyOf(r) ? null : chosen === DRAFT_KEY ? "draft" : chosen)} names={names} onTick={() => (ticked.current = true)} />}
     </main>
   );
 }
@@ -109,6 +112,7 @@ interface NewProps {
 
 function NewBacktest({ use, chosen, onChoose, onStarted, sweep }: NewProps) {
   const ui = useUi();
+  const app = useAppBackend();
   const defaults = modelDefaults("BacktestRequest");
   const list = useCall("strategy_list", EVERY);
   const calendar = useCall("data_calendar", {});
@@ -152,7 +156,9 @@ function NewBacktest({ use, chosen, onChoose, onStarted, sweep }: NewProps) {
       : from > last || to < first
         ? `本地数据是 ${first} 至 ${last}，选的日期里一天也没有。`
         : [from < first && `本地数据从 ${first} 开始，回测也从这一天开始。`, to > last && `本地数据到 ${last}，回测也到这一天为止。`].filter(Boolean).join("");
-  const subject = chosen === "__draft" ? (draft && !gap ? { strategy: draft.spec } : null) : chosen ? { saved: { id: chosen } } : null;
+  // A run of a saved strategy shows that one's name; the Python version keeps no other.
+  const named = app && draft ? { name: draftRunName(draft.name) } : {};
+  const subject = chosen === "__draft" ? (draft && !gap ? { strategy: draft.spec, ...named } : null) : chosen ? { saved: { id: chosen } } : null;
   // 1,000,000 is as good as 1000000.
   const money = cash.trim() ? Number(cash.replace(/[,，\s]/g, "")) : Number.NaN;
   const paid = Number.isFinite(money) && money > 0;
@@ -313,9 +319,10 @@ function NewBacktest({ use, chosen, onChoose, onStarted, sweep }: NewProps) {
 
 /** The name of the strategy a backtest job runs; draft: that one not saved is the strategy page's. */
 function jobName(job: JobInfo, names: Map<string, string>, draft: boolean): string {
-  const saved = (job.request as { saved?: { id?: string } }).saved;
+  const { saved, name } = job.request as { saved?: { id?: string }; name?: string | null };
+  if (name && !draft) return name;
   if (saved?.id) return names.get(saved.id) ?? "已保存的策略";
-  return draft ? DRAFT_NAME : runName([], names);
+  return draft ? DRAFT_NAME : UNSAVED;
 }
 
 /** The backtest job in progress (or just ended): progress, time used and cancel; when it succeeds, its result opens, or

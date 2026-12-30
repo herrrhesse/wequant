@@ -44,7 +44,7 @@ function Market({ spec, edit, errors }: EditorProps) {
   const formula = asFormula || days === null;
   const otherwise = m?.otherwise ?? "no_buys";
   return (
-    <section className="card" aria-label={t.name}>
+    <section className="card" data-section="market" tabIndex={-1} aria-label={t.name}>
       <div className="card-head">
         <h2>{t.title}</h2>
         <Help text={st.help.market} />

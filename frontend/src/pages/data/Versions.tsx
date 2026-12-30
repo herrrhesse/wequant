@@ -149,7 +149,7 @@ export function Storage() {
         { label: "当前数据", n: u.current, note: "", color: "var(--inv)" },
         { label: "旧版本", n: u.versions, note: `可清理 ${size(u.free_versions)}`, color: "var(--acc)" },
         { label: "缓存", n: u.cache, note: `可清理 ${size(u.free_cache)}`, color: "var(--warn)" },
-        { label: "回测存档", n: u.runs, note: `上限 ${size(u.runs_limit)} · 可清理 ${size(u.free_runs)}`, color: "var(--track)" },
+        { label: "回测记录", n: u.runs, note: `上限 ${size(u.runs_limit)} · 可清理 ${size(u.free_runs)}`, color: "var(--track)" },
       ]
     : [];
   return (
@@ -185,7 +185,7 @@ export function Storage() {
             </button>
             {cleanup.data && (
               <span role="status" className="small ok b">
-                已清理：删除 {cleanup.data.files_removed} 个文件、{cleanup.data.runs_removed.length} 个回测存档
+                已清理：删除 {cleanup.data.files_removed} 个文件、{cleanup.data.runs_removed.length} 条回测记录
               </span>
             )}
           </div>
@@ -194,9 +194,9 @@ export function Storage() {
       {settings.data && (
         <div className="row wrap">
           <label className="row small">
-            回测存档上限（GB）
+            回测记录上限（GB）
             <SettingBox
-              label="回测存档上限"
+              label="回测记录上限"
               width={70}
               saved={settings.data.runs_limit_gb}
               again={wrong.length > 0}
@@ -229,7 +229,7 @@ export function Storage() {
           ))}
         </div>
       )}
-      <span className="note">回测存档超过上限时，自动删除最旧的未保留存档；保留的存档{settings.data?.keep_versions == null ? "" : "和固定的版本"}不会被自动删除。</span>
+      <span className="note">回测记录超过上限时，自动删除最旧的、没有点“保留”的记录；保留的记录{settings.data?.keep_versions == null ? "" : "和固定的版本"}不会被自动删除。</span>
       {/* A failed preview of the cleanup is said: its button would otherwise stay greyed without a reason. */}
       <ReadFailed of={[usage, preview]} />
       {update.isError && <Problem error={update.error} />}

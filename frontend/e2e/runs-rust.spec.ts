@@ -61,7 +61,7 @@ test.afterEach(({ app }) => {
   rmSync(kept, { recursive: true, force: true });
 });
 
-const records = (page: Page) => page.getByRole("region", { name: "运行记录" });
+const records = (page: Page) => page.getByRole("region", { name: "回测记录" });
 const rows = (page: Page) => records(page).locator("tbody tr");
 const listOf = async (page: Page, app: App) => (await (await page.request.post(`${app.url}api/runs_list`, { data: {} })).json()) as { rows: { id: string }[] };
 const rowsById = (list: { rows: { id: string }[] }) => list.rows.map((r) => r.id);
@@ -83,7 +83,16 @@ test("the records are listed, the newest first, open with their numbers, and one
   await expect(result.getByRole("heading").first()).toHaveText(NAME);
   await expect(result).toContainText("2024-02-01 至 2024-10-31 · 基准 沪深300 · 数据版本 20251231.1 · ");
   await expect(result.locator(".stat").filter({ hasText: "年化收益" }).first().locator(".stat-v")).toHaveText(/^-?\d+\.\d+%$/);
-  await expect(result.locator(".stat-l").first()).toHaveText("总收益");
+  const main = result.locator(".kpis").first().locator(".stat");
+  await expect(main.locator(".stat-l")).toHaveText(["总收益", "年化收益", "超额收益", "最大回撤", "夏普比率", "年化换手率"]);
+  await expect(main.nth(2).locator(".stat-v")).toHaveText(/^-?\d+\.\d+%$/);
+  // The others are folded, until the user opens them for good.
+  const more = result.locator("details").filter({ hasText: "其他指标" });
+  await expect(more.locator(".stat").first()).toBeHidden();
+  await more.getByText("其他指标").click();
+  await expect(more.locator(".stat").filter({ hasText: "信息比率" })).toBeVisible();
+  await page.reload();
+  await expect(more.locator(".stat").filter({ hasText: "信息比率" })).toBeVisible();
   await page.getByRole("tab", { name: "持仓" }).click();
   const [held] = await Promise.all([page.waitForEvent("download"), page.getByRole("tabpanel").getByRole("button", { name: "导出表格" }).click()]);
   expect(readFileSync(await held.path(), "utf8")).toMatch(/^\uFEFF日期,代码,名称,股数,市值（元）,权重（%）\r\n2024-02-\d\d,\d{6}\.S[HZ],演示\d+,\d+,[\d.]+,[\d.]+\r\n/);
@@ -96,6 +105,35 @@ test("the records are listed, the newest first, open with their numbers, and one
   await expect(info.locator("tr").filter({ hasText: "stamp-2023" })).toBeVisible();
   await page.getByRole("button", { name: "查看报告" }).click();
   await expect(page.locator("pre.report")).toContainText("# Backtest ");
+});
+
+test("改名: over the result and in the list; the strategy then stands beside the name, and in its place again when the name is taken off", async ({ page, app }) => {
+  const run = await app.add({ factors: [{ name: "三日涨幅", expr: { text: "C / REF(C, 3)" } }], top_n: 5 }, "2024-09-02");
+  await page.goto(`${app.url}#/backtest?run=${run}`);
+  const result = page.getByRole("region", { name: "回测结果" });
+  const title = result.getByRole("heading", { level: 2 }).first();
+  const row = rows(page).first().locator("td").nth(1);
+  await expect(title).toHaveText("未保存的策略");
+  await result.getByRole("button", { name: "改名" }).click();
+  const box = result.getByLabel("回测的名字");
+  await expect(box).toBeFocused();
+  await expect(box).toHaveAttribute("placeholder", "未保存的策略");
+  await box.fill("  三日涨幅，每周五只 ");
+  await box.press("Enter");
+  await expect(title).toHaveText("三日涨幅，每周五只");
+  await expect(result.getByText("未保存的策略", { exact: true })).toBeVisible();
+  await expect(row).toHaveText("三日涨幅，每周五只当前显示未保存的策略");
+  // In the list: left as it was, then emptied.
+  const inList = rows(page).first();
+  await inList.getByRole("button", { name: "改名" }).click();
+  await inList.getByLabel("回测的名字").fill("别的");
+  await inList.getByLabel("回测的名字").press("Escape");
+  await expect(row).toContainText("三日涨幅，每周五只");
+  await inList.getByRole("button", { name: "改名" }).click();
+  await inList.getByLabel("回测的名字").fill(" ");
+  await inList.getByRole("button", { name: "改好" }).click();
+  await expect(row).toHaveText("未保存的策略当前显示");
+  await expect(title).toHaveText("未保存的策略");
 });
 
 test("a check that runs has its progress and can be cancelled; the user finds it again after going elsewhere", async ({ page, app }) => {
@@ -126,7 +164,8 @@ test("two records compared: what differs is their range alone", async ({ page, a
   for (const i of [0, 1]) await rows(page).nth(i).getByRole("checkbox").click();
   const cmp = page.getByRole("region", { name: "比较" });
   await expect(cmp.getByRole("region", { name: "设置不同" }).locator("tbody tr")).toHaveText(["区间2024-03-01 至 2024-10-312024-02-01 至 2024-10-31"]);
-  await expect(cmp.locator("table").first().locator("tbody tr").filter({ hasText: "年化收益" }).first()).toBeVisible();
+  // What was set, then what came of it.
+  await expect(cmp.locator("table").last().locator("tbody tr").filter({ hasText: "年化收益" }).first()).toBeVisible();
 });
 
 test("a record without the rates of its day says so where they would be, for developers, and is not marked as having something to be noticed", async ({ page, app }) => {
@@ -278,6 +317,9 @@ test("试几组参数: two numbers of the strategy, every combination in one tab
   await expect(page).toHaveURL(/#\/backtest\?use=demo-momentum&run=[0-9a-f]+/, { timeout: 60_000 });
   await expect(page.getByRole("region", { name: "回测结果" }).locator(".stat").filter({ hasText: "夏普比率" }).first().locator(".stat-v")).toHaveText(sharpe);
   await expect(page.getByRole("region", { name: "回测结果" }).getByRole("heading", { level: 2 }).first()).toBeInViewport(); // it is far below the table
+  const called = `${NAME}：持有 5 只，已持有的在前几名就继续持有 不设`;
+  await expect(page.getByRole("region", { name: "回测结果" }).getByRole("heading", { level: 2 }).first()).toHaveText(called);
+  await expect(rows(page).first().locator("td").nth(1)).toContainText(called);
   expect(files(app.data)).toHaveLength(3);
   // Left and come back to, the table is still there; one goes into the draft, and nothing is saved over the strategy.
   await page.getByRole("link", { name: "选股", exact: true }).click();
@@ -296,6 +338,71 @@ test("试几组参数: two numbers of the strategy, every combination in one tab
   await expect(page).toHaveURL(/#\/backtest/);
   await result.getByRole("button", { name: "关掉" }).click();
   await expect(result).toHaveCount(0);
+});
+
+test("试几组参数, the numbers within formulas: each with the formula around it, the days of what the form built by name; a group has the formula with its values in it", async ({ page, app }) => {
+  const ask = async <T>(op: string, data: object) => (await (await page.request.post(`${app.url}api/${op}`, { data })).json()) as T;
+  const { strategy } = await ask<{ strategy: Record<string, unknown> }>("strategy_show", { id: "demo-momentum" });
+  const ofForm = ["LT", ["SUB", ["DIV", "adj_close", ["REF", "adj_close", 5]], 1], 0.5];
+  const spec = {
+    ...strategy,
+    filters: [
+      { name: "5 日涨跌幅小于 50%", expr: ofForm },
+      { name: "价格", expr: { text: "C > 1 AND C > MA(C, 5) * 0.5" } },
+      { name: "停用的", enabled: false, expr: { text: "C > 77" } },
+    ],
+    market: { index: "000300.SH", expr: { text: "C > MA(C, 20)" }, otherwise: "no_buys" },
+  };
+  await page.goto(`${app.url}#/data`);
+  await page.evaluate((d) => localStorage.setItem("wequant.strategy.draft", JSON.stringify(d)), { id: null, name: "公式里的数", spec });
+  await page.goto(`${app.url}#/backtest?use=draft`);
+  await page.reload();
+  await page.getByLabel("开始日").fill(STARTS[0]);
+  await page.getByLabel("结束日").fill(END);
+  await page.getByRole("button", { name: "试几组参数" }).click();
+  const form = page.getByRole("group", { name: "试几组参数", exact: true });
+  const first = form.getByLabel("第一个数字", { exact: true });
+  await expect(first.locator("option", { hasText: "条件“价格”" })).toHaveText(["条件“价格”里的 1：C > 1 AND C > MA(C, 5) * 0.5", "条件“价格”里的 5：C > 1 AND C > MA(C, 5) * 0.5", "条件“价格”里的 0.5：C > 1 AND C > MA(C, 5) * 0.5"]);
+  await expect(first.locator("option", { hasText: "5 日涨跌幅小于" })).toHaveText(["5 日涨跌幅小于（%）", "条件“5 日涨跌幅小于 50%”的天数"]);
+  await expect(first.locator("option", { hasText: "77" })).toHaveCount(0);
+  // A count of days is a whole number, said at once; none can be left out.
+  await first.selectOption({ label: "条件“价格”里的 5：C > 1 AND C > MA(C, 5) * 0.5" });
+  await expect(form).toContainText("C > 1 AND C > MA(C, 5) * 0.5现在是 5。");
+  await form.getByLabel("第一个数字的值").fill("5, 7.5");
+  await expect(form.getByLabel("第一个数字的值")).toHaveAttribute("aria-invalid", "true");
+  await form.getByLabel("第一个数字的值").fill("5, 不设");
+  await expect(form.getByLabel("第一个数字的值")).toHaveAttribute("aria-invalid", "true");
+  await form.getByLabel("第一个数字的值").fill("5, 8");
+  await form.getByRole("button", { name: "＋ 再加一个数字" }).click();
+  await form.getByLabel("第二个数字", { exact: true }).selectOption({ label: "大盘均线的天数" });
+  await form.getByLabel("第二个数字的值").fill("20，10");
+  await form.getByRole("button", { name: "开始试" }).click();
+  const result = page.getByRole("region", { name: "试几组参数的结果" });
+  const table = result.getByRole("table", { name: "每组的结果" });
+  await expect(table.locator("tbody tr")).toHaveCount(4, { timeout: 60_000 });
+  await expect(table.locator("thead")).toContainText("C > 1 AND C > MA(C, 5) * 0.5");
+  await expect(table.locator("tbody tr").filter({ hasText: "现在的参数" })).toHaveCount(1);
+  const other = table.locator("tbody tr").filter({ hasText: /^810/ });
+  await other.getByRole("button", { name: "用这组参数回测" }).click();
+  await expect(page).toHaveURL(/run=[0-9a-f]+/, { timeout: 60_000 });
+  const id = /run=([0-9a-f]+)/.exec(page.url())![1]!;
+  const run = await ask<{ name: string; strategy: { filters: { expr: unknown }[]; market: { expr: unknown } } }>("runs_show", { id });
+  expect(run.name).toBe("公式里的数：条件“价格”里的 5 改为 8，大盘均线的天数 10");
+  expect(JSON.stringify(run.strategy.filters[1]!.expr)).toContain('["MA","adj_close",8]');
+  expect(JSON.stringify(run.strategy.market.expr)).toMatch(/\["MA","\w+",10\]/);
+
+  // The days of a condition of the form: its name goes with them. A formula goes into the draft as it was written.
+  await first.selectOption({ label: "条件“5 日涨跌幅小于 50%”的天数" });
+  await form.getByLabel("第一个数字的值").fill("5, 9, 11");
+  await form.getByLabel("第二个数字", { exact: true }).selectOption({ label: "条件“价格”里的 5：C > 1 AND C > MA(C, 5) * 0.5" });
+  await form.getByLabel("第二个数字的值").fill("5, 8");
+  await form.getByRole("button", { name: "开始试" }).click();
+  await expect(table.locator("tbody tr")).toHaveCount(6, { timeout: 60_000 });
+  await table.locator("tbody tr").filter({ hasText: /^98/ }).getByRole("button", { name: "放进草稿" }).click();
+  await expect(page).toHaveURL(/#\/strategy/);
+  const draft = await page.evaluate(() => JSON.parse(localStorage.getItem("wequant.strategy.draft")!) as { spec: { filters: { name: string; expr: unknown }[] } });
+  expect(draft.spec.filters[0]).toMatchObject({ name: "9 日涨跌幅小于 50%", expr: ["LT", ["SUB", ["DIV", "adj_close", ["REF", "adj_close", 9]], 1], 0.5] });
+  expect(draft.spec.filters[1]).toMatchObject({ name: "价格", expr: { text: "C > 1 AND C > MA(C, 8) * 0.5" } });
 });
 
 test("试几组参数 is not offered by the Python version, which does not have it", async ({ page, app }) => {
@@ -351,6 +458,9 @@ test("大盘条件: switched on and written, the preview, the picks and 今日 s
   const result = page.getByRole("region", { name: "回测结果" });
   await expect(result).toContainText(`大盘条件：沪深300收盘在 20 日均线之上，不满足时全部卖出。看了 ${looked.length} 个交易日，${under.length} 个不满足。`, { timeout: 60_000 });
   await expect(result.getByText("大盘条件不满足", { exact: true })).toBeVisible(); // the shade's name
+  // A run of the draft has its name; that it is not saved is said beside it.
+  await expect(result.getByRole("heading", { level: 2 }).first()).toHaveText(NAME);
+  await expect(result.getByText("未保存的策略", { exact: true })).toBeVisible();
   await page.getByRole("tab", { name: "交易" }).click();
   await expect(page.getByRole("tabpanel")).toContainText("大盘条件");
   // The first of those days with something held: all of it is to be sold.
@@ -462,7 +572,7 @@ test("保留, 导出, 删除 and 导入: a kept record is not deleted, a deleted
   expect(asked.filter((a) => a.includes(newest!) && !a.startsWith("runs_delete"))).toEqual([]);
 
   await choose.setInputFiles({ name: file, mimeType: "application/octet-stream", buffer: whole });
-  await expect(said).toHaveText("已导入回测存档");
+  await expect(said).toHaveText("已导入回测记录");
   await expect(rows(page)).toHaveCount(2);
   await expect(page).toHaveURL(new RegExp(`run=${newest}`));
   expect(whole.equals(readFileSync(join(app.data, "runs", file)))).toBe(true);
@@ -486,24 +596,24 @@ test("存储: over the limit it is said by how much and what will go, at once wh
   const total = bytes(newest!) + bytes(older!);
   await page.goto(`${app.url}#/data`);
   const card = page.getByRole("region", { name: "存储", exact: true });
-  const over = card.getByRole("note", { name: "回测存档的清理" });
+  const over = card.getByRole("note", { name: "回测记录的清理" });
   const limit = async (n: number) => {
-    await card.getByLabel("回测存档上限").fill(String(n / 2 ** 30));
-    await card.getByLabel("回测存档上限").press("Enter");
+    await card.getByLabel("回测记录上限").fill(String(n / 2 ** 30));
+    await card.getByLabel("回测记录上限").press("Enter");
   };
-  await expect(card).toContainText("回测存档上限");
+  await expect(card).toContainText("回测记录上限");
   await expect(card.locator(".swatch").first()).toBeVisible();
   await expect(over).toHaveCount(0);
   await limit(total - 10 * 1024);
-  await expect(over).toHaveText("回测存档超过上限 10 KB，下次保存回测时会从最旧的删起，保留的不删。");
+  await expect(over).toHaveText("回测记录超过上限 10 KB，下次保存回测时会从最旧的删起，保留的不删。");
   expect(files(app.data)).toHaveLength(2);
   // The older one goes, and the newer one, kept, is over the limit by itself.
   await page.request.post(`${app.url}api/runs_pin`, { data: { id: newest, pinned: true } });
   await limit(bytes(newest!) - 20 * 1024);
-  await expect(over).toHaveText(/^回测存档超过上限 \d+ KB，下次保存回测时会从最旧的删起。保留的和读不出来的不会自动删，删完其他的还会超过；可以提高上限、取消几条保留，或者删掉坏了的记录。$/);
+  await expect(over).toHaveText(/^回测记录超过上限 \d+ KB，下次保存回测时会从最旧的删起。保留的和读不出来的不会自动删，删完其他的还会超过；可以提高上限、取消几条保留，或者删掉坏了的记录。$/);
   await card.getByRole("button", { name: /^清理可清理的部分/ }).click();
-  await expect(card.getByRole("status")).toContainText("1 个回测存档");
-  await expect(over).toHaveText("回测存档超过上限 20 KB。剩下的都是保留的和读不出来的，不会自动删；可以提高上限、取消几条保留，或者删掉坏了的记录。");
+  await expect(card.getByRole("status")).toContainText("1 条回测记录");
+  await expect(over).toHaveText("回测记录超过上限 20 KB。剩下的都是保留的和读不出来的，不会自动删；可以提高上限、取消几条保留，或者删掉坏了的记录。");
   expect(files(app.data)).toEqual([`${newest}.wqrun`]);
 });
 
@@ -513,7 +623,7 @@ test("settings that do not read: no record is cleaned up, said beside 保留 and
   const usage = async () => (await (await page.request.post(`${app.url}api/storage_usage`, { data: {} })).json()) as { runs_kept?: string; free_runs: number };
   await page.goto(`${app.url}#/backtest`);
   await expect(rows(page)).toHaveCount(2);
-  const note = page.getByRole("note", { name: "回测存档的清理" });
+  const note = page.getByRole("note", { name: "回测记录的清理" });
   await expect(note).toHaveCount(0);
   writeFileSync(settings, '{"runs_limit_gb": 0.0001, "pinned_runs": ["');
   await page.reload();
@@ -529,7 +639,7 @@ test("settings that do not read: no record is cleaned up, said beside 保留 and
   await expect(card.getByText(why, { exact: true })).toHaveCount(1);
   await expect(card.getByRole("button", { name: /^清理可清理的部分/ })).toBeVisible();
   expect((await usage()).free_runs).toBe(0);
-  const limit = card.getByLabel("回测存档上限");
+  const limit = card.getByLabel("回测记录上限");
   await expect(limit).toHaveValue("2");
   await limit.click();
   await limit.press("Tab");

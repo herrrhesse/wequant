@@ -1,6 +1,7 @@
 // The strategy page: a one-page editor (scope, filters, ranking, trading on the left; a live preview on the right),
 // the change history drawer and "我的策略". Every edit re-checks the draft (strategy validate) and re-screens it on the
 // latest trading day (about 300 ms after the last change); an older answer never replaces a newer one.
+import { Sections } from "./Sections";
 import { SellCard } from "./SellCard";
 import { formulaTexts } from "../../strategy/formula";
 import { keepPreviousData } from "@tanstack/react-query";
@@ -38,21 +39,14 @@ import { ImportDialog, PickOne, readForCode } from "./StrategyFiles";
 import type { ImportPreview } from "../../api/types.gen";
 import { askImport, askNewCode, clearOpenedNote, peekOpenedNote, setImported, setOpenedNote, useDragging, useDropTarget, useImportAsk, useNewCodeAsk, useWindowFileDrop, type ImportAsk, type NewCodeAsk } from "../../strategy/fileDrop";
 import { st } from "./text";
-import { LAST, useSave } from "./useSave";
+import { LAST, readLast } from "../../strategy/last";
+import { useSave } from "./useSave";
 
 interface Origin {
   id: string;
   name: string;
   /** The version saved now: a restored older version has the same id but is not it. */
   n: number;
-}
-
-function readLast(): string | null {
-  try {
-    return localStorage.getItem(LAST);
-  } catch {
-    return null;
-  }
 }
 
 export function StrategyPage({ route }: { route: Extract<Route, { page: "strategy" }> }) {
@@ -393,7 +387,7 @@ function Editor({ origin, savedSpec, opened, instead }: { origin: Origin | null;
     <main className="page">
       <StatusBar />
       <section className="card strat-bar" aria-label="策略状态">
-        <div className="row">
+        <div className="row strat-top">
           <label htmlFor="s-name" className="sr-only">
             {st.nameLabel}
           </label>
@@ -409,7 +403,8 @@ function Editor({ origin, savedSpec, opened, instead }: { origin: Origin | null;
           <span className={`state ${state}`}>
             {state === "errors" ? st.state.errors(errors.length) : state === "never" ? st.state.never : state === "dirty" ? st.state.dirty : st.state.saved}
           </span>
-          <div className="row push">
+          <Sections spec={spec} errors={errors} />
+          <div className="row push strat-do">
             {origin && (
               <label className="switch" title={st.followTitle}>
                 <input type="checkbox" role="switch" checked={following} onChange={() => setFollow(origin.id, !following)} />

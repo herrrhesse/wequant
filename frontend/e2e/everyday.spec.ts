@@ -59,7 +59,7 @@ test("the picks as a table: every stock with a score, in full; back from a stock
   const total = Number(/\d+/.exec(await card.getByRole("heading").innerText())![0]);
   const { name, lines } = await exported(page, card);
   expect(name).toBe("演示：20 日动量前 10-选股-2025-12-31.csv");
-  expect(lines[0]).toBe("名次,代码,名称,角色,综合分,mom20 值,mom20 百分位,mom20 贡献,目标权重（%）,触顶");
+  expect(lines[0]).toBe("名次,代码,名称,角色,综合分,20 日动量 值,20 日动量 百分位,20 日动量 贡献,目标权重（%）,触顶");
   expect(lines).toHaveLength(total + 1);
   expect(lines[1]).toMatch(/^1,\d{6}\.S[HZ],演示\d+,入选,[\d.]+,[\d.-]+,[\d.]+,[\d.]+,10,$/);
   await expect(card.getByRole("status")).toHaveText(`已导出，浏览器开始下载，共 ${total} 行`);

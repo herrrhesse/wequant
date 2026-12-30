@@ -52,6 +52,11 @@ pub struct BacktestRequest {
     /// Attach a Markdown report.
     #[serde(default)]
     pub report: bool,
+    /// What to call the archived run, at most 80 characters in one line, blanks around them dropped; it changes neither
+    /// the results nor the id. The same run archived before keeps the name it has. Null or blank: no name.
+    #[serde(default)]
+    #[schemars(length(max = 80), regex(pattern = r"^[^\x00-\x1f\x7f]*$"))]
+    pub name: Option<String>,
 }
 
 impl BacktestRequest {
@@ -81,6 +86,7 @@ impl Default for BacktestRequest {
             metrics: Default::default(),
             save: BacktestRequest::default_save(),
             report: Default::default(),
+            name: Default::default(),
         }
     }
 }
@@ -93,6 +99,8 @@ pub struct BacktestResult {
     pub run_id: String,
     /// Archived (also when an identical run was already).
     pub saved: bool,
+    /// The archived run's name: the one it had before, else the request's; null: none, or not archived.
+    pub name: Option<String>,
     pub data_version: i64,
     /// The version's display name, YYYYMMDD.N: its last trade date, then which version of that day.
     pub data_version_name: String,

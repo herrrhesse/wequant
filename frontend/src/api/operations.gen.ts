@@ -46,6 +46,7 @@ export interface Operations {
   formula_vocab: { request: M.VocabRequest; result: M.Vocab };
   strategy_validate: { request: M.StrategyRequest; result: M.StrategyCheck };
   strategy_summary: { request: M.StrategyRequest; result: M.StrategySummary };
+  strategy_numbers: { request: M.StrategyRequest; result: M.StrategyNumbers };
   strategy_schema: { request: M.StrategySchemaRequest; result: M.StrategySchema };
   strategy_save: { request: M.SaveRequest; result: M.SavedVersion };
   strategy_list: { request: M.StrategyListRequest; result: M.StrategyList };
@@ -78,6 +79,7 @@ export interface Operations {
   runs_day: { request: M.RunDayRequest; result: M.RunDay };
   runs_anomalies: { request: M.AnomaliesRequest; result: M.AnomaliesPage };
   runs_pin: { request: M.PinRunRequest; result: M.SettingsOut };
+  runs_rename: { request: M.RenameRunRequest; result: M.RunRenamed };
   runs_delete: { request: M.DeleteRunRequest; result: M.RunDeleted };
   runs_export: { request: M.ExportRunRequest; result: M.Exported };
   runs_import: { request: M.ImportRequest; result: M.RunImported };
@@ -149,6 +151,7 @@ export const ROUTES: Record<Operation, { method: string; path: string }> = {
   formula_vocab: { method: "POST", path: "/api/formula_vocab" },
   strategy_validate: { method: "POST", path: "/api/strategy_validate" },
   strategy_summary: { method: "POST", path: "/api/strategy_summary" },
+  strategy_numbers: { method: "POST", path: "/api/strategy_numbers" },
   strategy_schema: { method: "POST", path: "/api/strategy_schema" },
   strategy_save: { method: "POST", path: "/api/strategy_save" },
   strategy_list: { method: "POST", path: "/api/strategy_list" },
@@ -181,6 +184,7 @@ export const ROUTES: Record<Operation, { method: string; path: string }> = {
   runs_day: { method: "POST", path: "/api/runs_day" },
   runs_anomalies: { method: "POST", path: "/api/runs_anomalies" },
   runs_pin: { method: "POST", path: "/api/runs_pin" },
+  runs_rename: { method: "POST", path: "/api/runs_rename" },
   runs_delete: { method: "POST", path: "/api/runs_delete" },
   runs_export: { method: "POST", path: "/api/runs_export" },
   runs_import: { method: "POST", path: "/api/runs_import" },

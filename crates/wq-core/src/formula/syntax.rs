@@ -9,6 +9,8 @@
 //! recurses once per level of parentheses, calls and signs, and stops past MAX_NESTING levels with too_deep, where the
 //! Python version, which recurses at least twice per level, has already hit its recursion limit (about 494 levels).
 
+use std::ops::Range;
+
 use wq_store::pytext::repr_str;
 use wq_store::pyunicode::{decimal, is_space};
 
@@ -99,6 +101,17 @@ pub struct Token {
     /// Names upper-cased, operators in their canonical spelling.
     pub text: String,
     pub span: Span,
+    /// Which characters of the formula it is.
+    pub chars: Range<usize>,
+}
+
+impl Token {
+    /// The number a Number token writes, in whatever digits.
+    pub fn number(&self) -> f64 {
+        let digit = |c| decimal(c).and_then(|digit| char::from_digit(digit, 10)).unwrap_or(c);
+        let ascii: String = self.text.chars().map(digit).collect();
+        ascii.parse().expect("a number token reads as a float")
+    }
 }
 
 /// A node's place in [`Formula::nodes`].
@@ -278,7 +291,7 @@ fn is_name_start(c: char) -> bool {
     c.is_ascii_alphabetic() || c == '_' || ('\u{4e00}'..='\u{9fff}').contains(&c)
 }
 
-fn is_name_char(c: char) -> bool {
+pub(super) fn is_name_char(c: char) -> bool {
     is_name_start(c) || c.is_ascii_digit()
 }
 
@@ -414,6 +427,7 @@ pub fn tokens(text: &str) -> Result<Vec<Token>, FormulaError> {
                 kind,
                 text: word,
                 span: text.span(at, end, line, start),
+                chars: at..end,
             });
         }
         for (i, c) in text.chars.iter().enumerate().take(end).skip(at) {
@@ -428,6 +442,7 @@ pub fn tokens(text: &str) -> Result<Vec<Token>, FormulaError> {
         kind: TokenKind::End,
         text: String::new(),
         span,
+        chars: at..at,
     });
     Ok(found)
 }
@@ -640,17 +655,10 @@ impl Parser {
     fn leaf(&mut self, at: usize) -> Parsed<Id> {
         let token = &self.tokens[at];
         let node = match token.kind {
-            TokenKind::Number => {
-                let ascii: String = token
-                    .text
-                    .chars()
-                    .map(|c| decimal(c).and_then(|d| char::from_digit(d, 10)).unwrap_or(c))
-                    .collect();
-                Syntax::Num {
-                    value: ascii.parse().expect("a number token reads as a float"),
-                    span: token.span,
-                }
-            }
+            TokenKind::Number => Syntax::Num {
+                value: token.number(),
+                span: token.span,
+            },
             TokenKind::Text => {
                 let inner = token.text.chars().count() - 2;
                 Syntax::Text {

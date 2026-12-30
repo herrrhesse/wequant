@@ -21,18 +21,22 @@ import { href } from "../../router";
 import { recordDiff, sellDiff, settingsDiff, type DiffRow, type Words } from "../../runs/compare";
 import { metricShown } from "../../runs/display";
 import { olderLeft } from "../../runs/latest";
+import { besideName, runName, strategyOf, type Named } from "../../runs/names";
 import { deletable, noVersionName, unreadableRuns } from "../../runs/records";
 import { useUi } from "../../ui";
+import { RunNameForm } from "./RunNameForm";
 import { RunMarks } from "./shared";
 
-export type NameOf = (r: Pick<RunRow, "saved_as">) => string;
+export type NameOf = (r: Named) => string;
 const COLORS = ["--acc", "--ink", "--warn"];
 /** The ticked runs' letters, in the order ticked: beside each ticked run, in the legend, and in the differences and the
  * summaries. */
 const LETTERS = ["A", "B", "C"];
 const RECENT = 5;
 
-export function RunList({ runs, selected, cmp, nameOf, onTick }: { runs: RunsPage; selected: string | null; cmp: string[]; nameOf: NameOf; onTick: () => void }) {
+/** use: the strategy the page was opened with; useOf: the one that stays chosen above when a run without a saved
+ * strategy is shown. */
+export function RunList({ runs, selected, cmp, use, useOf, names, onTick }: { runs: RunsPage; selected: string | null; cmp: string[]; use: string | null; useOf: (r: RunRow) => string | null; names: Map<string, string>; onTick: () => void }) {
   const rows = runs.rows;
   const unreadable = unreadableRuns(runs);
   const app = useAppBackend();
@@ -42,6 +46,7 @@ export function RunList({ runs, selected, cmp, nameOf, onTick }: { runs: RunsPag
   const [note, setNote] = useState("");
   const [err, setErr] = useState<unknown>(null);
   const [all, setAll] = useState(false);
+  const [naming, setNaming] = useState<string | null>(null);
   // The recent runs, plus the shown one when it is older.
   const shown = all ? rows : rows.filter((r, i) => i < RECENT || r.id === selected);
   const reread = (ops: Operation[]) => Promise.all(ops.map((op) => askAgain(client, { queryKey: [op] })));
@@ -62,19 +67,19 @@ export function RunList({ runs, selected, cmp, nameOf, onTick }: { runs: RunsPag
   const remove = (id: string) =>
     act(async () => {
       await del.mutateAsync({ id });
-      if (id === selected || cmp.includes(id)) location.hash = href.backtest({ run: id === selected ? null : selected, cmp: cmp.filter((x) => x !== id) });
+      if (id === selected || cmp.includes(id)) location.hash = href.backtest({ run: id === selected ? null : selected, cmp: cmp.filter((x) => x !== id), use });
       await reread(["runs_list", "settings_show", "storage_usage"]);
     }, t.runs.deleted);
   const toggle = (id: string) => {
     const next = cmp.includes(id) ? cmp.filter((x) => x !== id) : [...cmp, id].slice(-3);
     if (next.includes(id)) onTick();
-    location.hash = href.backtest({ run: selected, cmp: next });
+    location.hash = href.backtest({ run: selected, cmp: next, use });
   };
   return (
     <>
-      <section className="card" aria-label="运行记录">
+      <section className="card" aria-label="回测记录">
         <div className="card-head">
-          <h2>运行记录</h2>
+          <h2>回测记录</h2>
           <span className="small muted">勾选 2 到 3 条：叠加净值；勾选 2 条时列出差别。保留的存档不会被自动清理。</span>
           <span className="push" />
           <ImportButton
@@ -88,7 +93,7 @@ export function RunList({ runs, selected, cmp, nameOf, onTick }: { runs: RunsPag
               }, (r) => (r.added ? t.runs.imported : t.runs.importedBefore))
             }
           >
-            导入回测存档
+            导入回测记录
           </ImportButton>
         </div>
         {note && (
@@ -117,16 +122,23 @@ export function RunList({ runs, selected, cmp, nameOf, onTick }: { runs: RunsPag
               </thead>
               <tbody>
                 {shown.map((r) => (
-                  <tr key={r.id} className="clickable" aria-selected={r.id === selected} onClick={() => (location.hash = href.backtest({ run: r.id, cmp }))}>
+                  <tr key={r.id} className="clickable" aria-selected={r.id === selected} onClick={() => (location.hash = href.backtest({ run: r.id, cmp, use: useOf(r) }))}>
                     <td onClick={(e) => e.stopPropagation()}>
                       <input type="checkbox" aria-label="勾选比较" checked={cmp.includes(r.id)} onChange={() => toggle(r.id)} />
                       {cmp.includes(r.id) && <span className="cmp-letter">{LETTERS[cmp.indexOf(r.id)]}</span>}
                     </td>
-                    <td className="b">
-                      {nameOf(r)}
-                      <RunMarks run={r} />
-                      {r.id === selected && <span className="tag acc current-tag">当前显示</span>}
-                    </td>
+                    {naming === r.id ? (
+                      <td onClick={(e) => e.stopPropagation()}>
+                        <RunNameForm run={r} without={strategyOf(r.saved_as, names)} onDone={() => setNaming(null)} />
+                      </td>
+                    ) : (
+                      <td className="b">
+                        {runName(r, names)}
+                        <RunMarks run={r} />
+                        {r.id === selected && <span className="tag acc current-tag">当前显示</span>}
+                        {besideName(r, names) && <div className="tiny muted">{besideName(r, names)}</div>}
+                      </td>
+                    )}
                     <td className="sub small">
                       {r.start} 至 {r.end} · {sum(r.cash)}
                     </td>
@@ -136,7 +148,12 @@ export function RunList({ runs, selected, cmp, nameOf, onTick }: { runs: RunsPag
                     <td className="small">{r.data_version_name ?? <span className="muted">{app ? noVersionName(app) : "数据版本已清理"}</span>}</td>
                     <td className="small muted">{localTime(r.created_at)}</td>
                     <td onClick={(e) => e.stopPropagation()}>
-                      <div className="row nowrap">
+                      <div className="run-do">
+                        {app && (
+                          <button type="button" className="btn sm soft" disabled={naming === r.id} onClick={() => setNaming(r.id)}>
+                            改名
+                          </button>
+                        )}
                         <button type="button" className="btn sm soft" aria-pressed={r.pinned} onClick={() => void act(() => pin.mutateAsync({ id: r.id, pinned: !r.pinned }), r.pinned ? t.runs.unpinned : app ? t.runs.pinnedApp(r.rerunnable) : t.runs.pinned)}>
                           {r.pinned ? "已保留" : "保留"}
                         </button>
@@ -149,7 +166,7 @@ export function RunList({ runs, selected, cmp, nameOf, onTick }: { runs: RunsPag
                           disabled={r.pinned}
                           title={r.pinned ? t.runs.unpinFirst : undefined}
                           onClick={async () => {
-                            if (await confirmed(`删除这次回测（${nameOf(r)}，${r.start} 至 ${r.end}）？删除后不能恢复。`)) void remove(r.id);
+                            if (await confirmed(`删除这次回测（${runName(r, names)}，${r.start} 至 ${r.end}）？删除后不能恢复。`)) void remove(r.id);
                           }}
                         >
                           删除
@@ -249,6 +266,8 @@ export function Compare({ ids, nameOf, ticked }: { ids: string[]; nameOf: NameOf
   const diff = useCall("runs_diff", ids.length === 2 ? { a: ids[0]!, b: ids[1]! } : null);
   // Each run keeps its place (letter, colour) while the others are still loading; the chart's label names them too,
   // since its legend is drawn.
+  // Figures alike as shown are no difference to be seen.
+  const metrics = (diff.data?.metrics ?? []).map((m) => ({ name: m.name, a: metricShown({ value: m.a, unit: m.unit, reason: null }).text, b: metricShown({ value: m.b, unit: m.unit, reason: null }).text })).filter((m) => m.a !== m.b);
   const names = [a.data, b.data, c.data].map((r, i) => (r ? `${LETTERS[i]} · ${nameOf(r)} · ${localTime(r.created_at)}` : null));
   const option = useMemo(() => {
     const shown = [a.data, b.data, c.data].flatMap((r, i) => (r ? [{ r, i }] : []));
@@ -280,7 +299,8 @@ export function Compare({ ids, nameOf, ticked }: { ids: string[]; nameOf: NameOf
       <ReadFailed of={[a, b, c, diff]} />
       {ids.length === 2 && diff.data && (
         <div className="col">
-          {diff.data.metrics.length > 0 ? (
+          {a.data && b.data && <Differences a={a.data} b={b.data} />}
+          {metrics.length > 0 ? (
             <>
               <span className="small b">不同的指标</span>
               <table className="tbl">
@@ -292,11 +312,11 @@ export function Compare({ ids, nameOf, ticked }: { ids: string[]; nameOf: NameOf
                   </tr>
                 </thead>
                 <tbody>
-                  {diff.data.metrics.map((m) => (
+                  {metrics.map((m) => (
                     <tr key={m.name}>
                       <td>{L.name("metrics", m.name)}</td>
-                      <td className="r num">{metricShown({ value: m.a, unit: m.unit, reason: null }).text}</td>
-                      <td className="r num">{metricShown({ value: m.b, unit: m.unit, reason: null }).text}</td>
+                      <td className="r num">{m.a}</td>
+                      <td className="r num">{m.b}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -305,7 +325,6 @@ export function Compare({ ids, nameOf, ticked }: { ids: string[]; nameOf: NameOf
           ) : (
             <span className="small">两次的指标都一样</span>
           )}
-          {a.data && b.data && <Differences a={a.data} b={b.data} />}
           {ui.dev && diff.data.inputs.length > 0 && <pre className="code-pre">{diff.data.inputs.join("\n")}</pre>}
         </div>
       )}
@@ -368,8 +387,14 @@ function CompareSummaries({ a, b, sellDiffers }: { a: RunDetail; b: RunDetail; s
   return (
     <section className="col tight small" aria-label="策略不同">
       <span className="b">策略不同</span>
-      <span>A：{sa.data.text}</span>
-      <span>B：{sb.data.text}</span>
+      {sa.data.text === sb.data.text ? (
+        <span>两个策略的说明读起来一样，不同的是说明里没写的地方，比如公式里的数字。</span>
+      ) : (
+        <>
+          <span>A：{sa.data.text}</span>
+          <span>B：{sb.data.text}</span>
+        </>
+      )}
     </section>
   );
 }

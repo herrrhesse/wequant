@@ -30,7 +30,8 @@ import { href } from "../../router";
 import { useUi } from "../../ui";
 import { sameSettings } from "../../runs/again";
 import { noRerun, type NoRerun } from "../../runs/records";
-import { around, metricShown, percent, shares } from "../../runs/display";
+import { moreMetrics } from "../../local";
+import { around, metricShown, percent, rounded, shares, type MetricShown } from "../../runs/display";
 import { ChainView } from "../../components/ChainView";
 import { named } from "../../runs/compare";
 import { AnomalyTable, failure } from "./shared";
@@ -46,23 +47,20 @@ const yuan = (v: number | null | undefined) => (typeof v === "number" ? v.toLoca
  * run's warnings, as it changes nothing in the result. */
 export const FEES_UNKNOWN = "fees_unknown";
 
-/** The KPIs F6 requires, in display order; others follow under 其他指标. */
-const KPIS = [
-  "total_return",
-  "annual_return",
+/** The figures always shown; excess: the net value's lead over the benchmark at the end, which without one gives its
+ * place to 年化波动. The others are folded under 其他指标, those of the first list first. */
+const MAIN = ["total_return", "annual_return", "excess", "max_drawdown", "sharpe", "turnover"];
+const NEXT = [
+  "annual_volatility",
   "annual_return_ex_best",
-  "max_drawdown",
+  "max_drawdown_days",
   "max_drawdown_peak",
   "max_drawdown_trough",
   "max_drawdown_recovery",
-  "max_drawdown_days",
-  "sharpe",
-  "annual_volatility",
+  "max_days_without_new_high",
   "information_ratio",
   "tracking_error",
-  "turnover",
   "executable_order_share",
-  "max_days_without_new_high",
   "capacity_p95",
   "capacity_max",
   "capacity_unknown_fills",
@@ -158,23 +156,31 @@ function Item({ k, v }: { k: string; v: React.ReactNode }) {
 }
 
 export function Kpis({ run }: { run: RunDetail }) {
-  const others = Object.keys(run.metrics).filter((k) => !KPIS.includes(k));
-  const tile = (k: string) => {
+  const open = moreMetrics.use();
+  const main = MAIN.map((k) => (k === "excess" && !run.daily.some((d) => d.benchmark_nav !== null) ? "annual_volatility" : k));
+  const has = Object.keys(run.metrics).filter((k) => !main.includes(k));
+  const others = [...NEXT.filter((k) => has.includes(k)), ...has.filter((k) => !NEXT.includes(k))];
+  const tile = (name: string, help: string, { text, reason }: MetricShown) => (
+    <div key={name} className="stat" tabIndex={0} data-tip={[name, help].filter(Boolean).join("：")}>
+      <span className="stat-l">{name}</span>
+      <span className="stat-v num">{text}</span>
+      {reason && <span className="stat-s">{reason}</span>}
+    </div>
+  );
+  const of = (k: string) => {
+    if (k === "excess") {
+      const value = run.daily.at(-1)?.excess ?? null;
+      return tile(r.excessReturn, r.excessReturnHelp, value === null ? { text: "—", reason: r.excessReturnNone } : { text: percent(value), reason: null });
+    }
     const m = metricShown(run.metrics[k]);
-    return (
-      <div key={k} className="stat" tabIndex={0} data-tip={[lb().name("metrics", k), lb().help("metrics", k)].filter(Boolean).join("：")}>
-        <span className="stat-l">{lb().name("metrics", k)}</span>
-        <span className="stat-v num">{m.text}</span>
-        {m.reason && <span className="stat-s">{lb().name("metric_reasons", m.reason)}</span>}
-      </div>
-    );
+    return tile(lb().name("metrics", k), lb().help("metrics", k), { text: m.text, reason: m.reason && lb().name("metric_reasons", m.reason) });
   };
   return (
     <Card title={r.kpi}>
-      <div className="grid kpis">{KPIS.map(tile)}</div>
-      <details className="sources">
+      <div className="grid kpis">{main.map(of)}</div>
+      <details className="sources" open={open} onToggle={(e) => e.currentTarget.open !== open && moreMetrics.write(e.currentTarget.open)}>
         <summary>{r.otherMetrics}</summary>
-        <div className="grid kpis">{others.map(tile)}</div>
+        <div className="grid kpis">{others.map(of)}</div>
       </details>
     </Card>
   );
@@ -207,7 +213,7 @@ export function Periods({ run, look, conv, name }: { run: RunDetail; look: strin
         {
           type: "heatmap",
           data: months.map((m) => [Number(m.period.slice(5, 7)) - 1, years.indexOf(m.period.slice(0, 4)), m.return]),
-          label: { show: true, color: cssVar("--ink"), fontSize: 10, formatter: (p: { data: [number, number, number] }) => percent(p.data[2], 1) },
+          label: { show: true, color: cssVar("--ink"), fontSize: 10, formatter: (p: { data: [number, number, number] }) => rounded(p.data[2]) },
         },
       ],
     };

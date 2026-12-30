@@ -114,12 +114,99 @@ fn an_exported_run_is_imported_as_it_was() {
     let file = other.join("exports").join("我的 回测");
     let written = call(&context(&home), "runs_export", &json!({"id": id, "path": file}));
     assert_eq!(written, json!({"path": file, "bytes": record.len()}));
-    assert_eq!(import(&other, &file), json!({"id": id, "added": true}));
+    assert_eq!(import(&other, &file), json!({"id": id, "added": true, "name": null}));
     assert_eq!(fs::read(path_of(&other, id)).unwrap(), record);
     assert_eq!(ids(&other), std::slice::from_ref(id));
     let before = files(&other);
-    assert_eq!(import(&other, &file), json!({"id": id, "added": false}));
+    assert_eq!(import(&other, &file), json!({"id": id, "added": false, "name": null}));
     assert_eq!(files(&other), before);
+}
+
+/// A rename changes its name and nothing that another part of its record says; with the name off again, the file is
+/// what it was.
+#[test]
+fn a_run_is_renamed_and_nothing_else_of_it_changes() {
+    let home = homes::demo("runs-renamed");
+    let all = ids(&home);
+    let ask = |operation: &str, body: Value| call(&context(&home), operation, &body);
+    let rename = |name: Value| ask("runs_rename", json!({"id": all[1], "name": name}));
+    let names = || {
+        let rows = ask("runs_list", json!({}))["rows"].clone();
+        let name = |row: &Value| row["name"].clone();
+        rows.as_array().unwrap().iter().map(name).collect::<Vec<_>>()
+    };
+    let before = files(&home);
+    let named = "动量加止损，持有 10";
+    assert_eq!(
+        rename(json!(format!("  {named} "))),
+        json!({"id": all[1], "name": named})
+    );
+    assert_eq!(
+        names(),
+        [json!(null), json!(named), json!(null), json!(null), json!(null)]
+    );
+    assert_eq!(ids(&home), all, "in the order they were made");
+    let shown = ask("runs_show", json!({"id": all[1]}));
+    assert_eq!((&shown["name"], &shown["pinned"]), (&json!(named), &json!(false)));
+    let report = ask("runs_report", json!({"id": all[1]}))["report"].clone();
+    assert!(
+        report
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("# Backtest {}: {named}\n", all[1]))
+    );
+    let (was, is) = (
+        &before[&format!("runs/{}.wqrun", all[1])],
+        fs::read(path_of(&home, &all[1])).unwrap(),
+    );
+    let parts = |bytes: &[u8]| {
+        let file = RecordFile::unsaved(bytes.to_vec()).unwrap();
+        let others = file.parts().iter().filter(|part| part.name != "made.json");
+        others.map(|part| (part.name.clone(), part.sha256)).collect::<Vec<_>>()
+    };
+    assert_eq!(parts(was), parts(&is));
+
+    for (name, says) in [("二\n行".to_string(), "一行"), ("长".repeat(81), "80")] {
+        let refused = rename(json!(name));
+        let why = &refused["detail"][0];
+        assert_eq!((&why["code"], &why["loc"]), (&json!("wrong_type"), &json!(["name"])));
+        assert!(why["hint"].as_str().unwrap().contains(says), "{why}");
+    }
+    assert_eq!(rename(json!("长".repeat(80)))["name"], json!("长".repeat(80)));
+    assert_eq!(rename(json!(" ")), json!({"id": all[1], "name": null}));
+    assert_eq!(files(&home), before);
+    let unknown = ask("runs_rename", json!({"id": "0".repeat(16), "name": "x"}));
+    assert_eq!(unknown["detail"][0]["code"], "unknown_run");
+}
+
+/// A name from outside is for a run that has none; the user's own stays.
+#[test]
+fn an_import_brings_a_name_only_to_a_run_without_one() {
+    let (home, other) = (homes::demo("runs-named-export"), folder("runs-named-import"));
+    let id = &ids(&home)[0];
+    let export = |home: &Path, name: Option<&str>| {
+        call(&context(home), "runs_rename", &json!({"id": id, "name": name}));
+        let file = home.join(format!("{}.wqrun", name.unwrap_or("none")));
+        call(&context(home), "runs_export", &json!({"id": id, "path": file}));
+        file
+    };
+    let (none, first, second) = (
+        export(&home, None),
+        export(&home, Some("一")),
+        export(&home, Some("二")),
+    );
+    let told = |file: &Path| {
+        let told = import(&other, file);
+        let kept = call(&context(&other), "runs_show", &json!({"id": id}))["name"].clone();
+        assert_eq!(told["name"], kept);
+        (told["added"].clone(), kept)
+    };
+    assert_eq!(told(&none), (json!(true), json!(null)));
+    assert_eq!(told(&first), (json!(false), json!("一")));
+    assert_eq!(fs::read(path_of(&other, id)).unwrap(), fs::read(&first).unwrap());
+    for file in [&second, &none] {
+        assert_eq!(told(file), (json!(false), json!("一")));
+    }
 }
 
 /// The list reads no table, so it does not know of this damage.
@@ -384,7 +471,7 @@ fn an_import_never_replaces_a_run_that_is_here() {
         write(&file, &change(&known.path));
         let answer = import(&known.home, &file);
         match refused {
-            false => assert_eq!(answer, json!({"id": known.id, "added": false})),
+            false => assert_eq!(answer, json!({"id": known.id, "added": false, "name": null})),
             true => assert_eq!((detail(&answer).0, detail(&answer).1), ("bad_file", &json!(["path"]))),
         }
         assert_eq!(fs::read(&known.path).unwrap(), there);

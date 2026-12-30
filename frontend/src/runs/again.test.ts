@@ -11,4 +11,5 @@ test("everything a run was made with, and the strategy by the version saved then
   const all = { ...made, metrics: { periods_per_year: 244 }, save: true };
   assert.deepEqual(sameSettings(run([{ id: "s-1", n: 2 }, { id: "s-2", n: 1 }])), { ...all, saved: { id: "s-1", n: 2 } });
   assert.deepEqual(sameSettings(run([])), { ...all, strategy: { top_n: 5 } });
+  assert.deepEqual(sameSettings({ ...run([]), name: "止损试验" }), { ...all, strategy: { top_n: 5 }, name: "止损试验" });
 });

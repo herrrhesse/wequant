@@ -17,6 +17,14 @@ body { margin: 0; background: var(--bg); }
   font-size: 14px;
 }
 button, input, select, textarea { font-family: inherit; font-size: inherit; color: inherit; }
+/* Drawn here: the desktop app's own on Linux are white squares in the dark theme too, brighter than the ticked ones. */
+input[type="checkbox"] { appearance: none; flex: none; display: inline-grid; place-content: center; width: 14px; height: 14px; margin: 2px 3px; border: 1.5px solid var(--muted); border-radius: 4px; background: transparent; }
+input[type="checkbox"]::before { content: ""; width: 9px; height: 9px; background: #fff; clip-path: polygon(12% 48%, 0 62%, 38% 98%, 100% 18%, 86% 6%, 36% 70%); transform: scale(0); }
+input[type="checkbox"]:is(:checked, :indeterminate) { border-color: var(--acc); background: var(--acc); }
+input[type="checkbox"]:is(:checked, :indeterminate)::before { transform: none; }
+input[type="checkbox"]:indeterminate::before { height: 2px; clip-path: none; }
+input[type="checkbox"]:disabled { opacity: 0.45; }
+input[type="checkbox"]:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
 a { color: inherit; text-decoration: none; }
 .num { font-family: "Space Grotesk", Inter, "Noto Sans SC", system-ui, sans-serif; font-variant-numeric: tabular-nums; }
 .mono { font-family: var(--mono); font-size: 12px; }
@@ -158,6 +166,9 @@ a.line:focus-visible { background: var(--soft2); outline: 2px solid var(--acc); 
 .sweep-cells td, .sweep-cells th { min-width: 84px; }
 .sweep-values { display: flex; flex-direction: column; gap: 6px; }
 .sweep-values .grow { flex: 1 1 220px; min-width: 0; }
+.sweep-values .select { max-width: 100%; text-overflow: ellipsis; }
+.sweep-within { display: block; font-family: var(--mono); font-size: 12px; font-weight: 400; overflow-wrap: anywhere; white-space: normal; }
+.sweep-within b { color: var(--acc); }
 .sweep-now td { background: var(--soft2); }
 .sweep-tag { margin-left: 8px; font-family: inherit; }
 .sweep-do { white-space: nowrap; }
@@ -180,6 +191,25 @@ a.line:focus-visible { background: var(--soft2); outline: 2px solid var(--acc); 
 .col.tight { gap: 3px; }
 .fold-card[open] > summary > .when-shut, .fold-card:not([open]) > summary > .when-open { display: none; }
 .strat-bar { position: sticky; top: 8px; z-index: 6; padding: 12px 16px; border-radius: 22px; box-shadow: var(--shadow); gap: 8px; }
+/* Two lines at most: the sections stand under the name and the buttons, or beside the name where the buttons need a line
+   of their own. */
+.strat-top { gap: 8px 10px; }
+.strat-parts { order: 3; flex: 1 0 100%; display: flex; gap: 2px; margin: 0 -4px -4px; }
+.strat-parts button { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 0 10px; border: 0; border-radius: 9px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; white-space: nowrap; }
+.strat-parts button:hover { background: var(--soft); color: var(--ink); }
+.strat-parts button::before { content: ""; width: 6px; height: 6px; border-radius: 3px; border: 1px solid var(--muted); }
+.strat-parts .used { color: var(--ink); font-weight: 600; }
+.strat-parts .used::before { border-color: var(--ink); background: var(--ink); }
+.strat-parts .wrong { color: var(--acc); font-weight: 700; }
+.strat-parts .wrong::before { border-color: var(--acc); background: var(--acc); }
+[data-section]:focus { outline: none; }
+@media (max-width: 1279px) {
+  .strat-parts { order: 0; flex: none; margin: 0; }
+  .strat-parts button { padding: 0 7px; }
+  .strat-top .name-big { flex: 1 1 120px; max-width: 300px; }
+  .strat-do { gap: 6px; }
+  .strat-do .btn { padding: 0 12px; }
+}
 .name-big { flex: 1 1 200px; min-width: 140px; max-width: 340px; height: 40px; padding: 0 12px; border-radius: 12px; font-size: 17px; font-weight: 700; }
 .state { padding: 4px 10px; border-radius: 9px; font-size: 12px; font-weight: 700; background: var(--soft); color: var(--sub); }
 .state.errors { background: var(--acc-t); color: var(--acc); }
@@ -370,6 +400,8 @@ a.line:focus-visible { background: var(--soft2); outline: 2px solid var(--acc); 
 .badge.level-error { background: var(--acc); color: #fff; }
 .stat.level-error .stat-v { color: var(--acc); }
 .kpis .stat-v { font-size: 18px; }
+/* A figure with an explanation, shown when pointed at. */
+.stat[data-tip] .stat-l { width: fit-content; text-decoration: underline dotted var(--muted); text-underline-offset: 3px; }
 .diff-inputs { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
 .backend-down { max-width: 720px; margin: 40px auto; gap: 16px; }
 .down-cmd { padding: 8px 12px; border-radius: 10px; background: var(--soft); font-size: 14px; }
@@ -409,6 +441,10 @@ a.line:focus-visible { background: var(--soft2); outline: 2px solid var(--acc); 
 .scope-row.hl .scope-label, .fgroup.hl { background: var(--acc-t); }
 .cond-grid { grid-template-columns: 24px minmax(0, 1fr) 170px 64px; }
 .current-tag { margin-left: 8px; font-size: 11px; }
+.run-name .input { flex: 1 1 160px; min-width: 0; max-width: 520px; }
+.run-do { display: flex; gap: 6px; }
+/* Two by two, so that the last is not out of sight. */
+@media (max-width: 1160px) { .run-do { flex-wrap: wrap; width: 104px; } }
 .run-mark { margin-left: 8px; }
 .cmp-letter { margin-left: 4px; font-size: 11px; font-weight: 600; }
 .result-tabs { gap: 14px; }

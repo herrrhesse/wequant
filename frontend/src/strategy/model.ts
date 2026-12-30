@@ -224,16 +224,25 @@ export function factorMetric(f: FactorSpec): Metric | null {
   return parseMetric(f.expr as Form);
 }
 
+/** What 添加因子 starts with: a metric that is not a factor yet, as one twice only counts double. */
+export function nextFactor(factors: FactorSpec[]): Metric {
+  const used = new Set(factors.map((f) => factorMetric(f)).map((m) => m && metricKey(m)));
+  const first: Metric[] = [60, 20].map((n) => ({ kind: "change", n }));
+  return [...first, { kind: "volatility", n: 60 } as Metric, ...METRIC_PRESETS].find((m) => !used.has(metricKey(m))) ?? first[0]!;
+}
+
 /** A new, empty strategy (the backend fills its other defaults). */
 export function blank(): StrategySpec {
   return { universe: ["NOT", "exchange@BJ"], filters: [], factors: [], top_n: 10, backups: 0, period: "week", every: 1, weighting: "equal", pool: { index: null, boards: null, exclude_st: true, exclude_delisting: true, min_list_days: null } };
 }
 
 /** The scope a template starts with where the data does not hold all stocks of its own (partial): the first one it
- * does, in the selector's order. null: its own stays, as there is none better, or it needs none. */
+ * does, in the selector's order; where it holds none, all the stocks there are instead of an index, which it may have no
+ * member list of. null: its own stays, as there is none better, or it needs none. */
 export function scopeInstead(spec: StrategySpec, scopes: Pick<ScopeLabel, "code" | "legacy">[], partial: (code: string) => boolean): string | null {
   if (spec.pool?.stocks || !partial(spec.pool?.index ?? "all")) return null;
-  return scopes.find((s) => s.code !== "stocks" && !s.legacy && !partial(s.code))?.code ?? null;
+  const whole = scopes.find((s) => s.code !== "stocks" && !s.legacy && !partial(s.code))?.code;
+  return whole ?? (spec.pool?.index ? "all" : null);
 }
 
 const ASKS: Record<NonNullable<Reject["op"]>, string> = { gt: "大于", ge: "不低于", lt: "小于", le: "不超过", eq: "等于", between: "在" };

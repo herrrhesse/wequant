@@ -19,6 +19,7 @@ import {
   isGroup,
   metricKey,
   metricName,
+  nextFactor,
   namesIn,
   readCondition,
   uniqueName,
@@ -83,7 +84,7 @@ export function ScopeCard({ spec, edit, errors, hl, setHl, stNone, delistingNone
     );
   };
   return (
-    <section className="card" aria-label="范围">
+    <section className="card" data-section="scope" tabIndex={-1} aria-label="范围">
       <div className="card-head">
         <h2>{st.scope.title}</h2>
         <Help text={st.help.scope} />
@@ -208,10 +209,15 @@ function useNextFocus() {
     const el = [...(card.current?.querySelectorAll<HTMLElement>(to) ?? [])].pop();
     el?.focus();
     if (el instanceof HTMLInputElement) el.select();
+    // A list folded above it may have left it out of sight or under the bar that stays at the top.
+    const box = el?.getBoundingClientRect();
+    if (el && box && (box.top < BAR || box.bottom > window.innerHeight)) el.scrollIntoView({ block: "center" });
   });
   return { card, to: (to: string) => (next.current = { to, lost: false }), ifLost: (to: string) => (next.current = { to, lost: true }) };
 }
 const ADD = "[data-add]";
+/** The height, at most, of the bar with the strategy's name and buttons. */
+const BAR = 140;
 
 /* ---------- 2 · filters ---------- */
 
@@ -247,6 +253,20 @@ export function FiltersCard({ spec, edit, errors, hl, setHl }: EditorProps) {
     setAdding(null);
     ifLost(ADD);
   };
+  /** Beside the list of metrics, whose last card it is. */
+  const addFormula = (bi: number) =>
+    example && (
+      <button
+        type="button"
+        className="btn sm card-btn"
+        onClick={() => {
+          addTo(bi, null);
+          setAdding(null);
+        }}
+      >
+        {st.filters.addFormula}
+      </button>
+    );
   const addPanel = (bi: number) => (
                 <div className="add-panel" onKeyDown={(e) => e.key === "Escape" && close()}>
                   <input
@@ -317,7 +337,7 @@ export function FiltersCard({ spec, edit, errors, hl, setHl }: EditorProps) {
   const q = query.trim();
   const shown = ind.list.filter((i) => !i.legacy && (!cat || i.category === cat) && (!q || i.label.includes(q) || i.help.includes(q)));
   return (
-    <section ref={card} className="card" aria-label="筛选条件">
+    <section ref={card} className="card" data-section="filters" tabIndex={-1} aria-label="筛选条件">
       <div className="card-head">
         <h2>{st.filters.title}</h2>
         <Help text={st.help.filters} />
@@ -329,6 +349,7 @@ export function FiltersCard({ spec, edit, errors, hl, setHl }: EditorProps) {
             <button type="button" className="btn sm card-btn" data-add aria-expanded={adding === -1} onClick={() => setAdding(adding === -1 ? null : -1)}>
               {st.filters.add}
             </button>
+            {addFormula(-1)}
           </div>
           {adding === -1 && addPanel(-1)}
         </div>
@@ -407,6 +428,7 @@ export function FiltersCard({ spec, edit, errors, hl, setHl }: EditorProps) {
               <button type="button" className="btn sm card-btn" data-add aria-expanded={adding === bi} onClick={() => setAdding(adding === bi ? null : bi)}>
                 {st.filters.add}
               </button>
+              {addFormula(bi)}
             </div>
             {adding === bi && addPanel(bi)}
           </div>
@@ -556,7 +578,7 @@ export function FactorsCard({ spec, edit, errors, shares }: EditorProps & { shar
   const factorExample = useExample("factor");
   const { card, to, ifLost } = useNextFocus();
   return (
-    <section ref={card} id="loc-factors" className={`card ${errs.some((e) => e.loc.length === 1) ? "has-err" : ""}`} aria-label="排名打分">
+    <section ref={card} id="loc-factors" data-section="factors" tabIndex={-1} className={`card ${errs.some((e) => e.loc.length === 1) ? "has-err" : ""}`} aria-label="排名打分">
       <div className="card-head">
         <h2>{st.factors.title}</h2>
         <Help text={st.help.factors} />
@@ -647,8 +669,8 @@ export function FactorsCard({ spec, edit, errors, shares }: EditorProps & { shar
         data-add
         onClick={() => {
           edit((d) => {
-            const m: Metric = { kind: "change", n: 60 };
-            d.factors = [...(d.factors ?? []), { name: uniqueName(metricName(m), namesIn(d)), expr: exprOf(metricForm(m)), prefer: "high", weight: 1 }];
+            const m = nextFactor(d.factors ?? []);
+            d.factors = [...(d.factors ?? []), { name: uniqueName(metricName(m), namesIn(d)), expr: exprOf(metricForm(m)), prefer: m.kind === "volatility" ? "low" : "high", weight: 1 }];
           });
           to(".factor-row:last-child .tight :is(select, button)");
         }}
@@ -710,7 +732,7 @@ export function TradeCard({ spec, edit, errors, schedule, unread }: EditorProps 
     );
   };
   return (
-    <section className="card" aria-label="交易与仓位">
+    <section className="card" data-section="trade" tabIndex={-1} aria-label="交易与仓位">
       <div className="card-head">
         <h2>{st.trade.title}</h2>
         <Help text={st.help.trade} />
@@ -718,7 +740,7 @@ export function TradeCard({ spec, edit, errors, schedule, unread }: EditorProps 
       <div className="row">
         {field("top_n", st.trade.hold, <><NumInput aria-label={st.trade.hold} style={{ width: 60 }} value={spec.top_n ?? null} onValue={(v) => edit((d) => void (d.top_n = v))} />{st.trade.holdUnit}</>)}
         {field("backups", st.trade.backups, <><NumInput aria-label={st.trade.backups} style={{ width: 60 }} value={spec.backups ?? 0} onValue={(v) => edit((d) => void (d.backups = v ?? 0))} />{st.trade.holdUnit}</>)}
-        {field("hold_rank", st.trade.holdRank, <><NumInput aria-label={st.trade.holdRank} style={{ width: 60 }} value={spec.hold_rank ?? null} onValue={(v) => edit((d) => void (d.hold_rank = v))} />{st.trade.holdRankAfter}</>, st.trade.holdRankNote)}
+        {field("hold_rank", st.trade.holdRank, <><NumInput aria-label={st.trade.holdRank} style={{ width: 60 }} value={spec.hold_rank ?? null} onValue={(v) => edit((d) => void (d.hold_rank = v))} />{st.trade.holdRankAfter}</>, st.trade.holdRankNote(spec.top_n ?? null))}
       </div>
       {n > 0 && (
         <div className="axis" aria-hidden="true">

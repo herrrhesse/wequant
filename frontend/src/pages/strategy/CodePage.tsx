@@ -28,7 +28,8 @@ import { History } from "./History";
 import { Notes, openedNow } from "./Notes";
 import { Preview, stepName } from "./Preview";
 import { st } from "./text";
-import { LAST, useSave } from "./useSave";
+import { LAST } from "../../strategy/last";
+import { useSave } from "./useSave";
 
 /** File types the code window opens. */
 export const CODE_FILES = ".json,.txt,application/json,text/plain";

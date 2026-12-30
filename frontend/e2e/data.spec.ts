@@ -422,9 +422,9 @@ test("存储: 清理 offers what it would free and says what it removed; the arc
   const clean = card.getByRole("button", { name: /^清理可清理的部分/ });
   await expect(clean).toHaveText("清理可清理的部分（约 3.0 MB）");
   await clean.click();
-  await expect(card.getByRole("status")).toHaveText("已清理：删除 7 个文件、2 个回测存档");
+  await expect(card.getByRole("status")).toHaveText("已清理：删除 7 个文件、2 条回测记录");
   expect(cleanups).toEqual([{ dry_run: false }]);
-  const limit = card.getByLabel("回测存档上限");
+  const limit = card.getByLabel("回测记录上限");
   const keep = card.getByLabel("数据版本保留个数");
   await limit.fill("3.5");
   await limit.press("Tab");
@@ -467,7 +467,7 @@ test("存储: 清理 offers what it would free and says what it removed; the arc
 });
 
 test("存储: what is wrong in the settings is said, a line for each, until a save answers without it; typing the limit it reads as now is saved then, not otherwise", async ({ page }) => {
-  const wrong = ["settings.json 里的“later”不是设置项，没有用到；保存设置时会原样留着", "回测存档上限（runs_limit_gb）不是大于 0 的数，现在按 2 GB 算，也不清理回测存档：请重新设置上限"];
+  const wrong = ["settings.json 里的“later”不是设置项，没有用到；保存设置时会原样留着", "回测记录上限（runs_limit_gb）不是大于 0 的数，现在按 2 GB 算，也不清理回测记录：请重新设置上限"];
   let hints: string[] | undefined = wrong;
   await changed(page, "settings_show", () => ({ runs_limit_gb: 2, ...(hints && { problem_hints: hints }) }));
   const updates: unknown[] = [];
@@ -480,7 +480,7 @@ test("存储: what is wrong in the settings is said, a line for each, until a sa
   const card = region(page, "存储");
   const said = card.getByRole("note", { name: "设置的问题" });
   await expect(said.locator("span")).toHaveText(wrong);
-  const limit = card.getByLabel("回测存档上限");
+  const limit = card.getByLabel("回测记录上限");
   // Only looked at: nothing is saved.
   await limit.click();
   await limit.press("Tab");
@@ -514,20 +514,20 @@ test("存储 in the app: how far the backtests are over their limit, and what wi
   let usage: object = {};
   await changed(page, "storage_usage", () => ({ runs_limit: 2 * GB, ...usage }));
   const card = region(page, "存储");
-  const note = card.getByRole("note", { name: "回测存档的清理" });
+  const note = card.getByRole("note", { name: "回测记录的清理" });
   const says = async (now: object, text: string | null) => {
     usage = now;
     await page.goto("#/data");
     await page.reload();
-    await expect(card.getByText("回测存档", { exact: true })).toBeVisible();
+    await expect(card.getByText("回测记录", { exact: true })).toBeVisible();
     await (text === null ? expect(note).toHaveCount(0) : expect(note).toHaveText(text));
   };
   const rest = "可以提高上限、取消几条保留，或者删掉坏了的记录。";
   await says({ runs: 2 * GB, free_runs: 0 }, null);
-  await says({ runs: 2 * GB + 300 * MB, free_runs: 310 * MB }, "回测存档超过上限 300.0 MB，下次保存回测时会从最旧的删起，保留的不删。");
-  await says({ runs: 2 * GB + 300 * MB, free_runs: 299 * MB }, `回测存档超过上限 300.0 MB，下次保存回测时会从最旧的删起。保留的和读不出来的不会自动删，删完其他的还会超过；${rest}`);
-  await says({ runs: 2 * GB + 300 * MB, free_runs: 0 }, `回测存档超过上限 300.0 MB。剩下的都是保留的和读不出来的，不会自动删；${rest}`);
-  const why = "〔后端〕设置读不出来，不清理回测存档";
+  await says({ runs: 2 * GB + 300 * MB, free_runs: 310 * MB }, "回测记录超过上限 300.0 MB，下次保存回测时会从最旧的删起，保留的不删。");
+  await says({ runs: 2 * GB + 300 * MB, free_runs: 299 * MB }, `回测记录超过上限 300.0 MB，下次保存回测时会从最旧的删起。保留的和读不出来的不会自动删，删完其他的还会超过；${rest}`);
+  await says({ runs: 2 * GB + 300 * MB, free_runs: 0 }, `回测记录超过上限 300.0 MB。剩下的都是保留的和读不出来的，不会自动删；${rest}`);
+  const why = "〔后端〕设置读不出来，不清理回测记录";
   await says({ runs: 2 * GB + 300 * MB, free_runs: 0, runs_kept: why }, why);
   // Where it is among what is wrong in the settings already, it is not said again.
   await changed(page, "settings_show", () => ({ keep_versions: null, problem_hints: [why] }));
@@ -543,10 +543,10 @@ test("存储 with no number of versions to keep (null, the App): no box for a nu
   await changed(page, "storage_usage", () => ({ keep_versions: null }));
   await page.goto("#/data");
   const card = region(page, "存储");
-  await expect(card.getByLabel("回测存档上限")).toBeVisible();
+  await expect(card.getByLabel("回测记录上限")).toBeVisible();
   await expect(card.getByLabel("数据版本保留个数")).toHaveCount(0);
   await expect(card).not.toContainText("数据版本保留个数");
-  await expect(card).toContainText("自动删除最旧的未保留存档；保留的存档不会被自动删除。");
+  await expect(card).toContainText("自动删除最旧的、没有点“保留”的记录；保留的记录不会被自动删除。");
   await expect(page.getByRole("main")).not.toContainText(/null|最近\s*—?\s*个版本/);
 });
 
@@ -568,11 +568,11 @@ test("存储: what the button offers to free is asked again after a cleanup, and
   const clean = card.getByRole("button", { name: /^清理可清理的部分/ });
   await expect(clean).toHaveText("清理可清理的部分（约 3.0 MB）");
   await clean.click();
-  await expect(card.getByRole("status")).toHaveText("已清理：删除 4 个文件、0 个回测存档");
+  await expect(card.getByRole("status")).toHaveText("已清理：删除 4 个文件、0 条回测记录");
   await expect(clean).toHaveText("清理可清理的部分（约 0 KB）");
   await expect(clean).toBeDisabled();
-  await card.getByLabel("回测存档上限").fill("1");
-  await card.getByLabel("回测存档上限").press("Enter");
+  await card.getByLabel("回测记录上限").fill("1");
+  await card.getByLabel("回测记录上限").press("Enter");
   await expect(clean).toHaveText("清理可清理的部分（约 5.0 MB）");
   await expect(clean).toBeEnabled();
 });
@@ -690,7 +690,7 @@ test.describe("存储 refused", () => {
     const saving = "另一个程序正在保存设置，请再试一次；设置没有改动";
     const card = region(page, "存储");
     const versions = region(page, "版本历史");
-    const limit = card.getByLabel("回测存档上限");
+    const limit = card.getByLabel("回测记录上限");
     await page.route("**/api/settings_show", refuse(422, "no_access", closed));
     // Said to be pinned, all the same.
     await changed(page, "data_status", (b) => ({ version_list: (b.version_list as object[]).map((v) => ({ ...v, pinned: true })) }));
@@ -701,7 +701,7 @@ test.describe("存储 refused", () => {
     // How versions are kept is not known then: nothing is said of it, and there is no button for it.
     await expect(versions.getByRole("button", { name: "导出" }).first()).toBeVisible();
     await expect(versions).not.toContainText("固定");
-    await expect(card).toContainText("保留的存档不会被自动删除。");
+    await expect(card).toContainText("保留的记录不会被自动删除。");
     await expect(card).not.toContainText("固定");
     await expect(limit).toHaveCount(0);
     await page.unroute("**/api/settings_show");

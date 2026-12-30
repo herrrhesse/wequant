@@ -83,7 +83,7 @@ export function Trades({ run, name }: { run: RunDetail; name: string }) {
           <Tile name="赚的，平均每笔" value={pct(closed.mean_gain_rate, 1, true)} note={closed.wins > 0 ? `${yuan(closed.mean_gain)} 元` : "没有赚的"} of={closed.mean_gain} />
           <Tile name="亏的，平均每笔" value={pct(closed.mean_loss_rate, 1, true)} note={closed.losses > 0 ? `${yuan(closed.mean_loss)} 元` : "没有亏的"} of={closed.mean_loss} />
           <Tile name="平均持有" value={`${fixed(closed.mean_days, 1)} 天`} note="交易日，只算已清仓的" help={HELP.meanDays} />
-          <Tile name="已清仓的盈亏" value={yuan(closed.profit)} note="元" of={closed.profit} />
+          <Tile name="已清仓的盈亏" value={yuan(closed.profit)} note={`元，${closed.trades} 笔`} of={closed.profit} />
           <Tile name="还持有的浮动盈亏" value={held.count > 0 ? yuan(held.profit) : NONE} note={held.count > 0 ? `元，${held.count} 笔` : "没有还持有的"} of={held.count > 0 ? held.profit : null} />
         </div>
       )}

@@ -189,7 +189,7 @@ test("runs older than those read: a strategy without one among them is not said 
   const result = page.getByRole("region", { name: "回测结果" });
   await expect(result).toContainText(`${said()}，设好日期和资金后点开始回测。`);
   await expect(page.locator("main")).not.toContainText(/还没有?回测过/);
-  await expect(page.getByRole("region", { name: "运行记录" }).getByRole("button", { name: `最近 ${read} 条（共 ${read + 1} 条）` })).toBeVisible();
+  await expect(page.getByRole("region", { name: "回测记录" }).getByRole("button", { name: `最近 ${read} 条（共 ${read + 1} 条）` })).toBeVisible();
   expect(asked.every((r) => (r as { limit: number }).limit === 500)).toBe(true);
   // Its result, opened by a link: the form chooses the strategy that made it, not the newest run's.
   await page.goto(`#/backtest?run=${run}`);
@@ -268,7 +268,7 @@ test("a stock search that fails says 搜索失败, never that no stock matches: 
   await failed(pool.getByRole("searchbox", { name: "添加股票" }));
   await pool.getByRole("button", { name: "关闭" }).click();
   await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();
-  await page.getByRole("button", { name: /自定义公式/ }).click();
+  await page.getByRole("button", { name: /^公式条件/ }).click();
   await page.getByRole("button", { name: "展开编辑、帮助和试算" }).click();
   await failed(page.getByRole("dialog").getByRole("searchbox", { name: "试算的股票" }));
 });

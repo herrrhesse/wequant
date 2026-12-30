@@ -66,6 +66,28 @@ fn text(arg: &Arg, floor: u8) -> Result<String, &'static str> {
     }
 }
 
+/// The numbers that format_formula writes, in its order: each argument with its place in every operator around it, from
+/// expr's own on.
+pub fn written_numbers(expr: &Expr) -> Vec<(Vec<usize>, &Arg)> {
+    if name_of(expr).is_some() {
+        return Vec::new(); // the number is part of what the name reads
+    }
+    let is_sign = matches!(expr.node(), Node::Op { name: "SUB", args, .. }
+        if matches!(args.as_slice(), [Arg::Float(zero), Arg::Expr(_)] if *zero == 0.0));
+    let mut found = Vec::new();
+    for (k, arg) in expr.args().iter().enumerate().skip(usize::from(is_sign)) {
+        match arg {
+            Arg::Expr(inner) => {
+                let inner = written_numbers(inner).into_iter();
+                found.extend(inner.map(|(at, number)| ([vec![k], at].concat(), number)));
+            }
+            Arg::Int(_) | Arg::Float(_) => found.push((vec![k], arg)),
+            Arg::Empty => {}
+        }
+    }
+    found
+}
+
 /// A float as the formula writes it: an integer below 1e15 without its point, else repr.
 fn number(x: f64) -> String {
     if x.fract() == 0.0 && x.abs() < 1e15 {
