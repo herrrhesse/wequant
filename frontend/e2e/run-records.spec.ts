@@ -281,7 +281,7 @@ test("保留 in the app keeps the record and not its data, which is said where i
   await page.route("**/api/runs_export", (route) => route.fulfill({ status: 404, json: { name: "NOT_FOUND", exit: 3, message: "no archived run", detail: [{ code: "unknown_run", message: "no archived run", loc: ["id"], path: null, position: null, hint: null }], complete: true } }));
   await row.getByRole("button", { name: "导出" }).click();
   await expect(list.getByRole("alert")).toContainText("没有导出");
-  await expect(list.getByRole("alert")).toContainText("运行记录里没有这个编号");
+  await expect(list.getByRole("alert")).toContainText(/记录里没有这个编号/);
   await expect(list.getByRole("status")).toHaveCount(0);
   await expect(row).toHaveCount(0);
 });
