@@ -111,6 +111,13 @@ struct Metrics {
     metrics: IndexMap<String, MetricOut>,
 }
 
+/// The metrics of metrics.json, as the answers take them.
+pub fn metrics_out(json: &str) -> IndexMap<String, MetricOut> {
+    let form = pyjson::form(&pyjson::loads(json).expect("the metrics are JSON"));
+    let read: Result<Metrics, serde::de::value::Error> = Metrics::deserialize(of_form(&form));
+    read.expect("each metric has a value, or why it has none").metrics
+}
+
 /// What a list shows of a run.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Summary {

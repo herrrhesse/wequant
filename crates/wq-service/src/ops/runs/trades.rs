@@ -51,7 +51,7 @@ impl Traded {
 
     fn closed(&self) -> TradeStats {
         let closed: Vec<&Trade> = self.all().filter(|trade| trade.sale.is_some()).collect();
-        stats(&closed)
+        stats(&Tally::of(&closed))
     }
 
     fn by_exit(&self) -> Vec<TradesOfExit> {
@@ -63,7 +63,7 @@ impl Traded {
         }
         let of = |(exit, trades): (TradeExit, Vec<&Trade>)| TradesOfExit {
             exit,
-            stats: stats(&trades),
+            stats: stats(&Tally::of(&trades)),
         };
         exits.into_iter().map(of).collect()
     }
@@ -150,8 +150,7 @@ fn compare(sort: TradeSort, a: &Trade, b: &Trade) -> Ordering {
     }
 }
 
-fn stats(trades: &[&Trade]) -> TradeStats {
-    let tally = Tally::of(trades);
+pub fn stats(tally: &Tally) -> TradeStats {
     TradeStats {
         trades: tally.trades as i64,
         wins: tally.wins as i64,

@@ -24,8 +24,10 @@ pub use form::{Date, FORMULA, Int, Source, Sourced, identity};
 pub use frames::{Detail, Pick, SellReason, decided, detail, picks};
 pub use funnel::{FunnelRow, Reject, funnel, rejects};
 pub use schedule::{decision_rows, upcoming};
-pub use section::{Evaluated, Named, Percentiles, Section, cross_section, percentiles, py_sum, weight_shares};
-pub use select::{SelectError, Way, select};
+pub use section::{
+    Evaluated, Named, Percentiles, Section, cross_section, percentiles, py_sum, section_by, weight_shares,
+};
+pub use select::{Plan, SelectError, Way, select};
 pub use strategy::{
     Condition, Factor, Filter, Group, MODES, PERIODS, PREFERS, Pool, SELL_MODES, SH_SZ, STRATEGY_VERSION, Sell, Step,
     Stocks, Strategy, WEIGHTINGS,

@@ -24,9 +24,10 @@ pub(super) const KEPT: usize = 50;
 /// The kinds that give way, with what they do in the sentence of the stage giving_way.
 const GIVE_WAY: [(&str, &str); 2] = [("data_backfill", "补"), ("data_extend", "扩大")];
 /// The kinds they give way to: each takes minutes at most, and history hours.
-const GO_FIRST: [(&str, &str); 3] = [
+const GO_FIRST: [(&str, &str); 4] = [
     ("data_update", "更新到今天"),
     ("backtest", "回测"),
+    ("backtest_sweep", "试几组参数"),
     ("runs_rerun", "重新回测"),
 ];
 /// How often, and how long apart, the lock is tried.
