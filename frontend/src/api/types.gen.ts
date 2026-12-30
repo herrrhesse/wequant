@@ -7258,8 +7258,8 @@ export interface TradeRow {
  */
 export interface TradesOfExit {
   /**
-   * What ended a trade: a rebalance that no longer chose the stock, the sell rule that hit, the market condition that was
-   * not met, the rule for delistings, or unrecorded where the run has no decision that explains the sale.
+   * What ended a trade: a rebalance that no longer chose the stock, the sell rule that hit, the market condition that
+   * was not met, the rule for delistings, or unrecorded where the run has no decision that explains the sale.
    */
   exit:
     | "rebalance"

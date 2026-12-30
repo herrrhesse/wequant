@@ -196,8 +196,8 @@ pub fn index_close(store: &Store, code: &str, rows: Range<usize>) -> Result<Vec<
     index_field(store, code, rows, "close")
 }
 
-/// A field of an index's bars on each day of rows, NaN where it has no bar: a price in points, the volume and the amount
-/// as they are stored.
+/// A field of an index's bars on each day of rows, NaN where it has no bar: a price in points, the volume and the
+/// amount as they are stored.
 pub fn index_field(store: &Store, code: &str, rows: Range<usize>, field: &str) -> Result<Vec<f64>> {
     let calendar = store.calendar();
     check_rows(&rows, calendar.len())?;
