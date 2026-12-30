@@ -8,6 +8,7 @@ import { useAppBackend } from "../../api/app";
 import { current, newest, useJobs, useJustEnded, useOwnJob } from "../../api/jobs";
 import { jobView } from "../../api/jobstate";
 import type { OrderRow, PeriodRow, RunDetail } from "../../api/types.gen";
+import { MarketNote } from "../../components/MarketNote";
 import { Problem, ReadFailed } from "../../components/Problem";
 import { Card } from "../../components/Card";
 import { Command } from "../../components/Command";
@@ -521,6 +522,7 @@ export function Day({ run, day, onPick }: { run: RunDetail; day: string | null; 
             {r.dayEquity(yuan(q.data.equity), yuan(q.data.cash))}
             {!q.data.decision_day && ` · ${r.dayNotDecision}`}
           </span>
+          <MarketNote of={q.data} />
           <div className="row2">
             <div>
               <h3 className="sub-h">{r.dayPositions}</h3>

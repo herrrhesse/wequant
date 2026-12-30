@@ -309,6 +309,7 @@ export const problem = {
     settings_show: "设置读不出来",
     settings_update: "没有保存设置",
     formula_trial: "没有试算",
+    screen: "没有选股",
     jobs_start: "没有开始",
     jobs_cancel: "没有停下",
     jobs_result: "任务做完了，结果读不出来",

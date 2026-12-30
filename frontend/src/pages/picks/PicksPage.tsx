@@ -11,6 +11,7 @@ import { fromPool, PoolPicker } from "../strategy/PoolPicker";
 import type { ScreenResult, ScreenRow, StrategySpec } from "../../api/types.gen";
 import { Command } from "../../components/Command";
 import { ExportTable } from "../../components/ExportTable";
+import { MarketNote, ofMarketDay } from "../../components/MarketNote";
 import { TooFew } from "../../components/TooFew";
 import { VirtualTable } from "../../components/VirtualTable";
 import { Problem, ReadFailed } from "../../components/Problem";
@@ -94,7 +95,7 @@ export function PicksPage({ route }: { route: PicksRoute }) {
   const save = useCallMutation("strategy_save", ["strategy_list"]);
   const r = screen.data;
   // That nothing was picked is said where the picks would be, with what to do.
-  const warnings = (r?.warnings ?? []).filter((w) => w.code !== "no_picks");
+  const warnings = (r?.warnings ?? []).filter((w) => w.code !== "no_picks" && !ofMarketDay(w));
   const name = variant ? `${baseName}（变体）` : baseName;
 
   const go = (opts: { id?: string | null; draft?: boolean; date?: string | null }) => {
@@ -254,6 +255,7 @@ export function PicksPage({ route }: { route: PicksRoute }) {
           ))}
         </div>
       )}
+      <MarketNote of={r} />
       {r?.holdings && <Holdings h={r.holdings} date={r.date} pick={setCode} name={name} />}
       {r && (
         <div className={`picks-layout ${screen.isFetching ? "pending" : ""}`}>

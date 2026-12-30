@@ -28,6 +28,7 @@ import { Archived } from "./Archived";
 import { FactorsCard, FiltersCard, ScopeCard, TradeCard } from "./Editor";
 import { ErrPlaces, OtherErrors, type Err } from "./ErrText";
 import { History, OlderVersions, refusalOf } from "./History";
+import { MarketCard } from "./MarketCard";
 import { MyStrategies } from "./MyStrategies";
 import { Notes, openedNow } from "./Notes";
 import { draftGeneration, leftOver, NewStrategy, startCodeDraft } from "./NewStrategy";
@@ -522,6 +523,7 @@ function Editor({ origin, savedSpec, opened, instead }: { origin: Origin | null;
           <FactorsCard {...props} shares={check.data?.weight_shares ?? null} />
           <TradeCard {...props} schedule={schedule.data ?? null} unread={<ReadFailedLine of={[schedule]} what="接下来的调仓日" />} />
           <SellCard {...props} />
+          <MarketCard {...props} />
         </div>
         {narrow ? (
           <aside className={`drawer ${drawer ? "open" : ""}`} aria-label={st.preview.title}>

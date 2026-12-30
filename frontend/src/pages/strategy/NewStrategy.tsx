@@ -5,7 +5,7 @@ import { useCall } from "../../api/client";
 import type { ImportPreview, StrategySpec } from "../../api/types.gen";
 import { Problem } from "../../components/Problem";
 import { StatusBar } from "../../components/StatusBar";
-import { useCovers, useScopes } from "../../components/IndexSeg";
+import { indexName, useCovers, useScopes } from "../../components/IndexSeg";
 import { href } from "../../router";
 import { boxes, scopeInstead } from "../../strategy/model";
 import { st } from "./text";
@@ -63,12 +63,14 @@ export function facts(s: StrategySpec, scopeName: (code: string | null) => strin
   const factors = (s.factors ?? []).filter((f) => f.enabled !== false).map((f) => (f.prefer === "low" ? `${f.name}（越小越好）` : f.name));
   const every = s.every ?? 1;
   const period = st.trade.periods[s.period ?? "week"];
+  const { market } = s;
   return [
     `范围：${s.pool?.stocks ? "自定义名单" : scopeName(s.pool?.index ?? null)}`,
     conds ? `筛选条件 ${conds} 条` : "不设筛选条件",
     factors.length ? `打分：${factors.join("、")}` : "没有打分因子",
     s.top_n ? `持有 ${s.top_n} 只` : "持有全部",
     `每${every > 1 ? ` ${every} ` : ""}${period}调仓`,
+    ...(market && market.enabled !== false ? [`大盘条件：看${indexName(market.index)}，不满足时${st.market.actions[market.otherwise ?? "no_buys"]}`] : []),
   ];
 }
 
