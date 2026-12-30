@@ -71,16 +71,19 @@ pub fn several(
             ground,
             market: &market,
             asked: &asked,
-            is_alone: alike.len() == 1,
-            room: TOGETHER.saturating_sub(shared(&found)),
             report,
         };
-        for some in sets.together(alike) {
-            let mut of = |&at: &usize| found.remove_entry(&at).expect("evaluated");
-            let some: Vec<(Vec<usize>, Values)> = (some.into_iter())
-                .map(|alike| (alike.clone(), alike.iter().map(&mut of).collect()))
-                .collect();
-            let some = some.into_par_iter().map(|(alike, found)| sets.play(&alike, found));
+        let mut left = alike;
+        while !left.is_empty() {
+            let room = TOGETHER.saturating_sub(shared(&found)); // grows, as what the played ones had is freed
+            let mut with_values = |alike: Vec<usize>| {
+                let values: Values = alike.iter().filter_map(|at| found.remove_entry(at)).collect();
+                (alike, values)
+            };
+            let some: Vec<_> = left.drain(..sets.fit(&left, room)).map(&mut with_values).collect();
+            let is_last = left.is_empty() && some.len() == 1;
+            let play = |(alike, found): (Vec<usize>, Values)| sets.play(&alike, found, room, is_last);
+            let some = some.into_par_iter().map(play);
             played.extend(some.collect::<Result<Vec<Played>, _>>()?.into_iter().flatten());
         }
     }
@@ -149,10 +152,6 @@ struct Sets<'r> {
     ground: &'r Ground<'r>,
     market: &'r Market<'r>,
     asked: &'r [Asked<'r>],
-    /// All of them have one Section.
-    is_alone: bool,
-    /// Bytes for the Sections and runs at a time, beside what was evaluated.
-    room: usize,
     report: Report<'r>,
 }
 
@@ -162,24 +161,20 @@ impl Sets<'_> {
         self.asked[places[0]].decisions.len() * self.market.stocks()
     }
 
-    /// alike, in as many parts as leave each part's Sections and runs room in memory at the same time.
-    fn together(&self, alike: Vec<Vec<usize>>) -> Vec<Vec<Vec<usize>>> {
-        let mut parts: Vec<Vec<Vec<usize>>> = Vec::new();
-        let mut left = 0;
-        for places in alike {
-            let takes = self.cells(&places) * (SECTION + RUN * places.len());
-            if parts.is_empty() || takes > left {
-                parts.push(Vec::new());
-                left = self.room;
-            }
-            left = left.saturating_sub(takes);
-            parts.last_mut().expect("just made").push(places);
-        }
-        parts
+    /// How many of the first groups have room for their Sections and runs at the same time; one always.
+    fn fit(&self, alike: &[Vec<usize>], room: usize) -> usize {
+        let takes = |places: &Vec<usize>| self.cells(places) * (SECTION + RUN * places.len());
+        let mut taken = 0;
+        let fits = alike.iter().take_while(|places| {
+            taken += takes(places);
+            taken <= room
+        });
+        fits.count().max(1)
     }
 
-    /// Plays those at some places, which have one Section, by what was evaluated for them.
-    fn play(&self, places: &[usize], mut found: Values) -> Result<Played, NotPlayed> {
+    /// Plays those at some places, which have one Section, by what was evaluated for them. room: bytes for Sections and
+    /// runs beside those values; is_last: nobody else reads the values, so what is freed of them is room too.
+    fn play(&self, places: &[usize], mut found: Values, room: usize, is_last: bool) -> Result<Played, NotPlayed> {
         let first = places[0];
         let mut signals = found[&first].iter().cloned();
         let (asked, ground) = (&self.asked[first], self.ground);
@@ -197,9 +192,9 @@ impl Sets<'_> {
             let formulas = self.asked[at].formulas.iter().flatten().count();
             values.drain(..values.len() - formulas); // the Section has what is read of the others
         }
-        let freed = if self.is_alone { before - shared(&found) } else { 0 };
+        let freed = if is_last { before - shared(&found) } else { 0 };
         let cells = self.cells(places);
-        let runs = (self.room + freed).saturating_sub(SECTION * cells) / (RUN * cells).max(1);
+        let runs = (room + freed).saturating_sub(SECTION * cells) / (RUN * cells).max(1);
         let play = |&at: &usize| match self.brief(at, &section, &found[&at]) {
             Err(NotPlayed::Cancelled) => Err(NotPlayed::Cancelled),
             brief => Ok((at, brief)),

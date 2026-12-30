@@ -399,11 +399,11 @@ fn the_settings_only_python_uses_are_null_or_empty() {
 /// One Chinese sentence for each problem, in their order; no field where there is none.
 #[test]
 fn every_problem_of_the_settings_is_said_in_chinese_too() {
-    let small = "回测存档上限（runs_limit_gb）不是大于 0 的数，现在按 2 GB 算，也不清理回测存档：请重新设置上限";
-    let large = "回测存档上限（runs_limit_gb）太大了，现在按 2 GB 算，也不清理回测存档：请重新设置上限";
-    let pinned = "保留的回测存档（pinned_runs）写得不对，现在当作一个都没有保留，也不清理回测存档；原来写的内容还在 settings.json 里";
+    let small = "回测记录上限（runs_limit_gb）不是大于 0 的数，现在按 2 GB 算，也不清理回测记录：请重新设置上限";
+    let large = "回测记录上限（runs_limit_gb）太大了，现在按 2 GB 算，也不清理回测记录：请重新设置上限";
+    let pinned = "保留的回测记录（pinned_runs）写得不对，现在当作一个都没有保留，也不清理回测记录；原来写的内容还在 settings.json 里";
     let later = "settings.json 里的“later”不是设置项，没有用到；保存设置时会原样留着";
-    let damaged = "settings.json 读不出来，现在每一项都按默认值，也不清理回测存档；下次保存设置时，原来的文件会改名保留，上限和保留的回测存档都要重新设置";
+    let damaged = "settings.json 读不出来，现在每一项都按默认值，也不清理回测记录；下次保存设置时，原来的文件会改名保留，上限和保留的回测记录都要重新设置";
     let home = common::folder("storage-hints");
     for (text, expected) in [
         ("{}", &[][..]),

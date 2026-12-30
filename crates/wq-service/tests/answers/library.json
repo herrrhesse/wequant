@@ -8,7 +8,7 @@
 {"ask": ["write","settings.json","{\"runs_limit_gb\": 5, \"pinned_"],
  "answer": null},
 {"ask": ["settings_show",{}],
- "answer": {"keep_versions":null,"pinned_runs":[],"pinned_versions":[],"problem_hints":["settings.json 读不出来，现在每一项都按默认值，也不清理回测存档；下次保存设置时，原来的文件会改名保留，上限和保留的回测存档都要重新设置"],"problems":["settings.json is not JSON (Unterminated string starting at: line 1 column 22 (char 21)); every setting reads as its default"],"runs_limit_gb":2.0,"version_in_use":null}},
+ "answer": {"keep_versions":null,"pinned_runs":[],"pinned_versions":[],"problem_hints":["settings.json 读不出来，现在每一项都按默认值，也不清理回测记录；下次保存设置时，原来的文件会改名保留，上限和保留的回测记录都要重新设置"],"problems":["settings.json is not JSON (Unterminated string starting at: line 1 column 22 (char 21)); every setting reads as its default"],"runs_limit_gb":2.0,"version_in_use":null}},
 {"ask": ["settings_update",{"runs_limit_gb":4}],
  "answer": {"keep_versions":null,"pinned_runs":[],"pinned_versions":[],"problems":[],"runs_limit_gb":4.0,"version_in_use":null}},
 {"ask": ["files","."],
