@@ -9,17 +9,18 @@ interface Props {
   name: (string | null | undefined)[];
   /** Every row, not only those drawn. */
   table?: () => Table;
-  /** A table the backend writes itself; answers how many rows. */
-  write?: () => Promise<number>;
+  /** A table the backend writes itself, under this file name; answers how many rows. */
+  write?: (file: string) => Promise<{ rows: number }>;
   title?: string;
 }
 
 export function ExportTable({ name, table, write, title = "存成 CSV 文件，Excel 能直接打开" }: Props) {
   const [state, setState] = useState<{ busy?: boolean; rows?: number; error?: unknown }>({});
   const save = async () => {
-    if (!table) return write!();
+    const file = csvName(...name);
+    if (!table) return (await write!(file)).rows;
     const made = table();
-    await saveText(csvName(...name), csv(made));
+    await saveText(file, csv(made));
     return made.rows.length;
   };
   const go = () => {

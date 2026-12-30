@@ -16,6 +16,7 @@ import { noVersionName } from "../../runs/records";
 import { useUi } from "../../ui";
 import { runNote, type RunNote } from "../../runs/notes";
 import { hundred } from "../../table/csv";
+import { exportFile } from "../../api/files";
 import { ExportTable } from "../../components/ExportTable";
 import { useKept } from "../../kept";
 import { useLabels } from "../../labels";
@@ -125,8 +126,8 @@ export function ResultView({ id, day, nameOf, onAgain }: { id: string; day: stri
         </div>
         <div role="tabpanel" className="col">
           {tab === "periods" && <Periods run={run} look={ui.look} conv={ui.conv} name={nameOf(run)} />}
-          {tab === "holdings" && <Holdings run={run} />}
-          {tab === "orders" && <Orders run={run} />}
+          {tab === "holdings" && <Holdings run={run} name={nameOf(run)} />}
+          {tab === "orders" && <Orders run={run} name={nameOf(run)} />}
           {tab === "risks" && (
             <>
               <section className="card inset" aria-label="提示">
@@ -183,7 +184,7 @@ function WhatHappened({ run }: { run: RunDetail }) {
   );
 }
 
-function Holdings({ run }: { run: RunDetail }) {
+function Holdings({ run, name }: { run: RunDetail; name: string }) {
   const ui = useUi();
   const option = useMemo(() => {
     const ink = cssVar("--muted");
@@ -210,6 +211,11 @@ function Holdings({ run }: { run: RunDetail }) {
     <section className="card" aria-label="持仓数与仓位">
       <div className="card-head">
         <h2>持仓数与仓位</h2>
+        <ExportTable
+          name={[name, "每日持仓", run.start, run.end]}
+          title="每天收盘时持有的每只股票，存成 CSV 文件，Excel 能直接打开"
+          write={(file) => exportFile("runs_table_export", { id: run.id, table: "positions" }, file)}
+        />
       </div>
       <EChart option={option} height={200} look={ui.look} label="持仓数与仓位" />
     </section>

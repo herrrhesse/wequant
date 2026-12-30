@@ -73,6 +73,14 @@ export function PicksPage({ route }: { route: PicksRoute }) {
   const [tweak, setTweak] = useState(false);
   const [custom, setCustom] = useState(false);
   const [date, setDate] = useState(route.date ?? "");
+  // Back or forward to another strategy or day: the form says that one, without what was changed for the last.
+  const at = [route.id, route.draft, route.n, route.date].join();
+  const [shown, setShown] = useState(at);
+  if (shown !== at) {
+    setShown(at);
+    setDate(route.date ?? "");
+    setVariant(null);
+  }
   const [step, setStep] = useKept<string | null>("step", null);
   const [code, setCode] = useKept<string | null>("code", null);
   const spec = variant ?? base;

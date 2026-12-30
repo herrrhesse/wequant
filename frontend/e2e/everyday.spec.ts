@@ -70,6 +70,13 @@ test("the picks as a table: every stock with a score, in full; back from a stock
   await expect(page).toHaveURL(/#\/stock\//);
   await page.goBack();
   await expect.poll(() => list.evaluate((e) => e.scrollTop)).toBe(600);
+  // Another day, and back: the form says the day whose picks are shown.
+  const day = page.getByLabel("决策日");
+  await day.fill("2025-06-03");
+  await page.getByRole("button", { name: "选股", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "漏斗 · 2025-06-03" })).toBeVisible();
+  await page.goBack();
+  await expect(day).toHaveValue("2025-12-31");
 });
 
 test("a backtest with too little money says that nothing was bought and why; the tab chosen is kept while a stock is looked at", async ({ page, app }) => {
@@ -80,6 +87,9 @@ test("a backtest with too little money says that nothing was bought and why; the
   await expect(start).toBeDisabled();
   await expect(page.getByRole("note", { name: "初始资金不对" })).toHaveText("初始资金要填一个大于 0 的数，例如 1000000。");
   await cash.fill("1,000");
+  await page.getByLabel("开始日").fill("2020-01-01");
+  await page.getByLabel("结束日").fill("2030-01-01");
+  await expect(page.getByRole("note", { name: "数据的日期" })).toHaveText("本地数据从 2023-01-02 开始，回测也从这一天开始。本地数据到 2025-12-31，回测也到这一天为止。");
   await start.click();
   const note = page.getByRole("note", { name: "这次回测要注意" });
   await expect(note).toHaveText(/^下了 [\d,]+ 单，一单也没有成交，一直是现金。最多的原因是“不足一手”。初始资金是 1,000 元，分到每只股票上不够买一手。$/, { timeout: 60_000 });
@@ -89,6 +99,10 @@ test("a backtest with too little money says that nothing was bought and why; the
   expect(daily.lines[1]).toMatch(/^2023-01-02,1,1,0,0,1000,1000,0,0,0,0$/);
   await page.getByRole("tab", { name: "订单" }).click();
   await page.getByRole("button", { name: "只看被拒" }).click();
+  const orders = await exported(page, page.getByRole("tabpanel"));
+  expect(orders.name).toMatch(/-orders\.csv$/); // the backend's in a browser; the App suggests one of the page's
+  expect(orders.lines[0]).toMatch(/^成交日,代码,名称,方向,状态,[^,]+,成交股数,/);
+  expect(orders.lines[1]).toMatch(/^2023-[\d-]+,\d{6}\.S[HZ],演示\d+,买,未成交,\d+,0,.*,不足一手$/);
   await page.locator(".vtbl tbody tr.clickable").first().click();
   await expect(page).toHaveURL(/#\/stock\//);
   await page.goBack();

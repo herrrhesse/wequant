@@ -121,11 +121,18 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
   const last = calendar.data?.last ?? "";
   const from = start || first;
   const to = end || last;
+  // The backend ends with the data by itself; a start before them it refuses, so it is asked from their first day on.
+  const outside =
+    !first || !last || from > to
+      ? ""
+      : from > last || to < first
+        ? `本地数据是 ${first} 至 ${last}，选的日期里一天也没有。`
+        : [from < first && `本地数据从 ${first} 开始，回测也从这一天开始。`, to > last && `本地数据到 ${last}，回测也到这一天为止。`].filter(Boolean).join("");
   const subject = chosen === "__draft" ? (draft && !gap ? { strategy: draft.spec } : null) : chosen ? { saved: { id: chosen } } : null;
   // 1,000,000 is as good as 1000000.
   const money = cash.trim() ? Number(cash.replace(/[,，\s]/g, "")) : Number.NaN;
   const paid = Number.isFinite(money) && money > 0;
-  const request: BacktestRequest | null = subject && from && to && paid ? { ...subject, start: from, end: to, cash: money, execution, data, benchmark: benchmark || null, save: true } : null;
+  const request: BacktestRequest | null = subject && from && to && paid ? { ...subject, start: from < first && first <= to ? first : from, end: to, cash: money, execution, data, benchmark: benchmark || null, save: true } : null;
   const command = commandOf("backtest", request);
   const ex = <K extends keyof ExecutionSpec>(k: K, v: ExecutionSpec[K]) => setExecution({ ...execution, [k]: v });
   // A number field as typed: "0." stays while typing (Number("0.") is 0, which rewrote the field), and an emptied
@@ -198,6 +205,11 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
           开始回测
         </button>
       </div>
+      {outside && (
+        <span className="small sub" role="note" aria-label="数据的日期">
+          {outside}
+        </span>
+      )}
       {!paid && (
         <span className="small warn-text" role="note" aria-label="初始资金不对">
           初始资金要填一个大于 0 的数，例如 1000000。
