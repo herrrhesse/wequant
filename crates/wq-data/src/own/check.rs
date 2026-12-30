@@ -71,6 +71,7 @@ pub struct Lacks {
     /// A factor on every day.
     pub factor: usize,
     pub st: usize,
+    pub turn: usize,
     pub name: usize,
     pub list_date: usize,
     /// The days between a stock's first bar and its last one without a row, and of how many stocks.
@@ -155,6 +156,7 @@ struct Seen {
     days: Days,
     bars: Option<(i32, i32)>,
     st: bool,
+    turn: bool,
     factor: bool,
     /// The bars without a factor, and the first of them.
     without: Problem,
@@ -256,6 +258,7 @@ impl Check {
         let (first, last) = seen.bars.unwrap_or((row.day, row.day));
         seen.bars = Some((first.min(row.day), last.max(row.day)));
         traded.add(row.day);
+        seen.turn |= !bar.turn.is_nan();
         if row.factor.is_none() {
             seen.without.rows += 1;
             if seen.without.examples.len() < EXAMPLES {
@@ -293,6 +296,7 @@ impl Check {
             lacks.rows += without;
             lacks.with_rows_lacking += usize::from(without > 0);
             lacks.st += usize::from(!seen.st);
+            lacks.turn += usize::from(!seen.turn);
             lacks.factor += usize::from(!seen.factor);
             lacks.beijing += usize::from(is_beijing(&stock.to_string()));
             let listed = self.listed.get(&stock);
@@ -323,6 +327,7 @@ impl Check {
             "factor",
             "st",
             "tradestatus",
+            "turn",
             "name",
             "list_date",
             "delist_date",

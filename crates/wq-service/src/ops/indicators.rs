@@ -1,8 +1,8 @@
 //! expr indicators (wequant/service/indicators.py): every indicator a condition or a factor can use, in Chinese, with
-//! the days the data has for it: the panel fields of the expressions' vocabulary, the planned ones, and the common
-//! indicators built from them.
+//! the days the data has for it: the panel fields of the expressions' vocabulary, and the common indicators built from
+//! them.
 
-use wq_core::expr::vocab::{self, FAMILIES, FIELDS, PLANNED, stored_as};
+use wq_core::expr::vocab::{self, FAMILIES, FIELDS, stored_as};
 use wq_core::expr::{Expr, Kind, lookback};
 use wq_store::scope::LEGACY;
 use wq_store::{Store, views};
@@ -225,17 +225,17 @@ const TEXTS: [(&str, &str, Unit, Category, &str); 36] = [
     (
         "turn",
         "换手率",
-        Unit::Fraction,
+        Unit::Percent,
         Category::Volume,
-        "当天成交量占流通股本的比例",
+        "当天的换手率，按流通股本算，单位是 %，5 就是 5%，和公式里的 HSL 一样。JSON 里也是百分数，不像涨跌幅那样写成小数（0.05）。没有数据的日子不算 0，条件不成立",
     ),
 ];
 
-/// Why each planned field is unavailable.
-const PLANNED_TEXT: [(&str, &str); 1] = [("turn", "换手率还不能用在条件和公式里，以后的版本会加上")];
+/// Why a version without any turnover rate does not offer it.
+const NO_TURNOVER: &str = "这份数据没有换手率：自己的数据要有 turn 这一列；从 BaoStock 更新的日子会有";
 
 /// Empty until the BaoStock merge (S2.4b) fills daily_status.
-const NEEDS_MERGE: [&str; 3] = ["st", "st_known", "turn"];
+const NEEDS_MERGE: [&str; 2] = ["st", "st_known"];
 
 /// An indicator built from the fields: id, Chinese name, unit, category, one sentence and its form in JSON.
 type Derived = (String, String, Unit, Category, String, String);
@@ -299,10 +299,12 @@ fn derived() -> Vec<Derived> {
 /// The first and the last day of something, if it has any.
 type Span = Option<(i32, i32)>;
 
-/// The days a version has: of its bars, its daily_status rows and each index's members, and its trading days.
+/// The days a version has: of its bars, its turnover rates, its daily_status rows and each index's members, and its
+/// trading days.
 #[derive(Default)]
 struct Spans {
     bars: Span,
+    turnover: Span,
     daily_status: Span,
     members: Vec<(&'static str, Span)>,
     calendar: Vec<i32>,
@@ -332,6 +334,7 @@ fn spans(store: &Store) -> wq_store::Result<Spans> {
     let members = vocab::INDEXES.iter();
     Ok(Spans {
         bars: views::field_span::<i32>(store, "close")?,
+        turnover: views::field_span::<f64>(store, "turn")?,
         daily_status: views::field_span::<i8>(store, "tradestatus")?,
         members: members
             .map(|&index| Ok((index, views::index_span(store, stored_as(index))?)))
@@ -342,8 +345,8 @@ fn spans(store: &Store) -> wq_store::Result<Spans> {
 
 fn field(&(name, label, unit, category, help): &(&str, &str, Unit, Category, &str), spans: &Spans) -> Indicator {
     let member = name.strip_prefix("member@");
-    let available = PLANNED.iter().all(|(planned, _)| *planned != name);
-    let (first, last) = days(if available { span_of(name, member, spans) } else { None });
+    let missing = name == "turn" && spans.bars.is_some() && spans.turnover.is_none();
+    let (first, last) = days(span_of(name, member, spans));
     Indicator {
         id: name.to_string(),
         form: IndicatorForm::Name(name.to_string()),
@@ -352,11 +355,8 @@ fn field(&(name, label, unit, category, help): &(&str, &str, Unit, Category, &st
         category,
         help: help.to_string(),
         kind: kind_of(name),
-        available,
-        reason: PLANNED_TEXT
-            .iter()
-            .find(|(planned, _)| *planned == name)
-            .map(|(_, why)| why.to_string()),
+        available: !missing,
+        reason: missing.then(|| NO_TURNOVER.to_string()),
         needs_merge: NEEDS_MERGE.contains(&name),
         legacy: member.is_some_and(|index| LEGACY.contains(&index)),
         first,
@@ -402,6 +402,7 @@ fn span_of(name: &str, member: Option<&str>, spans: &Spans) -> Span {
     }
     match name {
         "st" | "st_known" => spans.daily_status,
+        "turn" => spans.turnover,
         _ => spans.bars,
     }
 }

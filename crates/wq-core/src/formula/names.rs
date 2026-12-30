@@ -1,7 +1,7 @@
 //! The names a formula can use (wequant/formula/names.py): TDX's price and volume aliases, wequant's other fields, the
 //! functions mapped onto the expression operators, and the TDX names it refuses with the reason (S4.1).
 
-use crate::expr::vocab::{DESCRIPTIVE, OPERATORS, PLANNED};
+use crate::expr::vocab::{DESCRIPTIVE, OPERATORS};
 use crate::expr::{Expr, Input};
 
 /// Shares in a lot: TDX's VOL counts lots.
@@ -28,7 +28,8 @@ impl Reads {
 }
 
 /// Every name a formula reads a field by, in names.py's order: C/O/H/L/PRECLOSE back-adjusted, RAW_ the unadjusted, VOL
-/// in lots, AMOUNT in yuan, RAW_VOLUME in shares, every other field by its own name, then the short names.
+/// in lots, AMOUNT in yuan, RAW_VOLUME in shares, HSL the turnover rate in percent (TDX has no name for it: formulas
+/// there work out an HSL of their own), every other field by its own name, then the short names.
 pub const FIELD_NAMES: &[(&str, Reads)] = &[
     ("OPEN", Reads::Field("adj_open")),
     ("HIGH", Reads::Field("adj_high")),
@@ -43,6 +44,7 @@ pub const FIELD_NAMES: &[(&str, Reads)] = &[
     ("VOL", Reads::Lots),
     ("RAW_VOLUME", Reads::Field("volume")),
     ("AMOUNT", Reads::Field("amount")),
+    ("HSL", Reads::Field("turn")),
     ("ADJ_OPEN", Reads::Field("adj_open")),
     ("ADJ_HIGH", Reads::Field("adj_high")),
     ("ADJ_LOW", Reads::Field("adj_low")),
@@ -73,14 +75,10 @@ pub fn field_name(name: &str) -> Option<Reads> {
     FIELD_NAMES.iter().find(|(n, _)| *n == name).map(|&(_, reads)| reads)
 }
 
-/// The field a refused text name stands for (a descriptive or planned field): reading it says why it is refused.
+/// The descriptive field a refused text name stands for: reading it says why it is refused.
 pub fn refused_field(name: &str) -> Option<&'static str> {
-    let planned = PLANNED.iter().map(|&(field, _)| field);
-    DESCRIPTIVE
-        .iter()
-        .copied()
-        .chain(planned)
-        .find(|field| field.to_uppercase() == name)
+    let mut refused = DESCRIPTIVE.iter().copied();
+    refused.find(|field| field.to_uppercase() == name)
 }
 
 /// The operators written as operators in text, not called.

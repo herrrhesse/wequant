@@ -27,9 +27,10 @@ use crate::strategy::form::{Date, identity};
 use crate::strategy::{Choice, Condition, Plan, Section, SelectError, Strategy, Way, decision_rows, decision_warnings};
 use crate::warning::Warning;
 
-/// The order a run's warnings come in (wequant/backtest/messages.py, TEXTS).
-const WARNINGS: [&str; 11] = [
+/// The order a run's warnings come in (wequant/backtest/messages.py, TEXTS, and the App's turnover_unknown).
+const WARNINGS: [&str; 12] = [
     "st_unknown",
+    "turnover_unknown",
     "st_band_fills",
     "stale_holdings",
     "no_picks",

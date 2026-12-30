@@ -29,7 +29,7 @@ pub use section::{
 };
 pub use select::{Plan, SelectError, Way, select};
 pub use strategy::{
-    Condition, Factor, Filter, Group, MODES, PERIODS, PREFERS, Pool, SELL_MODES, SH_SZ, STRATEGY_VERSION, Sell, Step,
-    Stocks, Strategy, WEIGHTINGS,
+    Condition, Factor, Filter, Group, MODES, PERIODS, PREFERS, Pool, SELL_MODES, SH_SZ, STRATEGY_MEANING,
+    STRATEGY_VERSION, Sell, Step, Stocks, Strategy, WEIGHTINGS,
 };
 pub use warnings::decision_warnings;

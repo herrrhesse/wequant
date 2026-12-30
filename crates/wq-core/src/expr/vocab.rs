@@ -50,6 +50,7 @@ pub const FIELDS: &[(&str, Kind)] = &[
     ("preclose", Num),
     ("volume", Num),
     ("amount", Num),
+    ("turn", Num),
     ("adj_open", Num),
     ("adj_high", Num),
     ("adj_low", Num),
@@ -92,12 +93,6 @@ pub const FAMILIES: &[(&str, Kind, &[&str])] = &[
 /// Day statuses a later bar can change: never readable.
 pub const DESCRIPTIVE: &[&str] = &["status", "listed", "suspended", "missing"];
 
-/// Fields not read yet, and why.
-pub const PLANNED: &[(&str, &str)] = &[(
-    "turn",
-    "the turnover rate is not a panel field yet; it comes with the BaoStock merge (S2.4b)",
-)];
-
 /// TDX functions that read bars after day t (a set: sorted).
 pub const FUTURE: &[&str] = &[
     "BACKSET",
@@ -121,7 +116,7 @@ pub const FUTURE: &[&str] = &[
 /// Operator -> the period of its subtree's bars (S4.8).
 pub const PERIODS: &[(&str, &str)] = &[("WEEK", "week"), ("MONTH", "month")];
 
-/// What a period's bars have: prices, volume and amount (a set: sorted).
+/// What a period's bars have: prices, volume, amount and turnover rate (a set: sorted).
 pub const PERIOD_FIELDS: &[&str] = &[
     "adj_close",
     "adj_high",
@@ -134,6 +129,7 @@ pub const PERIOD_FIELDS: &[&str] = &[
     "low",
     "open",
     "preclose",
+    "turn",
     "volume",
 ];
 

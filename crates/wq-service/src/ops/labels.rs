@@ -45,6 +45,13 @@ pub const WARNINGS: &[Warning] = &[
         None,
     ),
     (
+        "turnover_unknown",
+        "换手率缺失",
+        "决策日有成交的股票里只有 {known_share:.1%} 有换手率。没有的不算 0：用到换手率的条件不成立，也不能按它打分",
+        &[],
+        None,
+    ),
+    (
         "st_band_fills",
         "按 ST 涨跌幅成交",
         "不知道是否 ST 的股票里，有 {buys} 笔买入按 ST 涨停价、{sells} 笔卖出按 ST 跌停价成交",
@@ -863,7 +870,6 @@ pub const ERROR_CODES: &[Entry] = &[
     ("not_a_decision_day", "不是决策日", "这一天不是这次运行的决策日或成交日"),
     ("not_a_form", "不是表达式", "不是合法的表达式写法"),
     ("not_a_trading_day", "不是交易日", "这一天不是交易日"),
-    ("not_available", "暂不可用", "这个指标暂时还没有数据"),
     ("not_json", "不是 JSON", "内容不是合法的 JSON"),
     ("not_utf8", "不是 UTF-8 文字", "文件不是 UTF-8 编码的文字"),
     ("out_of_range", "超出范围", "数值超出允许的范围"),

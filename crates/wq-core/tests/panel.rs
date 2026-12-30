@@ -129,8 +129,8 @@ fn what_a_panel_cannot_hold_is_refused() {
     let levels = "['bogus'] are not anomaly levels ('error', 'suspicious', 'notice')";
     assert_eq!(load(None, None, &[], &["error", "bogus"]), (None, levels.to_string()));
     let panel = every(&store);
-    let raw = "'turn' is not one of ('open', 'high', 'low', 'close', 'preclose', 'volume', 'amount')";
-    assert_eq!(refusal(panel.raw("turn")), (None, raw.to_string()));
+    let raw = "'st' is not one of ('open', 'high', 'low', 'close', 'preclose', 'volume', 'amount', 'turn')";
+    assert_eq!(refusal(panel.raw("st")), (None, raw.to_string()));
     let price = "'volume' is not a price field ('open', 'high', 'low', 'close', 'preclose')";
     assert_eq!(refusal(panel.adjusted("volume")), (None, price.to_string()));
 }

@@ -12,7 +12,7 @@ use crate::merge::Bar;
 /// The columns every file of daily bars has.
 pub const REQUIRED: [&str; 8] = ["code", "date", "open", "high", "low", "close", "volume", "amount"];
 /// Those it may have.
-const OPTIONAL: [&str; 4] = ["preclose", "factor", "st", "tradestatus"];
+const OPTIONAL: [&str; 5] = ["preclose", "factor", "st", "tradestatus", "turn"];
 /// Those of the list of stocks, besides the code.
 const LISTED: [&str; 3] = ["name", "list_date", "delist_date"];
 const PRICES: Range<usize> = 2..6;
@@ -203,7 +203,7 @@ impl Columns {
         let day = day.ok_or_else(|| Broken::Unreadable(said("date", text(1)), None))?;
         let bad = |name: &str, text: &str| Broken::Unreadable(said(name, text), Some((stock, day)));
 
-        let [preclose, factor, st, tradestatus] = [0, 1, 2, 3].map(|n| cells.optional(self.optional[n]));
+        let [preclose, factor, st, tradestatus, turn] = [0, 1, 2, 3, 4].map(|n| cells.optional(self.optional[n]));
         let flag = |name: &str, text: Option<&str>| match text {
             None => Ok(None),
             Some(text) => flag(text).map(Some).ok_or_else(|| bad(name, text)),
@@ -252,6 +252,10 @@ impl Columns {
                     .ok_or_else(|| bad("preclose", text))?,
             ),
         };
+        let turn = match turn {
+            None => f64::NAN,
+            Some(text) => number(text).filter(|t| *t >= 0.0).ok_or_else(|| bad("turn", text))?,
+        };
         row.bar = Some(Bar {
             open: prices[0],
             high: prices[1],
@@ -260,7 +264,7 @@ impl Columns {
             preclose: before.map(li).filter(|p| *p > 0),
             volume: volume as i64,
             amount: amount.ok_or_else(|| bad("amount", text(7)))?,
-            turn: f64::NAN,
+            turn,
         });
         Ok(row)
     }
@@ -380,6 +384,22 @@ mod tests {
             (Some(10_050), 12_000, 123_000.0)
         );
         assert_eq!((row.factor, row.st, row.tradestatus, row.fine), (Some(2.5), 0, 1, None));
+    }
+
+    /// Percent, as BaoStock has it; one that is not written is not 0.
+    #[test]
+    fn a_turnover_rate_is_read_where_the_file_has_one() {
+        let Header::Bars(columns) = Header::read(&format!("{FULL},turn")) else {
+            panic!("daily bars")
+        };
+        let row = |turn: &str| {
+            let line = format!("2025-01-02,600000.SH,10,11,9,10,100,1000,,,,,{turn}");
+            columns.row(&line, &mut Vec::new(), DAY + 10)
+        };
+        let of = |turn: &str| row(turn).unwrap().bar.unwrap().turn;
+        assert_eq!((of("0.35"), of("0")), (0.35, 0.0));
+        assert!(of("").is_nan());
+        assert!(matches!(row("-1"), Err(Broken::Unreadable(text, _)) if text == "turn=-1"));
     }
 
     #[test]

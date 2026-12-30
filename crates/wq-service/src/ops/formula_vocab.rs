@@ -364,6 +364,12 @@ pub const FIELD_TEXT: &[(&str, FieldUnit, FormulaCategory, &str)] = &[
     ("RAW_VOLUME", FieldUnit::Shares, C::Volume, "成交量，单位股"),
     ("AMOUNT", FieldUnit::Yuan, C::Volume, "成交额，单位元；个别日子可能没有"),
     (
+        "HSL",
+        FieldUnit::Percent,
+        C::Volume,
+        "换手率，按流通股本算，单位是 %，5 就是 5%；周线、月线是这段时间加起来的。HSL 是 WeQuant 自己定的名字，通达信没有自带这个函数，那边要写 VOL/CAPITAL*100",
+    ),
+    (
         "FACTOR",
         FieldUnit::Ratio,
         C::Price,
