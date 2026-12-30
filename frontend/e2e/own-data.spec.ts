@@ -80,6 +80,11 @@ test("own files are checked, imported and used: picks and a backtest from them",
   await page.getByRole("link", { name: "数据", exact: true }).click();
   await expect(page.getByRole("note", { name: "补齐历史停在这里" })).toContainText("不能补更早的历史");
   await expect(page.getByRole("button", { name: /^补齐更早的历史/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "扩大数据范围…" }).click();
+  const choices = page.getByRole("group", { name: "要补进来的股票" });
+  await expect(choices.getByRole("button", { name: /^沪深300/ })).toBeDisabled();
+  await expect(choices.getByRole("button", { name: /^沪深全部/ })).toBeEnabled();
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
 test("a file without a column that is needed is not imported: which one, said; mended and checked again it can be", async ({ page, own }) => {

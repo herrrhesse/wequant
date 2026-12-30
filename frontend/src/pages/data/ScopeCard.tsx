@@ -100,7 +100,7 @@ export function ScopeCard({ first, open, show: shown }: { first: string | null; 
         </div>
       )}
       {status.isError && <Problem error={status.error} />}
-      {choosing && scope && !whole && <Extend home={status.data?.home ?? null} since={scope.first_date} busy={begin.isPending} error={begin.error} onStart={start} onCancel={() => { setChoosing(false); begin.reset(); }} />}
+      {choosing && scope && !whole && <Extend own={isOwn(status.data)} home={status.data?.home ?? null} since={scope.first_date} busy={begin.isPending} error={begin.error} onStart={start} onCancel={() => { setChoosing(false); begin.reset(); }} />}
       {job && active && (
         <JobBar job={job} label={fillLabel(job)}>
           <StopJob key={job.id} job={job} label="暂停" className="btn sm soft" />
@@ -160,13 +160,14 @@ function JobProblem({ job }: { job: JobInfo }) {
   );
 }
 
-/** Choosing what to add: each choice with the backend's count of new stocks and time, or 已在数据里. */
-function Extend({ home, since, busy, error, onStart, onCancel }: { home: string | null; since: string | null; busy: boolean; error: unknown; onStart: (s: DataScope, poolName: string | null) => Promise<void>; onCancel: () => void }) {
+/** Choosing what to add: each choice with the backend's count of new stocks and time, or 已在数据里. own: the data began
+ * with the user's own files, which say nothing of who was in an index: no index to choose. */
+function Extend({ own, home, since, busy, error, onStart, onCancel }: { own: boolean; home: string | null; since: string | null; busy: boolean; error: unknown; onStart: (s: DataScope, poolName: string | null) => Promise<void>; onCancel: () => void }) {
   const { name } = useScopes();
   const [pick, setPick] = useState<Pick>({ ...DEFAULT_PICK, choice: "all", poolName: "扩大范围名单" });
   const all = useExtendEstimate({ all: true, indexes: [], stocks: [] });
-  const hs300 = useExtendEstimate({ all: false, indexes: ["000300.SH"], stocks: [] });
-  const zz500 = useExtendEstimate({ all: false, indexes: ["000905.SH"], stocks: [] });
+  const hs300 = useExtendEstimate(own ? null : { all: false, indexes: ["000300.SH"], stocks: [] });
+  const zz500 = useExtendEstimate(own ? null : { all: false, indexes: ["000905.SH"], stocks: [] });
   const byIndex: Record<string, ExtendEstimate | undefined> = { "000300.SH": hs300.data, "000905.SH": zz500.data };
   const scope = scopeOf(pick);
   const total = useExtendEstimate(scope);
@@ -195,10 +196,10 @@ function Extend({ home, since, busy, error, onStart, onCancel }: { home: string 
           <span className="small scope-cost">{cost(all.data)}</span>
         </button>
         {SCOPE_INDEXES.map((ix) => (
-          <button key={ix} type="button" className="inner tpl-card" aria-pressed={pick.choice === "indexes" && pick.indexes.includes(ix)} disabled={covered(byIndex[ix])} onClick={() => toggle(ix)}>
+          <button key={ix} type="button" className="inner tpl-card" aria-pressed={pick.choice === "indexes" && pick.indexes.includes(ix)} disabled={own || covered(byIndex[ix])} onClick={() => toggle(ix)}>
             <span className="b">{name(ix)}</span>
             <span className="small sub">数据期间当过成分股的全部股票</span>
-            <span className="small scope-cost">{cost(byIndex[ix])}</span>
+            <span className="small scope-cost">{own ? "导入的数据里没有以前的成分，不能选" : cost(byIndex[ix])}</span>
           </button>
         ))}
         <button type="button" className="inner tpl-card" aria-pressed={pick.choice === "stocks"} onClick={() => setPick({ ...pick, choice: "stocks" })}>

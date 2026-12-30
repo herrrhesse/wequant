@@ -346,7 +346,7 @@ export function ImportStep({ ctx, back, result }: { ctx: Ctx; back: () => void; 
       {job?.state === "failed" && <JobFailure job={job} />}
       <div className="row">
         {job?.state !== "succeeded" && (
-          <button type="button" className="btn soft" onClick={back}>
+          <button type="button" className="btn soft" onClick={running ? ctx.stop : back}>
             {running ? "停止导入" : "‹ 上一步"}
           </button>
         )}
