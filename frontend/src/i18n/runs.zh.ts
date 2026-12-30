@@ -318,6 +318,7 @@ export const problem = {
     runs_report: "报告读不出来",
     runs_diff: "没有比较",
     runs_pin: "没有改动",
+    runs_rename: "没有改名",
     runs_delete: "没有删除",
     runs_export: "没有导出",
     runs_import: "没有导入",

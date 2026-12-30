@@ -17,6 +17,7 @@ import { useElapsed } from "../../hooks";
 import { useLabels } from "../../labels";
 import { href } from "../../router";
 import { metricShown } from "../../runs/display";
+import { draftRunName, groupRunName } from "../../runs/names";
 import { draftOf, hasChanges, writePageDraft } from "../../strategy/pageDraft";
 import { isNow, MOST_GROUPS, range, readValues, renamed, shared, valueText, variables, type Variable } from "../../strategy/vary";
 import { hundred, type Table } from "../../table/csv";
@@ -69,7 +70,7 @@ export function SweepForm({ request, id, use, name, busy, onStarted }: { request
   const groups = read.reduce((n, r) => n * r.values.length, 1);
   const wrong = read.some((r) => r.wrong);
   const go = () => {
-    const { save: _, saved: __, ...rest } = request!;
+    const { save: _, saved: __, name: ___, ...rest } = request!;
     const vary = picks.map((c, i) => ({ at: of(c.key)!.at, values: read[i]!.values.map((v) => (v === null ? null : of(c.key)!.toBackend(v))) }));
     const asked = { ...rest, strategy: spec, vary } as unknown as Request<"backtest_sweep">;
     begin.mutateAsync({ kind: "backtest_sweep", request: { ...asked } }).then(
@@ -251,8 +252,10 @@ function Groups({ found, asked, tried, onRun }: { found: SweepResult; asked: Req
   const specOf = (r: SweepRow) => renamed(r.request!.strategy!, base, found.vary.map((v) => v.at));
   // The draft holds the strategy; a cost of the backtest is no part of it.
   const drafts = found.vary.some((v) => v.at[0] === "strategy");
+  /** A run of the numbers of now is one of the strategy as it is, named as from the form: a saved one's shows its name. */
+  const nameOf = (r: SweepRow) => (isNow(r.values, vars) ? (tried.use === "draft" ? draftRunName(tried.name) : null) : groupRunName(tried.name, vars.map((v, i) => v.say(shown(r, i)))));
   const run = (r: SweepRow) =>
-    begin.mutateAsync({ kind: "backtest", request: { ...r.request!, strategy: specOf(r), save: true } as Request<"jobs_start">["request"] }).then(
+    begin.mutateAsync({ kind: "backtest", request: { ...r.request!, strategy: specOf(r), save: true, name: nameOf(r) } as Request<"jobs_start">["request"] }).then(
       (j) => onRun(j.id, tried.use),
       () => undefined,
     );
