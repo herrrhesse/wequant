@@ -139,6 +139,8 @@ fn own_files_are_checked_imported_used_and_brought_up_to_date() {
         compared["metrics"]["total_return"], alone["metrics"]["total_return"],
         "{compared}"
     );
+    let missing = &compared["metrics"]["benchmark_missing_days"]["value"];
+    assert_eq!(missing, 0, "the update fetched the index from the user's first day on");
 }
 
 #[test]

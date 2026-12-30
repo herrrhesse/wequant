@@ -160,7 +160,7 @@ pub(super) fn more(home: &Path, outcome: Outcome) -> Vec<String> {
     }
     if let Some(stocks) = outcome.issues.get("own_not_joined") {
         more.push(format!(
-            "你导入的股票里有 {stocks} 只没有接上 BaoStock 的新数据，停在导入的最后一天：每只的原因记在“数据问题”里"
+            "你导入的股票里有 {stocks} 只没有接上 BaoStock 的新数据，停在导入的最后一天：每只的原因记在数据页的“导入时的改动”里"
         ));
     }
     if outcome.joined > 0 {
