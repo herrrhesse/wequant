@@ -139,7 +139,7 @@ function Format() {
           </li>
         </ul>
         <span className="small">
-          可以有的列：{col("preclose")}（前收盘价，没有就用上一天的收盘价）、{col("factor")}（后复权因子）、{col("st")}（这天是不是 ST，1 是 0 不是）、{col("tradestatus")}（1 正常交易，0 停牌）。
+          可以有的列：{col("preclose")}（前收盘价，不填就从上一天的收盘价和复权因子算）、{col("factor")}（后复权因子）、{col("st")}（这天是不是 ST，1 是 0 不是）、{col("tradestatus")}（1 正常交易，0 停牌）。
         </span>
         <span className="small">
           还可以加一个股票列表：{col("code")}、{col("name")}（名称）、{col("list_date")}（上市日期）、{col("delist_date")}（退市日期，没退市就空着）。
