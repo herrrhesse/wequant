@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::fs;
 
-use wq_core::account::Market;
+use wq_core::account::{Market, Order};
 use wq_core::analytics::Amount;
 use wq_core::backtest::causes::{Cause, Causes};
 use wq_core::backtest::engine::{Inputs, run};
@@ -218,12 +218,9 @@ fn check(name: &str, strategy: &Strategy, frames: &Frames, section: &Section) {
             now.row
         );
     }
-    let causes = Causes::of(
-        ledger,
-        &frames.decisions,
-        &frames.picks,
-        frames.exits.as_deref().unwrap_or_default(),
-    );
+    let exits = frames.exits.as_deref().unwrap_or_default();
+    let orders: Vec<&Order> = ledger.orders.iter().collect();
+    let causes = Causes::of(ledger, (&frames.decisions, &frames.picks, exits), &orders);
     for order in &ledger.orders {
         assert_ne!(causes.why(order), Cause::Unrecorded, "{name}: {order:?}");
     }

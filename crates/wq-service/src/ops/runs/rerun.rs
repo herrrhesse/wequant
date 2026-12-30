@@ -2,6 +2,7 @@
 //! the same. Nothing is saved.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use indexmap::IndexMap;
 use wq_core::backtest::versions::{newer, outdated};
@@ -52,7 +53,7 @@ pub fn runs_rerun(request: RunRequest, context: &Context) -> Answer<RunCompariso
 }
 
 /// The run and the data it read, to play it again; refused where the rules have changed since, or the data is gone.
-pub fn again(home: &Path, id: &str) -> Answer<(Opened, Store)> {
+pub fn again(home: &Path, id: &str) -> Answer<(Arc<Opened>, Store)> {
     let run = opened(home, id)?;
     let versions = || {
         run.summary

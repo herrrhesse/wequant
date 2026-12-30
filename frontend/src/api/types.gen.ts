@@ -222,6 +222,8 @@ export interface ServiceModels {
   RunReport?: RunReport;
   RunRequest?: RunRequest;
   RunRow?: RunRow;
+  RunTableRequest?: RunTableRequest;
+  RunTableWritten?: RunTableWritten;
   RunsListRequest?: RunsListRequest;
   RunsPage?: RunsPage;
   SaveRequest?: SaveRequest;
@@ -5527,6 +5529,57 @@ export interface RunRow {
    * Computed by rules that have changed since: run again, it would come out otherwise. Left out when false.
    */
   outdated?: boolean;
+}
+/**
+ * Write a table of an archived run to a CSV file for a spreadsheet: UTF-8 with a BOM, every number in full.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "RunTableRequest".
+ */
+export interface RunTableRequest {
+  id: string;
+  /**
+   * A table of a run that a CSV file can have: every order, or what was held at each day's close.
+   */
+  table: "orders" | "positions";
+  /**
+   * Only the orders of this status; null: all. For table orders alone.
+   */
+  status?: ("filled" | "partial" | "rejected") | null;
+  /**
+   * Only the orders with this reason; null: all. For table orders alone.
+   */
+  reason?:
+    | (
+        | "no_position"
+        | "no_bar"
+        | "limit_unknown"
+        | "limit_up"
+        | "limit_down"
+        | "t1"
+        | "lot"
+        | "cash"
+        | "delist_write_down"
+        | "delist_exit"
+      )
+    | null;
+  /**
+   * Where to write it; null: <home>/exports/<id>-<table>.csv.
+   */
+  path?: string | null;
+}
+/**
+ * The file written.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "RunTableWritten".
+ */
+export interface RunTableWritten {
+  path: string;
+  /**
+   * Without the header.
+   */
+  rows: number;
 }
 /**
  * Archived runs, newest first.

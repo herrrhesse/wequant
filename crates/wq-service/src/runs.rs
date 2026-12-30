@@ -30,7 +30,7 @@ use crate::models::{FeeRule, MetricOut, Warning};
 use crate::pyjson;
 use crate::types::Date;
 
-pub use seen::Seen;
+pub use seen::{Seen, Written};
 
 pub const EXTENSION: &str = ".wqrun";
 /// The documents of a record.
@@ -287,7 +287,12 @@ impl Record {
 
     /// The record at path, a file of the archive: its name is the run's id.
     fn archived(path: &Path) -> Result<Record, NotRead> {
-        let record = Record::open(path)?;
+        Record::open(path)?.named(path)
+    }
+
+    /// The record as long as path, which it was read from, has its id as name.
+    fn named(self, path: &Path) -> Result<Record, NotRead> {
+        let record = self;
         match path.file_name() == Some(file_name(&record.summary.about.id).as_ref()) {
             true => Ok(record),
             false => Err(NotRead::Misnamed(path.to_path_buf())),
@@ -397,10 +402,22 @@ impl Archive {
 
     /// The archived run id.
     pub fn open(&self, id: &str) -> Result<Record, NotRead> {
+        self.of_id(id, Record::archived)
+    }
+
+    /// The archived run id, its file read whole and not held open.
+    pub fn load(&self, id: &str) -> Result<Record, NotRead> {
+        self.of_id(id, |path| {
+            let file = RecordFile::load(path).map_err(|error| not_read(path, error))?;
+            Record::of(file)?.named(path)
+        })
+    }
+
+    fn of_id(&self, id: &str, read: impl Fn(&Path) -> Result<Record, NotRead>) -> Result<Record, NotRead> {
         if !is_run_id(id) {
             return Err(self.unknown(id));
         }
-        Record::archived(&self.path(id)).map_err(|why| match why {
+        read(&self.path(id)).map_err(|why| match why {
             NotRead::Unknown(_) => self.unknown(id),
             why => why,
         })
@@ -440,7 +457,8 @@ impl Archive {
         NotRead::Unknown(format!("no run {id} in {}", self.root.display()))
     }
 
-    fn path(&self, id: &str) -> PathBuf {
+    /// Where the file of the run id is, or would be.
+    pub fn path(&self, id: &str) -> PathBuf {
         self.root.join(file_name(id))
     }
 

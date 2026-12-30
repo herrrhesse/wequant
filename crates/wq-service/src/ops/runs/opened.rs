@@ -1,5 +1,7 @@
 //! One archived run as its answers read it: the parts of the record they share, checked.
 
+use std::sync::OnceLock;
+
 use serde::Deserialize;
 use wq_core::account::{Ledger, Order, Status};
 use wq_core::analytics::{BadRecords, Records, Span, daily_view, period_view};
@@ -7,6 +9,7 @@ use wq_core::backtest::Backtest;
 use wq_core::backtest::anomalies::counted;
 use wq_core::record::{Tables, Use};
 
+use super::orders::Decided;
 use crate::models::{AnomalyUse, Channel, DailyRow, DataAnomaly, DelistedRow, OrderCounts, PeriodRow, Warning};
 use crate::ops::anomalies::{self, Axes, anomaly_use, data_anomaly};
 use crate::ops::strategies;
@@ -30,6 +33,7 @@ pub struct Opened {
     record: Record,
     benchmark: Option<Vec<f64>>,
     uses: Vec<Use>,
+    decided: OnceLock<Decided>,
 }
 
 impl Opened {
@@ -55,11 +59,21 @@ impl Opened {
             backtest,
             warnings,
             record,
+            decided: OnceLock::new(),
         };
         match run.records().check() {
             Ok(()) => Ok(run),
             Err(why) => Err(run.record.damaged(why)),
         }
+    }
+
+    /// What it decided, read from the record the first time it is asked for.
+    pub fn decided(&self) -> Result<&Decided, NotRead> {
+        if let Some(decided) = self.decided.get() {
+            return Ok(decided);
+        }
+        let decided = Decided::of(self)?;
+        Ok(self.decided.get_or_init(|| decided))
     }
 
     pub fn delisted(&self) -> Result<Vec<DelistedRow>, NotRead> {

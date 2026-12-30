@@ -1,7 +1,7 @@
 //! Why each order of a run was placed, from the run's own decisions (wequant/runs/causes.py): what was decided about
 //! the stock at the close before, the pick's rank, and how far a kept holding's weight had drifted from its target.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::account::{Day, Ledger, Order};
 use crate::record::{Decision, Exit};
@@ -34,7 +34,7 @@ pub enum Cause<'r> {
     Unrecorded,
 }
 
-/// What a run decided, by the ledger day it did and the stock.
+/// What a run decided before some of its orders, by the ledger day it did and the stock.
 pub struct Causes<'r> {
     days: &'r [Day],
     decisions: HashMap<(usize, usize), &'r Decision>,
@@ -45,17 +45,24 @@ pub struct Causes<'r> {
 }
 
 impl<'r> Causes<'r> {
-    pub fn of(ledger: &'r Ledger, decisions: &'r [Decision], picks: &'r [Pick], exits: &'r [Exit]) -> Causes<'r> {
+    /// Of the orders given alone: a page shows a few hundred, and a run may have hundreds of thousands.
+    pub fn of(
+        ledger: &'r Ledger,
+        (decisions, picks, exits): (&'r [Decision], &'r [Pick], &'r [Exit]),
+        orders: &[&Order],
+    ) -> Causes<'r> {
+        let days = orders.iter().filter_map(|order| day_before(&ledger.daily, order));
+        let days: HashSet<usize> = days.map(|day| day.row).collect();
+        let decisions = decisions.iter().filter(|one| days.contains(&one.row));
+        let picks = picks.iter().filter(|one| days.contains(&one.row));
+        let exits = exits.iter().filter(|one| days.contains(&one.row));
+        let held = ledger.positions.iter().filter(|one| days.contains(&one.row));
         Causes {
             days: &ledger.daily,
-            decisions: decisions.iter().map(|one| ((one.row, one.col), one)).collect(),
-            picks: picks.iter().map(|one| ((one.row, one.col), one)).collect(),
-            exits: exits.iter().map(|one| ((one.row, one.col), one)).collect(),
-            held: ledger
-                .positions
-                .iter()
-                .map(|one| ((one.row, one.col), one.value))
-                .collect(),
+            decisions: decisions.map(|one| ((one.row, one.col), one)).collect(),
+            picks: picks.map(|one| ((one.row, one.col), one)).collect(),
+            exits: exits.map(|one| ((one.row, one.col), one)).collect(),
+            held: held.map(|one| ((one.row, one.col), one.value)).collect(),
         }
     }
 
@@ -64,8 +71,7 @@ impl<'r> Causes<'r> {
         if order.forced() {
             return Cause::Delisting;
         }
-        let before = self.days.partition_point(|day| day.row < order.row);
-        let Some(day) = before.checked_sub(1).map(|at| &self.days[at]) else {
+        let Some(day) = day_before(self.days, order) else {
             return Cause::Unrecorded;
         };
         let at = (day.row, order.col);
@@ -89,6 +95,12 @@ impl<'r> Causes<'r> {
             _ => Cause::Unrecorded,
         }
     }
+}
+
+/// The day at whose close the order was decided on.
+fn day_before<'r>(days: &'r [Day], order: &Order) -> Option<&'r Day> {
+    let before = days.partition_point(|day| day.row < order.row);
+    before.checked_sub(1).map(|at| &days[at])
 }
 
 fn sold(decision: &Decision) -> Cause<'_> {
@@ -168,7 +180,7 @@ mod tests {
     #[test]
     fn a_stock_whose_slot_went_to_a_better_one_says_so() {
         let (ledger, decisions) = (ledger(&[3, 4]), [sold_by(3, "slots")]);
-        let causes = Causes::of(&ledger, &decisions, &[], &[]);
+        let causes = Causes::of(&ledger, (&decisions, &[], &[]), &[&sale(4)]);
         let expected = Cause::ExitSlots {
             rank: Some(7),
             limit: Some(5),
@@ -195,9 +207,9 @@ mod tests {
             period: None,
         };
         let exits = [mark];
-        let causes = Causes::of(&ledger, &[], &[], &exits);
-        assert_eq!(causes.why(&sale(4)), Cause::Rule(&exits[0]));
         let bought = Order { side: "buy", ..sale(4) };
+        let causes = Causes::of(&ledger, (&[], &[], &exits), &[&sale(4), &bought]);
+        assert_eq!(causes.why(&sale(4)), Cause::Rule(&exits[0]));
         assert_eq!(causes.why(&bought), Cause::Unrecorded);
     }
 
@@ -206,7 +218,8 @@ mod tests {
     fn an_order_without_a_decision_at_the_close_before_is_unrecorded() {
         let ledger = ledger(&[3, 4, 5, 6]);
         let decisions = [sold_by(3, "rank"), sold_by(5, "rank")];
-        let causes = Causes::of(&ledger, &decisions, &[], &[]);
+        let orders = [3, 5, 6].map(sale);
+        let causes = Causes::of(&ledger, (&decisions, &[], &[]), &orders.each_ref());
         assert_eq!(causes.why(&sale(5)), Cause::Unrecorded);
         assert_ne!(causes.why(&sale(6)), Cause::Unrecorded);
         assert_eq!(

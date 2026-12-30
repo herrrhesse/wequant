@@ -60,7 +60,8 @@ pub fn data_extend(request: ExtendRequest, context: &Context) -> Answer<ExtendRe
     let added = scope_of(&request.scope);
     not_only_without_data(&added, NO_DATA)?;
     let mut segments = Segments::begin(context);
-    let (source, now, job) = (update::source(context), update::now(context), Job::of(context));
+    let (source, _alone) = update::source(context)?;
+    let (now, job) = (update::now(context), Job::of(context));
     let name = scope_label(&added);
     extend(&home, source, (&added, &name), now, job, |piece| segments.add(piece))
         .map_err(|failure| failed(&home, failure, "扩大范围"))?;

@@ -21,7 +21,8 @@ use super::labels::{SCOPES, update_text};
 use crate::Context;
 use crate::error::{Closed, closed, usage};
 use crate::files::{Why, failure};
-use crate::jobs::{Progress, interrupted};
+use crate::jobs::{Progress, alone, interrupted};
+use crate::lock::Lock;
 use crate::models::{ErrorBody, ErrorDetail, FilledDay, UpdateRequest, UpdateResult, UpdateStatus};
 use crate::operations::Answer;
 use crate::types::{Exit, Param};
@@ -38,7 +39,8 @@ const NAMED: usize = 5;
 pub fn data_update(_: UpdateRequest, context: &Context) -> Answer<UpdateResult> {
     let (home, _) = home(context)?;
     open(&home, None)?;
-    let outcome = update(&home, source(context), now(context), Job::of(context));
+    let (source, _alone) = source(context)?;
+    let outcome = update(&home, source, now(context), Job::of(context));
     let failure = outcome.as_ref().map_or_else(Some, |outcome| {
         outcome.unfinished.as_ref().or(outcome.unfilled.as_ref())
     });
@@ -49,12 +51,14 @@ pub fn data_update(_: UpdateRequest, context: &Context) -> Answer<UpdateResult> 
     result(&home, outcome.map_err(|failure| failed(&home, failure, "更新一次"))?)
 }
 
-/// Where BaoStock is asked.
-pub(super) fn source(context: &Context) -> wq_source::Config {
-    wq_source::Config {
+/// Where BaoStock is asked, and the right to ask it, to keep until it was.
+pub(super) fn source(context: &Context) -> Answer<(wq_source::Config, Option<Lock>)> {
+    let alone = alone(context)?;
+    let config = wq_source::Config {
         server: context.baostock.clone(),
         ..wq_source::Config::default()
-    }
+    };
+    Ok((config, alone))
 }
 
 /// In seconds since 1970.

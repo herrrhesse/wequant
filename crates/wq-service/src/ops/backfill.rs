@@ -30,7 +30,8 @@ pub fn data_backfill(request: BackfillRequest, context: &Context) -> Answer<Back
     drop(store);
     let since = floor.as_ref().map_or(oldest, |floor| epoch_days(floor.date));
     let mut segments = Segments::begin(context);
-    let (source, now, job) = (update::source(context), update::now(context), Job::of(context));
+    let (source, _alone) = update::source(context)?;
+    let (now, job) = (update::now(context), Job::of(context));
     backfill(&home, source, since, now, job, |piece| segments.add(piece))
         .map_err(|failure| failed(&home, failure, "补历史"))?;
     if let Some(floor) = &floor {
