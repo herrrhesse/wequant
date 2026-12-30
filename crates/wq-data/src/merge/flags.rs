@@ -1,7 +1,7 @@
 //! The data_issues rows a merge writes about its input: a row or a stock it skips, and a bar it keeps but flags.
 
 /// (kind, table, action) of every such row.
-pub const KINDS: [(&str, &str, &str); 24] = [
+pub const KINDS: [(&str, &str, &str); 25] = [
     ("code_malformed", "bars", "row_dropped"),
     ("duplicate_row", "bars", "duplicate_dropped"),
     ("duplicate_row", "bars", "row_dropped"),
@@ -26,6 +26,7 @@ pub const KINDS: [(&str, &str, &str); 24] = [
     ("source_differs", "bars", "flagged"),
     ("outside_span", "bars", "row_dropped"),
     ("bar_added", "bars", "row_added"),
+    ("own_not_joined", "bars", "not_joined"),
 ];
 
 /// A check that skips or flags, with the raw fields its detail quotes beside the check's name.

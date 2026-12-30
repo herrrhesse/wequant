@@ -37,7 +37,7 @@ pub fn runs_rerun(request: RunRequest, context: &Context) -> Answer<RunCompariso
         backtest: &run.backtest,
         at: &|_: Vec<Loc>| vec!["id".into()],
     };
-    let again = play.record(context)?;
+    let again = play.record(context, Some("run_compare"))?;
     let there = run.record();
     let mut differences = IndexMap::new();
     for part in there.differs_from(&again).map_err(refused)? {

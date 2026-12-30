@@ -14,7 +14,7 @@ pub struct Delisted {
     pub col: usize,
     /// The trading day at whose open a holding is handled; None until the calendar reaches it.
     pub day: Option<i32>,
-    /// day follows last_date, as the stock has no official dates.
+    /// day follows last_date, as the stock has no official dates; never of one that is only suspended.
     pub approximate: bool,
     /// The calendar's row of its last bar; None for a stock that never traded.
     pub last_bar: Option<usize>,
@@ -34,11 +34,12 @@ impl Panel<'_> {
         let status = self.store.field::<i8>("status")?;
         let status = status.matrix_cols(0..calendar.len(), &columns)?;
         let found = left.into_iter().enumerate().map(|(k, (col, security, kind))| {
+            let guessed = security.list_date.is_none() && kind != "suspension";
             let last_bar = status.column(k).iter().rposition(|&status| status == TRADED);
             Ok(Delisted {
                 col,
-                day: calendar.get(row(security, calendar, last_bar)?).copied(),
-                approximate: security.list_date.is_none(),
+                day: calendar.get(row(security, guessed, calendar, last_bar)?).copied(),
+                approximate: guessed,
                 last_bar,
                 kind: kind.to_string(),
             })
@@ -48,9 +49,9 @@ impl Panel<'_> {
 }
 
 /// The calendar row of the day: with official dates the first on or after the delisting date and after the last bar,
-/// without them the first after last_date; the calendar's length while it has no such day.
-fn row(security: &Security, calendar: &[i32], last_bar: Option<usize>) -> Result<usize> {
-    if security.list_date.is_none() {
+/// guessed the first after last_date; the calendar's length while it has no such day.
+fn row(security: &Security, guessed: bool, calendar: &[i32], last_bar: Option<usize>) -> Result<usize> {
+    if guessed {
         let last = day(security, &security.last_date)?;
         return Ok(calendar.partition_point(|&d| d <= last));
     }

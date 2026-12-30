@@ -40,6 +40,8 @@ fn a_stock_leaves_on_its_official_day_or_the_day_after_its_last_bar() {
         ),
         // suspended, not gone
         stock("000005.SZ", [9.0, GAP, GAP, GAP, GAP], None),
+        // nor is this one, though it has no official dates
+        stock("000006.SZ", [9.0, 9.0, GAP, GAP, GAP], Some(("suspension", None))),
     ];
     let scratch = Scratch::empty("delistings");
     Home::new(weekdays("2026-01-05", 5), stocks).write(&scratch.0);
@@ -67,6 +69,7 @@ fn a_stock_leaves_on_its_official_day_or_the_day_after_its_last_bar() {
             ("000002.SZ", None, false, Some(2), "merger"),
             ("000003.SZ", day("2026-01-07"), true, Some(1), "unknown"),
             ("000004.SZ", day("2026-01-09"), false, Some(3), "forced"),
+            ("000006.SZ", None, false, Some(1), "suspension"),
         ]
     );
 }

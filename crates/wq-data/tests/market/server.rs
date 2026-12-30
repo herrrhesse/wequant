@@ -232,10 +232,10 @@ impl Watch for StopsAt {
 }
 
 impl Market {
-    /// What BaoStock answers a query with the days up to last there.
+    /// What BaoStock answers a query with the days up to last there; no rows for a stock it does not know.
     fn answer(&self, query: &Query, last: usize) -> Table {
         let place = |day: &str| self.days[..=last].binary_search(&parse_iso(day).unwrap()).ok();
-        let stock = |code: &str| self.stocks.iter().find(|stock| theirs(stock.code) == code).unwrap();
+        let stock = |code: &str| self.stocks.iter().find(|stock| theirs(stock.code) == code);
         match query {
             Query::TradeDates { start_date, end_date } => self.calendar(start_date, end_date),
             Query::StockBasic { .. } => self.basic(),
@@ -252,7 +252,8 @@ impl Market {
             }
             Query::AdjustFactor { code, end_date, .. } => {
                 let known = self.days[..=last].partition_point(|&day| iso(day) <= *end_date);
-                let mut found = table(&FACTORS, self.events(stock(code), 0..=known.saturating_sub(1)));
+                let events = |stock| self.events(stock, 0..=known.saturating_sub(1));
+                let mut found = table(&FACTORS, stock(code).map_or_else(Vec::new, events));
                 if self.misfactored.is_some_and(|stock| theirs(stock) == *code) {
                     found.fields[0] = "stock".into();
                 }
@@ -270,7 +271,10 @@ impl Market {
                 let mut found = match code.as_str() {
                     "sh.000300" => self.index_bars(&days).remove(CSI300).unwrap(),
                     "sh.000905" => table(&INDEX, Vec::new()),
-                    _ => self.history(stock(code).code, first, end.min(self.days[last])),
+                    _ => stock(code).map_or_else(
+                        || table(&HISTORY, Vec::new()),
+                        |stock| self.history(stock.code, first, end.min(self.days[last])),
+                    ),
                 };
                 if self.garbled.is_some_and(|garbled| theirs(garbled) == *code) {
                     found.fields[0] = "day".into();

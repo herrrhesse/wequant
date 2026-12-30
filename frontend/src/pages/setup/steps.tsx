@@ -3,7 +3,7 @@ import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
 import { useCall, useCallMutation } from "../../api/client";
 import { saveText } from "../../api/files";
 import { finished, useReadEachPiece } from "../../api/jobs";
-import type { BuildResult, OwnImported } from "../../api/types.gen";
+import type { BuildResult, OwnCheck, OwnImported } from "../../api/types.gen";
 import { buildSpace, useFolderCheck } from "../../api/folders";
 import { FolderPicker, FolderProblem } from "../../components/FolderPicker";
 import { about, fillYears, JobBar } from "../../components/JobBar";
@@ -560,10 +560,11 @@ export function ImportCheckStep({
   const L = useLabels();
   const check = useCall(
     "data_own_check",
-    { path: ctx.importPath },
+    { paths: [ctx.importPath] },
     { staleTime: 0 },
   );
   const c = check.data;
+  const has = (kind: OwnCheck["files"][number]["kind"]) => !!c?.files.some((f) => f.kind === kind);
   const row = (ok: boolean, label: string, detail: string) => (
     <div className={`setup-check ${ok ? "ok" : "warn"}`}>
       <span className="setup-mark" aria-hidden="true">
@@ -587,16 +588,16 @@ export function ImportCheckStep({
       {c && (
         <div className="col tight" aria-label="检查结果">
           {row(
-            !!c.bars_file,
+            has("bars"),
             "日线",
-            c.bars_file
+            has("bars")
               ? `${c.codes} 只股票，${c.rows} 行，${c.first ?? ""} 至 ${c.last ?? ""}`
               : "没有找到 bars.csv 或 bars.parquet",
           )}
           {row(
-            !!c.securities_file,
+            has("securities"),
             "股票列表",
-            c.securities_file
+            has("securities")
               ? "有名称和上市日期"
               : "没有 securities.csv：名称会空着，上市天数从第一根 K 线算起",
           )}
@@ -616,10 +617,8 @@ export function ImportCheckStep({
                 <b>{L.of("own_rules", p.rule)}</b>{" "}
                 <span className="sub">
                   {p.rule === "missing_columns"
-                    ? `缺 ${p.examples.map((e) => e[0]).join("、")}`
-                    : p.rule === "no_list_date"
-                      ? `${p.rows} 只股票`
-                      : `${p.rows} 行`}
+                    ? `缺 ${p.examples.map((e) => e.text).join("、")}`
+                    : `${p.rows} 行`}
                   ：{L.help("own_rules", p.rule)}
                 </span>
                 {p.rule !== "missing_columns" && p.examples.length > 0 && (
@@ -627,7 +626,7 @@ export function ImportCheckStep({
                     {" "}
                     例如{" "}
                     {p.examples
-                      .map((e) => e.filter(Boolean).join(" "))
+                      .map((e) => `${e.file} 第 ${e.line} 行 ${e.text}`)
                       .join("；")}
                   </span>
                 )}
@@ -657,7 +656,7 @@ export function ImportCheckStep({
           disabled={!c?.ok || busy}
           onClick={() =>
             void ctx
-              .start("data_own_import", { path: ctx.importPath }, "import")
+              .start("data_own_import", { paths: [ctx.importPath] }, "import")
               .catch(() => undefined)
           }
         >

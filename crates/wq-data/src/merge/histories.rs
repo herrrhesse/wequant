@@ -28,6 +28,7 @@ use super::error::{Result, Stop};
 use super::factors::{Around, Published};
 use super::grid::{Grids, Onto, Pieces, Place};
 use super::members::Span;
+use super::own::first_bars;
 use super::scope::{Wanted, due, owed};
 use super::{
     Base, Merged, Plan, Written, before_first_bar, check_fields, clear_early, conclude, layers_of, lists, spans,
@@ -255,12 +256,7 @@ impl<'a> Histories<'a> {
     fn want(&mut self, (held, on): (&[Layer], i32), layers: &[Layer], spans: &[Span], basic: &Table) -> Result<()> {
         let last = self.days[self.days.len() - 1];
         let (before, now) = (due(held, on, basic, spans), due(layers, last, basic, spans));
-        let securities = self.store.map(Store::securities).transpose()?.unwrap_or_default();
-        let bars: HashMap<&str, i32> = securities
-            .iter()
-            .flatten()
-            .filter_map(|s| Some((s.code.as_str(), parse_iso(&s.first_date)?)))
-            .collect();
+        let bars = self.store.map(first_bars).transpose()?.unwrap_or_default();
         self.stocks = owed((&before, &now), |code| bars.get(code).copied(), &self.days, basic);
         self.column = self
             .stocks
@@ -372,6 +368,7 @@ impl<'a> Histories<'a> {
             spans: &spans,
             calendar: &calendar,
             bar_rows: &bar_rows,
+            own: &HashMap::new(), // no history is of the user's own stocks
         };
         let published = Published {
             own: factors,

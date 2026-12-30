@@ -169,7 +169,10 @@ export interface ServiceModels {
   OrdersPage?: OrdersPage;
   OrdersRequest?: OrdersRequest;
   OverridesPending?: OverridesPending;
+  OwnCaveat?: OwnCaveat;
   OwnCheck?: OwnCheck;
+  OwnExample?: OwnExample;
+  OwnFile?: OwnFile;
   OwnImported?: OwnImported;
   OwnProblem?: OwnProblem;
   OwnRequest?: OwnRequest;
@@ -4138,10 +4141,88 @@ export interface OwnImported {
   version_name: string;
   days: number;
   codes: number;
+  first: string;
+  last: string;
   /**
    * data_issues rows: rows not imported and bars flagged.
    */
   issues: number;
+  /**
+   * As data_own_check has them.
+   */
+  problems: OwnProblem[];
+  caveats: OwnCaveat[];
+}
+/**
+ * A rule that some rows break.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "OwnProblem".
+ */
+export interface OwnProblem {
+  /**
+   * labels.own_rules has the words for each.
+   */
+  rule:
+    | "missing_columns"
+    | "unreadable"
+    | "not_a_stock"
+    | "duplicate"
+    | "price_order"
+    | "price_decimals"
+    | "average_price"
+    | "factor_gap";
+  /**
+   * Whether these rows are imported all the same, as they are.
+   */
+  kept: boolean;
+  /**
+   * How many rows break it (missing_columns: columns, of all files).
+   */
+  rows: number;
+  /**
+   * The first five.
+   */
+  examples: OwnExample[];
+}
+/**
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "OwnExample".
+ */
+export interface OwnExample {
+  file: string;
+  /**
+   * As an editor counts the file's lines, the header the first; null for missing_columns.
+   */
+  line: number | null;
+  /**
+   * The part of the row that breaks the rule, as the file has it ("close=abc"); missing_columns: the column.
+   */
+  text: string;
+}
+/**
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "OwnCaveat".
+ */
+export interface OwnCaveat {
+  /**
+   * What the files lack or the import does another way.
+   */
+  what:
+    | "factor"
+    | "st"
+    | "name"
+    | "list_date"
+    | "members"
+    | "index_bars"
+    | "beijing"
+    | "new_stocks"
+    | "missing_rows"
+    | "gap";
+  /**
+   * What does not work because of it, or works differently, for the user.
+   */
+  text: string;
 }
 /**
  * One job.
@@ -4648,54 +4729,67 @@ export interface OrdersRequest {
   end?: string | null;
 }
 /**
- * What the folder holds and which rows break which rule; ok False when it cannot be imported at all.
+ * What the files hold, which rows break which rule, and what will be different with this data. Nothing is written.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
  * via the `definition` "OwnCheck".
  */
 export interface OwnCheck {
   /**
-   * True when the check found nothing to act on.
+   * Whether the files can be imported.
    */
   ok: boolean;
-  bars_file: string | null;
-  securities_file: string | null;
+  /**
+   * Why not, and what to do, for the user; null when ok.
+   */
+  reason: string | null;
+  files: OwnFile[];
+  /**
+   * The rows of daily bars, those not imported among them.
+   */
   rows: number;
+  /**
+   * The rows of a day without trading (tradestatus 0, or no volume): they give no bar.
+   */
+  suspended: number;
   codes: number;
+  days: number;
   first: string | null;
   last: string | null;
   /**
-   * Optional columns found: preclose, factor, st, tradestatus.
+   * The optional columns found: preclose, factor, st, tradestatus, name, list_date, delist_date.
    */
   optional: string[];
   problems: OwnProblem[];
+  caveats: OwnCaveat[];
 }
 /**
- * A rule some rows break (labels.own_rules): unreadable and duplicate rows are not imported, the others are,
- * flagged in data_issues.
- *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
- * via the `definition` "OwnProblem".
+ * via the `definition` "OwnFile".
  */
-export interface OwnProblem {
-  rule: "missing_columns" | "unreadable" | "duplicate" | "price_order" | "no_list_date";
+export interface OwnFile {
   /**
-   * Rows (missing_columns: columns) that break it.
+   * Without its folder.
+   */
+  name: string;
+  kind: "bars" | "securities" | "other";
+  /**
+   * Without the header; 0 for a file not read.
    */
   rows: number;
-  /**
-   * The first few as [code, date] (missing_columns: [column, ""]).
-   */
-  examples: string[][];
 }
 /**
- * A folder with bars.parquet or bars.csv, and optionally securities.parquet or securities.csv.
+ * The user's CSV files: some files, or a folder, whose CSV files are read and whose subfolders are not. A file with a
+ * column name, list_date or delist_date and no prices is the list of stocks; every other one has daily bars.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
  * via the `definition` "OwnRequest".
  */
 export interface OwnRequest {
-  path: string;
+  /**
+   * @minItems 1
+   */
+  paths: [string, ...string[]];
 }
 /**
  * A pasted list, or the text of an uploaded CSV or TXT file (first column codes, second names).
@@ -5508,6 +5602,10 @@ export interface RunRow {
   end: string;
   strategy_hash: string;
   saved_as: SavedRef[];
+  /**
+   * What it began with, in yuan.
+   */
+  cash: number;
   total_return: number | null;
   annual_return: number | null;
   sharpe: number | null;

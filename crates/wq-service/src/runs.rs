@@ -18,6 +18,7 @@ use std::time::{Duration, SystemTime};
 use indexmap::IndexMap;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use wq_core::backtest::Backtest;
 use wq_core::canonical::{canonical, digest};
 use wq_core::expr::Value;
 use wq_core::record::Tables;
@@ -116,6 +117,8 @@ pub struct Summary {
     pub about: About,
     pub ran: Ran,
     pub strategy_hash: String,
+    /// What it began with, in yuan.
+    pub cash: f64,
     pub made: Made,
     /// In the order they were computed in.
     pub metrics: IndexMap<String, MetricOut>,
@@ -270,11 +273,12 @@ impl Record {
             return Err(damaged(&file, why.into()));
         }
         let ran = typed(&file, "run.json: inputs", inputs)?;
-        let strategy = inputs
-            .get("description")
-            .and_then(|description| description.get("strategy"));
+        let description = inputs.get("description");
+        let strategy = description.and_then(|description| description.get("strategy"));
+        let cash = description.and_then(Backtest::cash_as_run);
         let summary = Summary {
             strategy_hash: digest(strategy.ok_or_else(|| without("a strategy"))?),
+            cash: cash.ok_or_else(|| without("its cash"))?,
             about,
             ran,
             made,

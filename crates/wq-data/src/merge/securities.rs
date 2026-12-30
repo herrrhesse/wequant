@@ -53,7 +53,7 @@ pub fn securities(
 }
 
 /// A security with its data span; a new one without a name or listing dates.
-fn spanned(old: Option<Security>, code: &str, first: i32, last: i32, source: &str) -> Security {
+pub(super) fn spanned(old: Option<Security>, code: &str, first: i32, last: i32, source: &str) -> Security {
     let security = old.unwrap_or_else(|| Security {
         code: code.into(),
         exchange: exchange(code).into(),

@@ -8,6 +8,7 @@ use wq_source::Table;
 use wq_store::pytext::{Json, dumps, round_places};
 use wq_store::roles::Issue;
 
+use super::audit::in_force;
 use super::codes::{is_beijing, to_baostock};
 use super::error::Stop;
 use super::flags::{self, Check};
@@ -34,6 +35,8 @@ pub struct Around<'a> {
     pub calendar: &'a [i32],
     /// Each column's bar rows after the merge.
     pub bar_rows: &'a [Vec<usize>],
+    /// The last own bar of each column of the user's own data that BaoStock's days go on from.
+    pub own: &'a HashMap<usize, i32>,
 }
 
 /// The factor tables a merge reads: each factor code's own, and each merged day's (none in a first build).
@@ -127,11 +130,11 @@ pub fn check_factors(name: &str, table: &Table) -> Result<(), Stop> {
 }
 
 /// The check a factor code fails, and the texts its detail quotes.
-type Problem<'a> = (&'static Check, Vec<&'a str>);
+pub type Problem<'a> = (&'static Check, Vec<&'a str>);
 
 /// One code's (ex_date, factor) rows as published, ex_date ascending: its factor table's rows, then its rows in the
 /// daily factor tables; else the first problem, as the check and the texts its detail quotes.
-fn published<'a>(code: &str, raw: Published<'a>) -> Result<Vec<(i32, f64)>, Problem<'a>> {
+pub fn published<'a>(code: &str, raw: Published<'a>) -> Result<Vec<(i32, f64)>, Problem<'a>> {
     if is_beijing(code) {
         return Err((&flags::FACTOR_BEIJING, vec![]));
     }
@@ -180,7 +183,10 @@ fn laid(old: &[(i32, f64)], rebuilt: Option<&Vec<(i32, f64)>>, col: usize, aroun
     };
     let first = around.calendar[first];
     match rebuilt {
-        Some(rows) => normalized(rows, first),
+        Some(rows) => match around.own.get(&col) {
+            Some(&end) => joined(old, rows, end),
+            None => normalized(rows, first),
+        },
         None => {
             let mut rows = old.to_vec();
             if let Some(head) = rows.first_mut().filter(|head| first < head.0) {
@@ -189,6 +195,16 @@ fn laid(old: &[(i32, f64)], rebuilt: Option<&Vec<(i32, f64)>>, col: usize, aroun
             rows
         }
     }
+}
+
+/// The user's own rows up to the day of the last own bar, then BaoStock's later events, scaled so that both have the
+/// same factor on that day.
+fn joined(own: &[(i32, f64)], rows: &[(i32, f64)], end: i32) -> Vec<(i32, f64)> {
+    let scale = in_force(own, end).0 / in_force(rows, end).0;
+    let later = rows.iter().filter(|row| row.0 > end);
+    let own = own.iter().copied().filter(|row| row.0 <= end);
+    own.chain(later.map(|&(ex_date, factor)| (ex_date, factor * scale)))
+        .collect()
 }
 
 /// One row at first with the factor then in force (1.0 before any event), then each later event.
