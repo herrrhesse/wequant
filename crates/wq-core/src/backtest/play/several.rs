@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use rayon::prelude::*;
 
-use super::{Asked, Formulas, Ground, NotPlayed, Playable};
+use super::{Asked, Ground, NotPlayed, Playable};
 use crate::account::Market;
 use crate::analytics::{Metrics, PeriodView, Records, Span, compute_metrics, period_view};
 use crate::backtest::Backtest;
@@ -20,8 +20,9 @@ use crate::warning::Warning;
 /// Bytes for each stock on each decision day: of a Section, and of a run that is played by it (measured).
 const SECTION: usize = 28;
 const RUN: usize = 8;
-/// Bytes that all of these at a time and the values they share may take together: 4 GB with what else is in memory.
-const TOGETHER: usize = 9 << 28;
+/// Bytes that all of these at a time and the values they share may take together: about 2 GB with what else is in memory,
+/// as many computers have 8 GB for everything.
+const TOGETHER: usize = 5 << 28;
 /// The most of them for what is evaluated at a time, so that several can be played by it at once.
 const VALUES: usize = TOGETHER / 4 * 3;
 
@@ -64,18 +65,22 @@ pub fn several(
         let these: Vec<Ask> = places.iter().flat_map(|&at| asks[at].iter().copied()).collect();
         let mut values = evaluate_market(&these, &ground.panel, way.cache, &go_on)?.into_iter();
         let of = |&at: &usize| (at, values.by_ref().take(asks[at].len()).collect());
-        let found: Values = places.iter().map(of).collect();
+        let mut found: Values = places.iter().map(of).collect();
         let sets = Sets {
             backtests,
             ground,
             market: &market,
             asked: &asked,
+            is_alone: alike.len() == 1,
             room: TOGETHER.saturating_sub(shared(&found)),
-            found,
             report,
         };
         for some in sets.together(alike) {
-            let some = some.par_iter().map(|alike| sets.play(alike));
+            let mut of = |&at: &usize| found.remove_entry(&at).expect("evaluated");
+            let some: Vec<(Vec<usize>, Values)> = (some.into_iter())
+                .map(|alike| (alike.clone(), alike.iter().map(&mut of).collect()))
+                .collect();
+            let some = some.into_par_iter().map(|(alike, found)| sets.play(&alike, found));
             played.extend(some.collect::<Result<Vec<Played>, _>>()?.into_iter().flatten());
         }
     }
@@ -138,25 +143,20 @@ fn shared(found: &Values) -> usize {
     cells.values().sum()
 }
 
-/// The backtests with what was evaluated for each.
+/// The backtests that are evaluated together.
 struct Sets<'r> {
     backtests: &'r [Backtest],
     ground: &'r Ground<'r>,
     market: &'r Market<'r>,
     asked: &'r [Asked<'r>],
-    found: Values,
-    /// Bytes for the Sections and runs at a time.
+    /// All of them have one Section.
+    is_alone: bool,
+    /// Bytes for the Sections and runs at a time, beside what was evaluated.
     room: usize,
     report: Report<'r>,
 }
 
 impl Sets<'_> {
-    /// How many of those at some places are played at a time.
-    fn runs(&self, places: &[usize]) -> usize {
-        let cells = self.cells(places);
-        (self.room.saturating_sub(SECTION * cells) / (RUN * cells).max(1)).max(1)
-    }
-
     /// The decisions about a stock of those at some places, whose decision days are the same.
     fn cells(&self, places: &[usize]) -> usize {
         self.asked[places[0]].decisions.len() * self.market.stocks()
@@ -178,12 +178,12 @@ impl Sets<'_> {
         parts
     }
 
-    /// Plays those at some places, which have one Section.
-    fn play(&self, places: &[usize]) -> Result<Played, NotPlayed> {
+    /// Plays those at some places, which have one Section, by what was evaluated for them.
+    fn play(&self, places: &[usize], mut found: Values) -> Result<Played, NotPlayed> {
         let first = places[0];
-        let mut found = self.found[&first].iter().cloned();
+        let mut signals = found[&first].iter().cloned();
         let (asked, ground) = (&self.asked[first], self.ground);
-        let section = match asked.plan.ranked(&ground.panel, &asked.decisions, &mut found) {
+        let section = match asked.plan.ranked(&ground.panel, &asked.decisions, &mut signals) {
             Ok((section, _)) => section.from_row(ground.base),
             Err(SelectError::Spec(error)) => {
                 let refused = |&at: &usize| (at, Err(SelectError::Spec(error.clone()).into()));
@@ -191,25 +191,35 @@ impl Sets<'_> {
             }
             Err(error) => return Err(error.into()),
         };
-        let play = |&at: &usize| match self.brief(at, &section) {
+        drop(signals);
+        let before = shared(&found);
+        for (&at, values) in &mut found {
+            let formulas = self.asked[at].formulas.iter().flatten().count();
+            values.drain(..values.len() - formulas); // the Section has what is read of the others
+        }
+        let freed = if self.is_alone { before - shared(&found) } else { 0 };
+        let cells = self.cells(places);
+        let runs = (self.room + freed).saturating_sub(SECTION * cells) / (RUN * cells).max(1);
+        let play = |&at: &usize| match self.brief(at, &section, &found[&at]) {
             Err(NotPlayed::Cancelled) => Err(NotPlayed::Cancelled),
             brief => Ok((at, brief)),
         };
         let mut played = Played::new();
-        for some in places.chunks(self.runs(places)) {
+        for some in places.chunks(runs.max(1)) {
             played.extend(some.par_iter().map(play).collect::<Result<Played, _>>()?);
         }
         Ok(played)
     }
 
-    fn brief(&self, at: usize, section: &Section) -> Result<Brief, NotPlayed> {
+    /// formulas: the values of its own.
+    fn brief(&self, at: usize, section: &Section, formulas: &[Arc<Cells>]) -> Result<Brief, NotPlayed> {
         let (backtest, market) = (&self.backtests[at], self.market);
         let playable = Playable {
             backtest,
             ground: self.ground,
             market,
             section,
-            formulas: &self.formulas(at),
+            formulas: &self.asked[at].formulas(&mut formulas.iter().cloned()),
             verdicts: &self.asked[at].verdicts,
         };
         let outcome = engine::run(&playable.inputs(), &mut |progress| (self.report)(at, progress))?;
@@ -226,12 +236,5 @@ impl Sets<'_> {
             years: period_view(&records, Span::Year)?,
             warnings: playable.warnings(&outcome, &playable.uses(&outcome)?)?,
         })
-    }
-
-    /// The values of its formulas, the last of its asks.
-    fn formulas(&self, at: usize) -> Formulas {
-        let (asked, found) = (&self.asked[at], &self.found[&at]);
-        let set = asked.formulas.iter().flatten().count();
-        asked.formulas(&mut found[found.len() - set..].iter().cloned())
     }
 }
