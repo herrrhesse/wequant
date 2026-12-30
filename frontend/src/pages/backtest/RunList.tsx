@@ -14,7 +14,7 @@ import { ImportButton } from "../../components/FileButton";
 import { indexName } from "../../components/IndexSeg";
 import { join } from "../../components/paths";
 import { Problem, ReadFailed } from "../../components/Problem";
-import { localTime, pct, tone } from "../../format";
+import { localTime, pct, sum, tone } from "../../format";
 import { t } from "../../i18n";
 import { useLabels } from "../../labels";
 import { href } from "../../router";
@@ -106,7 +106,7 @@ export function RunList({ runs, selected, cmp, nameOf, onTick }: { runs: RunsPag
                 <tr>
                   <th />
                   <th>策略</th>
-                  <th>区间</th>
+                  <th>区间 · 初始资金（元）</th>
                   <th className="r">年化</th>
                   <th className="r">最大回撤</th>
                   <th className="r">夏普</th>
@@ -128,7 +128,7 @@ export function RunList({ runs, selected, cmp, nameOf, onTick }: { runs: RunsPag
                       {r.id === selected && <span className="tag acc current-tag">当前显示</span>}
                     </td>
                     <td className="sub small">
-                      {r.start} 至 {r.end}
+                      {r.start} 至 {r.end} · {sum(r.cash)}
                     </td>
                     <td className={`num r b ${tone(r.annual_return)}`}>{pct(r.annual_return, 1, true)}</td>
                     <td className="num r">{pct(r.max_drawdown, 1)}</td>

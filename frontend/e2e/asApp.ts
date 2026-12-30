@@ -2,15 +2,16 @@
 // answers is what the test has there (a `wq` of its own, or routes); only the system's dialogs are the test's.
 import type { Page } from "@playwright/test";
 
-/** Before the page is opened: it is the App's from then on. picked: the folder chosen in the dialog; saved: the path the
- * save dialog answers with for the name it suggests, given the text too where the page made the file itself. */
-export async function asApp(page: Page, picked: () => string, saved: (name: string, text?: string) => string = (name) => name) {
+/** Before the page is opened: it is the App's from then on. picked: the folder or the files chosen in the dialog; saved:
+ * the path the save dialog answers with for the name it suggests, given the text too where the page made the file
+ * itself. */
+export async function asApp(page: Page, picked: () => string | string[], saved: (name: string, text?: string) => string = (name) => name) {
   await page.exposeFunction("wqPick", picked);
   await page.exposeFunction("wqSave", saved);
   await page.addInitScript(() => {
     if (location.protocol === "about:") return; // between two pages
     localStorage.setItem("wequant.transport", "ipc");
-    const w = window as unknown as Record<string, unknown> & { wqPick: () => Promise<string>; wqSave: (name: string, text?: string) => Promise<string> };
+    const w = window as unknown as Record<string, unknown> & { wqPick: () => Promise<string | string[]>; wqSave: (name: string, text?: string) => Promise<string> };
     let token: Promise<string> | null = null;
     w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => undefined };
     w.__TAURI_INTERNALS__ = {

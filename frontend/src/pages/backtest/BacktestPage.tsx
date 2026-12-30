@@ -4,6 +4,7 @@
 // and the run records at the bottom.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { commandOf, modelDefaults, useCall, useCallMutation } from "../../api/client";
+import { useIndexQuotes } from "../../api/indexQuotes";
 import { Command } from "../../components/Command";
 import { INDEX_CHOICES, indexName } from "../../components/IndexSeg";
 import { NEWEST_RUNS, noRunOf } from "../../runs/latest";
@@ -103,7 +104,11 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [cash, setCash] = useState(String(defaults.cash ?? ""));
-  const [benchmark, setBenchmark] = useState(typeof defaults.benchmark === "string" ? defaults.benchmark : "");
+  // The default is an index the data may have no quotes of (the user's own files): none then.
+  const [picked, setPicked] = useState<string | null>(null);
+  const { missing, waiting } = useIndexQuotes();
+  const usual = typeof defaults.benchmark === "string" ? defaults.benchmark : "";
+  const benchmark = picked ?? (missing?.includes(usual) ? "" : usual);
   const [execution, setExecution] = useState<ExecutionSpec>({ ...(defaults.execution as ExecutionSpec) });
   const [data] = useState<DataSpec>({ ...(defaults.data as DataSpec) });
   const [adv, setAdv] = useState(false);
@@ -180,11 +185,12 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
         </label>
         <label className="field">
           {SETTING_NAMES.benchmark}
-          <select className="select" aria-label={SETTING_NAMES.benchmark} value={benchmark} onChange={(e) => setBenchmark(e.target.value)}>
+          <select className="select" aria-label={SETTING_NAMES.benchmark} value={benchmark} onChange={(e) => setPicked(e.target.value)}>
             <option value="">{NO_BENCHMARK}</option>
             {[...INDEX_CHOICES.filter((c): c is string => c !== null), ...(benchmark && !INDEX_CHOICES.includes(benchmark) ? [benchmark] : [])].map((c) => (
-              <option key={c} value={c}>
+              <option key={c} value={c} disabled={missing?.includes(c)}>
                 {indexName(c)}
+                {missing?.includes(c) && "（没有行情）"}
               </option>
             ))}
           </select>
@@ -193,7 +199,7 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
           ref={go}
           type="button"
           className="btn acc push"
-          disabled={!request || begin.isPending}
+          disabled={!request || begin.isPending || (picked === null && waiting)}
           onClick={() => {
             if (!request) return;
             void begin.mutateAsync({ kind: "backtest", request: { ...request } }).then(
