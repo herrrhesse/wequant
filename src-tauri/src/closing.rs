@@ -367,7 +367,7 @@ mod tests {
         for (kind, name) in [
             ("backtest", "回测"),
             ("data_update", "每日更新"),
-            ("data_own_import", "导入自备数据"),
+            ("data_own_import", "导入自己的数据"),
             ("a_kind_to_come", "a_kind_to_come"),
         ] {
             let words = format!("还有后台任务没有做完：{name}。关闭会停下它，下次要重新开始。");
