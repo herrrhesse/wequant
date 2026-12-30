@@ -11,6 +11,8 @@ mod listing;
 pub mod overrides;
 mod status;
 
+use std::collections::HashSet;
+
 use wq_rules::Board;
 use wq_store::{Delisting, Matrix};
 
@@ -34,7 +36,7 @@ pub struct Listed {
 
 /// The raw parts of a version the derivations read: the calendar, one security per column of the code axis (None for
 /// a code the version does not hold), the bars' grids (NA_I32 without a bar), daily_status's grids (-1 without a row)
-/// and two sets of cells from data_issues.
+/// and what data_issues says of some cells and stocks.
 #[derive(Debug, Clone)]
 pub struct Inputs {
     pub calendar: Vec<i32>,
@@ -49,6 +51,9 @@ pub struct Inputs {
     pub dropped: Vec<Cell>,
     /// Recorded limit breaches (limit_breach, limits_voided): the day's limits read as unknown.
     pub voided: Vec<Cell>,
+    /// The columns of the user's own stocks that BaoStock's days did not go on from (own_not_joined): their data end
+    /// there, not their listing.
+    pub not_joined: HashSet<usize>,
     /// The overrides file's entry for each column's code, if any.
     pub overrides: Vec<Option<Override>>,
 }

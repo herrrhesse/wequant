@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use serde_json::json;
+use wq_source::Table;
 use wq_store::date::{iso, parse_iso};
 use wq_store::pytext::{Json, dumps};
 use wq_store::roles::Issue;
@@ -17,20 +18,19 @@ use wq_store::version::{Reason, VersionDoc};
 use wq_store::{Security, Store};
 
 use super::audit::{in_force, is_step};
-use super::codes::is_beijing;
+use super::codes::{from_baostock, is_beijing};
 use super::error::{Result, Stop};
 use super::factors::{Factors, Published, published};
 use super::grid::Grids;
 use super::issues::issue;
 use super::{Base, Day, Merged, Plan, Written, clear_early, conclude, indexes, preclose, securities, stored_factors};
+use crate::derive::inputs::NOT_JOINED;
 use crate::derive::overrides::Loaded;
 
 /// The source of the user's own rows.
 pub(crate) const SOURCE: &str = "own";
 /// In a version's source: the last day of the user's own data.
 const KEY: &str = "own_until";
-/// The kind of a stock's row that says it does not go on.
-const NOT_JOINED: &str = "own_not_joined";
 
 /// The last day of the user's own data in a version; None where it has none.
 pub fn own_until(version: &VersionDoc) -> Option<i32> {
@@ -149,6 +149,8 @@ pub(super) fn first_bars(store: &Store) -> wq_store::Result<HashMap<String, i32>
 enum Why {
     /// BaoStock has none of the Beijing exchange.
     Beijing,
+    /// BaoStock does not know the stock.
+    NotFound,
     NoFactor,
     /// The price before BaoStock's first bar is another one than the user's last.
     Price,
@@ -158,6 +160,7 @@ impl Why {
     fn name(self) -> &'static str {
         match self {
             Why::Beijing => "beijing",
+            Why::NotFound => "not_found",
             Why::NoFactor => "no_factor",
             Why::Price => "price",
         }
@@ -238,6 +241,21 @@ impl Seam {
             true => Err(Stop::NoFactors.into()),
             false => Ok(()),
         }
+    }
+
+    /// Leave out each stock BaoStock does not know: neither its list nor the new days have it. A Stop when none is
+    /// left.
+    pub fn look_up(&mut self, basic: &Table, snapshots: &[Day]) -> Result<()> {
+        let listed = basic.rows.iter().filter_map(|row| from_baostock(&row[0]));
+        let given = snapshots.iter().flat_map(|day| &day.rows).map(|row| row.code.clone());
+        let known: HashSet<String> = listed.chain(given).collect();
+        let unknown = |(code, end): (&String, &End)| (!end.joined && !known.contains(code)).then(|| code.clone());
+        let unknown: Vec<String> = self.joining.iter().filter_map(unknown).collect();
+        for code in unknown {
+            self.joining.remove(&code);
+            self.out.insert(code, Some(Why::NotFound));
+        }
+        self.check()
     }
 
     pub fn leaves_out(&self, code: &str) -> bool {
