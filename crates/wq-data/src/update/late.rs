@@ -90,12 +90,12 @@ impl Update<'_> {
         drop(store);
         self.commit(plan)?;
         for (code, days) in filled {
-            let (late, before): (Vec<i32>, Vec<i32>) = days.iter().partition(|day| watched.contains(day));
-            for day in late {
-                self.outcome.filled.entry(day).or_default().push(code.clone());
+            if days.iter().any(|day| !watched.contains(day)) {
+                self.outcome.recovered.insert(code); // told once, not on each of its last days too
+                continue;
             }
-            if !before.is_empty() {
-                self.outcome.recovered.insert(code);
+            for day in days {
+                self.outcome.filled.entry(day).or_default().push(code.clone());
             }
         }
         Ok(())

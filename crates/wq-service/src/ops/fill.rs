@@ -1,5 +1,5 @@
-//! data fill: the bars the data lacks anywhere, asked for when the user wants it (wq_data::fill), as one background job.
-//! What BaoStock does not have is written down, so that no update asks for it.
+//! data fill: the bars the data lacks anywhere, asked for when the user wants it (wq_data::fill), as one background
+//! job. What BaoStock does not have is written down, so that no update asks for it.
 
 use std::collections::BTreeMap;
 use std::path::Path;
