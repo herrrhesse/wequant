@@ -11,7 +11,7 @@ use wq_core::backtest::play::several::Brief;
 use wq_core::expr::Value;
 
 use super::play::Play;
-use super::vary::{put, varies};
+use super::vary::{Numbers, put};
 use super::{form, located_at, placed};
 use crate::Context;
 use crate::error::usage;
@@ -116,7 +116,7 @@ impl Sweep {
             Backtest::from_form(form).map_err(|error| located_at(refused(error, &[]), &|loc| placed(loc, at)))
         };
         let base = read(&form, at)?;
-        let details = faults(&request.vary, &form);
+        let details = faults(&request.vary, &Numbers::of(&form, &base.strategy));
         if !details.is_empty() {
             return Err(usage(details, true));
         }
@@ -139,7 +139,7 @@ impl Sweep {
 }
 
 /// What keeps vary from being played, whatever the values.
-fn faults(vary: &[Varied], form: &Value) -> Vec<ErrorDetail> {
+fn faults(vary: &[Varied], numbers: &Numbers) -> Vec<ErrorDetail> {
     let at = |rest: Vec<Loc>| [Loc::from("vary")].into_iter().chain(rest).collect::<Vec<Loc>>();
     let mut faults = Vec::new();
     for (i, varied) in vary.iter().enumerate() {
@@ -147,9 +147,8 @@ fn faults(vary: &[Varied], form: &Value) -> Vec<ErrorDetail> {
             let loc = at([i.into()].into_iter().chain(field).collect());
             faults.push(ErrorDetail::new(code, message, loc));
         };
-        if !varies(form, &varied.at) {
-            let message = "it is no number of the strategy or its execution that can be varied";
-            found("cannot_vary", message.into(), vec!["at".into()]);
+        if let Some((field, code, message)) = numbers.fault(varied) {
+            found(code, message, field);
         }
         if vary[..i].iter().any(|other| other.at == varied.at) {
             found("duplicate_value", "it is varied twice".into(), vec!["at".into()]);

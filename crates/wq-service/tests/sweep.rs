@@ -248,6 +248,188 @@ fn a_saved_strategy_is_varied_at_the_same_places() {
     assert_eq!(rows(&sweep("saved", &id)), rows(&sweep("strategy", &strategy())));
 }
 
+/// Conditions and factors of the page's form, which are trees, and typed formulas; what is off has no number to try.
+#[test]
+fn the_numbers_of_a_strategy_s_expressions_are_told() {
+    let gain = json!(["SUB", ["DIV", "adj_close", ["REF", "adj_close", 20]], 1]);
+    let daily = json!(["SUB", ["DIV", "adj_close", ["REF", "adj_close", 1]], 1]);
+    let strategy = json!({
+        "filters": [
+            {"name": "off", "expr": ["GT", "close", 3], "enabled": false},
+            {"name": "gains", "expr": ["GT", gain, -0.05]},
+            {"name": "some", "conditions": [
+                {"name": "first", "expr": ["LE", ["CS_RANK", ["MUL", "amount", -1]], 300]},
+                {"name": "typed", "expr": {"text": "N:=5; {5 days}\nMA(C,N)>MA(C, 20)*1.5"}}
+            ]}
+        ],
+        "factors": [
+            {"name": "calm", "expr": ["STD", daily, 60]},
+            {"name": "off too", "expr": {"text": "C/REF(C,5)"}, "enabled": false}
+        ],
+        "top_n": 3,
+        "weighting": "formula",
+        "formula": {"text": "1/C"},
+        "sell": {"sell_when": {"name": "falls", "expr": {"text": "C/REF(C,1)-1<-0.03"}}},
+        "market": {"index": "000300.SH", "expr": {"text": "C>MA(C,60)"}}
+    });
+    let context = app(&two(), "sweep-numbers");
+    let told = call(&context, "strategy_numbers", &json!({"strategy": strategy}));
+    let told: Vec<Value> = (told["numbers"].as_array().unwrap().iter())
+        .map(|number| {
+            let at = number["at"].as_array().unwrap().iter().skip(1);
+            let at: Vec<String> = at.map(|step| step.to_string().replace('"', "")).collect();
+            let text = |field: &str| number[field].as_str().unwrap();
+            let shown = format!("{}[{}]{}", text("before"), text("written"), text("after"));
+            json!([at.join("."), number["value"], shown, number["whole"], number["fixed"]])
+        })
+        .collect();
+    let ratio = "CLOSE / REF(CLOSE, ";
+    let expected = json!([
+        [
+            "filters.1.expr.1.1.2.2",
+            20.0,
+            format!("{ratio}[20]) - 1 > -0.05"),
+            true,
+            false
+        ],
+        [
+            "filters.1.expr.1.2",
+            1.0,
+            "CLOSE / REF(CLOSE, 20) - [1] > -0.05",
+            false,
+            true
+        ],
+        [
+            "filters.1.expr.2",
+            -0.05,
+            "CLOSE / REF(CLOSE, 20) - 1 > [-0.05]",
+            false,
+            false
+        ],
+        [
+            "filters.2.conditions.0.expr.1.1.2",
+            -1.0,
+            "CS_RANK(AMOUNT * [-1]) <= 300",
+            false,
+            true
+        ],
+        [
+            "filters.2.conditions.0.expr.2",
+            300.0,
+            "CS_RANK(AMOUNT * -1) <= [300]",
+            false,
+            false
+        ],
+        ["filters.2.conditions.1.expr.text.0", 5.0, "N:=[5]", true, false],
+        [
+            "filters.2.conditions.1.expr.text.1",
+            20.0,
+            "{5 days} MA(C,N)>MA(C, [20])*1.5",
+            true,
+            false
+        ],
+        [
+            "filters.2.conditions.1.expr.text.2",
+            1.5,
+            "{5 days} MA(C,N)>MA(C, 20)*[1.5]",
+            false,
+            false
+        ],
+        [
+            "factors.0.expr.1.1.2.2",
+            1.0,
+            format!("STD({ratio}[1]) - 1, 60)"),
+            true,
+            true
+        ],
+        [
+            "factors.0.expr.1.2",
+            1.0,
+            "STD(CLOSE / REF(CLOSE, 1) - [1], 60)",
+            false,
+            true
+        ],
+        [
+            "factors.0.expr.2",
+            60.0,
+            "…TD(CLOSE / REF(CLOSE, 1) - 1, [60])",
+            true,
+            false
+        ],
+        ["formula.text.0", 1.0, "[1]/C", false, false],
+        ["sell.sell_when.expr.text.0", 1.0, "C/REF(C,[1])-1<-0.03", true, false],
+        ["sell.sell_when.expr.text.1", 1.0, "C/REF(C,1)-[1]<-0.03", false, false],
+        [
+            "sell.sell_when.expr.text.2",
+            -0.03,
+            "C/REF(C,1)-1<[-0.03]",
+            false,
+            false
+        ],
+        ["market.expr.text.0", 60.0, "C>MA(C,[60])", true, false]
+    ]);
+    assert_eq!(json!(told), expected);
+}
+
+/// Two numbers of one formula, the market's and one of a tree: each row is the backtest of the strategy that is typed
+/// with them, by its id too. One whose formula does not compile says so, and the others are played.
+#[test]
+fn a_formula_is_played_with_other_numbers_as_if_it_were_typed_with_them() {
+    let app = app(&market("2024-10-08", 100, 60, 7), "sweep-formulas");
+    let strategy = |short: &str, long: &str, market: i64, days: i64| {
+        json!({
+            "filters": [{"name": "rises", "expr": {"text": format!("MA(C,{short}) {{short 5}} >\n MA(C, {long})")}}],
+            "factors": [{"name": "gain", "expr": ["DIV", "adj_close", ["REF", "adj_close", days]]}],
+            "top_n": 5,
+            "period": "day",
+            "market": {"index": "000300.SH", "expr": {"text": format!("C > MA(C,{market})")}, "otherwise": "sell_all"}
+        })
+    };
+    let (rises, market) = ("strategy.filters.0.expr.text", "strategy.market.expr.text.0");
+    let sweep = |one: (&str, i64, Value), other: (&str, i64, Value)| {
+        let vary = [one, other].map(|(at, now, values)| json!({"at": place(at), "now": now, "values": values}));
+        let request = json!({"strategy": strategy("5", "20", 10, 5), "start": "2024-11-01", "vary": vary});
+        call(&app, "backtest_sweep", &request)
+    };
+    let mut results = Vec::new();
+    let mut check = |row: &Value, typed: Value| {
+        assert_eq!(
+            row["request"]["strategy"]["filters"],
+            call(&app, "strategy_validate", &json!({"strategy": typed}))["form"]["filters"]
+        );
+        let run = |strategy: &Value| call(&app, "backtest", &json!({"strategy": strategy, "start": "2024-11-01"}));
+        let (typed, again) = (run(&typed), run(&row["request"]["strategy"]));
+        assert_eq!(
+            (&row["metrics"], &again["run_id"]),
+            (&typed["metrics"], &typed["run_id"])
+        );
+        results.push(row["metrics"].to_string());
+    };
+    let found = sweep(
+        (&format!("{rises}.0"), 5, json!([3, 7.5])),
+        (&format!("{rises}.1"), 20, json!([10, 30])),
+    );
+    check(&rows(&found)[0], strategy("3", "10", 10, 5));
+    check(&rows(&found)[1], strategy("3", "30", 10, 5));
+    for row in &rows(&found)[2..] {
+        let error = &row["error"]["detail"][0];
+        assert_eq!(
+            (&error["code"], &row["metrics"]),
+            (&json!("needs_integer"), &Value::Null)
+        );
+        assert_eq!(error["loc"], place("strategy.filters.0.expr"));
+    }
+    let found = sweep(
+        (market, 10, json!([5])),
+        ("strategy.factors.0.expr.2.2", 5, json!([2, 9])),
+    );
+    check(&rows(&found)[0], strategy("5", "20", 5, 2));
+    check(&rows(&found)[1], strategy("5", "20", 5, 9));
+    results.sort();
+    results.dedup();
+    assert_eq!(results.len(), 4, "they differ");
+}
+
 /// Told when the job is asked for, not once it has waited.
 #[test]
 fn what_cannot_be_varied_is_refused() {
@@ -257,7 +439,8 @@ fn what_cannot_be_varied_is_refused() {
         "filters": [
             {"name": "dear", "expr": ["GT", ["MA", "close", 2], 9]},
             {"name": "typed", "expr": {"text": "C > 9"}},
-            {"name": "both", "expr": ["AND", ["GT", "close", 1], ["GT", "close", 2]]}
+            {"name": "both", "expr": ["AND", ["GT", "close", 1], ["GT", "close", 2]]},
+            {"name": "off", "expr": ["GT", "close", 2], "enabled": false}
         ],
         "factors": best()["factors"],
         "top_n": 1
@@ -269,9 +452,9 @@ fn what_cannot_be_varied_is_refused() {
         "strategy.factors.1.weight",
         "strategy.factors.-1.weight",
         "strategy.filters.0.expr.1",
-        "strategy.filters.0.expr.1.2",
         "strategy.filters.1.expr.2",
         "strategy.filters.2.expr.2",
+        "strategy.filters.3.expr.2",
         "strategy.sell.sell_when.expr.2",
     ];
     let top = place("strategy.top_n");
@@ -303,6 +486,20 @@ fn what_cannot_be_varied_is_refused() {
             json!([]),
         ),
         (json!([]), "out_of_range", json!([])),
+        (
+            json!([{"at": place("strategy.filters.0.expr.2"), "values": [1, null]}]),
+            "wrong_type",
+            json!([0, "values", 1]),
+        ),
+    ]);
+    let typed = |k: i64, now: Value| {
+        let at = place(&format!("strategy.filters.1.expr.text.{k}"));
+        json!([{"at": at, "values": [5], "now": now}])
+    };
+    cases.extend([
+        (typed(0, json!(8)), "number_changed", json!([0, "now"])),
+        (typed(1, json!(9)), "number_changed", json!([0, "now"])),
+        (typed(0, Value::Null), "missing_key", json!([0, "now"])),
     ]);
     for (vary, code, rest) in cases {
         let request = json!({"strategy": filtered, "vary": vary});

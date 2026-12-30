@@ -46,6 +46,7 @@ export interface Operations {
   formula_vocab: { request: M.VocabRequest; result: M.Vocab };
   strategy_validate: { request: M.StrategyRequest; result: M.StrategyCheck };
   strategy_summary: { request: M.StrategyRequest; result: M.StrategySummary };
+  strategy_numbers: { request: M.StrategyRequest; result: M.StrategyNumbers };
   strategy_schema: { request: M.StrategySchemaRequest; result: M.StrategySchema };
   strategy_save: { request: M.SaveRequest; result: M.SavedVersion };
   strategy_list: { request: M.StrategyListRequest; result: M.StrategyList };
@@ -150,6 +151,7 @@ export const ROUTES: Record<Operation, { method: string; path: string }> = {
   formula_vocab: { method: "POST", path: "/api/formula_vocab" },
   strategy_validate: { method: "POST", path: "/api/strategy_validate" },
   strategy_summary: { method: "POST", path: "/api/strategy_summary" },
+  strategy_numbers: { method: "POST", path: "/api/strategy_numbers" },
   strategy_schema: { method: "POST", path: "/api/strategy_schema" },
   strategy_save: { method: "POST", path: "/api/strategy_save" },
   strategy_list: { method: "POST", path: "/api/strategy_list" },

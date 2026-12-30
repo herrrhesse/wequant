@@ -282,6 +282,8 @@ export interface ServiceModels {
   StrategyInfo?: StrategyInfo;
   StrategyList?: StrategyList;
   StrategyListRequest?: StrategyListRequest;
+  StrategyNumber?: StrategyNumber;
+  StrategyNumbers?: StrategyNumbers;
   StrategyRef?: StrategyRef;
   StrategyRequest?: StrategyRequest;
   StrategySchema?: StrategySchema;
@@ -6799,6 +6801,43 @@ export interface StrategyListRequest {
   archived?: boolean;
 }
 /**
+ * A number that backtest_sweep can vary, with the text around it.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "StrategyNumber".
+ */
+export interface StrategyNumber {
+  /**
+   * Its place for backtest_sweep: in a formula "text", then which of its numbers it is, from 0.
+   */
+  at: (string | number)[];
+  value: number;
+  /**
+   * Its line of the formula up to it, on one line and cut where it is long; the number as written; and what follows.
+   */
+  before: string;
+  written: string;
+  after: string;
+  /**
+   * Only a whole number can stand there, such as a count of days.
+   */
+  whole: boolean;
+  /**
+   * Part of what a condition of the page's form means, such as the 1 of a gain: not for the user to try.
+   */
+  fixed: boolean;
+}
+/**
+ * The numbers in a strategy's expressions in use: of its filters, factors, sell and keep conditions, weighting formula
+ * and market condition. The same strategy has the same ones in the same order.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "StrategyNumbers".
+ */
+export interface StrategyNumbers {
+  numbers: StrategyNumber[];
+}
+/**
  * A strategy to check or summarise.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
@@ -7015,6 +7054,7 @@ export interface Varied {
   /**
    * Where the request has it, as ErrorDetail.loc says it: from "strategy" on, of a saved strategy too, or from
    * "execution". It may be left out there.
+   * Or a number of an expression, as strategy_numbers says it.
    */
   at: (string | number)[];
   /**
@@ -7023,6 +7063,11 @@ export interface Varied {
    * @minItems 1
    */
   values: [number | null, ...(number | null)[]];
+  /**
+   * What strategy_numbers said it is now: the request is refused when another number is there. A number of a
+   * formula's text needs it; for one that is of no expression it is not read.
+   */
+  now?: number | null;
 }
 /**
  * What a backtest came to with each of some values.

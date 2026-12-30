@@ -82,6 +82,12 @@ pub const HINTS: &[(&str, Option<&str>, &str, &str)] = &[
     ("wrong_type", Some("name"), "at most 80 characters", "名字最多 80 个字"),
     (
         "wrong_type",
+        Some("values"),
+        "of an expression cannot be left out",
+        "公式里的数字不能不设：请填一个数",
+    ),
+    (
+        "wrong_type",
         Some("name"),
         "should match pattern",
         "名字要写在一行里，不能有换行",
