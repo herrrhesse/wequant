@@ -3,6 +3,7 @@
 
 use std::any::Any;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -81,6 +82,8 @@ pub(super) struct Job {
     home: PathBuf,
     /// How many of the stocks it downloads are there, and how many there are to be.
     stocks: Mutex<Option<(usize, usize)>>,
+    /// How often in a row what it asked of BaoStock failed.
+    failures: AtomicU32,
 }
 
 impl Job {
@@ -89,6 +92,7 @@ impl Job {
             progress: context.progress.clone(),
             home: home.into(),
             stocks: Mutex::default(),
+            failures: AtomicU32::default(),
         })
     }
 
@@ -117,12 +121,29 @@ impl Job {
     /// once more. What is wrong with it; None for a failure that is not of BaoStock.
     pub fn bars(&self, failure: &Failure) -> Option<SourceState> {
         let (state, refusal) = (state_of(failure)?, trouble(failure)?);
+        let state = SourceState {
+            tries: self.failures.load(Ordering::Relaxed).into(),
+            ..state
+        };
         self.progress.log(&format!("停下了：{}", refusal.message));
         let answers_others = matches!(state.kind, SourceKind::TooManyMissing | SourceKind::BadRequest);
         if !answers_others {
             self.progress.bar(refusal, state.clone());
         }
         Some(state)
+    }
+
+    /// What the job shows while it waits so long after an error, and gives up after longest.
+    fn waits(&self, error: (Trouble, Option<&str>), time: Duration, longest: Option<Duration>) -> SourceState {
+        let after = |time: Duration| timestamp(now_seconds() + time.as_secs() as i64);
+        SourceState {
+            kind: kind_of(error.0),
+            number: error.1.map(String::from),
+            next_at: Some(after(time)),
+            until: longest.map(after),
+            tries: self.failures.load(Ordering::Relaxed).max(1).into(),
+            missing: None,
+        }
     }
 
     fn kept(&self) -> Kept {
@@ -153,20 +174,24 @@ impl Watch for Job {
     }
 
     fn hold(&self, wait: &Wait) -> Option<Duration> {
-        let kind = kind_of(wait.trouble);
-        let after = |time: Duration| Some(timestamp(now_seconds() + time.as_secs() as i64));
-        let source = SourceState {
-            kind,
-            number: wait.number.clone(),
-            next_at: after(wait.time),
-            until: after(wait.longest),
-            tries: wait.tries.into(),
-            missing: None,
-        };
-        let ((_, why, _), time) = (said(kind), in_words(wait.time));
+        let source = self.waits((wait.trouble, wait.number.as_deref()), wait.time, Some(wait.longest));
+        let ((_, why, _), time) = (said(source.kind), in_words(wait.time));
         self.progress.log(&format!("{why}，{time}后再试"));
         self.progress
             .hold(wait.time, (source, self.kept()), &[("why", why), ("wait", &time)])
+    }
+
+    fn failed(&self, error: &Error, again: Option<Duration>) {
+        self.failures.fetch_add(1, Ordering::Relaxed);
+        if let Some((trouble, time)) = error.trouble().zip(again) {
+            self.progress
+                .ails(Some(self.waits((trouble, error.code()), time, None)));
+        }
+    }
+
+    fn answered(&self) {
+        self.failures.store(0, Ordering::Relaxed);
+        self.progress.ails(None);
     }
 
     fn downloaded(&self, done: usize, total: usize) {
@@ -258,10 +283,14 @@ fn state_of(failure: &Failure) -> Option<SourceState> {
     })
 }
 
-/// Whether another request would fail as well, so that no job is to send one.
+/// Whether another request would fail as well, so that no job is to send one. A login that was taken was waited for.
 pub(super) fn is_final(failure: &Failure) -> bool {
-    matches!(failure, Failure::Source(error)
-        if error.again() == Again::Never && !matches!(error.trouble(), None | Some(Trouble::BadRequest)))
+    let Failure::Source(error) = failure else { return false };
+    match error.trouble() {
+        None | Some(Trouble::BadRequest) => false,
+        Some(Trouble::TakenOver) => true,
+        Some(_) => error.again() == Again::Never,
+    }
 }
 
 /// The code of a kind of trouble, what is wrong and what the user does about it.
@@ -304,7 +333,7 @@ fn said(kind: SourceKind) -> (&'static str, &'static str, &'static str) {
             "再试也没有用，请看看 WeQuant 有没有新版本",
         ),
         SourceKind::Outdated => ("source_outdated", "BaoStock 要求新版本", "请更新 WeQuant"),
-        SourceKind::TakenOver => ("source_taken_over", "有别的程序在用 BaoStock", "请先停掉它，再试一次"),
+        SourceKind::TakenOver => ("source_taken_over", "别的程序也在用 BaoStock", "请先停掉它，再试一次"),
         SourceKind::ManyLogins => (
             "source_many_logins",
             "十分钟里登录 BaoStock 的次数太多",

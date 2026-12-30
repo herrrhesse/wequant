@@ -71,6 +71,12 @@ pub trait Watch: Send + Sync {
     /// So many of the stocks the job downloads now are there.
     fn downloaded(&self, _done: usize, _total: usize) {}
 
+    /// Something asked of BaoStock failed. It is asked again after so long; None: not by itself.
+    fn failed(&self, _error: &wq_source::Error, _again: Option<Duration>) {}
+
+    /// BaoStock answers again.
+    fn answered(&self) {}
+
     /// A line for the log: what went wrong with BaoStock, and what came of it.
     fn note(&self, _line: &str) {}
 
@@ -155,10 +161,14 @@ impl Outcome {
 pub(crate) type Result<T> = std::result::Result<T, Failure>;
 
 impl Failure {
-    /// Whether BaoStock may well answer other requests: this one it does not take, or it was not to be reached.
+    /// Whether BaoStock may well answer other requests: this one it does not take, or it was not to be reached. Not
+    /// where another program takes the login each time.
     pub(crate) fn is_of_one_request(&self) -> bool {
         let Failure::Source(error) = self else { return false };
-        error.again() != Again::Never || error.trouble() == Some(Trouble::BadRequest)
+        match error {
+            wq_source::Error::TakenOver => false,
+            error => error.again() != Again::Never || error.trouble() == Some(Trouble::BadRequest),
+        }
     }
 }
 

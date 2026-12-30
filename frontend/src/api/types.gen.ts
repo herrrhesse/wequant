@@ -571,7 +571,7 @@ export interface StoppedShort {
   kept: Kept;
 }
 /**
- * Why a job waits for BaoStock, or stopped.
+ * Why a job waits for BaoStock, or stopped. For some seconds it waits at the stage it is at, longer at source_wait.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
  * via the `definition` "SourceState".
@@ -600,16 +600,16 @@ export interface SourceState {
    */
   number: string | null;
   /**
-   * When it is tried next, while the job waits; when it may be tried again, for one that day_limit stopped; null
-   * otherwise.
+   * When it is tried next, while the job waits, or was tried again without an answer yet; when it may be tried
+   * again, for one that day_limit stopped; null otherwise.
    */
   next_at: string | null;
   /**
-   * Until when the job goes on trying; null once it stopped.
+   * Until when the job goes on trying; null before the stage source_wait, and once it stopped.
    */
   until: string | null;
   /**
-   * How often it waited so far.
+   * How often in a row it failed so far.
    */
   tries: number;
   /**

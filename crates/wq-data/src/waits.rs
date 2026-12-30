@@ -20,6 +20,8 @@ const WAITS: [Duration; 5] = [
 const LONGEST: Duration = MINUTE.saturating_mul(12 * 60);
 /// While BaoStock has as many logins as it takes: how long, and how often.
 const FULL: (Duration, u32) = (MINUTE.saturating_mul(5), 3);
+/// After the login was taken twice, by another program or by BaoStock itself: how long, and how often in one job.
+const TAKEN: (Duration, u32) = (MINUTE.saturating_mul(15), 3);
 
 /// A wait for BaoStock.
 #[derive(Clone, Debug, PartialEq)]
@@ -30,32 +32,35 @@ pub struct Wait {
     /// Until BaoStock is asked again, and until the job gives up.
     pub time: Duration,
     pub longest: Duration,
-    /// How often the job waited, this one included.
-    pub tries: u32,
 }
 
-/// The waits of one request so far.
+/// The waits of one request so far; those for a login that was taken are the whole job's.
 #[derive(Default)]
 pub(crate) struct Waits {
     /// Those for a server that cannot be reached, how long they took, and those for one that takes no more logins.
     tries: u32,
     waited: Duration,
     full: u32,
+    taken: u32,
 }
 
 impl Waits {
+    /// Before another request is asked.
+    pub fn begin(&mut self) {
+        *self = Waits {
+            taken: self.taken,
+            ..Waits::default()
+        };
+    }
+
     /// The wait after an error; None where another would be no use.
     fn next(&mut self, error: &Error) -> Option<Wait> {
         let trouble = error.trouble()?;
         let (time, longest) = match error {
             Error::ManyLogins { wait } => (*wait, *wait),
             error if error.again() == Again::Never => return None,
-            _ if trouble == Trouble::LoginFull => {
-                let (time, most) = FULL;
-                let left = most.checked_sub(self.full).filter(|left| *left > 0)?;
-                self.full += 1;
-                (time, time * left)
-            }
+            _ if trouble == Trouble::LoginFull => counted(FULL, &mut self.full)?,
+            _ if trouble == Trouble::TakenOver => counted(TAKEN, &mut self.taken)?,
             _ => {
                 let left = LONGEST.checked_sub(self.waited).filter(|left| !left.is_zero())?;
                 let time = WAITS[(self.tries as usize).min(WAITS.len() - 1)].min(left);
@@ -68,7 +73,6 @@ impl Waits {
             number: error.code().map(String::from),
             time,
             longest,
-            tries: (self.tries + self.full).max(1),
         })
     }
 
@@ -83,6 +87,13 @@ impl Waits {
         }
         Ok(waited)
     }
+}
+
+/// One more wait of so long, and how long those left take; None once there were as many as may be.
+fn counted((time, most): (Duration, u32), had: &mut u32) -> Option<(Duration, Duration)> {
+    let left = most.checked_sub(*had).filter(|left| *left > 0)?;
+    *had += 1;
+    Some((time, time * left))
 }
 
 #[cfg(test)]
@@ -139,5 +150,21 @@ mod tests {
             assert_eq!(waits(&code(never)), [], "{never}");
         }
         assert_eq!(waits(&Error::DayLimit), []);
+    }
+
+    /// Taken twice at one request and twice at another: the third time of the second one is the job's last.
+    #[test]
+    fn a_login_that_is_taken_is_tried_again_three_times_in_a_job() {
+        let mut waits = Waits::default();
+        let mut next = |request: &str| {
+            if request == "another" {
+                waits.begin();
+            }
+            waits
+                .next(&Error::TakenOver)
+                .map(|wait| (wait.time.as_secs() / 60, wait.longest.as_secs() / 60))
+        };
+        let found = ["one", "one", "another", "another"].map(&mut next);
+        assert_eq!(found, [Some((15, 45)), Some((15, 30)), Some((15, 15)), None]);
     }
 }

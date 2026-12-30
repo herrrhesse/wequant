@@ -51,6 +51,17 @@ impl Setup {
         let started = self.ask("jobs_start", json!({"kind": kind, "request": request}));
         json!({"id": started["id"]})
     }
+
+    /// Waits for a job to end, and has it tried now each time it waits for BaoStock.
+    pub fn hurried(&self, id: &Value) {
+        waited(|| {
+            let job = self.ask("jobs_show", id.clone());
+            if job["stage"] == "source_wait" {
+                self.ask("jobs_try_now", id.clone());
+            }
+            !job["ended_at"].is_null()
+        });
+    }
 }
 
 /// Waits long: a process has one login at a time (SessionLock), so a file's tests wait for each other, on Windows for a

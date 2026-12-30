@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use serde_json::json;
-use wq_source::{Config, Event, Listener, Pause, Query, Table};
+use wq_source::{Config, Error, Event, Listener, Pause, Query, Table};
 use wq_store::date::{iso, parse_iso};
 
 use crate::merge::{HistoryInput, INDEX_FIELDS, MergeError, Stop};
@@ -34,6 +34,7 @@ pub(crate) struct Downloads {
     pub watch: Arc<dyn Watch>,
     /// The days asked about were all published long ago: an answer without rows is kept too.
     pub settled: bool,
+    waits: Waits,
 }
 
 impl Downloads {
@@ -44,20 +45,19 @@ impl Downloads {
             pace,
             watch: Arc::clone(watch),
             settled: false,
+            waits: Waits::default(),
         })
     }
 
     /// What BaoStock answers, waited for while it cannot be used.
     pub fn ask<T>(&mut self, mut ask: impl FnMut(&mut Source, &mut Pace) -> Result<T>) -> Result<T> {
-        let mut waits = Waits::default();
+        self.waits.begin();
         let mut waiting = false;
         self.source.be_patient();
         loop {
             match ask(&mut self.source, &mut self.pace) {
                 Err(Failure::Source(error)) if self.watch.is_patient() => {
-                    self.source.leave();
-                    let waited = waits.after(error, &*self.watch)?;
-                    self.pace.waited(waited);
+                    self.rest(error)?;
                     self.source.try_once();
                     waiting = true;
                 }
@@ -71,6 +71,14 @@ impl Downloads {
                 }
             }
         }
+    }
+
+    /// Logs out, and waits as long as an error calls for; the error where another try would be no use.
+    pub fn rest(&mut self, error: Error) -> Result<()> {
+        self.source.leave();
+        let waited = self.waits.after(error, &*self.watch)?;
+        self.pace.waited(waited);
+        Ok(())
     }
 
     pub fn get(&mut self, query: Query) -> Result<Table> {
@@ -177,15 +185,25 @@ pub(crate) fn told(config: Config, watch: &Arc<dyn Watch>) -> Config {
     let (waits, hears) = (Arc::clone(watch), Arc::clone(watch));
     Config {
         pause: Pause::new(move |time| waits.wait(time)),
-        listener: Listener::new(move |event| hears.note(&line(event))),
+        listener: Listener::new(move |event| hears_of(&*hears, event)),
         ..config
     }
+}
+
+fn hears_of(watch: &dyn Watch, event: &Event<'_>) {
+    match event {
+        Event::Failed { error, again, .. } => watch.failed(error, *again),
+        Event::Answered => return watch.answered(),
+        Event::LoggedInAgain => {}
+    }
+    watch.note(&line(event));
 }
 
 /// An event as a line of the log.
 fn line(event: &Event<'_>) -> String {
     match event {
         Event::LoggedInAgain => "重新登录了 BaoStock".into(),
+        Event::Answered => "BaoStock 回答了".into(),
         Event::Failed { asked, error, again } => {
             let trouble = error.trouble().map_or("other", |trouble| trouble.name());
             let then = match again {

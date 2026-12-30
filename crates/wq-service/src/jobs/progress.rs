@@ -80,6 +80,13 @@ impl Progress {
         self.keep(|entry| entry.bars = Some((why, source)));
     }
 
+    /// What is wrong with BaoStock while the job goes on asking it, at the stage it is at; None once it answered.
+    pub(crate) fn ails(&self, source: Option<SourceState>) {
+        if let Some((queue, id)) = &self.0 {
+            queue.ails(*id, source);
+        }
+    }
+
     /// The job waits for BaoStock for so long, unless the user has it tried now: how long it did, None where it is to
     /// stop. words are those of the stage's sentence.
     pub(crate) fn hold(&self, time: Duration, state: (SourceState, Kept), words: &[(&str, &str)]) -> Option<Duration> {
@@ -91,9 +98,8 @@ impl Progress {
     /// The job ends without what it was to do: what is wrong with BaoStock, where that is why, and what is there.
     pub(crate) fn ends(&self, source: Option<SourceState>, kept: Kept) {
         self.keep(|entry| {
-            let tries = entry.job.source.as_ref().map_or(0, |source| source.tries);
-            if let Some(source) = source {
-                entry.job.source = Some(SourceState { tries, ..source });
+            if source.is_some() {
+                entry.job.source = source;
             }
             entry.job.kept = Some(kept);
         });

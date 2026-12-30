@@ -42,8 +42,8 @@ fn giving_way(setup: &mut Setup, faults: Option<Fault>) -> [Value; 2] {
     }
     setup.context.fresh.now = || "2026-01-13T01:00:00+00:00".into();
     let update = setup.start_job("data_update", json!({}));
-    for id in [&history, &update] {
-        waited(|| !setup.ask("jobs_show", id.clone())["ended_at"].is_null());
+    for id in [&update, &history] {
+        setup.hurried(id);
     }
     [history, update]
 }
@@ -195,12 +195,16 @@ fn a_folder_without_data_has_no_earlier_years() {
     assert_eq!(setup.server.connections(), 0);
 }
 
-/// Stopped by the user, and by another program that logs in twice, as the second piece begins.
+/// How often another program takes the login from a job that is tried now each time it waits: twice before the first
+/// of its three waits, and once after each.
+const TAKEN: usize = 2 + 3;
+
+/// Stopped by the user, and by another program that goes on logging in, as the second piece begins.
 #[test]
 fn a_backfill_that_ends_early_leaves_the_versions_it_made() {
     for (test, (action, times), state) in [
         ("backfill-cancelled", (Action::Stall, 1), "cancelled"),
-        ("backfill-kicked", (Action::Kick, 2), "failed"),
+        ("backfill-kicked", (Action::Kick, TAKEN), "failed"),
     ] {
         let setup = built(test, json!({"stocks": ["600000.SH", "002001.SZ"]}));
         let fault = Fault::new(HISTORIES, action).with_field("2016-01-01").times(times);
@@ -210,7 +214,7 @@ fn a_backfill_that_ends_early_leaves_the_versions_it_made() {
         if state == "cancelled" {
             setup.ask("jobs_cancel", id.clone());
         }
-        waited(|| !setup.ask("jobs_show", id.clone())["ended_at"].is_null());
+        setup.hurried(&id);
         let job = setup.ask("jobs_show", id.clone());
         assert_eq!(job["state"], state, "{job}");
         assert_eq!(
@@ -264,7 +268,7 @@ fn a_backfill_does_not_log_in_again_after_an_update_whose_login_another_program_
     ] {
         let mut setup = Setup::answered(&format!("backfill-barred-{state}"), with_a_new_member());
         setup.ask("data_build", json!({"years": 1, "scope": {"indexes": ["000300.SH"]}}));
-        let [history, update] = giving_way(&mut setup, Some(taken.times(2)));
+        let [history, update] = giving_way(&mut setup, Some(taken.times(TAKEN)));
         let connections = setup.server.connections();
         let (history, update) = (setup.ask("jobs_show", history), setup.ask("jobs_show", update));
         assert_eq!(update["state"], state, "{update}");

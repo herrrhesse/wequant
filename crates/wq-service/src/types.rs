@@ -547,13 +547,14 @@ impl<'de> Deserialize<'de> for PoolCheckValue {
 impl<'de> Deserialize<'de> for JobOutput {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let text = JsonValue::deserialize(deserializer)?.to_json();
-        let tries: [fn(&str) -> Option<JobOutput>; 7] = [
+        let tries: [fn(&str) -> Option<JobOutput>; 8] = [
             |v| serde_json::from_str(v).ok().map(|r| JobOutput::Backtest(Box::new(r))),
             |v| serde_json::from_str(v).ok().map(JobOutput::Update),
             |v| serde_json::from_str(v).ok().map(JobOutput::Relocated),
             |v| serde_json::from_str(v).ok().map(JobOutput::Build),
             |v| serde_json::from_str(v).ok().map(JobOutput::Backfill),
             |v| serde_json::from_str(v).ok().map(JobOutput::Extend),
+            |v| serde_json::from_str(v).ok().map(JobOutput::Fill),
             |v| serde_json::from_str(v).ok().map(JobOutput::OwnImported),
         ];
         tries

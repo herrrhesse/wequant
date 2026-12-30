@@ -89,6 +89,8 @@ pub enum Event<'a> {
     },
     /// Logged in once more after a failure.
     LoggedInAgain,
+    /// Something asked was answered, after failures.
+    Answered,
 }
 
 /// Hears each [`Event`].

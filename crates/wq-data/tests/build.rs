@@ -405,17 +405,19 @@ fn a_build_stopped_while_it_waits_for_baostock_asks_no_more() {
     assert_eq!(asked.iter().filter(|request| request.method() == HISTORIES).count(), 4);
 }
 
-/// Another program goes on using the account: waiting for it would only take the login from each other.
+/// Another program uses the account, or BaoStock lost the login: the build waits rather than take it back at once.
 #[test]
-fn a_login_taken_twice_ends_a_build_without_a_wait() {
+fn a_build_goes_on_after_its_login_was_taken_twice() {
     let exchange = Exchange::of(monthly());
     let home = Home::empty(&exchange.market);
-    exchange.server.fault(Fault::new(HISTORIES, Action::Kick).times(2));
-    let ended = exchange.build_for(&home, T, &list(), Arc::new(Impatient));
-    assert!(
-        matches!(ended, Err(Failure::Source(wq_source::Error::TakenOver))),
-        "{ended:?}"
-    );
+    let taken = || Fault::new(HISTORIES, Action::Kick).times(2);
+    exchange.server.fault(taken());
+    let stopped = exchange.build_for(&home, T, &list(), Arc::new(Impatient));
+    assert!(matches!(stopped, Err(Failure::Stopped)), "{stopped:?}");
+    exchange.server.fault(taken());
+    exchange
+        .build_for(&home, T, &list(), Arc::<Listener>::default())
+        .unwrap();
 }
 
 /// Another version of BaoStock's answers: the next build asks for that one alone.

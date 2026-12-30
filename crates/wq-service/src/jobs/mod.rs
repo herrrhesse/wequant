@@ -651,8 +651,25 @@ impl Queue {
         self.change(|live| {
             if let Some(entry) = live.entry(id).filter(|entry| entry.stop.is_none()) {
                 let done = entry.before + (1.0 - entry.before) * fraction;
-                (entry.job.source, entry.job.kept) = (None, None);
+                if entry.job.stage != stage {
+                    // from one stage to the next it went on without what failed; after a wait it is asked once more
+                    entry.job.source = entry.job.source.take().filter(|_| entry.job.stage == "source_wait");
+                    entry.job.kept = None;
+                }
                 entry.job.at(stage, done, params);
+                let info = job_info(&entry.job);
+                live.news.push(info);
+            }
+        });
+    }
+
+    /// Job id shows what is wrong with BaoStock beside the stage it is at, or no longer.
+    fn ails(&self, id: i64, source: Option<SourceState>) {
+        self.change(|live| {
+            let entry = live.entry(id).filter(|entry| entry.stop.is_none());
+            if let Some(entry) = entry.filter(|entry| source.is_some() || entry.job.source.is_some()) {
+                (entry.job.source, entry.job.kept) = (source, None);
+                entry.job.seq += 1;
                 let info = job_info(&entry.job);
                 live.news.push(info);
             }

@@ -897,7 +897,7 @@ pub const ERROR_CODES: &[Entry] = &[
     ),
     (
         "source_taken_over",
-        "别的程序在用 BaoStock",
+        "别的程序也在用 BaoStock",
         "BaoStock 同一时间只让一个程序用，别的程序抢走了登录；已经下载的都还在",
     ),
     (

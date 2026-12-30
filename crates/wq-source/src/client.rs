@@ -96,6 +96,8 @@ pub struct Session {
     outside: bool,
     /// When another login last took the session over.
     taken: Option<Instant>,
+    /// Something failed since the last answer.
+    failing: bool,
     stats: Stats,
     _lock: SessionLock,
 }
@@ -136,6 +138,7 @@ impl Session {
             connection: None,
             outside: false,
             taken: None,
+            failing: false,
             stats: Stats::default(),
             _lock: lock,
         }
@@ -181,7 +184,12 @@ impl Session {
             let mut frames = Vec::new();
             let result = self.ready().and_then(|()| self.try_query(query, on_page, &mut frames));
             match result {
-                Ok(table) => return Ok(Fetched { table, frames }),
+                Ok(table) => {
+                    if std::mem::take(&mut self.failing) {
+                        self.config.listener.hear(&Event::Answered);
+                    }
+                    return Ok(Fetched { table, frames });
+                }
                 Err(error) => self.failed(&query.label(), error, &mut tries)?,
             }
         }
@@ -195,6 +203,7 @@ impl Session {
         let waits = &self.config.waits[..self.patience.min(self.config.waits.len())];
         let again = waits.get(*tries).copied().filter(|_| error.again() == Again::Soon);
         if error.trouble().is_some() {
+            self.failing = true;
             self.config.listener.hear(&Event::Failed {
                 asked: if self.outside { "login" } else { asked },
                 error: &error,
