@@ -27,7 +27,7 @@ const bars = (from: number, to: number) => {
 };
 
 const test = base.extend<{ own: { url: string; home: string; file: (name: string, rows: string[]) => string } }>({
-  own: async ({}, use, info) => {
+  own: async ({ page }, use, info) => {
     const own = ownFolder(`own-data-${info.workerIndex}-${info.testId}`);
     const home = join(own, "data");
     mkdirSync(home);
@@ -36,10 +36,13 @@ const test = base.extend<{ own: { url: string; home: string; file: (name: string
       url,
       home,
       file: (name, rows) => {
-        writeFileSync(join(own, name), `${rows.join("\r\n")}\r\n`);
+        // 自备 in GBK, as Excel in Chinese writes a CSV file: the only words of these files that are not ASCII.
+        const text = `${rows.join("\r\n")}\r\n`.replaceAll("自备", "\xd7\xd4\xb1\xb8");
+        writeFileSync(join(own, name), text, "latin1");
         return join(own, name);
       },
     });
+    await page.goto("about:blank"); // or it would go on asking an App that is gone
     await close();
     rmSync(own, { recursive: true, force: true });
   },
@@ -68,6 +71,7 @@ test("own files are checked, imported and used: picks and a backtest from them",
   await page.getByRole("button", { name: "下一步" }).click();
   await page.getByRole("button", { name: /^模板：/ }).first().click();
   await expect(page.locator(".strat-aside .pv-status")).toHaveText(/已更新/);
+  await expect(page.locator(".strat-aside")).toContainText(/自备\d+/);
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await expect(page).toHaveURL(/id=/);
   await page.getByRole("link", { name: "回测", exact: true }).last().click();

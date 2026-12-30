@@ -72,7 +72,7 @@ const PAGES: Read[] = [
     at: (x) => `#/backtest?run=${x.run}&cmp=${x.run},${x.otherRun}`,
     act: tab,
     says: { strategy_list: part("新建回测"), data_calendar: part("新建回测"), runs_list: "main", runs_show: part("比较"), runs_diff: part("比较"), strategy_summary: part("比较"), strategy_show: part("回测结果"), runs_anomalies: part("更多结果") },
-    silent: { strategy_validate: "only tells which runs are the draft's" },
+    silent: { strategy_validate: "only tells which runs are the draft's", data_index_bars: "every benchmark is then offered, and a backtest says when its own has no quotes" },
   },
   {
     name: "选股 with a stock opened",
