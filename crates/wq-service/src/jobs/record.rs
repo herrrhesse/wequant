@@ -13,12 +13,18 @@ use crate::json::Object;
 use crate::lock::{Lock, NotLocked};
 use crate::models::{ErrorBody, JobState};
 use crate::pyjson;
-use crate::types::{Exit, Params};
+use crate::types::{Exit, Param, Params};
 
 /// How many finished jobs are kept; the oldest go first.
 pub(super) const KEPT: usize = 50;
-/// The kinds that give way to a data update, with what they do in the sentence of the stage giving_way.
+/// The kinds that give way, with what they do in the sentence of the stage giving_way.
 const GIVE_WAY: [(&str, &str); 2] = [("data_backfill", "补"), ("data_extend", "扩大")];
+/// The kinds they give way to: each takes minutes at most, and history hours.
+const GO_FIRST: [(&str, &str); 3] = [
+    ("data_update", "更新到今天"),
+    ("backtest", "回测"),
+    ("runs_rerun", "重新回测"),
+];
 /// The digits of the longest number a job gets: JavaScript holds each such number exactly.
 const DIGITS: usize = 15;
 
@@ -64,7 +70,7 @@ impl Job {
         !matches!(self.state, JobState::Queued | JobState::Running)
     }
 
-    /// Starts to run, off the queue; one that gave way to an update goes on.
+    /// Starts to run, off the queue; one that gave way goes on.
     pub fn start(&mut self) {
         self.state = JobState::Running;
         self.position = None;
@@ -72,9 +78,9 @@ impl Job {
         self.at("start", self.fraction, Params::new());
     }
 
-    /// Whether it gives way to an update.
+    /// Whether it gives way to the kinds that go first.
     pub fn adds_history(&self) -> bool {
-        self.does().is_some()
+        said(&GIVE_WAY, &self.kind).is_some()
     }
 
     /// It is past the point where it can be stopped, or before it again.
@@ -83,18 +89,11 @@ impl Job {
         self.seq += 1;
     }
 
-    /// Stops for an update to go first.
-    pub fn gives_way(&mut self) {
-        let what = self.does().unwrap_or_default().into();
-        let params = Params::from_iter([("what".to_string(), Some(what))]);
-        self.at("giving_way", self.fraction, params);
-    }
-
-    fn does(&self) -> Option<&'static str> {
-        GIVE_WAY
-            .iter()
-            .find(|(kind, _)| *kind == self.kind)
-            .map(|(_, does)| *does)
+    /// Stops for a job of kind first to go first.
+    pub fn gives_way(&mut self, first: &str) {
+        let words = [("first", said(&GO_FIRST, first)), ("what", said(&GIVE_WAY, &self.kind))];
+        let params = words.map(|(name, word)| (name.to_string(), word.map(Param::from)));
+        self.at("giving_way", self.fraction, params.into());
     }
 
     /// Reaches a stage (a code of labels.job_stages), fraction of the whole done.
@@ -131,6 +130,15 @@ impl Job {
         self.ended_at = Some(utc_now());
         self.at(stage, fraction, Params::new());
     }
+}
+
+/// Whether history gives way to a kind of job.
+pub(super) fn goes_first(kind: &str) -> bool {
+    said(&GO_FIRST, kind).is_some()
+}
+
+fn said(kinds: &[(&str, &'static str)], kind: &str) -> Option<&'static str> {
+    kinds.iter().find(|(name, _)| *name == kind).map(|(_, word)| *word)
 }
 
 /// The folder of the records.

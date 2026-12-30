@@ -49,6 +49,11 @@ pub struct Holdings {
     pub simulated_from: Date,
     /// The page's sentence: these holdings are simulated, from when.
     pub note: String,
+    /// The day is a rebalance day: its close decides what the next trading day buys and sells. On any other only the
+    /// rules sell.
+    pub rebalance_day: bool,
+    /// The first rebalance day after it; null where the days known here hold none.
+    pub next_rebalance: Option<ScheduledDay>,
     pub rows: Vec<HoldingRow>,
 }
 
@@ -70,7 +75,7 @@ pub struct HoldingRow {
     pub hold_days: i64,
     /// Highest close since bought, in that day's unadjusted yuan.
     pub peak_close: Option<f64>,
-    /// sell: a rule marked it at this close, or the next rebalance leaves it out.
+    /// sell: a rule marked it at this close, or the day is a rebalance day and leaves it out.
     pub action: HoldingAction,
     /// A rule (labels.sell_rules) or rebalance; null when kept.
     pub cause: Option<String>,

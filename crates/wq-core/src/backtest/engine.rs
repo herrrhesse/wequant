@@ -124,14 +124,18 @@ pub fn run(inputs: &Inputs<'_>, report: &mut dyn FnMut(Progress) -> bool) -> Res
     };
     told(0, account.equity())?;
     for t in 1..=total {
-        account.begin(t)?;
-        book.opened(t, account.sellable());
+        // decided at the close before, so of what is held then, though the open may clear some of it
         let mut target = None;
         if section.rows.get(choices.len()) == Some(&(t - 1)) {
             let i = choices.len();
             let choice = book.choose(strategy, section, i);
             target = Some(of_choice(section, i, &choice));
             choices.push(choice);
+        }
+        account.begin(t)?;
+        let cleared = book.opened(t, account.sellable());
+        if let Some(target) = &mut target {
+            cleared.iter().for_each(|&col| target.weights[col] = f64::NAN);
         }
         for col in book.marked() {
             target.get_or_insert_with(|| nothing(market.stocks())).weights[col] = 0.0;

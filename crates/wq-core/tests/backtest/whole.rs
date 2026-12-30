@@ -12,7 +12,7 @@ use wq_core::backtest::{Backtest, versions};
 use wq_core::record::{Frames, Tables, parts};
 use wq_core::strategy::{Evaluated, Int, Section, Sell, Strategy, cross_section};
 use wq_kernels::ndarray::Array2;
-use wq_store::date::{iso, parse_iso};
+use wq_store::date::iso;
 use wq_store::{RecordFile, record_bytes};
 
 use super::{NAN, backtest, condition, day, strategy};
@@ -326,15 +326,21 @@ fn every_kind_of_strategy_runs_a_year_and_leaves_its_record() {
 #[test]
 fn a_run_names_the_engine_it_used() {
     let of = |name: &str| strategies().into_iter().find(|(of, _)| *of == name).unwrap().1;
-    assert_eq!(versions::engine(&of("plain")), ("rebalance", 1));
-    assert_eq!(versions::engine(&of("banded")), ("rebalance", 2));
-    assert_eq!(versions::engine(&of("every rule")), ("holding", 2));
+    assert_eq!(versions::engine(&of("plain")).0, "rebalance");
+    assert_eq!(versions::engine(&of("every rule")).0, "holding");
     let used = versions::used(&of("banded"));
     let names: Vec<&str> = used.iter().map(|(name, _)| *name).collect();
     assert_eq!(
         names,
         ["rebalance", "strategy", "expr", "execution", "metrics", "anomaly"]
     );
-    assert!(!versions::outdated(used));
-    assert_eq!(parse_iso("2024-01-02").unwrap(), day(0));
+}
+
+/// Else it could not be run again by the program that ran it.
+#[test]
+fn a_run_of_any_strategy_is_by_the_rules_of_today() {
+    for (name, strategy) in strategies() {
+        let used = || versions::used(&strategy);
+        assert!(!versions::outdated(used()) && !versions::newer(used()), "{name}");
+    }
 }

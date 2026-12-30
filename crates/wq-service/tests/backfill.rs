@@ -49,6 +49,22 @@ fn giving_way(setup: &mut Setup, faults: Option<Fault>) -> [Value; 2] {
     [history, update]
 }
 
+/// It is asked for while the second piece loads, and reads the first; the history goes on after it.
+#[test]
+fn a_backtest_does_not_wait_for_the_end_of_a_backfill() {
+    let setup = built("backfill-backtest", json!({"stocks": ["600000.SH", "002001.SZ"]}));
+    let stall = Fault::new(HISTORIES, Action::Stall).with_field("2016-01-01");
+    setup.server.fault(stall);
+    let history = setup.start_job("data_backfill", json!({}));
+    waited(|| asked(&setup, "2016-01-01"));
+    let strategy = json!({"factors": [{"name": "price", "expr": "close"}], "top_n": 1});
+    let backtest = setup.start_job("backtest", json!({"strategy": strategy, "start": "2021-03-01"}));
+    waited(|| setup.ask("jobs_show", backtest.clone())["state"] == "succeeded");
+    assert_eq!(setup.ask("jobs_show", history.clone())["ended_at"], Value::Null);
+    waited(|| setup.ask("jobs_show", history.clone())["state"] == "succeeded");
+    assert_eq!(setup.ask("jobs_result", history)["status"], "complete");
+}
+
 #[test]
 fn a_backfill_answers_each_version_it_made_and_the_member_list_it_ends_at() {
     let setup = built("backfill-floor", json!({"indexes": ["000300.SH"]}));
