@@ -98,6 +98,35 @@ test("the records are listed, the newest first, open with their numbers, and one
   await expect(page.locator("pre.report")).toContainText("# Backtest ");
 });
 
+test("改名: over the result and in the list; the strategy then stands beside the name, and in its place again when the name is taken off", async ({ page, app }) => {
+  const run = await app.add({ factors: [{ name: "三日涨幅", expr: { text: "C / REF(C, 3)" } }], top_n: 5 }, "2024-09-02");
+  await page.goto(`${app.url}#/backtest?run=${run}`);
+  const result = page.getByRole("region", { name: "回测结果" });
+  const title = result.getByRole("heading", { level: 2 }).first();
+  const row = rows(page).first().locator("td").nth(1);
+  await expect(title).toHaveText("未保存的策略");
+  await result.getByRole("button", { name: "改名" }).click();
+  const box = result.getByLabel("回测的名字");
+  await expect(box).toBeFocused();
+  await expect(box).toHaveAttribute("placeholder", "未保存的策略");
+  await box.fill("  三日涨幅，每周五只 ");
+  await box.press("Enter");
+  await expect(title).toHaveText("三日涨幅，每周五只");
+  await expect(result.getByText("未保存的策略", { exact: true })).toBeVisible();
+  await expect(row).toHaveText("三日涨幅，每周五只当前显示未保存的策略");
+  // In the list: left as it was, then emptied.
+  const inList = rows(page).first();
+  await inList.getByRole("button", { name: "改名" }).click();
+  await inList.getByLabel("回测的名字").fill("别的");
+  await inList.getByLabel("回测的名字").press("Escape");
+  await expect(row).toContainText("三日涨幅，每周五只");
+  await inList.getByRole("button", { name: "改名" }).click();
+  await inList.getByLabel("回测的名字").fill(" ");
+  await inList.getByRole("button", { name: "改好" }).click();
+  await expect(row).toHaveText("未保存的策略当前显示");
+  await expect(title).toHaveText("未保存的策略");
+});
+
 test("a check that runs has its progress and can be cancelled; the user finds it again after going elsewhere", async ({ page, app }) => {
   const id = rowsById(await listOf(page, app))[0]!;
   const jobs: Job[] = [];
@@ -278,6 +307,9 @@ test("试几组参数: two numbers of the strategy, every combination in one tab
   await expect(page).toHaveURL(/#\/backtest\?use=demo-momentum&run=[0-9a-f]+/, { timeout: 60_000 });
   await expect(page.getByRole("region", { name: "回测结果" }).locator(".stat").filter({ hasText: "夏普比率" }).first().locator(".stat-v")).toHaveText(sharpe);
   await expect(page.getByRole("region", { name: "回测结果" }).getByRole("heading", { level: 2 }).first()).toBeInViewport(); // it is far below the table
+  const called = `${NAME}：持有 5 只，已持有的在前几名就继续持有 不设`;
+  await expect(page.getByRole("region", { name: "回测结果" }).getByRole("heading", { level: 2 }).first()).toHaveText(called);
+  await expect(rows(page).first().locator("td").nth(1)).toContainText(called);
   expect(files(app.data)).toHaveLength(3);
   // Left and come back to, the table is still there; one goes into the draft, and nothing is saved over the strategy.
   await page.getByRole("link", { name: "选股", exact: true }).click();
@@ -351,6 +383,9 @@ test("大盘条件: switched on and written, the preview, the picks and 今日 s
   const result = page.getByRole("region", { name: "回测结果" });
   await expect(result).toContainText(`大盘条件：沪深300收盘在 20 日均线之上，不满足时全部卖出。看了 ${looked.length} 个交易日，${under.length} 个不满足。`, { timeout: 60_000 });
   await expect(result.getByText("大盘条件不满足", { exact: true })).toBeVisible(); // the shade's name
+  // A run of the draft has its name; that it is not saved is said beside it.
+  await expect(result.getByRole("heading", { level: 2 }).first()).toHaveText(NAME);
+  await expect(result.getByText("未保存的策略", { exact: true })).toBeVisible();
   await page.getByRole("tab", { name: "交易" }).click();
   await expect(page.getByRole("tabpanel")).toContainText("大盘条件");
   // The first of those days with something held: all of it is to be sold.

@@ -22,6 +22,8 @@ export interface Variable {
   used: boolean;
   toBackend: (shown: number) => number;
   toShown: (value: number) => number;
+  /** With a value as shown, in words: "持有 5 只", "止损 8%". */
+  say: (shown: number | null) => string;
 }
 
 /** The most groups the backend tries at once. */
@@ -30,13 +32,24 @@ export const MOST_GROUPS = 30;
 const clean = (v: number) => Number(v.toPrecision(12));
 const PERIODS = { day: "交易日", week: "周", month: "月" } as const;
 
-type Named = { whole?: boolean; optional?: boolean; used?: boolean; pct?: boolean };
+type Named = { whole?: boolean; optional?: boolean; used?: boolean; pct?: boolean; say?: Variable["say"] };
 
-function plain(at: At, name: string, value: number | null | undefined, { whole = true, optional = false, used, pct = false }: Named = {}): Variable {
+const UNSET = "不设";
+/** The name as it is, for one with words of the user's in it. */
+const after = (name: string) => (v: number | null) => `${name} ${v ?? UNSET}`;
+/** A name of this page's, its explanation left out and its unit after the value. */
+function spoken(name: string): Variable["say"] {
+  const [, what = name, unit = ""] = /^([^：（]*)(?:：[^（]*)?(?:（(.+)）)?$/.exec(name) ?? [];
+  if (unit === "万分之几") return (v) => `${what}万分之 ${v}`;
+  const counted = unit === "交易日" || unit === "月" ? `个${unit}` : unit;
+  return (v) => `${what} ${v === null ? UNSET : `${v}${counted === "%" ? "%" : counted && ` ${counted}`}`}`;
+}
+
+function plain(at: At, name: string, value: number | null | undefined, { whole = true, optional = false, used, pct = false, say = spoken(name) }: Named = {}): Variable {
   const scale = pct ? 0.01 : 1;
   const toShown = (v: number) => clean(v / scale);
   const now = value ?? null;
-  return { key: at.join("."), at, name, now: now === null ? null : toShown(now), whole: whole && !pct, optional, used: used ?? now !== null, toBackend: (v) => clean(v * scale), toShown };
+  return { key: at.join("."), at, name, now: now === null ? null : toShown(now), whole: whole && !pct, optional, used: used ?? now !== null, toBackend: (v) => clean(v * scale), toShown, say };
 }
 
 type Built = Exclude<Row, { custom: true }>;
@@ -49,7 +62,10 @@ function ofCondition(at: At, c: ConditionSpec): Variable[] {
   if (row.custom) {
     const parts = !row.formula && Array.isArray(c.expr) ? (c.expr as unknown[]) : [];
     const own = parts.flatMap((x, i) => (i > 0 && typeof x === "number" ? [[x, i] as const] : []));
-    return own.map(([x, i], n) => ({ ...plain([...at, "expr", i], `条件“${c.name}”里的${own.length > 1 ? `第 ${n + 1} 个` : ""}数`, x, { whole: false }), used: c.enabled !== false }));
+    return own.map(([x, i], n) => {
+      const name = `条件“${c.name}”里的${own.length > 1 ? `第 ${n + 1} 个` : ""}数`;
+      return plain([...at, "expr", i], name, x, { whole: false, used: c.enabled !== false, say: after(name) });
+    });
   }
   const inner = c.expr as [string, unknown, number];
   const read = (v: number) => Number((readCondition([inner[0], inner[1], v] as ConditionSpec["expr"]) as Built).value);
@@ -66,6 +82,7 @@ function ofCondition(at: At, c: ConditionSpec): Variable[] {
     used: c.enabled !== false,
     toBackend: (v) => (writeCondition({ ...row, value: String(v) }) as unknown as [string, unknown, number])[2],
     toShown: read,
+    say: (v) => (auto ? autoName({ ...row, value: String(v) }) : `${c.name} ${v}${unit}`),
   };
   return [own];
 }
@@ -96,13 +113,11 @@ export function variables(spec: StrategySpec, execution: BacktestRequest["execut
     plain(s("band"), "偏离阈值（%）", spec.band, { pct: true, optional: true }),
     plain(s("pool", "min_list_days"), "上市至少几个交易日", spec.pool?.min_list_days, { optional: true }),
     // The only factor's weight changes nothing.
-    ...(factors.length > 1 ? factors.map(({ f, i }) => plain(s("factors", i, "weight"), `因子“${f.name}”的权重`, f.weight ?? 1, { whole: false })) : []),
+    ...(factors.length > 1 ? factors.map(({ f, i }) => plain(s("factors", i, "weight"), `因子“${f.name}”的权重`, f.weight ?? 1, { whole: false, say: after(`因子“${f.name}”的权重`) })) : []),
     plain(["execution", "slippage_bps"], "滑点（万分之几）", execution?.slippage_bps ?? 0, { whole: false }),
   ];
   return [...all.filter((v) => v.used), ...all.filter((v) => !v.used)];
 }
-
-const UNSET = "不设";
 
 /** A value as typed and shown: "20", "不设". */
 export const valueText = (shown: number | null): string => (shown === null ? UNSET : String(shown));

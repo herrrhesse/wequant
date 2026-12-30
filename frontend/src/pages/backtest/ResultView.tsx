@@ -1,7 +1,7 @@
 // One run's results: the header, metrics and the net value chart stay on top (a picked day opens under the chart);
 // the rest is in tabs so the page stays two to three screens tall: periods, holdings, orders, delistings with
 // anomalies and warnings (marked when there are warnings), and run information.
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAppBackend } from "../../api/app";
 import { commandOf, useCall } from "../../api/client";
 import type { RunDetail } from "../../api/types.gen";
@@ -14,6 +14,7 @@ import { href } from "../../router";
 import { tx } from "../../text";
 import { noVersionName } from "../../runs/records";
 import { useUi } from "../../ui";
+import { besideName, runName, strategyOf } from "../../runs/names";
 import { runNote, type RunNote } from "../../runs/notes";
 import { hundred } from "../../table/csv";
 import { exportFile } from "../../api/files";
@@ -22,7 +23,7 @@ import { useKept } from "../../kept";
 import { useLabels } from "../../labels";
 import { bands, runWords } from "../../strategy/market";
 import { NavChart } from "./NavChart";
-import type { NameOf } from "./RunList";
+import { RunNameForm } from "./RunNameForm";
 import { Anomalies, Day, Delisted, FEES_UNKNOWN, Info, Kpis, Orders, Periods, Report, Rerun } from "./RunResult";
 import { RunMarks, WarningList } from "./shared";
 import { Trades } from "./Trades";
@@ -32,7 +33,8 @@ type Tab = "periods" | "trades" | "holdings" | "orders" | "risks" | "info";
 interface Props {
   id: string;
   day: string | null;
-  nameOf: NameOf;
+  /** The saved strategies' names. */
+  names: Map<string, string>;
   /** It was just made, out of sight: it comes into view once it is read, and says so with onBrought. */
   bring: boolean;
   onBrought: () => void;
@@ -40,7 +42,7 @@ interface Props {
   onAgain: (job: number) => void;
 }
 
-export function ResultView({ id, day, nameOf, bring, onBrought, onAgain }: Props) {
+export function ResultView({ id, day, names, bring, onBrought, onAgain }: Props) {
   const ui = useUi();
   const show = useCall("runs_show", { id });
   const run = show.data;
@@ -51,6 +53,7 @@ export function ResultView({ id, day, nameOf, bring, onBrought, onAgain }: Props
   const app = useAppBackend();
   const market = run?.market ?? null;
   const shade = useMemo(() => (run && market ? { bands: bands(run.daily.map((d) => d.date), market.periods), name: "大盘条件不满足" } : null), [run, market]);
+  const [naming, setNaming] = useState(false);
   const top = useRef<HTMLElement>(null);
   const arrives = bring && !!run;
   useEffect(() => {
@@ -65,6 +68,8 @@ export function ResultView({ id, day, nameOf, bring, onBrought, onAgain }: Props
         <span className="note">{tx.app.loading}</span>
       </section>
     );
+  const name = runName(run, names);
+  const beside = besideName(run, names);
   const changed = !!now.data && now.data.strategy_hash !== run.strategy_hash;
   const pick = (d: string) => (location.hash = href.backtest({ run: id, day: d }));
   const warnings = run.warnings.filter((w) => w.code !== FEES_UNKNOWN);
@@ -86,9 +91,15 @@ export function ResultView({ id, day, nameOf, bring, onBrought, onAgain }: Props
       <section ref={top} className="card" aria-label="回测结果">
         <div className="card-head">
           <h2>
-            {nameOf(run)}
+            {name}
             <RunMarks run={run} />
           </h2>
+          {beside && <span className="small sub">{beside}</span>}
+          {app && !naming && (
+            <button type="button" className="btn sm ghost" onClick={() => setNaming(true)}>
+              改名
+            </button>
+          )}
           <span className="small muted">
             {run.start} 至 {run.end} · 基准 {run.benchmark ? scopeName(run.benchmark) : "无"} · 数据版本 {run.data_version_name ?? noVersionName(app)} · {localTime(run.created_at)}
           </span>
@@ -98,6 +109,7 @@ export function ResultView({ id, day, nameOf, bring, onBrought, onAgain }: Props
             </a>
           )}
         </div>
+        {naming && <RunNameForm run={run} without={strategyOf(run.saved_as, names)} onDone={() => setNaming(false)} />}
         {changed && <span className="warnbox">这次回测之后策略改过，结果按回测时的策略。</span>}
         {/* Whether it changed is then not known. */}
         <ReadFailedLine of={[now]} what="现在保存的策略" />
@@ -134,7 +146,7 @@ export function ResultView({ id, day, nameOf, bring, onBrought, onAgain }: Props
           onPick={pick}
           extra={
             <ExportTable
-              name={[nameOf(run), "每日净值", run.start, run.end]}
+              name={[name, "每日净值", run.start, run.end]}
               table={() => ({
                 head: ["日期", "净值", "基准净值", "超额（%）", "回撤（%）", "总资产（元）", "现金（元）", "持仓数", "仓位（%）", "当天买入（元）", "当天卖出（元）"],
                 rows: run.daily.map((d) => [d.date, d.nav, d.benchmark_nav, hundred(d.excess), hundred(d.drawdown), d.equity, d.cash, d.positions, hundred(d.exposure), d.bought, d.sold]),
@@ -154,10 +166,10 @@ export function ResultView({ id, day, nameOf, bring, onBrought, onAgain }: Props
           ))}
         </div>
         <div role="tabpanel" className="col">
-          {tab === "periods" && <Periods run={run} look={ui.look} conv={ui.conv} name={nameOf(run)} />}
-          {tab === "trades" && app && <Trades run={run} name={nameOf(run)} />}
-          {tab === "holdings" && <Holdings run={run} name={nameOf(run)} />}
-          {tab === "orders" && <Orders run={run} name={nameOf(run)} />}
+          {tab === "periods" && <Periods run={run} look={ui.look} conv={ui.conv} name={name} />}
+          {tab === "trades" && app && <Trades run={run} name={name} />}
+          {tab === "holdings" && <Holdings run={run} name={name} />}
+          {tab === "orders" && <Orders run={run} name={name} />}
           {tab === "risks" && (
             <>
               <section className="card inset" aria-label="提示">

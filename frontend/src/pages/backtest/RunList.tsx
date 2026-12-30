@@ -7,7 +7,7 @@ import { useAppBackend } from "../../api/app";
 import { useCall, useCallMutation } from "../../api/client";
 import { EXPORTED, exportFile, importFile, size } from "../../api/files";
 import type { Operation } from "../../api/operations.gen";
-import type { RunDetail, RunRow, RunsPage, UnreadableRun } from "../../api/types.gen";
+import type { RunDetail, RunsPage, UnreadableRun } from "../../api/types.gen";
 import { cssVar, EChart } from "../../components/EChart";
 import { confirmed } from "../../components/confirmed";
 import { ImportButton } from "../../components/FileButton";
@@ -21,18 +21,20 @@ import { href } from "../../router";
 import { recordDiff, sellDiff, settingsDiff, type DiffRow, type Words } from "../../runs/compare";
 import { metricShown } from "../../runs/display";
 import { olderLeft } from "../../runs/latest";
+import { besideName, runName, strategyOf, type Named } from "../../runs/names";
 import { deletable, noVersionName, unreadableRuns } from "../../runs/records";
 import { useUi } from "../../ui";
+import { RunNameForm } from "./RunNameForm";
 import { RunMarks } from "./shared";
 
-export type NameOf = (r: Pick<RunRow, "saved_as">) => string;
+export type NameOf = (r: Named) => string;
 const COLORS = ["--acc", "--ink", "--warn"];
 /** The ticked runs' letters, in the order ticked: beside each ticked run, in the legend, and in the differences and the
  * summaries. */
 const LETTERS = ["A", "B", "C"];
 const RECENT = 5;
 
-export function RunList({ runs, selected, cmp, nameOf, onTick }: { runs: RunsPage; selected: string | null; cmp: string[]; nameOf: NameOf; onTick: () => void }) {
+export function RunList({ runs, selected, cmp, names, onTick }: { runs: RunsPage; selected: string | null; cmp: string[]; names: Map<string, string>; onTick: () => void }) {
   const rows = runs.rows;
   const unreadable = unreadableRuns(runs);
   const app = useAppBackend();
@@ -42,6 +44,7 @@ export function RunList({ runs, selected, cmp, nameOf, onTick }: { runs: RunsPag
   const [note, setNote] = useState("");
   const [err, setErr] = useState<unknown>(null);
   const [all, setAll] = useState(false);
+  const [naming, setNaming] = useState<string | null>(null);
   // The recent runs, plus the shown one when it is older.
   const shown = all ? rows : rows.filter((r, i) => i < RECENT || r.id === selected);
   const reread = (ops: Operation[]) => Promise.all(ops.map((op) => askAgain(client, { queryKey: [op] })));
@@ -122,11 +125,18 @@ export function RunList({ runs, selected, cmp, nameOf, onTick }: { runs: RunsPag
                       <input type="checkbox" aria-label="勾选比较" checked={cmp.includes(r.id)} onChange={() => toggle(r.id)} />
                       {cmp.includes(r.id) && <span className="cmp-letter">{LETTERS[cmp.indexOf(r.id)]}</span>}
                     </td>
-                    <td className="b">
-                      {nameOf(r)}
-                      <RunMarks run={r} />
-                      {r.id === selected && <span className="tag acc current-tag">当前显示</span>}
-                    </td>
+                    {naming === r.id ? (
+                      <td onClick={(e) => e.stopPropagation()}>
+                        <RunNameForm run={r} without={strategyOf(r.saved_as, names)} onDone={() => setNaming(null)} />
+                      </td>
+                    ) : (
+                      <td className="b">
+                        {runName(r, names)}
+                        <RunMarks run={r} />
+                        {r.id === selected && <span className="tag acc current-tag">当前显示</span>}
+                        {besideName(r, names) && <div className="tiny muted">{besideName(r, names)}</div>}
+                      </td>
+                    )}
                     <td className="sub small">
                       {r.start} 至 {r.end} · {sum(r.cash)}
                     </td>
@@ -136,7 +146,12 @@ export function RunList({ runs, selected, cmp, nameOf, onTick }: { runs: RunsPag
                     <td className="small">{r.data_version_name ?? <span className="muted">{app ? noVersionName(app) : "数据版本已清理"}</span>}</td>
                     <td className="small muted">{localTime(r.created_at)}</td>
                     <td onClick={(e) => e.stopPropagation()}>
-                      <div className="row nowrap">
+                      <div className="run-do">
+                        {app && (
+                          <button type="button" className="btn sm soft" disabled={naming === r.id} onClick={() => setNaming(r.id)}>
+                            改名
+                          </button>
+                        )}
                         <button type="button" className="btn sm soft" aria-pressed={r.pinned} onClick={() => void act(() => pin.mutateAsync({ id: r.id, pinned: !r.pinned }), r.pinned ? t.runs.unpinned : app ? t.runs.pinnedApp(r.rerunnable) : t.runs.pinned)}>
                           {r.pinned ? "已保留" : "保留"}
                         </button>
@@ -149,7 +164,7 @@ export function RunList({ runs, selected, cmp, nameOf, onTick }: { runs: RunsPag
                           disabled={r.pinned}
                           title={r.pinned ? t.runs.unpinFirst : undefined}
                           onClick={async () => {
-                            if (await confirmed(`删除这次回测（${nameOf(r)}，${r.start} 至 ${r.end}）？删除后不能恢复。`)) void remove(r.id);
+                            if (await confirmed(`删除这次回测（${runName(r, names)}，${r.start} 至 ${r.end}）？删除后不能恢复。`)) void remove(r.id);
                           }}
                         >
                           删除

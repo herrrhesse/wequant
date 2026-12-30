@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ExecutionSpec } from "../api/types.gen";
-import { recordDiff, runName, sellDiff, settingsDiff, type Words } from "./compare.ts";
+import { recordDiff, sellDiff, settingsDiff, type Words } from "./compare.ts";
 
 const w: Words = { of: (section, code) => `${section}:${code}`, index: (code) => `指数${code}` };
 const base = {
@@ -92,13 +92,4 @@ test("sell rules: two formulas of one name that differ show their texts, or say 
   assert.deepEqual(sellDiff({ sell_when: { name: "卖点", expr: ["LT", "C", 1] } }, { sell_when: { name: "卖点", expr: ["LT", "C", 2] } }, w), [
     { name: "strategy_fields:sell.sell_when", a: "卖点（条件不同）", b: "卖点（条件不同）" },
   ]);
-});
-
-test("a run is named by every saved strategy with its content, once each; past two the rest are counted; none is guessed", () => {
-  const names = new Map([["s1", "甲"], ["s2", "乙"], ["s3", "丙"]]);
-  assert.equal(runName([], names), "未保存的策略");
-  assert.equal(runName([{ id: "gone", n: 1 }], names), "未保存的策略");
-  assert.equal(runName([{ id: "s1", n: 1 }, { id: "s1", n: 2 }], names), "甲");
-  assert.equal(runName([{ id: "s1", n: 1 }, { id: "s2", n: 3 }], names), "甲、乙（内容相同）");
-  assert.equal(runName([{ id: "s1", n: 1 }, { id: "s2", n: 1 }, { id: "gone", n: 1 }, { id: "s3", n: 1 }], names), "甲、乙 等 3 个（内容相同）");
 });

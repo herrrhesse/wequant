@@ -409,6 +409,10 @@ a.line:focus-visible { background: var(--soft2); outline: 2px solid var(--acc); 
 .scope-row.hl .scope-label, .fgroup.hl { background: var(--acc-t); }
 .cond-grid { grid-template-columns: 24px minmax(0, 1fr) 170px 64px; }
 .current-tag { margin-left: 8px; font-size: 11px; }
+.run-name .input { flex: 1 1 160px; min-width: 0; max-width: 520px; }
+.run-do { display: flex; gap: 6px; }
+/* Two by two, so that the last is not out of sight. */
+@media (max-width: 1160px) { .run-do { flex-wrap: wrap; width: 104px; } }
 .run-mark { margin-left: 8px; }
 .cmp-letter { margin-left: 4px; font-size: 11px; font-weight: 600; }
 .result-tabs { gap: 14px; }
