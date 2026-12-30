@@ -24,6 +24,7 @@ async function open(page: Page, jobs: Job[], hash = "#/") {
   });
   const home = await homeOf(page);
   const asked = await replay(page, jobs, ({ kind }) => {
+    if (kind === "backtest") Object.assign(jobs[0]!, givingWay("补", "回测"), { state: "queued", position: 1 });
     if (kind !== "data_update") return { id: 90 + jobs.length, kind, home };
     for (const j of jobs) if (j.state !== "failed") Object.assign(j, givingWay(j.kind === "data_extend" ? "扩大" : "补"));
     return { id: 80 + jobs.length, kind, home, state: "queued", position: 1, fraction: 0 };
@@ -74,6 +75,20 @@ for (const [kind, name, what, title, stopping] of [
     await expect(bar(page)).not.toContainText("停下了");
     expect(started).toEqual([{ kind: "data_update", request: {} }]);
   });
+
+test("the history stops for a backtest too, says that it waits for it, and goes on after it", async ({ page }) => {
+  const strategy = { factors: [{ name: "20 日涨跌幅", expr: { text: "C / REF(C, 20) - 1", period: "day" } }], top_n: 5 };
+  const { id } = await (await page.request.post("api/strategy_save", { data: { name: "e2e-first-backtest", strategy } })).json();
+  const jobs: Job[] = [{ id: 71, kind: "data_backfill", home: await homeOf(page), fraction: 0.38, params: { first_year: 2017, last_year: 2019 } }];
+  await open(page, jobs, `#/backtest?use=${id}`);
+  const fill = bar(page).getByRole("status", { name: "后台补齐历史", exact: true });
+  await expect(fill).toContainText("2017–2019 年 · ");
+  await page.getByRole("button", { name: "开始回测" }).click();
+  await expect(fill).toContainText("先回测，做完接着补");
+  Object.assign(jobs[0]!, { state: "cancelled", ended_at: "2026-12-24T10:00:00Z" });
+  Object.assign(jobs[1]!, { state: "running", stage: "start", position: null, params: { first_year: 2017, last_year: 2019 } });
+  await expect(fill).toContainText("2017–2019 年 · ");
+});
 
 test("in Python the update cannot start while the history fills in, and the button says why", async ({ page }) => {
   await open(page, [{ id: 71, kind: "data_backfill" }]);
