@@ -1352,7 +1352,7 @@ test.describe("data scope, 沪深300 only", () => {
     await expect(notes).toBeHidden();
     await scope.getByRole("button", { name: /^沪深全部/ }).click();
     await expect(swapped).toHaveCount(0);
-    await expect(notes).toContainText("这份数据只下载了沪深300的股票");
+    await expect(notes).toContainText("这份数据只有沪深300的股票");
     await scope.getByRole("button", { name: /^沪深300/ }).click();
     await expect(notes).toBeHidden();
     await scope.getByRole("button", { name: /^沪深全部/ }).click();

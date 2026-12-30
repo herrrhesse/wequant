@@ -176,7 +176,7 @@ pub fn load(home: &Path) -> Result<Loaded, Closed> {
     Ok(object(&bytes).unwrap_or_else(|why| Loaded {
         problems: vec![Problem {
             text: format!("{FILE} is not {why}; every setting reads as its default"),
-            hint: format!("{FILE} 读不出来，现在每一项都按默认值，也不清理回测存档；下次保存设置时，原来的文件会改名保留，上限和保留的回测存档都要重新设置"),
+            hint: format!("{FILE} 读不出来，现在每一项都按默认值，也不清理回测记录；下次保存设置时，原来的文件会改名保留，上限和保留的回测记录都要重新设置"),
         }],
         damaged: true,
         ..Loaded::default()
@@ -249,24 +249,24 @@ fn problem(key: &str, value: &PyValue) -> Option<Problem> {
             what if matches!(value, PyValue::Null) => (
                 what,
                 "2.0",
-                "原来的 settings.json 读不出来，已经改名保留，上限和保留的回测存档都要重新设置：请先把要留的回测重新保留，再设置一次上限；\
-                 在那以前不清理回测存档",
+                "原来的 settings.json 读不出来，已经改名保留，上限和保留的回测记录都要重新设置：请先把要留的回测重新保留，再设置一次上限；\
+                 在那以前不清理回测记录",
             ),
             what @ TOO_LARGE => (
                 what,
                 "2.0",
-                "回测存档上限（runs_limit_gb）太大了，现在按 2 GB 算，也不清理回测存档：请重新设置上限",
+                "回测记录上限（runs_limit_gb）太大了，现在按 2 GB 算，也不清理回测记录：请重新设置上限",
             ),
             what => (
                 what,
                 "2.0",
-                "回测存档上限（runs_limit_gb）不是大于 0 的数，现在按 2 GB 算，也不清理回测存档：请重新设置上限",
+                "回测记录上限（runs_limit_gb）不是大于 0 的数，现在按 2 GB 算，也不清理回测记录：请重新设置上限",
             ),
         },
         PINNED_RUNS if run_ids(value).is_none() => (
             "not a list of run ids",
             "()",
-            "保留的回测存档（pinned_runs）写得不对，现在当作一个都没有保留，也不清理回测存档；原来写的内容还在 settings.json 里",
+            "保留的回测记录（pinned_runs）写得不对，现在当作一个都没有保留，也不清理回测记录；原来写的内容还在 settings.json 里",
         ),
         _ if NAMES.contains(&key) => return None,
         _ => {
