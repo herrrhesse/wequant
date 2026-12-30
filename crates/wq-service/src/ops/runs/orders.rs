@@ -38,14 +38,19 @@ impl Decided {
         })
     }
 
+    /// Why some of the run's orders were placed.
+    pub fn causes<'a>(&'a self, run: &'a Opened, orders: &[&Order]) -> Causes<'a> {
+        let decided = (&self.decisions[..], &self.picks[..], &self.exits[..]);
+        Causes::of(&run.ledger, decided, orders)
+    }
+
     pub fn orders<'a>(
         &'a self,
         run: &'a Opened,
         orders: &'a [&Order],
         names: &'a Names,
     ) -> impl Iterator<Item = Result<OrderRow, NotRead>> + 'a {
-        let decided = (&self.decisions[..], &self.picks[..], &self.exits[..]);
-        let causes = Causes::of(&run.ledger, decided, orders);
+        let causes = self.causes(run, orders);
         let row = move |order: &&Order| order_row(run, order, causes.why(order), names);
         orders.iter().map(row)
     }
@@ -145,7 +150,7 @@ fn order_row(run: &Opened, order: &Order, why: Cause, names: &Names) -> Result<O
 }
 
 /// A cause by its code in the labels, with the params its sentence there reads.
-fn told(run: &Opened, why: Cause) -> Result<Told, NotRead> {
+pub fn told(run: &Opened, why: Cause) -> Result<Told, NotRead> {
     let ranked = |rank| vec![("rank", int(rank))];
     let stepped = |step: Option<&str>| vec![("step", text(step))];
     let limited = |rank, limit| vec![("rank", int(rank)), ("limit", int(limit))];

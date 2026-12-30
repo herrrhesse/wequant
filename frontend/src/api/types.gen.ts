@@ -114,6 +114,7 @@ export interface ServiceModels {
   FoundVersion?: FoundVersion;
   FunnelStep?: FunnelStep;
   GroupSpec?: GroupSpec;
+  HeldTrades?: HeldTrades;
   HoldingRow?: HoldingRow;
   Holdings?: Holdings;
   HomeSwitched?: HomeSwitched;
@@ -289,6 +290,11 @@ export interface ServiceModels {
   Templates?: Templates;
   TemplatesRequest?: TemplatesRequest;
   TextPosition?: TextPosition;
+  TradeRow?: TradeRow;
+  TradeStats?: TradeStats;
+  TradesOfExit?: TradesOfExit;
+  TradesPage?: TradesPage;
+  TradesRequest?: TradesRequest;
   Trial?: Trial;
   TrialColumn?: TrialColumn;
   TrialRequest?: TrialRequest;
@@ -3404,6 +3410,19 @@ export interface FoundVersion {
   file: string | null;
 }
 /**
+ * The trades still held at the run's last close.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "HeldTrades".
+ */
+export interface HeldTrades {
+  count: number;
+  /**
+   * Yuan, of what they are worth at the last close.
+   */
+  profit: number;
+}
+/**
  * A simulated holding at the screen day's close.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
@@ -4408,6 +4427,10 @@ export interface Labels {
    * Why an order was placed (OrderRow.cause), filled from its cause_params.
    */
   order_causes: TemplateLabel[];
+  /**
+   * What ended a trade (TradeRow.exit).
+   */
+  trade_exits: Label[];
   /**
    * Where a scheduled rebalance day comes from (ScheduledDay.source).
    */
@@ -5637,9 +5660,10 @@ export interface RunRow {
 export interface RunTableRequest {
   id: string;
   /**
-   * A table of a run that a CSV file can have: every order, or what was held at each day's close.
+   * A table of a run that a CSV file can have: every order, what was held at each day's close, or every trade, those
+   * still held last.
    */
-  table: "orders" | "positions";
+  table: "orders" | "positions" | "trades";
   /**
    * Only the orders of this status; null: all. For table orders alone.
    */
@@ -6776,6 +6800,199 @@ export interface Templates {
  * via the `definition` "TemplatesRequest".
  */
 export interface TemplatesRequest {}
+/**
+ * A trade. Its money is what moved, costs and slippage included; dividends are in the profit, as the run turns them
+ * into shares.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "TradeRow".
+ */
+export interface TradeRow {
+  code: string;
+  /**
+   * The stock's name today (newest store version); null when no source gave one.
+   */
+  name: string | null;
+  /**
+   * The day of its first purchase.
+   */
+  bought: string;
+  /**
+   * The day the last of it was sold; null: still held.
+   */
+  sold: string | null;
+  /**
+   * How many closes it was held at.
+   */
+  days: number;
+  /**
+   * Yuan: the most of one's own money that was in it, purchases less sales so far. Not all purchases added up.
+   */
+  invested: number;
+  /**
+   * Yuan the sales returned.
+   */
+  returned: number;
+  /**
+   * Yuan it is worth at the run's last close; null: sold.
+   */
+  value: number | null;
+  /**
+   * Yuan.
+   */
+  profit: number;
+  /**
+   * profit over invested.
+   */
+  profit_rate: number;
+  /**
+   * What ended it (labels.trade_exits); null: still held.
+   */
+  exit:
+    | (
+        | "rebalance"
+        | "stop_loss"
+        | "take_profit"
+        | "trailing_stop"
+        | "max_hold"
+        | "sell_formula"
+        | "delisting"
+        | "unrecorded"
+      )
+    | null;
+  /**
+   * Why its last sale was placed, as OrderRow has it; null: still held.
+   */
+  cause:
+    | (
+        | "enter"
+        | "backup"
+        | "rebalance"
+        | "exit_pool"
+        | "exit_filter"
+        | "exit_no_score"
+        | "exit_rank"
+        | "exit_slots"
+        | "delisting"
+        | "stop_loss"
+        | "take_profit"
+        | "trailing_stop"
+        | "max_hold"
+        | "sell_formula"
+        | "unrecorded"
+      )
+    | null;
+  cause_params: {
+    [k: string]: number | string | null;
+  };
+}
+/**
+ * What some trades that have ended came to. One that neither gained nor lost counts as neither; null: no trade to take
+ * a mean of.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "TradeStats".
+ */
+export interface TradeStats {
+  trades: number;
+  wins: number;
+  losses: number;
+  win_rate: number | null;
+  /**
+   * Yuan.
+   */
+  mean_gain: number | null;
+  mean_gain_rate: number | null;
+  /**
+   * Yuan, below 0.
+   */
+  mean_loss: number | null;
+  mean_loss_rate: number | null;
+  mean_days: number | null;
+  /**
+   * Yuan.
+   */
+  profit: number;
+}
+/**
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "TradesOfExit".
+ */
+export interface TradesOfExit {
+  /**
+   * What ended a trade: a rebalance that no longer chose the stock, the sell rule that hit, the rule for delistings, or
+   * unrecorded where the run has no decision that explains the sale.
+   */
+  exit:
+    | "rebalance"
+    | "stop_loss"
+    | "take_profit"
+    | "trailing_stop"
+    | "max_hold"
+    | "sell_formula"
+    | "delisting"
+    | "unrecorded";
+  stats: TradeStats;
+}
+/**
+ * A page of trades, and what all of the run's trades came to, whatever page or filter is asked for: the profits of
+ * closed and held are together the run's last equity less its cash at the start.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "TradesPage".
+ */
+export interface TradesPage {
+  total: number;
+  offset: number;
+  limit: number;
+  rows: TradeRow[];
+  closed: TradeStats;
+  /**
+   * By what ended them, each with a trade.
+   */
+  by_exit: TradesOfExit[];
+  held: HeldTrades;
+}
+/**
+ * The trades of a run, filtered, sorted and paged. A trade is a stock from its first purchase, with none of it held,
+ * until all of it is sold.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "TradesRequest".
+ */
+export interface TradesRequest {
+  limit?: number;
+  offset?: number;
+  id: string;
+  /**
+   * The trades still held at the end instead of those that have ended.
+   */
+  held?: boolean;
+  /**
+   * Only those that ended this way; null: all. Of no effect on those still held.
+   */
+  exit?:
+    | (
+        | "rebalance"
+        | "stop_loss"
+        | "take_profit"
+        | "trailing_stop"
+        | "max_hold"
+        | "sell_formula"
+        | "delisting"
+        | "unrecorded"
+      )
+    | null;
+  code?: string | null;
+  /**
+   * What the trades are sorted by.
+   */
+  sort?: "bought" | "sold" | "days" | "invested" | "profit" | "profit_rate";
+  /**
+   * The largest or latest first; equal ones stay in the order they ended.
+   */
+  descending?: boolean;
+}
 /**
  * The formula's lines on one stock's bars.
  *

@@ -10,6 +10,7 @@ use wq_core::backtest::anomalies::counted;
 use wq_core::record::{Tables, Use};
 
 use super::orders::Decided;
+use super::trades::Traded;
 use crate::models::{AnomalyUse, Channel, DailyRow, DataAnomaly, DelistedRow, OrderCounts, PeriodRow, Warning};
 use crate::ops::anomalies::{self, Axes, anomaly_use, data_anomaly};
 use crate::ops::strategies;
@@ -34,6 +35,7 @@ pub struct Opened {
     benchmark: Option<Vec<f64>>,
     uses: Vec<Use>,
     decided: OnceLock<Decided>,
+    traded: OnceLock<Traded>,
 }
 
 impl Opened {
@@ -60,6 +62,7 @@ impl Opened {
             warnings,
             record,
             decided: OnceLock::new(),
+            traded: OnceLock::new(),
         };
         match run.records().check() {
             Ok(()) => Ok(run),
@@ -74,6 +77,15 @@ impl Opened {
         }
         let decided = Decided::of(self)?;
         Ok(self.decided.get_or_init(|| decided))
+    }
+
+    /// Its trades, computed the first time they are asked for.
+    pub fn traded(&self) -> Result<&Traded, NotRead> {
+        if let Some(traded) = self.traded.get() {
+            return Ok(traded);
+        }
+        let traded = Traded::of(self)?;
+        Ok(self.traded.get_or_init(|| traded))
     }
 
     pub fn delisted(&self) -> Result<Vec<DelistedRow>, NotRead> {
