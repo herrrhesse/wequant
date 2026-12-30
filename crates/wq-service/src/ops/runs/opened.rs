@@ -43,7 +43,7 @@ impl Opened {
         let summary = record.summary.clone();
         let description = record.inputs.get("description");
         let backtest = Backtest::as_run(description.expect("a run's strategy is in it"));
-        let backtest = backtest.map_err(|error| record.damaged(strategies::refused(error, &[]).message))?;
+        let backtest = backtest.map_err(|error| record.not_opened(strategies::refused(error, &[]).message))?;
         let mut warnings = record.warnings()?;
         warnings.extend(summary.made.warnings.iter().cloned());
         let tables = record.tables()?;

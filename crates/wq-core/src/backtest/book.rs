@@ -67,6 +67,15 @@ pub struct Check {
     pub kept: bool,
 }
 
+/// The market condition, which is about no holding: it has marked one that no rule of its own has.
+const MARKET: Check = Check {
+    rule: "market",
+    triggered: Some(true),
+    value: None,
+    threshold: None,
+    kept: false,
+};
+
 /// A holding in the yuan of its day, unadjusted.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Held {
@@ -136,14 +145,16 @@ impl Book {
         self.ended.insert(col, row);
     }
 
-    /// The close of row: the peaks, then the rules on every holding that none has marked yet. The marks standing, new
-    /// and old, by column; sell and keep are the formulas' values of the day, by column.
+    /// The close of row: the peaks, then the rules on every holding that none has marked yet, and last, when all are to
+    /// leave, the market condition on the others. The marks standing, new and old, by column; sell and keep are the
+    /// formulas' values of the day, by column.
     pub(super) fn closed(
         &mut self,
         row: usize,
         market: &Market<'_>,
         rules: &Sell,
         [sell, keep]: [Option<ArrayView1<'_, i8>>; 2],
+        leave: bool,
     ) -> Vec<Exit> {
         self.row = row;
         let mut marks = Vec::new();
@@ -153,6 +164,7 @@ impl Book {
             (position.sell, position.keep) = (sell.map(|of| of[col]), keep.map(|of| of[col]));
             if position.mark.is_none() {
                 let hit = position.checks(rules, row).into_iter().find(Check::sells);
+                let hit = hit.or_else(|| leave.then_some(MARKET));
                 position.mark = hit.map(|hit| position.exit(&hit, rules, (row, col), market.dates[row]));
             }
             marks.extend(position.mark.iter().map(|mark| Exit { row, ..mark.clone() }));
@@ -161,6 +173,12 @@ impl Book {
     }
 
     // ------------------------------------------------------------ what is made of it
+
+    /// The market condition has marked one of the holdings.
+    pub(super) fn leaves(&self) -> bool {
+        let mut marks = self.holdings.values().filter_map(|position| position.mark.as_ref());
+        marks.any(|mark| &*mark.rule == MARKET.rule)
+    }
 
     /// The columns of the holdings a rule has marked: all of each is to be sold the next day.
     pub(super) fn marked(&self) -> impl Iterator<Item = usize> {

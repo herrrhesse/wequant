@@ -17,12 +17,16 @@ pub const REBALANCE_VERSION: i64 = 3;
 pub const HOLDING: &str = "holding";
 pub const HOLDING_VERSION: i64 = 3;
 
+/// What a market condition does to a run, which only a strategy with one uses.
+const MARKET: &str = "market";
+const MARKET_VERSION: i64 = 1;
+
 /// A strategy as an algorithm: what its fields mean. A run has its strategy's own number.
 const STRATEGY: &str = "strategy";
 
 /// Each algorithm by its name in a run's inputs, with the oldest version that computes what the App does and the newest
 /// it has. A run names those it used, so of the engines only its own.
-const CURRENT: [(&str, i64, i64); 7] = [
+const CURRENT: [(&str, i64, i64); 8] = [
     (REBALANCE, REBALANCE_VERSION, REBALANCE_VERSION),
     (HOLDING, HOLDING_VERSION, HOLDING_VERSION),
     (STRATEGY, STRATEGY_MEANING, STRATEGY_VERSION),
@@ -30,6 +34,7 @@ const CURRENT: [(&str, i64, i64); 7] = [
     ("execution", EXECUTION_VERSION, EXECUTION_VERSION),
     ("metrics", METRICS_VERSION as i64, METRICS_VERSION as i64),
     ("anomaly", ANOMALY_VERSION, ANOMALY_VERSION),
+    (MARKET, MARKET_VERSION, MARKET_VERSION),
 ];
 
 /// The engine a strategy runs on, and its version.
@@ -43,7 +48,8 @@ pub fn engine(strategy: &Strategy) -> (&'static str, i64) {
 /// The algorithms a run of the strategy uses, by name and version: its engine first.
 pub fn used(strategy: &Strategy) -> Vec<(&'static str, i64)> {
     let engines = [REBALANCE, HOLDING];
-    let others = CURRENT.into_iter().filter(|(name, ..)| !engines.contains(name));
+    let has = |name: &str| !engines.contains(&name) && (name != MARKET || strategy.market().is_some());
+    let others = CURRENT.into_iter().filter(|(name, ..)| has(name));
     let others = others.map(|(name, _, newest)| match name {
         STRATEGY => (name, strategy.version()),
         _ => (name, newest),

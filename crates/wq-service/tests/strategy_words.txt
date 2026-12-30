@@ -1,4 +1,4 @@
-STRATEGY_VERSION 3
+STRATEGY_VERSION 4
 meta.json format 1
 StrategySpec.universe {"anyOf":[{"type":"string"},{"items":{"$ref":"#/$defs/JsonValue"},"type":"array"},{"$ref":"#/$defs/FormulaSpec"}],"default":["NOT","exchange@BJ"],"x-check":"expr_form"}
 StrategySpec.filters {"default":[],"items":{"anyOf":[{"$ref":"#/$defs/ConditionSpec"},{"$ref":"#/$defs/GroupSpec"}],"x-check":"filter"},"type":"array"}
@@ -15,6 +15,7 @@ StrategySpec.hold_rank {"default":null,"anyOf":[{"type":"integer","minimum":1},{
 StrategySpec.max_weight {"default":null,"anyOf":[{"type":"number","exclusiveMinimum":0,"exclusiveMaximum":1},{"type":"null"}]}
 StrategySpec.pool {"$ref":"#/$defs/PoolSpec","default":{"index":null,"boards":null,"exclude_st":false,"exclude_delisting":false,"min_list_days":null,"stocks":null}}
 StrategySpec.sell {"$ref":"#/$defs/SellSpec","default":{"mode":"rebalance","stop_loss":null,"take_profit":null,"trailing_stop":null,"max_hold_days":null,"sell_when":null,"keep_when":null,"keep_over_stops":false,"min_hold_days":null,"cooldown_days":0}}
+StrategySpec.market {"anyOf":[{"$ref":"#/$defs/MarketSpec"},{"type":"null"}],"default":null}
 FormulaSpec requires ["text"]
 FormulaSpec.text {"maxLength":20000,"type":"string"}
 FormulaSpec.period {"default":"day","enum":["day","week","month"],"type":"string"}
@@ -50,6 +51,11 @@ SellSpec.keep_when {"anyOf":[{"$ref":"#/$defs/ConditionSpec"},{"type":"null"}],"
 SellSpec.keep_over_stops {"default":false,"type":"boolean"}
 SellSpec.min_hold_days {"default":null,"anyOf":[{"type":"integer","minimum":1},{"type":"null"}]}
 SellSpec.cooldown_days {"default":0,"minimum":0,"type":"integer"}
+MarketSpec requires ["index","expr"]
+MarketSpec.index {"enum":["000300.SH","000905.SH","000906.SH","000852.SH","000985.SH"],"type":"string"}
+MarketSpec.expr {"anyOf":[{"type":"string"},{"items":{"$ref":"#/$defs/JsonValue"},"type":"array"},{"$ref":"#/$defs/FormulaSpec"}],"x-check":"expr_form"}
+MarketSpec.otherwise {"default":"no_buys","enum":["no_buys","sell_all"],"type":"string"}
+MarketSpec.enabled {"default":true,"type":"boolean"}
 StocksSpec requires ["codes"]
 StocksSpec.codes {"items":{"type":"string","x-check":"code"},"minItems":1,"type":"array","x-check":"distinct"}
 StocksSpec.pool_id {"default":null,"anyOf":[{"type":"string","minLength":1},{"type":"null"}]}

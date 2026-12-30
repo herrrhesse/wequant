@@ -10,18 +10,20 @@ use wq_store::pytext::{repr_float, repr_str};
 
 use super::difflib::close_match;
 use super::names::{
-    DRAWING, FAMILY_FUNCTIONS, FUTURE_NAMES, INDICATORS, INTERNAL, NO_DATA, PERIOD_FUNCTIONS, UNSUPPORTED, field_name,
-    function, known, refused_field,
+    DRAWING, FAMILY_FUNCTIONS, FIELD_NAMES, FUTURE_NAMES, INDICATORS, INTERNAL, NO_DATA, PERIOD_FUNCTIONS, Reads,
+    UNSUPPORTED, field_name, function, known, refused_field,
 };
 use super::syntax::{Formula, FormulaError, Id, MAX_NESTING, Span, Statement, StatementKind, Syntax, parse};
-use crate::expr::vocab::{CROSS_SECTIONAL, PERIOD_FIELDS, Role, signature};
+use crate::expr::vocab::{CROSS_SECTIONAL, PERIOD_FIELDS, Role, of_index_bars, signature};
 use crate::expr::{Arg, Expr, ExprError, Input, Kind, Node, Value, fields};
 
 /// Characters: a formula far longer than any written by hand is refused before it is read.
 pub const MAX_TEXT: usize = 20_000;
 pub const PERIODS: &[&str] = &["day", "week", "month"];
 /// The roles whose formula must be a condition.
-pub const CONDITION_ROLES: &[&str] = &["condition", "universe", "sell", "keep"];
+pub const CONDITION_ROLES: &[&str] = &["condition", "universe", "sell", "keep", MARKET];
+/// The role of a formula on an index's bars.
+pub const MARKET: &str = "market";
 
 /// The back-adjusted price levels.
 const LEVELS: &[&str] = &["adj_open", "adj_high", "adj_low", "adj_close", "adj_preclose"];
@@ -83,6 +85,32 @@ fn refuse<T>(code: &'static str, message: impl Into<String>, span: Option<Span>,
     Err(Box::new(CompileError::Formula(FormulaError::new(
         code, message, span, token,
     ))))
+}
+
+/// The first thing expr reads or does that only stocks have, as a formula writes it; an index has its own bars alone.
+pub fn of_stocks_alone(expr: &Expr) -> Option<String> {
+    match expr.node() {
+        Node::Codes(_) => Some("CODES".into()),
+        Node::Field { name, .. } => (!of_index_bars(name)).then(|| written(name)),
+        Node::Op { name, .. } if CROSS_SECTIONAL.contains(name) => Some((*name).into()),
+        Node::Op { args, .. } => args.iter().find_map(|arg| match arg {
+            Arg::Expr(child) => of_stocks_alone(child),
+            _ => None,
+        }),
+    }
+}
+
+/// A field as a formula writes it: HSL for turn, BOARD for board@main.
+fn written(field: &str) -> String {
+    let named = FIELD_NAMES
+        .iter()
+        .find(|(_, reads)| matches!(reads, Reads::Field(of) if *of == field));
+    let family = field.split('@').next().unwrap_or(field);
+    named.map_or_else(|| family.to_uppercase(), |(name, _)| (*name).into())
+}
+
+pub(crate) fn not_on_index(what: &str) -> String {
+    format!("{what} is of stocks: an index has only its own bars")
 }
 
 /// A step of computing a node's value: read it, combine its parts' values, or check a call's argument just read.
@@ -170,6 +198,7 @@ pub fn compile_formula(text: &str, period: &'static str, role: Option<&str>) -> 
     let mut compiler = Compiler {
         formula: &formula,
         period,
+        on_index: role == Some(MARKET),
         values: Vec::new(),
         index: HashMap::new(),
         used: HashSet::new(),
@@ -184,6 +213,8 @@ struct Compiler<'a> {
     formula: &'a Formula,
     /// The period of the bars being compiled for: the formula's, or a WEEK or MONTH's inside.
     period: &'static str,
+    /// The bars are an index's, not a stock's.
+    on_index: bool,
     /// Each line's value in the order first defined (an unnamed line may take a named one's place).
     values: Vec<(String, Term)>,
     index: HashMap<String, usize>,
@@ -394,7 +425,7 @@ impl Compiler<'_> {
         }
         if let Some(reads) = field_name(name) {
             let expr = reads.expr();
-            self.period_field(&expr, span, name)?;
+            self.readable(&expr, span, name)?;
             return Ok(Term::Tree(expr));
         }
         if let Some(field) = refused_field(name) {
@@ -489,6 +520,9 @@ impl Compiler<'_> {
         let Some(op) = function(name) else {
             return Err(Box::new(CompileError::Formula(self.unknown(name, name_span, true))));
         };
+        if self.on_index && CROSS_SECTIONAL.contains(&op) {
+            return self.of_stocks(name_span, name);
+        }
         if self.period != "day" && CROSS_SECTIONAL.contains(&op) {
             let message = format!(
                 "the cross-sectional {name} cannot be used in a {}ly formula",
@@ -522,7 +556,7 @@ impl Compiler<'_> {
             return refuse("bad_arity", message, Some(name_span), Some(name));
         };
         let expr = self.located(Expr::field(&format!("{family}@{param}")), span, name)?;
-        self.period_field(&expr, name_span, name)?;
+        self.readable(&expr, name_span, name)?;
         Ok(expr)
     }
 
@@ -539,7 +573,7 @@ impl Compiler<'_> {
             return refuse("bad_arity", message, Some(name_span), Some("CODES"));
         }
         let expr = self.located(Expr::codes(&texts), span, "CODES")?;
-        self.period_field(&expr, name_span, "CODES")?;
+        self.readable(&expr, name_span, "CODES")?;
         Ok(expr)
     }
 
@@ -612,8 +646,16 @@ impl Compiler<'_> {
 
     // ------------------------------------------------------------ checks
 
-    /// period_field for a name a weekly or monthly formula's bars do not have.
-    fn period_field(&self, expr: &Expr, span: Span, token: &str) -> Compiling<()> {
+    /// not_on_index for what an index has not.
+    fn of_stocks<T>(&self, span: Span, token: &str) -> Compiling<T> {
+        refuse("not_on_index", not_on_index(token), Some(span), Some(token))
+    }
+
+    /// Whether the formula's bars have what a name reads: not_on_index, or period_field in a week's or a month's.
+    fn readable(&self, expr: &Expr, span: Span, token: &str) -> Compiling<()> {
+        if self.on_index && of_stocks_alone(expr).is_some() {
+            return self.of_stocks(span, token);
+        }
         if self.period == "day" {
             return Ok(());
         }
@@ -631,8 +673,11 @@ impl Compiler<'_> {
         refuse("period_field", message, Some(span), Some(token))
     }
 
-    /// adjusted_level: a back-adjusted price level compared with a constant price.
+    /// adjusted_level: a back-adjusted price level compared with a constant price. An index's points are not adjusted.
     fn level_warning(&mut self, left: &Input, right: &Input, op: &str, whole: Span) {
+        if self.on_index {
+            return;
+        }
         let constant = |input: &Input| match input {
             Input::Value(Value::Float(x)) => Some(*x),
             _ => None,

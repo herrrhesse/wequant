@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use super::OrderCause;
 use crate::types::{Date, Param};
 
-/// What ended a trade: a rebalance that no longer chose the stock, the sell rule that hit, the rule for delistings, or
-/// unrecorded where the run has no decision that explains the sale.
+/// What ended a trade: a rebalance that no longer chose the stock, the sell rule that hit, the market condition that
+/// was not met, the rule for delistings, or unrecorded where the run has no decision that explains the sale.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
@@ -19,6 +19,7 @@ pub enum TradeExit {
     TrailingStop,
     MaxHold,
     SellFormula,
+    Market,
     Delisting,
     Unrecorded,
 }
@@ -32,6 +33,7 @@ impl TradeExit {
             OrderCause::TrailingStop => TradeExit::TrailingStop,
             OrderCause::MaxHold => TradeExit::MaxHold,
             OrderCause::SellFormula => TradeExit::SellFormula,
+            OrderCause::Market => TradeExit::Market,
             OrderCause::Delisting => TradeExit::Delisting,
             OrderCause::Unrecorded => TradeExit::Unrecorded,
             OrderCause::Enter

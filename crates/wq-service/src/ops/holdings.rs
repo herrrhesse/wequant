@@ -7,7 +7,7 @@ use wq_core::backtest::Backtest;
 use wq_core::backtest::book::{Check, Held};
 use wq_core::backtest::engine::Outcome;
 use wq_core::expr::Value;
-use wq_core::strategy::{Choice, Strategy, Way, decision_rows};
+use wq_core::strategy::{Choice, SELL_ALL, Strategy, Way, decision_rows};
 use wq_store::Store;
 use wq_store::date::iso;
 
@@ -95,8 +95,7 @@ impl Simulation {
     /// that leaves one without a bar alone.
     pub fn told(&self, strategy: &Strategy, names: &Names, choice: &Choice) -> Holdings {
         let equity = self.outcome.ledger.daily.last().expect("the base day").equity;
-        let last = day_of(self.end);
-        let rebalance_day = self.rebalances.first().is_some_and(|day| day.date == last);
+        let (last, rebalance_day) = (day_of(self.end), self.rebalance_day());
         let row = |held: Held| {
             let leaves = rebalance_day && !choice.target[held.col] && held.close.is_some();
             let code = &self.codes[held.col];
@@ -129,6 +128,18 @@ impl Simulation {
             next_rebalance: self.rebalances.iter().find(|day| day.date != last).cloned(),
             rows: self.outcome.holdings().into_iter().map(row).collect(),
         }
+    }
+
+    /// Its last day is a rebalance day.
+    pub fn rebalance_day(&self) -> bool {
+        let last = day_of(self.end);
+        self.rebalances.first().is_some_and(|day| day.date == last)
+    }
+
+    /// The market condition has marked holdings to be sold the day after.
+    pub fn leaves(&self) -> bool {
+        let last = self.outcome.market.as_ref().and_then(|days| days.last());
+        last.is_some_and(|day| day.action.as_deref() == Some(SELL_ALL))
     }
 
     /// Each set sell rule's state on the holding of a stock; none for one not held.

@@ -32,8 +32,23 @@ pub struct Frames {
     pub verdicts: Vec<Name>,
     pub decisions: Vec<Decision>,
     pub anomalies: Vec<Use>,
-    /// None for an engine without sell rules.
+    /// None for a strategy that marks nothing to be sold.
     pub exits: Option<Vec<Exit>>,
+    /// Every day of the ledger; None for a strategy without a market condition.
+    pub market: Option<Vec<MarketDay>>,
+}
+
+/// What the market condition said at a day's close, and what came of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MarketDay {
+    pub row: usize,
+    /// It is met; None without a value, which reason tells: no_bar, too_few_bars or no_value.
+    pub holds: Option<bool>,
+    pub reason: Option<Name>,
+    /// The strategy looked at it: every day where it sells all, else the decision days.
+    pub looked: bool,
+    /// What it did because of it: sell_all with something to sell, else no_buys on a decision day.
+    pub action: Option<Name>,
 }
 
 /// A step of a decision day's funnel.

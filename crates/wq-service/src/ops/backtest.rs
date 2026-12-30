@@ -16,6 +16,7 @@ pub use self::sweep::{backtest_sweep, check};
 use super::data::open;
 use super::homes::home;
 use super::labels::METRICS;
+use super::market;
 use super::runs::opened::{Opened, order_counts};
 use super::runs::{located, not_saved, report};
 use super::storage::clean_runs_beside;
@@ -103,6 +104,7 @@ fn result(
         metrics: run.summary.metrics.clone(),
         orders: order_counts(&run.ledger.orders),
         anomalies: run.anomalies()?,
+        market: market::of_run(run)?,
         report: request.report.then(|| report::markdown(run, &saved_as, &delisted)),
         delisted,
         saved_as,

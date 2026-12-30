@@ -176,6 +176,7 @@ pub fn frames(tables: Tables) -> Frames {
         decisions: tables.decisions().unwrap(),
         anomalies: tables.anomalies().unwrap(),
         exits: tables.exits().unwrap(),
+        market: tables.market().unwrap(),
         dates: tables.dates,
         codes: tables.codes,
     }

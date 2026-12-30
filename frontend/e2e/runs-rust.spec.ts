@@ -474,7 +474,7 @@ test.describe("records that do not read", () => {
     const whole = readFileSync(join(data, "runs", first!));
     const id = first!.replace(".wqrun", "");
     const newer = Buffer.from(whole);
-    newer.writeUInt16LE(2, 8); // the format's number
+    newer.writeUInt16LE(99, 8); // the format's number
     writeFileSync(at(cut), whole.subarray(0, 5000));
     writeFileSync(at(later), newer);
     writeFileSync(at(`${id} 副本`), whole);

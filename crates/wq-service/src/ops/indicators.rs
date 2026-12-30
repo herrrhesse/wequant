@@ -3,7 +3,7 @@
 //! them.
 
 use wq_core::expr::vocab::{self, FAMILIES, FIELDS, stored_as};
-use wq_core::expr::{Expr, Kind, lookback};
+use wq_core::expr::{Expr, Kind, fields, lookback};
 use wq_store::scope::LEGACY;
 use wq_store::{Store, views};
 
@@ -227,7 +227,7 @@ const TEXTS: [(&str, &str, Unit, Category, &str); 36] = [
         "换手率",
         Unit::Percent,
         Category::Volume,
-        "当天的换手率，按流通股本算，单位是 %，5 就是 5%，和公式里的 HSL 一样。JSON 里也是百分数，不像涨跌幅那样写成小数（0.05）。没有数据的日子不算 0，条件不成立",
+        "当天的换手率，按流通股本算，单位是 %，5 就是 5%，和公式里的 HSL 一样。没有数据的日子不算 0，条件不成立",
     ),
 ];
 
@@ -273,6 +273,14 @@ fn derived() -> Vec<Derived> {
             format!(r#"["MA","amount",{n}]"#),
         ));
     }
+    found.push((
+        "avg_turn_20".into(),
+        "20 日平均换手率".into(),
+        Unit::Percent,
+        Category::Volume,
+        "最近 20 个交易日换手率的平均值；有一天没有换手率就没有值".into(),
+        r#"["MA","turn",20]"#.into(),
+    ));
     for n in [20, 60, 120] {
         found.push((
             format!("vs_ma_{n}"),
@@ -310,6 +318,13 @@ struct Spans {
     calendar: Vec<i32>,
 }
 
+impl Spans {
+    /// Whether the data has bars and no turnover rate: files of one's own may.
+    fn lack_turnover(&self) -> bool {
+        self.bars.is_some() && self.turnover.is_none()
+    }
+}
+
 /// Every indicator a condition or a factor can use, with the days the data has for it: none without data, and for a
 /// version that is not kept.
 pub fn expr_indicators(request: IndicatorsRequest, context: &Context) -> Answer<Indicators> {
@@ -345,7 +360,7 @@ fn spans(store: &Store) -> wq_store::Result<Spans> {
 
 fn field(&(name, label, unit, category, help): &(&str, &str, Unit, Category, &str), spans: &Spans) -> Indicator {
     let member = name.strip_prefix("member@");
-    let missing = name == "turn" && spans.bars.is_some() && spans.turnover.is_none();
+    let missing = name == "turn" && spans.lack_turnover();
     let (first, last) = days(span_of(name, member, spans));
     Indicator {
         id: name.to_string(),
@@ -377,7 +392,10 @@ fn kind_of(name: &str) -> ExprKind {
 
 fn built((id, label, unit, category, help, form): Derived, spans: &Spans) -> Answer<Indicator> {
     let expr = parse(&form)?;
-    let (first, last) = shifted(spans, &expr);
+    let of_turnover = fields(&expr).contains("turn");
+    let missing = of_turnover && spans.lack_turnover();
+    let span = if of_turnover { spans.turnover } else { spans.bars };
+    let (first, last) = shifted(span, &spans.calendar, &expr);
     Ok(Indicator {
         id,
         form: serde_json::from_str(&expr.key()).expect("a key is JSON"),
@@ -386,8 +404,8 @@ fn built((id, label, unit, category, help, form): Derived, spans: &Spans) -> Ans
         category,
         help,
         kind: kind(expr.kind()),
-        available: true,
-        reason: None,
+        available: !missing,
+        reason: missing.then(|| NO_TURNOVER.to_string()),
         needs_merge: false,
         legacy: false,
         first,
@@ -411,14 +429,14 @@ fn days(span: Span) -> (Option<Date>, Option<Date>) {
     (span.map(|(first, _)| day_of(first)), span.map(|(_, last)| day_of(last)))
 }
 
-/// The bars' days for expr, their first moved on by the trading days it looks back: its first day with a value, None
+/// The days of span for expr, their first moved on by the trading days it looks back: its first day with a value, None
 /// where the data ends before it.
-fn shifted(spans: &Spans, expr: &Expr) -> (Option<Date>, Option<Date>) {
-    let Some((first, last)) = spans.bars else {
+fn shifted(span: Span, calendar: &[i32], expr: &Expr) -> (Option<Date>, Option<Date>) {
+    let Some((first, last)) = span else {
         return (None, None);
     };
-    let from = spans.calendar.partition_point(|&day| day < first);
+    let from = calendar.partition_point(|&day| day < first);
     let reach = usize::try_from(lookback(expr).unwrap_or(0)).unwrap_or(usize::MAX);
-    let first = spans.calendar.get(from.saturating_add(reach)).copied();
+    let first = calendar.get(from.saturating_add(reach)).copied();
     (first.map(day_of), Some(day_of(last)))
 }

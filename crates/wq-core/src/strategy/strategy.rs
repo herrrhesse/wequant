@@ -15,10 +15,11 @@ use crate::strategy::form::{
     Date, Described, Fields, Int, Read, Sourced, float, identity, option, parse_form, read_bool, read_date, read_expr,
     read_float, read_int, read_list, read_option, read_str, text,
 };
+use crate::strategy::market::MarketCondition;
 
 /// The highest number a strategy has here (Strategy::version). Bump when a strategy may hold something new, or with
 /// STRATEGY_MEANING.
-pub const STRATEGY_VERSION: i64 = 3;
+pub const STRATEGY_VERSION: i64 = 4;
 /// The number of a strategy with nothing newer, whose meaning is the same since. Bump to STRATEGY_VERSION when a
 /// field's meaning, a default, the calendar or how a cross-section is picked changes: every run is outdated then.
 pub const STRATEGY_MEANING: i64 = 2;
@@ -194,6 +195,8 @@ pub struct Strategy {
     pub max_weight: Option<f64>,
     pub pool: Pool,
     pub sell: Sell,
+    /// None: it buys whatever the market does.
+    pub market: Option<MarketCondition>,
 }
 
 impl Default for Strategy {
@@ -214,6 +217,7 @@ impl Default for Strategy {
             max_weight: None,
             pool: Pool::default(),
             sell: Sell::default(),
+            market: None,
         }
     }
 }
@@ -285,13 +289,30 @@ impl Strategy {
             })
             .unless(self.pool == Pool::default(), "pool", || self.pool.form())
             .unless(self.sell == Sell::default(), "sell", || self.sell.form())
+            .unless(self.market.is_none(), "market", || {
+                option(self.market.as_ref().map(MarketCondition::form))
+            })
             .done()
     }
 
     /// The lowest STRATEGY_VERSION of a program that reads this strategy: its number where it is saved and in its runs.
     pub fn version(&self) -> i64 {
         let reads = |field: &str| self.written().any(|written| fields(&written.expr).contains(field));
-        if reads("turn") { 3 } else { STRATEGY_MEANING }
+        match self.market {
+            Some(_) => 4,
+            None if reads("turn") => 3,
+            None => STRATEGY_MEANING,
+        }
+    }
+
+    /// Its market condition, unless it is disabled.
+    pub fn market(&self) -> Option<&MarketCondition> {
+        self.market.as_ref().filter(|market| market.enabled)
+    }
+
+    /// It marks what it holds to be sold the next day: by a sell rule, or as the market condition is not met.
+    pub fn marks(&self) -> bool {
+        self.sell != Sell::default() || self.market().is_some_and(MarketCondition::sells)
     }
 
     /// Every expression in it, the disabled ones too.
@@ -864,6 +885,7 @@ impl Described for Strategy {
         ("max_weight", false),
         ("pool", false),
         ("sell", false),
+        ("market", false),
     ];
     type Partial = Strategy;
 
@@ -888,7 +910,8 @@ impl Described for Strategy {
                 s.max_weight = read_option(value, share)?;
             }
             "pool" => s.pool = parse_form(value)?,
-            _ => s.sell = parse_form(value)?,
+            "sell" => s.sell = parse_form(value)?,
+            _ => s.market = read_option(value, parse_form)?,
         }
         Ok(())
     }

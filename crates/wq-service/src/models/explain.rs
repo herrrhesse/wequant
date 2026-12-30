@@ -72,6 +72,8 @@ pub struct Explain {
     /// null otherwise.
     #[serde(default)]
     pub rules: Option<Vec<RuleCheck>>,
+    /// What the strategy's market condition said at the decision day's close; null: it has none.
+    pub market: Option<MarketReading>,
 }
 
 /// One pool step: bar, universe, then the set pool items.

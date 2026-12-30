@@ -5,6 +5,7 @@
 mod anomalies;
 mod delistings;
 mod error;
+mod index;
 mod periods;
 mod reader;
 mod select;

@@ -167,6 +167,7 @@ fn target(random: &mut Random, stocks: usize) -> Target {
             .collect(),
         priority: (0..stocks).map(|_| random.pick(&[0.1, 0.5, 0.9, -1.0, NAN])).collect(),
         backups: (0..stocks).filter(|_| random.chance(0.3)).collect(),
+        sells_only: false,
     }
 }
 

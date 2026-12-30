@@ -26,7 +26,8 @@ pub fn read_by(strategy: &Strategy) -> Vec<&'static str> {
     let all = conditions
         .chain(factors)
         .chain(formula)
-        .chain([&strategy.universe.expr]);
+        .chain([&strategy.universe.expr])
+        .chain(strategy.market().map(|market| &market.expr.expr));
     let found: Vec<&str> = all.flat_map(periods).collect();
     ["week", "month"]
         .into_iter()

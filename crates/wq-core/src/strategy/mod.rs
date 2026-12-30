@@ -8,6 +8,7 @@ pub mod errors;
 pub mod form;
 mod frames;
 mod funnel;
+mod market;
 pub mod sanity;
 mod schedule;
 mod section;
@@ -23,6 +24,7 @@ pub use errors::{FormError, Key, Position, SpecError, SpecErrors};
 pub use form::{Date, FORMULA, Int, Source, Sourced, identity};
 pub use frames::{Detail, Pick, SellReason, decided, detail, picks};
 pub use funnel::{FunnelRow, Reject, funnel, rejects};
+pub use market::{MarketCondition, NO_BUYS, OTHERWISE, SELL_ALL, Unknown, Verdict};
 pub use schedule::{decision_rows, upcoming};
 pub use section::{
     Evaluated, Named, Percentiles, Section, cross_section, percentiles, py_sum, section_by, weight_shares,
@@ -32,4 +34,4 @@ pub use strategy::{
     Condition, Factor, Filter, Group, MODES, PERIODS, PREFERS, Pool, SELL_MODES, SH_SZ, STRATEGY_MEANING,
     STRATEGY_VERSION, Sell, Step, Stocks, Strategy, WEIGHTINGS,
 };
-pub use warnings::decision_warnings;
+pub use warnings::{decision_warnings, market_warnings};

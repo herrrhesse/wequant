@@ -19,6 +19,7 @@ use indexmap::IndexMap;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use wq_core::backtest::Backtest;
+use wq_core::backtest::versions::newer;
 use wq_core::canonical::{canonical, digest};
 use wq_core::expr::Value;
 use wq_core::record::Tables;
@@ -149,8 +150,8 @@ pub enum NotRead {
     Unknown(String),
     /// Its file is not as WeQuant writes it: in what.
     Damaged(PathBuf, String),
-    /// A newer WeQuant wrote its file, in this format.
-    Newer(PathBuf, u64),
+    /// A newer WeQuant wrote its file: what of it this program does not read.
+    Newer(PathBuf, String),
     /// A record under another name than its id.
     Misnamed(PathBuf),
     /// The system does not let the App read its file, or the folder: what it holds is not known.
@@ -340,6 +341,16 @@ impl Record {
     /// That the record is not as WeQuant writes one: in what.
     pub fn damaged(&self, why: impl Display) -> NotRead {
         damaged(&self.file, why.to_string())
+    }
+
+    /// Why its strategy does not open. A record is found by the digest of its inputs, so they are as they were written:
+    /// a newer program's, when one of the algorithms they name is.
+    pub fn not_opened(&self, why: String) -> NotRead {
+        let used = &self.summary.ran.versions;
+        match newer(used.iter().map(|(name, version)| (name.as_str(), *version))) {
+            true => NotRead::Newer(self.path().to_path_buf(), why),
+            false => self.damaged(why),
+        }
     }
 
     /// What the account did, what was decided and why.
@@ -549,7 +560,7 @@ fn not_read(path: &Path, error: Error) -> NotRead {
         Error::Io { source, .. } if is_absent(&source) => NotRead::Unknown(format!("no {}", path.display())),
         Error::Io { source, .. } => NotRead::Closed(Closed::file(path, source)),
         Error::OtherFormat { found, .. } if found > u64::from(RECORD_FORMAT) => {
-            NotRead::Newer(path.to_path_buf(), found)
+            NotRead::Newer(path.to_path_buf(), format!("a run of format {found}"))
         }
         error => NotRead::Damaged(path.to_path_buf(), error.to_string()),
     }

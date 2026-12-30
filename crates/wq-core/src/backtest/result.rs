@@ -37,6 +37,7 @@ pub fn finish(
         benchmark,
         anomalies: Vec::new(),
         exits: outcome.exits,
+        market: outcome.market,
     };
     let records = Records {
         dates: &frames.dates,

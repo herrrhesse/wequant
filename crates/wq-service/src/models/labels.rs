@@ -75,6 +75,8 @@ pub struct Labels {
     /// The sell rules (S4.2): stop_loss, take_profit, trailing_stop, max_hold, sell_formula (also the order causes
     /// of their sales), keep_formula, min_hold, cooldown.
     pub sell_rules: Vec<Label>,
+    /// strategy market.otherwise.
+    pub market_actions: Vec<Label>,
     /// strategy code-check's own codes (CodeIssue.code, syntax, sanity and trial); the structure, rules and formulas
     /// layers use error_codes and formula_warnings (S4.9).
     pub code_issues: Vec<TemplateLabel>,

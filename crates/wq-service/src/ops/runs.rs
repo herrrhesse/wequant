@@ -46,6 +46,7 @@ use crate::models::{
 use crate::operations::Answer;
 use crate::ops::data::{epoch_days, names_of};
 use crate::ops::homes::home;
+use crate::ops::market;
 use crate::ops::strategies;
 use crate::root_settings;
 use crate::runs::{Archive, NotRead, Origin, Seen, Summary, Unread};
@@ -131,6 +132,7 @@ pub fn runs_show(request: RunRequest, context: &Context) -> Answer<RunDetail> {
             year: run.periods(Span::Year).map_err(refused)?,
             month: run.periods(Span::Month).map_err(refused)?,
         },
+        market: market::of_run(&run).map_err(refused)?,
     })
 }
 
@@ -238,6 +240,7 @@ pub fn runs_day(request: RunDayRequest, context: &Context) -> Answer<RunDay> {
             .orders(&run, &orders, &names)
             .collect::<Result<_, _>>()
             .map_err(refused)?,
+        market: market::of_day(&run, day.row).map_err(refused)?,
         id: request.id,
         date: request.date,
     })
@@ -407,8 +410,8 @@ pub(super) fn located(why: NotRead, loc: Vec<Loc>) -> ErrorBody {
             );
             refused("bad_file", &path, &why, hint)
         }
-        NotRead::Newer(path, format) => {
-            let why = format!("saved by a newer WeQuant: a run of format {format}");
+        NotRead::Newer(path, why) => {
+            let why = format!("saved by a newer WeQuant: {why}");
             let hint = "这条回测记录是用更新版本的 WeQuant 保存的，它没有坏：把 WeQuant 更新到最新版就能看";
             refused("saved_by_newer", &path, &why, hint.into())
         }

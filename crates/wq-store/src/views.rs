@@ -193,14 +193,29 @@ pub fn field_span<T: GridElement>(store: &Store, name: &str) -> Result<Option<(i
 
 /// An index's close in points on each day of rows, NaN where it has no bar (Panel.index_close).
 pub fn index_close(store: &Store, code: &str, rows: Range<usize>) -> Result<Vec<f64>> {
+    index_field(store, code, rows, "close")
+}
+
+/// A field of an index's bars on each day of rows, NaN where it has no bar: a price in points, the volume and the
+/// amount as they are stored.
+pub fn index_field(store: &Store, code: &str, rows: Range<usize>, field: &str) -> Result<Vec<f64>> {
     let calendar = store.calendar();
     check_rows(&rows, calendar.len())?;
     let table = store.table(fields::INDEX_BARS.role)?;
-    let (codes, dates, closes) = (
-        table.column::<Code>("code")?,
-        table.column::<i32>("date")?,
-        table.column::<i32>("close")?,
-    );
+    let (codes, dates) = (table.column::<Code>("code")?, table.column::<i32>("date")?);
+    let values: Vec<f64> = match field {
+        "volume" => table
+            .column::<i64>(field)?
+            .iter()
+            .map(|&shares| shares as f64)
+            .collect(),
+        "amount" => table.column::<f64>(field)?.to_vec(),
+        _ => table
+            .column::<i32>(field)?
+            .iter()
+            .map(|&price| f64::from(price) / PRICE_SCALE)
+            .collect(),
+    };
     let mut out = vec![f64::NAN; rows.len()];
     let (lo, hi) = (
         calendar[rows.start..].first().copied(),
@@ -217,7 +232,7 @@ pub fn index_close(store: &Store, code: &str, rows: Range<usize>) -> Result<Vec<
                 date::iso(dates[k])
             ))
         })?;
-        out[row - rows.start] = f64::from(closes[k]) / PRICE_SCALE;
+        out[row - rows.start] = values[k];
     }
     Ok(out)
 }

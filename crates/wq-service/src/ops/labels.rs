@@ -65,6 +65,55 @@ pub const WARNINGS: &[Warning] = &[
         &[],
         None,
     ),
+    (
+        "market_no_bar",
+        "大盘条件缺指数日线",
+        "大盘条件有 {days} 天算不出来（{first} 到 {last}）：{name}那天没有日线。算不出来的时候不买，也不因为它卖出",
+        &[],
+        None,
+    ),
+    (
+        "market_too_few_bars",
+        "大盘条件需要更早的日线",
+        "大盘条件有 {days} 天算不出来（{first} 到 {last}）：公式要用到更早的{name}日线，数据里还不够多。算不出来的时候不买，也不因为它卖出",
+        &[],
+        None,
+    ),
+    (
+        "market_no_value",
+        "大盘条件没有值",
+        "大盘条件有 {days} 天算不出来（{first} 到 {last}）：{name}有日线，但公式没有结果，例如除以了 0。算不出来的时候不买，也不因为它卖出",
+        &[],
+        None,
+    ),
+    (
+        "market_never_met",
+        "大盘条件从没满足",
+        "{days} 个调仓日的收盘，{name}都不满足大盘条件或者算不出来，所以一只股票也没有买",
+        &[],
+        None,
+    ),
+    (
+        "market_day_no_bar",
+        "大盘条件缺当天的指数日线",
+        "数据里没有{name} {day} 的日线，大盘条件算不出来，所以不买。指数的日线有时比个股晚到，再更新一次数据就会补上",
+        &[],
+        None,
+    ),
+    (
+        "market_day_too_few_bars",
+        "大盘条件需要更早的日线",
+        "大盘条件的公式要用到更早的{name}日线，到 {day} 为止数据里还不够多，算不出来，所以不买",
+        &[],
+        None,
+    ),
+    (
+        "market_day_no_value",
+        "大盘条件没有值",
+        "{name} {day} 有日线，但大盘条件的公式没有结果，例如除以了 0，所以不买",
+        &[],
+        None,
+    ),
     ("no_picks", "没有选出股票", "所有决策日都没有选出股票", &[], None),
     (
         "delisting_unknown",
@@ -1040,6 +1089,7 @@ pub const ORDER_CAUSES: &[Entry] = &[
         "持满卖出：到 {first} 已持有 {days} 个交易日（上限 {limit} 天）",
     ),
     ("sell_formula", "卖出公式", "卖出公式：{name}（{period}，{first} 成立）"),
+    ("market", "大盘条件", "大盘条件：{index}在 {first} 收盘不满足，全部卖出"),
     ("unrecorded", "未记录", "这笔订单没有可对应的决策记录，原因未记录"),
 ];
 
@@ -1050,6 +1100,7 @@ pub const TRADE_EXITS: &[Entry] = &[
     ("trailing_stop", "移动止损", "移动止损规则卖出"),
     ("max_hold", "持满卖出", "持有满最长天数卖出"),
     ("sell_formula", "卖出公式", "卖出公式成立后卖出"),
+    ("market", "大盘条件", "大盘条件不满足，全部卖出"),
     ("delisting", "退市处理", "按退市规则处理"),
     ("unrecorded", "未记录", "没有可对应的决策记录，原因未记录"),
 ];
@@ -1097,6 +1148,19 @@ pub const SELL_MODES: &[Entry] = &[
         "rules",
         "入选只决定买入",
         "入选只决定买入，持仓只按卖出规则卖；持仓满了不买，空出位置时调仓日按排名补",
+    ),
+];
+
+pub const MARKET_ACTIONS: &[Entry] = &[
+    (
+        "no_buys",
+        "不买新的",
+        "调仓日收盘不满足就不买，手里的照常：该卖的卖，不加仓",
+    ),
+    (
+        "sell_all",
+        "全部卖出",
+        "每天收盘都看，不满足就在下一个交易日把手里的全部卖出；重新满足以后，到下一个调仓日再买",
     ),
 ];
 
@@ -1581,6 +1645,19 @@ pub const STRATEGY_FIELDS: &[Entry] = &[
         "冷却期",
         "卖出后这么多个交易日内不再买回，0 就是不冷却",
     ),
+    ("market", "大盘条件", "看一个指数，满足才买；不写就是不看大盘"),
+    ("market.index", "指数", "看哪个指数，数据里要有它的日线"),
+    (
+        "market.expr",
+        "条件",
+        "写在这个指数的日线上的公式，C 是指数的收盘点位，结果要是成立或不成立",
+    ),
+    (
+        "market.otherwise",
+        "不满足时",
+        "no_buys：调仓日不买新的，手里的照常；sell_all：每天都看，不满足就在下一个交易日全部卖出",
+    ),
+    ("market.enabled", "启用", "false 时大盘条件保留，但不起作用"),
     ("<formula>.text", "公式文字", "通达信写法的公式，多行时换行写成 \\n"),
     (
         "<formula>.period",
@@ -2050,6 +2127,7 @@ pub fn labels(_: LabelsRequest, _: &Context) -> Answer<Labels> {
         formula_categories: labelled(FORMULA_CATEGORIES),
         sell_modes: labelled(SELL_MODES),
         sell_rules: labelled(SELL_RULES),
+        market_actions: labelled(MARKET_ACTIONS),
         code_issues: templates(CODE_ISSUES),
         strategy_fields: labelled(STRATEGY_FIELDS),
         code_layers: labelled(CODE_LAYERS),

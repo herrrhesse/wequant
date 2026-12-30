@@ -96,6 +96,7 @@ fn ranking_alone(strategy: &Strategy) -> Strategy {
         hold_rank: None,
         max_weight: None,
         sell: Sell::default(),
+        market: None,
         ..strategy.clone()
     }
 }
@@ -180,6 +181,7 @@ impl Sets<'_> {
             market,
             section,
             formulas: &self.formulas(at),
+            verdicts: &self.asked[at].verdicts,
         };
         let outcome = engine::run(&playable.inputs(), &mut |progress| (self.report)(at, progress))?;
         let records = Records {

@@ -8,11 +8,14 @@ use wq_store::date::iso;
 use crate::expr::vocab::stored_as;
 use crate::expr::{ExprError, Value, fields};
 use crate::panel::{Panel, PanelError};
+use crate::record::MarketDay;
 use crate::strategy::choose::Choice;
 use crate::strategy::compile::Roots;
+use crate::strategy::market::{MarketCondition, Unknown};
 use crate::strategy::section::Section;
 use crate::strategy::select::SelectError;
 use crate::strategy::strategy::Strategy;
+use crate::strategy::summary::index_name;
 use crate::warning::Warning;
 
 /// Each warning that applies to the decisions of section, whose rows are panel's. The App works out the price limits
@@ -32,7 +35,9 @@ pub fn decision_warnings(
     if reads("turn") {
         found.extend(turnover_unknown(panel, section)?);
     }
-    if !choices.iter().any(|choice| choice.target.contains(&true)) {
+    // where nothing may be bought, the market condition is why, not the stocks
+    let mut open = choices.iter().filter(|choice| !choice.sells_only).peekable();
+    if open.peek().is_some() && !open.any(|choice| choice.target.contains(&true)) {
         found.push(Warning {
             code: "no_picks",
             text: "no decision day selected a stock".into(),
@@ -50,6 +55,66 @@ pub fn decision_warnings(
     found.extend(list_days_approximate(panel, section));
     found.extend(max_weight_cash(choices));
     Ok(found)
+}
+
+/// The days a market condition was looked at and had no value, by what it lacked, and one that let nothing be bought on
+/// any of the decision days of choices. dates are those of the days' rows.
+pub fn market_warnings(
+    market: &MarketCondition,
+    days: &[MarketDay],
+    choices: &[Choice],
+    dates: &[i32],
+) -> Vec<Warning> {
+    let of_index = || {
+        let text = |text: &str| Value::Str(text.into());
+        [
+            ("index".to_string(), text(market.index)),
+            ("name".into(), text(index_name(market.index))),
+        ]
+    };
+    let looked: Vec<&MarketDay> = days.iter().filter(|day| day.looked).collect();
+    let lacking = |why: Unknown| {
+        let of = |day: &&&MarketDay| day.reason.as_deref() == Some(why.name());
+        let rows: Vec<usize> = looked.iter().filter(of).map(|day| day.row).collect();
+        let (first, last) = (iso(dates[*rows.first()?]), iso(dates[*rows.last()?]));
+        let (code, what) = match why {
+            Unknown::NoBar => ("market_no_bar", "the index has no bar"),
+            Unknown::TooFewBars => (
+                "market_too_few_bars",
+                "the formula looks back further than the index has bars",
+            ),
+            Unknown::NoValue => ("market_no_value", "the formula has no value"),
+        };
+        Some(Warning {
+            code,
+            text: format!(
+                "the market condition on {} is unknown on {} of the days looked at, {first} to {last}: {what}; \
+                 nothing is bought then",
+                market.index,
+                rows.len()
+            ),
+            params: of_index()
+                .into_iter()
+                .chain([
+                    ("days".into(), Value::Int(rows.len() as i64)),
+                    ("first".into(), Value::Str(first)),
+                    ("last".into(), Value::Str(last)),
+                ])
+                .collect(),
+        })
+    };
+    let mut found: Vec<Warning> = Unknown::ALL.into_iter().filter_map(lacking).collect();
+    if !choices.is_empty() && choices.iter().all(|choice| choice.sells_only) {
+        found.push(Warning {
+            code: "market_never_met",
+            text: format!("the market condition on {} was met on no decision day", market.index),
+            params: of_index()
+                .into_iter()
+                .chain([("days".into(), Value::Int(choices.len() as i64))])
+                .collect(),
+        });
+    }
+    found
 }
 
 /// The fields any of the strategy's expressions reads.
