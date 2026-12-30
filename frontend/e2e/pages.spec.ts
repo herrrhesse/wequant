@@ -172,6 +172,9 @@ test.describe("今日", () => {
     await expect(plan(idle).getByText("不是调仓日", { exact: true })).toBeVisible();
     await expect(plan(idle).getByRole("status")).toHaveText(/^不用买卖/);
     await expect(plan(idle)).toContainText("下一个调仓日是");
+    const reference = "不是调仓日，这份名单只供参考";
+    await expect(region(page, idle).getByText(reference)).toBeVisible();
+    await expect(region(page, daily).getByText(reference)).toHaveCount(0);
   });
 
   test("今日 下一个交易日要做什么: the picks stand before it is worked out; one that fails is said in its own card, over its picks; a day that is not the latest is named", async ({ page, request }) => {

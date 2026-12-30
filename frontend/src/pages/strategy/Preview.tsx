@@ -6,11 +6,13 @@ import { useEffect, useRef, useState } from "react";
 import { useCall } from "../../api/client";
 import type { ScreenResult, StrategySpec } from "../../api/types.gen";
 import { ChainView } from "../../components/ChainView";
+import { MarketNote } from "../../components/MarketNote";
 import { Problem, ReadFailed } from "../../components/Problem";
 import { Stock } from "../../components/Stock";
 import { TooFew } from "../../components/TooFew";
 import { useLabels } from "../../labels";
 import { href } from "../../router";
+import { stopsBuying } from "../../strategy/market";
 import { counts, cutAlone } from "../../strategy/model";
 import { why } from "../../strategy/why";
 import { tx } from "../../text";
@@ -185,7 +187,8 @@ function Picks({ spec, screen, fading, blocked, noFactors, saved }: Props & { fa
           选股页 ›
         </a>
       </div>
-      {rows.length === 0 && <div className="empty">{st.preview.none}</div>}
+      <MarketNote of={screen} />
+      {rows.length === 0 && !stopsBuying(screen) && <div className="empty">{st.preview.none}</div>}
       <TooFew spec={spec} picked={nT} />
       {rows.length > 0 && (
         <div className="tbl-wrap" style={{ maxHeight: 360 }}>

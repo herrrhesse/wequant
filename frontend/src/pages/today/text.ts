@@ -20,6 +20,7 @@ export const tt = {
     open: "看完整选股结果 ›",
     picked: "入选名单",
     nobody: "这天没有股票入选。",
+    forReference: "不是调仓日，这份名单只供参考",
     old: (d: string, wd: string) => `本地数据只到${d}（${wd}），下面的清单和名单都按这天的收盘算，不是最新的。`,
   },
   plan: {
