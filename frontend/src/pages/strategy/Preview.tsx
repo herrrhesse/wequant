@@ -8,6 +8,7 @@ import type { ScreenResult, StrategySpec } from "../../api/types.gen";
 import { ChainView } from "../../components/ChainView";
 import { Problem, ReadFailed } from "../../components/Problem";
 import { Stock } from "../../components/Stock";
+import { TooFew } from "../../components/TooFew";
 import { useLabels } from "../../labels";
 import { href } from "../../router";
 import { counts, cutAlone } from "../../strategy/model";
@@ -185,6 +186,7 @@ function Picks({ spec, screen, fading, blocked, noFactors, saved }: Props & { fa
         </a>
       </div>
       {rows.length === 0 && <div className="empty">{st.preview.none}</div>}
+      <TooFew spec={spec} picked={nT} />
       {rows.length > 0 && (
         <div className="tbl-wrap" style={{ maxHeight: 360 }}>
           <table className="tbl">

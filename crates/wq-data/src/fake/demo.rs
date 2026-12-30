@@ -219,6 +219,7 @@ fn stock(n: usize, code: &str, bars: &[Bar], days: &[i32]) -> Quoted {
         },
         delisted: (code == DELISTED.0).then(|| out(DELISTED.1)),
         close: 0,
+        waves: None,
         course: Some(Course {
             bars: bars.iter().map(row).collect(),
             events: [BONUS, DIVIDEND].into_iter().filter_map(factor).collect(),
@@ -241,6 +242,7 @@ fn index(code: &str, level: i32, of: &[&(String, Vec<Bar>)], days: &[i32]) -> Qu
         listed: "2005-01-04".into(),
         delisted: None,
         close: 0,
+        waves: None,
         course: Some(Course {
             bars: days.iter().enumerate().map(row).collect(),
             events: Vec::new(),

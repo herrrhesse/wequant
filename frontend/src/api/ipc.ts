@@ -8,6 +8,7 @@
 // is uploaded or downloaded. A text the page made (an example file) goes to the app's save_text command, which asks
 // where with the save dialog and writes it (src-tauri/src/files.rs). transport.ts loads this module on first use, and
 // only here are @tauri-apps/* imported.
+import { fileName } from "./fileName.ts";
 import { ApiError, isErrorBody, setDown, Unreachable } from "./http.ts";
 import { finished } from "./jobstate.ts";
 import type { Operation, Operations } from "./operations.gen";
@@ -49,21 +50,6 @@ const DIALOGS: Record<ExportOp | ImportOp, { title: string; filter: Filter }> = 
   data_import: { title: "导入数据版本", filter: WQVER },
   runs_import: { title: "导入回测存档", filter: WQRUN },
 };
-
-/** name as a file name every system takes: without the characters Windows refuses, no dot or blank at the ends, and no
- * longer than Linux takes (255 bytes, of which 200 here). "" where nothing is left, or a name Windows keeps for itself. */
-export function fileName(name: string): string {
-  // eslint-disable-next-line no-control-regex
-  const taken = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "");
-  let [cut, bytes] = ["", 0];
-  for (const c of taken) {
-    bytes += new TextEncoder().encode(c).length;
-    if (bytes > 200) break;
-    cut += c;
-  }
-  cut = cut.trim().replace(/[. ]+$/, "");
-  return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(cut) ? "" : cut;
-}
 
 /** The file name the save dialog suggests, after the backend's own (wequant/service/transfer.py, strategy_files.py).
  * name: the one strategy's exported. */

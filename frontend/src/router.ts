@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { justOpened, keepScroll } from "./kept.ts";
 
 /** Hash routes keep every page's state in the URL, so the built files work from any path and back/forward restore it:
  * #/ (today), #/setup[?folder], #/data[?code&date&extend=1&scope=1&versions=1&changes=1], #/stock/CODE[?date&run&from], #/strategy[?id&view=list],
@@ -64,12 +65,32 @@ export const href = {
     `#/backtest${qs({ use: opts.use, run: opts.run, cmp: (opts.cmp ?? []).join(","), day: opts.day })}`,
 };
 
+/** What fills the page, as far as its top goes: another one opens at the top. A day of the backtest shown, or a run ticked
+ * beside it, leaves the page where it is; the data page scrolls to what it was asked for. */
+const place = (r: Route): string => {
+  if (r.page === "strategy") return ["strategy", r.id, r.list, r.fresh, r.pick].join();
+  if (r.page === "backtest") return ["backtest", r.run].join();
+  return r.page === "stock" ? ["stock", r.code].join() : r.page;
+};
+
 export function useRoute(): Route {
   const [route, setRoute] = useState(() => parse(location.hash));
   useEffect(() => {
-    const onChange = () => setRoute(parse(location.hash));
+    let shown = place(parse(location.hash));
+    const scroll = keepScroll();
+    justOpened();
+    const onChange = () => {
+      const next = parse(location.hash);
+      if (!justOpened()) scroll.back();
+      else if (place(next) !== shown) scrollTo(0, 0);
+      shown = place(next);
+      setRoute(next);
+    };
     window.addEventListener("hashchange", onChange);
-    return () => window.removeEventListener("hashchange", onChange);
+    return () => {
+      window.removeEventListener("hashchange", onChange);
+      scroll.stop();
+    };
   }, []);
   return route;
 }

@@ -5,7 +5,7 @@ import { queryOf, useCallMutation } from "../../api/client";
 import type { StrategySpec } from "../../api/types.gen";
 import { href } from "../../router";
 import { draftAfterSave } from "../../strategy/draftAfterSave";
-import { PAGE_DRAFT, writePageDraft, type PageDraft } from "../../strategy/pageDraft";
+import { changeDraft, dropDraft, writePageDraft, type PageDraft } from "../../strategy/pageDraft";
 import { nameToCopy, nameToSave, shownName } from "../../strategy/savedName";
 import { st } from "./text";
 
@@ -39,7 +39,7 @@ export function useSave(origin: { id: string; name: string } | null, name: strin
   const keep = (draft: PageDraft | null) => {
     const next = as.current(draft);
     if (next) writePageDraft(next);
-    else localStorage.removeItem(PAGE_DRAFT);
+    else dropDraft(draft?.id ?? null);
   };
   const doSave = (content: { strategy: StrategySpec } | { code: string }, asNew: boolean) => {
     if (opening.current) return Promise.resolve();
@@ -54,7 +54,7 @@ export function useSave(origin: { id: string; name: string } | null, name: strin
         };
         try {
           // What was typed while the save ran stays: the editor opens the new version, or the new strategy, with it.
-          keep(after(JSON.parse(localStorage.getItem(PAGE_DRAFT) ?? "null") as PageDraft | null));
+          changeDraft(origin?.id ?? null, after);
           if (own) as.current = after;
           localStorage.setItem(LAST, r.id);
         } catch {

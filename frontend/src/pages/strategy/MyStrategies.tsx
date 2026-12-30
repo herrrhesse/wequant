@@ -17,6 +17,7 @@ import { href } from "../../router";
 import { NEWEST_RUNS, noRunOf } from "../../runs/latest";
 import { activeOf, archivedOf, EVERY } from "../../strategy/archived";
 import { askImport, setImported, useDragging, useDropTargetOf, useImported } from "../../strategy/fileDrop";
+import { changedDrafts } from "../../strategy/pageDraft";
 import { byNewer, unreadableName, unreadableOf } from "../../strategy/unreadable";
 import { readForImport } from "./StrategyFiles";
 import { st } from "./text";
@@ -52,6 +53,7 @@ export function MyStrategies() {
   const usable = rows.filter((s) => !s.meta_unreadable);
   const chosen = usable.filter((s) => picked.has(s.id)).map((s) => s.id);
   const allOn = usable.length > 0 && chosen.length === usable.length;
+  const [changed] = useState(changedDrafts);
   useEffect(() => {
     if (all.current) all.current.indeterminate = chosen.length > 0 && !allOn;
   }, [chosen.length, allOn]);
@@ -193,6 +195,7 @@ export function MyStrategies() {
               on={followed.includes(s.id)}
               picked={picked.has(s.id)}
               fresh={!!imported?.ids.includes(s.id)}
+              changed={changed.includes(s.id)}
               toggle={() => toggle(s.id)}
               exportOne={() => exportIds([s.id], false)}
               archiving={archive.isPending}
@@ -231,7 +234,7 @@ export function MyStrategies() {
 }
 
 /** run: the strategy's latest backtest among those read; noRun: what is said without one. */
-function Item(props: { s: StrategyInfo; run: RunRow | undefined; noRun: string; on: boolean; picked: boolean; fresh: boolean; toggle: () => void; exportOne: () => void; archiving: boolean; archive: () => void }) {
+function Item(props: { s: StrategyInfo; run: RunRow | undefined; noRun: string; on: boolean; picked: boolean; fresh: boolean; changed: boolean; toggle: () => void; exportOne: () => void; archiving: boolean; archive: () => void }) {
   const { s, run, on } = props;
   const unread = s.meta_unreadable;
   return (
@@ -243,6 +246,7 @@ function Item(props: { s: StrategyInfo; run: RunRow | undefined; noRun: string; 
         </a>
         {s.mode === "code" && <CodeTag />}
         {props.fresh && <span className="tag acc">刚导入</span>}
+        {props.changed && <span className="tag">{st.list.changed}</span>}
         <span className="push tiny muted">{st.list.savedAt(localTime(s.current_saved_at))}</span>
       </div>
       <span className="small muted">{run ? `最近回测：年化 ${pct(run.annual_return, 1, true)} · 最大回撤 ${pct(run.max_drawdown, 1)}` : props.noRun}</span>
