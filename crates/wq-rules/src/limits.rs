@@ -12,8 +12,9 @@ pub const LIMITED: i8 = 1;
 pub const FREE: i8 = 2;
 /// limit_state: no rule, no preclose or no tick.
 pub const UNKNOWN: i8 = 3;
-/// The Python version's LIMITS_FORMAT: limit values for the same store and rule book.
-pub const LIMITS_FORMAT: i64 = 1;
+/// Raised whenever the same data and rule book give other limits than before; 2: a new listing's days count from the
+/// stock's listing date. A version with another number is computed again by the next update.
+pub const LIMITS_FORMAT: i64 = 2;
 
 /// What a bar's limits depend on: its board and day, its preclose (厘), whether it is ST, its listing date and its
 /// listing day (1 on the listing date). None where the Python frame holds a null.
