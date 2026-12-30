@@ -93,8 +93,7 @@ export function ChooseStep({ ctx, back, setImportPaths }: { ctx: Ctx; back: () =
       {picking && (
         <FolderPicker
           title="选择放着 CSV 文件的文件夹"
-          start={paths.length === 1 ? paths[0]! : ctx.status.home}
-          openParent={paths.length === 0}
+          start={paths.length === 1 ? paths[0]! : ""} // not the data folder, which is empty
           onClose={() => setPicking(false)}
           onChoose={(p) => {
             setPicking(false);
@@ -333,7 +332,7 @@ export function ImportStep({ ctx, back, result }: { ctx: Ctx; back: () => void; 
           )}
           {result.issues > 0 && (
             <span className="small">
-              其中 {show(result.issues)} 处改变了数据，列在数据页的
+              有 {show(result.issues)} 处记在数据页的
               <a className="link" href={href.dataChanges()}>
                 “导入时的改动”
               </a>
