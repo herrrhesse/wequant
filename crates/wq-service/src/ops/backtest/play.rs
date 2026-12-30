@@ -180,6 +180,7 @@ impl Play<'_> {
             warnings: beyond_data(&self.backtest.strategy, store, Some(start))
                 .into_iter()
                 .collect(),
+            name: None,
         };
         let metrics = metrics_json(&found.metrics, &self.backtest.metrics);
         let warnings: Vec<Warning> = found.warnings.into_iter().map(said).collect();

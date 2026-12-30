@@ -162,6 +162,7 @@ operations! {
     runs_day: RunDayRequest => RunDay = ops::runs::runs_day;
     runs_anomalies: AnomaliesRequest => AnomaliesPage = ops::runs::runs_anomalies;
     runs_pin: PinRunRequest => SettingsOut = ops::runs::runs_pin;
+    runs_rename: RenameRunRequest => RunRenamed = ops::runs::runs_rename;
     runs_delete: DeleteRunRequest => RunDeleted = ops::runs::runs_delete;
     runs_export: ExportRunRequest => Exported = ops::runs::runs_export;
     runs_import: ImportRequest => RunImported = ops::runs::runs_import;

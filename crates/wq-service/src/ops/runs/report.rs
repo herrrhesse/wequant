@@ -18,8 +18,9 @@ pub fn markdown(run: &Opened, saved_as: &[SavedRef], delisted: &[DelistedRow]) -
         true => String::new(),
         false => format!(" {}", repr_counts(&orders.rejected_by_reason)),
     };
+    let named = made.name.as_ref().map_or(String::new(), |name| format!(": {name}"));
     let mut lines = vec![
-        format!("# Backtest {}", about.id),
+        format!("# Backtest {}{named}", about.id),
         String::new(),
         format!(
             "- Store {data} (v{number}), code {}, {} to {} ({} run days, {} decisions)",

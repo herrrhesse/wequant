@@ -28,7 +28,7 @@ use wq_store::Store;
 use wq_store::date::timestamp;
 
 pub(super) use self::changes::not_saved;
-pub use self::changes::{runs_delete, runs_export, runs_import, runs_pin};
+pub use self::changes::{given_name, runs_delete, runs_export, runs_import, runs_pin, runs_rename};
 use self::diff::json_differences;
 use self::opened::{Opened, order_counts};
 use self::orders::{Names, positions};
@@ -96,6 +96,7 @@ pub fn runs_show(request: RunRequest, context: &Context) -> Answer<RunDetail> {
     }
     Ok(RunDetail {
         id: row.id,
+        name: row.name,
         engine: row.engine,
         created_at: row.created_at,
         code_version: row.code_version,
@@ -347,6 +348,7 @@ impl Around {
         let outdated = outdated(versions());
         RunRow {
             id: about.id.clone(),
+            name: made.name.clone(),
             engine: ran.engine.clone(),
             created_at: made.created_at.clone(),
             code_version: made.code_version.clone(),

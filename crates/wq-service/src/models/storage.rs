@@ -27,6 +27,27 @@ impl PinRunRequest {
     }
 }
 
+/// Name an archived run, or take its name off (the App's own request).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct RenameRunRequest {
+    #[schemars(length(min = 1))]
+    pub id: String,
+    /// At most 80 characters in one line, blanks around them dropped; null or blank: no name.
+    #[schemars(length(max = 80), regex(pattern = r"^[^\x00-\x1f\x7f]*$"))]
+    pub name: Option<String>,
+}
+
+/// The run and the name it has now.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct RunRenamed {
+    pub id: String,
+    pub name: Option<String>,
+}
+
 /// The data root's settings (<home>/settings.json) as they read.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

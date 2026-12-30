@@ -1,4 +1,4 @@
-//! runs pin | delete (wequant/service/storage.py) and runs export | import (wequant/service/transfer.py): what changes
+//! runs pin | rename | delete (wequant/service/storage.py) and runs export | import (wequant/service/transfer.py): what changes
 //! the run archive or takes a record out of it. A record is one file, so an export is that file, checked, and an import
 //! puts it back byte for byte.
 
@@ -12,8 +12,8 @@ use crate::Context;
 use crate::error::{not_deleted, not_written, usage};
 use crate::files::NotWritten;
 use crate::models::{
-    DeleteRunRequest, ErrorBody, ErrorDetail, ExportRunRequest, Exported, ImportRequest, PinRunRequest, RunDeleted,
-    RunImported, SettingsOut, SettingsRequest,
+    DeleteRunRequest, ErrorBody, ErrorDetail, ExportRunRequest, Exported, ImportRequest, PinRunRequest,
+    RenameRunRequest, RunDeleted, RunImported, RunRenamed, SettingsOut, SettingsRequest,
 };
 use crate::operations::Answer;
 use crate::ops::data::not_found;
@@ -38,6 +38,29 @@ pub fn runs_pin(request: PinRunRequest, context: &Context) -> Answer<SettingsOut
     })
     .map_err(|why| not_changed(why, "设置没有改动"))?;
     settings_show(SettingsRequest {}, context)
+}
+
+/// Give an archived run a name, or take it off. Its file is written anew beside the old one, which stays until then.
+pub fn runs_rename(request: RenameRunRequest, context: &Context) -> Answer<RunRenamed> {
+    let (home, _) = home(context)?;
+    let (archive, id) = (archive_with(&home, &request.id)?, request.id);
+    let name = given_name(request.name);
+    // the record is closed before another takes its place, which Windows would not let happen else
+    let named = archive.open(&id).and_then(|run| {
+        let differs = run.summary.made.name != name;
+        differs.then(|| run.whole_named(name.as_deref())).transpose()
+    });
+    if let Some(whole) = named.map_err(|why| located(why, vec!["id".into()]))? {
+        let saved = archive.replace(&id, &whole);
+        saved.map_err(|why| not_saved(why, |error| not_written(error, vec![])))?;
+    }
+    Ok(RunRenamed { id, name })
+}
+
+/// A name as it is kept: without the blanks around it; None for one of blanks alone.
+pub fn given_name(name: Option<String>) -> Option<String> {
+    let name = name.as_deref().map(str::trim);
+    name.filter(|name| !name.is_empty()).map(str::to_string)
 }
 
 /// Remove an archived run, pinned or not, whether it reads or not, and its pin.
@@ -69,22 +92,36 @@ pub fn runs_export(request: ExportRunRequest, context: &Context) -> Answer<Expor
     exported(&home, request.path.as_deref(), name, &whole)
 }
 
-/// Archive the run in a file. One that is here stays as it is: with the same results nothing is added, with others the
-/// file is refused.
+/// Archive the run in a file. One that is here stays as it is: with the same results only a name is taken from the file,
+/// if it has none; with others the file is refused.
 pub fn runs_import(request: ImportRequest, context: &Context) -> Answer<RunImported> {
     let (home, _) = home(context)?;
     let path = Path::new(&request.path);
     let (run, whole) = read(path).map_err(|why| not_imported(path, why))?;
     let (archive, id) = (Archive::new(&home), run.summary.about.id.clone());
+    let name = run.summary.made.name.clone();
+    let saved = |saved: Result<(), NotSaved>| saved.map_err(|why| not_saved(why, |error| not_written(error, vec![])));
     let refused = |why: String, hint: &str| Err(bad_file(path, &why, hint));
-    match archive.open(&id).and_then(|there| there.differs_from(run.record())) {
+    let compared = archive.open(&id).and_then(|there| {
+        let parts = there.differs_from(run.record())?;
+        let had = there.summary.made.name.clone();
+        let takes_it = parts.is_empty() && had.is_none() && name.is_some();
+        let named = takes_it.then(|| there.whole_named(name.as_deref())).transpose()?;
+        Ok((parts, had, named))
+    });
+    match compared {
         Err(NotRead::Unknown(_)) => {
-            let added = archive.add(&id, &whole);
-            added.map_err(|why| not_saved(why, |error| not_written(error, Vec::new())))?;
-            Ok(RunImported { id, added: true })
+            saved(archive.add(&id, &whole))?;
+            Ok(RunImported { id, added: true, name })
         }
-        Ok(parts) if parts.is_empty() => Ok(RunImported { id, added: false }),
-        Ok(parts) => refused(
+        Ok((parts, had, named)) if parts.is_empty() => {
+            if let Some(whole) = named {
+                saved(archive.replace(&id, &whole))?;
+            }
+            let name = had.or(name);
+            Ok(RunImported { id, added: false, name })
+        }
+        Ok((parts, ..)) => refused(
             format!("run {id} is archived with other results ({})", parts.join(", ")),
             "这里已经有同一次回测的记录，结果却不一样，所以没有导入，原来的没有动。想换成这个文件里的，请先删掉原来的那条，再导入一次",
         ),

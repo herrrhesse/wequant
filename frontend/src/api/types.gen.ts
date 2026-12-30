@@ -214,6 +214,7 @@ export interface ServiceModels {
   Reject?: Reject;
   RelocateRequest?: RelocateRequest;
   Relocated?: Relocated;
+  RenameRunRequest?: RenameRunRequest;
   Resolution?: Resolution;
   ResolveListRequest?: ResolveListRequest;
   ResolvePage?: ResolvePage;
@@ -228,6 +229,7 @@ export interface ServiceModels {
   RunDiff?: RunDiff;
   RunDiffRequest?: RunDiffRequest;
   RunImported?: RunImported;
+  RunRenamed?: RunRenamed;
   RunReport?: RunReport;
   RunRequest?: RunRequest;
   RunRow?: RunRow;
@@ -538,6 +540,11 @@ export interface BacktestRequest {
    * Attach a Markdown report.
    */
   report?: boolean;
+  /**
+   * What to call the archived run, at most 80 characters in one line, blanks around them dropped; it changes neither
+   * the results nor the id. The same run archived before keeps the name it has. Null or blank: no name.
+   */
+  name?: string | null;
 }
 /**
  * What a rebalance strategy holds and when; defaults are left out of its canonical form.
@@ -851,6 +858,10 @@ export interface BacktestResult {
    * Archived (also when an identical run was already).
    */
   saved: boolean;
+  /**
+   * The archived run's name: the one it had before, else the request's; null: none, or not archived.
+   */
+  name: string | null;
   data_version: number;
   /**
    * The version's display name, YYYYMMDD.N: its last trade date, then which version of that day.
@@ -5488,6 +5499,19 @@ export interface RelocateRequest {
   mode: "move" | "copy";
 }
 /**
+ * Name an archived run, or take its name off (the App's own request).
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "RenameRunRequest".
+ */
+export interface RenameRunRequest {
+  id: string;
+  /**
+   * At most 80 characters in one line, blanks around them dropped; null or blank: no name.
+   */
+  name: string | null;
+}
+/**
  * One entry of the resolutions file.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
@@ -5642,6 +5666,10 @@ export interface RunDeleted {
  */
 export interface RunDetail {
   id: string;
+  /**
+   * What the user calls it; null: it has no name of its own.
+   */
+  name: string | null;
   engine: string;
   created_at: string;
   code_version: string;
@@ -5738,6 +5766,20 @@ export interface RunImported {
    * False: it was archived here already, with the same content.
    */
   added: boolean;
+  /**
+   * The name it has here now: the one it had here, else the file's; null: neither has one.
+   */
+  name: string | null;
+}
+/**
+ * The run and the name it has now.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "RunRenamed".
+ */
+export interface RunRenamed {
+  id: string;
+  name: string | null;
 }
 /**
  * An archived run's Markdown report.
@@ -5769,6 +5811,10 @@ export interface RunRequest {
  */
 export interface RunRow {
   id: string;
+  /**
+   * What the user calls it; null: it has no name of its own.
+   */
+  name: string | null;
   engine: string;
   created_at: string;
   code_version: string;

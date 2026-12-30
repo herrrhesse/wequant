@@ -1425,6 +1425,7 @@ fn saving(name: &str, [run, other]: &[PathBuf; 2]) -> Value {
         "pools_import" => json!({"name": "mine", "text": "600000"}),
         "settings_update" => json!({"runs_limit_gb": 9.0}),
         "runs_pin" | "runs_delete" => json!({"id": id}),
+        "runs_rename" => json!({"id": id, "name": "mine"}),
         "runs_import" => json!({"path": other}),
         "storage_cleanup" => json!({}),
         _ => panic!("{name}: give a request for it here"),

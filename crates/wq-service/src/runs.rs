@@ -86,6 +86,9 @@ pub struct Made {
     pub store_version_name: Option<String>,
     /// What the service had to say of the run, beyond the engine's own warnings.
     pub warnings: Vec<Warning>,
+    /// What the user calls the run; left out without a name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -313,11 +316,26 @@ impl Record {
 
     /// The bytes of the whole file, each of its parts checked.
     pub fn whole(&self) -> Result<Vec<u8>, NotRead> {
-        let mut parts = Vec::new();
-        for part in self.file.parts() {
-            parts.push((part.name.as_str(), self.part(&part.name)?.unwrap_or_default()));
+        record_bytes(&self.parts()?).map_err(|why| self.damaged(why))
+    }
+
+    /// So, with name for its own or without one; what else made.json says stays, Python's entries too.
+    pub fn whole_named(&self, name: Option<&str>) -> Result<Vec<u8>, NotRead> {
+        let mut made = json(&self.file, MADE)?;
+        if let Value::Dict(fields) = &mut made {
+            fields.retain(|(field, _)| field != "name");
+            fields.extend(name.map(|name| ("name".into(), Value::Str(name.into()))));
+        }
+        let mut parts = self.parts()?;
+        for (_, bytes) in parts.iter_mut().filter(|(part, _)| *part == MADE) {
+            *bytes = canonical(&made).into_bytes();
         }
         record_bytes(&parts).map_err(|why| self.damaged(why))
+    }
+
+    fn parts(&self) -> Result<Vec<(&str, Vec<u8>)>, NotRead> {
+        let part = |name| Ok((name, self.part(name)?.unwrap_or_default()));
+        self.file.parts().iter().map(|of| part(of.name.as_str())).collect()
     }
 
     fn part(&self, name: &str) -> Result<Option<Vec<u8>>, NotRead> {
@@ -450,6 +468,16 @@ impl Archive {
         self.check_inside()?;
         self.sweep();
         Ok(files::write(&self.path(id), whole)?)
+    }
+
+    /// Save a record's bytes over the one that is there. One deleted while they were made stays deleted.
+    pub fn replace(&self, id: &str, whole: &[u8]) -> Result<(), NotSaved> {
+        self.check_inside()?;
+        let prepared = files::prepare(&self.path(id), whole)?;
+        match self.has(id) {
+            true => Ok(prepared.put()?),
+            false => Err(self.unknown(id).into()),
+        }
     }
 
     /// Save a record made elsewhere (Record::whole) under its id; one that is there stays as it is.

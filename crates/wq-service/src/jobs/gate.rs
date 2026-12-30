@@ -15,7 +15,7 @@ use crate::types::Exit;
 const PATIENCE: Duration = Duration::from_secs(10);
 
 /// What saves the user's own in the data root, or deletes it, without its write lock.
-pub(crate) const SAVES: [&str; 12] = [
+pub(crate) const SAVES: [&str; 13] = [
     "backtest",
     "strategy_save",
     "strategy_archive",
@@ -25,6 +25,7 @@ pub(crate) const SAVES: [&str; 12] = [
     "pools_import",
     "settings_update",
     "runs_pin",
+    "runs_rename",
     "runs_delete",
     "runs_import",
     "storage_cleanup",

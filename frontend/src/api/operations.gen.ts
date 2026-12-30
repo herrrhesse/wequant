@@ -78,6 +78,7 @@ export interface Operations {
   runs_day: { request: M.RunDayRequest; result: M.RunDay };
   runs_anomalies: { request: M.AnomaliesRequest; result: M.AnomaliesPage };
   runs_pin: { request: M.PinRunRequest; result: M.SettingsOut };
+  runs_rename: { request: M.RenameRunRequest; result: M.RunRenamed };
   runs_delete: { request: M.DeleteRunRequest; result: M.RunDeleted };
   runs_export: { request: M.ExportRunRequest; result: M.Exported };
   runs_import: { request: M.ImportRequest; result: M.RunImported };
@@ -181,6 +182,7 @@ export const ROUTES: Record<Operation, { method: string; path: string }> = {
   runs_day: { method: "POST", path: "/api/runs_day" },
   runs_anomalies: { method: "POST", path: "/api/runs_anomalies" },
   runs_pin: { method: "POST", path: "/api/runs_pin" },
+  runs_rename: { method: "POST", path: "/api/runs_rename" },
   runs_delete: { method: "POST", path: "/api/runs_delete" },
   runs_export: { method: "POST", path: "/api/runs_export" },
   runs_import: { method: "POST", path: "/api/runs_import" },

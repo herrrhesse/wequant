@@ -364,6 +364,41 @@ fn a_run_is_the_same_when_it_is_asked_for_again_or_computed_again() {
     }
 }
 
+/// The name is no part of what was run. The one a run has stays, whether its results are the same or others, for the
+/// user may have given it; one that has none takes the new one.
+#[test]
+fn a_backtest_names_a_run_that_has_no_name() {
+    let app = App::on(&two(), "backtest-named");
+    let ask = |name: Value| {
+        let found = app.ask("backtest", json!({"strategy": best(), "name": name}));
+        (found["run_id"].clone(), found["name"].clone())
+    };
+    let (id, unnamed) = ask(Value::Null);
+    let kept = || app.ask("runs_show", json!({"id": id}))["name"].clone();
+    assert_eq!((&unnamed, kept()), (&Value::Null, Value::Null));
+    let made = app.ask("runs_show", json!({"id": id}))["created_at"].clone();
+    assert_eq!((ask(json!(" 甲 ")), kept()), ((id.clone(), json!("甲")), json!("甲")));
+    assert_eq!(
+        app.ask("runs_show", json!({"id": id}))["created_at"],
+        made,
+        "it is the run that was there"
+    );
+    for name in [json!("乙"), Value::Null] {
+        assert_eq!((ask(name), kept()), ((id.clone(), json!("甲")), json!("甲")));
+    }
+    app.change(&id, "metrics.json", |metrics| {
+        metrics["metrics"]["total_return"]["value"] = json!(9.9);
+    });
+    let found = app.ask("backtest", json!({"strategy": best(), "name": "乙"}));
+    assert_eq!(
+        (&found["warnings"][0]["code"], &found["name"]),
+        (&json!("run_replaced"), &json!("甲"))
+    );
+    assert_eq!(kept(), "甲");
+    let unsaved = app.ask("backtest", json!({"strategy": best(), "name": "乙", "save": false}));
+    assert_eq!(unsaved["name"], Value::Null);
+}
+
 /// The record of another program's numbers makes way, and the user is told which; one that is damaged, too.
 #[test]
 fn a_run_with_other_results_takes_the_place_of_the_one_that_is_there() {
