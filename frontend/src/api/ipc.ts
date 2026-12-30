@@ -37,6 +37,8 @@ export interface Tauri {
   listen(event: string, handler: (event: { payload: unknown }) => void): Promise<() => void>;
   /** One file or folder; null when the dialog is closed. */
   open(options: { title?: string; defaultPath?: string; directory?: boolean; filters?: Filter[] }): Promise<string | null>;
+  /** One file or more; null when the dialog is closed. */
+  openMany(options: { title?: string; filters?: Filter[] }): Promise<string[] | null>;
   save(options: { title?: string; defaultPath?: string; filters?: Filter[] }): Promise<string | null>;
 }
 
@@ -194,6 +196,12 @@ export function ipcTransport(tauri: Tauri): Transport & Dialogs {
 
   const pickFolder = ({ title, start }: { title: string; start: string }) => tauri.open({ title, defaultPath: start || undefined, directory: true });
 
+  const pickFiles = async ({ title, filter }: { title: string; filter: Filter }) => {
+    const paths = await tauri.openMany({ title, filters: [filter] });
+    if (paths === null) throw new Cancelled();
+    return paths;
+  };
+
   /** save_text answers with the path written, or null when the dialog was closed; it fails with the page's words. */
   const saveText = async (fileName: string, text: string) => {
     let saved: unknown;
@@ -205,7 +213,7 @@ export function ipcTransport(tauri: Tauri): Transport & Dialogs {
     if (saved === null) throw new Cancelled();
   };
 
-  return { call, follow, exportFile, importFile, pickFolder, saveText };
+  return { call, follow, exportFile, importFile, pickFolder, pickFiles, saveText };
 }
 
 /** The transport over the real @tauri-apps/*, each loaded now. */
@@ -218,6 +226,7 @@ export async function load(): Promise<Transport & Dialogs> {
       const chosen = await dialog.open({ ...options, multiple: false });
       return typeof chosen === "string" ? chosen : null;
     },
+    openMany: (options) => dialog.open({ ...options, multiple: true }),
     save: (options) => dialog.save(options),
   });
 }

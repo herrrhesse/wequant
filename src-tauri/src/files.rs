@@ -1,5 +1,5 @@
-//! `save_text`: a text the page made itself (the first-run setup's example CSV
-//! files) saved where the user says. The save dialog opens here and the page never names a path, so the command can
+//! `save_text`: a table the page made itself (a CSV file: an export, or an example of the first-run setup) saved where
+//! the user says. The save dialog opens here and the page never names a path, so the command can
 //! only write the file the user has just chosen.
 
 use std::io::ErrorKind;
@@ -16,7 +16,13 @@ pub async fn save_text<R: Runtime>(
     file_name: String,
     text: String,
 ) -> Result<Option<String>, String> {
-    let dialog = window.dialog().file().set_parent(&window).set_file_name(file_name);
+    let dialog = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("保存表格")
+        .add_filter("CSV 表格", &["csv"])
+        .set_file_name(file_name);
     let chosen = tauri::async_runtime::spawn_blocking(move || dialog.blocking_save_file())
         .await
         .map_err(|e| format!("保存对话框出错：{e}"))?;

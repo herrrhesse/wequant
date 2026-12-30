@@ -6,6 +6,7 @@ import { Stock } from "../../components/Stock";
 import { useState } from "react";
 import { useAppBackend } from "../../api/app";
 import { useCall } from "../../api/client";
+import { QUOTED, useIndexQuotes } from "../../api/indexQuotes";
 import type { ScreenRow, StrategyInfo } from "../../api/types.gen";
 import { StatusBar } from "../../components/StatusBar";
 import { Problem, ReadFailed } from "../../components/Problem";
@@ -257,26 +258,20 @@ function RecentRuns() {
   );
 }
 
-const INDEXES: [string, ...string[]] = ["000300.SH", "000905.SH"];
-
 function Indexes() {
-  const status = useCall("data_status", {});
-  const last = status.data?.last_trade_date ?? null;
-  const start = last ? new Date(Date.parse(`${last}T00:00:00Z`) - 100 * 864e5).toISOString().slice(0, 10) : null;
-  const bars = useCall("data_index_bars", start ? { codes: INDEXES, start, end: last } : null);
-  // Indexes the data has no quotes for are named in one sentence (all of them, on data without index quotes).
-  const missing = bars.data ? INDEXES.filter((c) => !bars.data.rows.some((r) => r.code === c)) : [];
+  const { status, last, bars, waiting, missing } = useIndexQuotes();
   return (
     <section className="card" aria-label={tt.index.title}>
       <div className="card-head">
         <h2>{tt.index.title}</h2>
         {last && <span className="push small muted">{tt.index.lead(cnDate(last))}</span>}
       </div>
-      {(status.isPending || (start !== null && bars.isPending)) && !status.isError && <span className="note">{tx.app.loading}</span>}
+      {(status.isPending || waiting) && !status.isError && <span className="note">{tx.app.loading}</span>}
       <ReadFailed of={[status, bars]} />
-      {missing.length > 0 && <span className="note">{tt.index.missing(missing.map((c) => st.scope.indexNames[c] ?? c).join("、"))}</span>}
+      {/* All in one sentence, on data without index quotes. */}
+      {missing && missing.length > 0 && <span className="note">{tt.index.missing(missing.map((c) => st.scope.indexNames[c] ?? c).join("、"))}</span>}
       {bars.data &&
-        INDEXES.map((code) => {
+        QUOTED.map((code) => {
           const rows = bars.data.rows.filter((r) => r.code === code).slice(-60);
           const lastRow = rows[rows.length - 1];
           if (!lastRow) return null;

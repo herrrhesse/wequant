@@ -107,7 +107,7 @@ function Trial({ text, period }: { text: string; period: FormulaPeriod }) {
     : [];
   const columns: TrialColumn[] = [
     { key: "$close", label: "C（后复权）" },
-    ...(r?.rows.some((x) => x.tdx) ? [{ key: "$tdx", label: "收盘（前复权，对通达信）" }] : []),
+    ...(r?.rows.some((x) => x.tdx) ? [{ key: "$tdx", label: "收盘（前复权）" }] : []),
     { key: "$raw", label: "收盘（不复权）" },
     ...(r?.columns ?? []).map((c) => ({ key: c.name, label: c.name, output: c.output })),
   ];

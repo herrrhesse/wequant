@@ -149,8 +149,8 @@ export function NavChart({ daily, look, selected, onPick, extra }: Props) {
         <span className="small muted">滚轮缩放 · 拖动平移 · 点一下看当天的持仓、决策和成交</span>
         <div className="seg push" role="group" aria-label="区间">
           {RANGES.map(([label, days]) => {
-            const span = days ? Math.min(n, days) : n;
-            const on = win[1] === n - 1 && win[1] - win[0] + 1 === span;
+            // One longer than the run shows all of it, which is what 全部 stands for.
+            const on = win[1] === n - 1 && win[1] - win[0] + 1 === (days || n) && (!days || days < n);
             return (
               <button key={label} type="button" aria-pressed={on} onClick={() => zoomTo(days)}>
                 {label}
