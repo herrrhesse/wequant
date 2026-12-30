@@ -145,9 +145,9 @@ impl Book {
         self.ended.insert(col, row);
     }
 
-    /// The close of row: the peaks, then the rules on every holding that none has marked yet, and last the market
-    /// condition, which marks all the others when they are to leave. The marks standing, new and old, by column; sell and
-    /// keep are the formulas' values of the day, by column.
+    /// The close of row: the peaks, then the rules on every holding that none has marked yet, and last, when all are to
+    /// leave, the market condition on the others. The marks standing, new and old, by column; sell and keep are the
+    /// formulas' values of the day, by column.
     pub(super) fn closed(
         &mut self,
         row: usize,

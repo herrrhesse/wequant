@@ -30,7 +30,8 @@ use crate::strategy::{
 };
 use crate::warning::Warning;
 
-/// The order a run's warnings come in (wequant/backtest/messages.py, TEXTS, and the App's of the market and the turnover rate).
+/// The order a run's warnings come in (wequant/backtest/messages.py, TEXTS, and the App's of the market and the
+/// turnover rate).
 const WARNINGS: [&str; 16] = [
     "market_no_bar",
     "market_too_few_bars",

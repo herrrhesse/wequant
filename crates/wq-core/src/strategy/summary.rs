@@ -2,6 +2,7 @@
 //! it describes.
 
 use crate::strategy::form::Int;
+use crate::strategy::market::MarketCondition;
 use crate::strategy::section::weight_shares;
 use crate::strategy::strategy::{Condition, Filter, SH_SZ, Stocks, Strategy};
 
@@ -96,6 +97,7 @@ pub fn summary(s: &Strategy) -> Vec<Part> {
         parts.push(Part::new(&[&["band"]], text).with("band", Number::Float(band)));
     }
     parts.push(rebalances(s));
+    parts.extend(s.market().map(market));
     if let Some(anchor) = s.anchor {
         let text = format!("（指标从{}起算）", anchor.iso());
         parts.push(Part::new(&[&["anchor"]], text).with("anchor", Number::Text(anchor.iso())));
@@ -228,6 +230,20 @@ fn weighting(s: &Strategy) -> Part {
         "equal" => Part::new(&[&["weighting"]], "等权"),
         _ => Part::new(&[&["weighting"]], "按得分加权"),
     }
+}
+
+/// An index of INDEXES by its Chinese name.
+pub fn index_name(code: &str) -> &'static str {
+    named(&INDEX_NAMES, code)
+}
+
+fn market(market: &MarketCondition) -> Part {
+    let then = match market.sells() {
+        true => "全部卖出",
+        false => "不买新的",
+    };
+    let text = format!("{}不满足大盘条件时{then}", index_name(market.index));
+    Part::new(&[&["market"]], text)
 }
 
 fn rebalances(s: &Strategy) -> Part {

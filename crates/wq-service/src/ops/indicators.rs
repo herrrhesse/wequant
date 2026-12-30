@@ -273,6 +273,14 @@ fn derived() -> Vec<Derived> {
             format!(r#"["MA","amount",{n}]"#),
         ));
     }
+    found.push((
+        "avg_turn_20".into(),
+        "20 日平均换手率".into(),
+        Unit::Percent,
+        Category::Volume,
+        "最近 20 个交易日换手率的平均值；有一天没有换手率就没有值".into(),
+        r#"["MA","turn",20]"#.into(),
+    ));
     for n in [20, 60, 120] {
         found.push((
             format!("vs_ma_{n}"),

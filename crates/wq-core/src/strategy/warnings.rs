@@ -15,6 +15,7 @@ use crate::strategy::market::{MarketCondition, Unknown};
 use crate::strategy::section::Section;
 use crate::strategy::select::SelectError;
 use crate::strategy::strategy::Strategy;
+use crate::strategy::summary::index_name;
 use crate::warning::Warning;
 
 /// Each warning that applies to the decisions of section, whose rows are panel's. The App works out the price limits
@@ -64,7 +65,13 @@ pub fn market_warnings(
     choices: &[Choice],
     dates: &[i32],
 ) -> Vec<Warning> {
-    let index = || ("index".to_string(), Value::Str(market.index.into()));
+    let of_index = || {
+        let text = |text: &str| Value::Str(text.into());
+        [
+            ("index".to_string(), text(market.index)),
+            ("name".into(), text(index_name(market.index))),
+        ]
+    };
     let looked: Vec<&MarketDay> = days.iter().filter(|day| day.looked).collect();
     let lacking = |why: Unknown| {
         let of = |day: &&&MarketDay| day.reason.as_deref() == Some(why.name());
@@ -81,17 +88,19 @@ pub fn market_warnings(
         Some(Warning {
             code,
             text: format!(
-                "the market condition on {} is unknown on {} of the days looked at, {first} to {last}: {what}; nothing is \
-                 bought then",
+                "the market condition on {} is unknown on {} of the days looked at, {first} to {last}: {what}; \
+                 nothing is bought then",
                 market.index,
                 rows.len()
             ),
-            params: vec![
-                index(),
-                ("days".into(), Value::Int(rows.len() as i64)),
-                ("first".into(), Value::Str(first)),
-                ("last".into(), Value::Str(last)),
-            ],
+            params: of_index()
+                .into_iter()
+                .chain([
+                    ("days".into(), Value::Int(rows.len() as i64)),
+                    ("first".into(), Value::Str(first)),
+                    ("last".into(), Value::Str(last)),
+                ])
+                .collect(),
         })
     };
     let mut found: Vec<Warning> = Unknown::ALL.into_iter().filter_map(lacking).collect();
@@ -99,7 +108,10 @@ pub fn market_warnings(
         found.push(Warning {
             code: "market_never_met",
             text: format!("the market condition on {} was met on no decision day", market.index),
-            params: vec![index(), ("days".into(), Value::Int(choices.len() as i64))],
+            params: of_index()
+                .into_iter()
+                .chain([("days".into(), Value::Int(choices.len() as i64))])
+                .collect(),
         });
     }
     found

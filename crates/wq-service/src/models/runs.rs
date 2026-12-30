@@ -182,6 +182,8 @@ pub struct RunDetail {
     pub fees: Vec<FeeRule>,
     pub daily: Vec<DailyRow>,
     pub periods: Periods,
+    /// What its market condition said over its days; null: it has none.
+    pub market: Option<MarketSummary>,
 }
 
 /// A stamp-tax or transfer-fee rule in force during the run, for display.
@@ -387,6 +389,8 @@ pub struct RunDay {
     pub decisions: Vec<DecisionRow>,
     /// Filled, rejected and forced, in archive order.
     pub orders: Vec<OrderRow>,
+    /// What the run's market condition said at the day's close; null: it has none.
+    pub market: Option<MarketReading>,
 }
 
 /// A holding at a day's close.

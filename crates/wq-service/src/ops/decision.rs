@@ -14,7 +14,7 @@ use wq_core::expr::{Ask, Cache, EvalError, GoOn, Value};
 use wq_core::panel::{Load, Panel, PanelError};
 use wq_core::record::Use;
 use wq_core::strategy::{
-    Choice, Pick, Section, SelectError, SpecErrors, Strategy, Way, choose, decision_warnings, picks, select,
+    Choice, Pick, Section, SelectError, SpecErrors, Strategy, Verdict, Way, choose, decision_warnings, picks, select,
 };
 use wq_store::Store;
 use wq_store::date::iso;
@@ -26,13 +26,14 @@ use super::anomalies::Axes;
 use super::data::{day_of, epoch_days, not_found, reading};
 use super::holdings::Simulation;
 use super::known_days::{following, published};
+use super::market;
 use super::scopes::beyond_data;
 use super::strategies::{refused, resolve, spec_details};
 use crate::error::usage;
 use crate::jobs::interrupted;
 use crate::json::{JsonValue, form_of};
 use crate::library::{Library, warning};
-use crate::models::{DataSpec, DaySource, SimulateSpec, StrategyRequest, Warning};
+use crate::models::{DataSpec, DaySource, MarketReading, SimulateSpec, StrategyRequest, Warning};
 use crate::operations::Answer;
 use crate::types::{Date, Param};
 
@@ -121,6 +122,8 @@ pub struct Decision<'s> {
     pub day: i32,
     pub section: Section,
     pub choice: Choice,
+    /// What its market condition said at the day's close; None without one.
+    verdict: Option<Verdict>,
     /// The holdings it chose with, when asked for.
     pub held: Option<&'s Simulation>,
     /// The anomalous data its scored stocks' signals read.
@@ -200,9 +203,17 @@ impl<'s> Decision<'s> {
         let rows = [row];
         let more: Vec<Ask> = lines.asks(&rows);
         let (section, values) = select(strategy, &panel, &rows, true, &more, way)?;
+        let verdicts = strategy.market().map(|market| market.verdicts(&panel)).transpose()?;
+        let verdict = verdicts.and_then(|verdicts| verdicts.last().copied());
         let choice = match held {
             Some(held) => held.outcome.choose(strategy, &section, 0),
-            None => choose(strategy, &section, 0, &vec![false; panel.codes().len()]),
+            None => {
+                let choice = choose(strategy, &section, 0, &vec![false; panel.codes().len()]);
+                match verdict.is_none_or(|verdict| verdict == Verdict::Met) {
+                    true => choice,
+                    false => choice.without_buys(),
+                }
+            }
         };
         let decided = screened(&section, std::slice::from_ref(&choice));
         Ok(Decision {
@@ -215,6 +226,7 @@ impl<'s> Decision<'s> {
             panel,
             section,
             choice,
+            verdict,
             held,
             estimated,
         })
@@ -223,6 +235,19 @@ impl<'s> Decision<'s> {
     /// The day's targets and backups.
     pub fn picks(&self) -> Vec<Pick> {
         picks(&self.section, std::slice::from_ref(&self.choice))
+    }
+
+    /// What its market condition said at the day's close, and does: with holdings only on a rebalance day of theirs, or
+    /// as it sells them.
+    pub fn market(&self) -> Option<MarketReading> {
+        let (market, verdict) = self.strategy.market().zip(self.verdict)?;
+        let rebalances = self.held.is_none_or(Simulation::rebalance_day);
+        let marked = self.held.is_some_and(Simulation::leaves);
+        Some(market::reading(
+            market,
+            verdict,
+            market::action(verdict, rebalances, marked),
+        ))
     }
 
     pub fn axes(&self) -> Axes<'_> {
@@ -245,6 +270,8 @@ impl<'s> Decision<'s> {
         let choices = std::slice::from_ref(&self.choice);
         let mut found = asked.warnings.clone();
         let decided = decision_warnings(self.strategy, &self.today, &section, choices)?;
+        let market = self.strategy.market().zip(self.verdict);
+        found.extend(market.and_then(|(market, verdict)| market::unknown(market, verdict, day_of(self.day))));
         let used = data_anomaly(&self.uses, self.panel.excluded(), self.panel.dates());
         found.extend(decided.into_iter().chain(used).map(said));
         found.extend(beyond_data(self.strategy, self.store, Some(self.day)));

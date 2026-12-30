@@ -15,13 +15,6 @@ pub enum Reads {
 }
 
 impl Reads {
-    pub fn field(self) -> Option<&'static str> {
-        match self {
-            Reads::Field(name) => Some(name),
-            Reads::Lots => None,
-        }
-    }
-
     /// The tree it reads: the field, or DIV(volume, LOT).
     pub fn expr(self) -> Expr {
         match self {

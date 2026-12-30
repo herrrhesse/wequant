@@ -36,6 +36,7 @@ pub mod jobs;
 mod known_days;
 pub mod labels;
 pub(crate) mod listing;
+mod market;
 pub mod own;
 pub(crate) mod panel;
 pub mod pools;

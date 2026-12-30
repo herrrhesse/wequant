@@ -76,7 +76,7 @@ fn it_says_of_each_day_whether_it_is_met_or_why_it_has_no_value() {
     // the last day decides nothing: two days too early and one without a bar were looked at
     let warned: Vec<_> = (whole.warnings.iter())
         .filter(|warning| warning.code.starts_with("market"))
-        .map(|warning| (warning.code, warning.params[1..].to_vec()))
+        .map(|warning| (warning.code, warning.params[2..].to_vec()))
         .collect();
     let found = |days, first: &str, last: &str| {
         let days = ("days".to_string(), Value::Int(days));
@@ -140,6 +140,18 @@ fn its_formula_reads_nothing_that_only_stocks_have() {
         let (code, loc, message) = refused(with(expr));
         assert_eq!((&*code, &*loc), ("not_on_index", "market.expr"), "{message}");
         assert!(message.starts_with(named), "{message}");
+    }
+    // in a text, with the place of the word
+    let written = with(json!({"text": "A := HSL;\nC > MA(C, 5) AND A > 1"}));
+    match Strategy::from_form(&value(&written)) {
+        Err(FormError::Spec(found)) => {
+            let position = found.errors[0].position.as_ref().unwrap();
+            assert_eq!(
+                (found.errors[0].code, position.token.as_deref(), position.span.line),
+                ("not_on_index", Some("HSL"), 1)
+            );
+        }
+        other => panic!("{other:?}"),
     }
     let weekly = json!({"text": "C > MA(C, 5) AND V > REF(V, 1) AND AMOUNT > 0", "period": "week"});
     Strategy::from_form(&value(&with(weekly))).unwrap();

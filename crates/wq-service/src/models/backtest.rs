@@ -114,4 +114,6 @@ pub struct BacktestResult {
     pub warnings: Vec<Warning>,
     /// Markdown; null unless asked for.
     pub report: Option<String>,
+    /// What its market condition said over the run's days; null: it has none.
+    pub market: Option<MarketSummary>,
 }

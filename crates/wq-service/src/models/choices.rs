@@ -629,6 +629,7 @@ pub enum FormulaRole {
     Formula,
     Sell,
     Keep,
+    Market,
 }
 
 impl FormulaRole {
@@ -641,6 +642,7 @@ impl FormulaRole {
             FormulaRole::Formula => "formula",
             FormulaRole::Sell => "sell",
             FormulaRole::Keep => "keep",
+            FormulaRole::Market => "market",
         }
     }
 }
@@ -977,6 +979,7 @@ pub enum OrderCause {
     TrailingStop,
     MaxHold,
     SellFormula,
+    Market,
     Unrecorded,
 }
 
@@ -998,6 +1001,7 @@ impl OrderCause {
             OrderCause::TrailingStop => "trailing_stop",
             OrderCause::MaxHold => "max_hold",
             OrderCause::SellFormula => "sell_formula",
+            OrderCause::Market => "market",
             OrderCause::Unrecorded => "unrecorded",
         }
     }
@@ -1545,4 +1549,24 @@ impl JsonSchema for Years {
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
         schemars::json_schema!({"enum": [1, 3, 5], "type": "integer"})
     }
+}
+
+/// What a market condition does while it is not met.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+pub enum MarketAction {
+    NoBuys,
+    SellAll,
+}
+
+/// Why a market condition has no value: the index has no bar that day, too few before it, or the formula has none, as a
+/// division by 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+pub enum MarketUnknown {
+    NoBar,
+    TooFewBars,
+    NoValue,
 }

@@ -91,6 +91,9 @@ pub fn expressions(strategy: &Strategy) -> Vec<Evaluated<'_>> {
             add(&rule.name, &rule.expr.expr, loc);
         }
     }
+    if let Some(market) = strategy.market() {
+        add("大盘条件", &market.expr.expr, vec!["market".into(), "expr".into()]);
+    }
     found
 }
 
@@ -141,13 +144,14 @@ fn disabled(strategy: &Strategy) -> Vec<Hint> {
 }
 
 /// A weekly or monthly condition, factor or weight formula on a faster rebalance: its signal waits for the period's
-/// end. The sell formulas are left out: the rules are checked every day by design.
+/// end. The sell formulas and the market condition are left out: the rules are checked every day by design, and an
+/// index is often looked at over weeks.
 fn slow_formulas(strategy: &Strategy) -> Vec<Hint> {
     let slowness = |period: &str| PERIODS.iter().position(|p| *p == period);
-    let is_sell = |e: &Evaluated<'_>| e.loc[0] == Key::from("sell");
+    let left_out = |e: &Evaluated<'_>| ["sell", "market"].iter().any(|&part| e.loc[0] == Key::from(part));
     let slow = expressions(strategy)
         .into_iter()
-        .filter(|e| !is_sell(e))
+        .filter(|e| !left_out(e))
         .filter_map(|e| {
             let slowest = periods(e.expr).into_iter().max_by_key(|p| slowness(p))?;
             (slowness(slowest) > slowness(strategy.period)).then(|| {

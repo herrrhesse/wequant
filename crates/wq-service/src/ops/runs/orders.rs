@@ -8,6 +8,7 @@ use wq_core::account::{Day, Holding, Order};
 use wq_core::backtest::causes::{Cause, Causes};
 use wq_core::record::{Decision, Exit};
 use wq_core::strategy::Pick;
+use wq_core::strategy::summary::index_name;
 
 use super::opened::Opened;
 use crate::models::{DecisionRow, OrderCause, OrderRow, PositionRow, Role, SellReason};
@@ -186,6 +187,10 @@ fn by_rule(run: &Opened, exit: &Exit) -> Result<Told, NotRead> {
         OrderCause::SellFormula => {
             let period = exit.period.as_deref().map(period_word);
             vec![("name", text(exit.name.as_deref())), ("period", text(period)), first]
+        }
+        OrderCause::Market => {
+            let market = run.backtest.strategy.market();
+            vec![("index", text(market.map(|market| index_name(market.index)))), first]
         }
         _ => return Err(run.damaged(format!("{} is no sell rule", exit.rule))),
     };

@@ -6,8 +6,8 @@ use wq_store::{Matrix, views};
 use super::{Grids, Panel, RAW_FIELDS, Result};
 
 impl<'s> Panel<'s> {
-    /// The panel of an index on this one's days: one column, in points, with a factor of 1. It has the fields of its bars
-    /// and no other, and is read whole. None when the data has no bar of it on these days.
+    /// The panel of an index on this one's days: one column, in points, with a factor of 1. It has the fields of its
+    /// bars and no other, and is read whole. None when the data has no bar of it on these days.
     pub fn of_index(&self, code: &str) -> Result<Option<Panel<'s>>> {
         let field = |name| views::index_field(self.store, code, self.rows.clone(), name);
         let close = field("close")?;

@@ -7,7 +7,11 @@ mod format;
 pub mod names;
 pub mod syntax;
 
-pub use compile::{CONDITION_ROLES, CompileError, Compiled, MAX_TEXT, PERIODS, Term, Variable, compile_formula};
+pub(crate) use compile::not_on_index;
+pub use compile::{
+    CONDITION_ROLES, CompileError, Compiled, MARKET, MAX_TEXT, PERIODS, Term, Variable, compile_formula,
+    of_stocks_alone,
+};
 pub use difflib::close_match;
 pub use format::{EMPTY_ARGUMENT, format_formula};
 pub use names::LOT;

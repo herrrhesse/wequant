@@ -3,13 +3,13 @@
 
 use std::collections::HashMap;
 
-use crate::expr::vocab::{CROSS_SECTIONAL, INDEXES, of_index_bars};
-use crate::expr::{Arg, Expr, Node, Value, evaluate, lookback};
-use crate::formula::names::FIELD_NAMES;
+use crate::expr::vocab::INDEXES;
+use crate::expr::{Value, evaluate, lookback};
+use crate::formula::{MARKET, not_on_index, of_stocks_alone};
 use crate::panel::Panel;
 use crate::strategy::checks::{choice, condition};
 use crate::strategy::errors::SpecError;
-use crate::strategy::form::{Described, Fields, Read, Sourced, read_bool, read_expr, read_str, text};
+use crate::strategy::form::{Described, Fields, Read, Sourced, read_bool, read_expr_as, read_str, text};
 use crate::strategy::select::SelectError;
 
 /// What a strategy does while its condition is not met: it buys nothing on a decision day, or it does that and sells
@@ -120,34 +120,13 @@ impl MarketCondition {
     }
 }
 
-/// expr, which reads nothing that only a stock has.
-fn on_index(sourced: Sourced) -> Read<Sourced> {
-    let Some(name) = stocks_alone(&sourced.expr) else {
-        return Ok(sourced);
-    };
-    let message = format!("{name} is of stocks: an index has only its own bars");
-    Err(SpecError::here("not_on_index", message).into())
-}
-
-/// The first thing expr reads or does that an index has not, as a formula writes it.
-fn stocks_alone(expr: &Expr) -> Option<String> {
-    match expr.node() {
-        Node::Codes(_) => Some("CODES".into()),
-        Node::Field { name, .. } if of_index_bars(name) => None,
-        Node::Field { name, .. } => Some(written(name)),
-        Node::Op { name, .. } if CROSS_SECTIONAL.contains(name) => Some((*name).into()),
-        Node::Op { args, .. } => args.iter().find_map(|arg| match arg {
-            Arg::Expr(child) => stocks_alone(child),
-            _ => None,
-        }),
+/// The condition written, on an index's bars.
+fn on_index(value: &Value) -> Read<Sourced> {
+    let sourced = condition(read_expr_as(value, Some(MARKET))?)?;
+    match of_stocks_alone(&sourced.expr) {
+        None => Ok(sourced),
+        Some(name) => Err(SpecError::here("not_on_index", not_on_index(&name)).into()),
     }
-}
-
-/// A field as a formula writes it: HSL for turn, BOARD for board@main.
-fn written(field: &str) -> String {
-    let family = field.split('@').next().unwrap_or(field);
-    let named = FIELD_NAMES.iter().find(|(_, reads)| reads.field() == Some(field));
-    named.map_or_else(|| family.to_uppercase(), |(name, _)| (*name).into())
 }
 
 #[derive(Default)]
@@ -171,7 +150,7 @@ impl Described for MarketCondition {
     fn read(p: &mut MarketForm, field: &str, value: &Value) -> Read<()> {
         match field {
             "index" => p.index = Some(choice(INDEXES, &read_str(value)?)?),
-            "expr" => p.expr = Some(on_index(condition(read_expr(value)?)?)?),
+            "expr" => p.expr = Some(on_index(value)?),
             "otherwise" => p.otherwise = Some(choice(OTHERWISE, &read_str(value)?)?),
             _ => p.enabled = Some(read_bool(value)?),
         }
