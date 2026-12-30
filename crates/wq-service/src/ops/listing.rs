@@ -51,6 +51,7 @@ fn ask(
     patience: Duration,
     closes: impl Fn() -> bool + Clone + Send + Sync + 'static,
 ) -> Answer<Vec<Named>> {
+    let (source, _alone) = source(context)?;
     let end = Instant::now() + patience;
     let config = Config {
         retries: 0,
@@ -62,7 +63,7 @@ fn ask(
                 !left.is_zero() && !closes()
             }
         }),
-        ..source(context)
+        ..source
     };
     asked(config).map_err(|error| if closes() { closing() } else { unlisted(error, patience) })
 }

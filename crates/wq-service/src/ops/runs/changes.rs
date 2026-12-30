@@ -8,7 +8,6 @@ use std::path::Path;
 
 use super::located;
 use super::opened::Opened;
-use super::orders::Decided;
 use crate::Context;
 use crate::error::{not_deleted, not_written, usage};
 use crate::files::NotWritten;
@@ -112,7 +111,7 @@ fn read(path: &Path) -> Result<(Opened, Vec<u8>), NotRead> {
         return Err(NotRead::Unknown(format!("no file {}", path.display())));
     }
     let run = Opened::of(Record::open(path)?)?;
-    Decided::of(&run)?;
+    run.decided()?;
     let whole = run.record().whole()?;
     Ok((run, whole))
 }

@@ -135,7 +135,8 @@ pub fn data_build(request: BuildRequest, context: &Context) -> Answer<BuildResul
                     context,
                 );
             };
-            let outcome = build(&home, update::source(context), &asked, clock, Job::of(context), save);
+            let (source, _alone) = update::source(context)?;
+            let outcome = build(&home, source, &asked, clock, Job::of(context), save);
             let outcome = outcome.map_err(|failure| failed(&home, failure, "建库"))?;
             made(&home, &asked, outcome, pool)?
         }

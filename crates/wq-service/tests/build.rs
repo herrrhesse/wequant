@@ -315,9 +315,11 @@ fn the_share_done_that_a_page_hears_never_goes_back() {
     waited(|| setup.ask("jobs_show", first.clone())["state"] == "cancelled");
     let second = setup.start(request);
     waited(|| setup.ask("jobs_show", second.clone())["state"] == "succeeded");
+    waited(|| heard.lock().unwrap().iter().any(|job| job["stage"] == "done")); // a moment after jobs_show knows it
     events::stop_listening();
 
-    let heard = heard.lock().unwrap();
+    let mut heard = heard.lock().unwrap().clone();
+    heard.sort_by_key(|job| job["seq"].as_i64());
     let of = |id: &Value| {
         heard
             .iter()

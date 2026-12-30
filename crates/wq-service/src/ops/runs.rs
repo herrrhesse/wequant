@@ -6,10 +6,12 @@
 
 mod changes;
 mod diff;
+mod last;
 pub(super) mod opened;
 pub(super) mod orders;
 pub(super) mod report;
 mod rerun;
+mod table;
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -17,7 +19,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use serde::Deserialize;
-use wq_core::account::Order;
+use wq_core::account::{Holding, Order};
 use wq_core::analytics::Span;
 use wq_core::backtest::versions::{newer, outdated};
 use wq_core::expr::Value;
@@ -28,8 +30,9 @@ pub(super) use self::changes::not_saved;
 pub use self::changes::{runs_delete, runs_export, runs_import, runs_pin};
 use self::diff::json_differences;
 use self::opened::{Opened, order_counts};
-use self::orders::{Decided, Names, positions};
+use self::orders::{Names, positions};
 pub use self::rerun::{again, data_of, runs_rerun};
+pub use self::table::runs_table_export;
 use crate::Context;
 use crate::error::{closed, usage};
 use crate::library::{self, Library, warning};
@@ -175,7 +178,7 @@ pub fn runs_orders(request: OrdersRequest, context: &Context) -> Answer<OrdersPa
     let (home, _) = home(context)?;
     let refused = |why| located(why, vec!["id".into()]);
     let run = opened(&home, &request.id)?;
-    let decided = Decided::of(&run).map_err(refused)?;
+    let decided = run.decided().map_err(refused)?;
     let code = request.code.as_deref().filter(|code| !code.is_empty());
     let status = request.status.map(OrderStatus::as_str);
     let side = request.side.map(Side::as_str);
@@ -195,7 +198,10 @@ pub fn runs_orders(request: OrdersRequest, context: &Context) -> Answer<OrdersPa
         total: orders.len() as i64,
         offset: request.offset,
         limit: request.limit,
-        rows: decided.orders(&run, window, &names).map_err(refused)?,
+        rows: decided
+            .orders(&run, window, &names)
+            .collect::<Result<_, _>>()
+            .map_err(refused)?,
     })
 }
 
@@ -210,19 +216,26 @@ pub fn runs_day(request: RunDayRequest, context: &Context) -> Answer<RunDay> {
         let detail = ErrorDetail::new("not_a_trading_day", message.clone(), vec!["date".into()]);
         return Err(ErrorBody::new(Exit::NotFound, message, vec![detail], true));
     };
-    let decided = Decided::of(&run).map_err(refused)?;
+    let decided = run.decided().map_err(refused)?;
     let orders: Vec<&Order> = run.ledger.orders.iter().filter(|order| order.row == day.row).collect();
     let held = run.ledger.positions.iter().filter(|one| one.row == day.row);
-    let cols = held.map(|one| one.col).chain(orders.iter().map(|order| order.col));
+    let held: Vec<&Holding> = held.collect();
+    let cols = held
+        .iter()
+        .map(|one| one.col)
+        .chain(orders.iter().map(|order| order.col));
     let cols = cols.chain(decided.of_day(day.row).map(|one| one.col));
     let names = names(&home, cols.map(|col| &run.codes[col]));
     Ok(RunDay {
         equity: day.equity,
         cash: day.cash,
-        positions: positions(&run, day, &names),
+        positions: positions(&run, day, held, &names),
         decision_day: run.decision_days.contains(&day.row),
         decisions: decided.decisions(&run, day.row, &names).map_err(refused)?,
-        orders: decided.orders(&run, &orders, &names).map_err(refused)?,
+        orders: decided
+            .orders(&run, &orders, &names)
+            .collect::<Result<_, _>>()
+            .map_err(refused)?,
         id: request.id,
         date: request.date,
     })
@@ -248,13 +261,13 @@ pub fn runs_anomalies(request: AnomaliesRequest, context: &Context) -> Answer<An
 }
 
 /// The archived run id, its record checked.
-fn opened(home: &Path, id: &str) -> Answer<Opened> {
+fn opened(home: &Path, id: &str) -> Answer<Arc<Opened>> {
     opened_at(home, id, "id")
 }
 
 /// The archived run id, which the request has at field.
-pub(super) fn opened_at(home: &Path, id: &str, field: &str) -> Answer<Opened> {
-    let run = Archive::new(home).open(id).and_then(Opened::of);
+pub(super) fn opened_at(home: &Path, id: &str, field: &str) -> Answer<Arc<Opened>> {
+    let run = last::open(&Archive::new(home), id, SystemTime::now());
     run.map_err(|why| located(why, vec![field.into()]))
 }
 

@@ -12,6 +12,7 @@ use common::home::{Home, Stock, market, weekdays};
 use common::{call, detail, folder};
 use serde_json::{Value, json};
 use wq_service::jobs::Queue;
+use wq_service::models::JobInfo;
 use wq_service::{Context, events};
 use wq_store::{RecordFile, record_bytes};
 
@@ -448,6 +449,26 @@ fn finished(app: &App, kind: &str, request: Value) -> Value {
     }
 }
 
+/// What was heard of a job that succeeded, in the order it happened: its end is told a moment after jobs_show knows it.
+fn heard_to_the_end(heard: &Mutex<Vec<JobInfo>>, id: &Value) -> Vec<JobInfo> {
+    let own = || {
+        heard
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|job| *id == job.id)
+            .cloned()
+            .collect()
+    };
+    let mut found: Vec<JobInfo> = own();
+    while !found.iter().any(|job| job.stage == "done") {
+        std::thread::sleep(Duration::from_millis(1));
+        found = own();
+    }
+    found.sort_by_key(|job| job.seq);
+    found
+}
+
 /// The data folder is a copy nobody has used: from the backtest on it holds a run, so no later copy may go over it.
 #[test]
 fn a_backtest_and_the_same_again_run_as_jobs() {
@@ -458,7 +479,7 @@ fn a_backtest_and_the_same_again_run_as_jobs() {
     let (heard, cancels) = (Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicBool::new(false)));
     let (hears, stops, context) = (heard.clone(), cancels.clone(), app.0.clone());
     events::listen(Box::new(move |job| {
-        hears.lock().unwrap().push((job.id, job.stage.clone(), job.fraction));
+        hears.lock().unwrap().push(job.clone());
         if job.stage == "signals" && stops.load(Ordering::Relaxed) {
             call(&context, "jobs_cancel", &json!({"id": job.id}));
         }
@@ -475,12 +496,11 @@ fn a_backtest_and_the_same_again_run_as_jobs() {
         "{again}"
     );
     for job in [&backtest, &again] {
-        let heard = heard.lock().unwrap();
-        let own: Vec<_> = heard.iter().filter(|(id, ..)| job["id"] == *id).collect();
-        let mut stages: Vec<&str> = own.iter().map(|(_, stage, _)| stage.as_str()).collect();
+        let own = heard_to_the_end(&heard, &job["id"]);
+        let mut stages: Vec<&str> = own.iter().map(|job| job.stage.as_str()).collect();
         stages.dedup();
         assert_eq!(stages, ["queued", "start", "signals", "backtest", "done"]);
-        assert!(own.is_sorted_by_key(|(.., fraction)| *fraction), "{own:?}");
+        assert!(own.is_sorted_by_key(|job| job.fraction), "{own:?}");
     }
     let kept = std::fs::read(app.run_file(&run["id"])).unwrap();
     cancels.store(true, Ordering::Relaxed);

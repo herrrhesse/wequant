@@ -180,8 +180,9 @@ mod tests {
 
     /// What saves with the write lock, which nobody gets while the data goes to its new place.
     const WITH_THE_LOCK: [&str; 4] = ["data_update", "data_build", "data_backfill", "data_extend"];
-    /// What saves nothing in the data root, or a new file no copy goes over (strategy_export, runs_export).
-    const READS: [&str; 53] = [
+    /// What saves nothing in the data root, or a new file no copy goes over (strategy_export, runs_export,
+    /// runs_table_export).
+    const READS: [&str; 54] = [
         "data_status",
         "data_calendar",
         "data_securities",
@@ -229,6 +230,7 @@ mod tests {
         "runs_day",
         "runs_anomalies",
         "runs_export",
+        "runs_table_export",
         "storage_usage",
         "settings_show",
         "labels",

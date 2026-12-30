@@ -1,6 +1,8 @@
 //! A run's orders and one day of it, as runs orders and runs day answer them: each order with its cause, each stock
 //! with its name of today.
 
+use std::collections::HashMap;
+
 use indexmap::IndexMap;
 use wq_core::account::{Day, Holding, Order};
 use wq_core::backtest::causes::{Cause, Causes};
@@ -26,7 +28,7 @@ pub struct Decided {
 }
 
 impl Decided {
-    pub fn of(run: &Opened) -> Result<Decided, NotRead> {
+    pub(super) fn of(run: &Opened) -> Result<Decided, NotRead> {
         let tables = run.tables()?;
         let refused = |error| run.not_read(error);
         Ok(Decided {
@@ -36,17 +38,25 @@ impl Decided {
         })
     }
 
-    pub fn orders(&self, run: &Opened, orders: &[&Order], names: &Names) -> Result<Vec<OrderRow>, NotRead> {
-        let causes = Causes::of(&run.ledger, &self.decisions, &self.picks, &self.exits);
-        let row = |order: &&Order| order_row(run, order, causes.why(order), names);
-        orders.iter().map(row).collect()
+    pub fn orders<'a>(
+        &'a self,
+        run: &'a Opened,
+        orders: &'a [&Order],
+        names: &'a Names,
+    ) -> impl Iterator<Item = Result<OrderRow, NotRead>> + 'a {
+        let decided = (&self.decisions[..], &self.picks[..], &self.exits[..]);
+        let causes = Causes::of(&run.ledger, decided, orders);
+        let row = move |order: &&Order| order_row(run, order, causes.why(order), names);
+        orders.iter().map(row)
     }
 
     /// The day's targets, backups and held stocks: by rank, those without one after by code.
     pub fn decisions(&self, run: &Opened, day: usize, names: &Names) -> Result<Vec<DecisionRow>, NotRead> {
         let mut decided: Vec<&Decision> = self.of_day(day).collect();
         decided.sort_by_key(|one| (one.rank.is_none(), one.rank, &run.codes[one.col]));
-        let row = |one: &&Decision| self.decision_row(run, one, names);
+        let picks: Vec<&Pick> = self.picks.iter().filter(|pick| pick.row == day).collect();
+        let pick = |one: &Decision| picks.iter().find(|pick| pick.col == one.col).copied();
+        let row = |one: &&Decision| decision_row(run, one, pick(one), names);
         decided.iter().map(row).collect()
     }
 
@@ -54,39 +64,44 @@ impl Decided {
     pub fn of_day(&self, day: usize) -> impl Iterator<Item = &Decision> {
         self.decisions.iter().filter(move |one| one.row == day)
     }
-
-    fn decision_row(&self, run: &Opened, one: &Decision, names: &Names) -> Result<DecisionRow, NotRead> {
-        let pick = self
-            .picks
-            .iter()
-            .find(|pick| (pick.row, pick.col) == (one.row, one.col));
-        let code = &run.codes[one.col];
-        let sell = one.sell.as_ref().map(|sell| {
-            Ok(SellReason {
-                kind: run.choice(&sell.kind)?,
-                step: sell.step.as_ref().map(ToString::to_string),
-                rank: sell.rank.map(i64::from),
-                limit: sell.limit.map(i64::from),
-            })
-        });
-        Ok(DecisionRow {
-            code: code.clone(),
-            name: names.get(code).cloned().flatten(),
-            role: pick.map_or(Ok(Role::Nothing), |pick| run.choice(pick.role))?,
-            rank: one.rank.map(i64::from),
-            score: pick.map(|pick| pick.score).filter(|score| !score.is_nan()),
-            weight: pick.and_then(|pick| pick.weight),
-            raw_weight: pick.and_then(|pick| pick.raw_weight),
-            held: one.held,
-            action: run.choice(&one.action)?,
-            sell_reason: sell.transpose()?,
-        })
-    }
 }
 
-/// The holdings at a day's close, by value, the largest first.
-pub fn positions(run: &Opened, day: &Day, names: &Names) -> Vec<PositionRow> {
-    let mut held: Vec<&Holding> = run.ledger.positions.iter().filter(|one| one.row == day.row).collect();
+/// A decision, with the pick where it was a target or a backup.
+fn decision_row(run: &Opened, one: &Decision, pick: Option<&Pick>, names: &Names) -> Result<DecisionRow, NotRead> {
+    let code = &run.codes[one.col];
+    let sell = one.sell.as_ref().map(|sell| {
+        Ok(SellReason {
+            kind: run.choice(&sell.kind)?,
+            step: sell.step.as_ref().map(ToString::to_string),
+            rank: sell.rank.map(i64::from),
+            limit: sell.limit.map(i64::from),
+        })
+    });
+    Ok(DecisionRow {
+        code: code.clone(),
+        name: names.get(code).cloned().flatten(),
+        role: pick.map_or(Ok(Role::Nothing), |pick| run.choice(pick.role))?,
+        rank: one.rank.map(i64::from),
+        score: pick.map(|pick| pick.score).filter(|score| !score.is_nan()),
+        weight: pick.and_then(|pick| pick.weight),
+        raw_weight: pick.and_then(|pick| pick.raw_weight),
+        held: one.held,
+        action: run.choice(&one.action)?,
+        sell_reason: sell.transpose()?,
+    })
+}
+
+/// The holdings at each day's close.
+pub fn by_day(run: &Opened) -> HashMap<usize, Vec<&Holding>> {
+    let mut days: HashMap<usize, Vec<&Holding>> = HashMap::new();
+    for one in &run.ledger.positions {
+        days.entry(one.row).or_default().push(one);
+    }
+    days
+}
+
+/// The rows of the holdings at a day's close, by value, the largest first.
+pub fn positions(run: &Opened, day: &Day, mut held: Vec<&Holding>, names: &Names) -> Vec<PositionRow> {
     held.sort_by(|a, b| {
         b.value
             .total_cmp(&a.value)

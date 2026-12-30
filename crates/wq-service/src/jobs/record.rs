@@ -4,14 +4,18 @@
 
 use std::io;
 use std::path::PathBuf;
+use std::thread;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use wq_store::date::utc_now;
 
-use crate::files::{self, NotWritten};
+use crate::error::not_written;
+use crate::files::{self, NotWritten, failure};
 use crate::json::Object;
 use crate::lock::{Lock, NotLocked};
 use crate::models::{ErrorBody, JobState};
+use crate::operations::Answer;
 use crate::pyjson;
 use crate::types::{Exit, Param, Params};
 
@@ -25,6 +29,9 @@ const GO_FIRST: [(&str, &str); 3] = [
     ("backtest", "回测"),
     ("runs_rerun", "重新回测"),
 ];
+/// How often, and how long apart, the lock is tried.
+const TRIES: usize = 10;
+const PAUSE: Duration = Duration::from_millis(50);
 /// The digits of the longest number a job gets: JavaScript holds each such number exactly.
 const DIGITS: usize = 15;
 
@@ -194,6 +201,21 @@ impl Records {
     pub fn lock(&self) -> Result<Lock, NotLocked> {
         files::make_folder(&self.0).map_err(NotLocked::Io)?;
         Lock::take(&self.0.join(".lock"), &utc_now())
+    }
+
+    /// The same, tried for a moment while another WeQuant has it: one holds it that long to mark interrupted jobs.
+    pub fn lock_soon(&self, held: fn() -> ErrorBody) -> Answer<Lock> {
+        for _ in 0..TRIES {
+            match self.lock() {
+                Ok(lock) => return Ok(lock),
+                Err(NotLocked::Held(_)) => thread::sleep(PAUSE),
+                Err(NotLocked::Io(error)) => {
+                    let (path, why) = (self.0.clone(), failure(error));
+                    return Err(not_written(&NotWritten { path, why }, vec![]));
+                }
+            }
+        }
+        Err(held())
     }
 
     fn record(&self, id: i64) -> PathBuf {

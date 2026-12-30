@@ -44,7 +44,7 @@ use crate::error::not_written;
 use crate::files::{NotWritten, failure};
 use crate::folders::same;
 use crate::json::{JsonValue, Object};
-use crate::lock::{Lock, NotLocked};
+use crate::lock::Lock;
 use crate::models::{ErrorBody, JobInfo, JobState};
 use crate::operations::{self, Answer, Operation};
 use crate::ops::listing::Listing;
@@ -58,9 +58,6 @@ use crate::{Context, events};
 const STOP: Duration = Duration::from_secs(5);
 /// How long it waits for a version that is being written.
 const COMMIT: Duration = Duration::from_secs(60);
-/// How often, and how long apart, the lock is tried: another WeQuant holds it for a moment to mark interrupted jobs.
-const TRIES: usize = 10;
-const PAUSE: Duration = Duration::from_millis(50);
 
 /// The operation a kind of job runs; None for one the App does not do yet.
 pub(crate) type Find = fn(&str) -> Option<&'static Operation>;
@@ -129,6 +126,21 @@ impl Drop for Between {
             live.unlock();
         });
     }
+}
+
+/// The right to ask BaoStock for a caller that runs no jobs itself (wq op), its own as long as the lock lives: BaoStock
+/// serves one login at a time, and the jobs of a WeQuant that is open need theirs. None for a job, which has it, where
+/// a server on this computer is asked, and beside an App that never had a job.
+pub(crate) fn alone(context: &Context) -> Answer<Option<Lock>> {
+    if context.jobs.is_some() || context.baostock.is_some() {
+        return Ok(None);
+    }
+    let jobs = context
+        .app_settings
+        .as_ref()
+        .map(|settings| settings.with_file_name("jobs"));
+    let jobs = jobs.filter(|folder| folder.is_dir()).map(Records);
+    jobs.map(|jobs| jobs.lock_soon(busy_elsewhere)).transpose()
 }
 
 /// Why a job is to stop.
@@ -460,24 +472,10 @@ impl Queue {
     /// Takes the lock unless it is this process's already, tried for a moment; held is the refusal while another
     /// WeQuant has it.
     fn own(&self, live: &mut Live, held: fn() -> ErrorBody) -> Answer<()> {
-        if live.lock.is_some() {
-            return Ok(());
+        if live.lock.is_none() {
+            live.lock = Some(self.records.lock_soon(held)?);
         }
-        for _ in 0..TRIES {
-            match self.records.lock() {
-                Ok(lock) => {
-                    live.lock = Some(lock);
-                    return Ok(());
-                }
-                Err(NotLocked::Held(_)) => thread::sleep(PAUSE),
-                Err(NotLocked::Io(error)) => {
-                    let path = self.records.0.clone();
-                    let why = failure(error);
-                    return Err(not_written(&NotWritten { path, why }, vec![]));
-                }
-            }
-        }
-        Err(held())
+        Ok(())
     }
 
     /// The record of a new job, on the disk before the job is known.
@@ -764,6 +762,7 @@ impl Live {
 
 const CLOSING: &str = "WeQuant 正在关闭，不能开始新任务";
 const ANOTHER: &str = "另一个 WeQuant 正在运行后台任务，请等它做完，或者到那个窗口里操作";
+const ELSEWHERE: &str = "打开着的 WeQuant 正在做后台任务，BaoStock 一次只能给一个任务用：等它做完再试";
 /// Of a caller without a queue; the code's own sentence in the labels.
 pub(crate) const NONE: &str = "后台任务只在打开着的 WeQuant 里运行";
 /// Of job_result_unreadable, in the labels too.
@@ -782,6 +781,17 @@ pub(crate) fn closing() -> ErrorBody {
 
 fn another() -> ErrorBody {
     no_queue("another WeQuant is running background jobs", ANOTHER)
+}
+
+/// The refusal of a caller without a queue that would take the login of a job.
+fn busy_elsewhere() -> ErrorBody {
+    let mut refused = ErrorBody::one(
+        Exit::Locked,
+        "store_busy",
+        "a WeQuant that is open is running background jobs",
+    );
+    refused.detail[0].hint = Some(ELSEWHERE.to_string());
+    refused
 }
 
 fn no_queue(message: &str, hint: &str) -> ErrorBody {
