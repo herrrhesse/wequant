@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use wq_rules::RULES_TOML;
 use wq_store::date::iso;
-use wq_store::{Digest, RECORD_FORMAT, Store, code_bytes, sha256_hex};
+use wq_store::{Digest, Store, code_bytes, record_format, sha256_hex};
 
 use crate::account::{AccountError, Market};
 use crate::analytics::{BadRecords, Metrics};
@@ -337,8 +337,9 @@ impl<'a> Ready<'a> {
         let versions = versions::used(strategy)
             .into_iter()
             .map(|(name, version)| (name, Value::Int(version)));
+        let format = record_format(strategy.market().map(|_| "market"));
         let mut inputs = vec![
-            ("format", Value::Int(i64::from(RECORD_FORMAT))),
+            ("format", Value::Int(i64::from(format))),
             ("engine", text(versions::engine(strategy).0)),
             ("description", identity(&self.backtest.form())),
             ("data_key", text(data_key)),

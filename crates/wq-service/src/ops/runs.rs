@@ -410,8 +410,8 @@ pub(super) fn located(why: NotRead, loc: Vec<Loc>) -> ErrorBody {
             );
             refused("bad_file", &path, &why, hint)
         }
-        NotRead::Newer(path, format) => {
-            let why = format!("saved by a newer WeQuant: a run of format {format}");
+        NotRead::Newer(path, why) => {
+            let why = format!("saved by a newer WeQuant: {why}");
             let hint = "这条回测记录是用更新版本的 WeQuant 保存的，它没有坏：把 WeQuant 更新到最新版就能看";
             refused("saved_by_newer", &path, &why, hint.into())
         }

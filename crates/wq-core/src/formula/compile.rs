@@ -673,8 +673,11 @@ impl Compiler<'_> {
         refuse("period_field", message, Some(span), Some(token))
     }
 
-    /// adjusted_level: a back-adjusted price level compared with a constant price.
+    /// adjusted_level: a back-adjusted price level compared with a constant price. An index's points are not adjusted.
     fn level_warning(&mut self, left: &Input, right: &Input, op: &str, whole: Span) {
+        if self.on_index {
+            return;
+        }
         let constant = |input: &Input| match input {
             Input::Value(Value::Float(x)) => Some(*x),
             _ => None,

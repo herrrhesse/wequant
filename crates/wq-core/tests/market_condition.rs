@@ -182,6 +182,7 @@ fn a_run_without_one_keeps_its_id_and_one_that_is_off_trades_the_same() {
     let (_folder, store) = stored(&home(), "market-without");
     let asked = backtest(None);
     let decided = Ready::of(&asked, &store, None, WAY).unwrap().decided_by("data");
+    assert_eq!(decided.get("format"), Some(&Value::Int(1)));
     let part = |name: &str| canonical(decided.get(name).unwrap());
     let description = concat!(
         r#"{"cash":100000.0,"data":{"anomalies":"flag","exclude_suspicious":false},"#,

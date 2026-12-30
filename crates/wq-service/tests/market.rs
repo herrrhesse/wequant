@@ -176,6 +176,12 @@ fn a_condition_that_cannot_be_looked_at_is_refused_where_it_is_written() {
         let error = &found["errors"][0];
         json!([error["code"], error["token"]])
     };
+    let points = call(&app, "formula_check", &json!({"text": "C > 3000", "role": "market"}));
+    assert_eq!(
+        (&points["ok"], &points["warnings"]),
+        (&json!(true), &json!([])),
+        "points are not adjusted"
+    );
     assert_eq!(checked("C > MA(C, 5) AND HSL > 1"), json!(["not_on_index", "HSL"]));
     assert_eq!(checked("INDEXC > 3000"), json!(["formula_no_data", "INDEXC"]));
 }
