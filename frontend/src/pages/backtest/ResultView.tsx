@@ -24,8 +24,9 @@ import { NavChart } from "./NavChart";
 import type { NameOf } from "./RunList";
 import { Anomalies, Day, Delisted, FEES_UNKNOWN, Info, Kpis, Orders, Periods, Report, Rerun } from "./RunResult";
 import { RunMarks, WarningList } from "./shared";
+import { Trades } from "./Trades";
 
-type Tab = "periods" | "holdings" | "orders" | "risks" | "info";
+type Tab = "periods" | "trades" | "holdings" | "orders" | "risks" | "info";
 
 /** onAgain: the job of a new run with this one's settings. */
 export function ResultView({ id, day, nameOf, onAgain }: { id: string; day: string | null; nameOf: NameOf; onAgain: (job: number) => void }) {
@@ -53,6 +54,8 @@ export function ResultView({ id, day, nameOf, onAgain }: { id: string; day: stri
   const benchFrom = run.benchmark ? (run.daily.find((d) => d.benchmark_nav !== null)?.date ?? null) : undefined;
   const tabs: [Tab, string, boolean][] = [
     ["periods", "年度月度", false],
+    // The Python version does not pair the orders into trades.
+    ...(app ? ([["trades", "交易", false]] as [Tab, string, boolean][]) : []),
     ["holdings", "持仓", false],
     ["orders", "订单", false],
     ["risks", "退市与异常", warned],
@@ -126,6 +129,7 @@ export function ResultView({ id, day, nameOf, onAgain }: { id: string; day: stri
         </div>
         <div role="tabpanel" className="col">
           {tab === "periods" && <Periods run={run} look={ui.look} conv={ui.conv} name={nameOf(run)} />}
+          {tab === "trades" && app && <Trades run={run} name={nameOf(run)} />}
           {tab === "holdings" && <Holdings run={run} name={nameOf(run)} />}
           {tab === "orders" && <Orders run={run} name={nameOf(run)} />}
           {tab === "risks" && (

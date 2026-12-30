@@ -150,6 +150,8 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .follow-card a.line:hover .stock-ref b, .follow-card a.line:focus-visible .stock-ref b { color: var(--acc); }
 a.line:focus-visible { background: var(--soft2); outline: 2px solid var(--acc); outline-offset: -2px; }
 .line.compact { min-height: 28px; border-top: 0; }
+.tbl th .sort { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; white-space: nowrap; }
+.tbl th .sort:hover, .tbl th .sort[aria-pressed="true"] { color: var(--ink); }
 .plan { display: flex; flex-direction: column; gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .plan-sum { font-size: 15px; font-weight: 700; }
 .plan-rows { grid-template-columns: max-content minmax(max-content, 1fr) minmax(0, max-content); }

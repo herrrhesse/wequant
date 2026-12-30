@@ -488,7 +488,7 @@ pub const APP_ISSUE_KIND_TEXT: &[Entry] = &[
 pub const ISSUE_ACTION_TEXT: &[Entry] = &[
     (
         "row_dropped",
-        "删除该行",
+        "没有采用这行",
         "这行数据没有进库；除非状态表说停牌，这天按缺数据处理",
     ),
     ("security_removed", "删除该代码", "这个代码从证券表删除"),
