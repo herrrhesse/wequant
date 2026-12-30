@@ -73,6 +73,26 @@ pub fn evaluate_market(
     Ok(first.iter().map(of).collect())
 }
 
+/// The bytes that evaluating an ask takes on a panel of so many days and stocks: of its values and of each ranking it
+/// reads, by what they are, as several asks that share one take it once.
+pub fn needs(ask: &Ask, days: usize, stocks: usize) -> Vec<(String, usize)> {
+    let (one, of_ask) = match ask.verdicts {
+        true => ("verdicts", size_of::<i8>()),
+        false => ("numbers", size_of::<f64>()),
+    };
+    let own = (
+        format!("{one} {} {}", ask.rows.len(), ask.expr.key()),
+        ask.rows.len() * stocks * of_ask,
+    );
+    let mut rankings = HashMap::new();
+    collect(ask.expr, Some(ask.rows), &mut rankings);
+    let ranked = rankings.into_iter().map(|(key, ranking)| {
+        let rows = ranking.rows.map_or(days, |rows| rows.len());
+        (key, rows * stocks * size_of::<f64>())
+    });
+    [own].into_iter().chain(ranked).collect()
+}
+
 /// For each ask the first one that asks the same: its values are computed and kept once.
 fn first_alike(asks: &[Ask]) -> Vec<usize> {
     let mut seen: HashMap<(String, bool), Vec<usize>> = HashMap::new();

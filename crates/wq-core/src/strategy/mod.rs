@@ -9,6 +9,7 @@ pub mod form;
 mod frames;
 mod funnel;
 mod market;
+mod numbers;
 pub mod sanity;
 mod schedule;
 mod section;
@@ -25,6 +26,7 @@ pub use form::{Date, FORMULA, Int, Source, Sourced, identity};
 pub use frames::{Detail, Pick, SellReason, decided, detail, picks};
 pub use funnel::{FunnelRow, Reject, funnel, rejects};
 pub use market::{MarketCondition, NO_BUYS, OTHERWISE, SELL_ALL, Unknown, Verdict};
+pub use numbers::Number;
 pub use schedule::{decision_rows, upcoming};
 pub use section::{
     Evaluated, Named, Percentiles, Section, cross_section, percentiles, py_sum, section_by, weight_shares,
