@@ -34,6 +34,7 @@ import { MiniK } from "./MiniK";
 import { ChainView } from "../../components/ChainView";
 import { why } from "../../strategy/why";
 import { activeOf, archivedOf, EVERY } from "../../strategy/archived";
+import { lastOr } from "../../strategy/last";
 import { draftGap, readPageDraft } from "../../strategy/pageDraft";
 import { addPriceFloor, hasPriceFloor, PRICE_FLOOR } from "../../strategy/priceFloor";
 import { nameToCopy } from "../../strategy/savedName";
@@ -50,7 +51,7 @@ export function PicksPage({ route }: { route: PicksRoute }) {
   // What is computed is what the selector shows: the draft when asked for, or when nothing is saved yet.
   const useDraft = !!stored && (route.draft || (!route.id && list.isSuccess && active.length === 0));
   const d = useDraft ? stored : null;
-  const id = useDraft ? null : (route.id ?? active[0]?.id ?? null);
+  const id = useDraft ? null : (route.id ?? lastOr(active));
   const nothing = list.isSuccess && active.length === 0 && !stored && !route.id;
   const unreadable = unreadableOf(list.data);
   const unreadableIn = unreadable.find((u) => u.id === id);

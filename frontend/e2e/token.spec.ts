@@ -74,7 +74,7 @@ test("the page finds the token itself: data loads, a backtest follows its job's 
   await backtest(page, saved);
   expect(opened).toContain(200);
 
-  const list = page.getByRole("region", { name: "运行记录" });
+  const list = page.getByRole("region", { name: "回测记录" });
   const download = page.waitForEvent("download");
   await list.locator("tbody tr").first().getByRole("button", { name: "导出" }).click();
   const name = (await download).suggestedFilename();
@@ -106,7 +106,7 @@ test("after the server restarts with a new token the page carries on without a r
   // The link carries the token read after the restart. Chrome sends a download past the routes, so the real server
   // refuses this simulated token; the file itself was checked in the test before.
   const download = page.waitForEvent("download");
-  await page.getByRole("region", { name: "运行记录" }).locator("tbody tr").first().getByRole("button", { name: "导出" }).click();
+  await page.getByRole("region", { name: "回测记录" }).locator("tbody tr").first().getByRole("button", { name: "导出" }).click();
   expect(new URL((await download).url()).searchParams.get("token")).toBe("restarted");
   expect(seen.some((u) => u.includes("/api/runs_export"))).toBe(true);
   await restart(page, "restarted-again"); // the upload is the first request to meet the new token

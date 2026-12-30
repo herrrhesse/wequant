@@ -31,7 +31,7 @@ async function traded(request: APIRequestContext): Promise<{ code: string; close
 async function open(page: Page, text: string, code: string): Promise<Locator> {
   await page.goto("#/strategy?new=1");
   await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();
-  await page.getByRole("button", { name: /自定义公式/ }).click();
+  await page.getByRole("button", { name: /公式条件/ }).click();
   const row = page.locator(".cond").filter({ has: page.getByLabel("公式", { exact: true }) });
   await row.getByLabel("公式", { exact: true }).fill(text);
   await row.getByRole("button", { name: "展开编辑、帮助和试算" }).click();

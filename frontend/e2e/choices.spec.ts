@@ -39,7 +39,7 @@ test("新建回测: the form offers the settings the backend accepts, a backtest
   expect(delisting.map(([v]) => v).sort()).toEqual([...accepted.delisting.enum].sort());
   expect(price.map(([v]) => v).sort()).toEqual([...accepted.price.enum].sort());
   expect(benchmark.map(([v]) => v)).toEqual(["", "000300.SH", "000905.SH"]);
-  // The demo data has no prices of 中证 500, which a backtest with it says.
+  // The demo data has no prices of 中证500, which a backtest with it says.
   const priced = benchmark.filter(([v]) => v !== "000905.SH");
   // The four backtests go through both prices, and with and without a benchmark, too.
   const runs: string[] = [];

@@ -19,6 +19,7 @@ import {
   isGroup,
   metricKey,
   metricName,
+  nextFactor,
   namesIn,
   readCondition,
   uniqueName,
@@ -208,10 +209,15 @@ function useNextFocus() {
     const el = [...(card.current?.querySelectorAll<HTMLElement>(to) ?? [])].pop();
     el?.focus();
     if (el instanceof HTMLInputElement) el.select();
+    // A list folded above it may have left it out of sight or under the bar that stays at the top.
+    const box = el?.getBoundingClientRect();
+    if (el && box && (box.top < BAR || box.bottom > window.innerHeight)) el.scrollIntoView({ block: "center" });
   });
   return { card, to: (to: string) => (next.current = { to, lost: false }), ifLost: (to: string) => (next.current = { to, lost: true }) };
 }
 const ADD = "[data-add]";
+/** The height, at most, of the bar with the strategy's name and buttons. */
+const BAR = 140;
 
 /* ---------- 2 · filters ---------- */
 
@@ -647,8 +653,8 @@ export function FactorsCard({ spec, edit, errors, shares }: EditorProps & { shar
         data-add
         onClick={() => {
           edit((d) => {
-            const m: Metric = { kind: "change", n: 60 };
-            d.factors = [...(d.factors ?? []), { name: uniqueName(metricName(m), namesIn(d)), expr: exprOf(metricForm(m)), prefer: "high", weight: 1 }];
+            const m = nextFactor(d.factors ?? []);
+            d.factors = [...(d.factors ?? []), { name: uniqueName(metricName(m), namesIn(d)), expr: exprOf(metricForm(m)), prefer: m.kind === "volatility" ? "low" : "high", weight: 1 }];
           });
           to(".factor-row:last-child .tight :is(select, button)");
         }}
@@ -718,7 +724,7 @@ export function TradeCard({ spec, edit, errors, schedule, unread }: EditorProps 
       <div className="row">
         {field("top_n", st.trade.hold, <><NumInput aria-label={st.trade.hold} style={{ width: 60 }} value={spec.top_n ?? null} onValue={(v) => edit((d) => void (d.top_n = v))} />{st.trade.holdUnit}</>)}
         {field("backups", st.trade.backups, <><NumInput aria-label={st.trade.backups} style={{ width: 60 }} value={spec.backups ?? 0} onValue={(v) => edit((d) => void (d.backups = v ?? 0))} />{st.trade.holdUnit}</>)}
-        {field("hold_rank", st.trade.holdRank, <><NumInput aria-label={st.trade.holdRank} style={{ width: 60 }} value={spec.hold_rank ?? null} onValue={(v) => edit((d) => void (d.hold_rank = v))} />{st.trade.holdRankAfter}</>, st.trade.holdRankNote)}
+        {field("hold_rank", st.trade.holdRank, <><NumInput aria-label={st.trade.holdRank} style={{ width: 60 }} value={spec.hold_rank ?? null} onValue={(v) => edit((d) => void (d.hold_rank = v))} />{st.trade.holdRankAfter}</>, st.trade.holdRankNote(spec.top_n ?? null))}
       </div>
       {n > 0 && (
         <div className="axis" aria-hidden="true">

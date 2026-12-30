@@ -78,7 +78,7 @@ test("own files are checked, imported and used: picks and a backtest from them",
   await page.getByRole("link", { name: "回测", exact: true }).last().click();
   // No index quotes in the files: no benchmark unless there is one to pick.
   await expect(page.getByLabel("基准")).toHaveValue("");
-  await expect(page.getByLabel("基准").getByRole("option", { name: "沪深 300（没有行情）" })).toBeDisabled();
+  await expect(page.getByLabel("基准").getByRole("option", { name: "沪深300（没有行情）" })).toBeDisabled();
   await page.getByRole("button", { name: "开始回测" }).click();
   await expect(page.getByRole("region", { name: "回测结果" })).toContainText(`${days[0]} 至 ${days[DAYS - 1]}`, { timeout: 60_000 });
   // Nothing earlier can be joined to the user's own files: said in place of the button.

@@ -107,11 +107,23 @@ test("a group in words: a condition the form built by its new name, once for bot
   tried.filters[0]!.expr[2] = 0.08;
   tried.factors[0]!.expr[1][2][2] = 120;
   const [days, asked, factor] = [of("filters.0.expr.1.1.2.2"), of("filters.0.expr.2"), of("factors.0.expr.1.2.2")];
-  const next = renamed(tried as unknown as StrategySpec, formulas, [days.at, asked.at, factor.at]);
+  const next = renamed(tried as unknown as StrategySpec, formulas, [days, asked, factor], [10, 8, 120]);
   assert.deepEqual([next.filters![0]!.name, next.factors![0]!.name], ["10 日涨跌幅大于 8%", "120 日涨跌幅"]);
   assert.deepEqual(groupWords([days, asked], [10, 8], next), ["10 日涨跌幅大于 8%"]);
   assert.deepEqual(groupWords([factor, of("market.expr.text.0")], [120, 90], next), ["120 日涨跌幅", "大盘均线的天数 90"]);
   assert.deepEqual(groupWords([of("factors.1.expr.text.0")], [15], next), ["因子“我的”里的 30 改为 15"]);
+});
+
+test("a name with the number in it goes with the number, where both have it once", () => {
+  const above = (name: string, text: string) => ({ filters: [{ name, expr: { text } }] }) as unknown as StrategySpec;
+  const at = (i: number) => ["filters", 0, "expr", "text", i];
+  const line = above("在 120 日均线之上", "C>MA(C,120)");
+  const [v] = variables(line, undefined, [number(at(0), 120, "C>MA(C,", ")")]).filter((x) => x.found);
+  const next = renamed(above("在 120 日均线之上", "C>MA(C,150)"), line, [v!], [150]);
+  assert.equal(next.filters![0]!.name, "在 150 日均线之上");
+  assert.deepEqual(groupWords([v!], [150], next), ["在 150 日均线之上"]);
+  assert.equal(variables(above("在 1200 日均线之上", "C>MA(C,120)"), undefined, [number(at(0), 120)]).find((x) => x.found)!.named, undefined);
+  assert.ok(variables(above("高于 5 元", "C>5 AND MA(C,5)>1"), undefined, [number(at(0), 5), number(at(1), 5), number(at(2), 1)]).every((x) => !x.named));
 });
 
 test("the values typed: separated by anything usual; 不设 where the number can be left out; what is wrong is said", () => {
@@ -137,7 +149,7 @@ test("a condition the form named after its number is named after the new one; th
   const tried = structuredClone(spec) as unknown as { filters: [{ expr: unknown[] }, { conditions: [{ expr: unknown[] }] }] };
   tried.filters[0].expr[2] = 50000000;
   tried.filters[1].conditions[0].expr[2] = 0.8;
-  const next = renamed(tried as unknown as StrategySpec, spec, [["strategy", "filters", 0, "expr", 2], ["strategy", "filters", 1, "conditions", 0, "expr", 2], ["strategy", "top_n"]]);
+  const next = renamed(tried as unknown as StrategySpec, spec, [["strategy", "filters", 0, "expr", 2], ["strategy", "filters", 1, "conditions", 0, "expr", 2], ["strategy", "top_n"]].map((at) => ({ at })), []);
   assert.equal(next.filters![0]!.name, "20 日平均成交额大于 0.5亿元");
   assert.equal((next.filters![1] as { conditions: { name: string }[] }).conditions[0]!.name, "强势");
 });

@@ -38,6 +38,9 @@ export function NavChart({ daily, look, selected, onPick, shade, extra }: Props)
   pick.current = onPick;
   const dates = useMemo(() => daily.map((d) => d.date), [daily]);
 
+  // Without a benchmark there is no excess: the net value has that pane's height too.
+  const bench = useMemo(() => daily.some((d) => d.benchmark_nav !== null), [daily]);
+
   const option = useMemo(() => {
     const ink = cssVar("--muted");
     const line = cssVar("--line");
@@ -45,13 +48,15 @@ export function NavChart({ daily, look, selected, onPick, shade, extra }: Props)
     const inv = cssVar("--inv");
     const onInv = cssVar("--on-inv");
     const label = { backgroundColor: inv, color: onInv, fontSize: 11, padding: [2, 6], borderRadius: 4 };
+    // none: the last pane is not made narrower for its dates, so that a day is at one place in all of them.
     const grids = [
-      { left: 56, right: 16, top: 8, height: 230 },
-      { left: 56, right: 16, top: 252, height: 80 },
-      { left: 56, right: 16, top: 346, height: 80 },
+      { outerBoundsMode: "none", left: 56, right: 16, top: 8, height: bench ? 230 : 324 },
+      { outerBoundsMode: "none", left: 56, right: 16, top: bench ? 252 : 332, height: bench ? 80 : 0 },
+      { outerBoundsMode: "none", left: 56, right: 16, top: 346, height: 80 },
     ];
     const x = (i: number) => ({
       type: "category",
+      show: bench || i !== 1,
       gridIndex: i,
       data: dates,
       boundaryGap: false,
@@ -62,6 +67,7 @@ export function NavChart({ daily, look, selected, onPick, shade, extra }: Props)
     });
     const y = (i: number, fmt: (v: number) => string, inverse = false) => ({
       type: "value",
+      show: bench || i !== 1,
       gridIndex: i,
       scale: true,
       inverse,
@@ -88,7 +94,7 @@ export function NavChart({ daily, look, selected, onPick, shade, extra }: Props)
       ],
     };
     // look: re-read the theme colours.
-  }, [daily, dates, look, shade]);
+  }, [daily, dates, look, shade, bench]);
 
   useEffect(() => {
     if (!ref.current) return;
@@ -147,7 +153,7 @@ export function NavChart({ daily, look, selected, onPick, shade, extra }: Props)
   return (
     <div className="col">
       <div className="row">
-        <span className="b">净值、基准与超额</span>
+        <span className="b">{bench ? "净值、基准与超额" : "净值与回撤"}</span>
         <span className="small muted">滚轮缩放 · 拖动平移 · 点一下看当天的持仓、决策和成交</span>
         <div className="seg push" role="group" aria-label="区间">
           {RANGES.map(([label, days]) => {
@@ -171,13 +177,17 @@ export function NavChart({ daily, look, selected, onPick, shade, extra }: Props)
             <i className="lg-nav" />
             净值 <b className="num acc">{d.nav.toFixed(3)}</b>
           </span>
-          <span className="lg">
-            <i className="lg-bench" />
-            基准 <b className="num">{d.benchmark_nav === null ? "—" : d.benchmark_nav.toFixed(3)}</b>
-          </span>
-          <span>
-            超额 <b className={`num ${tone(d.excess)}`}>{pct(d.excess, 1, true)}</b>
-          </span>
+          {bench && (
+            <>
+              <span className="lg">
+                <i className="lg-bench" />
+                基准 <b className="num">{d.benchmark_nav === null ? "—" : d.benchmark_nav.toFixed(3)}</b>
+              </span>
+              <span>
+                超额 <b className={`num ${tone(d.excess)}`}>{pct(d.excess, 1, true)}</b>
+              </span>
+            </>
+          )}
           <span>
             回撤 <b className="num">{pct(d.drawdown, 1)}</b>
           </span>
@@ -190,7 +200,7 @@ export function NavChart({ daily, look, selected, onPick, shade, extra }: Props)
         </div>
       )}
       <div ref={ref} className="nav-chart" role="img" aria-label="净值曲线" />
-      <span className="note">上：净值与基准 · 中：超额 · 下：回撤</span>
+      <span className="note">{bench ? "上：净值与基准 · 中：超额 · 下：回撤" : "上：净值 · 下：回撤。这次没有设基准"}</span>
     </div>
   );
 }

@@ -8,10 +8,12 @@ export function show(value: string | number | null | undefined): string {
   return typeof value === "number" ? value.toLocaleString("zh-CN") : value;
 }
 
-/** A fraction as a percentage: 0.123 → "12.3%"; sign adds "+" to positive values. */
+/** A fraction as a percentage: 0.123 → "12.3%"; sign adds "+" to positive values. What rounds to nothing has no sign. */
 export function pct(value: number | null | undefined, digits = 1, sign = false): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return NONE;
-  return `${sign && value >= 0 ? "+" : ""}${(value * 100).toFixed(digits)}%`;
+  const text = (value * 100).toFixed(digits);
+  const zero = Number(text) === 0;
+  return `${sign && value > 0 && !zero ? "+" : ""}${zero ? text.replace("-", "") : text}%`;
 }
 
 /** A number with fixed decimals. */
@@ -43,7 +45,7 @@ export function localTime(iso: string): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-/** Up or down colour class of a signed value. */
+/** Up or down colour class of a signed value; none of 0. */
 export function tone(value: number | null | undefined): string {
-  return value === null || value === undefined || !Number.isFinite(value) ? "" : value >= 0 ? "up" : "down";
+  return value === null || value === undefined || !Number.isFinite(value) || value === 0 ? "" : value > 0 ? "up" : "down";
 }
