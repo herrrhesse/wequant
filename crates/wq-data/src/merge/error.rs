@@ -34,6 +34,10 @@ pub enum Stop {
     NoManifest { root: PathBuf },
     /// manifest.json or a folder of the data directory is a link.
     Linked { path: PathBuf },
+    /// None of the user's own stocks can go on with BaoStock's prices: none has a factor.
+    NoFactors,
+    /// None of so many does: BaoStock's closes before the new days are others.
+    NotJoined { stocks: usize },
 }
 
 impl Stop {
@@ -53,6 +57,8 @@ impl Stop {
             Stop::OtherFormat { .. } => "other_format",
             Stop::NoManifest { .. } => "no_manifest",
             Stop::Linked { .. } => "linked",
+            Stop::NoFactors => "no_factors",
+            Stop::NotJoined { .. } => "not_joined",
         }
     }
 }
@@ -126,6 +132,16 @@ impl fmt::Display for Stop {
                 f,
                 "{} 是指向别处的链接，这样的数据文件夹只能读，不能更新或清理，以免改动或删掉别处的文件：请把链接换成它指向的文件或文件夹本身",
                 path.display()
+            ),
+            Stop::NoFactors => write!(
+                f,
+                "你导入的股票没有一只能接上 BaoStock 的新数据：它们没有复权因子，或者是北京的股票（BaoStock 没有）。\
+                 没有因子硬接上去，复权价会在接缝处跳一下，涨跌幅就算错了。要接着更新，请给日线文件加上 factor 列（后复权因子），再导入到一个空文件夹"
+            ),
+            Stop::NotJoined { stocks } => write!(
+                f,
+                "你导入的数据接不上 BaoStock 的新数据：对了 {stocks} 只股票，BaoStock 给的前收盘价和你最后一天的收盘价都对不上。\
+                 多半是文件里用了复权价，或者最后几天的数据不全。请换成不复权的价格，再导入到一个空文件夹"
             ),
         }?;
         f.write_str("；数据库没有改动")

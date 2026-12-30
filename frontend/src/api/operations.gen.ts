@@ -13,8 +13,6 @@ export interface Operations {
   fs_places: { request: M.PlacesRequest; result: M.Places };
   fs_list: { request: M.FolderRequest; result: M.Listing };
   fs_mkdir: { request: M.MkdirRequest; result: M.Made };
-  data_own_check: { request: M.OwnRequest; result: M.OwnCheck };
-  data_own_import: { request: M.OwnRequest; result: M.OwnImported };
   data_verify_submit: { request: M.VerifySubmitRequest; result: M.VerifySubmitResult };
   data_verify_list: { request: M.VerifyListRequest; result: M.VerifyPage };
   data_resolve_approve: { request: M.DecisionRequest; result: M.Decision };
@@ -36,6 +34,8 @@ export interface Operations {
   data_backfill: { request: M.BackfillRequest; result: M.BackfillResult };
   data_extend_estimate: { request: M.ExtendEstimateRequest; result: M.ExtendEstimate };
   data_extend: { request: M.ExtendRequest; result: M.ExtendResult };
+  data_own_check: { request: M.OwnRequest; result: M.OwnCheck };
+  data_own_import: { request: M.OwnRequest; result: M.OwnImported };
   data_resolve_list: { request: M.ResolveListRequest; result: M.ResolvePage };
   expr_check: { request: M.ExprRequest; result: M.ExprCheck };
   expr_eval: { request: M.EvalRequest; result: M.EvalResult };
@@ -114,8 +114,6 @@ export const ROUTES: Record<Operation, { method: string; path: string }> = {
   fs_places: { method: "POST", path: "/api/fs_places" },
   fs_list: { method: "POST", path: "/api/fs_list" },
   fs_mkdir: { method: "POST", path: "/api/fs_mkdir" },
-  data_own_check: { method: "POST", path: "/api/data_own_check" },
-  data_own_import: { method: "POST", path: "/api/data_own_import" },
   data_verify_submit: { method: "POST", path: "/api/data_verify_submit" },
   data_verify_list: { method: "POST", path: "/api/data_verify_list" },
   data_resolve_approve: { method: "POST", path: "/api/data_resolve_approve" },
@@ -137,6 +135,8 @@ export const ROUTES: Record<Operation, { method: string; path: string }> = {
   data_backfill: { method: "POST", path: "/api/data_backfill" },
   data_extend_estimate: { method: "POST", path: "/api/data_extend_estimate" },
   data_extend: { method: "POST", path: "/api/data_extend" },
+  data_own_check: { method: "POST", path: "/api/data_own_check" },
+  data_own_import: { method: "POST", path: "/api/data_own_import" },
   data_resolve_list: { method: "POST", path: "/api/data_resolve_list" },
   expr_check: { method: "POST", path: "/api/expr_check" },
   expr_eval: { method: "POST", path: "/api/expr_eval" },

@@ -72,7 +72,7 @@ fn fen(amount: f64) -> f64 {
 }
 
 /// The amount is positive and amount / volume lies in [low, high] (wequant.data.merge.daily.paid).
-fn paid(bar: &Bar) -> bool {
+pub fn paid(bar: &Bar) -> bool {
     let low = (i64::from(bar.low) * bar.volume) as f64 / 1000.0;
     let high = (i64::from(bar.high) * bar.volume) as f64 / 1000.0;
     bar.amount > 0.0

@@ -49,7 +49,7 @@ pub fn backtest(request: BacktestRequest, context: &Context) -> Answer<BacktestR
         backtest: &backtest,
         at: &at,
     };
-    let record = play.record(context)?;
+    let record = play.record(context, request.save.then_some("run_save"))?;
     if request.save {
         warnings.extend(keep(&home, &record, context)?);
     }
