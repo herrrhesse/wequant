@@ -20,6 +20,8 @@ pub struct Stock {
     pub factors: Vec<(usize, f64)>,
     /// Shares on every day with a bar.
     pub volume: i64,
+    /// Percent, one per day of the home; NaN on a day without a bar or where it is not known.
+    pub turn: Vec<f64>,
     pub st: bool,
     /// Listed this many days before the home's first; a stock without one is known to be listed on its first bar.
     pub listed_before: i16,
@@ -37,6 +39,7 @@ impl Stock {
             board: "main",
             factors: vec![(0, 1.0)],
             volume: 1_000_000,
+            turn: vec![f64::NAN; close.len()],
             st: false,
             listed_before: 0,
             left: None,
@@ -185,7 +188,7 @@ impl Home {
         });
         writer.put_field("amount", &amount).unwrap();
         writer
-            .put_field("turn", &self.grid(f64::NAN, |_, _, _, _| f64::NAN))
+            .put_field("turn", &self.grid(f64::NAN, |stock, row, _, _| stock.turn[row]))
             .unwrap();
         let trades = |yes: i8, no: i8| self.grid(0i8, move |_, _, close, _| if close.is_some() { yes } else { no });
         writer.put_field("status", &trades(1, 2)).unwrap();

@@ -1,4 +1,4 @@
-STRATEGY_VERSION 2
+STRATEGY_VERSION 3
 meta.json format 1
 StrategySpec.universe {"anyOf":[{"type":"string"},{"items":{"$ref":"#/$defs/JsonValue"},"type":"array"},{"$ref":"#/$defs/FormulaSpec"}],"default":["NOT","exchange@BJ"],"x-check":"expr_form"}
 StrategySpec.filters {"default":[],"items":{"anyOf":[{"$ref":"#/$defs/ConditionSpec"},{"$ref":"#/$defs/GroupSpec"}],"x-check":"filter"},"type":"array"}
@@ -61,6 +61,7 @@ field ("close", Num)
 field ("preclose", Num)
 field ("volume", Num)
 field ("amount", Num)
+field ("turn", Num)
 field ("adj_open", Num)
 field ("adj_high", Num)
 field ("adj_low", Num)
@@ -138,6 +139,7 @@ period field "high"
 period field "low"
 period field "open"
 period field "preclose"
+period field "turn"
 period field "volume"
 formula word ABS
 formula word ADJ_CLOSE
@@ -174,6 +176,7 @@ formula word H
 formula word HHV
 formula word HHVBARS
 formula word HIGH
+formula word HSL
 formula word IF
 formula word IFF
 formula word L

@@ -231,7 +231,7 @@ pub struct StrategyVersionInfo {
     #[schemars(regex(pattern = r"^[0-9a-f]{16}$"))]
     pub strategy_hash: String,
     pub saved_at: String,
-    /// STRATEGY_VERSION when saved; null: unknown (a version rebuilt from its file).
+    /// The number of what the strategy uses when saved; null: unknown (a version rebuilt from its file).
     pub strategy_version: Option<i64>,
     pub note: Option<String>,
     pub current: bool,

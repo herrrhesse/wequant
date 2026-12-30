@@ -97,6 +97,8 @@ pub enum OwnCaveatKind {
     Factor,
     /// No ST flag.
     St,
+    /// No turnover rate, of every stock or of some.
+    Turn,
     /// No name, of every stock or of some.
     Name,
     /// No listing date, of every stock or of some.
@@ -142,7 +144,7 @@ pub struct OwnCheck {
     pub days: i64,
     pub first: Option<Date>,
     pub last: Option<Date>,
-    /// The optional columns found: preclose, factor, st, tradestatus, name, list_date, delist_date.
+    /// The optional columns found: preclose, factor, st, tradestatus, turn, name, list_date, delist_date.
     pub optional: Vec<String>,
     pub problems: Vec<OwnProblem>,
     pub caveats: Vec<OwnCaveat>,

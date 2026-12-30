@@ -171,11 +171,13 @@ fn operators(expr: &Expr, seen: &mut BTreeSet<&'static str>) {
 }
 
 /// A main-board stock with every kind of close, without a bar on the fifth day, its factor 2 from the third; and an ST
-/// stock of another board and exchange, listed on the second. The first is a member of the index on two days only.
+/// stock of another board and exchange, listed on the second. The first is a member of the index on two days only, and
+/// its turnover rate is not known on the third; the second's never is.
 fn fields_home() -> Home {
     let first = Stock {
         listed_before: 100,
         factors: vec![(0, 1.0), (2, 2.0)],
+        turn: vec![0.5, 5.0, N, 0.0, N],
         ..Stock::new("000001.SZ", "甲", &[10.0, 11.0, 11.0, 9.9, N])
     };
     let second = Stock {
@@ -203,6 +205,7 @@ const FIELDS: &[(&str, [f64; 5], [f64; 5])] = &[
         [1e7, 1.1e7, 1.1e7, 9.9e6, N],
         [N, 6000.0, 6600.0, 6300.0, 6000.0],
     ),
+    ("turn", [0.5, 5.0, N, 0.0, N], [N, N, N, N, N]),
     ("adj_open", [10.0, 11.0, 22.0, 19.8, N], [N, 19.5, 21.5, 20.5, 19.5]),
     ("adj_high", [10.0, 11.0, 22.0, 19.8, N], [N, 21.0, 23.0, 22.0, 21.0]),
     ("adj_low", [10.0, 11.0, 22.0, 19.8, N], [N, 19.0, 21.0, 20.0, 19.0]),

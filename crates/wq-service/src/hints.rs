@@ -376,12 +376,6 @@ pub const HINTS: &[(&str, Option<&str>, &str, &str)] = &[
     ),
     ("not_a_trading_day", None, r#"^no trading day in"#, NO_DAYS),
     (
-        "not_available",
-        None,
-        r#"^turn is not available"#,
-        "换手率还不能用在条件和公式里，以后的版本会加上",
-    ),
-    (
         "no_data",
         Some("index"),
         r#""#,
@@ -584,6 +578,11 @@ pub const FORMATS: &[(&str, &str, &str)] = &[
         "formula_not_constant",
         r#"^(?P<name>\S+)'s period"#,
         "{name} 的周期参数要是常数，例如先写 N:=9; 再写 {name}(CLOSE, N)",
+    ),
+    (
+        "formula_no_data",
+        r#"^(?P<name>\S+) needs share capital, which"#,
+        "{name} 要用股本数据，这份数据里没有。要用换手率，直接写 HSL（百分数），不用除以股本",
     ),
     (
         "formula_no_data",

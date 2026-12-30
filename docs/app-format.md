@@ -46,7 +46,7 @@ strategies/ 和 pools/ 是用户文件，不属于任何版本，清理和校验
   - 更新版本的 WeQuant 保存的不算损坏，更新以后就能看，读它时报 saved_by_newer，不能覆盖它，也不能叫用户去删。有两种：
     - meta.json 的 format 是大于 1 的整数：整个策略都不打开，不出现在 saved_as 里，strategy_list 把它放进 unreadable；它的版本文件是什么意思也不知道，所以旧的版本也不打开。
     - 某一版的 strategy_version 比这个程序的 STRATEGY_VERSION 大，里面又有它不认识的内容（或者哈希对不上）：只拦这一版，其他版本照常打开。读策略时不带版本号就是读最新的一版，它打不开就拒绝，不改用旧的一版。保存会在它后面加一版，它的文件和它在 meta.json 里的那一项不变。一版都打不开时，和上一种一样处理。
-    - 旧程序只能靠号码认出来。所以策略能写的内容（字段、取值、默认值、表达式和公式的名字）一有变化，STRATEGY_VERSION 就要加 1；所有策略的文件排法都变了，就把 meta.json 的 format 加 1。不加的话，旧程序会说是用户写错了。`crates/wq-service/tests/strategy_words.txt` 是现在的清单，它变了而号码没有变，测试就失败。
+    - 旧程序只能靠号码认出来。所以策略能写的内容（字段、取值、默认值、表达式和公式的名字）一有变化，STRATEGY_VERSION 就要加 1，用到新内容的策略存这个新号（`Strategy::version`），没用到的照旧存原来的号，旧程序还能打开；已有内容的含义变了，才把 STRATEGY_MEANING 也加到同一个号，这时所有回测都算旧算法算的；所有策略的文件排法都变了，就把 meta.json 的 format 加 1。不加的话，旧程序会说是用户写错了。`crates/wq-service/tests/strategy_words.txt` 是现在的清单，它变了而号码没有变，测试就失败。
   - 读不出来的版本文件（不是 UTF-8 的 JSON、有 NaN 或孤立代理字符、超过 500 层、文件名里的数字超出 i64）：请求的正是这一版时报 hash_mismatch；meta.json 没列出的，这一版当作没有，saved_as 里也没有，读这个策略时给 version_unreadable 提示，列出读不出来的版本号。
   - 版本文件一个都读不出来的策略（按代码写的版本，原文读不出来也算），不管 meta.json 读不读得出来：strategy_list 把它放进 unreadable，不放进 rows，saved_as 里没有它，直接读它时报 hash_mismatch，列出读不出来的版本号。只要有一版读得出来，它就留在 rows 里。文件夹和文件都还在，所以不报“没有这个策略”。
   - 保存和归档时，读不出来的 meta.json 先改名成 meta.damaged-1.json（已有就用 2、3……），再写重建的；读不出来的版本文件内容不动，编号也不再用。
@@ -105,7 +105,7 @@ strategies/ 和 pools/ 是用户文件，不属于任何版本，清理和校验
 
 有行情的格子：close 有值，open、high、low、volume 也一定有值，status 为 1，limit_state 不为 0。没有行情的格子：这些价格和成交量都是无值，amount、turn 是 NaN，preclose 无值。preclose 有值的格子 preclose_source 是 0 到 3，无值的格子是 -1；推算的昨收（1 到 3）一定是整分。校验器逐格检查这几条。
 
-以上字段是 Python panel（`wequant/panel`）实际读到的全部逐格数据：`Panel.raw` 的 7 个字段、`status` 及其派生的掩码、`st` 和 `st_known`、`list_days`、`delisting`、涨跌停价（由 `load_limits` 得来），再加 panel 还没用但计划要求的 `turn` 和 `tradestatus`。bars 表里的 `source` 和 bars 自带的 `tradestatus`、`is_st` 不存：panel 不读它们，涨跌停在提交时已经用它们算完。`preclose_derived` 细化成 `preclose_source` 存下来：panel 不读它，但检查只看来源值，数据页要汇总哪些昨收是推算的。
+以上字段是 Python panel（`wequant/panel`）实际读到的全部逐格数据：`Panel.raw` 的 7 个字段、`status` 及其派生的掩码、`st` 和 `st_known`、`list_days`、`delisting`、涨跌停价（由 `load_limits` 得来），再加只有 App 的策略能用的 `turn` 和 panel 还没用的 `tradestatus`。bars 表里的 `source` 和 bars 自带的 `tradestatus`、`is_st` 不存：panel 不读它们，涨跌停在提交时已经用它们算完。`preclose_derived` 细化成 `preclose_source` 存下来：panel 不读它，但检查只看来源值，数据页要汇总哪些昨收是推算的。
 
 ### 昨收的来源
 
@@ -622,7 +622,7 @@ Python 版更新一次提交两个版本（合并，再查一遍涨跌停价）�
 | `basic_malformed` | notice | 无 | 保留已存的值，什么都没算错 |
 | `factor_unusable` | notice | adjustment | 保留已存的值，什么都没算错；如果因此漏了除权，`event_missing` 会另外记下 |
 | `code_malformed` | none | 无 | 不是沪深股票的行（代码读不出，或是 B 股、基金），不碰任何股票的格子，同 `invalid_member_code` |
-| `turn_malformed` | none | 无 | 换手率还不是回测会读的字段 |
+| `turn_malformed` | none | 无 | 换手率留空，读成没有这项数据：用到它的条件不成立，不会算错 |
 | `own_not_joined` | none | 无 | 自备的股票没有接上 BaoStock 的新数据，停在自备数据的最后一天；存下的格子都没有错。`detail` 的 `reason` 是 `beijing`、`not_found`、`no_factor` 或 `price` |
 
 wq-data 的测试保证合并能记的每一种都有级别；wq-store 的测试把这张表和 `issue_kinds::APP_ISSUE_KINDS` 逐项核对，改级别或类别要两边一起改。不认识的 kind 级别未知，按 error 级算（比如更新的 WeQuant 写的种类）。
@@ -836,7 +836,7 @@ wq-data 的测试保证合并能记的每一种都有级别；wq-store 的测试
 | `data_key` | 数据版本文件的 sha256 |
 | `rules_key` | 内置规则的 sha256 |
 | `panel` | `{"first", "last", "codes"}`：面板的第一天、最后一天，和按顺序一行一个的股票代码的 sha256 |
-| `versions` | 用到的各部分算法的版本号 |
+| `versions` | 用到的各部分算法的版本号；`strategy` 是这份策略自己的号（`Strategy::version`） |
 | `next_open` | 下一个交易日。只在它会影响结果时才有：卖出或保留公式按周或按月算，而且回测跑到数据的最后一天 |
 
 ### 两条记录算不算相同
@@ -886,7 +886,7 @@ wq-data 的测试保证合并能记的每一种都有级别；wq-store 的测试
 
 `manifest.json` 或那个版本文件读不出来时，不知道数据还在不在，不能当成没有了：`rerunnable` 照样是 true，重跑时再说是哪个文件读不出来。
 
-`outdated` 看 `inputs` 的 `versions`：有一个号比现在的小，就是。记录里只写它用到的引擎，`rebalance` 或 `holding`，所以没有卖出规则的策略，不会因为 `holding` 的号变了就算过时。别的号变了，只看号分不出某一条记录有没有受影响，都算过时；改算法的时候如果能分出来，就在那次改动里加上判断。
+`outdated` 看 `inputs` 的 `versions`：有一个号比现在的小，就是；`strategy` 的号和 STRATEGY_MEANING 比，所以策略能写的东西多了，原来的记录不过时，编号也不变。记录里只写它用到的引擎，`rebalance` 或 `holding`，所以没有卖出规则的策略，不会因为 `holding` 的号变了就算过时。别的号变了，只看号分不出某一条记录有没有受影响，都算过时；改算法的时候如果能分出来，就在那次改动里加上判断。
 
 两个引擎现在都是 3。以前的号有两处不同：总分相同的股票，先后可能被小数误差颠倒；持有的股票第二天退市时，前一天的决策已经当它不在了。更早 `rebalance` 有 1 和 2 两个号（2 是设了偏离阈值的），`holding` 的 1 是 Python 版的算法。
 

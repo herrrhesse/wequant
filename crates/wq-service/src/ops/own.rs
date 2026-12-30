@@ -248,6 +248,7 @@ fn caveats(check: &Check) -> Vec<OwnCaveat> {
     let Lacks {
         factor,
         st,
+        turn,
         name,
         list_date,
         rows,
@@ -299,6 +300,16 @@ fn caveats(check: &Check) -> Vec<OwnCaveat> {
                 format!(
                     "{}没有 ST 标记（st），不知道哪天是 ST，一律按不是 ST 算：涨跌停按普通股票的幅度，“剔除 ST”挡不住它们",
                     of(*st)
+                ),
+            ),
+        ),
+        (
+            OwnCaveatKind::Turn,
+            when(
+                turn,
+                format!(
+                    "{}没有换手率（turn）：用到换手率的条件它们都不成立，也不能按它打分。“更新到今天”以后，新的日子会有",
+                    of(*turn)
                 ),
             ),
         ),

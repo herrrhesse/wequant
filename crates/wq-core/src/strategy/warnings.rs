@@ -29,6 +29,9 @@ pub fn decision_warnings(
     if reads("st") || reads("st_known") {
         found.extend(st_unknown(panel, section)?);
     }
+    if reads("turn") {
+        found.extend(turnover_unknown(panel, section)?);
+    }
     if !choices.iter().any(|choice| choice.target.contains(&true)) {
         found.push(Warning {
             code: "no_picks",
@@ -72,6 +75,30 @@ fn st_unknown(panel: &Panel, section: &Section) -> Result<Option<Warning>, Panel
         code: "st_unknown",
         text: format!(
             "ST state known on {:.1}% of the universe cells on decision days; unknown reads as not ST",
+            share * 100.0
+        ),
+        params: vec![("known_share".into(), Value::Float(share))],
+    }))
+}
+
+/// The share of the stocks trading on decision days whose turnover rate is known, when it is not all of them.
+fn turnover_unknown(panel: &Panel, section: &Section) -> Result<Option<Warning>, PanelError> {
+    let (turn, traded) = (panel.raw("turn")?, panel.traded()?);
+    let (mut all, mut told) = (0usize, 0usize);
+    for &row in &section.rows {
+        for col in (0..turn.cols()).filter(|&col| traded.get(row, col)) {
+            all += 1;
+            told += usize::from(!turn.get(row, col).is_nan());
+        }
+    }
+    if told == all {
+        return Ok(None);
+    }
+    let share = told as f64 / all as f64;
+    Ok(Some(Warning {
+        code: "turnover_unknown",
+        text: format!(
+            "the turnover rate is known on {:.1}% of the bars of decision days; no condition on an unknown one is met",
             share * 100.0
         ),
         params: vec![("known_share".into(), Value::Float(share))],

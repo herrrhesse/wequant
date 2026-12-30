@@ -7,7 +7,7 @@ use wq_store::pytext::repr_str;
 
 use crate::canonical::{canonical, digest};
 use crate::expr::vocab::INDEXES;
-use crate::expr::{Expr, ExprError, Input, Value};
+use crate::expr::{Expr, ExprError, Input, Value, fields};
 use crate::strategy::checks::{at_least, boards, choice, codes, condition, count, label, name, number_where};
 use crate::strategy::compile::{pool_expr, wrap};
 use crate::strategy::errors::{FormError, Key, SpecError, SpecErrors};
@@ -16,8 +16,12 @@ use crate::strategy::form::{
     read_float, read_int, read_list, read_option, read_str, text,
 };
 
-/// Bump when a field's meaning, a default, the calendar or how a cross-section is picked changes.
-pub const STRATEGY_VERSION: i64 = 2;
+/// The highest number a strategy has here (Strategy::version). Bump when a strategy may hold something new, or with
+/// STRATEGY_MEANING.
+pub const STRATEGY_VERSION: i64 = 3;
+/// The number of a strategy with nothing newer, whose meaning is the same since. Bump to STRATEGY_VERSION when a
+/// field's meaning, a default, the calendar or how a cross-section is picked changes: every run is outdated then.
+pub const STRATEGY_MEANING: i64 = 2;
 pub const MODES: &[&str] = &["all", "any"];
 pub const PREFERS: &[&str] = &["high", "low"];
 pub const PERIODS: &[&str] = &["day", "week", "month"];
@@ -282,6 +286,28 @@ impl Strategy {
             .unless(self.pool == Pool::default(), "pool", || self.pool.form())
             .unless(self.sell == Sell::default(), "sell", || self.sell.form())
             .done()
+    }
+
+    /// The lowest STRATEGY_VERSION of a program that reads this strategy: its number where it is saved and in its runs.
+    pub fn version(&self) -> i64 {
+        let reads = |field: &str| self.written().any(|written| fields(&written.expr).contains(field));
+        if reads("turn") { 3 } else { STRATEGY_MEANING }
+    }
+
+    /// Every expression in it, the disabled ones too.
+    fn written(&self) -> impl Iterator<Item = &Sourced> {
+        let filters = self.filters.iter().flat_map(|item| match item {
+            Filter::Condition(condition) => std::slice::from_ref(condition),
+            Filter::Group(group) => &group.conditions,
+        });
+        let sells = [&self.sell.sell_when, &self.sell.keep_when].into_iter().flatten();
+        let conditions = filters.chain(sells).map(|condition| &condition.expr);
+        let factors = self.factors.iter().map(|factor| &factor.expr);
+        [&self.universe]
+            .into_iter()
+            .chain(&self.formula)
+            .chain(conditions)
+            .chain(factors)
     }
 
     /// canonical(self.form).

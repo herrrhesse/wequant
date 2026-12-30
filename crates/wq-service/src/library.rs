@@ -26,7 +26,7 @@ use std::time::UNIX_EPOCH;
 use indexmap::IndexMap;
 use wq_core::canonical::digest;
 use wq_core::expr::Value;
-use wq_core::strategy::{FormError, STRATEGY_VERSION, SpecError, Strategy, identity};
+use wq_core::strategy::{FormError, STRATEGY_MEANING, STRATEGY_VERSION, SpecError, Strategy, identity};
 use wq_store::date;
 use wq_store::pytext::repr_str;
 
@@ -48,7 +48,7 @@ pub struct Version {
     pub strategy_hash: String,
     /// UTC ISO 8601 to the second, with offset.
     pub saved_at: String,
-    /// STRATEGY_VERSION when saved; None: unknown, rebuilt from its file.
+    /// Strategy::version when saved; None: unknown, rebuilt from its file.
     pub strategy_version: Option<i64>,
     pub note: Option<String>,
 }
@@ -440,7 +440,8 @@ fn in_order(mut versions: Vec<String>) -> Vec<String> {
 /// and version_unreadable (the App's), formula_recompiled.
 pub fn read_warnings(entry: &Entry, version: &Version, strategy: &Strategy) -> Vec<Warning> {
     let mut found = Vec::new();
-    if let Some(saved) = version.strategy_version.filter(|&v| v != STRATEGY_VERSION) {
+    let same = STRATEGY_MEANING..=STRATEGY_VERSION;
+    if let Some(saved) = version.strategy_version.filter(|saved| !same.contains(saved)) {
         let text =
             format!("saved under STRATEGY_VERSION {saved}, read under {STRATEGY_VERSION}: its meaning may differ");
         let params = [("saved", Param::Int(saved)), ("current", Param::Int(STRATEGY_VERSION))];

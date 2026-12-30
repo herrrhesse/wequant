@@ -3300,7 +3300,7 @@ export interface FormulaField {
   form: {
     [k: string]: unknown;
   };
-  unit: "yuan" | "lots" | "shares" | "ratio" | "bool" | "trading_days";
+  unit: "yuan" | "lots" | "shares" | "percent" | "ratio" | "bool" | "trading_days";
   category:
     | "price"
     | "volume"
@@ -3789,7 +3789,7 @@ export interface Indicator {
   /**
    * yuan, shares, fraction (0.05 is 5%), ratio, trading_days or bool.
    */
-  unit: "yuan" | "shares" | "fraction" | "ratio" | "trading_days" | "bool";
+  unit: "yuan" | "shares" | "fraction" | "percent" | "ratio" | "trading_days" | "bool";
   /**
    * labels.indicator_categories gives the Chinese.
    */
@@ -4234,6 +4234,7 @@ export interface OwnCaveat {
   what:
     | "factor"
     | "st"
+    | "turn"
     | "name"
     | "list_date"
     | "members"
@@ -4785,7 +4786,7 @@ export interface OwnCheck {
   first: string | null;
   last: string | null;
   /**
-   * The optional columns found: preclose, factor, st, tradestatus, name, list_date, delist_date.
+   * The optional columns found: preclose, factor, st, tradestatus, turn, name, list_date, delist_date.
    */
   optional: string[];
   problems: OwnProblem[];
@@ -6687,7 +6688,7 @@ export interface VersionInfo1 {
   strategy_hash: string;
   saved_at: string;
   /**
-   * STRATEGY_VERSION when saved; null: unknown (a version rebuilt from its file).
+   * The number of what the strategy uses when saved; null: unknown (a version rebuilt from its file).
    */
   strategy_version: number | null;
   note: string | null;

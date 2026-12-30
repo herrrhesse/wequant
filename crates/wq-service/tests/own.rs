@@ -94,6 +94,7 @@ fn own_files_are_checked_imported_used_and_brought_up_to_date() {
     let told = [
         "factor",
         "st",
+        "turn",
         "name",
         "list_date",
         "members",
@@ -141,6 +142,69 @@ fn own_files_are_checked_imported_used_and_brought_up_to_date() {
     );
     let missing = &compared["metrics"]["benchmark_missing_days"]["value"];
     assert_eq!(missing, 0, "the update fetched the index from the user's first day on");
+}
+
+/// 600000.SH turns over 5% a day, 600001.SH 1%, and the file does not say of 600002.SH. As 0 it would be quiet too.
+#[test]
+fn a_turnover_rate_is_used_where_the_files_have_one() {
+    let picks = |setup: &Setup, text: &str| {
+        let strategy = json!({"filters": [{"name": "a", "expr": {"text": text}}]});
+        let screen = setup.ask("screen", json!({"strategy": strategy}));
+        let codes: Vec<String> = screen["rows"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{screen}"))
+            .iter()
+            .map(|row| row["code"].as_str().unwrap().to_string())
+            .collect();
+        let warnings = screen["warnings"].as_array().unwrap().iter();
+        let unknown = warnings.filter(|warning| warning["code"] == "turnover_unknown");
+        (
+            codes,
+            unknown
+                .map(|warning| warning["params"]["known_share"].as_f64().unwrap())
+                .collect::<Vec<_>>(),
+        )
+    };
+    let offered = |setup: &Setup| {
+        let listed = setup.ask("expr_indicators", json!({}));
+        let of = listed["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == "turn")
+            .unwrap()
+            .clone();
+        (of["available"].clone(), of["first"].clone())
+    };
+
+    let setup = Setup::new("own-turnover");
+    let mut text = format!("{HEADER},turn\n");
+    for line in bars().lines().skip(1) {
+        let turn = match &line[..6] {
+            "600000" => "5",
+            "600001" => "1",
+            _ => "",
+        };
+        text += &format!("{line},{turn}\n");
+    }
+    let dir = files("turnover", &[("bars.csv", text.as_bytes())]);
+    let made = setup.ask("data_own_import", json!({"paths": [dir]}));
+    let caveats = made["caveats"].as_array().unwrap().iter();
+    let told: Vec<_> = caveats.filter(|caveat| caveat["what"] == "turn").collect();
+    assert!(
+        told.len() == 1 && told[0]["text"].as_str().unwrap().starts_with("1 只股票"),
+        "{made}"
+    );
+    let share = vec![2.0 / 3.0];
+    assert_eq!(picks(&setup, "HSL > 2"), (vec!["600000.SH".to_string()], share.clone()));
+    assert_eq!(picks(&setup, "HSL < 2"), (vec!["600001.SH".to_string()], share));
+    assert_eq!(offered(&setup), (json!(true), json!("2025-01-01")));
+
+    let setup = Setup::new("own-no-turnover");
+    let dir = files("no-turnover", &[("bars.csv", bars().as_bytes())]);
+    setup.ask("data_own_import", json!({"paths": [dir]}));
+    assert_eq!(picks(&setup, "HSL < 2"), (vec![], vec![0.0]));
+    assert_eq!(offered(&setup), (json!(false), Value::Null));
 }
 
 #[test]
