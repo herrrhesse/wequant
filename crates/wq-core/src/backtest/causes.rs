@@ -51,12 +51,15 @@ impl<'r> Causes<'r> {
         (decisions, picks, exits): (&'r [Decision], &'r [Pick], &'r [Exit]),
         orders: &[&Order],
     ) -> Causes<'r> {
-        let days = orders.iter().filter_map(|order| day_before(&ledger.daily, order));
-        let days: HashSet<usize> = days.map(|day| day.row).collect();
-        let decisions = decisions.iter().filter(|one| days.contains(&one.row));
-        let picks = picks.iter().filter(|one| days.contains(&one.row));
-        let exits = exits.iter().filter(|one| days.contains(&one.row));
-        let held = ledger.positions.iter().filter(|one| days.contains(&one.row));
+        let decided = |order: &&Order| Some((day_before(&ledger.daily, order)?.row, order.col));
+        let cells: HashSet<(usize, usize)> = orders.iter().filter_map(decided).collect();
+        let decisions = decisions.iter().filter(|one| cells.contains(&(one.row, one.col)));
+        let picks = picks.iter().filter(|one| cells.contains(&(one.row, one.col)));
+        let exits = exits.iter().filter(|one| cells.contains(&(one.row, one.col)));
+        let held = ledger
+            .positions
+            .iter()
+            .filter(|one| cells.contains(&(one.row, one.col)));
         Causes {
             days: &ledger.daily,
             decisions: decisions.map(|one| ((one.row, one.col), one)).collect(),

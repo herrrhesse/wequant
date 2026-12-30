@@ -1027,6 +1027,17 @@ pub const ORDER_CAUSES: &[Entry] = &[
     ("unrecorded", "未记录", "这笔订单没有可对应的决策记录，原因未记录"),
 ];
 
+pub const TRADE_EXITS: &[Entry] = &[
+    ("rebalance", "调仓", "调仓时不再入选，全部卖出"),
+    ("stop_loss", "止损", "止损规则卖出"),
+    ("take_profit", "止盈", "止盈规则卖出"),
+    ("trailing_stop", "移动止损", "移动止损规则卖出"),
+    ("max_hold", "持满卖出", "持有满最长天数卖出"),
+    ("sell_formula", "卖出公式", "卖出公式成立后卖出"),
+    ("delisting", "退市处理", "按退市规则处理"),
+    ("unrecorded", "未记录", "没有可对应的决策记录，原因未记录"),
+];
+
 pub const FORMULA_WARNINGS: &[Entry] = &[
     (
         "adjusted_level",
@@ -2004,6 +2015,7 @@ pub fn labels(_: LabelsRequest, _: &Context) -> Answer<Labels> {
         job_stages: templates(JOB_STAGES),
         update_statuses: templates(UPDATE_STATUSES),
         order_causes: templates(ORDER_CAUSES),
+        trade_exits: labelled(TRADE_EXITS),
         day_sources: labelled(DAY_SOURCES),
         scopes,
         pool_items: labelled(POOL_ITEMS),

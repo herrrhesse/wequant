@@ -47,6 +47,8 @@ pub struct Labels {
     pub update_statuses: Vec<TemplateLabel>,
     /// Why an order was placed (OrderRow.cause), filled from its cause_params.
     pub order_causes: Vec<TemplateLabel>,
+    /// What ended a trade (TradeRow.exit).
+    pub trade_exits: Vec<Label>,
     /// Where a scheduled rebalance day comes from (ScheduledDay.source).
     pub day_sources: Vec<Label>,
     /// The scopes a strategy may have, the offered ones first in the order to show; legacy ones last.

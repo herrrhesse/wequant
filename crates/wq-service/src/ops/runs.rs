@@ -1,5 +1,5 @@
-//! runs list | show | report | diff | orders | day | anomalies (wequant/service/runs.py): what the run archive has. And
-//! pin | delete | export | import (changes), and rerun.
+//! runs list | show | report | diff | orders | day | anomalies (wequant/service/runs.py) | trades: what the run archive
+//! has. And pin | delete | export | import (changes), and rerun.
 //!
 //! A run converted from the Python version answers as it does there, except that it cannot be run again: the App does
 //! not have the data it read.
@@ -12,6 +12,7 @@ pub(super) mod orders;
 pub(super) mod report;
 mod rerun;
 mod table;
+mod trades;
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -33,6 +34,7 @@ use self::opened::{Opened, order_counts};
 use self::orders::{Names, positions};
 pub use self::rerun::{again, data_of, runs_rerun};
 pub use self::table::runs_table_export;
+pub use self::trades::runs_trades;
 use crate::Context;
 use crate::error::{closed, usage};
 use crate::library::{self, Library, warning};

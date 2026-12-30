@@ -7,13 +7,15 @@ use serde::{Deserialize, Serialize};
 
 use super::{OrderReason, OrderStatus};
 
-/// A table of a run that a CSV file can have: every order, or what was held at each day's close.
+/// A table of a run that a CSV file can have: every order, what was held at each day's close, or every trade, those
+/// still held last.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
 pub enum RunTable {
     Orders,
     Positions,
+    Trades,
 }
 
 impl RunTable {
@@ -22,6 +24,7 @@ impl RunTable {
         match self {
             RunTable::Orders => "orders",
             RunTable::Positions => "positions",
+            RunTable::Trades => "trades",
         }
     }
 }
