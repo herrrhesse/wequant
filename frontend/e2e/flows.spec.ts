@@ -460,8 +460,8 @@ test("empty pages say what to do next, and their buttons go there", async ({ pag
 test("help: each strategy section explains itself in a small popover from its ?, closed by a click elsewhere or Escape; no one-line summary, no how-to hints; backtest metrics explain themselves on hover", async ({ page }) => {
   await page.goto(`#/strategy?id=${preset}`);
   const buttons = page.locator(".strat-main").getByRole("button", { name: "这是什么" });
-  // 范围, 筛选条件, 排名打分, 交易与仓位, 卖出规则.
-  await expect(buttons).toHaveCount(5);
+  // 范围, 筛选条件, 排名打分, 交易与仓位, 卖出规则, 大盘条件.
+  await expect(buttons).toHaveCount(6);
   await expect(buttons.first()).toHaveText("?");
   const pop = page.getByRole("tooltip");
   await buttons.nth(1).click();

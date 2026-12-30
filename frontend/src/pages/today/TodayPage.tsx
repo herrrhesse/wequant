@@ -13,6 +13,8 @@ import { Problem, ReadFailed } from "../../components/Problem";
 import { useLabels } from "../../labels";
 import { follows, todayShow, type TodayShow } from "../../local";
 import { href } from "../../router";
+import { MarketNote } from "../../components/MarketNote";
+import { stopsBuying } from "../../strategy/market";
 import { cnDate, tx, weekday } from "../../text";
 import { pct, tone } from "../../format";
 import { st } from "../strategy/text";
@@ -191,6 +193,7 @@ function FollowCard({ s, next }: { s: StrategyInfo; next: string | null }) {
       <a className="b big follow-name" href={to}>
         {s.name}
       </a>
+      <MarketNote of={plan.data ?? (plan.isPending && app ? null : picks.data)} next={next ? cnDate(next) : undefined} />
       {plan.data && <Plan id={s.id} screen={plan.data} next={next} />}
       {plan.isPending && app && !picks.isError && <span className="note">{tt.plan.counting}</span>}
       {/* What fails for both is said once, in the picks' place. */}
@@ -200,10 +203,12 @@ function FollowCard({ s, next }: { s: StrategyInfo; next: string | null }) {
       {screen && (
         <div className="row">
           <span className="b">{tt.follow.picked}</span>
+          {/* Nothing of it is bought on the next day. */}
+          {plan.data?.holdings?.rebalance_day === false && picked.length > 0 && <span className="small sub">{tt.follow.forReference}</span>}
           <span className="push small muted">{tt.follow.counts(n("target"), n("backup"))}</span>
         </div>
       )}
-      {screen && picked.length === 0 && <span className="note">{tt.follow.nobody}</span>}
+      {screen && picked.length === 0 && !stopsBuying(screen) && <span className="note">{tt.follow.nobody}</span>}
       {screen && picked.length > 0 && (
         <div className="rows" role="group" aria-label={tt.follow.picked} style={{ gridTemplateColumns: "30px minmax(0, 1fr) 60px 52px" }}>
           <span className="head">{tt.follow.rank}</span>
