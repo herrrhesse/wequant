@@ -324,9 +324,16 @@ export function ImportStep({ ctx, back, result }: { ctx: Ctx; back: () => void; 
           <span className="small ok b" role="status">
             导入完成：{show(result.codes)} 只股票、{show(result.days)} 个交易日（{result.first} 至 {result.last}），数据版本 {result.version_name}。
           </span>
+          {result.problems.length > 0 && (
+            <div className="col tight" aria-label="文件里的问题">
+              {result.problems.map((p) => (
+                <Broken key={p.rule} p={p} />
+              ))}
+            </div>
+          )}
           {result.issues > 0 && (
             <span className="small">
-              有 {show(result.issues)} 处没有导入或标了出来，列在数据页的
+              其中 {show(result.issues)} 处改变了数据，列在数据页的
               <a className="link" href={href.dataChanges()}>
                 “导入时的改动”
               </a>

@@ -71,8 +71,15 @@ test("own files are checked, imported and used: picks and a backtest from them",
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await expect(page).toHaveURL(/id=/);
   await page.getByRole("link", { name: "回测", exact: true }).last().click();
+  // No index quotes in the files: no benchmark unless there is one to pick.
+  await expect(page.getByLabel("基准")).toHaveValue("");
+  await expect(page.getByLabel("基准").getByRole("option", { name: "沪深 300（没有行情）" })).toBeDisabled();
   await page.getByRole("button", { name: "开始回测" }).click();
   await expect(page.getByRole("region", { name: "回测结果" })).toContainText(`${days[0]} 至 ${days[DAYS - 1]}`, { timeout: 60_000 });
+  // Nothing earlier can be joined to the user's own files: said in place of the button.
+  await page.getByRole("link", { name: "数据", exact: true }).click();
+  await expect(page.getByRole("note", { name: "补齐历史停在这里" })).toContainText("不能补更早的历史");
+  await expect(page.getByRole("button", { name: /^补齐更早的历史/ })).toHaveCount(0);
 });
 
 test("a file without a column that is needed is not imported: which one, said; mended and checked again it can be", async ({ page, own }) => {

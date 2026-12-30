@@ -8,7 +8,7 @@ import { useCall, useCallMutation } from "../../api/client";
 import { size } from "../../api/files";
 import { useFolderCheck } from "../../api/folders";
 import { current, finished, useJobs, useJustEnded, useOwnJob } from "../../api/jobs";
-import type { BackfillFloor, DataScope, ExtendEstimate, ExtendResult, JobInfo } from "../../api/types.gen";
+import type { BackfillFloor, DataScope, DataStatus, ExtendEstimate, ExtendResult, JobInfo } from "../../api/types.gen";
 import { historyStop, stopNote, stopYear } from "../../components/history";
 import { useScopes } from "../../components/IndexSeg";
 import { about, fillYears, JobBar } from "../../components/JobBar";
@@ -120,10 +120,13 @@ export function ScopeCard({ first, open, show: shown }: { first: string | null; 
       )}
       {job?.state === "succeeded" && !choosing && <Widened id={job.id} whole={!wider} />}
       {job?.state === "failed" && !whole && <JobProblem job={job} />}
-      <History first={scope?.first_date ?? first} floor={scope?.backfill_floor ?? null} floors={scope?.member_floors ?? []} done={!!scope?.no_earlier} />
+      <History first={scope?.first_date ?? first} floor={scope?.backfill_floor ?? null} floors={scope?.member_floors ?? []} done={!!scope?.no_earlier} own={isOwn(status.data)} />
     </section>
   );
 }
+
+/** The data began with the user's own files; every later version says so too. */
+const isOwn = (status?: DataStatus) => typeof (status?.meta.source as { own_until?: unknown } | null | undefined)?.own_until === "string";
 
 /** What a widening that is done came to, with the backend's words for what it has to say besides (stocks it has no data
  * of, say). One that brought no days is not said to have changed the data: there was nothing to fetch, or the data only took
@@ -239,14 +242,21 @@ function Extend({ home, since, busy, error, onStart, onCancel }: { home: string 
 }
 
 /** The earlier history (back to 2000) filling in behind: its progress and pause, or a button to start or carry on; where
- * an index's member list ends, the backend's reason instead. done: the backend knows that nothing is earlier. */
-function History({ first, floor, floors, done }: { first: string | null; floor: BackfillFloor | null; floors: BackfillFloor[]; done: boolean }) {
+ * an index's member list ends, the backend's reason instead. done: the backend knows that nothing is earlier; own: the
+ * data began with the user's own files, which nothing earlier can be joined to. */
+function History({ first, floor, floors, done, own }: { first: string | null; floor: BackfillFloor | null; floors: BackfillFloor[]; done: boolean; own: boolean }) {
   const L = useLabels();
   const { here, mine } = useJobs();
   const [started, setStarted] = useState<JobInfo | null>(null);
   const job = useOwnJob(started, goingOrStopped(mine, "data_backfill"), here);
   const begin = useCallMutation("jobs_start", ["jobs_list"]);
   const active = !!job && !finished(job);
+  if (own && !active)
+    return (
+      <span className="small sub" role="note" aria-label="补齐历史停在这里">
+        数据从 {first} 开始。这份数据是导入的，不能补更早的历史；想要更早的，请把更早的日线也放进文件里，重新导入到一个空的文件夹。
+      </span>
+    );
   // Data downloaded by index goes back to its member lists only: said before the button is pressed.
   const stop = historyStop(floors);
   const back = stopYear(stop);

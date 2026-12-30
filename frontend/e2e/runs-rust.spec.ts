@@ -72,7 +72,7 @@ test("the records are listed, the newest first, open with their numbers, and one
   for (const [i, start] of [...STARTS].reverse().entries()) {
     const cells = rows(page).nth(i).locator("td");
     await expect(cells.nth(1)).toContainText(NAME);
-    await expect(cells.nth(2)).toHaveText(`${start} 至 ${END}`);
+    await expect(cells.nth(2)).toHaveText(`${start} 至 ${END} · 100 万`);
     await expect(cells.nth(3)).toHaveText(/^[+-]\d+\.\d%$/);
     await expect(cells.nth(6)).toHaveText("20251231.1");
   }
