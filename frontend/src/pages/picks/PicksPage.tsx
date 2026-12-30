@@ -26,7 +26,7 @@ import { tx } from "../../text";
 import { useUi } from "../../ui";
 import { stepName } from "../strategy/Preview";
 import { st } from "../strategy/text";
-import { sellIsDefault, sellOf } from "../../strategy/formula";
+import { picksByHoldings } from "../../strategy/held";
 import { Holdings } from "./Holdings";
 import { PeriodTag } from "../../components/PeriodTag";
 import { MiniK } from "./MiniK";
@@ -87,8 +87,8 @@ export function PicksPage({ route }: { route: PicksRoute }) {
   // A draft not complete yet is not sent (the backend would refuse it): the page says what is missing instead.
   const gap = d ? draftGap(variant ? { ...d, spec: variant, errors: undefined } : d) : null;
   const subject = gap ? null : variant || d ? (spec ? { strategy: spec } : null) : id ? { saved: { id, n: route.n } } : null;
-  // A strategy with sell rules needs holdings to say what to sell today: the backend simulates them (S4.2).
-  const simulate = !!spec && !sellIsDefault(sellOf(spec));
+  // Where the picks depend on what is held, the backend simulates the holdings (S4.2), which also says what to sell.
+  const simulate = !!spec && picksByHoldings(spec);
   const request = subject ? { ...subject, date: route.date, ...(simulate ? { simulate: { start: null } } : {}) } : null;
   const screen = useCall("screen", request, { placeholderData: keepPreviousData });
   const save = useCallMutation("strategy_save", ["strategy_list"]);

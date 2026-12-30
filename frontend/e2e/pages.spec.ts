@@ -68,7 +68,7 @@ test.describe("今日", () => {
     await expect(region(page, `今日-读取-${STAMP}`).locator("a.line").first()).toBeVisible();
     await expect(region(page, "指数行情").locator(".index-row").first()).toBeVisible();
     // With a list to show, its day and how to add one.
-    await expect(region(page, "我关注的策略").locator(".card-head")).toContainText("收盘后的入选名单");
+    await expect(region(page, "我关注的策略").locator(".card-head")).toContainText("收盘算");
     await expect(page.getByText("正在读取…")).toHaveCount(0);
   });
 
@@ -114,7 +114,7 @@ test.describe("今日", () => {
     await page.goto("#/");
     const followed = region(page, "我关注的策略");
     await expect(followed.locator(".empty")).toContainText("还没有关注的策略");
-    await expect(followed.locator(".card-head")).not.toContainText("收盘后的入选名单");
+    await expect(followed.locator(".card-head")).not.toContainText("收盘算");
     await expect(region(page, "最近的回测").locator("a.line").first()).toBeVisible();
     await expect(region(page, "指数行情")).toContainText("本地数据里没有 沪深 300、中证 500 的行情");
     await expect(region(page, "指数行情").locator(".index-row")).toHaveCount(0);
@@ -134,6 +134,84 @@ test.describe("今日", () => {
     await choose.getByRole("button", { name: "完成" }).click();
     await followed.getByRole("link", { name: "去策略页" }).click();
     await expect(page).toHaveURL(/#\/strategy$/);
+  });
+
+  type Told = { date: string; rows: { code: string; role: string }[]; holdings: { rebalance_day: boolean; rows: { code: string; action: string; cause: string | null }[] } };
+  const told = async (request: APIRequestContext, id: string) => (await (await request.post("api/screen", { data: { saved: { id }, simulate: { start: null } } })).json()) as Told;
+  const TITLE = /要做什么$/;
+  const codes = (page: Page, name: string, kind: string) => region(page, name).getByRole("group", { name: TITLE }).getByRole("group", { name: kind, exact: true }).locator("a.line");
+
+  test("今日 下一个交易日要做什么: on a rebalance day what is sold and why, what is bought and the rest kept; on another day only what the rules sell; said to be simulated", async ({ page, request }) => {
+    const [daily, ruled, idle] = [`今日-每天-${STAMP}`, `今日-规则-${STAMP}`, `今日-不动-${STAMP}`];
+    const week = { period: "week" }; // its last day is in the middle of one
+    const ids = [await save(request, daily, { period: "day", top_n: 15 }), await save(request, ruled, { ...week, sell: { max_hold_days: 3 } }), await save(request, idle, week)];
+    await follow(page, ids);
+    const [a, b, c] = [await told(request, ids[0]!), await told(request, ids[1]!), await told(request, ids[2]!)];
+    // What the made-up market has to give for the test to say something.
+    expect([a.holdings.rebalance_day, b.holdings.rebalance_day, c.holdings.rebalance_day]).toEqual([true, false, false]);
+    const n = (t: Told, action: string) => t.holdings.rows.filter((x) => x.action === action).length;
+    expect([n(a, "sell") > 0, n(a, "keep") > 0, n(b, "sell") > 0, n(c, "sell")]).toEqual([true, true, true, 0]);
+    await page.goto("#/");
+    const held = a.holdings.rows.map((x) => x.code);
+    const sells = a.holdings.rows.filter((x) => x.action === "sell").map((x) => x.code);
+    const buys = a.rows.filter((x) => x.role === "target" && !held.includes(x.code)).map((x) => x.code);
+    const plan = (name: string) => region(page, name).getByRole("group", { name: TITLE });
+    await expect(plan(daily).getByText("调仓日", { exact: true })).toBeVisible();
+    await expect(plan(daily)).toContainText("按模拟持仓");
+    await expect(plan(daily)).toContainText("不是你的实际持仓");
+    const shown = async (name: string, kind: string) => (await codes(page, name, kind).locator(".stock-ref").allInnerTexts()).map((t) => /\d{6}\.\w\w/.exec(t)![0]);
+    expect(await shown(daily, "卖出")).toEqual(sells);
+    expect(await shown(daily, "买入")).toEqual(buys);
+    await expect(codes(page, daily, "卖出").first()).toContainText("调仓时不再入选");
+    await plan(daily).getByRole("button", { name: `继续持有 ${held.length - sells.length} 只` }).click();
+    await expect(codes(page, daily, "继续持有")).toHaveCount(Math.min(10, held.length - sells.length));
+    // Not a rebalance day: nothing is bought, whatever the picks are, and only the rule sells.
+    await expect(plan(ruled).getByRole("status")).toHaveText(`卖出 ${n(b, "sell")} 只`);
+    await expect(codes(page, ruled, "卖出").first()).toContainText("已持有");
+    await expect(codes(page, ruled, "买入")).toHaveCount(0);
+    await expect(plan(idle).getByText("不是调仓日", { exact: true })).toBeVisible();
+    await expect(plan(idle).getByRole("status")).toHaveText(/^不用买卖/);
+    await expect(plan(idle)).toContainText("下一个调仓日是");
+  });
+
+  test("今日 下一个交易日要做什么: the picks stand before it is worked out; one that fails is said in its own card, over its picks; a day that is not the latest is named", async ({ page, request }) => {
+    const [good, bad] = [`今日-算得出-${STAMP}`, `今日-算不出-${STAMP}`];
+    const ids = [await save(request, good), await save(request, bad)];
+    await follow(page, ids);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    await page.route("**/api/screen", async (route) => {
+      const asked = route.request().postDataJSON() as { saved: { id: string }; simulate?: object };
+      if (!asked.simulate) return route.fallback();
+      await gate;
+      return asked.saved.id === ids[1] ? fail(route) : route.fallback();
+    });
+    await page.route("**/api/data_status", async (route) => route.fulfill({ json: { ...(await (await route.fetch()).json()), update_due: true } }));
+    await page.goto("#/");
+    for (const name of [good, bad]) {
+      await expect(region(page, name).locator("a.line").first()).toBeVisible();
+      await expect(region(page, name).getByText("正在算要买卖哪些…")).toBeVisible();
+    }
+    await expect(page.getByRole("note", { name: "我关注的策略" })).toContainText("不是最新的");
+    release();
+    await expect(region(page, good).getByRole("group", { name: TITLE })).toBeVisible();
+    await expect(region(page, good).getByRole("alert")).toHaveCount(0);
+    await expect(region(page, bad).getByRole("alert")).toBeVisible();
+    await expect(region(page, bad).locator("a.line").first()).toBeVisible();
+    await expect(page.getByText("正在算要买卖哪些…")).toHaveCount(0);
+  });
+
+  test("今日 on the Python version, which does not say whether a day is a rebalance day: the picks alone, and no simulation is asked for", async ({ page, request }) => {
+    await asPython(page);
+    const name = `今日-网页版-${STAMP}`;
+    await follow(page, [await save(request, name)]);
+    const simulated: boolean[] = [];
+    page.on("request", (r) => void (r.url().endsWith("/api/screen") && simulated.push("simulate" in (r.postDataJSON() as object))));
+    await page.goto("#/");
+    await expect(region(page, name).locator("a.line").first()).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await expect(region(page, name)).not.toContainText("要做什么");
+    expect(simulated).toEqual([false]);
   });
 
   test("今日 data problems waiting: the block counts them, names each by its kind, and each row and 去数据页处理 open the data page there; 自定义 hides it", async ({ page }) => {

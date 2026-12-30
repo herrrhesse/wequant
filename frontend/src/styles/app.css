@@ -150,6 +150,13 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .follow-card a.line:hover .stock-ref b, .follow-card a.line:focus-visible .stock-ref b { color: var(--acc); }
 a.line:focus-visible { background: var(--soft2); outline: 2px solid var(--acc); outline-offset: -2px; }
 .line.compact { min-height: 28px; border-top: 0; }
+.plan { display: flex; flex-direction: column; gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.plan-sum { font-size: 15px; font-weight: 700; }
+.plan-rows { grid-template-columns: max-content minmax(0, 1fr) max-content; }
+.plan-fold { border: 0; background: none; padding: 2px 0; text-align: left; justify-self: start; align-self: flex-start; grid-column: 1 / -1; }
+.role.plan-buy { background: var(--acc-t); color: var(--acc); }
+.role.plan-sell { background: var(--ink); color: var(--card); }
+.role.plan-keep { background: var(--chip); color: var(--muted); }
 .tag.acc { background: var(--acc-t); color: var(--acc); font-size: 12px; padding: 2px 9px; border-radius: 8px; }
 .pop-row { min-height: 32px; }
 
