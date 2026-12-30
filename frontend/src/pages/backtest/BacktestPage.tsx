@@ -4,6 +4,7 @@
 // and the run records at the bottom.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { commandOf, modelDefaults, useCall, useCallMutation } from "../../api/client";
+import { useAppBackend } from "../../api/app";
 import { useIndexQuotes } from "../../api/indexQuotes";
 import { Command } from "../../components/Command";
 import { INDEX_CHOICES, indexName } from "../../components/IndexSeg";
@@ -29,6 +30,7 @@ import { useUi } from "../../ui";
 import { ResultView } from "./ResultView";
 import { Compare, RunList, type NameOf } from "./RunList";
 import { failure } from "./shared";
+import { SweepCard, SweepForm, useTried, type Tried } from "./Sweep";
 
 type BacktestRoute = Extract<Route, { page: "backtest" }>;
 const DRAFT_NAME = "策略页的草稿";
@@ -40,7 +42,9 @@ export function BacktestPage({ route }: { route: BacktestRoute }) {
   const names = useMemo(() => strategyNames(list.data), [list.data]);
   const nameOf: NameOf = (r) => runName(r.saved_as, names);
   // The job started here last; again: with the settings of the run shown, not from the form.
-  const [started, setStarted] = useState<{ id: number; again: boolean } | null>(null);
+  const [started, setStarted] = useState<{ id: number; again: boolean; use?: string | null } | null>(null);
+  const app = useAppBackend();
+  const [tried, setTried, trying] = useTried();
   // A run was just ticked in the list, far below the comparison, which then comes into view.
   const ticked = useRef(false);
   // The draft's content hash tells which runs were made from it (runs record the hash of what they ran).
@@ -66,8 +70,9 @@ export function BacktestPage({ route }: { route: BacktestRoute }) {
   return (
     <main className="page">
       <StatusBar />
-      <NewBacktest use={route.use} chosen={chosen ?? ""} onChoose={choose} onStarted={(id) => setStarted({ id, again: false })} />
-      <Running started={started?.id ?? null} again={started?.again ? started.id : null} names={names} />
+      <NewBacktest use={route.use} chosen={chosen ?? ""} onChoose={choose} onStarted={(id) => setStarted({ id, again: false })} sweep={app ? { busy: trying, onStarted: setTried } : null} />
+      <Running started={started?.id ?? null} again={started?.again ? started.id : null} use={started?.use ?? null} names={names} />
+      {app && tried && <SweepCard key={tried.job} tried={tried} onClose={() => setTried(null)} onRun={(id, use) => setStarted({ id, again: true, use })} />}
       {runs.isError && <Problem error={runs.error} />}
       {route.cmp.length >= 2 && <Compare ids={route.cmp} nameOf={nameOf} ticked={ticked} />}
       {id && <ResultView key={id} id={id} day={route.day} nameOf={nameOf} onAgain={(job) => setStarted({ id: job, again: true })} />}
@@ -91,7 +96,16 @@ export function BacktestPage({ route }: { route: BacktestRoute }) {
   );
 }
 
-function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null; chosen: string; onChoose: (key: string) => void; onStarted: (id: number) => void }) {
+interface NewProps {
+  use: string | null;
+  chosen: string;
+  onChoose: (key: string) => void;
+  onStarted: (id: number) => void;
+  /** 试几组参数, the App's alone. */
+  sweep: { busy: boolean; onStarted: (tried: Tried) => void } | null;
+}
+
+function NewBacktest({ use, chosen, onChoose, onStarted, sweep }: NewProps) {
   const ui = useUi();
   const defaults = modelDefaults("BacktestRequest");
   const list = useCall("strategy_list", EVERY);
@@ -112,6 +126,7 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
   const [execution, setExecution] = useState<ExecutionSpec>({ ...(defaults.execution as ExecutionSpec) });
   const [data] = useState<DataSpec>({ ...(defaults.data as DataSpec) });
   const [adv, setAdv] = useState(false);
+  const [several, setSeveral] = useState(false);
   const begin = useCallMutation("jobs_start", ["jobs_list"]);
   const box = useRef<HTMLElement>(null);
   const go = useRef<HTMLButtonElement>(null);
@@ -210,6 +225,11 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
         >
           开始回测
         </button>
+        {sweep && (
+          <button type="button" className="btn soft" aria-expanded={several} disabled={!request} onClick={() => setSeveral(!several)}>
+            试几组参数
+          </button>
+        )}
       </div>
       {outside && (
         <span className="small sub" role="note" aria-label="数据的日期">
@@ -263,6 +283,17 @@ function NewBacktest({ use, chosen, onChoose, onStarted }: { use: string | null;
           </label>
         </div>
       )}
+      {sweep && several && (
+        <SweepForm
+          key={chosen}
+          request={request}
+          id={chosen === DRAFT_KEY ? (draft?.id ?? null) : chosen}
+          use={chosen === DRAFT_KEY ? "draft" : chosen}
+          name={chosen === DRAFT_KEY ? (draft?.name ?? DRAFT_NAME) : (active.find((s) => s.id === chosen)?.name ?? archivedIn?.name ?? "")}
+          busy={sweep.busy}
+          onStarted={sweep.onStarted}
+        />
+      )}
       {begin.isError && <Problem error={begin.error} />}
       <ReadFailed of={[list, calendar]} />
       {ui.dev && command && (
@@ -282,8 +313,9 @@ function jobName(job: JobInfo, names: Map<string, string>, draft: boolean): stri
 }
 
 /** The backtest job in progress (or just ended): progress, time used and cancel; when it succeeds, its result opens, or
- * its strategy's latest run when what the job answered does not read. again: the job that repeats a run's settings. */
-function Running({ started, again, names }: { started: number | null; again: number | null; names: Map<string, string> }) {
+ * its strategy's latest run when what the job answered does not read. again: the job that repeats a run's settings,
+ * or runs one of the groups tried (use: of this saved strategy, which stays the chosen one). */
+function Running({ started, again, use: from, names }: { started: number | null; again: number | null; use: string | null; names: Map<string, string> }) {
   const L = useLabels();
   const { here, mine, elsewhere } = useJobs();
   const live = current(mine.filter((j) => j.kind === "backtest"));
@@ -302,7 +334,7 @@ function Running({ started, again, names }: { started: number | null; again: num
     const out = result.data;
     if (!job || opened.current === job.id || !(result.isError || (out && "run_id" in out))) return;
     opened.current = job.id;
-    const use = (job.request as { saved?: { id?: string } }).saved?.id ?? (job.id === again ? null : "draft");
+    const use = (job.request as { saved?: { id?: string } }).saved?.id ?? (job.id === again ? from : "draft");
     location.hash = href.backtest(out && "run_id" in out ? { run: out.run_id, use } : { use });
   }, [result.data, result.isError, job, again]);
   // It was started far down the page.

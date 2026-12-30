@@ -204,7 +204,7 @@ export function useClosed(): [(update: JobInfo) => boolean, (update: JobInfo) =>
 /** The jobs known to have ended; null: none listed yet. Only useReadAgain's effect goes by it. */
 let ended: ReadonlySet<number> | null = null;
 
-const LEAVES_DATA: JobInfo["kind"][] = ["backtest", "runs_rerun"];
+const LEAVES_DATA: JobInfo["kind"][] = ["backtest", "backtest_sweep", "runs_rerun"];
 
 /** When a job of the data folder in use has ended, in any way, every page reads the data again: each part it committed is
  * a new data version. From the list, which is read again whenever a job followed ends and on every page: so it is

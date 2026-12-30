@@ -9,12 +9,14 @@ import { named } from "../../runs/compare";
 
 const r = t.runs;
 
-/** Why a job failed, in words a user reads: the error's Chinese labels, else the stage sentence; "" for neither. */
-export function failure(L: LabelBook, job: JobInfo): string {
-  const e = job.error as ErrorBody | null;
+/** An error in words a user reads, its Chinese labels; "" where it has none. */
+export function errorWords(L: LabelBook, e: ErrorBody | null): string {
   const details = (e?.detail ?? []).map((d) => L.detail(d)).filter(Boolean);
-  return details.join("；") || (e && L.help("exits", e.name)) || L.stage(job.stage, job.params);
+  return details.join("；") || (e && L.help("exits", e.name)) || "";
 }
+
+/** Why a job failed: its error in words, else the stage sentence. */
+export const failure = (L: LabelBook, job: JobInfo): string => errorWords(L, job.error as ErrorBody | null) || L.stage(job.stage, job.params);
 
 /** What the desktop app marks a run with, beside its name: from the Python version, by rules changed since. */
 export function RunMarks({ run }: { run: Pick<RunRow, "from_python" | "outdated"> }) {
