@@ -2804,7 +2804,7 @@ test("compare: two ticked runs are lettered in the order ticked, the chart names
   const named = async (row: Locator) =>
     `${await row.locator("td").nth(1).evaluate((td) => td.firstChild?.textContent ?? "")} · ${(await row.locator("td").nth(7).innerText()).trim()}`;
   await expect(cmp.getByRole("img", { name: /^叠加净值：/ })).toHaveAttribute("aria-label", `叠加净值：A · ${await named(rowA)}；B · ${await named(rowB)}`);
-  await expect(cmp.locator("table").first().locator("thead th")).toHaveText(["指标", "A", "B"]);
+  await expect(cmp.locator("table").last().locator("thead th")).toHaveText(["指标", "A", "B"]);
   // The same strategy and settings but the range (and the cash): those alone, by the form's names.
   await expect(cmp.getByRole("region", { name: "设置不同" }).locator("tbody tr")).toHaveText(["区间2024-01-03 至 2024-11-292024-02-01 至 2024-11-29", "初始资金1,000,000 元2,000,000 元"]);
   await expect(cmp.getByRole("region", { name: "策略不同" })).toHaveCount(0);
