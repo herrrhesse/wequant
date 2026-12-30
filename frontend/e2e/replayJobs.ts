@@ -14,6 +14,9 @@ export interface Job {
   position?: number | null;
   request?: object;
   error?: object | null;
+  /** Why it waits for BaoStock or was stopped by it, and what there is all the same: the desktop app's. */
+  source?: { kind: string; number: string | null; next_at: string | null; until: string | null; tries: number; missing?: object };
+  kept?: { stocks: number | null; of: number | null; first_day: string | null; last_day: string | null };
   ended_at?: string | null;
 }
 const info = (j?: Job) => ({
@@ -30,7 +33,7 @@ export const another = { status: 422, json: refusal(2, "USAGE", "no_job_queue", 
 
 /** Answers the job operations from these jobs, which a test changes as it goes; started: what jobs_start answers. */
 export async function replay(page: Page, jobs: Job[], started?: (body: { kind: string; request: object }) => Job) {
-  const asked = { cancelled: [] as number[], started: [] as { kind: string; request: object }[] };
+  const asked = { cancelled: [] as number[], tried: [] as number[], started: [] as { kind: string; request: object }[] };
   const of = (id: number) => info(jobs.find((j) => j.id === id)!);
   await page.route("**/api/jobs_list", (r) => r.fulfill({ json: { jobs: jobs.map(info) } }));
   await page.route("**/api/jobs_show", (r) => r.fulfill({ json: of(r.request().postDataJSON().id) }));
@@ -42,6 +45,11 @@ export async function replay(page: Page, jobs: Job[], started?: (body: { kind: s
     const { id } = r.request().postDataJSON() as { id: number };
     asked.cancelled.push(id);
     Object.assign(jobs.find((j) => j.id === id)!, { state: "cancelled", position: null });
+    return r.fulfill({ json: of(id) });
+  });
+  await page.route("**/api/jobs_try_now", (r) => {
+    const { id } = r.request().postDataJSON() as { id: number };
+    asked.tried.push(id);
     return r.fulfill({ json: of(id) });
   });
   await page.route("**/api/jobs_start", (r) => {

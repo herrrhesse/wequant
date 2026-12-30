@@ -1,8 +1,9 @@
 // A background job's progress as one block: what it is, its stage in the backend's words, a bar and the percentage,
-// with the buttons the caller puts under it (pause, cancel, back).
+// with the buttons the caller puts under it (pause, cancel, back). While the job waits for BaoStock: why, and until when.
 import type { ReactNode } from "react";
 import type { JobInfo } from "../api/types.gen";
 import { useLabels } from "../labels";
+import { TryNow, Waits } from "./SourceTrouble";
 
 /** A duration as people say it: 不到 1 分钟, 约 40 分钟, 约 2.5 小时. */
 export function about(seconds: number): string {
@@ -30,10 +31,15 @@ export function JobBar({ job, label, children }: { job: JobInfo; label: string; 
         <span style={{ width: `${pct}%` }} />
       </span>
       <span className="small sub">
-        {L.stage(job.stage, job.params) || job.text}
-        {job.eta_seconds != null && job.eta_seconds > 0 ? `，预计还要${about(job.eta_seconds)}` : ""}
+        {job.source ? <Waits job={job} /> : L.stage(job.stage, job.params) || job.text}
+        {!job.source && job.eta_seconds != null && job.eta_seconds > 0 ? `，预计还要${about(job.eta_seconds)}` : ""}
       </span>
-      {children && <div className="row">{children}</div>}
+      {(children || job.source) && (
+        <div className="row">
+          <TryNow key={job.id} job={job} className="btn sm" />
+          {children}
+        </div>
+      )}
     </div>
   );
 }

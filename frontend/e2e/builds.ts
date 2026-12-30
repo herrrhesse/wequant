@@ -21,6 +21,10 @@ interface Apps {
    * of, one of the last five it trades on, today when not given. holdAt: an App waits for that day's prices, and for all
    * it asks next, until what this resolves to is called. */
   another: (until?: string, holdAt?: string) => Promise<() => void>;
+  /** What is opened from then on asks the stand-in over a line that can be cut and mended. */
+  breakable: () => Promise<{ cut: () => void; mend: () => void }>;
+  /** Another one in its place, which answers its n-th request and every one after it with this error code. */
+  refusing: (code: string, from: number) => Promise<void>;
 }
 /** source: whether this wq is told of the stand-in; without, it is told of no server at all. stocks: how many the market
  * has, a third of them in each index: so many that a job can be stopped halfway. */
@@ -44,13 +48,19 @@ export const test = base.extend<{ source: boolean; stocks: number; apps: Apps }>
       line = holdAt ? await heldLine(market.address, "query_daily_history_k_AStock", holdAt) : null;
       return () => line?.go();
     };
+    const breakable = async () => (line = await heldLine(market.address));
+    const refusing = async (code: string, from: number) => {
+      await cutOff();
+      line = null;
+      market = await standIn("--stocks", `${stocks}`, "--refuse", code, "--from", `${from}`);
+    };
     const opened: Awaited<ReturnType<typeof openApp>>[] = [];
     const open = async (home = data) => {
       const app = await openApp(own, { home: opened.length ? undefined : home, source: source ? (line ?? market).address : null });
       opened.push(app);
       return app;
     };
-    await use({ own, data, fresh, open, cutOff, another });
+    await use({ own, data, fresh, open, cutOff, another, breakable, refusing });
     await page.goto("about:blank"); // what it still asks for would be refused once the App is closed, and Chrome logs that
     for (const app of opened) await app.close();
     await cutOff();

@@ -76,7 +76,7 @@ test("BaoStock cannot be reached: the update waits, says why and when it tries a
   await app.cutOff();
   await page.goto("#/");
   await button(page).click();
-  await expect(going(page)).toContainText("连不上 BaoStock 的服务器，1 分钟后再试；已经下载的不会丢");
+  await expect(going(page)).toContainText(/连不上 BaoStock 的服务器。(明天 )?\d\d:\d\d 再试，最晚试到/);
   await bar(page).getByRole("button", { name: "取消" }).click();
   await expect(going(page)).toHaveCount(0);
   await expect(bar(page)).not.toContainText("更新失败");

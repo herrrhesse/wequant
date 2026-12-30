@@ -14,7 +14,8 @@ import { show } from "../../format";
 import { useLabels } from "../../labels";
 import { href } from "../../router";
 import { BARS_EXAMPLE, SECURITIES_EXAMPLE } from "./examples";
-import { type Ctx, JobFailure } from "./SetupPage";
+import type { Ctx } from "./SetupPage";
+import { StoppedCard } from "../../components/SourceTrouble";
 
 const CHOOSE = "选择要导入的 CSV 文件";
 /** So many names are listed; of more, how many there are. */
@@ -343,7 +344,7 @@ export function ImportStep({ ctx, back, result }: { ctx: Ctx; back: () => void; 
         </>
       )}
       {job?.state === "cancelled" && <span className="small">已停止导入，没有写入任何数据。</span>}
-      {job?.state === "failed" && <JobFailure job={job} />}
+      {job?.state === "failed" && <StoppedCard job={job} head="没有完成" />}
       <div className="row">
         {job?.state !== "succeeded" && (
           <button type="button" className="btn soft" onClick={running ? ctx.stop : back}>

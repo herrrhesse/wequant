@@ -38,14 +38,17 @@ export async function standIn(...args: string[]) {
 }
 
 /** A line to the stand-in, to open the App with in its place: what the App asks once it says all of `words` gets no
- * further, nor what it asks after that, until go. */
+ * further, nor what it asks after that, until go; without words nothing is held. cut: whatever is open breaks off and no
+ * one gets through any more, until mend. */
 export async function heldLine(source: string, ...words: string[]) {
   const [host, port] = source.split(":") as [string, string];
   const open = new Set<Socket>();
   const kept: (() => void)[] = [];
   let held = false;
   let free = false;
+  let whole = true;
   const server = createServer((app) => {
+    if (!whole) return app.destroy();
     const market = connect(Number(port), host);
     for (const [one, other] of [[app, market], [market, app]] as const) {
       open.add(one);
@@ -54,7 +57,7 @@ export async function heldLine(source: string, ...words: string[]) {
     }
     market.on("data", (answer) => app.write(answer));
     app.on("data", (question) => {
-      held ||= !free && words.every((word) => question.includes(word));
+      held ||= !free && words.length > 0 && words.every((word) => question.includes(word));
       if (held) kept.push(() => market.writable && market.write(question));
       else market.write(question);
     });
@@ -66,6 +69,13 @@ export async function heldLine(source: string, ...words: string[]) {
       held = false;
       free = true;
       for (const send of kept.splice(0)) send();
+    },
+    cut: () => {
+      whole = false;
+      for (const socket of open) socket.destroy();
+    },
+    mend: () => {
+      whole = true;
     },
     end: () => {
       for (const socket of open) socket.destroy();
