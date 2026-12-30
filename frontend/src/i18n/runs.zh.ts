@@ -1,5 +1,6 @@
 // Chinese text of the screen (选股) and backtest (回测) pages.
 import type { ExecutionSpec } from "../api/types.gen";
+import { show } from "../format.ts";
 import type { OverLimit } from "../runs/limit";
 import type { NoRerun } from "../runs/records";
 
@@ -111,7 +112,7 @@ export const runs = {
     benchmark: "基准指数",
     noBenchmark: "留空表示不设基准",
     excludeSuspicious: "可疑级别的数据也剔除（仅剔除当天时）",
-    note: "默认值来自后端的请求模型；日期留空表示数据的第一天和最后一天。回测按真实数据同步计算，结果存档后打开运行详情。",
+    note: "默认值来自后端的请求模型；日期留空表示数据的第一天和最后一天。回测按真实数据同步计算，结果存成回测记录后打开。",
     run: "开始回测",
     running: (s: number) => `回测中 ${s} 秒`,
   },
@@ -184,7 +185,7 @@ export const runs = {
   periodMdd: "期内回撤",
   monthHeat: "月度收益",
   orders: "订单",
-  ordersCounts: (total: number, filled: number, partial: number, rejected: number) => `共 ${total} 单：成交 ${filled}，部分成交 ${partial}，被拒 ${rejected}`,
+  ordersCounts: (total: number, filled: number, partial: number, rejected: number) => `共 ${show(total)} 单：成交 ${show(filled)}，部分成交 ${show(partial)}，被拒 ${show(rejected)}`,
   rejectedBy: "被拒原因",
   forced: "退市强制处理（不计入上面的数）",
   noForced: "没有",
@@ -216,13 +217,13 @@ export const runs = {
   offDay: "这天不是这次回测的交易日",
   dayBefore: (d: string) => `前一个交易日 ${d}`,
   dayAfter: (d: string) => `后一个交易日 ${d}`,
-  ordersPage: (a: number, b: number, total: number) => `第 ${a}–${b} 条，共 ${total} 条`,
+  ordersPage: (a: number, b: number, total: number) => `第 ${show(a)}–${show(b)} 条，共 ${show(total)} 条`,
   ordersPager: "订单分页",
   requestedHelp: "按目标金额算出来的股数。买入按一手的整数倍成交，所以会比它少一点。",
   /** The reason is picked out of the page shown (runs orders filters by status, not by reason): said so, with the
    * reason's count over the whole run from the run's own summary. */
   ordersPageReason: (a: number, b: number, total: number, n: number, reason: string, all: number) =>
-    a === 1 && b >= total ? `原因是“${reason}”的 ${n} 条` : `第 ${a}–${b} 条（共 ${total} 条）里原因是“${reason}”的有 ${n} 条；这个原因一共 ${all} 条，分在各页，翻页查看`,
+    a === 1 && b >= total ? `原因是“${reason}”的 ${show(n)} 条` : `第 ${show(a)}–${show(b)} 条（共 ${show(total)} 条）里原因是“${reason}”的有 ${show(n)} 条；这个原因一共 ${show(all)} 条，分在各页，翻页查看`,
   prevPage: "上一页",
   nextPage: "下一页",
   rerunButton: "重跑核对",
@@ -241,7 +242,7 @@ export const runs = {
   dcols2: { code: "代码", role: "角色", rank: "名次", score: "综合分", weight: "目标权重", held: "持有中", action: "动作", sell: "卖出原因" },
   actions: { buy: "买入", keep: "继续持有", sell: "卖出", wait: "等待", none: "—" } as Record<string, string>,
   /** A target can be without a score too: a sell rule still keeps it. */
-  scoreNone: "“—”表示没有分数：不在入选名单里的持仓，存档只保留名次；按卖出规则留着的股票，当天可能算不出分数。",
+  scoreNone: "“—”表示没有分数：不在入选名单里的持仓，回测记录只保留名次；按卖出规则留着的股票，当天可能算不出分数。",
   /** 角色 of a holding that is neither a target nor a backup: with a rank or without one. */
   notPicked: "有分未入选",
   notScored: "没有分数",
@@ -287,7 +288,7 @@ export const runs = {
   report: "报告",
   reportShow: "查看报告",
   reportHide: "收起报告",
-  reportNote: "后端由存档生成的 Markdown 原文（runs report），原样显示",
+  reportNote: "后端由回测记录生成的 Markdown 原文（runs report），原样显示",
   copy: "复制",
   copied: "已复制",
   noReport: "没有报告",

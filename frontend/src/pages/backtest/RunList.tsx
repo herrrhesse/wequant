@@ -80,7 +80,7 @@ export function RunList({ runs, selected, cmp, use, useOf, names, onTick }: { ru
       <section className="card" aria-label="回测记录">
         <div className="card-head">
           <h2>回测记录</h2>
-          <span className="small muted">勾选 2 到 3 条：叠加净值；勾选 2 条时列出差别。保留的存档不会被自动清理。</span>
+          <span className="small muted">勾选 2 到 3 条：叠加净值；勾选 2 条时列出差别。点了“保留”的记录不会被自动清理。</span>
           <span className="push" />
           <ImportButton
             accept=".wqrun"

@@ -22,7 +22,7 @@ import { VirtualTable } from "../../components/VirtualTable";
 import { hundred, type Table } from "../../table/csv";
 import { useKept } from "../../kept";
 import { WarningText } from "../../components/WarningText";
-import { localTime } from "../../format";
+import { localTime, show } from "../../format";
 import { useRunningSeconds } from "../../hooks";
 import { t } from "../../i18n";
 import { lb, useLabels } from "../../labels";
@@ -317,13 +317,13 @@ export function Orders({ run, name }: { run: RunDetail; name: string }) {
       <p className="note">
         {r.rejectedBy}：
         {Object.entries(counts.rejected_by_reason)
-          .map(([k, n]) => `${lb().name("order_reasons", k)} ${n}`)
+          .map(([k, n]) => `${lb().name("order_reasons", k)} ${show(n)}`)
           .join(" · ") || t.common.none}
       </p>
       <p className="note">
         {r.forced}：
         {Object.entries(counts.forced)
-          .map(([k, n]) => `${lb().name("order_reasons", k)} ${n}`)
+          .map(([k, n]) => `${lb().name("order_reasons", k)} ${show(n)}`)
           .join(" · ") || r.noForced}
       </p>
       <div className="filters">

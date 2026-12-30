@@ -273,25 +273,25 @@ test("backtest orders: the pager says it is reading until the first page comes; 
   await expect(pager).toHaveText("正在读取…");
   await expect(orders.getByRole("button", { name: "下一页" })).toBeDisabled();
   release();
-  await expect(pager).toHaveText("第 1–500 条，共 1300 条");
+  await expect(pager).toHaveText("第 1–500 条，共 1,300 条");
   await orders.getByLabel("原因").selectOption({ label: "涨停买不进" });
   await expect(orders.getByRole("button", { name: "只看被拒" })).toHaveAttribute("aria-pressed", "true");
-  await expect(pager).toHaveText("第 1–500 条（共 1200 条）里原因是“涨停买不进”的有 100 条；这个原因一共 200 条，分在各页，翻页查看");
+  await expect(pager).toHaveText("第 1–500 条（共 1,200 条）里原因是“涨停买不进”的有 100 条；这个原因一共 200 条，分在各页，翻页查看");
   expect(asked.at(-1)).toEqual({ status: "rejected", offset: 0 });
   await expect(orders.locator("tbody tr").first()).toBeVisible();
   await orders.getByRole("button", { name: "下一页" }).click();
-  await expect(pager).toContainText("第 501–1000 条（共 1200 条）");
+  await expect(pager).toContainText("第 501–1,000 条（共 1,200 条）");
   await orders.getByRole("button", { name: "上一页" }).click();
-  await expect(pager).toContainText("第 1–500 条（共 1200 条）");
+  await expect(pager).toContainText("第 1–500 条（共 1,200 条）");
   await expect(orders.getByRole("button", { name: "上一页" })).toBeDisabled();
   // Back to every reason and every order, then the rejected alone (pages already read come from the cache).
   await orders.getByLabel("原因").selectOption({ label: "全部原因" });
   await orders.getByRole("button", { name: "全部", exact: true }).click();
   await expect(orders.getByRole("button", { name: "全部", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await expect(pager).toHaveText("第 1–500 条，共 1300 条");
+  await expect(pager).toHaveText("第 1–500 条，共 1,300 条");
   await orders.getByRole("button", { name: "只看被拒" }).click();
   await expect(orders.getByRole("button", { name: "只看被拒" })).toHaveAttribute("aria-pressed", "true");
-  await expect(pager).toHaveText("第 1–500 条，共 1200 条");
+  await expect(pager).toHaveText("第 1–500 条，共 1,200 条");
 });
 
 test("data: the page opens with its sections", async ({ page }) => {

@@ -190,17 +190,17 @@ test("订单: every order of a record, with the stock's name and why it was plac
   await page.getByRole("tab", { name: "订单" }).click();
   const orders = page.getByRole("region", { name: "订单" });
   // Beside the orders placed, the list has the one delisted holding that was cleared, which the count leaves out.
-  const total = Number(/共 (\d+) 单/.exec(await orders.innerText())![1]) + 1;
+  const total = Number(/共 ([\d,]+) 单/.exec(await orders.innerText())![1]!.replace(",", "")) + 1;
   expect(total).toBeGreaterThan(1000); // more than two pages
   const pager = orders.getByLabel("订单分页");
-  await expect(pager).toHaveText(`第 1–500 条，共 ${total} 条`);
+  await expect(pager).toHaveText(`第 1–500 条，共 ${total.toLocaleString("zh-CN")} 条`);
   const first = orders.locator("tbody tr").filter({ hasText: /\d{6}/ }).first();
   await expect(first).toContainText("2023-02-06");
   await expect(first).toContainText(/演示\d+/);
   await expect(first).toContainText("买");
   await expect(first).toContainText("新进入持有名单买入（排第 1 名）");
   await orders.getByRole("button", { name: "下一页" }).click();
-  await expect(pager).toHaveText(`第 501–1000 条，共 ${total} 条`);
+  await expect(pager).toHaveText(`第 501–1,000 条，共 ${total.toLocaleString("zh-CN")} 条`);
   await expect(orders.getByRole("alert")).toHaveCount(0);
   await orders.getByRole("button", { name: "只看被拒" }).click();
   await expect(pager).toHaveText("第 1–2 条，共 2 条");
@@ -256,6 +256,14 @@ test("交易: what each holding made or lost, all of them together and by what e
   await expect(page).toHaveURL(new RegExp(`#/stock.*run=${run}`));
   await page.goBack();
   await expect(list).toHaveAttribute("aria-rowcount", String(all.held.count));
+  // 持仓 is much shorter: the page stays where it is under the mouse all the same.
+  const tab = page.getByRole("tab", { name: "持仓" });
+  await page.mouse.wheel(0, 1); // the page come back to is the user's from here on
+  await tab.evaluate((e) => window.scrollTo(0, e.getBoundingClientRect().top + window.scrollY - 100));
+  const at = (await tab.boundingBox())!.y;
+  await tab.click();
+  await expect(page.getByRole("tabpanel").getByRole("heading", { name: "持仓数与仓位" })).toBeVisible();
+  expect(Math.abs((await tab.boundingBox())!.y - at)).toBeLessThan(2);
 });
 
 test("试几组参数: two numbers of the strategy, every combination in one table; the present one marked and as its own backtest has it, one that cannot be says why; one is backtested, one put in the draft, the strategy stays", async ({ page, app }) => {
@@ -524,7 +532,7 @@ test("某一天: what was held, decided and traded; a target kept by a sell rule
     const unscored = decided.filter({ hasText: "300122" });
     await expect(cell(unscored, 1)).toHaveText("入选");
     for (const [n, text] of [[2, "—"], [3, "—"], [4, weight], [6, "继续持有"]] as const) await expect(cell(unscored, n)).toHaveText(text);
-    await expect(card).toContainText("点决策表里的代码查看判断链。“—”表示没有分数：不在入选名单里的持仓，存档只保留名次；按卖出规则留着的股票，当天可能算不出分数。");
+    await expect(card).toContainText("点决策表里的代码查看判断链。“—”表示没有分数：不在入选名单里的持仓，回测记录只保留名次；按卖出规则留着的股票，当天可能算不出分数。");
     await expect(card.getByRole("alert")).toHaveCount(0);
   }
   // Its ten days over, it is sold for want of a score; another for its rank.

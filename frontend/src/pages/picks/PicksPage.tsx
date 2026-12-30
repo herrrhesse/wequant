@@ -17,7 +17,7 @@ import { VirtualTable } from "../../components/VirtualTable";
 import { Problem, ReadFailed } from "../../components/Problem";
 import { StatusBar } from "../../components/StatusBar";
 import { WarningNote } from "../../components/WarningText";
-import { pct } from "../../format";
+import { pct, show } from "../../format";
 import { useLabels, type LabelBook } from "../../labels";
 import { useKept } from "../../kept";
 import { href, type Route } from "../../router";
@@ -304,8 +304,8 @@ function Funnel({ r, step, setStep }: { r: ScreenResult; step: string | null; se
                 <span className="funnel-bar">
                   <span style={{ width: `${Math.max(1, (n / top) * 100)}%` }} />
                 </span>
-                <span className="num b">{n}</span>
-                <span className="num funnel-out">{out ? `−${out}` : ""}</span>
+                <span className="num b">{show(n)}</span>
+                <span className="num funnel-out">{out ? `−${show(out)}` : ""}</span>
               </button>
             </li>
           );
@@ -383,7 +383,7 @@ function Scored({ r, pick, spec, name, code }: { r: ScreenResult; pick: (c: stri
   return (
     <>
       <div className="card-head">
-        <h2>有分股票 {r.rows.length} 只</h2>
+        <h2>有分股票 {show(r.rows.length)} 只</h2>
         <span className="small muted">按综合分排序；点一行看因子明细和判断链</span>
         {r.rows.length > 0 && <ExportTable name={[name, "选股", r.date]} table={() => scoredTable(r, L)} />}
       </div>
@@ -429,7 +429,7 @@ function Rejects({ r, step, back, pick, spec, name }: { r: ScreenResult; step: s
     <>
       <div className="card-head">
         <h2>
-          被“{stepName(step, kind, L.of)}”剔除 {rows.length} 只
+          被“{stepName(step, kind, L.of)}”剔除 {show(rows.length)} 只
           <PeriodTag value={r.periods?.[step]} />
         </h2>
         <button type="button" className="btn sm soft" onClick={back}>

@@ -12,7 +12,7 @@ import { Help } from "../../components/Help";
 import { Problem } from "../../components/Problem";
 import { Stock } from "../../components/Stock";
 import { VirtualTable } from "../../components/VirtualTable";
-import { fixed, pct, tone } from "../../format";
+import { fixed, pct, show, tone } from "../../format";
 import { useKept } from "../../kept";
 import { lb } from "../../labels";
 import { href } from "../../router";
@@ -79,12 +79,12 @@ export function Trades({ run, name }: { run: RunDetail; name: string }) {
       {none && <span className="note">这次回测没有买过股票。</span>}
       {closed.trades > 0 && (
         <div className="grid kpis" role="group" aria-label="已清仓的交易">
-          <Tile name="交易胜率" value={pct(closed.win_rate)} note={`${closed.trades} 笔：赚 ${closed.wins} 笔，亏 ${closed.losses} 笔`} />
+          <Tile name="交易胜率" value={pct(closed.win_rate)} note={`${show(closed.trades)} 笔：赚 ${show(closed.wins)} 笔，亏 ${show(closed.losses)} 笔`} />
           <Tile name="赚的，平均每笔" value={pct(closed.mean_gain_rate, 1, true)} note={closed.wins > 0 ? `${yuan(closed.mean_gain)} 元` : "没有赚的"} of={closed.mean_gain} />
           <Tile name="亏的，平均每笔" value={pct(closed.mean_loss_rate, 1, true)} note={closed.losses > 0 ? `${yuan(closed.mean_loss)} 元` : "没有亏的"} of={closed.mean_loss} />
           <Tile name="平均持有" value={`${fixed(closed.mean_days, 1)} 天`} note="交易日，只算已清仓的" help={HELP.meanDays} />
-          <Tile name="已清仓的盈亏" value={yuan(closed.profit)} note={`元，${closed.trades} 笔`} of={closed.profit} />
-          <Tile name="还持有的浮动盈亏" value={held.count > 0 ? yuan(held.profit) : NONE} note={held.count > 0 ? `元，${held.count} 笔` : "没有还持有的"} of={held.count > 0 ? held.profit : null} />
+          <Tile name="已清仓的盈亏" value={yuan(closed.profit)} note={`元，${show(closed.trades)} 笔`} of={closed.profit} />
+          <Tile name="还持有的浮动盈亏" value={held.count > 0 ? yuan(held.profit) : NONE} note={held.count > 0 ? `元，${show(held.count)} 笔` : "没有还持有的"} of={held.count > 0 ? held.profit : null} />
         </div>
       )}
       {by_exit.length > 0 && <Exits rows={by_exit} chosen={asked.held ? "" : asked.exit} choose={(exit) => ask({ held: false, exit })} />}
@@ -94,7 +94,7 @@ export function Trades({ run, name }: { run: RunDetail; name: string }) {
             <div className="seg" role="group" aria-label="哪些交易">
               {[false, true].map((of) => (
                 <button key={String(of)} type="button" aria-pressed={asked.held === of} onClick={() => ask({ held: of })}>
-                  {of ? `还持有 ${held.count}` : `已清仓 ${closed.trades}`}
+                  {of ? `还持有 ${show(held.count)}` : `已清仓 ${show(closed.trades)}`}
                 </button>
               ))}
             </div>
@@ -110,7 +110,7 @@ export function Trades({ run, name }: { run: RunDetail; name: string }) {
           {total > PAGE && (
             <div className="cond-row">
               <span className="note" aria-label="交易分页">
-                第 {(offset + 1).toLocaleString("zh-CN")}–{Math.min(offset + PAGE, total).toLocaleString("zh-CN")} 笔，共 {total.toLocaleString("zh-CN")} 笔
+                第 {show(offset + 1)}–{show(Math.min(offset + PAGE, total))} 笔，共 {show(total)} 笔
               </span>
               <button type="button" className="cmd" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>
                 上一页
@@ -174,7 +174,7 @@ function Exits({ rows, chosen, choose }: { rows: TradesOfExit[]; chosen: string;
                   {exitName(exit)}
                 </button>
               </td>
-              <td className="r num">{s.trades.toLocaleString("zh-CN")}</td>
+              <td className="r num">{show(s.trades)}</td>
               <td className="r num">{pct(s.win_rate)}</td>
               <td className={`r num ${tone(s.mean_gain_rate)}`}>{pct(s.mean_gain_rate, 1, true)}</td>
               <td className={`r num ${tone(s.mean_loss_rate)}`}>{pct(s.mean_loss_rate, 1, true)}</td>

@@ -9,6 +9,7 @@ import { queryOf, useCall } from "../../api/client";
 import type { IssueRow } from "../../api/types.gen";
 import { useScopes } from "../../components/IndexSeg";
 import { ReadFailed } from "../../components/Problem";
+import { show } from "../../format";
 import { useLabels } from "../../labels";
 import { href } from "../../router";
 import { tx } from "../../text";
@@ -59,7 +60,7 @@ export function ImportChanges({ route }: { route: DataRoute }) {
       <button type="button" className="card-head fold" aria-expanded={!fold} onClick={() => setFold(!fold)}>
         <h2>导入时的改动</h2>
         <span className="small muted">
-          {issues.data ? `${issues.data.total} 条` : ""}
+          {issues.data ? `${show(issues.data.total)} 条` : ""}
           {wrong > 0 && (
             <>
               ，其中 <b className="warn-text">{wrong} 条是错误</b>

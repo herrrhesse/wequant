@@ -9,7 +9,7 @@ import { cssVar, EChart } from "../../components/EChart";
 import { useScopes } from "../../components/IndexSeg";
 import { Problem, ReadFailedLine } from "../../components/Problem";
 import { SCOPE_WARNINGS, WarningText } from "../../components/WarningText";
-import { localTime } from "../../format";
+import { localTime, show } from "../../format";
 import { href } from "../../router";
 import { tx } from "../../text";
 import { noVersionName } from "../../runs/records";
@@ -54,6 +54,14 @@ export function ResultView({ id, day, names, bring, onBrought, onAgain }: Props)
   const market = run?.market ?? null;
   const shade = useMemo(() => (run && market ? { bands: bands(run.daily.map((d) => d.date), market.periods), name: "大盘条件不满足" } : null), [run, market]);
   const [naming, setNaming] = useState(false);
+  // A tab shorter than the last must not pull the page down under the mouse: as much stays as is in view.
+  const panel = useRef<HTMLDivElement>(null);
+  const [least, setLeast] = useState(0);
+  const open = (k: Tab) => {
+    const page = document.documentElement;
+    setLeast(Math.max(0, panel.current!.offsetHeight - (page.scrollHeight - page.clientHeight - page.scrollTop)));
+    setTab(k);
+  };
   const top = useRef<HTMLElement>(null);
   const arrives = bring && !!run;
   useEffect(() => {
@@ -159,13 +167,13 @@ export function ResultView({ id, day, names, bring, onBrought, onAgain }: Props)
       <section className="card result-tabs" aria-label="更多结果">
         <div className="seg tabs" role="tablist" aria-label="更多结果">
           {tabs.map(([k, label, mark]) => (
-            <button key={k} type="button" role="tab" aria-selected={tab === k} aria-pressed={tab === k} onClick={() => setTab(k)}>
+            <button key={k} type="button" role="tab" aria-selected={tab === k} aria-pressed={tab === k} onClick={() => open(k)}>
               {label}
               {mark && <span className="tab-dot" role="img" aria-label="有提示" />}
             </button>
           ))}
         </div>
-        <div role="tabpanel" className="col">
+        <div role="tabpanel" className="col" ref={panel} style={{ minHeight: least }}>
           {tab === "periods" && <Periods run={run} look={ui.look} conv={ui.conv} name={name} />}
           {tab === "trades" && app && <Trades run={run} name={name} />}
           {tab === "holdings" && <Holdings run={run} name={name} />}
@@ -195,11 +203,9 @@ export function ResultView({ id, day, names, bring, onBrought, onAgain }: Props)
   );
 }
 
-const count = (v: number) => v.toLocaleString("zh-CN");
-
 /** What runs/notes.ts found, in words. reason: an order_reasons name. */
 function noteText(note: RunNote, cash: number, reason: (code: string) => string): string {
-  const poor = (stocks: string) => `初始资金是 ${count(cash)} 元，分到${stocks}股票上不够买一手。`;
+  const poor = (stocks: string) => `初始资金是 ${show(cash)} 元，分到${stocks}股票上不够买一手。`;
   switch (note.kind) {
     case "market_never":
       return "大盘条件在每个调仓日都不满足或算不出来，所以从头到尾没有买过，一直是现金。把条件放宽，或者换一段回测日期。";
@@ -208,11 +214,11 @@ function noteText(note: RunNote, cash: number, reason: (code: string) => string)
     case "no_orders":
       return `选出过股票，但一单也没有下，一直是现金。多半是钱太少：${poor("每只")}`;
     case "nothing_filled":
-      return `下了 ${count(note.orders)} 单，一单也没有成交，一直是现金。最多的原因是“${reason(note.reason)}”。${note.reason === "lot" ? poor("每只") : ""}`;
+      return `下了 ${show(note.orders)} 单，一单也没有成交，一直是现金。最多的原因是“${reason(note.reason)}”。${note.reason === "lot" ? poor("每只") : ""}`;
     case "most_rejected":
-      return `下了 ${count(note.orders)} 单，${count(note.rejected)} 单没有成交，最多的原因是“${reason(note.reason)}”（${count(note.count)} 单）。${note.reason === "lot" ? poor("很多") : ""}结果和策略本来的样子会差得比较多。`;
+      return `下了 ${show(note.orders)} 单，${show(note.rejected)} 单没有成交，最多的原因是“${reason(note.reason)}”（${show(note.count)} 单）。${note.reason === "lot" ? poor("很多") : ""}结果和策略本来的样子会差得比较多。`;
     case "late_start":
-      return `${note.from} 才开始有持仓，之前 ${count(note.days)} 个交易日一直是现金，年化收益也把这段算在内。${note.market ? "这段里有大盘条件不满足或算不出来的日子。" : ""}条件或因子要用到前面一段时间的数据时，数据开头那段选不出股票；把开始日往后挪，就没有这段空档。`;
+      return `${note.from} 才开始有持仓，之前 ${show(note.days)} 个交易日一直是现金，年化收益也把这段算在内。${note.market ? "这段里有大盘条件不满足或算不出来的日子。" : ""}条件或因子要用到前面一段时间的数据时，数据开头那段选不出股票；把开始日往后挪，就没有这段空档。`;
   }
 }
 
