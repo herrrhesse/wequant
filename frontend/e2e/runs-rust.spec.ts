@@ -173,6 +173,51 @@ test("订单: every order of a record, with the stock's name and why it was plac
   await expect(page.getByText("桌面版还不能做这一步")).toHaveCount(0);
 });
 
+test("交易: what each holding made or lost, all of them together and by what ended them; one kind alone, the worst first, those still held, and the file with all", async ({ page, app }) => {
+  const saved = (await (await page.request.post(`${app.url}api/strategy_show`, { data: { id: "demo-momentum" } })).json()) as { strategy: object };
+  const run = await app.add({ ...saved.strategy, sell: { mode: "rebalance", stop_loss: 0.05, max_hold_days: 15 } }, "2024-02-01");
+  type Row = { code: string; bought: string; sold: string | null; days: number; profit: number; exit: string };
+  type Trades = { total: number; rows: Row[]; closed: { trades: number; wins: number; losses: number; win_rate: number; profit: number }; by_exit: { exit: string; stats: { trades: number; profit: number } }[]; held: { count: number; profit: number } };
+  const told = async (more: object = {}) => (await (await page.request.post(`${app.url}api/runs_trades`, { data: { id: run, ...more } })).json()) as Trades;
+  const all = await told();
+  const stops = all.by_exit.find((x) => x.exit === "stop_loss")!.stats;
+  expect([all.closed.wins > 0, all.closed.losses > 0, stops.trades > 0, all.held.count > 0]).toEqual([true, true, true, true]);
+  await page.goto(`${app.url}#/backtest?run=${run}`);
+  await page.getByRole("tab", { name: "交易" }).click();
+  const card = page.getByRole("region", { name: "交易" });
+  const stat = card.locator(".stat").filter({ hasText: "交易胜率" });
+  await expect(stat).toContainText(`${(all.closed.win_rate * 100).toFixed(1)}%`);
+  await expect(stat).toContainText(`${all.closed.trades} 笔：赚 ${all.closed.wins} 笔，亏 ${all.closed.losses} 笔`);
+  await expect(card).toContainText("已经包含分红");
+  const list = card.getByRole("table", { name: "交易", exact: true });
+  await expect(list).toHaveAttribute("aria-rowcount", String(Math.min(500, all.closed.trades)));
+  // One kind of exit alone: a click on its line, and again takes it back.
+  const kind = card.getByRole("table", { name: "按清仓原因" }).getByRole("button", { name: "止损", exact: true });
+  await kind.click();
+  await expect(list).toHaveAttribute("aria-rowcount", String(stops.trades));
+  await expect(list.locator("tbody tr").first()).toContainText("止损：较成本下跌");
+  await expect(stat).toContainText(`${all.closed.trades} 笔`); // the whole run's still
+  await kind.click();
+  await expect(list).toHaveAttribute("aria-rowcount", String(Math.min(500, all.closed.trades)));
+  // The most first, then the worst first.
+  await list.getByRole("button", { name: "盈亏（元）" }).click();
+  await list.getByRole("button", { name: "盈亏（元） ↓" }).click();
+  const worst = (await told({ sort: "profit", descending: false })).rows[0]!;
+  await expect(list.locator("tbody tr").first()).toContainText(worst.code);
+  await expect(list.locator("tbody tr").first()).toContainText(worst.bought);
+  const [file] = await Promise.all([page.waitForEvent("download"), card.getByRole("button", { name: "导出表格" }).click()]);
+  await expect(card.getByRole("status")).toContainText(`共 ${all.closed.trades + all.held.count} 行`);
+  expect(readFileSync(await file.path(), "utf8").split("\r\n").length).toBe(all.closed.trades + all.held.count + 2);
+  await card.getByRole("button", { name: `还持有 ${all.held.count}` }).click();
+  await expect(list).toHaveAttribute("aria-rowcount", String(all.held.count));
+  await expect(list).not.toContainText("清仓日");
+  // Its stock page, and back at the same place.
+  await list.locator("tbody tr").first().getByRole("link").click();
+  await expect(page).toHaveURL(new RegExp(`#/stock.*run=${run}`));
+  await page.goBack();
+  await expect(list).toHaveAttribute("aria-rowcount", String(all.held.count));
+});
+
 test("用到的异常数据: the whole list is read, each use with its day and what it was used for", async ({ page, app }) => {
   const run = await app.add("demo-momentum", "2023-01-03", "2025-12-31");
   await page.goto(`${app.url}#/backtest?run=${run}`);
