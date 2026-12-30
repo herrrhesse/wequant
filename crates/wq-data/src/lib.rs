@@ -13,6 +13,8 @@ pub mod extend;
 #[cfg(feature = "fake")]
 pub mod fake;
 
+pub mod fill;
+
 pub mod listing;
 
 pub mod merge;

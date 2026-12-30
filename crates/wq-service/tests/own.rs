@@ -115,6 +115,7 @@ fn own_files_are_checked_imported_used_and_brought_up_to_date() {
     let index = json!({"scope": {"all": false, "indexes": ["000300.SH"], "stocks": []}});
     for (operation, request) in [
         ("data_backfill", json!({"oldest": 2020})),
+        ("data_fill", json!({})),
         ("data_extend", index.clone()),
         ("data_extend_estimate", index),
     ] {

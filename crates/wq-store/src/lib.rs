@@ -9,6 +9,7 @@
 #[cfg(target_endian = "big")]
 compile_error!("wq-store maps little-endian files as they are; big-endian targets are not supported");
 
+mod absent_rows;
 mod change;
 mod check;
 mod clean;
@@ -45,6 +46,7 @@ mod write;
 #[cfg(test)]
 mod tests;
 
+pub use absent_rows::{ABSENT_ROWS, AbsentRows};
 pub use change::{Action, Change, change};
 pub use check::{CHECK_FORMAT, CheckRecord, read_check, record_check, record_check_until};
 pub use clean::{Collected, Usage, gc, has_data_files, has_versions, is_blank, removable, usage};

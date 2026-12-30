@@ -74,8 +74,8 @@ pub use histories::{Histories, HistoryInput, first_stocks};
 pub(crate) use history::{FIELDS as HISTORY_FIELDS, check_history};
 pub(crate) use indexes::FIELDS as INDEX_FIELDS;
 pub use joining::joining_since;
-pub use lacking::{Lacking, after as lacking_after, lacking};
-pub use late::{Gaps, Late, gaps, gaps_of};
+pub use lacking::{Lacking, absent, after as lacking_after, empty_days, gaps_of, lacking};
+pub use late::{Gaps, Late, gaps};
 pub use members::{MEMBERS_SINCE, days_to_ask};
 pub use own::own_until;
 pub use rederive::{is_current, rederive};
@@ -512,6 +512,17 @@ fn rows_of(raw: &mut RawInput, days: &[i32], source: &str) -> std::result::Resul
     Ok(found)
 }
 
+/// The day from which on a store's data scope owes each stock its bars; not the user's own stocks.
+pub(crate) fn owed_since(store: &Store, basic: &Table) -> Result<HashMap<String, i32>> {
+    let last = store.calendar()[store.calendar().len() - 1];
+    let mut owed = scope::due(&layers_of(store)?, last, basic, &members::stored(store)?);
+    if let Some(until) = own_until(store.doc()) {
+        let bars = own::first_bars(store)?;
+        owed.retain(|code, _| bars.get(code).is_none_or(|&first| first > until));
+    }
+    Ok(owed)
+}
+
 fn layers_of(store: &Store) -> wq_store::Result<Vec<Layer>> {
     held(store.doc()).map_err(wq_store::Error::Invalid)
 }
@@ -622,8 +633,8 @@ fn clear_early(
     issues
 }
 
-/// The kind of a status row before its code's first bar.
-const BEFORE_FIRST_BAR: &str = "before_first_bar";
+/// The kind of a status row before its code's first bar: BaoStock has a row of that day, and the version none.
+pub(crate) const BEFORE_FIRST_BAR: &str = "before_first_bar";
 
 /// The row of a status before its code's first bar, first the day of that bar.
 fn before_first_bar(code: &str, day: i32, first: Json, tradestatus: i8, source: &str) -> Issue {

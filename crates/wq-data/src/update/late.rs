@@ -14,8 +14,8 @@ use wq_store::date::iso;
 use super::days::SECONDS_PER_DAY;
 use super::source::{self, Source};
 use super::{COMMIT, Failure, MERGE, Result, SECONDS_PER_STOCK, Update, part};
-use crate::merge::{self, Gaps, Histories, Lacking, Late, Wanted};
-use crate::stocks::{Came, Listed, whole};
+use crate::merge::{self, Gaps, Histories, Late, Wanted};
+use crate::stocks::{Came, whole};
 
 /// How many of the data's last days are looked at.
 const DAYS: usize = 5;
@@ -42,68 +42,68 @@ impl Update<'_> {
         self.downloads.source.try_twice();
         let mut failed = Failed::default();
         let done = self
-            .recover(&mut failed)
+            .recover(days, &mut failed)
             .and_then(|()| self.fill_all(days, &mut failed));
         self.outcome.unfilled = done.err().or(failed.last);
     }
 
-    /// The days before their first bar of the stocks the data lacks some of, as a version of its own.
-    fn recover(&mut self, failed: &mut Failed) -> Result<()> {
+    /// The days the data lacks of the stocks BaoStock gave no whole answer of before, as a version of its own. Not
+    /// those this update was not given: it asked for them twice.
+    fn recover(&mut self, watched: &[i32], failed: &mut Failed) -> Result<()> {
         let store = Store::open(self.root)?;
-        let (lacking, owed) = (merge::lacking(&store)?, self.still_owed(&store)?);
+        let lacking = merge::lacking(&store)?;
+        let mut owed = lacking.clone();
+        owed.retain(|stock| self.owed.iter().any(|owed| owed.code == stock.code));
         if owed.is_empty() {
             return Ok(());
         }
-        let codes = owed.iter().map(|stock| stock.code.as_str()).collect();
         let Some(basic) = self.listed_now(failed)? else {
             return Ok(());
         };
-        let begun = Histories::recovering(&store, &codes, (Table::clone(&basic), PACKAGE_VERSION))?;
-        let Some(mut histories) = begun else {
-            return Ok(());
-        };
+        let gaps = merge::gaps_of(&store, &owed)?;
+        let gaps: Vec<(String, Vec<i32>)> = gaps.into_iter().map(|(stock, days)| (stock.code, days)).collect();
+        let mut histories = Histories::filling(&store, gaps.clone(), (Table::clone(&basic), PACKAGE_VERSION))?;
         let (stocks, days) = (histories.stocks().to_vec(), store.calendar());
         self.downloads
             .pace
             .plan(&[("update_late", stocks.len() as f64 * SECONDS_PER_STOCK), MERGE, COMMIT]);
-        let (listed, last) = (Listed::of(&basic), days[days.len() - 1]);
+        let last = days[days.len() - 1];
         let (mut factors, mut asked) = (BTreeMap::new(), Vec::new());
-        for (done, stock) in stocks.iter().enumerate() {
+        for (done, (stock, (_, missing))) in stocks.iter().zip(&gaps).enumerate() {
             self.searching(done, stocks.len())?;
-            let of_stock = |source: &mut Source| whole_stock(source, stock, last);
-            let Some((rows, table)) = failed.unless(of_stock(&mut self.downloads.source))? else {
+            let Some((rows, table)) = failed.unless(whole_stock(&mut self.downloads.source, stock, last))? else {
                 continue;
             };
-            asked.push((stock.clone(), None, Came::of(&rows, listed.days(stock, days)).missing));
+            asked.push((stock.clone(), None, Came::of(&rows, missing).missing));
             if !rows.is_empty() {
                 histories.stock(&stock.code, &rows)?;
                 factors.insert(stock.code.clone(), table);
             }
         }
-        let left = merge::lacking_after(lacking.clone(), &asked, days);
-        if left == lacking || factors.is_empty() {
+        let filled = histories.filled()?;
+        if filled.is_empty() {
             return Ok(());
         }
         self.downloads.pace.at("update_merge", 0.0, json!({}));
         let mut plan = histories.finish(&factors)?;
-        plan.lacks(&left);
+        plan.lacks(&merge::lacking_after(lacking, &asked, days));
         drop(store);
         self.commit(plan)?;
-        self.outcome.recovered.extend(factors.into_keys());
+        for (code, days) in filled {
+            let (late, before): (Vec<i32>, Vec<i32>) = days.iter().partition(|day| watched.contains(day));
+            for day in late {
+                self.outcome.filled.entry(day).or_default().push(code.clone());
+            }
+            if !before.is_empty() {
+                self.outcome.recovered.insert(code);
+            }
+        }
         Ok(())
     }
 
     fn fill_all(&mut self, days: &[i32], failed: &mut Failed) -> Result<()> {
         let store = Store::open(self.root)?;
-        let lacking = merge::lacking(&store)?;
-        let owed = merge::gaps_of(&store, &self.still_owed(&store)?)?;
-        let mut gaps = merge::gaps(&store, days)?;
-        for (code, days) in &owed {
-            let all = gaps.entry(code.clone()).or_default();
-            all.extend(days);
-            all.sort_unstable();
-            all.dedup();
-        }
+        let gaps = merge::gaps(&store, days)?;
         let (requests, seconds) = requests(&gaps);
         if requests.is_empty() {
             return Ok(());
@@ -131,32 +131,16 @@ impl Update<'_> {
         if late.filled().is_empty() {
             return Ok(());
         }
-        let filled = late.filled().clone();
-        let is_filled = |day: &i32, code: &String| filled.get(day).is_some_and(|codes| codes.contains(code));
-        let left = owed.iter().map(|(code, days)| {
-            let left = days.iter().copied().filter(|day| !is_filled(day, code)).collect();
-            let (code, first, last) = (code.clone(), days[0], days[days.len() - 1]);
-            (Wanted { code, first, last }, None, left)
-        });
-        let left = merge::lacking_after(lacking, &left.collect::<Vec<_>>(), store.calendar());
-        let mut plan = late.finish()?;
-        plan.lacks(&left);
-        drop(store);
-        self.commit(plan)?;
-        for (day, codes) in filled {
-            match days.contains(&day) {
-                true => drop(self.outcome.filled.insert(day, codes)),
-                false => self.outcome.recovered.extend(codes),
-            }
+        for (&day, codes) in late.filled() {
+            self.outcome
+                .filled
+                .entry(day)
+                .or_default()
+                .extend(codes.iter().cloned());
         }
-        Ok(())
-    }
-
-    /// The stocks the data lacks days of, without those this update was not given: it asked for these twice.
-    fn still_owed(&self, store: &Store) -> Result<Vec<Lacking>> {
-        let mut lacking = merge::lacking(store)?;
-        lacking.retain(|stock| self.owed.iter().any(|owed| owed.code == stock.code));
-        Ok(lacking)
+        let plan = late.finish()?;
+        drop(store);
+        self.commit(plan)
     }
 
     /// The stocks' names and dates, not waited for; None where the request failed.

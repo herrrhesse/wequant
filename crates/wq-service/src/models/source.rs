@@ -77,7 +77,7 @@ pub struct Kept {
     pub last_day: Option<Date>,
 }
 
-/// Stocks whose data BaoStock did not give, or not all of it. Each update asks for them again.
+/// Stocks, each with the days that are meant: those that are missing, or that came.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(transform = crate::schema::ordered::<Self>)]
@@ -88,7 +88,7 @@ pub struct Missing {
     pub count: i64,
 }
 
-/// A stock without the data of some days.
+/// A stock and its days.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(transform = crate::schema::ordered::<Self>)]

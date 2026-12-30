@@ -20,7 +20,7 @@ export type Exit = 0 | 1 | 2 | 3 | 4 | 5 | 70 | 130;
  * via the `definition` "JobOutput".
  */
 export type JobOutput =
-  BacktestResult | UpdateResult | Relocated | BuildResult | BackfillResult | ExtendResult | OwnImported;
+  BacktestResult | UpdateResult | Relocated | BuildResult | BackfillResult | ExtendResult | FillResult | OwnImported;
 
 export interface ServiceModels {
   AnomaliesPage?: AnomaliesPage;
@@ -92,6 +92,10 @@ export interface ServiceModels {
   FactorScore?: FactorScore;
   FactorSpec?: FactorSpec;
   FeeRule?: FeeRule;
+  FillEstimate?: FillEstimate;
+  FillEstimateRequest?: FillEstimateRequest;
+  FillRequest?: FillRequest;
+  FillResult?: FillResult;
   FilledDay?: FilledDay;
   FolderCheck?: FolderCheck;
   FolderCheckRequest?: FolderCheckRequest;
@@ -523,7 +527,7 @@ export interface BuildResult {
   stopped?: StoppedShort | null;
 }
 /**
- * Stocks whose data BaoStock did not give, or not all of it. Each update asks for them again.
+ * Stocks, each with the days that are meant: those that are missing, or that came.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
  * via the `definition` "Missing".
@@ -539,7 +543,7 @@ export interface Missing {
   count: number;
 }
 /**
- * A stock without the data of some days.
+ * A stock and its days.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
  * via the `definition` "MissingStock".
@@ -2130,9 +2134,14 @@ export interface DataStatus {
   home: string;
   scope: ScopeStatus;
   /**
-   * The stocks whose data is not all there; left out when it is.
+   * The stocks whose data is not all there, which each update asks for again; left out when it is.
    */
   missing?: Missing | null;
+  /**
+   * The stocks of which BaoStock does not have some days either, as data_fill found: no update asks for them; left
+   * out when there is none.
+   */
+  absent?: Missing | null;
 }
 /**
  * One version the store keeps.
@@ -3303,6 +3312,88 @@ export interface FeeRule {
    * The rule's confirm note; null: primary source known.
    */
   note: string | null;
+}
+/**
+ * What data_fill would ask for, by the list of stocks downloaded last.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "FillEstimate".
+ */
+export interface FillEstimate {
+  /**
+   * The stocks that lack days BaoStock may have; left out when there is none.
+   */
+  missing?: Missing | null;
+  /**
+   * How many days they lack, all stocks' together.
+   */
+  days: number;
+  /**
+   * The stocks that lack days BaoStock did not have when data_fill last asked; left out when there is none.
+   */
+  absent?: Missing | null;
+  /**
+   * What it takes to ask for both.
+   */
+  requests: number;
+  seconds: number;
+  /**
+   * The days it takes at as many requests a day as BaoStock allows, today's so far taken off: mostly 1.
+   */
+  calendar_days: number;
+}
+/**
+ * Look for the days on which the data lacks the bar of a listed stock; asks BaoStock for nothing.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "FillEstimateRequest".
+ */
+export interface FillEstimateRequest {}
+/**
+ * Look for the days on which the data lacks the bar of a listed stock, ask BaoStock for those, and save what comes as
+ * a new version.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "FillRequest".
+ */
+export interface FillRequest {}
+/**
+ * What was missing, and what came of it.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "FillResult".
+ */
+export interface FillResult {
+  status: "filled" | "whole" | "nothing_came";
+  /**
+   * The outcome in Chinese.
+   */
+  text: string;
+  /**
+   * The current version afterwards: the new one when filled.
+   */
+  data_version: number;
+  data_version_name: string;
+  /**
+   * The stocks that got days, with the first and last of those; left out when none did.
+   */
+  filled?: Missing | null;
+  /**
+   * How many days they got, all stocks' together.
+   */
+  days: number;
+  /**
+   * The stocks BaoStock gave no answer about, for a fill later on; left out when there is none.
+   */
+  missing?: Missing | null;
+  /**
+   * The stocks BaoStock does not have the days of: no update asks for them again; left out when there is none.
+   */
+  absent?: Missing | null;
+  /**
+   * Requests to BaoStock, the login included.
+   */
+  requests: number;
 }
 /**
  * The stocks whose missing rows of a day an update filled in.
@@ -4592,7 +4683,8 @@ export interface JobStartRequest {
     | "data_build"
     | "data_backfill"
     | "data_own_import"
-    | "data_extend";
+    | "data_extend"
+    | "data_fill";
   /**
    * The request the operation takes (backtest: a BacktestRequest, runs_rerun: a RunRequest, data_update: {}); a null
    * data_version is pinned to the version current now, so a version committed while the job waits or runs changes

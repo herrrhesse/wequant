@@ -1106,8 +1106,8 @@ pub const VERSION_REASONS: &[Entry] = &[
     ("members_joined", "补新调入成分股", "补新调入的成分股 {count} 只的历史"),
     (
         "late_rows",
-        "补上晚到的行情",
-        "补上 {count} 只股票晚到的行情，涉及 {days} 个交易日",
+        "补上缺的行情",
+        "补上 {count} 只股票之前缺的行情，涉及 {days} 个交易日",
     ),
     ("names", "补充股票名称", "补充股票名称"),
     ("version_import", "从文件导入", "从文件导入（原版本 {name}）"),
@@ -1298,6 +1298,11 @@ pub const JOB_KINDS: &[Entry] = &[
         "扩大数据范围",
         "在后台把更多股票补进来，一直补到数据的起始日",
     ),
+    (
+        "data_fill",
+        "补齐缺的行情",
+        "查整份数据缺哪些股票的哪些天，只向 BaoStock 要缺的，补成一个新版本",
+    ),
 ];
 
 pub const JOB_STATES: &[Entry] = &[
@@ -1357,6 +1362,17 @@ pub const JOB_STAGES: &[Entry] = &[
         "update_late",
         "找晚到的行情",
         "正在找前几天没有取到的行情（已完成 {done}/{total} 次查询）",
+    ),
+    ("fill_find", "找缺的行情", "正在查数据缺哪些股票的哪些天"),
+    (
+        "fill_stocks",
+        "下载缺的行情",
+        "正在下载 {code} 缺的行情（已完成 {done}/{total} 只）",
+    ),
+    (
+        "fill_factors",
+        "下载复权因子",
+        "正在下载这些股票的复权因子（已完成 {done}/{total} 只）",
     ),
     ("build_calendar", "读取交易日历", "正在读取交易日历"),
     (

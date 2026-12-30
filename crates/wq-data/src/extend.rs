@@ -113,9 +113,8 @@ pub fn ahead(store: &Store, scope: &Scope, listed_by: impl Fn(i32) -> usize) -> 
     if merge::is_held(store, scope).map_err(unusable)? {
         return Ok(None);
     }
-    let kept = RawCache::in_data_dir(store.root()).get(&Query::stock_basic());
     let shares = |basic: &Table| merge::shares(store, scope, basic, first_of);
-    let shares = match kept.ok().flatten().map(|kept| shares(&kept)) {
+    let shares = match list_kept(store).map(|kept| shares(&kept)) {
         Some(Ok(shares)) => shares,
         _ => {
             let mut known = stored(store)?;
@@ -138,8 +137,14 @@ pub fn ahead(store: &Store, scope: &Scope, listed_by: impl Fn(i32) -> usize) -> 
     }))
 }
 
+/// The list of stocks downloaded last, if it is still there.
+pub(crate) fn list_kept(store: &Store) -> Option<Table> {
+    let kept = RawCache::in_data_dir(store.root()).get(&Query::stock_basic());
+    kept.ok().flatten()
+}
+
 /// The version's stocks as BaoStock would list them.
-fn stored(store: &Store) -> wq_store::Result<Table> {
+pub(crate) fn stored(store: &Store) -> wq_store::Result<Table> {
     let listed = store.securities()?.iter().flatten();
     let rows = listed.filter(|stock| !is_beijing(&stock.code)).map(|stock| {
         let listed = stock.list_date.as_ref().unwrap_or(&stock.first_date).clone();

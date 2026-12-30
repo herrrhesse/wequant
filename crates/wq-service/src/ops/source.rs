@@ -1,5 +1,5 @@
-//! What the operations that download from BaoStock share: where it is asked, what their jobs say while they wait for it,
-//! and what is wrong with it, in words for the user.
+//! What the operations that download from BaoStock share: where it is asked, what their jobs say while they wait for
+//! it, and what is wrong with it, in words for the user.
 
 use std::any::Any;
 use std::path::{Path, PathBuf};
@@ -215,6 +215,11 @@ pub(super) fn missing(stocks: &[Lacking]) -> Option<Missing> {
 /// The stocks the data lacks days of; none where the files that say so do not read, which others tell of.
 pub(super) fn missing_of(store: &Store) -> Option<Missing> {
     missing(&merge::lacking(store).unwrap_or_default())
+}
+
+/// Those of which BaoStock does not have the days either.
+pub(super) fn absent_of(store: &Store) -> Option<Missing> {
+    missing(&merge::absent(store).unwrap_or_default())
 }
 
 fn kind_of(trouble: Trouble) -> SourceKind {

@@ -9,8 +9,8 @@ use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::models::{
-    BackfillResult, BacktestResult, BuildResult, ConditionSpec, ExtendResult, FormulaSpec, GroupSpec, OwnImported,
-    Relocated, UpdateResult,
+    BackfillResult, BacktestResult, BuildResult, ConditionSpec, ExtendResult, FillResult, FormulaSpec, GroupSpec,
+    OwnImported, Relocated, UpdateResult,
 };
 
 /// A well-formed wequant code such as 600000.SH (base.Code): six digits, a dot and SH, SZ or BJ.
@@ -499,6 +499,7 @@ pub enum JobOutput {
     Build(BuildResult),
     Backfill(BackfillResult),
     Extend(ExtendResult),
+    Fill(FillResult),
     OwnImported(OwnImported),
 }
 

@@ -252,14 +252,16 @@ fn a_stock_whose_listing_date_is_too_late_comes_as_in_the_build_of_all() {
         });
         let home = whole(&exchange, &index(), DAYS - 1);
         let every = Scope::every_stock();
+        let from = so_far(&exchange);
         let stop = StopsAt::new("build_stocks", 2016, 1); // the first piece has its first bar
         assert_eq!(exchange.extend_for(&home, (&every, DAYS - 1), stop).0.len(), 1);
         let work = said(&home, &every).unwrap();
-        let from = so_far(&exchange);
         exchange.extend(&home, &every, DAYS - 1);
         assert_same(&home, &holds(&exchange, &Scope::every_stock()), code);
-        let asked = histories(&exchange.server.requests()[from..]).len();
-        assert_eq!(work.histories, asked, "{code}");
+        // the stop may come before the answer to the second piece's first request, or after it: each counts once
+        let mut asked: BTreeSet<_> = histories(&exchange.server.requests()[from..]).into_iter().collect();
+        asked.retain(|(_, first)| first.as_str() < "2021");
+        assert_eq!(work.histories, asked.len(), "{code}");
     }
 }
 

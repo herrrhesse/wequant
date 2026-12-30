@@ -58,7 +58,7 @@ impl<'a> Listed<'a> {
             .is_some_and(|row| !row[3].is_empty() && row[3] <= iso(day))
     }
 
-    fn name(&self, code: &str) -> Option<String> {
+    pub fn name(&self, code: &str) -> Option<String> {
         self.row(code).map(|row| row[1].clone()).filter(|name| !name.is_empty())
     }
 

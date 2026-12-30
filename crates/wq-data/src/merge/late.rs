@@ -2,7 +2,7 @@
 //! has neither a bar nor a suspension, the row was not there yet when the day was asked for, or of no use. Once it is
 //! there those cells are filled, and no other one is touched.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::json;
 use wq_source::Table;
@@ -13,7 +13,6 @@ use wq_store::{Security, Store};
 
 use super::codes::is_beijing;
 use super::error::Result;
-use super::lacking::{Lacking, empty_days};
 use super::own::{Seam, own_until};
 use super::refill::Refill;
 use super::snapshot::Row;
@@ -55,21 +54,6 @@ pub fn gaps(store: &Store, days: &[i32]) -> Result<Gaps> {
         }
     }
     Ok(gaps)
-}
-
-/// The cells without their row on the days of the stocks BaoStock gave no whole answer of, from each one's first bar
-/// on.
-pub fn gaps_of(store: &Store, stocks: &[Lacking]) -> Result<Gaps> {
-    let codes: Vec<&str> = stocks.iter().map(|stock| stock.code.as_str()).collect();
-    let empty = empty_days(store, &codes)?;
-    let securities = store.securities()?.iter().flatten();
-    let first_bars: HashMap<&str, &str> = securities.map(|s| (s.code.as_str(), s.first_date.as_str())).collect();
-    let of = |(stock, days): (&Lacking, Option<Vec<i32>>)| {
-        let (first_bar, mut days) = (first_bars.get(stock.code.as_str())?, days?);
-        days.retain(|day| (stock.first..=stock.last).contains(day) && *first_bar <= iso(*day).as_str());
-        (!days.is_empty()).then(|| (stock.code.clone(), days))
-    };
-    Ok(stocks.iter().zip(empty).filter_map(of).collect())
 }
 
 /// Whether the stock had its first bar by the day, and is not delisted by then.

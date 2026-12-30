@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use wq_store::date::{iso, parse_iso};
 use wq_store::fields::NA_I32;
 use wq_store::version::VersionDoc;
-use wq_store::{Security, Store};
+use wq_store::{AbsentRows, Store};
 
 use super::Plan;
 use super::error::Result;
@@ -27,23 +27,49 @@ pub struct Lacking {
     pub last: i32,
 }
 
-/// The stocks a store's version lacks some days of, by code.
+/// The stocks a store's version lacks some days of that BaoStock may have, by code.
 pub fn lacking(store: &Store) -> Result<Vec<Lacking>> {
-    let named = named(store.doc());
-    let codes: Vec<&str> = named.iter().map(|stock| stock.code.as_str()).collect();
-    let empty = empty_days(store, &codes)?;
-    let of = |(mut stock, days): (Lacking, Option<Vec<i32>>)| {
-        let Some(days) = days else { return Some(stock) };
-        let within = days.into_iter().filter(|day| (stock.first..=stock.last).contains(day));
-        let within: Vec<i32> = within.collect();
-        (stock.first, stock.last) = (*within.first()?, *within.last()?);
-        Some(stock)
-    };
-    Ok(named.into_iter().zip(empty).filter_map(of).collect())
+    let absent = AbsentRows::read(store.root()).unwrap_or_default(); // without the file they are asked for again
+    let mut gaps = gaps_of(store, &named(store.doc()))?;
+    gaps.iter_mut()
+        .for_each(|(stock, days)| days.retain(|&day| !AbsentRows::have(&absent, &stock.code, day)));
+    Ok(gaps.into_iter().filter_map(narrowed).collect())
 }
 
-/// The days each stock has no row of, until it is delisted; None where the store knows no more of it than its code.
-pub(super) fn empty_days(store: &Store, codes: &[&str]) -> Result<Vec<Option<Vec<i32>>>> {
+/// The stocks a store's version lacks some days of that BaoStock does not have: the user had it asked for them.
+pub fn absent(store: &Store) -> Result<Vec<Lacking>> {
+    let rows = AbsentRows::read(store.root()).unwrap_or_default();
+    let names = store.securities()?.iter().flatten();
+    let names: HashMap<&str, &Option<String>> = names.map(|s| (s.code.as_str(), &s.name)).collect();
+    let stocks = rows.into_iter().map(|rows| Lacking {
+        name: names.get(rows.code.as_str()).copied().cloned().flatten(),
+        code: rows.code,
+        first: rows.first,
+        last: rows.last,
+    });
+    let gaps = gaps_of(store, &stocks.collect::<Vec<_>>())?;
+    Ok(gaps.into_iter().filter_map(narrowed).collect())
+}
+
+/// A stock with the first and last of the days it lacks; None where it lacks none.
+fn narrowed((stock, days): (Lacking, Vec<i32>)) -> Option<Lacking> {
+    let (first, last) = (*days.first()?, *days.last()?);
+    Some(Lacking { first, last, ..stock })
+}
+
+/// Of some stocks the days a store's version has no row of, among those each is said to lack.
+pub fn gaps_of(store: &Store, stocks: &[Lacking]) -> Result<Vec<(Lacking, Vec<i32>)>> {
+    let codes: Vec<&str> = stocks.iter().map(|stock| stock.code.as_str()).collect();
+    let empty = empty_days(store, &codes)?;
+    let of = |(stock, mut days): (&Lacking, Vec<i32>)| {
+        days.retain(|day| (stock.first..=stock.last).contains(day));
+        (stock.clone(), days)
+    };
+    Ok(stocks.iter().zip(empty).map(of).collect())
+}
+
+/// The days each stock has no row of, until it is delisted: all of them for one the store does not have.
+pub fn empty_days(store: &Store, codes: &[&str]) -> Result<Vec<Vec<i32>>> {
     if codes.is_empty() {
         return Ok(Vec::new());
     }
@@ -51,14 +77,15 @@ pub(super) fn empty_days(store: &Store, codes: &[&str]) -> Result<Vec<Option<Vec
     let columns = store.codes().iter().enumerate();
     let columns: HashMap<&str, usize> = columns.map(|(col, code)| (code.as_str(), col)).collect();
     let securities = store.securities()?;
-    let is_listed = |stock: &Security, day: i32| stock.delist_date.as_ref().is_none_or(|end| iso(day) < *end);
     let days = |code: &&str| {
-        let &col = columns.get(code)?;
-        let stock = securities[col].as_ref()?;
+        let Some(&col) = columns.get(code) else {
+            return store.calendar().to_vec();
+        };
+        let delisted = securities[col].as_ref().and_then(|stock| stock.delist_date.as_ref());
         let lacks = |row| close.get(row, col) == NA_I32 && tradestatus.get(row, col) != SUSPENDED;
         let days = store.calendar().iter().enumerate();
-        let days = days.filter(|&(row, &day)| lacks(row) && is_listed(stock, day));
-        Some(days.map(|(_, &day)| day).collect())
+        let days = days.filter(|&(row, &day)| lacks(row) && delisted.is_none_or(|end| iso(day) < *end));
+        days.map(|(_, &day)| day).collect()
     };
     Ok(codes.iter().map(days).collect())
 }

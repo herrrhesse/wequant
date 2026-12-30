@@ -810,6 +810,7 @@ pub enum JobKind {
     DataBackfill,
     DataOwnImport,
     DataExtend,
+    DataFill,
 }
 
 impl JobKind {
@@ -825,6 +826,7 @@ impl JobKind {
             JobKind::DataBackfill => "data_backfill",
             JobKind::DataOwnImport => "data_own_import",
             JobKind::DataExtend => "data_extend",
+            JobKind::DataFill => "data_fill",
         }
     }
 }
@@ -1415,6 +1417,18 @@ impl StrategyMode {
             StrategyMode::Code => "code",
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+pub enum FillStatus {
+    // some days came
+    Filled,
+    // nothing was missing
+    Whole,
+    // days are missing, and none of them came
+    NothingCame,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
