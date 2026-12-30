@@ -205,7 +205,7 @@ function FollowCard({ s, next }: { s: StrategyInfo; next: string | null }) {
       )}
       {screen && picked.length === 0 && <span className="note">{tt.follow.nobody}</span>}
       {screen && picked.length > 0 && (
-        <div className="rows" style={{ gridTemplateColumns: "30px minmax(0, 1fr) 60px 52px" }}>
+        <div className="rows" role="group" aria-label={tt.follow.picked} style={{ gridTemplateColumns: "30px minmax(0, 1fr) 60px 52px" }}>
           <span className="head">{tt.follow.rank}</span>
           <span className="head">{tt.follow.stock}</span>
           <span className="head r">{tt.follow.score}</span>

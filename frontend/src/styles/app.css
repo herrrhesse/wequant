@@ -152,7 +152,7 @@ a.line:focus-visible { background: var(--soft2); outline: 2px solid var(--acc); 
 .line.compact { min-height: 28px; border-top: 0; }
 .plan { display: flex; flex-direction: column; gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .plan-sum { font-size: 15px; font-weight: 700; }
-.plan-rows { grid-template-columns: max-content minmax(0, 1fr) max-content; }
+.plan-rows { grid-template-columns: max-content minmax(max-content, 1fr) minmax(0, max-content); }
 .plan-fold { border: 0; background: none; padding: 2px 0; text-align: left; justify-self: start; align-self: flex-start; grid-column: 1 / -1; }
 .role.plan-buy { background: var(--acc-t); color: var(--acc); }
 .role.plan-sell { background: var(--ink); color: var(--card); }
