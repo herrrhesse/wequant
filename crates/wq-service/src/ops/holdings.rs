@@ -78,13 +78,13 @@ impl Simulation {
     pub fn played(play: &Play, way: Way) -> Answer<Simulation> {
         let published = published(play.home)?;
         play.with(way, |ready| {
-            let days = ready.days.dates();
+            let days = ready.ground.days.dates();
             let (start, end) = (days[0], days[days.len() - 1]);
             let known = known_days::from(start, play.store, published.as_ref());
             Ok(Simulation {
                 start,
                 end,
-                codes: ready.days.codes().to_vec(),
+                codes: ready.ground.days.codes().to_vec(),
                 outcome: ready.play(&mut |_| (way.go_on)(1.0))?,
                 rebalances: schedule::next(&play.backtest.strategy, known, end, 2),
             })

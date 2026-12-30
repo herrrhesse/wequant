@@ -2,6 +2,8 @@
 //! as a run. Its answer is read from the run's record, as those of the runs' own operations are.
 
 mod play;
+mod sweep;
+mod vary;
 
 use std::path::Path;
 
@@ -10,6 +12,7 @@ use wq_core::expr::Value;
 use wq_core::strategy::Strategy;
 
 pub use self::play::Play;
+pub use self::sweep::{backtest_sweep, check};
 use super::data::open;
 use super::homes::home;
 use super::labels::METRICS;

@@ -283,6 +283,9 @@ export interface ServiceModels {
   StrategySummary?: StrategySummary;
   StrategyVersions?: StrategyVersions;
   SummaryPart?: SummaryPart;
+  SweepRequest?: SweepRequest;
+  SweepResult?: SweepResult;
+  SweepRow?: SweepRow;
   TableStatus?: TableStatus;
   TdxPrices?: TdxPrices;
   Template?: Template;
@@ -312,6 +315,7 @@ export interface ServiceModels {
   UsageRequest?: UsageRequest;
   UseHomeRequest?: UseHomeRequest;
   UseVersionRequest?: UseVersionRequest;
+  Varied?: Varied;
   VerificationIn?: VerificationIn;
   VerificationOut?: VerificationOut;
   VerifiedCell?: VerifiedCell;
@@ -4261,6 +4265,7 @@ export interface JobRef {
 export interface JobStartRequest {
   kind:
     | "backtest"
+    | "backtest_sweep"
     | "runs_rerun"
     | "data_update"
     | "data_relocate"
@@ -6703,6 +6708,199 @@ export interface UnreadableVersion {
   hint: string;
 }
 /**
+ * A backtest (the fields of a BacktestRequest) with one or two of its numbers varied: played once with each value, with
+ * two of them once with each pair, at most 30 times. No run is archived.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "SweepRequest".
+ */
+export interface SweepRequest {
+  /**
+   * Store version to read (default: the current one).
+   */
+  data_version?: number | null;
+  strategy?: StrategySpec | null;
+  saved?: StrategyRef | null;
+  /**
+   * Base day: the first trading day on or after it; null: the panel's first day.
+   */
+  start?: string | null;
+  /**
+   * Last day: the last trading day on or before it; null: the panel's last day.
+   */
+  end?: string | null;
+  /**
+   * Yuan, a whole number of fen.
+   */
+  cash?: number;
+  execution?: ExecutionSpec4;
+  data?: DataSpec3;
+  /**
+   * An index_bars code; null: no benchmark.
+   */
+  benchmark?: string | null;
+  metrics?: MetricSpecModel2;
+  /**
+   * The second changes fastest from row to row.
+   *
+   * @minItems 1
+   * @maxItems 2
+   */
+  vary: [Varied] | [Varied, Varied];
+}
+/**
+ * How orders fill and what a run pays; outside the strategy, part of the run's inputs.
+ */
+export interface ExecutionSpec4 {
+  /**
+   * The fill day's raw open (or close).
+   */
+  price?: "open" | "close";
+  commission_rate?: number;
+  /**
+   * Yuan per order, a whole number of fen.
+   */
+  min_commission?: number;
+  /**
+   * Per side, a cost on the trade value; never moves the fill price or the limit checks.
+   */
+  slippage_bps?: number;
+  /**
+   * auto: write down forced delistings, cash mergers at the last close, hold long suspensions; hold: as before.
+   */
+  delisting?: "auto" | "write_down" | "sell_at_last_close" | "hold";
+  /**
+   * Share of its last close a written-down holding returns as cash, for sensitivity checks.
+   */
+  failure_recovery?: number;
+}
+/**
+ * How a run treats anomalous data; outside the strategy, part of the run's inputs.
+ *
+ * Excluding is a robustness check, not a point-in-time rule: anomaly labels may rest on the next day's data.
+ */
+export interface DataSpec3 {
+  /**
+   * flag: use and report; exclude_day: read error-level anomalous stock-days as missing.
+   */
+  anomalies?: "flag" | "exclude_day";
+  /**
+   * Also exclude suspicious-level days (exclude_day only).
+   */
+  exclude_suspicious?: boolean;
+}
+/**
+ * The metric conventions of a run.
+ */
+export interface MetricSpecModel2 {
+  periods_per_year?: number;
+  risk_free_rate?: number;
+  tail_fraction?: number;
+}
+/**
+ * A number of the strategy or its execution, and the values to play the backtest with.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "Varied".
+ */
+export interface Varied {
+  /**
+   * Where the request has it, as ErrorDetail.loc says it: from "strategy" on, of a saved strategy too, or from
+   * "execution". It may be left out there.
+   */
+  at: (string | number)[];
+  /**
+   * Each once, in the request's units; null: not set, for a number that may be left out.
+   *
+   * @minItems 1
+   */
+  values: [number | null, ...(number | null)[]];
+}
+/**
+ * What a backtest came to with each of some values.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "SweepResult".
+ */
+export interface SweepResult {
+  data_version: number;
+  /**
+   * The version's display name, YYYYMMDD.N: its last trade date, then which version of that day.
+   */
+  data_version_name: string;
+  start: string;
+  end: string;
+  /**
+   * Trading days after the base day.
+   */
+  run_days: number;
+  /**
+   * As asked.
+   */
+  vary: Varied[];
+  rows: SweepRow[];
+}
+/**
+ * The backtest with some values: what a backtest of request alone comes to, or error.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "SweepRow".
+ */
+export interface SweepRow {
+  /**
+   * One of each varied number, in vary's order.
+   */
+  values: (number | null)[];
+  /**
+   * In compute_metrics' order; null: it has no result.
+   */
+  metrics: {
+    [k: string]: MetricOut;
+  } | null;
+  /**
+   * Of the trades that have ended, as runs_trades has them; null: it has no result.
+   */
+  trades: TradeStats | null;
+  yearly: PeriodRow[];
+  warnings: Warning[];
+  /**
+   * The backtest that comes to this row, on the data version read here; null: its values are not valid.
+   */
+  request: BacktestRequest | null;
+  /**
+   * Why it has no result, located in request.
+   */
+  error: ErrorBody | null;
+}
+/**
+ * What some trades that have ended came to. One that neither gained nor lost counts as neither; null: no trade to take
+ * a mean of.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "TradeStats".
+ */
+export interface TradeStats {
+  trades: number;
+  wins: number;
+  losses: number;
+  win_rate: number | null;
+  /**
+   * Yuan.
+   */
+  mean_gain: number | null;
+  mean_gain_rate: number | null;
+  /**
+   * Yuan, below 0.
+   */
+  mean_loss: number | null;
+  mean_loss_rate: number | null;
+  mean_days: number | null;
+  /**
+   * Yuan.
+   */
+  profit: number;
+}
+/**
  * Forward-adjusted prices to the store's last day (raw × factor ÷ that day's factor): only for comparing price
  * levels with TDX's 前复权 charts; the formula's C is back-adjusted, and ratios such as K, D, J are the same in both.
  *
@@ -6885,34 +7083,6 @@ export interface TradeRow {
   cause_params: {
     [k: string]: number | string | null;
   };
-}
-/**
- * What some trades that have ended came to. One that neither gained nor lost counts as neither; null: no trade to take
- * a mean of.
- *
- * This interface was referenced by `ServiceModels`'s JSON-Schema
- * via the `definition` "TradeStats".
- */
-export interface TradeStats {
-  trades: number;
-  wins: number;
-  losses: number;
-  win_rate: number | null;
-  /**
-   * Yuan.
-   */
-  mean_gain: number | null;
-  mean_gain_rate: number | null;
-  /**
-   * Yuan, below 0.
-   */
-  mean_loss: number | null;
-  mean_loss_rate: number | null;
-  mean_days: number | null;
-  /**
-   * Yuan.
-   */
-  profit: number;
 }
 /**
  * This interface was referenced by `ServiceModels`'s JSON-Schema

@@ -183,6 +183,7 @@ operations! {
     data_rebuild_manifest: RebuildRequest => Rebuild = ops::rebuild::data_rebuild_manifest;
     runs_table_export: RunTableRequest => RunTableWritten = ops::runs::runs_table_export;
     runs_trades: TradesRequest => TradesPage = ops::runs::runs_trades;
+    backtest_sweep: SweepRequest => SweepResult = ops::backtest::backtest_sweep;
 }
 
 /// Every operation of the contract, the App's own included, by name, with whether the Rust version computes it.

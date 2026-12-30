@@ -80,6 +80,12 @@ pub const HINTS: &[(&str, Option<&str>, &str, &str)] = &[
         "缺少 BaoStock 组件（Python 包 baostock），没法下载数据，数据库没有改动：请在 wequant 目录里运行 uv sync --extra server 装上它，再重新启动 wequant",
     ),
     (
+        "duplicate_value",
+        Some("at"),
+        "varied twice",
+        "两项选了同一个数字：请换一个，或者只试一项",
+    ),
+    (
         "requires",
         Some("scope"),
         r#"names no index"#,

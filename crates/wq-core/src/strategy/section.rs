@@ -2,7 +2,8 @@
 //! how they rank.
 
 use wq_kernels::cs_pct;
-use wq_kernels::ndarray::{Array2, Zip};
+use wq_kernels::ndarray::parallel::prelude::*;
+use wq_kernels::ndarray::{Array2, ArrayView2, Axis, Slice, Zip};
 
 use crate::strategy::strategy::Strategy;
 
@@ -68,11 +69,19 @@ impl Section {
 }
 
 /// The Section of a strategy's roots.
-pub fn cross_section(strategy: &Strategy, found: Evaluated) -> Section {
+pub fn cross_section(strategy: &Strategy, mut found: Evaluated) -> Section {
+    let factors = std::mem::take(&mut found.factors);
+    let values: Vec<&Array2<f64>> = factors.iter().map(|(_, value)| value).collect();
+    let section = section_by(strategy, found, &values);
+    Section { factors, ..section }
+}
+
+/// The Section of a strategy's roots by its enabled factors' values, which it does not keep: found has none.
+pub fn section_by(strategy: &Strategy, found: Evaluated, factors: &[&Array2<f64>]) -> Section {
     let steps = steps(strategy, found.verdicts);
     let eligible = eligible(strategy, &steps, found.listed.dim());
-    let scored = scored(&eligible, &found.traded, &found.factors, found.formula.as_ref());
-    let score = score(strategy, &found.factors, &scored);
+    let scored = scored(&eligible, &found.traded, factors, found.formula.as_ref());
+    let score = score(strategy, factors, &scored);
     let order = order(&score);
     Section {
         rank: rank(&order, &scored),
@@ -131,11 +140,11 @@ fn eligible(strategy: &Strategy, steps: &[(String, Array2<i8>)], shape: (usize, 
 fn scored(
     eligible: &Array2<bool>,
     traded: &Array2<bool>,
-    factors: &[(String, Array2<f64>)],
+    factors: &[&Array2<f64>],
     formula: Option<&Array2<f64>>,
 ) -> Array2<bool> {
     let mut scored = eligible & traded;
-    for (_, value) in factors {
+    for value in factors {
         scored.zip_mut_with(value, |s, v| *s = *s && v.is_finite());
     }
     if let Some(formula) = formula {
@@ -148,23 +157,32 @@ fn scored(
 /// column is then to be first. Different ones are much further apart, by about a weight over the number of stocks.
 const SCORE_UNITS: f64 = 1e12;
 
+/// Decision days ranked together by one thread.
+const DAYS: usize = 16;
+
 /// The weighted mean of the factors' percentiles among the scored stocks; 1.0 for each without a factor.
-fn score(strategy: &Strategy, factors: &[(String, Array2<f64>)], scored: &Array2<bool>) -> Array2<f64> {
+fn score(strategy: &Strategy, factors: &[&Array2<f64>], scored: &Array2<bool>) -> Array2<f64> {
     let ranking = strategy.ranking();
     if ranking.is_empty() {
         return scored.mapv(|s| if s { 1.0 } else { f64::NAN });
     }
-    let mut total = Array2::zeros(scored.dim());
-    for (factor, (_, value)) in ranking.iter().zip(factors) {
-        let percentile = percentile(value, scored, factor.prefer == "low");
-        total.zip_mut_with(&percentile, |t, &p| *t += factor.weight * p);
-    }
     let weights = py_sum(ranking.iter().map(|f| f.weight));
-    total.mapv_into(|t: f64| (t / weights * SCORE_UNITS).round() / SCORE_UNITS)
+    let mut score = Array2::zeros(scored.dim());
+    let days = score.axis_chunks_iter_mut(Axis(0), DAYS).into_par_iter();
+    days.enumerate().for_each(|(k, mut total)| {
+        let these = Slice::from(k * DAYS..k * DAYS + total.nrows());
+        let scored = scored.slice_axis(Axis(0), these);
+        for (factor, value) in ranking.iter().zip(factors) {
+            let percentile = percentile(value.slice_axis(Axis(0), these), scored, factor.prefer == "low");
+            total.zip_mut_with(&percentile, |t, &p| *t += factor.weight * p);
+        }
+        total.mapv_inplace(|t: f64| (t / weights * SCORE_UNITS).round() / SCORE_UNITS);
+    });
+    score
 }
 
 /// value's percentile among the scored stocks, or -value's, for a factor preferring low values; NaN where not scored.
-fn percentile(value: &Array2<f64>, scored: &Array2<bool>, low: bool) -> Array2<f64> {
+fn percentile(value: ArrayView2<f64>, scored: ArrayView2<bool>, low: bool) -> Array2<f64> {
     let ranked = Zip::from(value).and(scored).map_collect(|&v, &s| match (s, low) {
         (false, _) => f64::NAN,
         (true, false) => v,
@@ -176,13 +194,15 @@ fn percentile(value: &Array2<f64>, scored: &Array2<bool>, low: bool) -> Array2<f
 /// Each row's columns by score, highest first and NaN last, equal ones in column order: the sort is stable.
 fn order(score: &Array2<f64>) -> Array2<u32> {
     let mut order = Array2::from_shape_fn(score.dim(), |(_, col)| u32::try_from(col).expect("a column"));
-    for (mut columns, score) in order.rows_mut().into_iter().zip(score.rows()) {
-        let columns = columns.as_slice_mut().expect("a row lies together");
-        columns.sort_by(|&a, &b| {
-            let (a, b) = (score[a as usize], score[b as usize]);
-            b.partial_cmp(&a).unwrap_or_else(|| a.is_nan().cmp(&b.is_nan()))
+    Zip::from(order.rows_mut())
+        .and(score.rows())
+        .par_for_each(|mut columns, score| {
+            let columns = columns.as_slice_mut().expect("a row lies together");
+            columns.sort_by(|&a, &b| {
+                let (a, b) = (score[a as usize], score[b as usize]);
+                b.partial_cmp(&a).unwrap_or_else(|| a.is_nan().cmp(&b.is_nan()))
+            });
         });
-    }
     order
 }
 
@@ -212,8 +232,8 @@ pub fn percentiles(strategy: &Strategy, section: &Section) -> Vec<Percentiles> {
     factors
         .map(|(factor, (name, value))| Percentiles {
             name: name.clone(),
-            value: percentile(value, &section.scored, false),
-            ranked: percentile(value, &section.scored, factor.prefer == "low"),
+            value: percentile(value.view(), section.scored.view(), false),
+            ranked: percentile(value.view(), section.scored.view(), factor.prefer == "low"),
         })
         .collect()
 }

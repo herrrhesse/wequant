@@ -12,7 +12,7 @@ use crate::expr::{Ask, Cache, Cells, EvalError, Expr, ExprError, GoOn, evaluate_
 use crate::panel::{Panel, PanelError};
 use crate::strategy::compile::{Roots, comparison};
 use crate::strategy::errors::SpecError;
-use crate::strategy::section::{Evaluated, Section, cross_section};
+use crate::strategy::section::{Evaluated, Section, section_by};
 use crate::strategy::strategy::Strategy;
 
 /// Why a strategy has no cross-section on a panel.
@@ -79,48 +79,101 @@ pub fn select(
     more: &[Ask],
     way: Way,
 ) -> Result<(Section, Vec<Arc<Cells>>), SelectError> {
-    check_anchor(strategy, panel)?;
-    let roots = Roots::of(strategy)?;
-    let compared = roots.conditions.iter().filter(|_| shown);
-    let sides: Vec<(&String, Expr)> = compared
-        .filter_map(|(name, expr)| Some((name, comparison(expr)?.side)))
-        .collect();
-    let verdicts = || roots.family.iter().chain(&roots.conditions);
-    let ask = |expr, verdicts| Ask { expr, rows, verdicts };
-    let mut asks: Vec<Ask> = vec![ask(&roots.pool, true)];
-    asks.extend(verdicts().map(|(_, expr)| ask(expr, true)));
-    asks.extend(roots.factors.iter().map(|(_, expr)| ask(expr, false)));
-    asks.extend(sides.iter().map(|(_, side)| ask(side, false)));
-    asks.extend(roots.formula.iter().map(|formula| ask(formula, false)));
+    let plan = Plan::of(strategy, panel, shown)?;
+    let mut asks = plan.asks(rows);
     asks.extend(more);
     let mut found = evaluate_market(&asks, panel, way.cache, way.go_on)?.into_iter();
-    let mut next = || Arc::unwrap_or_clone(found.next().expect("a value of each ask"));
-    let pool = next().verdicts();
-    check_beijing(
-        panel,
-        rows,
-        &pool,
-        if roots.family.len() > 1 { "pool" } else { "universe" },
-    )?;
-    let first = rows.iter().min().copied().unwrap_or(0);
-    let near = panel.days(first..rows.iter().max().map_or(first, |last| last + 1))?; // enough: masks do not look back
-    let evaluated = Evaluated {
-        rows: rows.to_vec(),
-        verdicts: verdicts().map(|(name, _)| (name.clone(), next().verdicts())).collect(),
-        factors: roots
-            .factors
-            .iter()
-            .map(|(name, _)| (name.clone(), next().numbers()))
-            .collect(),
-        values: sides
-            .iter()
-            .map(|(name, _)| ((*name).clone(), next().numbers()))
-            .collect(),
-        formula: roots.formula.is_some().then(|| next().numbers()),
-        listed: on_rows(near.listed()?, rows, first),
-        traded: on_rows(near.traded()?, rows, first),
-    };
-    Ok((cross_section(strategy, evaluated), found.collect()))
+    let section = plan.section(panel, rows, &mut found)?;
+    Ok((section, found.collect()))
+}
+
+/// What a strategy's Section is made from, to be evaluated along with other expressions.
+pub struct Plan<'s> {
+    strategy: &'s Strategy,
+    roots: Roots,
+    /// The value side of each simple comparison, where it is shown.
+    sides: Vec<(String, Expr)>,
+}
+
+impl<'s> Plan<'s> {
+    pub fn of(strategy: &'s Strategy, panel: &Panel, shown: bool) -> Result<Plan<'s>, SelectError> {
+        check_anchor(strategy, panel)?;
+        let roots = Roots::of(strategy)?;
+        let compared = roots.conditions.iter().filter(|_| shown);
+        let sides = compared.filter_map(|(name, expr)| Some((name.clone(), comparison(expr)?.side)));
+        Ok(Plan {
+            sides: sides.collect(),
+            strategy,
+            roots,
+        })
+    }
+
+    fn verdicts(&self) -> impl Iterator<Item = &(String, Expr)> {
+        self.roots.family.iter().chain(&self.roots.conditions)
+    }
+
+    /// What to evaluate for the decisions of rows, in the order section takes the values.
+    pub fn asks<'e>(&'e self, rows: &'e [usize]) -> Vec<Ask<'e>> {
+        let ask = |expr, verdicts| Ask { expr, rows, verdicts };
+        let mut asks: Vec<Ask> = vec![ask(&self.roots.pool, true)];
+        asks.extend(self.verdicts().map(|(_, expr)| ask(expr, true)));
+        asks.extend(self.roots.factors.iter().map(|(_, expr)| ask(expr, false)));
+        asks.extend(self.sides.iter().map(|(_, side)| ask(side, false)));
+        asks.extend(self.roots.formula.iter().map(|formula| ask(formula, false)));
+        asks
+    }
+
+    /// The Section on rows, from the values of its asks, which come first in found.
+    pub fn section(
+        &self,
+        panel: &Panel,
+        rows: &[usize],
+        found: &mut impl Iterator<Item = Arc<Cells>>,
+    ) -> Result<Section, SelectError> {
+        let (section, factors) = self.ranked(panel, rows, found)?;
+        let names = self.roots.factors.iter().map(|(name, _)| name.clone());
+        let values = factors.into_iter().map(|value| Arc::unwrap_or_clone(value).numbers());
+        Ok(Section {
+            factors: names.zip(values).collect(),
+            ..section
+        })
+    }
+
+    /// The Section without its factors, and their values: they are large, and only what is told of a decision reads
+    /// them.
+    pub fn ranked(
+        &self,
+        panel: &Panel,
+        rows: &[usize],
+        found: &mut impl Iterator<Item = Arc<Cells>>,
+    ) -> Result<(Section, Vec<Arc<Cells>>), SelectError> {
+        let mut next = || found.next().expect("a value of each ask");
+        let pool = Arc::unwrap_or_clone(next()).verdicts();
+        let family = self.roots.family.len() > 1;
+        check_beijing(panel, rows, &pool, if family { "pool" } else { "universe" })?;
+        let first = rows.iter().min().copied().unwrap_or(0);
+        let after = rows.iter().max().map_or(first, |last| last + 1);
+        let near = panel.days(first..after)?; // enough: masks do not look back
+        let named = |(name, _): &(String, Expr)| name.clone();
+        let verdicts = self
+            .verdicts()
+            .map(|root| (named(root), Arc::unwrap_or_clone(next()).verdicts()))
+            .collect();
+        let factors: Vec<Arc<Cells>> = self.roots.factors.iter().map(|_| next()).collect();
+        let evaluated = Evaluated {
+            rows: rows.to_vec(),
+            verdicts,
+            factors: Vec::new(),
+            values: (self.sides.iter())
+                .map(|side| (named(side), Arc::unwrap_or_clone(next()).numbers()))
+                .collect(),
+            formula: (self.roots.formula.is_some()).then(|| Arc::unwrap_or_clone(next()).numbers()),
+            listed: on_rows(near.listed()?, rows, first),
+            traded: on_rows(near.traded()?, rows, first),
+        };
+        let values: Vec<_> = factors.iter().map(|value| value.as_numbers()).collect();
+        Ok((section_by(self.strategy, evaluated, &values), factors))
+    }
 }
 
 /// A strategy with an anchor counts its days from it, so its panel starts there.
