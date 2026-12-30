@@ -3,6 +3,7 @@
 import { chmodSync, cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
+import { asPython } from "./backend";
 import { expect, test as base } from "./fixtures";
 import { openApp, ownFolder } from "./ownApp";
 import { type Job, replay } from "./replayJobs";
@@ -216,6 +217,93 @@ test("交易: what each holding made or lost, all of them together and by what e
   await expect(page).toHaveURL(new RegExp(`#/stock.*run=${run}`));
   await page.goBack();
   await expect(list).toHaveAttribute("aria-rowcount", String(all.held.count));
+});
+
+test("试几组参数: two numbers of the strategy, every combination in one table; the present one marked and as its own backtest has it, one that cannot be says why; one is backtested, one put in the draft, the strategy stays", async ({ page, app }) => {
+  const ask = async <T>(op: string, data: object) => (await (await page.request.post(`${app.url}api/${op}`, { data })).json()) as T;
+  const before = await ask<{ n: number; strategy: { top_n: number } }>("strategy_show", { id: "demo-momentum" });
+  expect(before.strategy.top_n).toBe(10);
+  await page.goto(`${app.url}#/backtest?use=demo-momentum`);
+  await page.getByLabel("开始日").fill(STARTS[0]);
+  await page.getByLabel("结束日").fill(END);
+  const form = page.getByRole("group", { name: "试几组参数", exact: true });
+  await page.getByRole("button", { name: "试几组参数" }).click();
+  await expect(form.getByLabel("第一个数字", { exact: true }).locator("option:checked")).toHaveText("持有（只）");
+  await expect(form.getByLabel("第一个数字的值")).toHaveValue("10");
+  await expect(form).toContainText("现在是 10。");
+  const go = form.getByRole("button", { name: "开始试" });
+  await expect(go).toBeDisabled(); // one value alone
+  // A range, too long at first.
+  for (const [name, value] of [["从", "1"], ["到", "31"], ["每隔", "1"]] as const) await form.getByLabel(`第一个数字${name}`, { exact: true }).fill(value);
+  await form.getByRole("button", { name: "填上" }).click();
+  await expect(form.getByRole("status")).toHaveText("一共 31 组，一次最多 30 组，请少填几个值");
+  await expect(go).toBeDisabled();
+  await form.getByLabel("第一个数字的值").fill("5, 10");
+  await form.getByRole("button", { name: "＋ 再加一个数字" }).click();
+  await form.getByLabel("第二个数字", { exact: true }).selectOption({ label: "已持有的在前几名就继续持有" });
+  await form.getByLabel("第二个数字的值").fill("不设，8");
+  await expect(form.getByRole("status")).toHaveText("一共 4 组");
+  await go.click();
+  const result = page.getByRole("region", { name: "试几组参数的结果" });
+  const table = result.getByRole("table", { name: "每组的结果" });
+  await expect(table.locator("tbody tr")).toHaveCount(4, { timeout: 60_000 });
+  await expect(result.getByRole("note", { name: "怎么看" })).toContainText("碰巧");
+  await expect(result).not.toContainText("最优");
+  // The strategy as it is: its own backtest of these days was made at the start.
+  const own = (await ask<{ rows: { start: string; id: string }[] }>("runs_list", {})).rows.find((r) => r.start === STARTS[0])!;
+  const shown = await ask<{ metrics: Record<string, { value: number }> }>("runs_show", { id: own.id });
+  const present = table.locator("tbody tr").filter({ hasText: "现在的参数" });
+  await expect(present).toHaveCount(1);
+  await expect(present).toContainText("10");
+  await expect(present).toContainText(`${(shown.metrics.annual_return!.value * 100).toFixed(2)}%`);
+  await expect(present).toContainText(shown.metrics.sharpe!.value.toFixed(2));
+  // 10 held and kept within the first 8 is no strategy: said in its own row.
+  await expect(table.locator("tbody tr").nth(3)).toContainText("持有缓冲要大于持有只数");
+  await expect(table.locator("tbody tr").nth(3).getByRole("button")).toHaveCount(0);
+  await expect(result.getByRole("table", { name: "两个数字的搭配" }).locator("tbody tr")).toHaveCount(2);
+  // Sorted by a figure, the one without it stays last.
+  await table.getByRole("button", { name: "夏普比率" }).click();
+  await expect(table.locator("tbody tr").nth(3)).toContainText("持有缓冲要大于持有只数");
+  await table.getByRole("button", { name: "夏普比率 ↓" }).click();
+  await expect(table.locator("tbody tr").nth(3)).toContainText("持有缓冲要大于持有只数");
+  await result.getByRole("button", { name: "每年的收益" }).click();
+  await expect(table.getByRole("button", { name: "2024" })).toBeVisible();
+  await result.getByRole("button", { name: "整段的指标" }).click();
+  const [file] = await Promise.all([page.waitForEvent("download"), result.getByRole("button", { name: "导出表格" }).click()]);
+  expect(readFileSync(await file.path(), "utf8")).toMatch(/^\uFEFF持有（只）,已持有的在前几名就继续持有,总收益（%）,年化收益（%）,最大回撤（%）,夏普比率,年化换手率（%）,2024（%）,说明\r\n/);
+  // One of them backtested by itself: a record, with the same numbers; the strategy stays the chosen one.
+  const five = table.locator("tbody tr").filter({ hasText: /^5不设/ });
+  const sharpe = (await five.locator("td").nth(5).innerText()).trim();
+  await five.getByRole("button", { name: "用这组参数回测" }).click();
+  await expect(page).toHaveURL(/#\/backtest\?use=demo-momentum&run=[0-9a-f]+/, { timeout: 60_000 });
+  await expect(page.getByRole("region", { name: "回测结果" }).locator(".stat").filter({ hasText: "夏普比率" }).first().locator(".stat-v")).toHaveText(sharpe);
+  expect(files(app.data)).toHaveLength(3);
+  // Left and come back to, the table is still there; one goes into the draft, and nothing is saved over the strategy.
+  await page.getByRole("link", { name: "选股", exact: true }).click();
+  await expect(result).toHaveCount(0);
+  await page.goBack();
+  await five.getByRole("button", { name: "放进草稿" }).click();
+  await expect(page).toHaveURL(/#\/strategy\?id=demo-momentum/);
+  await expect(page.getByLabel("持有", { exact: true })).toHaveValue("5");
+  await expect(page.getByText("草稿：有未保存的修改")).toBeVisible();
+  const after = await ask<{ n: number; strategy: { top_n: number } }>("strategy_show", { id: "demo-momentum" });
+  expect([after.n, after.strategy.top_n]).toEqual([before.n, 10]);
+  // Another group would replace it: asked first, as it is not saved.
+  await page.goBack();
+  await present.getByRole("button", { name: "放进草稿" }).click();
+  await result.getByRole("group", { name: "换掉草稿" }).getByRole("button", { name: "不换" }).click();
+  await expect(page).toHaveURL(/#\/backtest/);
+  await result.getByRole("button", { name: "关掉" }).click();
+  await expect(result).toHaveCount(0);
+});
+
+test("试几组参数 is not offered by the Python version, which does not have it", async ({ page, app }) => {
+  await asPython(page);
+  await page.goto(`${app.url}#/backtest?use=demo-momentum`);
+  await expect(page.getByRole("button", { name: "开始回测" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "试几组参数" })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "订单" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "交易" })).toHaveCount(0);
 });
 
 test("用到的异常数据: the whole list is read, each use with its day and what it was used for", async ({ page, app }) => {
