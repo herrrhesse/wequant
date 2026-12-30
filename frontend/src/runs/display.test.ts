@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { MetricOut, Reject } from "../api/types.gen";
-import { around, metricShown, rejectsAt } from "./display.ts";
+import { around, metricShown, percent, rejectsAt, rounded } from "./display.ts";
 
 const reject = (code: string, step: string): Reject => ({
   code, name: null, step, kind: "condition", passed: false, value: null, op: null, threshold: null, threshold_hi: null, members: null, missing: null,
@@ -34,4 +34,9 @@ test("a day among a run's days: one of them, or the days just before and after i
   assert.deepEqual(around(days, "2024-01-01"), { traded: false, before: null, after: "2024-06-27" });
   assert.deepEqual(around(days, "2025-01-01"), { traded: false, before: "2024-07-01", after: null });
   assert.deepEqual(around([], "2024-06-28"), { traded: false, before: null, after: null });
+});
+
+test("a small percentage keeps its digits by itself, and is 0 without a sign among others", () => {
+  assert.equal(percent(-0.000043, 1), "-0.0043%");
+  assert.deepEqual([-0.000043, 0, 0.000043, -0.0006, 0.0312].map((v) => rounded(v)), ["0.0%", "0.0%", "0.0%", "-0.1%", "3.1%"]);
 });

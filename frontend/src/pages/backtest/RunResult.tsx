@@ -30,7 +30,7 @@ import { href } from "../../router";
 import { useUi } from "../../ui";
 import { sameSettings } from "../../runs/again";
 import { noRerun, type NoRerun } from "../../runs/records";
-import { around, metricShown, percent, shares } from "../../runs/display";
+import { around, metricShown, percent, rounded, shares } from "../../runs/display";
 import { ChainView } from "../../components/ChainView";
 import { named } from "../../runs/compare";
 import { AnomalyTable, failure } from "./shared";
@@ -207,7 +207,7 @@ export function Periods({ run, look, conv, name }: { run: RunDetail; look: strin
         {
           type: "heatmap",
           data: months.map((m) => [Number(m.period.slice(5, 7)) - 1, years.indexOf(m.period.slice(0, 4)), m.return]),
-          label: { show: true, color: cssVar("--ink"), fontSize: 10, formatter: (p: { data: [number, number, number] }) => percent(p.data[2], 1) },
+          label: { show: true, color: cssVar("--ink"), fontSize: 10, formatter: (p: { data: [number, number, number] }) => rounded(p.data[2]) },
         },
       ],
     };

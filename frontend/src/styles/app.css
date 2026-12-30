@@ -158,6 +158,9 @@ a.line:focus-visible { background: var(--soft2); outline: 2px solid var(--acc); 
 .sweep-cells td, .sweep-cells th { min-width: 84px; }
 .sweep-values { display: flex; flex-direction: column; gap: 6px; }
 .sweep-values .grow { flex: 1 1 220px; min-width: 0; }
+.sweep-values .select { max-width: 100%; text-overflow: ellipsis; }
+.sweep-within { display: block; font-family: var(--mono); font-size: 12px; font-weight: 400; overflow-wrap: anywhere; white-space: normal; }
+.sweep-within b { color: var(--acc); }
 .sweep-now td { background: var(--soft2); }
 .sweep-tag { margin-left: 8px; font-family: inherit; }
 .sweep-do { white-space: nowrap; }
