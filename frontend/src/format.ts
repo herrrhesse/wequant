@@ -29,6 +29,12 @@ export function wan(value: number | null | undefined): string {
   return value.toFixed(0);
 }
 
+/** A round sum in few characters: 1000000 → "100 万", 12500 → "1.25 万", 5000 → "5,000". */
+export function sum(value: number): string {
+  const short = (unit: number, name: string) => `${Number((value / unit).toFixed(2))} ${name}`;
+  return value >= 1e8 ? short(1e8, "亿") : value >= 1e4 ? short(1e4, "万") : value.toLocaleString("zh-CN");
+}
+
 /** An ISO timestamp in local time, to the minute. */
 export function localTime(iso: string): string {
   const d = new Date(iso);

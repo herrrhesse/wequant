@@ -78,7 +78,8 @@ export function DelistingsSection() {
                 <td>{show(r.name)}</td>
                 <td className="num">{show(r.delist_date)}</td>
                 <td className="num">
-                  {r.day ?? d.notInCalendar}
+                  {/* One that is held for good, with no date it leaves on, is handled on no day. */}
+                  {r.day ?? (r.delist_date ? d.notInCalendar : show(null))}
                   {r.approximate && <span className="badge approx">{d.approximate}</span>}
                 </td>
                 <td>{lb().of("delisting_kinds", r.kind)}</td>

@@ -31,15 +31,20 @@ export async function exportFile<O extends ExportOp>(op: O, request: Operations[
 export async function importFile<O extends ImportOp>(op: O, file?: File): Promise<Operations[O]["result"]> {
   if (IPC) return (await ipc()).importFile(op, file);
   if (!file) throw new Error(`${op}: no file`);
+  return call(op, { path: await uploaded(file, op) } as Operations[O]["request"]);
+}
+
+/** Upload a chosen file for op (over HTTP alone): the path op reads it from. */
+export async function uploaded(file: File, op: Operation): Promise<string> {
   let r: Response;
   try {
     r = await authorized(`api/imports/${encodeURIComponent(file.name)}`, { method: "PUT", body: file });
   } catch (e) {
-    throw noBackend(e, op as Operation);
+    throw noBackend(e, op);
   }
   const body = (await r.json().catch(() => null)) as { path?: string } | ErrorBody | null;
-  if (!r.ok || !body || !("path" in body) || !body.path) throw new ApiError(r.status, body as ErrorBody, op as Operation);
-  return call(op, { path: body.path } as Operations[O]["request"]);
+  if (!r.ok || !body || !("path" in body) || !body.path) throw new ApiError(r.status, body as ErrorBody, op);
+  return body.path;
 }
 
 /** Bytes as KB / MB / GB: nothing is 0 KB, a few bytes are 1 KB (not shown as empty), unknown is "—". */

@@ -36,6 +36,8 @@ export interface Transport {
 export interface Dialogs {
   /** The folder dialog: the chosen folder, null when closed. */
   pickFolder(options: { title: string; start: string }): Promise<string | null>;
+  /** The file dialog for one or more files. Rejects with Cancelled when the dialog is closed. */
+  pickFiles(options: { title: string; filter: { name: string; extensions: string[] } }): Promise<string[]>;
   /** A text the page made, saved where the save dialog the app opens says (fileName suggested); the page names no
    * path. Rejects with Cancelled when the dialog is closed, with Failed when the file could not be written. */
   saveText(fileName: string, text: string): Promise<void>;

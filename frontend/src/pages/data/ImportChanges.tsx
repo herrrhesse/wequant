@@ -15,6 +15,7 @@ import { tx } from "../../text";
 import type { DataRoute } from "./DataPage";
 import { errorKinds, errorsFirst } from "./issues";
 import { listKinds, listNote, OF_INDEX } from "./memberLists";
+import { ownNote } from "./ownRows";
 import { Only } from "./Only";
 
 const LIMIT = 200;
@@ -106,7 +107,7 @@ export function ImportChanges({ route }: { route: DataRoute }) {
                   <td className="num whole">{r.date}</td>
                   <td title={L.help("issue_kinds", r.kind)}>
                     {error && <span className="badge level-error">{L.of("anomaly_levels", "error")}</span>} {L.name("issue_kinds", r.kind)}
-                    {listNote(r) && <span className="small sub"> · {listNote(r)}</span>}
+                    {(listNote(r) || ownNote(r)) && <span className="small sub"> · {listNote(r) || ownNote(r)}</span>}
                   </td>
                   <td title={L.help("issue_actions", r.action)}>{L.name("issue_actions", r.action)}</td>
                 </tr>

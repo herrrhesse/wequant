@@ -1274,7 +1274,7 @@ test("the history backfill shows in the status bar and on the data page, waits f
   await expect(page).toHaveURL(/#\/setup$/);
   await expect(page.getByText("现在的数据文件夹里已经有数据，重新运行向导不会删除它")).toBeVisible();
   await page.getByRole("button", { name: /用 BaoStock 新建/ }).click();
-  await expect(page.getByText(`这个文件夹里已经有数据；新建需要一个空的文件夹`)).toBeVisible();
+  await expect(page.getByText(/这个文件夹里已经有数据；新建(或导入)?需要一个空的文件夹/)).toBeVisible();
   await expect(page.getByRole("button", { name: "下一步" })).toBeDisabled();
 });
 
