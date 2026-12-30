@@ -178,7 +178,7 @@ test("交易日历: one that does not read is said on the data page; where 调�
   const { rows } = (await (await request.post("api/data_securities", { data: { query: "60", limit: 1 } })).json()) as { rows: { code: string }[] };
   await page.goto("#/strategy?new=1");
   await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();
-  await page.getByRole("button", { name: /公式条件/ }).click();
+  await page.getByRole("button", { name: /^公式条件/ }).click();
   const row = page.locator(".cond").filter({ has: page.getByLabel("公式", { exact: true }) });
   await row.getByLabel("公式", { exact: true }).fill("M:=MA(C,5);\nXG:C>M;");
   await row.getByRole("button", { name: "展开编辑、帮助和试算" }).click();

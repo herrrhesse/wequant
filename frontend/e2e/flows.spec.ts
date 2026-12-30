@@ -47,7 +47,7 @@ test.describe("an invalid strategy on purpose", () => {
     await page.getByRole("button", { name: "＋ 添加因子" }).click();
     await expect(page.locator(".strat-aside table tbody tr").first()).toBeVisible();
     await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();
-    await page.getByRole("button", { name: /公式条件/ }).click();
+    await page.getByRole("button", { name: /^公式条件/ }).click();
     const formula = page.getByLabel("公式", { exact: true });
     await formula.fill("MA(AMOUT,5)>MA(AMOUNT,20)");
     await blur(page);
@@ -1626,7 +1626,7 @@ test("公式: the user's weekly KDJ pasted into a condition passes, on 周线, a
   await page.goto("#/strategy?new=1");
   await page.getByRole("button", { name: "＋ 添加因子" }).click();
   await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();
-  await page.getByRole("button", { name: /公式条件/ }).click();
+  await page.getByRole("button", { name: /^公式条件/ }).click();
   const row = page.locator(".cond").filter({ has: page.getByLabel("公式", { exact: true }) });
   const box = row.getByLabel("公式", { exact: true });
   // The backend's one-line example is where a new formula starts.
@@ -1652,7 +1652,7 @@ test("公式: the user's weekly KDJ pasted into a condition passes, on 周线, a
 test("公式: a misspelt function is underlined where it is, its line marked, with the backend's Chinese hint", async ({ page }) => {
   await page.goto("#/strategy?new=1");
   await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();
-  await page.getByRole("button", { name: /公式条件/ }).click();
+  await page.getByRole("button", { name: /^公式条件/ }).click();
   const row = page.locator(".cond").filter({ has: page.getByLabel("公式", { exact: true }) });
   await row.getByLabel("公式", { exact: true }).fill("N:=9;\nK:=SMAA(C,N,1);\nXG:K>50;");
   const problem = row.getByRole("alert", { name: "公式有问题" });
@@ -1679,7 +1679,7 @@ test("公式: the trial lists one row per weekly bar of the stock in the dates, 
   expect(weeks).toBeGreaterThan(5);
   await page.goto("#/strategy?new=1");
   await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();
-  await page.getByRole("button", { name: /公式条件/ }).click();
+  await page.getByRole("button", { name: /^公式条件/ }).click();
   const row = page.locator(".cond").filter({ has: page.getByLabel("公式", { exact: true }) });
   await row.getByLabel("公式", { exact: true }).fill(KDJ);
   await row.getByRole("button", { name: "展开编辑、帮助和试算" }).click();
@@ -2018,7 +2018,7 @@ test("代码模式: long lines wrap by default with one number per line; an erro
 test("公式: a comment with an emoji before a misspelt name: the place and the underline still land on the name (columns in UTF-16)", async ({ page }) => {
   await page.goto("#/strategy?new=1");
   await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();
-  await page.getByRole("button", { name: /公式条件/ }).click();
+  await page.getByRole("button", { name: /^公式条件/ }).click();
   const formula = page.getByLabel("公式", { exact: true });
   await formula.fill("{📈}MA(AMOUT,5)>1");
   await expect(page.getByRole("alert", { name: "公式有问题" })).toContainText(/第 1 行第 8 列：不认识 AMOUT/);

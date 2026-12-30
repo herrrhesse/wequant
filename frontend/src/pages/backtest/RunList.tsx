@@ -299,6 +299,7 @@ export function Compare({ ids, nameOf, ticked }: { ids: string[]; nameOf: NameOf
       <ReadFailed of={[a, b, c, diff]} />
       {ids.length === 2 && diff.data && (
         <div className="col">
+          {a.data && b.data && <Differences a={a.data} b={b.data} />}
           {metrics.length > 0 ? (
             <>
               <span className="small b">不同的指标</span>
@@ -324,7 +325,6 @@ export function Compare({ ids, nameOf, ticked }: { ids: string[]; nameOf: NameOf
           ) : (
             <span className="small">两次的指标都一样</span>
           )}
-          {a.data && b.data && <Differences a={a.data} b={b.data} />}
           {ui.dev && diff.data.inputs.length > 0 && <pre className="code-pre">{diff.data.inputs.join("\n")}</pre>}
         </div>
       )}

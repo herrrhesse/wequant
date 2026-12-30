@@ -1,5 +1,5 @@
-// Settings kept in this browser only: which strategies the today page follows, which today blocks it shows, and which
-// moves of the data folder have nothing more to say.
+// Settings kept in this browser only: which strategies the today page follows, which today blocks it shows, whether
+// the lesser figures of a backtest are open, and which moves of the data folder have nothing more to say.
 // Every component reading one stays in step when another changes it.
 import { useSyncExternalStore } from "react";
 
@@ -59,6 +59,9 @@ export function setFollow(id: string, on: boolean) {
   const rest = follows.read().filter((x) => x !== id);
   follows.write(on ? [...rest, id] : rest);
 }
+
+/** Whether a backtest's 其他指标 are open. */
+export const moreMetrics = store<boolean>("wequant.more-metrics", false, (v): v is boolean => typeof v === "boolean");
 
 export interface TodayShow {
   follow: boolean;

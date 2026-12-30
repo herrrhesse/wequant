@@ -84,7 +84,7 @@ export function ScopeCard({ spec, edit, errors, hl, setHl, stNone, delistingNone
     );
   };
   return (
-    <section className="card" aria-label="范围">
+    <section className="card" data-section="scope" tabIndex={-1} aria-label="范围">
       <div className="card-head">
         <h2>{st.scope.title}</h2>
         <Help text={st.help.scope} />
@@ -253,6 +253,20 @@ export function FiltersCard({ spec, edit, errors, hl, setHl }: EditorProps) {
     setAdding(null);
     ifLost(ADD);
   };
+  /** Beside the list of metrics, whose last card it is. */
+  const addFormula = (bi: number) =>
+    example && (
+      <button
+        type="button"
+        className="btn sm card-btn"
+        onClick={() => {
+          addTo(bi, null);
+          setAdding(null);
+        }}
+      >
+        {st.filters.addFormula}
+      </button>
+    );
   const addPanel = (bi: number) => (
                 <div className="add-panel" onKeyDown={(e) => e.key === "Escape" && close()}>
                   <input
@@ -323,7 +337,7 @@ export function FiltersCard({ spec, edit, errors, hl, setHl }: EditorProps) {
   const q = query.trim();
   const shown = ind.list.filter((i) => !i.legacy && (!cat || i.category === cat) && (!q || i.label.includes(q) || i.help.includes(q)));
   return (
-    <section ref={card} className="card" aria-label="筛选条件">
+    <section ref={card} className="card" data-section="filters" tabIndex={-1} aria-label="筛选条件">
       <div className="card-head">
         <h2>{st.filters.title}</h2>
         <Help text={st.help.filters} />
@@ -335,6 +349,7 @@ export function FiltersCard({ spec, edit, errors, hl, setHl }: EditorProps) {
             <button type="button" className="btn sm card-btn" data-add aria-expanded={adding === -1} onClick={() => setAdding(adding === -1 ? null : -1)}>
               {st.filters.add}
             </button>
+            {addFormula(-1)}
           </div>
           {adding === -1 && addPanel(-1)}
         </div>
@@ -413,6 +428,7 @@ export function FiltersCard({ spec, edit, errors, hl, setHl }: EditorProps) {
               <button type="button" className="btn sm card-btn" data-add aria-expanded={adding === bi} onClick={() => setAdding(adding === bi ? null : bi)}>
                 {st.filters.add}
               </button>
+              {addFormula(bi)}
             </div>
             {adding === bi && addPanel(bi)}
           </div>
@@ -562,7 +578,7 @@ export function FactorsCard({ spec, edit, errors, shares }: EditorProps & { shar
   const factorExample = useExample("factor");
   const { card, to, ifLost } = useNextFocus();
   return (
-    <section ref={card} id="loc-factors" className={`card ${errs.some((e) => e.loc.length === 1) ? "has-err" : ""}`} aria-label="排名打分">
+    <section ref={card} id="loc-factors" data-section="factors" tabIndex={-1} className={`card ${errs.some((e) => e.loc.length === 1) ? "has-err" : ""}`} aria-label="排名打分">
       <div className="card-head">
         <h2>{st.factors.title}</h2>
         <Help text={st.help.factors} />
@@ -716,7 +732,7 @@ export function TradeCard({ spec, edit, errors, schedule, unread }: EditorProps 
     );
   };
   return (
-    <section className="card" aria-label="交易与仓位">
+    <section className="card" data-section="trade" tabIndex={-1} aria-label="交易与仓位">
       <div className="card-head">
         <h2>{st.trade.title}</h2>
         <Help text={st.help.trade} />

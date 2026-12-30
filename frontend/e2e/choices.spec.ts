@@ -104,6 +104,33 @@ test("a setting, an order's side and its status without a name (a run of a newer
   await expect(order).toContainText("new_status");
 });
 
+test("strategy editor: the line in the bar brings a section under it, and says what is set and where something is to be corrected", async ({ page, request, consoleErrors }) => {
+  const id = await saved(request, "六段", { top_n: 5 });
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await page.goto(`#/strategy?id=${id}`);
+  const line = page.getByRole("navigation", { name: "跳到" });
+  const market = page.getByRole("region", { name: "大盘条件" });
+  await expect(market).not.toBeInViewport();
+  await line.getByRole("button", { name: "大盘：没有设" }).click();
+  await expect(market.getByRole("heading")).toBeInViewport();
+  await market.getByRole("checkbox").first().check();
+  await expect(line.getByRole("button", { name: "大盘：已设" })).toBeVisible();
+  await line.getByRole("button", { name: "筛选：没有设" }).click();
+  const filters = page.getByRole("region", { name: "筛选条件" });
+  await filters.getByRole("button", { name: "＋ 公式条件" }).click();
+  await expect(line.getByRole("button", { name: "筛选：已设" })).toBeVisible();
+  await filters.getByLabel("公式", { exact: true }).fill("CLOSE > (");
+  await line.getByRole("button", { name: "大盘：已设" }).click();
+  await expect(filters).not.toBeInViewport();
+  await line.getByRole("button", { name: "筛选：有 1 处要改" }).click();
+  await expect(filters.getByLabel("公式", { exact: true })).toBeInViewport();
+  const [bar, first] = [await page.locator(".strat-bar").boundingBox(), await filters.boundingBox()];
+  expect(first!.y).toBeGreaterThan(bar!.y + bar!.height); // under the bar, not behind it
+  expect(bar!.height).toBeLessThan(125); // two lines, in a window as narrow as the App's can be
+  // The refused formula, logged by Chrome.
+  expect(consoleErrors.splice(0).filter((e) => !e.includes("422"))).toEqual([]);
+});
+
 test("strategy editor 权重: from 公式 to another the strategy still checks and saves, and 公式 again brings the same formula back", async ({ page, request }) => {
   const id = await saved(request, "权重", { top_n: 18, weighting: "formula", formula: { text: "1/C", period: "day" } });
   const now = async () => (await (await request.post("api/strategy_show", { data: { id } })).json()).strategy as { weighting: string; formula: { text: string } | null };

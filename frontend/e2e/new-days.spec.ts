@@ -97,7 +97,7 @@ for (const mode of ["form", "code"] as const)
     if (mode === "form") {
       await page.getByLabel("持有", { exact: true }).fill("7");
       await page.getByRole("button", { name: "＋ 添加条件", exact: true }).click();
-      await page.getByRole("button", { name: /公式条件/ }).click();
+      await page.getByRole("button", { name: /^公式条件/ }).click();
       await box.fill("");
     } else {
       await box.focus();
