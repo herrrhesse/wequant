@@ -68,7 +68,7 @@ impl Record {
     }
 
     fn picks(&self) -> Result<Vec<Pick>, NotRead> {
-        self.tables()?.picks().map_err(|error| self.not_read(error))
+        self.tables()?.picks(|_, _| true).map_err(|error| self.not_read(error))
     }
 }
 

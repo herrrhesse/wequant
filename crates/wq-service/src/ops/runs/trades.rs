@@ -8,7 +8,7 @@ use wq_core::backtest::causes::Causes;
 use wq_core::backtest::trades::{Tally, Trade, trades};
 
 use super::opened::Opened;
-use super::orders::{Names, told};
+use super::orders::{Decided, Names, told};
 use super::{located, names, opened, page};
 use crate::Context;
 use crate::models::{HeldTrades, TradeExit, TradeRow, TradeSort, TradeStats, TradesOfExit, TradesPage, TradesRequest};
@@ -23,7 +23,8 @@ impl Traded {
     pub fn of(run: &Opened) -> Result<Traded, NotRead> {
         let found = trades(&run.ledger).map_err(|why| run.damaged(why))?;
         let sales: Vec<&Order> = found.iter().filter_map(|trade| sale(run, trade)).collect();
-        let causes = run.decided()?.causes(run, &sales);
+        let decided = Decided::before(run, &sales, None)?;
+        let causes = decided.causes(run, &sales);
         let exits = found.iter().map(|trade| exit(run, trade, &causes));
         let exits = exits.collect::<Result<Vec<_>, _>>()?;
         Ok(Traded(found.into_iter().zip(exits).collect()))
@@ -100,7 +101,8 @@ pub fn runs_trades(request: TradesRequest, context: &Context) -> Answer<TradesPa
 /// The rows of some trades, as the page and the CSV file have them.
 pub fn rows(run: &Opened, trades: &[&Trade], names: &Names) -> Result<Vec<TradeRow>, NotRead> {
     let sales: Vec<&Order> = trades.iter().filter_map(|trade| sale(run, trade)).collect();
-    let causes = run.decided()?.causes(run, &sales);
+    let decided = Decided::before(run, &sales, None)?;
+    let causes = decided.causes(run, &sales);
     trades.iter().map(|trade| row(run, trade, &causes, names)).collect()
 }
 

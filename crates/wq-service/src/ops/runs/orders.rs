@@ -5,13 +5,14 @@ use std::collections::HashMap;
 
 use indexmap::IndexMap;
 use wq_core::account::{Day, Holding, Order};
-use wq_core::backtest::causes::{Cause, Causes};
+use wq_core::backtest::causes::{Cause, Causes, decided_on};
 use wq_core::record::{Decision, Exit};
 use wq_core::strategy::Pick;
 use wq_core::strategy::summary::index_name;
 
 use super::opened::Opened;
 use crate::models::{DecisionRow, OrderCause, OrderRow, PositionRow, Role, SellReason};
+use crate::ops::labels::POOL_ITEMS;
 use crate::runs::NotRead;
 use crate::types::Param;
 
@@ -21,7 +22,8 @@ pub type Names = IndexMap<String, Option<String>>;
 /// A cause and the params its sentence reads, by name.
 type Told = (OrderCause, Vec<(&'static str, Option<Param>)>);
 
-/// What an order's sentence and a day's decisions are read from.
+/// What an order's sentence and a day's decisions are read from: what a run decided about some stocks on some days.
+/// Of a run that holds hundreds of stocks, all of it takes far more memory than its record.
 pub struct Decided {
     decisions: Vec<Decision>,
     picks: Vec<Pick>,
@@ -29,13 +31,24 @@ pub struct Decided {
 }
 
 impl Decided {
-    pub(super) fn of(run: &Opened) -> Result<Decided, NotRead> {
+    /// About the stocks on the days asked for, as columns of the run's codes on rows of its dates.
+    pub fn of(run: &Opened, is_asked: impl Fn(usize, usize) -> bool) -> Result<Decided, NotRead> {
         let tables = run.tables()?;
         let refused = |error| run.not_read(error);
         Ok(Decided {
-            decisions: tables.decisions().map_err(refused)?,
-            picks: tables.picks().map_err(refused)?,
-            exits: tables.exits().map_err(refused)?.unwrap_or_default(),
+            decisions: tables.decisions(&is_asked).map_err(refused)?,
+            picks: tables.picks(&is_asked).map_err(refused)?,
+            exits: tables.exits(&is_asked).map_err(refused)?.unwrap_or_default(),
+        })
+    }
+
+    /// What some of its orders were placed for, and all that it decided on a day if one is given.
+    pub fn before(run: &Opened, orders: &[&Order], day: Option<usize>) -> Result<Decided, NotRead> {
+        let cells = decided_on(&run.ledger, orders);
+        let mut days = vec![false; run.dates.len()]; // most rows are of other days, which this tells sooner
+        cells.iter().for_each(|&(row, _)| days[row] = true);
+        Decided::of(run, |row, col| {
+            Some(row) == day || days[row] && cells.contains(&(row, col))
         })
     }
 
@@ -162,9 +175,9 @@ pub fn told(run: &Opened, why: Cause) -> Result<Told, NotRead> {
             let params = vec![("weight", weight.map(Param::Float)), ("drift", drift.map(Param::Float))];
             (OrderCause::Rebalance, params)
         }
-        Cause::ExitPool { step } => (OrderCause::ExitPool, stepped(step)),
+        Cause::ExitPool { step } => (OrderCause::ExitPool, stepped(Some(pool_item(step)))),
         Cause::ExitFilter { step } => (OrderCause::ExitFilter, stepped(step)),
-        Cause::ExitNoScore { step } => (OrderCause::ExitNoScore, stepped(step)),
+        Cause::ExitNoScore { step } => (OrderCause::ExitNoScore, stepped(step.map(|step| factor(run, step)))),
         Cause::ExitRank { rank, limit } => (OrderCause::ExitRank, limited(rank, limit)),
         Cause::ExitSlots { rank, limit } => (OrderCause::ExitSlots, limited(rank, limit)),
         Cause::Delisting => (OrderCause::Delisting, vec![]),
@@ -197,6 +210,24 @@ fn by_rule(run: &Opened, exit: &Exit) -> Result<Told, NotRead> {
     Ok((rule, params))
 }
 
+/// The pool's item that a stock failed, in the words of its label; without one, it is the strategy's own scope that
+/// leaves the stock out.
+fn pool_item(step: Option<&str>) -> &str {
+    let Some(step) = step else {
+        return "自定义的范围条件";
+    };
+    let label = POOL_ITEMS.iter().find(|(code, ..)| *code == step);
+    label.map_or(step, |(_, label, _)| label)
+}
+
+/// The factor a stock has no value of; a strategy that scores by one formula has no name for it.
+fn factor<'s>(run: &Opened, step: &'s str) -> &'s str {
+    match run.backtest.strategy.formula {
+        Some(_) => "打分公式",
+        None => step,
+    }
+}
+
 fn int(n: Option<u32>) -> Option<Param> {
     n.map(|n| Param::Int(n.into()))
 }
@@ -212,5 +243,23 @@ fn period_word(period: &str) -> &str {
         "week" => "周线",
         "month" => "月线",
         other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ops::labels::order_cause_text;
+    use crate::types::Params;
+
+    #[test]
+    fn a_sale_out_of_the_pool_says_why_in_the_words_of_the_pool_s_items() {
+        let said = |step| {
+            let step = ("step".to_string(), text(Some(pool_item(step))));
+            order_cause_text(OrderCause::ExitPool, &Params::from([step]))
+        };
+        assert_eq!(said(Some("exclude_st")), "调出股票池卖出（剔除 ST）");
+        assert_eq!(said(Some("min_list_days")), "调出股票池卖出（剔除次新股）");
+        assert_eq!(said(None), "调出股票池卖出（自定义的范围条件）");
     }
 }

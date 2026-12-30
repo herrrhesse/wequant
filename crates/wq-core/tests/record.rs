@@ -6,7 +6,7 @@ use std::fs;
 
 use common::Scratch;
 use wq_core::account::{Day, Holding, Ledger, Order, Reason, Status};
-use wq_core::record::{Frames, Step, Tables, parts};
+use wq_core::record::{Frames, Judged, Step, Tables, parts};
 use wq_store::{Error, RecordFile, TableData, record_bytes};
 
 fn scratch(name: &str) -> Scratch {
@@ -95,7 +95,11 @@ fn what_the_columns_cannot_hold_is_refused() {
     let mut large = held(0, &["600000.SH"], 0);
     large.funnel[0].passed = 1 << 31;
     let mut many = held(0, &["600000.SH"], 0);
-    many.verdicts = (0..1 << 15).map(|i| format!("{i}").into()).collect();
+    let judged = |i| Judged {
+        name: format!("{i}").into(),
+        verdicts: vec![],
+    };
+    many.verdicts = (0..1 << 15).map(judged).collect();
     let nameless = held(0, &["not a code"], 0);
     for frames in [large, many, nameless] {
         assert!(matches!(parts(&frames), Err(Error::Invalid(_))));

@@ -191,10 +191,11 @@ fn finished(backtest: &Backtest, market: &Market<'_>, codes: &[String]) -> (Fini
         keep: backtest.strategy.sell.keep_when.as_ref().map(|_| &keep),
         verdicts: backtest.strategy.market().map(|_| &*verdicts),
     };
-    let outcome = run(&inputs, &mut |_| true).unwrap();
+    let mut outcome = run(&inputs, &mut |_| true).unwrap();
     let last: Vec<usize> = outcome.holdings().iter().map(|held| held.col).collect();
     let benchmark = (0..DAYS).map(|row| 3000.0 + row as f64).collect();
-    let finished = finish(&inputs, codes, outcome, Some(benchmark)).unwrap();
+    let choices = std::mem::take(&mut outcome.choices);
+    let finished = finish(&inputs, codes, &choices, outcome, Some(benchmark)).unwrap();
     let positions = finished
         .frames
         .ledger
@@ -288,12 +289,12 @@ fn check_the_record(name: &str, frames: &Frames) {
         codes: tables.codes.clone(),
         ledger: tables.ledger().unwrap(),
         benchmark: tables.benchmark().unwrap(),
-        picks: tables.picks().unwrap(),
+        picks: tables.picks(|_, _| true).unwrap(),
         funnel: tables.funnel().unwrap(),
-        verdicts: frames.verdicts.clone(),
-        decisions: tables.decisions().unwrap(),
+        verdicts: tables.verdicts().unwrap(),
+        decisions: tables.decisions(|_, _| true).unwrap(),
         anomalies: tables.anomalies().unwrap(),
-        exits: tables.exits().unwrap(),
+        exits: tables.exits(|_, _| true).unwrap(),
         market: tables.market().unwrap(),
     };
     assert!(parts(&back).unwrap() == made, "{name}");

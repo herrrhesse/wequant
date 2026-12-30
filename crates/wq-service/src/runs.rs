@@ -7,6 +7,7 @@
 mod compare;
 mod seen;
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt::Display;
 use std::fs;
@@ -23,7 +24,7 @@ use wq_core::backtest::versions::newer;
 use wq_core::canonical::{canonical, digest};
 use wq_core::expr::Value;
 use wq_core::record::Tables;
-use wq_store::{Error, RECORD_FORMAT, RUNS, RecordFile, record_bytes};
+use wq_store::{Error, RECORD_FORMAT, RUNS, RecordFile};
 
 use crate::error::Closed;
 use crate::files::{self, NotWritten, is_absent};
@@ -267,8 +268,7 @@ impl Record {
             (WARNINGS, document(&form_of(&JsonValue::of(&warnings)))),
         ];
         parts.extend(tables);
-        let bytes = record_bytes(&parts).expect("the parts of a record have names of their own");
-        let file = RecordFile::unsaved(bytes).expect("a record this program wrote");
+        let file = RecordFile::unsaved(parts).expect("the parts of a record have names of their own");
         Record::of(file).unwrap_or_else(|why| panic!("a record this program wrote does not read: {why:?}"))
     }
 
@@ -315,30 +315,26 @@ impl Record {
     }
 
     /// The bytes of the whole file, each of its parts checked.
-    pub fn whole(&self) -> Result<Vec<u8>, NotRead> {
-        record_bytes(&self.parts()?).map_err(|why| self.damaged(why))
+    pub fn whole(&self) -> Result<Cow<'_, [u8]>, NotRead> {
+        self.file.whole(None).map_err(|error| self.not_read(error))
     }
 
     /// So, with name for its own or without one; what else made.json says stays, Python's entries too.
-    pub fn whole_named(&self, name: Option<&str>) -> Result<Vec<u8>, NotRead> {
+    pub fn whole_named(&self, name: Option<&str>) -> Result<Cow<'_, [u8]>, NotRead> {
+        if self.summary.made.name.as_deref() == name {
+            return self.whole();
+        }
         let mut made = json(&self.file, MADE)?;
         if let Value::Dict(fields) = &mut made {
             fields.retain(|(field, _)| field != "name");
             fields.extend(name.map(|name| ("name".into(), Value::Str(name.into()))));
         }
-        let mut parts = self.parts()?;
-        for (_, bytes) in parts.iter_mut().filter(|(part, _)| *part == MADE) {
-            *bytes = canonical(&made).into_bytes();
-        }
-        record_bytes(&parts).map_err(|why| self.damaged(why))
+        let made = canonical(&made).into_bytes();
+        let whole = self.file.whole(Some((MADE, made)));
+        whole.map_err(|error| self.not_read(error))
     }
 
-    fn parts(&self) -> Result<Vec<(&str, Vec<u8>)>, NotRead> {
-        let part = |name| Ok((name, self.part(name)?.unwrap_or_default()));
-        self.file.parts().iter().map(|of| part(of.name.as_str())).collect()
-    }
-
-    fn part(&self, name: &str) -> Result<Option<Vec<u8>>, NotRead> {
+    fn part(&self, name: &str) -> Result<Option<Cow<'_, [u8]>>, NotRead> {
         self.file.part(name).map_err(|error| self.not_read(error))
     }
 
@@ -576,7 +572,7 @@ fn document<T: DeserializeOwned>(file: &RecordFile, name: &str) -> Result<T, Not
 fn text(file: &RecordFile, name: &str) -> Result<String, NotRead> {
     let bytes = file.part(name).map_err(|error| not_read(file.path(), error))?;
     let bytes = bytes.ok_or_else(|| damaged(file, format!("no {name}")))?;
-    String::from_utf8(bytes).map_err(|_| damaged(file, format!("{name} is no text")))
+    String::from_utf8(bytes.into_owned()).map_err(|_| damaged(file, format!("{name} is no text")))
 }
 
 fn damaged(file: &RecordFile, why: String) -> NotRead {

@@ -25,7 +25,7 @@ fn the_tables_of_a_record_make_the_same_record_again() {
         let file = RecordFile::open(&path).unwrap();
         let tables = file.parts().iter().filter(|part| !part.name.ends_with(".json"));
         let there: Vec<_> = tables
-            .map(|part| (part.name.as_str(), file.part(&part.name).unwrap().unwrap()))
+            .map(|part| (part.name.as_str(), file.part(&part.name).unwrap().unwrap().into_owned()))
             .collect();
         assert!(made == there, "{}", path.display());
     }
