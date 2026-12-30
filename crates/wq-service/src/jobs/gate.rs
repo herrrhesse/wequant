@@ -189,7 +189,7 @@ mod tests {
     ];
     /// What saves nothing in the data root, or a new file no copy goes over (strategy_export, runs_export,
     /// runs_table_export).
-    const READS: [&str; 57] = [
+    const READS: [&str; 58] = [
         "data_own_check",
         "data_status",
         "data_calendar",
@@ -212,6 +212,7 @@ mod tests {
         "formula_vocab",
         "strategy_validate",
         "strategy_summary",
+        "strategy_numbers",
         "strategy_schema",
         "strategy_list",
         "strategy_versions",
