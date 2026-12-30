@@ -9,12 +9,14 @@ import { href } from "../../router";
 import { pct } from "../../format";
 import { useLabels } from "../../labels";
 import { ruleWords } from "../../strategy/formula";
+import { cnDate } from "../../text";
 
 const ACTIONS = { sell: "卖出", keep: "继续持有" };
 
 export function Holdings({ h, date, pick, name }: { h: Simulated; date: string; pick: (code: string) => void; name: string }) {
   const L = useLabels();
   const rows = [...h.rows].sort((a, b) => (a.action === b.action ? 0 : a.action === "sell" ? -1 : 1));
+  const next = h.next_rebalance;
   const sells = rows.filter((x) => x.action === "sell").length;
   // Why it is sold: the rule that marked it (its value against its setting), or the rebalance leaving it out; why a
   // kept one is not sold when a rule fired: the keep formula holding it back.
@@ -44,6 +46,10 @@ export function Holdings({ h, date, pick, name }: { h: Simulated; date: string; 
       </div>
       <span className="note" role="note" aria-label="持仓来源">
         {h.note}
+      </span>
+      <span className="note" role="note" aria-label="调仓日">
+        {h.rebalance_day ? "这天是调仓日，不再入选的股票也会卖出。" : "这天不是调仓日，只按卖出规则卖。"}
+        {next && `下一个调仓日是${cnDate(next.date)}${next.source === "estimated" ? "（按工作日估算，节假日可能调整）" : ""}。`}
       </span>
       {rows.length > 0 && (
         <div className="tbl-wrap">

@@ -82,6 +82,10 @@ test("the records are listed, the newest first, open with their numbers, and one
   await expect(result.getByRole("heading").first()).toHaveText(NAME);
   await expect(result).toContainText("2024-02-01 至 2024-10-31 · 基准 沪深300 · 数据版本 20251231.1 · ");
   await expect(result.locator(".stat").filter({ hasText: "年化收益" }).first().locator(".stat-v")).toHaveText(/^-?\d+\.\d+%$/);
+  await expect(result.locator(".stat-l").first()).toHaveText("总收益");
+  await page.getByRole("tab", { name: "持仓" }).click();
+  const [held] = await Promise.all([page.waitForEvent("download"), page.getByRole("tabpanel").getByRole("button", { name: "导出表格" }).click()]);
+  expect(readFileSync(await held.path(), "utf8")).toMatch(/^\uFEFF日期,代码,名称,股数,市值（元）,权重（%）\r\n2024-02-\d\d,\d{6}\.S[HZ],演示\d+,\d+,[\d.]+,[\d.]+\r\n/);
   await page.getByRole("tab", { name: "运行信息" }).click();
   const card = page.getByRole("region", { name: "重跑核对" });
   await card.getByRole("button", { name: "重跑核对" }).click();

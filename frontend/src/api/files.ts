@@ -11,10 +11,11 @@ import type { ErrorBody } from "./types.gen";
 export const EXPORTED = IPC ? "已导出" : "已导出，浏览器开始下载";
 
 /** Run an export and hand the file to the browser as a download; in the desktop app, write it where the save dialog
- * says, name (what is exported) suggested. Rejects with Cancelled when the dialog is closed. */
-export async function exportFile<O extends ExportOp>(op: O, request: Operations[O]["request"], name?: string): Promise<void> {
+ * says, name (what is exported) suggested. Answers what the export says; rejects with Cancelled when the dialog is
+ * closed. */
+export async function exportFile<O extends ExportOp>(op: O, request: Operations[O]["request"], name?: string): Promise<Operations[O]["result"]> {
   if (IPC) return (await ipc()).exportFile(op, request, name);
-  const out = (await call(op, request)) as { path: string };
+  const out = await call(op, request);
   const file = out.path.split(/[\\/]/).pop() ?? "";
   const a = document.createElement("a");
   a.href = await withToken(`api/exports/${encodeURIComponent(file)}`); // the token current now: call read it
@@ -22,6 +23,7 @@ export async function exportFile<O extends ExportOp>(op: O, request: Operations[
   document.body.appendChild(a);
   a.click();
   a.remove();
+  return out;
 }
 
 /** Upload a chosen file and import it with op; in the desktop app (no file: see ImportButton), the file the open dialog

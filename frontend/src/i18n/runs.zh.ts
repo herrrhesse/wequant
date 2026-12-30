@@ -190,7 +190,7 @@ export const runs = {
   rejectedOnly: "只看被拒",
   reasonAll: "全部原因",
   ordersShown: (n: number, total: number) => `显示 ${n} 条，共 ${total} 条`,
-  ocols: { date: "成交日", code: "代码", side: "方向", status: "状态", requested: "委托股数", shares: "成交股数", price: "价格", value: "金额", fees: "佣金 / 印花税 / 过户费 / 滑点", reason: "原因" },
+  ocols: { date: "成交日", code: "代码", side: "方向", status: "状态", requested: "目标股数", shares: "成交股数", price: "价格", value: "金额", fees: "佣金 / 印花税 / 过户费 / 滑点", reason: "原因" },
   sides: { buy: "买", sell: "卖" } as Record<string, string>,
   wholeHolding: "全部持仓",
   delisted: "退市处理",
@@ -215,6 +215,7 @@ export const runs = {
   dayAfter: (d: string) => `后一个交易日 ${d}`,
   ordersPage: (a: number, b: number, total: number) => `第 ${a}–${b} 条，共 ${total} 条`,
   ordersPager: "订单分页",
+  requestedHelp: "按目标金额算出来的股数。买入按一手的整数倍成交，所以会比它少一点。",
   /** The reason is picked out of the page shown (runs orders filters by status, not by reason): said so, with the
    * reason's count over the whole run from the run's own summary. */
   ordersPageReason: (a: number, b: number, total: number, n: number, reason: string, all: number) =>

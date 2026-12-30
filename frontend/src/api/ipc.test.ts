@@ -282,6 +282,7 @@ test("the save dialog suggests the backend's own file names, as far as the reque
   assert.equal(suggestedName("data_export", { data_version: 12 }), "v12.wqver");
   assert.equal(suggestedName("data_export", {}), "数据版本.wqver");
   const day = new Date(2026, 0, 5);
+  assert.equal(suggestedName("runs_table_export", { id: "r1", table: "orders" }, "动量-订单.csv"), "动量-订单.csv");
   assert.equal(suggestedName("strategy_export", { ids: ["a", "b"] }, undefined, day), "策略-2026-01-05.json");
   assert.equal(suggestedName("strategy_export", { ids: ["a"] }, "20 日动量", day), "20 日动量.json");
   assert.equal(suggestedName("strategy_export", { ids: ["a"] }, "???", day), "策略-2026-01-05.json");

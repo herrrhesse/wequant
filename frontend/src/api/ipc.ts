@@ -46,19 +46,21 @@ const WQRUN = { name: "WeQuant 回测存档", extensions: ["wqrun"] };
 const DIALOGS: Record<ExportOp | ImportOp, { title: string; filter: Filter }> = {
   data_export: { title: "导出数据版本", filter: WQVER },
   runs_export: { title: "导出回测存档", filter: WQRUN },
+  runs_table_export: { title: "导出表格", filter: { name: "CSV 表格", extensions: ["csv"] } },
   strategy_export: { title: "导出策略", filter: { name: "策略文件", extensions: ["json"] } },
   data_import: { title: "导入数据版本", filter: WQVER },
   runs_import: { title: "导入回测存档", filter: WQRUN },
 };
 
 /** The file name the save dialog suggests, after the backend's own (wequant/service/transfer.py, strategy_files.py).
- * name: the one strategy's exported. */
+ * name: the one strategy's exported, a table's whole file name. */
 export function suggestedName<O extends ExportOp>(op: O, request: Request<O>, name = "", now = new Date()): string {
   if (op === "runs_export") return `${(request as Request<"runs_export">).id}.wqrun`;
   if (op === "data_export") {
     const version = (request as Request<"data_export">).data_version;
     return version ? `v${version}.wqver` : "数据版本.wqver";
   }
+  if (op === "runs_table_export") return name;
   const own = fileName(name);
   if (own) return `${own}.json`;
   const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
@@ -180,7 +182,7 @@ export function ipcTransport(tauri: Tauri): Transport & Dialogs {
     const { title, filter } = DIALOGS[op];
     const path = await tauri.save({ title, defaultPath: suggestedName(op, request, name), filters: [filter] });
     if (path === null) throw new Cancelled();
-    await call(op, { ...request, path } as Request<O>);
+    return call(op, { ...request, path } as Request<O>);
   };
 
   const importFile = async <O extends ImportOp>(op: O) => {
