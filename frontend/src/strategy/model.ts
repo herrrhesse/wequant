@@ -124,6 +124,9 @@ export function autoName(r: Row): string {
   return r.mode === "topn" ? `${m}${side}的前 ${r.value} 只` : `${m}${side}的前 ${r.value}%`;
 }
 
+/** Whether a name is the automatic one (or it with a number added to keep it unique). */
+export const isAuto = (name: string, auto: string) => name === auto || new RegExp(`^${auto.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\d+$`).test(name);
+
 /** A name not used by any other condition, group or factor (funnel steps and errors are keyed by name). */
 export function uniqueName(base: string, taken: Set<string>): string {
   if (!taken.has(base)) return base;

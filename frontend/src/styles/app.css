@@ -152,6 +152,18 @@ a.line:focus-visible { background: var(--soft2); outline: 2px solid var(--acc); 
 .line.compact { min-height: 28px; border-top: 0; }
 .tbl th .sort { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; white-space: nowrap; }
 .tbl th .sort:hover, .tbl th .sort[aria-pressed="true"] { color: var(--ink); }
+.sweep-form { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border-radius: 16px; background: var(--soft2); }
+.sweep-form .input, .sweep-form .select { background: var(--card); }
+.tbl.sweep-cells { width: auto; }
+.sweep-cells td, .sweep-cells th { min-width: 84px; }
+.sweep-values { display: flex; flex-direction: column; gap: 6px; }
+.sweep-values .grow { flex: 1 1 220px; min-width: 0; }
+.sweep-now td { background: var(--soft2); }
+.sweep-tag { margin-left: 8px; font-family: inherit; }
+.sweep-do { white-space: nowrap; }
+.sweep-do .btn + .btn { margin-left: 6px; }
+.sweep-own { white-space: normal; max-width: 360px; }
+.sweep-grid { display: flex; flex-direction: column; gap: 8px; }
 .plan { display: flex; flex-direction: column; gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .plan-sum { font-size: 15px; font-weight: 700; }
 .plan-rows { grid-template-columns: max-content minmax(max-content, 1fr) minmax(0, max-content); }

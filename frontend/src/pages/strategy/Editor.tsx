@@ -12,6 +12,7 @@ import { metricForm, type Metric } from "../../strategy/expr";
 import { concerns, type Loc } from "../../strategy/locate";
 import {
   autoName,
+  isAuto,
   boxes,
   exprOf,
   factorMetric,
@@ -49,8 +50,6 @@ export interface EditorProps {
   drift?: PoolDrift | null;
 }
 
-/** Whether a name is the automatic one (or it with a number added to keep it unique). */
-const isAuto = (name: string, auto: string) => name === auto || new RegExp(`^${auto.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\d+$`).test(name);
 const errsAt = (errors: Err[], at: Loc) => errors.filter((e) => concerns(e.loc, at));
 
 /* ---------- 1 · scope ---------- */
