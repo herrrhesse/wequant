@@ -48,11 +48,12 @@ export function NavChart({ daily, look, selected, onPick, shade, extra }: Props)
     const inv = cssVar("--inv");
     const onInv = cssVar("--on-inv");
     const label = { backgroundColor: inv, color: onInv, fontSize: 11, padding: [2, 6], borderRadius: 4 };
-    // none: the last pane is not made narrower for its dates, so that a day is at one place in all of them.
+    // none: the last pane is not made narrower for its dates, so that a day is at one place in all of them; they have
+    // their room below it and at the right.
     const grids = [
-      { outerBoundsMode: "none", left: 56, right: 16, top: 8, height: bench ? 230 : 324 },
-      { outerBoundsMode: "none", left: 56, right: 16, top: bench ? 252 : 332, height: bench ? 80 : 0 },
-      { outerBoundsMode: "none", left: 56, right: 16, top: 346, height: 72 },
+      { outerBoundsMode: "none", left: 56, right: 34, top: 8, height: bench ? 230 : 324 },
+      { outerBoundsMode: "none", left: 56, right: 34, top: bench ? 252 : 332, height: bench ? 80 : 0 },
+      { outerBoundsMode: "none", left: 56, right: 34, top: 346, height: 72 },
     ];
     const x = (i: number) => ({
       type: "category",
