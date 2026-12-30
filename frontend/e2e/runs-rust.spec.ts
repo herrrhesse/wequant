@@ -330,6 +330,71 @@ test("试几组参数: two numbers of the strategy, every combination in one tab
   await expect(result).toHaveCount(0);
 });
 
+test("试几组参数, the numbers within formulas: each with the formula around it, the days of what the form built by name; a group has the formula with its values in it", async ({ page, app }) => {
+  const ask = async <T>(op: string, data: object) => (await (await page.request.post(`${app.url}api/${op}`, { data })).json()) as T;
+  const { strategy } = await ask<{ strategy: Record<string, unknown> }>("strategy_show", { id: "demo-momentum" });
+  const ofForm = ["LT", ["SUB", ["DIV", "adj_close", ["REF", "adj_close", 5]], 1], 0.5];
+  const spec = {
+    ...strategy,
+    filters: [
+      { name: "5 日涨跌幅小于 50%", expr: ofForm },
+      { name: "价格", expr: { text: "C > 1 AND C > MA(C, 5) * 0.5" } },
+      { name: "停用的", enabled: false, expr: { text: "C > 77" } },
+    ],
+    market: { index: "000300.SH", expr: { text: "C > MA(C, 20)" }, otherwise: "no_buys" },
+  };
+  await page.goto(`${app.url}#/data`);
+  await page.evaluate((d) => localStorage.setItem("wequant.strategy.draft", JSON.stringify(d)), { id: null, name: "公式里的数", spec });
+  await page.goto(`${app.url}#/backtest?use=draft`);
+  await page.reload();
+  await page.getByLabel("开始日").fill(STARTS[0]);
+  await page.getByLabel("结束日").fill(END);
+  await page.getByRole("button", { name: "试几组参数" }).click();
+  const form = page.getByRole("group", { name: "试几组参数", exact: true });
+  const first = form.getByLabel("第一个数字", { exact: true });
+  await expect(first.locator("option", { hasText: "条件“价格”" })).toHaveText(["条件“价格”里的 1：C > 1 AND C > MA(C, 5) * 0.5", "条件“价格”里的 5：C > 1 AND C > MA(C, 5) * 0.5", "条件“价格”里的 0.5：C > 1 AND C > MA(C, 5) * 0.5"]);
+  await expect(first.locator("option", { hasText: "5 日涨跌幅小于" })).toHaveText(["5 日涨跌幅小于（%）", "条件“5 日涨跌幅小于 50%”的天数"]);
+  await expect(first.locator("option", { hasText: "77" })).toHaveCount(0);
+  // A count of days is a whole number, said at once; none can be left out.
+  await first.selectOption({ label: "条件“价格”里的 5：C > 1 AND C > MA(C, 5) * 0.5" });
+  await expect(form).toContainText("C > 1 AND C > MA(C, 5) * 0.5现在是 5。");
+  await form.getByLabel("第一个数字的值").fill("5, 7.5");
+  await expect(form.getByLabel("第一个数字的值")).toHaveAttribute("aria-invalid", "true");
+  await form.getByLabel("第一个数字的值").fill("5, 不设");
+  await expect(form.getByLabel("第一个数字的值")).toHaveAttribute("aria-invalid", "true");
+  await form.getByLabel("第一个数字的值").fill("5, 8");
+  await form.getByRole("button", { name: "＋ 再加一个数字" }).click();
+  await form.getByLabel("第二个数字", { exact: true }).selectOption({ label: "大盘均线的天数" });
+  await form.getByLabel("第二个数字的值").fill("20，10");
+  await form.getByRole("button", { name: "开始试" }).click();
+  const result = page.getByRole("region", { name: "试几组参数的结果" });
+  const table = result.getByRole("table", { name: "每组的结果" });
+  await expect(table.locator("tbody tr")).toHaveCount(4, { timeout: 60_000 });
+  await expect(table.locator("thead")).toContainText("C > 1 AND C > MA(C, 5) * 0.5");
+  await expect(table.locator("tbody tr").filter({ hasText: "现在的参数" })).toHaveCount(1);
+  const other = table.locator("tbody tr").filter({ hasText: /^810/ });
+  await other.getByRole("button", { name: "用这组参数回测" }).click();
+  await expect(page).toHaveURL(/run=[0-9a-f]+/, { timeout: 60_000 });
+  const id = /run=([0-9a-f]+)/.exec(page.url())![1]!;
+  const run = await ask<{ name: string; strategy: { filters: { expr: unknown }[]; market: { expr: unknown } } }>("runs_show", { id });
+  expect(run.name).toBe("公式里的数：条件“价格”里的 5 改为 8，大盘均线的天数 10");
+  expect(JSON.stringify(run.strategy.filters[1]!.expr)).toContain('["MA","adj_close",8]');
+  expect(JSON.stringify(run.strategy.market.expr)).toMatch(/\["MA","\w+",10\]/);
+
+  // The days of a condition of the form: its name goes with them. A formula goes into the draft as it was written.
+  await first.selectOption({ label: "条件“5 日涨跌幅小于 50%”的天数" });
+  await form.getByLabel("第一个数字的值").fill("5, 9, 11");
+  await form.getByLabel("第二个数字", { exact: true }).selectOption({ label: "条件“价格”里的 5：C > 1 AND C > MA(C, 5) * 0.5" });
+  await form.getByLabel("第二个数字的值").fill("5, 8");
+  await form.getByRole("button", { name: "开始试" }).click();
+  await expect(table.locator("tbody tr")).toHaveCount(6, { timeout: 60_000 });
+  await table.locator("tbody tr").filter({ hasText: /^98/ }).getByRole("button", { name: "放进草稿" }).click();
+  await expect(page).toHaveURL(/#\/strategy/);
+  const draft = await page.evaluate(() => JSON.parse(localStorage.getItem("wequant.strategy.draft")!) as { spec: { filters: { name: string; expr: unknown }[] } });
+  expect(draft.spec.filters[0]).toMatchObject({ name: "9 日涨跌幅小于 50%", expr: ["LT", ["SUB", ["DIV", "adj_close", ["REF", "adj_close", 9]], 1], 0.5] });
+  expect(draft.spec.filters[1]).toMatchObject({ name: "价格", expr: { text: "C > 1 AND C > MA(C, 8) * 0.5" } });
+});
+
 test("试几组参数 is not offered by the Python version, which does not have it", async ({ page, app }) => {
   await asPython(page);
   await page.goto(`${app.url}#/backtest?use=demo-momentum`);

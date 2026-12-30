@@ -5,6 +5,7 @@ mod compile;
 mod difflib;
 mod format;
 pub mod names;
+mod numbers;
 pub mod syntax;
 
 pub(crate) use compile::not_on_index;
@@ -13,6 +14,7 @@ pub use compile::{
     of_stocks_alone,
 };
 pub use difflib::close_match;
-pub use format::{EMPTY_ARGUMENT, format_formula};
+pub use format::{EMPTY_ARGUMENT, format_formula, written_numbers};
 pub use names::LOT;
+pub use numbers::{Written, numbers, with_number};
 pub use syntax::{FormulaError, MAX_NESTING, Span};

@@ -381,13 +381,14 @@ impl Strategy {
         names
     }
 
-    /// Each expression the compiler wraps in the pool, with its location: enabled conditions, factors and formula.
-    fn wrapped(&self) -> Vec<(&Expr, Vec<Key>)> {
+    /// Each expression about stocks in use, with its location: enabled conditions, factors and formula. The compiler
+    /// wraps them in the pool.
+    pub(super) fn formulas(&self) -> Vec<(&Sourced, Vec<Key>)> {
         let mut found = Vec::new();
         for (i, item) in self.filters.iter().enumerate() {
             match item {
                 Filter::Condition(c) if c.enabled => {
-                    found.push((&c.expr.expr, vec!["filters".into(), Key::Index(i), "expr".into()]));
+                    found.push((&c.expr, vec!["filters".into(), Key::Index(i), "expr".into()]));
                 }
                 Filter::Group(g) if g.enabled => {
                     for (k, member) in g.conditions.iter().enumerate().filter(|(_, m)| m.enabled) {
@@ -398,21 +399,21 @@ impl Strategy {
                             Key::Index(k),
                             "expr".into(),
                         ];
-                        found.push((&member.expr.expr, loc));
+                        found.push((&member.expr, loc));
                     }
                 }
                 _ => {}
             }
         }
         for (i, factor) in self.factors.iter().enumerate().filter(|(_, f)| f.enabled) {
-            found.push((&factor.expr.expr, vec!["factors".into(), Key::Index(i), "expr".into()]));
+            found.push((&factor.expr, vec!["factors".into(), Key::Index(i), "expr".into()]));
         }
         if let Some(formula) = &self.formula {
-            found.push((&formula.expr, vec!["formula".into()]));
+            found.push((formula, vec!["formula".into()]));
         }
         for (field, formula) in [("sell_when", &self.sell.sell_when), ("keep_when", &self.sell.keep_when)] {
             if let Some(formula) = formula.as_ref().filter(|f| f.enabled) {
-                found.push((&formula.expr.expr, vec!["sell".into(), field.into(), "expr".into()]));
+                found.push((&formula.expr, vec!["sell".into(), field.into(), "expr".into()]));
             }
         }
         found
@@ -500,7 +501,10 @@ impl Strategy {
             Ok(pool) => pool,
             Err(error) => return vec![refused(error, vec!["pool".into()])],
         };
-        let wrapped = self.wrapped().into_iter().map(|(expr, loc)| (wrap(expr, &pool), loc));
+        let wrapped = self
+            .formulas()
+            .into_iter()
+            .map(|(formula, loc)| (wrap(&formula.expr, &pool), loc));
         wrapped
             .filter_map(|(result, loc)| result.err().map(|error| refused(error, loc)))
             .collect()

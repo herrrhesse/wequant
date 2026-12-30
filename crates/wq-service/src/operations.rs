@@ -130,6 +130,7 @@ operations! {
     formula_vocab: VocabRequest => Vocab = ops::formula_vocab::formula_vocab;
     strategy_validate: StrategyRequest => StrategyCheck = ops::strategies::strategy_validate;
     strategy_summary: StrategyRequest => StrategySummary = ops::strategies::strategy_summary;
+    strategy_numbers: StrategyRequest => StrategyNumbers = ops::backtest::strategy_numbers;
     strategy_schema: StrategySchemaRequest => StrategySchema = ops::strategy_schema;
     strategy_save: SaveRequest => SavedVersion = ops::strategies::strategy_save;
     strategy_list: StrategyListRequest => StrategyList = ops::strategies::strategy_list;

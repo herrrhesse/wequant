@@ -22,6 +22,9 @@ export function percent(value: number, digits = 2): string {
   return `${p.toFixed(digits)}%`;
 }
 
+/** The same for a cell of a table of them, all with as many digits: what rounds to nothing is 0, without a sign. */
+export const rounded = (value: number, digits = 1): string => `${(value * 100).toFixed(digits).replace(/^-(?=[0.]*$)/, "")}%`;
+
 export interface MetricShown {
   text: string;
   /** The backend's reason when there is no value. */

@@ -775,7 +775,7 @@ pub const ERROR_CODES: &[Entry] = &[
     (
         "cannot_vary",
         "不能试这个数字",
-        "这一项不能用来试几组：只能选策略和成交设置里直接填的数字，公式里面的数字不行",
+        "这一项不能用来试几组：只能选策略和成交设置里填的数字，停用的条件和因子里的不行",
     ),
     (
         "code_has_errors",
@@ -921,6 +921,11 @@ pub const ERROR_CODES: &[Entry] = &[
     ("not_a_trading_day", "不是交易日", "这一天不是交易日"),
     ("not_json", "不是 JSON", "内容不是合法的 JSON"),
     ("not_utf8", "不是 UTF-8 文字", "文件不是 UTF-8 编码的文字"),
+    (
+        "number_changed",
+        "公式改过了",
+        "公式改过以后，这个位置上已经不是原来那个数字：请重新选要试的数字",
+    ),
     ("out_of_range", "超出范围", "数值超出允许的范围"),
     (
         "pick_has_errors",

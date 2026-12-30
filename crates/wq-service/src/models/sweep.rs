@@ -55,10 +55,42 @@ pub struct SweepRequest {
 pub struct Varied {
     /// Where the request has it, as ErrorDetail.loc says it: from "strategy" on, of a saved strategy too, or from
     /// "execution". It may be left out there.
+    /// Or a number of an expression, as strategy_numbers says it.
     pub at: Vec<Loc>,
     /// Each once, in the request's units; null: not set, for a number that may be left out.
     #[schemars(length(min = 1))]
     pub values: Vec<Option<f64>>,
+    /// What strategy_numbers said it is now: the request is refused when another number is there. A number of a
+    /// formula's text needs it; for one that is of no expression it is not read.
+    #[serde(default)]
+    pub now: Option<f64>,
+}
+
+/// The numbers in a strategy's expressions in use: of its filters, factors, sell and keep conditions, weighting formula
+/// and market condition. The same strategy has the same ones in the same order.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct StrategyNumbers {
+    pub numbers: Vec<StrategyNumber>,
+}
+
+/// A number that backtest_sweep can vary, with the text around it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct StrategyNumber {
+    /// Its place for backtest_sweep: in a formula "text", then which of its numbers it is, from 0.
+    pub at: Vec<Loc>,
+    pub value: f64,
+    /// Its line of the formula up to it, on one line and cut where it is long; the number as written; and what follows.
+    pub before: String,
+    pub written: String,
+    pub after: String,
+    /// Only a whole number can stand there, such as a count of days.
+    pub whole: bool,
+    /// Part of what a condition of the page's form means, such as the 1 of a gain: not for the user to try.
+    pub fixed: bool,
 }
 
 /// What a backtest came to with each of some values.

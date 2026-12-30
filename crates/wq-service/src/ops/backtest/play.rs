@@ -88,14 +88,22 @@ impl Play<'_> {
         context: &Context,
     ) -> Answer<(Vec<i32>, Vec<Answer<Brief>>)> {
         let progress = &context.progress;
-        let goes_on = signals(progress);
         let (after, _) = self.next_open()?;
         let far = Mutex::new(Far::of(backtests.len(), total));
+        let goes_on = |done: f64| {
+            let mut far = far.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some((_, share)) = far.evaluated(done) {
+                progress.report("signals", share, Params::new());
+            }
+            drop(far);
+            progress.check().is_ok()
+        };
+        goes_on(0.0);
         let heard = |at: usize, played: Played| {
             let mut far = far.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some((set, share)) = far.moves(at, played.done as f64 / played.total as f64) {
                 let params = [("n", set), ("total", total)].map(|(name, n)| (name.to_string(), Some(n.into())));
-                progress.report("sweep", SIGNALS + (1.0 - SIGNALS) * share, Params::from(params));
+                progress.report("sweep", share, Params::from(params));
             }
             drop(far);
             progress.check().is_ok()
@@ -214,8 +222,10 @@ fn way(go_on: GoOn<'_>) -> Way<'_> {
     }
 }
 
-/// How far some backtests are, several of which are played at a time.
+/// How far some backtests are, several of which are played at a time, and perhaps before others are evaluated.
 struct Far {
+    /// The share of their signals that is evaluated.
+    signals: f64,
     /// The share of its days that each has behind it.
     sets: Vec<f64>,
     total: usize,
@@ -227,20 +237,32 @@ impl Far {
     /// The others of total have ended.
     fn of(sets: usize, total: usize) -> Far {
         Far {
+            signals: 0.0,
             sets: vec![0.0; sets],
             total,
             told: (0, -STEP),
         }
     }
 
+    /// This share of the signals is evaluated: what moves says.
+    fn evaluated(&mut self, share: f64) -> Option<(usize, f64)> {
+        self.signals = share;
+        self.news()
+    }
+
     /// The backtest at a place has this share behind it: which set is played now, by how many have ended, and the share
-    /// of all, where that is news.
+    /// of all that is done, where that is news.
     fn moves(&mut self, at: usize, share: f64) -> Option<(usize, f64)> {
         self.sets[at] = share;
+        self.news()
+    }
+
+    fn news(&mut self) -> Option<(usize, f64)> {
         let others = self.total - self.sets.len();
         let ended = others + self.sets.iter().filter(|share| **share >= 1.0).count();
         let now = (ended + 1).min(self.total);
-        let share = (others as f64 + self.sets.iter().sum::<f64>()) / self.total as f64;
+        let played = (others as f64 + self.sets.iter().sum::<f64>()) / self.total as f64;
+        let share = SIGNALS * self.signals + (1.0 - SIGNALS) * played;
         let news = now != self.told.0 || share >= self.told.1 + STEP;
         news.then(|| {
             self.told = (now, share);

@@ -13,6 +13,7 @@ use wq_core::strategy::Strategy;
 
 pub use self::play::Play;
 pub use self::sweep::{backtest_sweep, check};
+pub use self::vary::strategy_numbers;
 use super::data::open;
 use super::homes::home;
 use super::labels::METRICS;
