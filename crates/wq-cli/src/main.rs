@@ -69,6 +69,16 @@ enum Command {
         /// picks change.
         #[arg(long, conflicts_with = "dir")]
         lively: bool,
+        /// Every login is answered with this error code of BaoStock's, e.g. 10001011: the address is blocked.
+        #[arg(long)]
+        refuse: Option<String>,
+        /// With --refuse: every request from this one on (counted from 1, logins too) in place of every login.
+        #[arg(long, requires = "refuse")]
+        from: Option<usize>,
+        /// One request in so many goes wrong, the same ones each time: broken off, half answered, not answered, garbled,
+        /// without rows.
+        #[arg(long, value_parser = clap::value_parser!(u64).range(2..))]
+        unruly: Option<u64>,
     },
     /// Make an App data directory of the demo market, sixty made-up stocks over the three years to 2025, with two
     /// strategies saved: print {"version", "first", "last", "days", "stocks"}. The same data every time.
@@ -169,7 +179,15 @@ fn main() -> ExitCode {
             stocks,
             until,
             lively,
-        } => match fake_baostock(dir.as_deref(), days, (stocks.into(), until, lively)) {
+            refuse,
+            from,
+            unruly,
+        } => match fake_baostock(
+            dir.as_deref(),
+            days,
+            (stocks.into(), until, lively),
+            (refuse, from, unruly),
+        ) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("wq fake-baostock: {error}");
@@ -233,15 +251,28 @@ fn fake_baostock(
     dir: Option<&Path>,
     days: usize,
     (stocks, until, lively): (usize, Option<i32>, bool),
+    (refuse, from, unruly): (Option<String>, Option<usize>, Option<u64>),
 ) -> wq_store::Result<()> {
     use wq_data::fake;
+    use wq_source::fake::{Action, FakeServer, Fault, Unruly};
     let last = || until.unwrap_or_else(|| wq_store::date::parse_iso("2099-12-31").expect("a day"));
     let answers = match dir {
         Some(dir) => fake::after(&wq_store::Store::open(dir)?, days)?,
         None if lively => fake::lively_until(stocks, last()),
         None => fake::made_up_until(stocks, last()),
     };
-    let server = wq_source::fake::FakeServer::answering(answers);
+    let server = FakeServer::answering(answers);
+    if let Some(code) = refuse {
+        let message = "refused".into();
+        let refused = Action::Error { code, message };
+        server.fault(match from {
+            Some(n) => Fault::all_from(n, refused),
+            None => Fault::new("login", refused).times(usize::MAX),
+        });
+    }
+    if let Some(one_in) = unruly {
+        server.be_unruly(Unruly { seed: 1, one_in });
+    }
     println!("{}", server.address());
     let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
     Ok(())
