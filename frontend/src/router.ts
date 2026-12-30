@@ -73,6 +73,13 @@ const place = (r: Route): string => {
   return r.page === "stock" ? ["stock", r.code].join() : r.page;
 };
 
+/** The address of what is on the page already, which stays where it is: a strategy saved the first time. */
+export function nowAt(to: string) {
+  staying = location.hash !== to;
+  location.hash = to;
+}
+let staying = false;
+
 export function useRoute(): Route {
   const [route, setRoute] = useState(() => parse(location.hash));
   useEffect(() => {
@@ -82,7 +89,8 @@ export function useRoute(): Route {
     const onChange = () => {
       const next = parse(location.hash);
       if (!justOpened()) scroll.back();
-      else if (place(next) !== shown) scrollTo(0, 0);
+      else if (place(next) !== shown && !staying) scrollTo(0, 0);
+      staying = false;
       shown = place(next);
       setRoute(next);
     };

@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { queryOf, useCallMutation } from "../../api/client";
 import type { StrategySpec } from "../../api/types.gen";
-import { href } from "../../router";
+import { href, nowAt } from "../../router";
 import { draftAfterSave } from "../../strategy/draftAfterSave";
 import { changeDraft, dropDraft, writePageDraft, type PageDraft } from "../../strategy/pageDraft";
 import { nameToCopy, nameToSave, shownName } from "../../strategy/savedName";
@@ -65,7 +65,7 @@ export function useSave(origin: { id: string; name: string } | null, name: strin
         opening.current = true;
         await client.prefetchQuery(queryOf("strategy_show", { id: r.id }));
         opening.current = false;
-        location.hash = href.strategy(r.id);
+        nowAt(href.strategy(r.id));
       },
       () => undefined, // save.error says why
     );
