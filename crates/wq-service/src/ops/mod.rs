@@ -50,6 +50,7 @@ pub mod screen;
 pub mod securities;
 pub(crate) mod segments;
 pub(crate) mod source;
+pub mod source_check;
 pub mod status;
 pub mod storage;
 pub mod strategies;

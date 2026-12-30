@@ -271,8 +271,11 @@ export interface ServiceModels {
   SetupStatusRequest?: SetupStatusRequest;
   ShowRequest?: ShowRequest;
   SimulateSpec?: SimulateSpec;
+  SourceCheck?: SourceCheck;
+  SourceCheckRequest?: SourceCheckRequest;
   SourceRef?: SourceRef;
   SourceState?: SourceState;
+  SourceStep?: SourceStep;
   Stage?: Stage;
   StatusCount?: StatusCount;
   StatusRequest?: StatusRequest;
@@ -6743,6 +6746,69 @@ export interface ShowRequest {
    */
   n?: number | null;
 }
+/**
+ * How far the way to BaoStock leads.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "SourceCheck".
+ */
+export interface SourceCheck {
+  /**
+   * Up to the first that fails, all four where BaoStock can be used; empty while a job is there.
+   */
+  steps: SourceStep[];
+  /**
+   * The job that runs or is the next to, because of which nothing was asked; null otherwise.
+   */
+  busy: JobInfo | null;
+}
+/**
+ * What came of a part of the way.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "SourceStep".
+ */
+export interface SourceStep {
+  /**
+   * A part of the way to BaoStock.
+   */
+  step: "name" | "port" | "login" | "request";
+  ok: boolean;
+  /**
+   * How long it took.
+   */
+  seconds: number;
+  /**
+   * What is wrong, BaoStock's own error code if it gave one, and a sentence on what the user does; null where ok.
+   */
+  kind:
+    | (
+        | "no_network"
+        | "no_connection"
+        | "no_answer"
+        | "garbled"
+        | "server_error"
+        | "blocked"
+        | "login_full"
+        | "login_refused"
+        | "outdated"
+        | "taken_over"
+        | "many_logins"
+        | "day_limit"
+        | "too_many_missing"
+        | "bad_request"
+      )
+    | null;
+  number: string | null;
+  hint: string | null;
+}
+/**
+ * Look whether BaoStock can be used from this computer.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "SourceCheckRequest".
+ */
+export interface SourceCheckRequest {}
 /**
  * Where values came from.
  *

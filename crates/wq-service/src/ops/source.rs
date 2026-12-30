@@ -270,7 +270,7 @@ fn said(kind: SourceKind) -> (&'static str, &'static str, &'static str) {
         SourceKind::NoConnection => (
             "source_no_connection",
             "连不上 BaoStock 的服务器",
-            "请看看防火墙和代理有没有挡住它，或者过一会儿再试一次",
+            "VPN、公司网络或防火墙可能挡住了它，请关掉 VPN，或者换成手机热点再试；它也可能在维护，过一会儿就好",
         ),
         SourceKind::NoAnswer => (
             "source_no_answer",
@@ -285,7 +285,7 @@ fn said(kind: SourceKind) -> (&'static str, &'static str, &'static str) {
         SourceKind::ServerError => (
             "source_server_error",
             "BaoStock 的服务器自己出错了",
-            "只能等它恢复，请过一会儿再试一次",
+            "它可能在维护，只能等它恢复，请过一会儿再试一次",
         ),
         SourceKind::Blocked => (
             "source_blocked",
@@ -344,6 +344,13 @@ pub(super) fn unlisted(error: &Error) -> Option<ErrorBody> {
     let message = format!("BaoStock gave no list of stocks: {error}");
     let hint = format!("{what}{}，没有取到股票名单：{remedy}", own_words(error));
     Some(refused(Exit::Unreachable, code, message, hint))
+}
+
+/// What kind of trouble an error is, with what the user does about it; None for one that is not of BaoStock.
+pub(super) fn wrong(error: &Error) -> Option<(SourceKind, String)> {
+    let kind = kind_of(error.trouble()?);
+    let (_, what, remedy) = said(kind);
+    Some((kind, format!("{what}{}：{remedy}", own_words(error))))
 }
 
 /// What BaoStock itself says is wrong.

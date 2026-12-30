@@ -37,14 +37,16 @@ const CHANGES: [&str; 4] = [
     "data_use_home",
     "jobs_start",
 ];
-/// What opens nothing in the data root: a page follows the job with it, and cancels it. And what changes the place.
-const FREE: [&str; 6] = [
+/// What opens nothing in the data root: a page follows the job with it, and cancels it. And what changes the place, or
+/// is about BaoStock alone.
+const FREE: [&str; 7] = [
     "jobs_list",
     "jobs_show",
     "jobs_cancel",
     "jobs_try_now",
     "jobs_result",
     "data_relocate",
+    "source_check",
 ];
 
 /// Whether the operation called name saves in the data root without its write lock.

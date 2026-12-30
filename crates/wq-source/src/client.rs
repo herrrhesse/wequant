@@ -1,12 +1,12 @@
 //! A session with BaoStock: one per process, with retries and a new login when it is lost, within what BaoStock is to
 //! be spared (config::Limits).
 
-use std::sync::{Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use crate::clock::shanghai_stamp;
 use crate::config::{Config, Event};
-use crate::connection::Connection;
+use crate::connection::{Connection, Making};
 use crate::error::{Again, Error, NetworkKind, Result, Trouble};
 use crate::protocol::{Cut, SPLIT, SUCCESS, encode_request, msg_type, reply_body};
 use crate::query::Query;
@@ -269,13 +269,21 @@ impl Session {
         Ok(())
     }
 
-    /// login.loginout.login on a new connection: `login`, user, password and options joined with \x01.
     fn login(&mut self) -> Result<()> {
         self.connection = None;
         self.outside = true;
-        self.may_send()?;
         self.may_log_in()?;
-        let mut connection = Connection::open(&self.address, self.config.timeout, &self.config.pause)?;
+        let connection = self.connect(&Arc::default())?;
+        self.log_in(connection)
+    }
+
+    /// A new connection to the server, which knows no one yet.
+    pub(crate) fn connect(&self, making: &Arc<Making>) -> Result<Connection> {
+        Connection::make(&self.address, self.config.timeout, &self.config.pause, making)
+    }
+
+    /// login.loginout.login on a new connection: `login`, user, password and options joined with \x01.
+    pub(crate) fn log_in(&mut self, mut connection: Connection) -> Result<()> {
         let body = ["login", &self.config.user_id, &self.config.password, &self.options].join(&SPLIT.to_string());
         self.sent();
         self.stats.logins += 1;
@@ -298,8 +306,10 @@ impl Session {
         }
     }
 
-    /// Waits until the last login is long enough ago; ManyLogins where that takes longer than between two.
-    fn may_log_in(&self) -> Result<()> {
+    /// Waits until the last login is long enough ago; ManyLogins where that takes longer than between two, DayLimit
+    /// where nothing more may be sent today.
+    pub(crate) fn may_log_in(&self) -> Result<()> {
+        self.may_send()?;
         let limits = &self.config.limits;
         let wait = self.config.ledger.until_login(limits);
         if wait > limits.between_logins {

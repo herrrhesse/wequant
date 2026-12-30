@@ -4,9 +4,9 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, TryRecvError};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::config::Pause;
 use crate::error::{Error, NetworkKind, Result};
@@ -24,9 +24,16 @@ static CONNECTING: Mutex<()> = Mutex::new(());
 
 /// How far a connection being made is, and whether it is still wanted.
 #[derive(Debug, Default)]
-struct Making {
-    looked_up: AtomicBool,
+pub(crate) struct Making {
+    looked_up: OnceLock<Duration>,
     given_up: AtomicBool,
+}
+
+impl Making {
+    /// How long the name lookup took; None where the connecting got no further.
+    pub fn looked_up(&self) -> Option<Duration> {
+        self.looked_up.get().copied()
+    }
 }
 
 /// One TCP connection to a BaoStock server: requests out, replies in.
@@ -43,13 +50,17 @@ impl Connection {
     /// it. Error::Refused, before anything is sent or looked up, for a server this program may not connect to
     /// (guard.rs).
     pub fn open(address: &str, timeout: Duration, pause: &Pause) -> Result<Connection> {
+        Connection::make(address, timeout, pause, &Arc::default())
+    }
+
+    /// As [`Self::open`], making says afterwards how far it got.
+    pub(crate) fn make(address: &str, timeout: Duration, pause: &Pause, making: &Arc<Making>) -> Result<Connection> {
         guard::check(address)?;
         let limit = timeout.min(CONNECT_TIMEOUT);
         let (sender, found) = mpsc::channel();
-        let making = Arc::new(Making::default());
         // nothing ends a name lookup or a connect halfway: they have a thread, which closes what no one waits for
         thread::spawn({
-            let (making, address) = (Arc::clone(&making), address.to_string());
+            let (making, address) = (Arc::clone(making), address.to_string());
             move || {
                 let _alone = CONNECTING.lock().unwrap_or_else(PoisonError::into_inner);
                 let _ = sender.send(connect(&address, limit, &making));
@@ -68,9 +79,9 @@ impl Connection {
                 kind: NetworkKind::Timeout,
                 detail,
             } => {
-                let kind = match making.looked_up.load(Ordering::SeqCst) {
-                    true => NetworkKind::Connect,
-                    false => NetworkKind::Offline,
+                let kind = match making.looked_up() {
+                    Some(_) => NetworkKind::Connect,
+                    None => NetworkKind::Offline,
                 };
                 Error::network(kind, format!("{address}: {detail}"))
             }
@@ -144,10 +155,11 @@ fn connect(address: &str, timeout: Duration, making: &Making) -> Result<TcpStrea
         false => Ok(()),
     };
     wanted()?;
+    let began = Instant::now();
     let targets = address
         .to_socket_addrs()
         .map_err(|e| Error::network(NetworkKind::Offline, format!("{address}: {e}")))?;
-    making.looked_up.store(true, Ordering::SeqCst);
+    let _ = making.looked_up.set(began.elapsed());
     let mut last = Error::network(NetworkKind::Offline, format!("{address}: no address"));
     for target in targets {
         wanted()?;

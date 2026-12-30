@@ -103,6 +103,7 @@ export interface Operations {
   runs_table_export: { request: M.RunTableRequest; result: M.RunTableWritten };
   runs_trades: { request: M.TradesRequest; result: M.TradesPage };
   backtest_sweep: { request: M.SweepRequest; result: M.SweepResult };
+  source_check: { request: M.SourceCheckRequest; result: M.SourceCheck };
 }
 
 export type Operation = keyof Operations;
@@ -209,4 +210,5 @@ export const ROUTES: Record<Operation, { method: string; path: string }> = {
   runs_table_export: { method: "POST", path: "/api/runs_table_export" },
   runs_trades: { method: "POST", path: "/api/runs_trades" },
   backtest_sweep: { method: "POST", path: "/api/backtest_sweep" },
+  source_check: { method: "POST", path: "/api/source_check" },
 };

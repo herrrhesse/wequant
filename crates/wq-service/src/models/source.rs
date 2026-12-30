@@ -1,8 +1,10 @@
-//! What a job says of BaoStock while it waits for it or once it stopped, and which stocks it did not get.
+//! What a job says of BaoStock while it waits for it or once it stopped, which stocks it did not get, and whether
+//! BaoStock can be used now.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use super::JobInfo;
 use crate::types::Date;
 
 /// What is wrong with BaoStock.
@@ -106,4 +108,50 @@ pub struct MissingStock {
 pub struct StoppedShort {
     pub source: SourceState,
     pub kept: Kept,
+}
+
+/// Look whether BaoStock can be used from this computer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct SourceCheckRequest {}
+
+/// How far the way to BaoStock leads.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct SourceCheck {
+    /// Up to the first that fails, all four where BaoStock can be used; empty while a job is there.
+    pub steps: Vec<SourceStep>,
+    /// The job that runs or is the next to, because of which nothing was asked; null otherwise.
+    pub busy: Option<JobInfo>,
+}
+
+/// A part of the way to BaoStock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+pub enum SourcePart {
+    // The server's name is looked up.
+    Name,
+    // It takes a connection.
+    Port,
+    Login,
+    // It answers a small request.
+    Request,
+}
+
+/// What came of a part of the way.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct SourceStep {
+    pub step: SourcePart,
+    pub ok: bool,
+    /// How long it took.
+    pub seconds: f64,
+    /// What is wrong, BaoStock's own error code if it gave one, and a sentence on what the user does; null where ok.
+    pub kind: Option<SourceKind>,
+    pub number: Option<String>,
+    pub hint: Option<String>,
 }
