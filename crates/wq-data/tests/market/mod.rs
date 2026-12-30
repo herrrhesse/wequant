@@ -80,6 +80,11 @@ pub struct Stock {
     pub unknown: Vec<usize>,
     /// BaoStock has no row for these.
     pub absent: Vec<usize>,
+    /// BaoStock gives a wrong price on these.
+    pub mispriced: Vec<usize>,
+    /// Its factor table lacks the events of these days, and has one on those though the price goes on.
+    pub unpublished: Vec<usize>,
+    pub misdated: Vec<usize>,
 }
 
 /// What BaoStock answers over the days.
@@ -158,6 +163,7 @@ impl Stock {
         let idle = self.idle.contains(&t);
         let (before, close) = (if t == 0 { self.close(0) } else { self.close(t - 1) }, self.close(t));
         let before = if self.events.contains(&t) { before / 2 } else { before };
+        let close = if self.mispriced.contains(&t) { close + 50 } else { close };
         let yuan = |fen: i64| format!("{}.{:02}00", fen / 100, fen % 100);
         let volume = if idle { 0 } else { 10_000 + 100 * t as i64 };
         let preclose = if self.unknown.contains(&t) {
@@ -220,7 +226,10 @@ impl Market {
     }
 
     pub fn events(&self, stock: &Stock, days: std::ops::RangeInclusive<usize>) -> Vec<Vec<String>> {
-        let events = stock.events.iter().enumerate().filter(|(_, t)| days.contains(t));
+        let known = stock.events.iter().filter(|t| !stock.unpublished.contains(t));
+        let mut published: Vec<&usize> = known.chain(&stock.misdated).collect();
+        published.sort_unstable();
+        let events = published.into_iter().enumerate().filter(|(_, t)| days.contains(t));
         let row_of = |(n, &t): (usize, &usize)| {
             let texts = [
                 ("code", theirs(stock.code)),

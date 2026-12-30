@@ -20,7 +20,15 @@ export type Exit = 0 | 1 | 2 | 3 | 4 | 5 | 70 | 130;
  * via the `definition` "JobOutput".
  */
 export type JobOutput =
-  BacktestResult | UpdateResult | Relocated | BuildResult | BackfillResult | ExtendResult | FillResult | OwnImported;
+  | BacktestResult
+  | UpdateResult
+  | Relocated
+  | BuildResult
+  | BackfillResult
+  | ExtendResult
+  | FillResult
+  | RefetchResult
+  | OwnImported;
 
 export interface ServiceModels {
   AnomaliesPage?: AnomaliesPage;
@@ -151,6 +159,7 @@ export interface ServiceModels {
   JobsListRequest?: JobsListRequest;
   JsonValue?: JsonValue;
   Kept?: Kept;
+  KeptDays?: KeptDays;
   KeptVersion?: KeptVersion;
   KeptVersions?: KeptVersions;
   KeptVersionsRequest?: KeptVersionsRequest;
@@ -217,6 +226,9 @@ export interface ServiceModels {
   ProfileReport?: ProfileReport;
   Rebuild?: Rebuild;
   RebuildRequest?: RebuildRequest;
+  RefetchDays?: RefetchDays;
+  RefetchRequest?: RefetchRequest;
+  RefetchResult?: RefetchResult;
   RefusedName?: RefusedName;
   Reject?: Reject;
   RelocateRequest?: RelocateRequest;
@@ -4564,6 +4576,82 @@ export interface LeftFile {
   why: "same" | "not_copied" | "changed" | "half_written";
 }
 /**
+ * What is different now.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "RefetchResult".
+ */
+export interface RefetchResult {
+  status: "changed" | "same";
+  /**
+   * The outcome in Chinese.
+   */
+  text: string;
+  code: string;
+  /**
+   * null where the data has no name of it.
+   */
+  name: string | null;
+  /**
+   * The current version afterwards: the new one when changed.
+   */
+  data_version: number;
+  data_version_name: string;
+  days: RefetchDays;
+  /**
+   * Its adjustment factors are different.
+   */
+  factors: boolean;
+  /**
+   * The first and the last of the days that are different; null when none is.
+   */
+  first: string | null;
+  last: string | null;
+  /**
+   * The days that keep the row they had, for BaoStock gave none this time; left out when there is none.
+   */
+  kept?: KeptDays | null;
+  /**
+   * The factors are the ones it had, for BaoStock's lacked an event this time that the prices show.
+   */
+  factors_kept: boolean;
+  /**
+   * Requests to BaoStock, the login included.
+   */
+  requests: number;
+}
+/**
+ * On how many days the stock is different now.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "RefetchDays".
+ */
+export interface RefetchDays {
+  /**
+   * Open, high, low, close or previous close.
+   */
+  price: number;
+  /**
+   * Volume, amount or turnover rate.
+   */
+  volume: number;
+  /**
+   * Suspended or not, ST or not.
+   */
+  status: number;
+}
+/**
+ * The days BaoStock gave no row of this time.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "KeptDays".
+ */
+export interface KeptDays {
+  days: number;
+  first: string;
+  last: string;
+}
+/**
  * The version made from the user's files.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
@@ -4684,7 +4772,8 @@ export interface JobStartRequest {
     | "data_backfill"
     | "data_own_import"
     | "data_extend"
-    | "data_fill";
+    | "data_fill"
+    | "data_refetch";
   /**
    * The request the operation takes (backtest: a BacktestRequest, runs_rerun: a RunRequest, data_update: {}); a null
    * data_version is pinned to the version current now, so a version committed while the job waits or runs changes
@@ -5683,6 +5772,19 @@ export interface RebuildRequest {
    * nothing is changed where another version is found (versions_changed). Null: nothing is changed.
    */
   version?: number | null;
+}
+/**
+ * Ask BaoStock for all days and the factors of one stock of the data again, whatever was downloaded before, and save
+ * what is different as a new version. No other stock changes.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "RefetchRequest".
+ */
+export interface RefetchRequest {
+  /**
+   * A stock of the data that the user did not import, such as 600000.SH.
+   */
+  code: string;
 }
 /**
  * A TDX name a formula cannot use, and the error code it gets.

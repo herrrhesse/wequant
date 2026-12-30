@@ -121,6 +121,8 @@ fn own_files_are_checked_imported_used_and_brought_up_to_date() {
     ] {
         assert_eq!(detail(&setup.ask(operation, request)).0, "own_data", "{operation}");
     }
+    let again = setup.ask("data_refetch", json!({"code": "600000.SH"}));
+    assert_eq!(detail(&again).0, "own_stock");
     assert_eq!(setup.server.connections(), 0);
 
     let before = closes(&setup, "600000.SH", "2025-12-01");

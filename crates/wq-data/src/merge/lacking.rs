@@ -90,6 +90,17 @@ pub fn empty_days(store: &Store, codes: &[&str]) -> Result<Vec<Vec<i32>>> {
     Ok(codes.iter().map(days).collect())
 }
 
+/// The days one of a store's stocks has a row of: a bar, or a suspension.
+pub fn days_with_rows(store: &Store, code: &str) -> Result<Vec<i32>> {
+    let Some(col) = store.codes().iter().position(|c| c == code) else {
+        return Ok(Vec::new());
+    };
+    let (close, tradestatus) = (store.field::<i32>("close")?, store.field::<i8>("tradestatus")?);
+    let has = |row| close.get(row, col) != NA_I32 || tradestatus.get(row, col) == SUSPENDED;
+    let days = store.calendar().iter().enumerate();
+    Ok(days.filter(|&(row, _)| has(row)).map(|(_, &day)| day).collect())
+}
+
 /// Those a version names.
 fn named(version: &VersionDoc) -> Vec<Lacking> {
     let read = |stock: &Value| {

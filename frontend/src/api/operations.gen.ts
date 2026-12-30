@@ -36,6 +36,7 @@ export interface Operations {
   data_extend: { request: M.ExtendRequest; result: M.ExtendResult };
   data_fill_estimate: { request: M.FillEstimateRequest; result: M.FillEstimate };
   data_fill: { request: M.FillRequest; result: M.FillResult };
+  data_refetch: { request: M.RefetchRequest; result: M.RefetchResult };
   data_own_check: { request: M.OwnRequest; result: M.OwnCheck };
   data_own_import: { request: M.OwnRequest; result: M.OwnImported };
   data_resolve_list: { request: M.ResolveListRequest; result: M.ResolvePage };
@@ -145,6 +146,7 @@ export const ROUTES: Record<Operation, { method: string; path: string }> = {
   data_extend: { method: "POST", path: "/api/data_extend" },
   data_fill_estimate: { method: "POST", path: "/api/data_fill_estimate" },
   data_fill: { method: "POST", path: "/api/data_fill" },
+  data_refetch: { method: "POST", path: "/api/data_refetch" },
   data_own_check: { method: "POST", path: "/api/data_own_check" },
   data_own_import: { method: "POST", path: "/api/data_own_import" },
   data_resolve_list: { method: "POST", path: "/api/data_resolve_list" },

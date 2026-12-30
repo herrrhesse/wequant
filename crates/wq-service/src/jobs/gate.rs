@@ -189,12 +189,13 @@ mod tests {
     }
 
     /// What saves with the write lock, which nobody gets while the data goes to its new place.
-    const WITH_THE_LOCK: [&str; 6] = [
+    const WITH_THE_LOCK: [&str; 7] = [
         "data_update",
         "data_build",
         "data_backfill",
         "data_extend",
         "data_fill",
+        "data_refetch",
         "data_own_import",
     ];
     /// What saves nothing in the data root, or a new file no copy goes over (strategy_export, runs_export,

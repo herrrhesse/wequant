@@ -45,6 +45,7 @@ pub const BUILT_IN_REASONS: &[&str] = &[
     "scope_extend",
     "members_joined",
     "late_rows",
+    "stock_again",
 ];
 
 // ------------------------------------------------------------------ data issues

@@ -1109,6 +1109,7 @@ pub const VERSION_REASONS: &[Entry] = &[
         "补上缺的行情",
         "补上 {count} 只股票之前缺的行情，涉及 {days} 个交易日",
     ),
+    ("stock_again", "重新下载一只股票", "重新下载了 {code} 的行情"),
     ("names", "补充股票名称", "补充股票名称"),
     ("version_import", "从文件导入", "从文件导入（原版本 {name}）"),
     ("demo", "生成演示数据", "生成演示数据"),
@@ -1303,6 +1304,11 @@ pub const JOB_KINDS: &[Entry] = &[
         "补齐缺的行情",
         "查整份数据缺哪些股票的哪些天，只向 BaoStock 要缺的，补成一个新版本",
     ),
+    (
+        "data_refetch",
+        "重新下载一只股票",
+        "向 BaoStock 重新要一只股票的全部行情和复权因子，和已有的不同就存成一个新版本",
+    ),
 ];
 
 pub const JOB_STATES: &[Entry] = &[
@@ -1374,6 +1380,7 @@ pub const JOB_STAGES: &[Entry] = &[
         "下载复权因子",
         "正在下载这些股票的复权因子（已完成 {done}/{total} 只）",
     ),
+    ("refetch_stock", "重新下载", "正在重新下载 {code} 的行情"),
     ("build_calendar", "读取交易日历", "正在读取交易日历"),
     (
         "build_stocks",

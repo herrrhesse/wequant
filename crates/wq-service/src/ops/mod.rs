@@ -4,11 +4,11 @@
 //! kept and what for (data_versions, data_version_change), the indicators it has days for (expr_indicators), what it
 //! takes on disk (storage_usage, storage_cleanup) and its settings (settings_*), what a first build or more stocks
 //! would take (data_build_estimate, data_extend_estimate, data_fill_estimate), the jobs that download data (data_build,
-//! data_update, data_backfill, data_extend, data_fill), whether BaoStock can be used (source_check), the user's own
-//! data (data_own_check, data_own_import), the queue jobs run in (jobs_*), the saved strategies and a strategy's check
-//! against them, the stock pools and the data's scope (strategy_*), what a strategy picks on a day and why (screen,
-//! explain), the stock pools themselves (pools_*), the archived backtests but running one again (runs_*), and a list
-//! that stays empty while the App has nothing to put in it (data_resolve_list).
+//! data_update, data_backfill, data_extend, data_fill, data_refetch), whether BaoStock can be used (source_check), the
+//! user's own data (data_own_check, data_own_import), the queue jobs run in (jobs_*), the saved strategies and a
+//! strategy's check against them, the stock pools and the data's scope (strategy_*), what a strategy picks on a day and
+//! why (screen, explain), the stock pools themselves (pools_*), the archived backtests but running one again (runs_*),
+//! and a list that stays empty while the App has nothing to put in it (data_resolve_list).
 
 mod anomalies;
 pub mod backfill;
@@ -43,6 +43,7 @@ pub mod own;
 pub(crate) mod panel;
 pub mod pools;
 pub mod rebuild;
+pub mod refetch;
 pub mod relocate;
 pub mod resolutions;
 pub mod runs;

@@ -44,6 +44,12 @@ pub(super) fn carry(source: &mut serde_json::Value, until: Option<i32>) {
     }
 }
 
+/// Whether one of store's stocks is the user's own.
+pub fn is_the_users(store: &Store, code: &str) -> Result<bool> {
+    let stocks = store.securities()?.iter().flatten();
+    Ok(stocks.filter(|stock| stock.code == code).any(is_own))
+}
+
 pub(super) fn is_own(security: &Security) -> bool {
     security.source == SOURCE
 }

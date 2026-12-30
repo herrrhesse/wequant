@@ -9,6 +9,8 @@
 //! Every stock with a row brings its whole factor table. wequant reads it only for stocks the data has no factors of,
 //! and so loses the events of the days added to the others.
 
+mod again;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::path::Path;
@@ -38,6 +40,8 @@ use super::{
 };
 use super::{detect, factors, history, indexes, issues, joining, members, names, preclose, securities};
 
+pub use again::Changes;
+
 /// The raw answers over some days besides the stocks' histories and factors, as wq-source gives them.
 #[derive(Debug, Clone, Default)]
 pub struct HistoryInput {
@@ -58,6 +62,8 @@ enum Kind {
     Joined,
     /// Rows the version lacks, and those alone.
     Filled,
+    /// All rows of one stock, asked for again.
+    Again,
     /// More stocks, of a scope the user gave this name.
     Widened(String),
 }
@@ -207,14 +213,19 @@ impl<'a> Histories<'a> {
 
     /// Days that stocks have no row of in the version, each in order: their rows go there once they are fed, and no
     /// other cell is touched, whatever BaoStock says of it now.
-    pub fn filling(
-        store: &'a Store,
+    pub fn filling(store: &'a Store, gaps: Vec<(String, Vec<i32>)>, basic: (Table, &str)) -> Result<Histories<'a>> {
+        Histories::putting((Kind::Filled, store), gaps, basic)
+    }
+
+    /// Of some stocks the days whose rows go into the version, once they are fed.
+    fn putting(
+        (kind, store): (Kind, &'a Store),
         gaps: Vec<(String, Vec<i32>)>,
         (stock_basic, client): (Table, &str),
     ) -> Result<Histories<'a>> {
         check_fields(Some(&stock_basic), &BTreeMap::new(), std::iter::empty())?;
         let days = store.calendar().to_vec();
-        let mut new = Histories::new((Kind::Filled, Some(store)), store.root(), client, days)?;
+        let mut new = Histories::new((kind, Some(store)), store.root(), client, days)?;
         let wanted = |(code, days): &(String, Vec<i32>)| Wanted {
             code: code.clone(),
             first: days[0],
@@ -501,11 +512,11 @@ impl<'a> Histories<'a> {
         preclose::derive(&mut grids, &wanted, &bar_rows, &factors, &listed, &calendar);
 
         let given = self.given[..self.own].iter().filter(|given| **given).count();
-        let reason = self.kind.reason(&own, (codes.len(), given), self.days());
+        let reason = self.kind.reason(&own, (&codes, given), self.days());
         let mut about = (reason, self.meta(&own));
         let scope = self.scope(&own);
         let since = self.store.and_then(|store| joining::joining_since(store.doc()));
-        if matches!(self.kind, Kind::Filled) {
+        if matches!(self.kind, Kind::Filled | Kind::Again) {
             joining::carry(&mut about.1, since);
         }
         if let Some(since) = since
@@ -523,7 +534,7 @@ impl<'a> Histories<'a> {
         }
         let mut base = self.store.map(Base::of).transpose()?.unwrap_or_else(Base::none);
         base.issues
-            .retain(|i| !put_back(i, &grids, &calendar, &column) && !self.gone.contains(i));
+            .retain(|i| !put_back(i, &grids, &calendar, &column) && !self.gone.contains(i) && !self.is_replaced(i));
         let written = Written {
             rows: &(0..calendar.len()).collect::<Vec<_>>(),
             ranges: Some(&ranges),
@@ -704,8 +715,9 @@ impl<'a> Histories<'a> {
 
 impl Kind {
     /// Why the version is made, as wequant gives it: own are the merge's days from the first with a row to the last, of
-    /// the ones asked for; so many stocks have one, on so many days.
-    fn reason(&self, own: &[i32], (stocks, given): (usize, usize), asked: &[i32]) -> Reason {
+    /// the ones asked for; these stocks have one, on so many days.
+    fn reason(&self, own: &[i32], (codes, given): (&[String], usize), asked: &[i32]) -> Reason {
+        let stocks = codes.len();
         let years = |days: &[i32]| (year_of(days[0]), year_of(days[days.len() - 1]));
         let (code, params) = match self {
             Kind::First => ("first_build", json!({ "days": own.len() })),
@@ -716,6 +728,7 @@ impl Kind {
             }
             Kind::Joined => ("members_joined", json!({ "count": stocks })),
             Kind::Filled => ("late_rows", json!({ "count": stocks, "days": given })),
+            Kind::Again => ("stock_again", json!({ "code": codes[0] })),
             Kind::Widened(name) => {
                 let ((first, last), days) = (years(asked), if stocks == 0 { 0 } else { asked.len() });
                 let params = json!({ "name": name, "first_year": first, "last_year": last, "days": days });

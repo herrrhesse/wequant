@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize, Serializer};
 
 use crate::models::{
     BackfillResult, BacktestResult, BuildResult, ConditionSpec, ExtendResult, FillResult, FormulaSpec, GroupSpec,
-    OwnImported, Relocated, UpdateResult,
+    OwnImported, RefetchResult, Relocated, UpdateResult,
 };
 
 /// A well-formed wequant code such as 600000.SH (base.Code): six digits, a dot and SH, SZ or BJ.
@@ -500,6 +500,7 @@ pub enum JobOutput {
     Backfill(BackfillResult),
     Extend(ExtendResult),
     Fill(FillResult),
+    Refetch(RefetchResult),
     OwnImported(OwnImported),
 }
 
@@ -547,7 +548,7 @@ impl<'de> Deserialize<'de> for PoolCheckValue {
 impl<'de> Deserialize<'de> for JobOutput {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let text = JsonValue::deserialize(deserializer)?.to_json();
-        let tries: [fn(&str) -> Option<JobOutput>; 8] = [
+        let tries: [fn(&str) -> Option<JobOutput>; 9] = [
             |v| serde_json::from_str(v).ok().map(|r| JobOutput::Backtest(Box::new(r))),
             |v| serde_json::from_str(v).ok().map(JobOutput::Update),
             |v| serde_json::from_str(v).ok().map(JobOutput::Relocated),
@@ -555,6 +556,7 @@ impl<'de> Deserialize<'de> for JobOutput {
             |v| serde_json::from_str(v).ok().map(JobOutput::Backfill),
             |v| serde_json::from_str(v).ok().map(JobOutput::Extend),
             |v| serde_json::from_str(v).ok().map(JobOutput::Fill),
+            |v| serde_json::from_str(v).ok().map(JobOutput::Refetch),
             |v| serde_json::from_str(v).ok().map(JobOutput::OwnImported),
         ];
         tries
