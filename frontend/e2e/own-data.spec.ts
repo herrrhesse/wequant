@@ -3,6 +3,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { asApp } from "./asApp";
+import { asPython } from "./backend";
 import { expect, test as base } from "./fixtures";
 import { openApp, ownFolder } from "./ownApp";
 
@@ -108,4 +109,18 @@ test("a file without a column that is needed is not imported: which one, said; m
   await page.getByRole("button", { name: "重新检查" }).click();
   await expect(start).toBeEnabled();
   await expect(page.getByRole("note", { name: "不能导入的原因" })).toHaveCount(0);
+});
+
+test("on the Python version the setup offers no import, names its command, and asks nothing of one left there half-way", async ({ page }) => {
+  await asPython(page);
+  const asked: string[] = [];
+  page.on("request", (r) => void asked.push(new URL(r.url()).pathname));
+  await page.request.post("api/setup_save", { data: { step: "import_check", source: "import", import_path: "/data/bars" } });
+  await page.goto("#/setup");
+  await expect(page.locator(".setup-sources:not(.scope-cards)").getByRole("button")).toHaveText([/^用 BaoStock 新建/, /^使用已有的数据/]);
+  await expect(page.getByRole("note", { name: "导入自己的数据" })).toHaveText("想用自己的数据？网页版请用命令行导入：uv run wequant data own-import 文件夹");
+  await expect(page.getByRole("region", { name: "首次启动" })).not.toContainText("也可以导入");
+  await page.waitForLoadState("networkidle");
+  expect(asked.filter((path) => path.includes("data_own"))).toEqual([]);
+  await page.request.post("api/setup_save", { data: { clear: true } });
 });

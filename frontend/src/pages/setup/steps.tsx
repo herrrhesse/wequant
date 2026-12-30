@@ -156,6 +156,11 @@ export function SourceStep(props: {
           </button>
         ))}
       </div>
+      {!ctx.imports && (
+        <span className="small sub" role="note" aria-label="导入自己的数据">
+          想用自己的数据？网页版请用命令行导入：<code translate="no">uv run wequant data own-import 文件夹</code>
+        </span>
+      )}
       {source === "baostock" && (
         <div className="inner col">
           <span className="b">下载哪些股票</span>
