@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 use wq_core::account::{Ledger, Order, Status};
-use wq_core::analytics::{BadRecords, Records, Span, daily_view, period_view};
+use wq_core::analytics::{BadRecords, PeriodView, Records, Span, daily_view, period_view};
 use wq_core::backtest::Backtest;
 use wq_core::backtest::anomalies::counted;
 use wq_core::record::{Tables, Use};
@@ -143,14 +143,7 @@ impl Opened {
 
     pub fn periods(&self, span: Span) -> Result<Vec<PeriodRow>, NotRead> {
         let periods = period_view(&self.records(), span).map_err(|why| self.record.damaged(why))?;
-        let row = |period: wq_core::analytics::PeriodView| PeriodRow {
-            period: period.period,
-            return_: period.growth,
-            benchmark_return: period.benchmark_growth,
-            excess: period.excess,
-            max_drawdown: period.max_drawdown,
-        };
-        Ok(periods.into_iter().map(row).collect())
+        Ok(periods.into_iter().map(period_row).collect())
     }
 
     /// The uses of anomalous data the filters let through, in the record's order.
@@ -216,5 +209,15 @@ pub fn order_counts(orders: &[Order]) -> OrderCounts {
         rejected: of(Status::Rejected).count() as i64,
         rejected_by_reason: reasons(&mut of(Status::Rejected)),
         forced: reasons(&mut forced.iter()),
+    }
+}
+
+pub fn period_row(period: PeriodView) -> PeriodRow {
+    PeriodRow {
+        period: period.period,
+        return_: period.growth,
+        benchmark_return: period.benchmark_growth,
+        excess: period.excess,
+        max_drawdown: period.max_drawdown,
     }
 }

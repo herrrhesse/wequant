@@ -12,7 +12,7 @@ pub(super) mod orders;
 pub(super) mod report;
 mod rerun;
 mod table;
-mod trades;
+pub mod trades;
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;

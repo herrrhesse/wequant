@@ -938,10 +938,11 @@ static EXTENDS: Operation = operation("data_extend", |_, context| {
     Ok("{}".into())
 });
 
-/// An update, a backtest and one that is computed again, each going on until it is stopped.
+/// An update, a backtest, one that is computed again and one with several values, each going on until it is stopped.
 static UPDATES: Operation = operation("data_update", waits);
 static BACKTESTS: Operation = operation("backtest", waits);
 static RERUNS: Operation = operation("runs_rerun", waits);
+static SWEEPS: Operation = operation("backtest_sweep", waits);
 
 fn waits(_: JsonValue, context: &Context) -> Result<String, ErrorBody> {
     context.progress.wait(Duration::from_secs(60)).map(|()| "{}".into())
@@ -1015,6 +1016,7 @@ fn history_gives_way_to_a_backtest_as_to_an_update() {
     for (operation, way) in [
         (&BACKTESTS, "先回测，做完接着扩大"),
         (&RERUNS, "先重新回测，做完接着扩大"),
+        (&SWEEPS, "先试几组参数，做完接着扩大"),
     ] {
         let (_base, app, history) = adding_history(&format!("jobs-way-{}", operation.name));
         let backtest = submit(&app, operation);

@@ -53,7 +53,10 @@ pub fn evaluate_market(
     let ident = cache.map(|_| panel_key(panel)).unwrap_or_default();
     let key = |ask: &Ask| format!("{ident} {:?} {} {}", ask.rows, ask.verdicts, ask.expr.key());
     let mut found: Vec<Option<Arc<Cells>>> = asks.iter().map(|ask| cache?.get(&key(ask))).collect();
-    let missing: Vec<usize> = (0..asks.len()).filter(|&k| found[k].is_none()).collect();
+    let first = first_alike(asks);
+    let missing: Vec<usize> = (0..asks.len())
+        .filter(|&k| first[k] == k && found[k].is_none())
+        .collect();
     if !missing.is_empty() {
         let asked: Vec<Ask> = missing.iter().map(|&k| asks[k]).collect();
         let ranks = Rankings::of(&asked, panel, go_on)?;
@@ -66,10 +69,22 @@ pub fn evaluate_market(
             found[k] = Some(cells);
         }
     }
-    Ok(found
-        .into_iter()
-        .map(|cells| cells.expect("held or computed"))
-        .collect())
+    let of = |&k: &usize| Arc::clone(found[k].as_ref().expect("held or computed"));
+    Ok(first.iter().map(of).collect())
+}
+
+/// For each ask the first one that asks the same: its values are computed and kept once.
+fn first_alike(asks: &[Ask]) -> Vec<usize> {
+    let mut seen: HashMap<(String, bool), Vec<usize>> = HashMap::new();
+    let first = |(k, ask): (usize, &Ask)| {
+        let alike = seen.entry((ask.expr.key(), ask.verdicts)).or_default();
+        let known = alike.iter().copied().find(|&at| asks[at].rows == ask.rows);
+        known.unwrap_or_else(|| {
+            alike.push(k);
+            k
+        })
+    };
+    asks.iter().enumerate().map(first).collect()
 }
 
 /// Every ranking some expressions hold, computed among all stocks of a panel.
@@ -252,6 +267,22 @@ impl Cells {
         match self {
             Cells::Numbers(cells) => size_of_val(cells.as_slice_memory_order().unwrap_or_default()),
             Cells::Verdicts(cells) => cells.len(),
+        }
+    }
+
+    /// The values of an ask for verdicts, where they are.
+    pub fn as_verdicts(&self) -> &Array2<i8> {
+        match self {
+            Cells::Verdicts(cells) => cells,
+            Cells::Numbers(_) => panic!("asked for as numbers"),
+        }
+    }
+
+    /// The values of an ask for numbers, where they are.
+    pub fn as_numbers(&self) -> &Array2<f64> {
+        match self {
+            Cells::Numbers(cells) => cells,
+            Cells::Verdicts(_) => panic!("asked for as verdicts"),
         }
     }
 

@@ -99,6 +99,7 @@ export interface Operations {
   data_rebuild_manifest: { request: M.RebuildRequest; result: M.Rebuild };
   runs_table_export: { request: M.RunTableRequest; result: M.RunTableWritten };
   runs_trades: { request: M.TradesRequest; result: M.TradesPage };
+  backtest_sweep: { request: M.SweepRequest; result: M.SweepResult };
 }
 
 export type Operation = keyof Operations;
@@ -201,4 +202,5 @@ export const ROUTES: Record<Operation, { method: string; path: string }> = {
   data_rebuild_manifest: { method: "POST", path: "/api/data_rebuild_manifest" },
   runs_table_export: { method: "POST", path: "/api/runs_table_export" },
   runs_trades: { method: "POST", path: "/api/runs_trades" },
+  backtest_sweep: { method: "POST", path: "/api/backtest_sweep" },
 };

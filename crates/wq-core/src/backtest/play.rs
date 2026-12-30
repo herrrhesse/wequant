@@ -1,10 +1,11 @@
 //! A backtest on a version of the data, from its settings to all its record keeps: the panel its signals read, what
 //! its strategy says of each decision day, the engine's play of the run's days, and what it relied on.
 
+pub mod several;
+
 use std::fmt;
 use std::sync::Arc;
 
-use wq_kernels::ndarray::Array2;
 use wq_rules::RULES_TOML;
 use wq_store::date::iso;
 use wq_store::{Digest, RECORD_FORMAT, Store, code_bytes, sha256_hex};
@@ -17,13 +18,13 @@ use crate::backtest::engine::{self, Inputs, Outcome, Progress, RunError};
 use crate::backtest::result::{Finished, finish};
 use crate::backtest::versions;
 use crate::backtest::warnings::account_warnings;
-use crate::expr::{Ask, EvalError, Value, periods};
+use crate::expr::{Ask, Cells, EvalError, Expr, Value, evaluate_market, periods};
 use crate::panel::{Load, Panel};
 use crate::record::{Frames, Use};
 use crate::strategy::compile::{pool_expr, wrap};
 use crate::strategy::errors::SpecError;
 use crate::strategy::form::{Date, identity};
-use crate::strategy::{Choice, Condition, Section, SelectError, Way, decision_rows, decision_warnings, select};
+use crate::strategy::{Choice, Condition, Plan, Section, SelectError, Strategy, Way, decision_rows, decision_warnings};
 use crate::warning::Warning;
 
 /// The order a run's warnings come in (wequant/backtest/messages.py, TEXTS).
@@ -41,21 +42,28 @@ const WARNINGS: [&str; 11] = [
     "data_anomaly",
 ];
 
-/// A backtest with everything the engine plays it from.
-pub struct Ready<'a> {
-    pub backtest: &'a Backtest,
+/// The data a backtest is played on.
+pub struct Ground<'a> {
     /// Every stock, from the day the strategy counts from to the run's last.
     pub panel: Panel<'a>,
     /// The panel's row of the base day.
     base: usize,
     /// The run's days alone, the base day first.
     pub days: Panel<'a>,
-    /// Its rows are those of days.
-    section: Section,
-    sell: Option<Array2<i8>>,
-    keep: Option<Array2<i8>>,
     benchmark: Option<Vec<f64>>,
 }
+
+/// A backtest with everything the engine plays it from.
+pub struct Ready<'a> {
+    pub backtest: &'a Backtest,
+    pub ground: Ground<'a>,
+    /// Its rows are those of the ground's days.
+    section: Section,
+    formulas: Formulas,
+}
+
+/// The enabled sell and keep formulas on every day of the run.
+type Formulas = [Option<Arc<Cells>>; 2];
 
 /// A finished backtest: what its record keeps beside how it was made.
 pub struct Whole {
@@ -121,12 +129,11 @@ impl From<BadRecords> for NotPlayed {
     }
 }
 
-impl<'a> Ready<'a> {
-    /// The backtest on store; after is the trading day after the data's last, for one that runs to it.
-    pub fn of(backtest: &'a Backtest, store: &'a Store, after: Option<i32>, way: Way) -> Result<Ready<'a>, NotPlayed> {
-        let strategy = &backtest.strategy;
+impl<'a> Ground<'a> {
+    /// What backtest is played on; after is the trading day after the data's last, for one that runs to it.
+    pub fn of(backtest: &Backtest, store: &'a Store, after: Option<i32>) -> Result<Ground<'a>, NotPlayed> {
         let load = Load {
-            start: strategy.anchor.map(|anchor| anchor.0),
+            start: backtest.strategy.anchor.map(|anchor| anchor.0),
             end: backtest.end.map(|end| end.0),
             codes: None,
             exclude: backtest.data.excluded(),
@@ -134,57 +141,157 @@ impl<'a> Ready<'a> {
         };
         let panel = Panel::load(store, load)?;
         let (base, last) = span(backtest, panel.dates())?;
-        let benchmark = benchmark(backtest, &panel, base, last)?;
-        let rows = decision_rows(panel.dates(), base, last, strategy.period, &strategy.every);
-        let every_day: Vec<usize> = (base..=last).collect();
-        let pool = pool_expr(strategy)?;
+        Ok(Ground {
+            benchmark: benchmark(backtest, &panel, base, last)?,
+            days: panel.days(base..last + 1)?,
+            panel,
+            base,
+        })
+    }
+
+    /// The panel's rows of the run's days.
+    fn rows(&self) -> Vec<usize> {
+        (self.base..self.panel.dates().len()).collect() // the panel ends with the run
+    }
+}
+
+/// What a strategy has evaluated to be played on a ground.
+struct Asked<'s> {
+    plan: Plan<'s>,
+    /// The panel's rows of its decision days.
+    decisions: Vec<usize>,
+    /// Its enabled sell and keep formulas, within its pool.
+    formulas: [Option<Expr>; 2],
+}
+
+impl<'s> Asked<'s> {
+    fn of(strategy: &'s Strategy, ground: &Ground) -> Result<Asked<'s>, NotPlayed> {
+        let (dates, pool) = (ground.panel.dates(), pool_expr(strategy)?);
         let within = |condition: &Option<Condition>| {
             let set = condition.as_ref().filter(|condition| condition.enabled);
             set.map(|condition| wrap(&condition.expr.expr, &pool)).transpose()
         };
-        let formulas = [within(&strategy.sell.sell_when)?, within(&strategy.sell.keep_when)?];
-        let ask = |expr| Ask {
+        Ok(Asked {
+            plan: Plan::of(strategy, &ground.panel, false)?,
+            decisions: decision_rows(dates, ground.base, dates.len() - 1, strategy.period, &strategy.every),
+            formulas: [within(&strategy.sell.sell_when)?, within(&strategy.sell.keep_when)?],
+        })
+    }
+
+    /// What its section is made from, then its formulas on the run's days.
+    fn asks<'e>(&'e self, days: &'e [usize]) -> Vec<Ask<'e>> {
+        let formula = |expr| Ask {
             expr,
-            rows: &every_day,
+            rows: days,
             verdicts: true,
         };
-        let asks: Vec<Ask> = formulas.iter().flatten().map(ask).collect();
-        let (section, found) = select(strategy, &panel, &rows, false, &asks, way)?;
-        let mut found = found.into_iter().map(|cells| Arc::unwrap_or_clone(cells).verdicts());
-        let [sell, keep] = formulas
+        let mut asks = self.plan.asks(&self.decisions);
+        asks.extend(self.formulas.iter().flatten().map(formula));
+        asks
+    }
+
+    /// Its section from the values of its asks, which leaves those of its formulas.
+    fn section(&self, ground: &Ground, found: &mut impl Iterator<Item = Arc<Cells>>) -> Result<Section, NotPlayed> {
+        let section = self.plan.section(&ground.panel, &self.decisions, found)?;
+        Ok(section.from_row(ground.base))
+    }
+
+    fn formulas(&self, found: &mut impl Iterator<Item = Arc<Cells>>) -> Formulas {
+        let values = |formula: &Option<Expr>| formula.as_ref().and_then(|_| found.next());
+        self.formulas.each_ref().map(values)
+    }
+}
+
+/// A backtest as the engine takes it, its ground and section perhaps another's too.
+struct Playable<'r> {
+    backtest: &'r Backtest,
+    ground: &'r Ground<'r>,
+    market: &'r Market<'r>,
+    section: &'r Section,
+    formulas: &'r Formulas,
+}
+
+impl Playable<'_> {
+    fn inputs(&self) -> Inputs<'_> {
+        let [sell, keep] = self
+            .formulas
             .each_ref()
-            .map(|formula| formula.as_ref().and_then(|_| found.next()));
-        Ok(Ready {
-            backtest,
-            days: panel.days(base..last + 1)?,
-            panel,
-            base,
-            section: section.from_row(base),
+            .map(|cells| cells.as_ref().map(|cells| cells.as_verdicts()));
+        Inputs {
+            backtest: self.backtest,
+            market: self.market,
+            section: self.section,
             sell,
             keep,
-            benchmark,
+        }
+    }
+
+    /// The anomalous data the run used, as rows of days: the signals of what it decided read the panel's whole history.
+    fn uses(&self, outcome: &Outcome) -> Result<Vec<Use>, NotPlayed> {
+        let (ground, strategy) = (self.ground, &self.backtest.strategy);
+        let mut decided = acted(self.section, &outcome.choices);
+        for one in &mut decided {
+            one.row += ground.base;
+        }
+        let mut uses = signal_uses(strategy, &ground.panel, &decided)?;
+        for found in &mut uses {
+            found.row -= ground.base;
+        }
+        uses.extend(account_uses(&ground.days, &outcome.ledger)?);
+        Ok(uses)
+    }
+
+    /// In the order of WARNINGS.
+    fn warnings(&self, outcome: &Outcome, uses: &[Use]) -> Result<Vec<Warning>, NotPlayed> {
+        let (strategy, days) = (&self.backtest.strategy, &self.ground.days);
+        let mut warnings = decision_warnings(strategy, days, self.section, &outcome.choices)?;
+        let (st_known, preclose) = (days.st_known()?, days.read_price("preclose")?);
+        warnings.extend(account_warnings(self.market, st_known, &preclose, &outcome.ledger));
+        warnings.extend(data_anomaly(uses, days.excluded(), days.dates()));
+        warnings.sort_by_key(|warning| WARNINGS.iter().position(|code| *code == warning.code));
+        Ok(warnings)
+    }
+}
+
+impl<'a> Ready<'a> {
+    /// The backtest on store; after is the trading day after the data's last, for one that runs to it.
+    pub fn of(backtest: &'a Backtest, store: &'a Store, after: Option<i32>, way: Way) -> Result<Ready<'a>, NotPlayed> {
+        let ground = Ground::of(backtest, store, after)?;
+        let (asked, days) = (Asked::of(&backtest.strategy, &ground)?, ground.rows());
+        let mut found = evaluate_market(&asked.asks(&days), &ground.panel, way.cache, way.go_on)?.into_iter();
+        Ok(Ready {
+            section: asked.section(&ground, &mut found)?,
+            formulas: asked.formulas(&mut found),
+            backtest,
+            ground,
         })
+    }
+
+    fn playable<'r>(&'r self, market: &'r Market<'r>) -> Playable<'r> {
+        Playable {
+            backtest: self.backtest,
+            ground: &self.ground,
+            market,
+            section: &self.section,
+            formulas: &self.formulas,
+        }
     }
 
     /// Plays it, report hearing how far it is; false stops it.
     pub fn play(&self, report: &mut dyn FnMut(Progress) -> bool) -> Result<Outcome, NotPlayed> {
-        let market = Market::of(&self.days)?;
-        Ok(engine::run(&self.inputs(&market), report)?)
+        let market = Market::of(&self.ground.days)?;
+        Ok(engine::run(&self.playable(&market).inputs(), report)?)
     }
 
     /// Plays it and draws up what its record keeps.
     pub fn whole(&self, report: &mut dyn FnMut(Progress) -> bool) -> Result<Whole, NotPlayed> {
-        let (strategy, section, market) = (&self.backtest.strategy, &self.section, Market::of(&self.days)?);
-        let inputs = self.inputs(&market);
-        let outcome = engine::run(&inputs, report)?;
-        let uses = self.uses(&outcome)?;
-        let mut warnings = decision_warnings(strategy, &self.days, section, &outcome.choices)?;
-        let (st_known, preclose) = (self.days.st_known()?, self.days.read_price("preclose")?);
-        warnings.extend(account_warnings(&market, st_known, &preclose, &outcome.ledger));
-        warnings.extend(data_anomaly(&uses, self.days.excluded(), self.days.dates()));
-        warnings.sort_by_key(|warning| WARNINGS.iter().position(|code| *code == warning.code));
-        let looked_at = looked_at(section, &outcome.choices, &self.days);
-        let finished = finish(&inputs, self.days.codes(), outcome, self.benchmark.clone())?;
+        let (days, market) = (&self.ground.days, Market::of(&self.ground.days)?);
+        let playable = self.playable(&market);
+        let outcome = engine::run(&playable.inputs(), report)?;
+        let uses = playable.uses(&outcome)?;
+        let warnings = playable.warnings(&outcome, &uses)?;
+        let looked_at = looked_at(&self.section, &outcome.choices, days);
+        let finished = finish(&playable.inputs(), days.codes(), outcome, self.ground.benchmark.clone())?;
         let Finished { mut frames, metrics } = finished;
         frames.anomalies = uses;
         Ok(Whole {
@@ -195,30 +302,6 @@ impl<'a> Ready<'a> {
         })
     }
 
-    fn inputs<'i>(&'i self, market: &'i Market<'i>) -> Inputs<'i> {
-        Inputs {
-            backtest: self.backtest,
-            market,
-            section: &self.section,
-            sell: self.sell.as_ref(),
-            keep: self.keep.as_ref(),
-        }
-    }
-
-    /// The anomalous data the run used, as rows of days: the signals of what it decided read the panel's whole history.
-    fn uses(&self, outcome: &Outcome) -> Result<Vec<Use>, NotPlayed> {
-        let mut decided = acted(&self.section, &outcome.choices);
-        for one in &mut decided {
-            one.row += self.base;
-        }
-        let mut uses = signal_uses(&self.backtest.strategy, &self.panel, &decided)?;
-        for found in &mut uses {
-            found.row -= self.base;
-        }
-        uses.extend(account_uses(&self.days, &outcome.ledger)?);
-        Ok(uses)
-    }
-
     /// What decides the results, known before it is played: the digest of it is the run's id (docs/app-format.md,
     /// run.json's inputs). data_key is the version file's sha256.
     pub fn decided_by(&self, data_key: &str) -> Value {
@@ -227,7 +310,8 @@ impl<'a> Ready<'a> {
             Value::Dict(pairs.into_iter().map(|(key, value)| (key.into(), value)).collect())
         };
         let strategy = &self.backtest.strategy;
-        let (first, last) = (self.panel.dates()[0], self.panel.dates()[self.panel.dates().len() - 1]);
+        let panel = &self.ground.panel;
+        let (first, last) = (panel.dates()[0], panel.dates()[panel.dates().len() - 1]);
         let versions = versions::used(strategy)
             .into_iter()
             .map(|(name, version)| (name, Value::Int(version)));
@@ -242,13 +326,13 @@ impl<'a> Ready<'a> {
                 dict(vec![
                     ("first", text(&iso(first))),
                     ("last", text(&iso(last))),
-                    ("codes", text(&sha256_hex(self.panel.codes().join("\n").as_bytes()))),
+                    ("codes", text(&sha256_hex(panel.codes().join("\n").as_bytes()))),
                 ]),
             ),
             ("versions", dict(versions.collect())),
         ];
         // of the day after the data's last, only the marks of the last close know
-        if let Some(after) = self.panel.after().filter(|_| self.reads_periods_to_the_end()) {
+        if let Some(after) = panel.after().filter(|_| self.reads_periods_to_the_end()) {
             inputs.push(("next_open", text(&iso(after))));
         }
         dict(inputs)
@@ -259,7 +343,7 @@ impl<'a> Ready<'a> {
         let sell = &self.backtest.strategy.sell;
         let set = [&sell.sell_when, &sell.keep_when].into_iter().flatten();
         let mut set = set.filter(|condition| condition.enabled);
-        self.panel.to_the_end() && set.any(|condition| !periods(&condition.expr.expr).is_empty())
+        self.ground.panel.to_the_end() && set.any(|condition| !periods(&condition.expr.expr).is_empty())
     }
 }
 
