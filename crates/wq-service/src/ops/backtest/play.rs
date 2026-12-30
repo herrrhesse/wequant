@@ -29,6 +29,7 @@ use crate::operations::Answer;
 use crate::ops::data::{day_of, not_found, not_readable};
 use crate::ops::decision::said;
 use crate::ops::known_days::{following, published};
+use crate::ops::runs::last;
 use crate::ops::scopes::beyond_data;
 use crate::ops::strategies::spec_details;
 use crate::runs::{About, Made, NextOpen, Origin, Record, Whole as Detail};
@@ -55,6 +56,7 @@ impl Play<'_> {
     /// Plays it as the job of context: the run's record, which is not saved. Then is the job's stage once every day is
     /// played, as a large record takes seconds.
     pub fn record(&self, context: &Context, then: Option<&str>) -> Answer<Record> {
+        last::let_go();
         let progress = &context.progress;
         let goes_on = signals(progress);
         let way = way(&goes_on);
@@ -90,6 +92,7 @@ impl Play<'_> {
         total: usize,
         context: &Context,
     ) -> Answer<(Vec<i32>, Vec<Answer<Brief>>)> {
+        last::let_go();
         let progress = &context.progress;
         let (after, _) = self.next_open()?;
         let far = Mutex::new(Far::of(backtests.len(), total));

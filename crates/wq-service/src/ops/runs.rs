@@ -6,7 +6,7 @@
 
 mod changes;
 mod diff;
-mod last;
+pub(super) mod last;
 pub(super) mod opened;
 pub(super) mod orders;
 pub(super) mod report;

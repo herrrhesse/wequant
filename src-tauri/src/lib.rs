@@ -35,6 +35,7 @@ fn to_front<R: Runtime>(app: &AppHandle<R>) {
 
 /// Start the app; returns when its last window closes.
 pub fn run() {
+    wq_service::memory::keep_little();
     reach_baostock();
     // The first plugin: a second start ends in it, before it touches a job, the settings or the log. Two windows would
     // be hard to tell apart, and each knows its own jobs alone (updates::without_jobs). Tauri lets go of it before a

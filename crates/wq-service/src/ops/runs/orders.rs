@@ -177,7 +177,7 @@ pub fn told(run: &Opened, why: Cause) -> Result<Told, NotRead> {
         }
         Cause::ExitPool { step } => (OrderCause::ExitPool, stepped(Some(pool_item(step)))),
         Cause::ExitFilter { step } => (OrderCause::ExitFilter, stepped(step)),
-        Cause::ExitNoScore { step } => (OrderCause::ExitNoScore, stepped(step.map(|step| factor(run, step)))),
+        Cause::ExitNoScore { step } => (OrderCause::ExitNoScore, stepped(step.map(factor))),
         Cause::ExitRank { rank, limit } => (OrderCause::ExitRank, limited(rank, limit)),
         Cause::ExitSlots { rank, limit } => (OrderCause::ExitSlots, limited(rank, limit)),
         Cause::Delisting => (OrderCause::Delisting, vec![]),
@@ -220,11 +220,11 @@ fn pool_item(step: Option<&str>) -> &str {
     label.map_or(step, |(_, label, _)| label)
 }
 
-/// The factor a stock has no value of; a strategy that scores by one formula has no name for it.
-fn factor<'s>(run: &Opened, step: &'s str) -> &'s str {
-    match run.backtest.strategy.formula {
-        Some(_) => "打分公式",
-        None => step,
+/// The factor a stock has no value of, by its own name, or the formula of the weights, which has none.
+fn factor(step: &str) -> &str {
+    match step {
+        "formula" => "权重公式",
+        name => name,
     }
 }
 
@@ -252,14 +252,16 @@ mod tests {
     use crate::ops::labels::order_cause_text;
     use crate::types::Params;
 
+    /// A code of the record's is a word of the pages in a sentence; what the user named keeps its name.
     #[test]
-    fn a_sale_out_of_the_pool_says_why_in_the_words_of_the_pool_s_items() {
-        let said = |step| {
-            let step = ("step".to_string(), text(Some(pool_item(step))));
-            order_cause_text(OrderCause::ExitPool, &Params::from([step]))
-        };
-        assert_eq!(said(Some("exclude_st")), "调出股票池卖出（剔除 ST）");
-        assert_eq!(said(Some("min_list_days")), "调出股票池卖出（剔除次新股）");
-        assert_eq!(said(None), "调出股票池卖出（自定义的范围条件）");
+    fn a_sale_says_why_in_the_words_of_the_pages() {
+        let said = |cause, step| order_cause_text(cause, &Params::from([("step".to_string(), text(Some(step)))]));
+        let pool = |step| said(OrderCause::ExitPool, pool_item(step));
+        assert_eq!(pool(Some("exclude_st")), "调出股票池卖出（剔除 ST）");
+        assert_eq!(pool(Some("min_list_days")), "调出股票池卖出（剔除次新股）");
+        assert_eq!(pool(None), "调出股票池卖出（自定义的范围条件）");
+        let no_score = |step| said(OrderCause::ExitNoScore, factor(step));
+        assert_eq!(no_score("formula"), "缺少因子值卖出（权重公式）");
+        assert_eq!(no_score("gain"), "缺少因子值卖出（gain）");
     }
 }

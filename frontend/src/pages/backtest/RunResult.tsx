@@ -35,6 +35,8 @@ import { around, metricShown, percent, rounded, shares, type MetricShown } from 
 import { ChainView } from "../../components/ChainView";
 import { named } from "../../runs/compare";
 import { AnomalyTable, failure } from "./shared";
+import { stepName } from "../strategy/Preview";
+import { st } from "../strategy/text";
 import { useScopes } from "../../components/IndexSeg";
 
 type RerunResult = Result<"runs_rerun">;
@@ -480,6 +482,12 @@ export function Anomalies({ run }: { run: RunDetail }) {
   );
 }
 
+/** What a stock to be sold did not pass: the record has a code for an item of the pool and for the weight formula. */
+function failedAt(kind: string, step: string): string {
+  if (kind === "universe") return stepName(step, "pool", lb().name);
+  return step === "formula" ? st.trade.formulaLabel : step;
+}
+
 export function Day({ run, day, onPick }: { run: RunDetail; day: string | null; onPick: (d: string) => void }) {
   const { dev } = useUi();
   const id = run.id;
@@ -595,7 +603,7 @@ export function Day({ run, day, onPick }: { run: RunDetail; day: string | null; 
                         <td>{named(r.actions, d.action)}</td>
                         <td>
                           {d.sell_reason &&
-                            `${lb().name("sell_kinds", d.sell_reason.kind)}${d.sell_reason.step ? ` · ${d.sell_reason.step}` : ""}${d.sell_reason.rank !== null ? ` · ${d.sell_reason.rank}/${d.sell_reason.limit ?? ""}` : ""}`}
+                            `${lb().name("sell_kinds", d.sell_reason.kind)}${d.sell_reason.step ? ` · ${failedAt(d.sell_reason.kind, d.sell_reason.step)}` : ""}${d.sell_reason.rank !== null ? ` · ${d.sell_reason.rank}/${d.sell_reason.limit ?? ""}` : ""}`}
                         </td>
                       </tr>
                     ))}
