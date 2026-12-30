@@ -98,6 +98,7 @@ export interface Operations {
   data_version_change: { request: M.VersionChangeRequest; result: M.VersionChanged };
   data_rebuild_manifest: { request: M.RebuildRequest; result: M.Rebuild };
   runs_table_export: { request: M.RunTableRequest; result: M.RunTableWritten };
+  runs_trades: { request: M.TradesRequest; result: M.TradesPage };
 }
 
 export type Operation = keyof Operations;
@@ -199,4 +200,5 @@ export const ROUTES: Record<Operation, { method: string; path: string }> = {
   data_version_change: { method: "POST", path: "/api/data_version_change" },
   data_rebuild_manifest: { method: "POST", path: "/api/data_rebuild_manifest" },
   runs_table_export: { method: "POST", path: "/api/runs_table_export" },
+  runs_trades: { method: "POST", path: "/api/runs_trades" },
 };
