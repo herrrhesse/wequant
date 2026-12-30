@@ -306,6 +306,7 @@ a.line:focus-visible { background: var(--soft2); outline: 2px solid var(--acc); 
 .legend-row b.down { color: var(--down); }
 .lg { display: inline-flex; align-items: center; gap: 6px; }
 .lg-nav { width: 14px; height: 2px; background: var(--acc); }
+.lg-shade { width: 14px; height: 12px; border-radius: 3px; background: var(--muted); opacity: 0.25; }
 .lg-bench { width: 14px; height: 0; border-top: 2px dashed var(--muted); }
 .inline-btn { border: 0; background: none; padding: 0; margin-left: 8px; }
 .card-head.fold { border: 0; background: none; padding: 0; cursor: pointer; text-align: left; width: 100%; }

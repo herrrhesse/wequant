@@ -6,16 +6,18 @@ import type { RunDetail } from "../api/types.gen";
 const LONG = 30;
 
 export type RunNote =
+  | { kind: "market_never" }
   | { kind: "none_picked" }
   | { kind: "no_orders" }
   | { kind: "nothing_filled"; orders: number; reason: string; count: number }
   | { kind: "most_rejected"; orders: number; rejected: number; reason: string; count: number }
-  | { kind: "late_start"; from: string; days: number };
+  | { kind: "late_start"; from: string; days: number; market: boolean };
 
-type Read = Pick<RunDetail, "orders" | "daily" | "warnings">;
+type Read = Pick<RunDetail, "orders" | "daily" | "warnings" | "market">;
 
 /** The first that holds: each explains the ones after it. */
-export function runNote({ orders, daily, warnings }: Read): RunNote | null {
+export function runNote({ orders, daily, warnings, market }: Read): RunNote | null {
+  if (warnings.some((w) => w.code === "market_never_met")) return { kind: "market_never" };
   if (warnings.some((w) => w.code === "no_picks")) return { kind: "none_picked" };
   if (daily.length === 0) return null;
   if (orders.total === 0) return daily.every((d) => d.positions === 0) ? { kind: "no_orders" } : null;
@@ -23,5 +25,9 @@ export function runNote({ orders, daily, warnings }: Read): RunNote | null {
   if (orders.rejected === orders.total) return { kind: "nothing_filled", orders: orders.total, reason, count };
   if (orders.rejected * 2 > orders.total) return { kind: "most_rejected", orders: orders.total, rejected: orders.rejected, reason, count };
   const first = daily.findIndex((d) => d.positions > 0);
-  return first > LONG ? { kind: "late_start", from: daily[first]!.date, days: first } : null;
+  if (first <= LONG) return null;
+  const from = daily[first]!.date;
+  // Whether 大盘条件 kept it from buying in that time.
+  const byMarket = !!market && [...market.periods, ...(market.unknown ? [market.unknown] : [])].some((p) => p.start < from);
+  return { kind: "late_start", from, days: first, market: byMarket };
 }
