@@ -167,14 +167,12 @@ fn a_turnover_rate_is_used_where_the_files_have_one() {
     };
     let offered = |setup: &Setup| {
         let listed = setup.ask("expr_indicators", json!({}));
-        let of = listed["rows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["id"] == "turn")
-            .unwrap()
-            .clone();
-        (of["available"].clone(), of["first"].clone())
+        let rows = listed["rows"].as_array().unwrap().iter();
+        let of: Vec<_> = rows
+            .filter(|row| row["id"] == "turn" || row["id"] == "avg_turn_20")
+            .map(|row| json!([row["available"], row["first"]]))
+            .collect();
+        json!(of)
     };
 
     let setup = Setup::new("own-turnover");
@@ -198,13 +196,14 @@ fn a_turnover_rate_is_used_where_the_files_have_one() {
     let share = vec![2.0 / 3.0];
     assert_eq!(picks(&setup, "HSL > 2"), (vec!["600000.SH".to_string()], share.clone()));
     assert_eq!(picks(&setup, "HSL < 2"), (vec!["600001.SH".to_string()], share));
-    assert_eq!(offered(&setup), (json!(true), json!("2025-01-01")));
+    // the average has a value from the 20th day on
+    assert_eq!(offered(&setup), json!([[true, "2025-01-01"], [true, "2025-01-28"]]));
 
     let setup = Setup::new("own-no-turnover");
     let dir = files("no-turnover", &[("bars.csv", bars().as_bytes())]);
     setup.ask("data_own_import", json!({"paths": [dir]}));
     assert_eq!(picks(&setup, "HSL < 2"), (vec![], vec![0.0]));
-    assert_eq!(offered(&setup), (json!(false), Value::Null));
+    assert_eq!(offered(&setup), json!([[false, null], [false, null]]));
 }
 
 #[test]

@@ -17,6 +17,7 @@ const EXPRESSIONS: &str = concat!(
     r#"text 是通达信写法的公式，多行时换行写成 \n；period 是公式读日线、周线还是月线（day、week、month），不写就是日线。也可以只写一个字段名，例如 "close"，"#,
     r#"表示这个数值本身：字符串只能是字段名，公式要用 {"text": …}，写成 "CLOSE / REF(CLOSE, 20)" 这样的字符串会被当成一个不存在的字段；"#,
     r#"或者写表达式树 ["GT", "close", ["MA", "close", 20]]，这是 wequant 内部的写法，一般不用手写。"#,
+    "公式里的涨跌幅是小数，5% 写 0.05；换手率（公式里的 HSL，字段 turn）是百分数，5% 写 5。",
     "公式能用的函数和字段见公式说明（formula vocab）。",
 );
 
