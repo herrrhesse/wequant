@@ -2085,6 +2085,15 @@ pub fn warning_text(code: &str, params: &Params) -> String {
     fill(template, params)
 }
 
+/// What a job does and where it is, for the log.
+pub fn job_place(kind: &str, stage: &str) -> String {
+    let name = |table: &'static [Entry], code: &str| {
+        let found = table.iter().find(|(known, ..)| *known == code);
+        found.map_or_else(|| code.to_string(), |(_, name, _)| name.to_string())
+    };
+    format!("{}（{}）：", name(JOB_KINDS, kind), name(JOB_STAGES, stage))
+}
+
 /// The Chinese sentence of a job's stage (labels.job_text); its name where params lack one the sentence needs, the code
 /// of a stage the table lacks, which a newer WeQuant's job has.
 pub fn job_text(stage: &str, params: &Params) -> String {

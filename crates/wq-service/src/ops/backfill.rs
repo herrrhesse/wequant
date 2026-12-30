@@ -12,7 +12,8 @@ use super::homes::home;
 use super::own::not_with_own;
 use super::scopes::latest_floor;
 use super::segments::Segments;
-use super::update::{self, Job, failed};
+use super::source::{Job, missing_of, source};
+use super::update;
 use crate::Context;
 use crate::models::{BackfillFloor, BackfillRequest, BackfillResult, Complete};
 use crate::operations::Answer;
@@ -35,10 +36,10 @@ pub fn data_backfill(request: BackfillRequest, context: &Context) -> Answer<Back
     drop(store);
     let since = floor.as_ref().map_or(oldest, |floor| epoch_days(floor.date));
     let mut segments = Segments::begin(context);
-    let (source, _alone) = update::source(context)?;
-    let (now, job) = (update::now(context), Job::of(context));
-    backfill(&home, source, since, now, job, |piece| segments.add(piece))
-        .map_err(|failure| failed(&home, failure, "补历史"))?;
+    let (source, _alone) = source(context)?;
+    let (now, job) = (update::now(context), Job::of(&home, context));
+    backfill(&home, source, since, now, job.clone(), |piece| segments.add(piece))
+        .map_err(|failure| job.failed(failure, "补历史"))?;
     if let Some(floor) = &floor {
         say(floor, context);
     }
@@ -46,7 +47,7 @@ pub fn data_backfill(request: BackfillRequest, context: &Context) -> Answer<Back
         segments: segments.versions(),
         status: Complete::Complete,
         floor,
-        missing: None,
+        missing: missing_of(&open(&home, None)?),
     })
 }
 

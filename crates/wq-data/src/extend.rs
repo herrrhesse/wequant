@@ -55,11 +55,11 @@ fn piece(pieces: &mut Pieces, (scope, name): (&Scope, &str)) -> Result<Option<Ad
     pieces.downloads.pace.plan(&expected(&shares, &store));
 
     let begin = |pieces: &Pieces| {
-        let basic = (pieces.basic.clone(), PACKAGE_VERSION);
+        let basic = (Table::clone(&pieces.basic), PACKAGE_VERSION);
         Ok(Histories::widening(&store, (scope, name), days[0], basic)?)
     };
     let wanted = begin(pieces)?.stocks().to_vec();
-    let plan = pieces.plan(&store, &wanted, begin)??;
+    let plan = pieces.plan((&store, &[]), &wanted, begin)??;
     let (first, last, stocks) = (days[0], days[days.len() - 1], store.codes().len());
     drop(store);
     let version = pieces.commit(plan)?;

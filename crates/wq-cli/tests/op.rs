@@ -173,5 +173,8 @@ fn what_asks_baostock_waits_for_the_jobs_of_an_open_wequant() {
     assert_eq!(busy["detail"][0]["code"], "store_busy", "{busy}");
     let closed = ["--baostock".as_ref(), "127.0.0.1:9".as_ref()];
     let (_, unreachable) = wq(&base, "pools_parse", &[&app[..], &closed].concat(), &list);
-    assert_eq!(unreachable["detail"][0]["code"], "source_unreachable", "{unreachable}");
+    assert_eq!(
+        unreachable["detail"][0]["code"], "source_no_connection",
+        "{unreachable}"
+    );
 }

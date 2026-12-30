@@ -16,6 +16,7 @@ mod history;
 pub(crate) mod indexes;
 mod issues;
 mod joining;
+mod lacking;
 mod late;
 mod limit;
 pub(crate) mod members;
@@ -73,7 +74,8 @@ pub use histories::{Histories, HistoryInput, first_stocks};
 pub(crate) use history::{FIELDS as HISTORY_FIELDS, check_history};
 pub(crate) use indexes::FIELDS as INDEX_FIELDS;
 pub use joining::joining_since;
-pub use late::{Gaps, Late, gaps};
+pub use lacking::{Lacking, after as lacking_after, lacking};
+pub use late::{Gaps, Late, gaps, gaps_of};
 pub use members::{MEMBERS_SINCE, days_to_ask};
 pub use own::own_until;
 pub use rederive::{is_current, rederive};
@@ -293,6 +295,7 @@ pub(crate) struct Base {
     pub id: u64,
     pub issues: Vec<Issue>,
     pub own_until: Option<i32>,
+    pub lacking: Vec<Lacking>,
 }
 
 impl Base {
@@ -301,6 +304,7 @@ impl Base {
             id: store.id(),
             issues: store.issues()?,
             own_until: own_until(store.doc()),
+            lacking: lacking(store)?,
         })
     }
 
@@ -310,6 +314,7 @@ impl Base {
             id: 0,
             issues: Vec::new(),
             own_until: None,
+            lacking: Vec::new(),
         }
     }
 }
@@ -341,6 +346,7 @@ pub(crate) fn conclude(
     (reason, mut meta): (Reason, serde_json::Value),
 ) -> Result<Plan> {
     own::carry(&mut meta, base.own_until);
+    lacking::mark(&mut meta, &base.lacking);
     let Merged {
         calendar,
         axis,
@@ -651,6 +657,33 @@ fn stored_factors(store: &Store, cols: usize) -> Result<Factors> {
         factors[col[i] as usize].push((ex_date[i], factor[i]));
     }
     Ok(factors)
+}
+
+/// The factors the version has of some stocks, as BaoStock would give them; without those of the user's own data, whose
+/// scale is another.
+pub(crate) fn stored_tables(store: &Store, codes: &[String]) -> Result<BTreeMap<String, Table>> {
+    if own_until(store.doc()).is_some() {
+        return Ok(BTreeMap::new());
+    }
+    let wanted: HashSet<&String> = codes.iter().collect();
+    let stored = store.codes().iter().zip(stored_factors(store, store.codes().len())?);
+    let table = |code: &str, rows: Vec<(i32, f64)>| Table {
+        fields: factors::FIELDS.map(String::from).to_vec(),
+        rows: rows
+            .into_iter()
+            .map(|(day, factor)| {
+                vec![
+                    to_baostock(code),
+                    iso(day),
+                    String::new(),
+                    factor.to_string(),
+                    String::new(),
+                ]
+            })
+            .collect(),
+    };
+    let held = stored.filter(|(code, rows)| wanted.contains(code) && !rows.is_empty());
+    Ok(held.map(|(code, rows)| (code.clone(), table(code, rows))).collect())
 }
 
 /// meta/factors of the codes the version holds, by column and ex_date.

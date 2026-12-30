@@ -9,7 +9,6 @@
 mod left;
 mod plan;
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -17,16 +16,16 @@ use std::time::Duration;
 
 use serde_json::json;
 use wq_source::protocol::PACKAGE_VERSION;
-use wq_source::{Config, Query, RawCache, Table};
-use wq_store::date::{iso, timestamp};
+use wq_source::{Config, Query, RawCache};
+use wq_store::date::timestamp;
 use wq_store::scope::Scope;
 use wq_store::version::VersionDoc;
 use wq_store::{BuildPlan, Error, TradingDays, Unfinished, finish_first};
 
 use crate::downloads::{Downloads, MERGE_SECONDS};
-use crate::merge::{self, HISTORY_FIELDS, Histories, HistoryInput, MergeError, Stop, is_beijing};
+use crate::merge::{self, Histories, HistoryInput, MergeError, Stop, Wanted, is_beijing};
+use crate::stocks::{Days, Listed, enough, whole};
 use crate::update::pace::{Expected, Pace};
-use crate::update::source;
 use crate::update::{self, Failure, Result, Step, Watch, calendar, part, patiently};
 
 pub use crate::downloads::{FACTOR_SECONDS, INDEX_SECONDS, history_seconds};
@@ -37,7 +36,7 @@ pub use plan::Restarted;
 const CALENDAR_SECONDS: f64 = 60.0;
 /// The days since the build's last one: often one or two.
 const UPDATE_SECONDS: f64 = 90.0;
-/// The last days BaoStock may be late with. None of so many published is no delay.
+/// The last days BaoStock may be late with, or have in part. None of so many published is no delay.
 const LATE_DAYS: usize = 5;
 
 /// What the user asked for.
@@ -189,7 +188,8 @@ fn since(root: &Path, config: Config, now: i64, watch: Arc<dyn Watch>) -> Result
     Ok(update::Outcome::default())
 }
 
-/// Who hears the update that follows a build: its share of the whole comes after the build's.
+/// Who hears the update that follows a build: its share of the whole comes after the build's. It is not waited for: the
+/// data is there, and the next update brings the days as well.
 struct After {
     from: f64,
     watch: Arc<dyn Watch>,
@@ -205,6 +205,14 @@ impl Watch for After {
 
     fn wait(&self, time: Duration) -> bool {
         self.watch.wait(time)
+    }
+
+    fn is_patient(&self) -> bool {
+        false
+    }
+
+    fn note(&self, line: &str) {
+        self.watch.note(line);
     }
 
     fn commit(&self) -> Option<Box<dyn std::any::Any>> {
@@ -232,7 +240,7 @@ struct Begun {
     days: Vec<i32>,
     /// What it reads besides the stocks' own answers.
     input: HistoryInput,
-    stocks: Vec<String>,
+    stocks: Vec<Wanted>,
 }
 
 impl Build<'_> {
@@ -244,24 +252,40 @@ impl Build<'_> {
         let Some(Begun { days, input, stocks }) = begun? else {
             return Ok(Made::NoDays);
         };
-        let with_rows = self.histories(&stocks)?;
-        let factors = self.factors(&with_rows)?;
+        let basic = input.stock_basic.clone();
+        let about = Days {
+            stages: ["build_stocks", "build_factors"],
+            days: &days,
+            listed: &Listed::of(&basic),
+            published: true,
+        };
+        let history = |job: &mut Downloads, stock: &Wanted| job.history(&stock.code, &whole(stock));
+        let mut came = self.downloads.histories(&stocks, &about, history, |_, _| {})?;
+        let last = self.plan.last;
+        let factors = self
+            .downloads
+            .factors((&stocks, &mut came), &about, |_| last, history)?;
+        let asked = enough(&stocks, &came, &about)?;
         self.downloads.go_on()?;
         self.downloads.pace.at("build_merge", 0.0, json!({}));
         let mut histories = Histories::first_build(self.root, &self.plan.scope, &days, input)?;
         self.downloads.pace.costs(true);
-        for (done, code) in with_rows.iter().enumerate() {
+        let with_rows: Vec<&Wanted> = stocks
+            .iter()
+            .filter(|stock| factors.contains_key(&stock.code))
+            .collect();
+        for (done, stock) in with_rows.iter().enumerate() {
             self.downloads.go_on()?;
-            self.downloads
-                .pace
-                .at("build_merge", part(done, with_rows.len()), json!({}));
-            histories.stock(code, &self.history(code)?)?;
+            let part = part(done, with_rows.len());
+            self.downloads.pace.at("build_merge", part, json!({}));
+            histories.stock(&stock.code, &history(&mut self.downloads, stock)?)?;
         }
         let mut plan = match histories.finish(&factors) {
             Err(MergeError::Stop(Stop::NoBars)) => return Ok(Made::NoBars),
             plan => plan?,
         };
         plan.note("years", self.plan.years.into());
+        plan.lacks(&merge::lacking_after(Vec::new(), &asked, &days));
         self.downloads.go_on()?;
         let version = update::commit(
             self.root,
@@ -275,19 +299,21 @@ impl Build<'_> {
     /// None where BaoStock has none of the days.
     fn begin(&mut self) -> Result<Option<Begun>> {
         self.downloads.pace.plan(&self.expected(guess(&self.plan.scope)));
-        let days = self.days()?;
+        let stock_basic = self.downloads.fresh_rows(&Query::stock_basic())?;
+        let days = self.days(&Listed::of(&stock_basic))?;
         if days.is_empty() {
             return Ok(None);
         }
         let mut input = HistoryInput {
             client: PACKAGE_VERSION.into(),
-            stock_basic: self.downloads.ask(|source| source.fresh(Query::stock_basic()))?,
+            stock_basic,
             ..HistoryInput::default()
         };
+        let (first, last) = (self.plan.first, self.plan.last);
         let asked = merge::days_to_ask(None, &days);
-        self.downloads
-            .indexes((self.plan.first, self.plan.last), &asked, &mut input)?;
+        self.downloads.indexes((first, last), (&days, &asked), &mut input)?;
         let stocks = merge::first_stocks(&self.plan.scope, &days, &input)?;
+        let stocks: Vec<Wanted> = stocks.into_iter().map(|code| Wanted { code, first, last }).collect();
         self.downloads.pace.plan(&self.expected(stocks.len()));
         Ok(Some(Begun { days, input, stocks }))
     }
@@ -308,9 +334,8 @@ impl Build<'_> {
 
     /// The trading days of the plan, up to the last one BaoStock has every stock's row of; none where it has none of
     /// the last ones. The data directory gets the calendar, and the plan that day: what is downloaded is of it.
-    fn days(&mut self) -> Result<Vec<i32>> {
-        let query = calendar::query(self.plan.first, self.now);
-        let answer = self.downloads.ask(|source| source.fresh(query.clone()))?;
+    fn days(&mut self, listed: &Listed) -> Result<Vec<i32>> {
+        let answer = self.downloads.fresh_rows(&calendar::query(self.plan.first, self.now))?;
         let published = calendar::published(&answer)
             .ok_or_else(|| Failure::Rejected("BaoStock 给的交易日历是空的，或者格式不对".into()))?;
         let at = timestamp(self.now);
@@ -324,7 +349,7 @@ impl Build<'_> {
                 self.plan.last = last;
                 patiently(&*self.downloads.watch, || self.plan.write(self.root))?;
             }
-            if self.is_published(last)? {
+            if self.is_published(last, listed)? {
                 return Ok(days);
             }
             days.pop();
@@ -332,49 +357,14 @@ impl Build<'_> {
         Ok(Vec::new())
     }
 
-    /// Whether BaoStock has the stocks' rows of a day: they come all at once.
-    fn is_published(&mut self, day: i32) -> Result<bool> {
+    /// Whether BaoStock has the rows of a day's stocks.
+    fn is_published(&mut self, day: i32, listed: &Listed) -> Result<bool> {
         self.downloads.go_on()?;
-        let query = Query::daily_snapshot(&iso(day));
-        let rows = self.downloads.get(query.clone())?;
-        if rows.is_empty() {
-            return Ok(false);
+        let (rows, is_whole) = self.downloads.snapshot(day, listed.count(day), &mut |_, _| {})?;
+        if is_whole {
+            merge::Day::read(day, &rows, PACKAGE_VERSION).map_err(MergeError::Stop)?;
         }
-        merge::Day::read(day, &rows, PACKAGE_VERSION).map_err(MergeError::Stop)?;
-        Ok(true)
-    }
-
-    /// Download each stock's history; the stocks with a row.
-    fn histories(&mut self, stocks: &[String]) -> Result<Vec<String>> {
-        let mut with_rows = Vec::new();
-        for (done, code) in stocks.iter().enumerate() {
-            self.downloads.at_stock(code, (done, stocks.len()))?;
-            let there = self.downloads.source.has(&self.history_of(code));
-            self.downloads.pace.costs(!there);
-            let rows = self.history(code)?;
-            if !rows.is_empty() {
-                with_rows.push(code.clone());
-            }
-        }
-        Ok(with_rows)
-    }
-
-    fn history_of(&self, code: &str) -> Query {
-        source::bars(code, &HISTORY_FIELDS, &iso(self.plan.first), &iso(self.plan.last))
-    }
-
-    fn history(&mut self, code: &str) -> Result<Table> {
-        self.downloads.history(code, self.history_of(code))
-    }
-
-    /// Download each stock's factor table as of the build's last day.
-    fn factors(&mut self, stocks: &[String]) -> Result<BTreeMap<String, Table>> {
-        let mut factors = BTreeMap::new();
-        for (done, code) in stocks.iter().enumerate() {
-            let table = self.downloads.factors(code, self.plan.last, (done, stocks.len()))?;
-            factors.insert(code.clone(), table);
-        }
-        Ok(factors)
+        Ok(is_whole)
     }
 }
 

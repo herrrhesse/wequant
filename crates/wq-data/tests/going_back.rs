@@ -114,7 +114,7 @@ fn history_added_after_going_back_leaves_what_came_before_out_as_well() {
 
 /// The first version is kept as the reliable one while an update and stocks are added.
 #[test]
-fn stocks_added_after_going_back_are_asked_for_again_each_once() {
+fn stocks_added_after_going_back_are_asked_for_again_as_often_as_those_added_without() {
     let (wrong, right) = servers();
     let home = Home::built(&wrong.market, &index(), 0..=BASE);
     make(&home, Action::MarkReliable, 1);
@@ -131,11 +131,7 @@ fn stocks_added_after_going_back_are_asked_for_again_each_once() {
     let from = so_far(&right);
     right.extend(&straight, &Scope::every_stock(), WRONG + 2);
     assert_as_right(&home, &straight, "");
-    assert_eq!(
-        asked.keys().collect::<Vec<_>>(),
-        sent(&right, from).keys().collect::<Vec<_>>()
-    );
-    assert!(asked.values().all(|&times| times == 1), "{asked:?}");
+    assert_eq!(asked, sent(&right, from));
 }
 
 /// The wrong list has 600060.SH in the index before 000010.SZ; it comes in later. The version with that stays, as the

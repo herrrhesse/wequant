@@ -81,7 +81,7 @@ fn an_extension_answers_its_versions_and_the_layers_and_then_all_is_covered() {
 
     let connections = setup.server.connections();
     let nothing = json!({"scope": every(), "covered": true, "stocks": 0, "requests": 0, "seconds": 0,
-        "since": "2017-01-02", "bytes": 0});
+        "calendar_days": 1, "since": "2017-01-02", "bytes": 0});
     assert_eq!(estimate(&setup, &every()), nothing);
     let again = setup.ask("data_extend", json!({"scope": every()}));
     let nothing = json!({"status": "covered", "segments": [], "layers": done["layers"], "added": 0, "pool_id": null});

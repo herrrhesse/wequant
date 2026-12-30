@@ -10,7 +10,8 @@ use wq_data::listing::{Named, asked};
 use wq_data::update::today;
 use wq_source::{Config, Error, Pause};
 
-use super::update::{DEVELOPMENT, now, refused, source};
+use super::source::{source, unlisted};
+use super::update::{DEVELOPMENT, now, refused};
 use crate::Context;
 use crate::jobs::closing;
 use crate::models::ErrorBody;
@@ -54,7 +55,7 @@ fn ask(
     let (source, _alone) = source(context)?;
     let end = Instant::now() + patience;
     let config = Config {
-        retries: 0,
+        waits: Vec::new(),
         pause: Pause::new({
             let closes = closes.clone();
             move |time| {
@@ -65,7 +66,7 @@ fn ask(
         }),
         ..source
     };
-    asked(config).map_err(|error| if closes() { closing() } else { unlisted(error, patience) })
+    asked(config).map_err(|error| if closes() { closing() } else { refusal(error, patience) })
 }
 
 /// The refusal while a job is there: nearly every kind the App runs downloads.
@@ -79,23 +80,21 @@ fn busy() -> ErrorBody {
 }
 
 /// Why there is no list, in words for the user.
-fn unlisted(error: Error, patience: Duration) -> ErrorBody {
+fn refusal(error: Error, patience: Duration) -> ErrorBody {
+    if let Some(refusal) = unlisted(&error) {
+        return refusal;
+    }
     let message = format!("BaoStock gave no list of stocks: {error}");
-    let unreachable = |hint: &str| refused(Exit::Unreachable, "source_unreachable", message.clone(), hint.into());
+    let unreachable = |code: &str, hint: String| refused(Exit::Unreachable, code, message.clone(), hint);
     match error {
-        Error::Refused { .. } => refused(Exit::Unreachable, "source_missing", message, DEVELOPMENT.into()),
-        Error::Stopped => unreachable(&format!(
-            "等了 {} 秒，BaoStock 还没有给出股票名单，请过一会儿再试",
-            patience.as_secs()
-        )),
-        Error::NotLoggedIn { .. } => unreachable("有别的程序在用 BaoStock，请先停掉它，再来加名单"),
-        error if error.is_version_expired() => unreachable("BaoStock 要求新版本，请更新 WeQuant"),
-        Error::Server { code, message, .. } => unreachable(&format!(
-            "BaoStock 没有给出股票名单，它说：{message}（{code}）；请过一会儿再试"
-        )),
-        Error::Network { .. } | Error::Protocol(_) => {
-            unreachable("连不上 BaoStock，没有取到股票名单，请检查网络后再试")
-        }
+        Error::Refused { .. } => unreachable("source_missing", DEVELOPMENT.into()),
+        Error::Stopped => unreachable(
+            "source_no_answer",
+            format!(
+                "等了 {} 秒，BaoStock 还没有给出股票名单，请过一会儿再试",
+                patience.as_secs()
+            ),
+        ),
         error => ErrorBody::new(Exit::Internal, error.to_string(), vec![], true),
     }
 }
@@ -131,7 +130,7 @@ mod tests {
             let detail = &refused.detail[0];
             assert_eq!(
                 (refused.exit, detail.code.as_str()),
-                (Exit::Unreachable, "source_unreachable")
+                (Exit::Unreachable, "source_no_answer")
             );
             assert!(detail.hint.as_ref().unwrap().contains("等了 1 秒"), "{detail:?}");
         }

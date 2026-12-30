@@ -1,5 +1,6 @@
 //! What a job reads of BaoStock: each answer from the raw files where it is there, else asked for and kept there.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
@@ -26,10 +27,13 @@ pub struct Source {
     went_back: Vec<Rollback>,
     /// The queries whose answers this job read.
     read: Vec<Query>,
+    /// The last query sent, and the last of each kind that was answered.
+    asked: Option<Query>,
+    worked: HashMap<&'static str, Query>,
 }
 
 impl Source {
-    /// Logs in, for the data directory root. Error::Linked where its raw files are elsewhere.
+    /// For the data directory root; it logs in for its first request. Error::Linked where its raw files are elsewhere.
     pub fn open(root: &Path, config: Config) -> Result<Source, Failure> {
         for folder in ["raw", "raw/baostock"] {
             let path = root.join(folder);
@@ -43,10 +47,12 @@ impl Source {
         let files = RawCache::in_data_dir(root);
         files.sweep();
         Ok(Source {
-            session: Session::open(config)?,
+            session: Session::closed(config)?,
             files,
             went_back: went_back.collect(),
             read: Vec::new(),
+            asked: None,
+            worked: HashMap::new(),
         })
     }
 
@@ -85,13 +91,72 @@ impl Source {
         self.fetch(query, true, &mut |_| {})
     }
 
-    /// The answer to a query about days BaoStock has published all of: one without rows is kept too.
-    pub fn settled(&mut self, query: Query) -> Result<Table, Failure> {
+    /// A query's answer; one without rows is kept too where the days it is about were all published long ago.
+    pub fn got(&mut self, query: &Query, keep_empty: bool) -> Result<Table, Failure> {
         let options = FetchOptions {
             refresh: false,
-            keep_empty: true,
+            keep_empty,
         };
-        self.fetch_as(query, options, &mut |_| {})
+        self.fetch_as(query.clone(), options, &mut |_| {})
+    }
+
+    /// The answer BaoStock gives now, where it has more than so many rows: it is kept then. None: it has not.
+    pub fn if_fuller(&mut self, query: &Query, rows: usize) -> Result<Option<Table>, Failure> {
+        let fetched = self.sent(query, |session| session.fetch(query, &mut |_| {}))?;
+        if fetched.table.len() <= rows {
+            return Ok(None);
+        }
+        self.files.put(query, &fetched.frames)?;
+        self.read.push(query.clone());
+        Ok(Some(fetched.table))
+    }
+
+    /// Asks what BaoStock answered before, of the kind it was asked for last; without any, that again.
+    pub fn probe(&mut self) -> Result<(), Failure> {
+        let asked = self.asked.clone().unwrap_or_else(Query::stock_basic);
+        let query = self.worked.get(asked.method()).cloned().unwrap_or(asked);
+        self.session.query(&query)?;
+        Ok(())
+    }
+
+    /// What the session gives for a query.
+    fn sent<T>(&mut self, query: &Query, ask: impl FnOnce(&mut Session) -> wq_source::Result<T>) -> Result<T, Failure> {
+        let before = self.requests();
+        self.asked = Some(query.clone());
+        let answer = ask(&mut self.session)?;
+        if self.requests() > before {
+            self.worked.insert(query.method(), query.clone());
+        }
+        Ok(answer)
+    }
+
+    /// How often a request that fails is tried again before the failure is told: as often as BaoStock may need, once
+    /// for one of many stocks, never for a job that waits.
+    pub fn be_patient(&mut self) {
+        self.session.be_patient(usize::MAX);
+    }
+
+    pub fn try_twice(&mut self) {
+        self.session.be_patient(1);
+    }
+
+    pub fn try_once(&mut self) {
+        self.session.be_patient(0);
+    }
+
+    /// Logs out: nothing is asked for some time.
+    pub fn leave(&mut self) {
+        self.session.leave();
+    }
+
+    /// Whether the last request failed because BaoStock was not reached or let no one in.
+    pub fn is_outside(&self) -> bool {
+        self.session.is_outside()
+    }
+
+    /// How many requests failed, those tried again too.
+    pub fn failures(&self) -> usize {
+        self.session.stats().errors.len()
     }
 
     /// The last day up to which a stock's days or factors were asked for before, from the query's first day on and no
@@ -124,7 +189,8 @@ impl Source {
         on_page: &mut dyn FnMut(usize),
     ) -> Result<Table, Failure> {
         options.refresh |= self.is_dropped(&query);
-        let table = self.files.fetch(&mut self.session, &query, options, on_page)?;
+        let files = self.files.clone();
+        let table = self.sent(&query, |session| files.fetch(session, &query, options, on_page))?;
         self.read.push(query);
         Ok(table)
     }
@@ -138,6 +204,12 @@ impl Source {
     pub fn refuse(&mut self, query: &Query) {
         self.read = vec![query.clone()];
         self.discard();
+    }
+
+    /// The query is asked again the next time.
+    pub fn forget(&mut self, query: &Query) {
+        self.read.retain(|read| read != query);
+        let _ = self.files.forget(query); // one that stays is found out again
     }
 
     /// One of the answers this job read is of no use: the next job asks for all of them again. A version that holds
@@ -204,6 +276,8 @@ mod tests {
                 versions: [1].into(),
             }],
             read: Vec::new(),
+            asked: None,
+            worked: HashMap::new(),
         }
     }
 

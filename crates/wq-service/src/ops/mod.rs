@@ -49,6 +49,7 @@ pub mod scopes;
 pub mod screen;
 pub mod securities;
 pub(crate) mod segments;
+pub(crate) mod source;
 pub mod status;
 pub mod storage;
 pub mod strategies;

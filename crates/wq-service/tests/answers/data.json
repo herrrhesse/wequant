@@ -102,7 +102,7 @@
 {"ask": ["setup_status",{}],
  "answer": {"has_data":true,"home":"{home}","home_source":"argument","needs_setup":false,"setup":{"backfill":null,"home":null,"import_path":null,"job_id":null,"source":null,"step":null,"updated_at":null,"years":null}}},
 {"ask": ["data_build_estimate",{"scope":{"indexes":["000300.SH"]},"years":1}],
- "answer": {"already":0,"bytes":30835285,"days":243,"history_bytes":476587710,"history_seconds":17731,"member_floors":[{"date":"2006-01-04","index":"000300.SH","name":"沪深300"}],"requests":696,"scope":{"all":false,"indexes":["000300.SH"],"stocks":[]},"seconds":1011,"stocks":331,"years":1}},
+ "answer": {"already":0,"bytes":30835285,"calendar_days":1,"days":243,"history_bytes":476587710,"history_calendar_days":1,"history_seconds":17731,"member_floors":[{"date":"2006-01-04","index":"000300.SH","name":"沪深300"}],"requests":696,"scope":{"all":false,"indexes":["000300.SH"],"stocks":[]},"seconds":1011,"stocks":331,"years":1}},
 {"ask": ["data_extend_estimate",{"scope":{"all":true}}],
- "answer": {"bytes":0,"covered":true,"requests":0,"scope":{"all":true,"indexes":[],"stocks":[]},"seconds":0,"since":"2023-01-02","stocks":0}}
+ "answer": {"bytes":0,"calendar_days":1,"covered":true,"requests":0,"scope":{"all":true,"indexes":[],"stocks":[]},"seconds":0,"since":"2023-01-02","stocks":0}}
 ]

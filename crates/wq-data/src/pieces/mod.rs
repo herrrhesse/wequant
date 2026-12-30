@@ -17,7 +17,8 @@ use wq_store::Store;
 use wq_store::date::{days_from_civil, iso, year_of};
 
 use crate::downloads::Downloads;
-use crate::merge::{self, HISTORY_FIELDS, Histories, Plan, Wanted, to_baostock};
+use crate::merge::{self, HISTORY_FIELDS, Histories, Plan, Wanted};
+use crate::stocks::{Days, Listed, enough};
 use crate::update::pace::Pace;
 use crate::update::source;
 use crate::update::{self, Failure, Result, Watch, part};
@@ -59,7 +60,7 @@ pub(crate) struct Pieces<'a> {
     pub root: &'a Path,
     pub now: i64,
     /// The stocks' names and dates.
-    pub basic: Table,
+    pub basic: Arc<Table>,
     pub downloads: Downloads,
     events: Events,
     /// Those sent for the pieces that are there.
@@ -77,7 +78,7 @@ impl Pieces<'_> {
         Ok(Pieces {
             root,
             now,
-            basic: Table::default(),
+            basic: Arc::default(),
             downloads,
             events: Events::default(),
             requests: 0,
@@ -86,22 +87,52 @@ impl Pieces<'_> {
 
     /// Ask which stocks there are, whatever was answered before.
     pub fn know_stocks(&mut self) -> Result<()> {
-        self.basic = self.downloads.ask(|source| source.fresh(Query::stock_basic()))?;
+        self.basic = Arc::new(self.downloads.fresh_rows(&Query::stock_basic())?);
         Ok(())
     }
 
-    /// Download what the stocks asked for need and merge it into store's version, as the merge begun for them does.
-    /// What keeps that from being a version comes apart from what keeps the answers from coming.
+    /// Download what the stocks asked for need, on some of the days before store's version and on its own, and merge
+    /// it into that one, as the merge begun for them does. What keeps that from being a version comes apart from what
+    /// keeps the answers from coming.
     pub fn plan<'s>(
         &mut self,
-        store: &'s Store,
+        (store, before): (&'s Store, &[i32]),
         wanted: &[Wanted],
         begin: impl FnOnce(&Self) -> Result<Histories<'s>>,
     ) -> Result<merge::Result<Plan>> {
-        let with_rows = self.histories(wanted)?;
-        let factors = self.factors(&with_rows, store.calendar())?;
-        let histories = begin(self)?;
-        Ok(self.fed(histories, &with_rows)?.finish(&factors))
+        let days = [before, store.calendar()].concat();
+        let basic = Arc::clone(&self.basic);
+        let listed = Listed::of(&basic);
+        let about = Days {
+            stages: ["build_stocks", "build_factors"],
+            days: &days,
+            listed: &listed,
+            published: true,
+        };
+        let history = |job: &mut Downloads, stock: &Wanted| history(job, &listed, stock);
+        let mut came = self.downloads.histories(wanted, &about, history, |_, _| {})?;
+        let as_of = self.factors_as_of(wanted, &came, store.calendar())?;
+        let factors = self
+            .downloads
+            .factors((wanted, &mut came), &about, |code| as_of[code], history)?;
+        let asked = enough(wanted, &came, &about)?;
+        let mut histories = begin(self)?;
+        self.downloads.pace.costs(true);
+        let with_rows: Vec<&Wanted> = wanted
+            .iter()
+            .filter(|stock| factors.contains_key(&stock.code))
+            .collect();
+        for (done, stock) in with_rows.iter().enumerate() {
+            self.downloads.go_on()?;
+            let part = part(done, with_rows.len());
+            self.downloads.pace.at("build_merge", part, json!({}));
+            histories.stock(&stock.code, &history(&mut self.downloads, stock)?)?;
+        }
+        let lacking = merge::lacking_after(merge::lacking(store)?, &asked, &days);
+        Ok(histories.finish(&factors).map(|mut plan| {
+            plan.lacks(&lacking);
+            plan
+        }))
     }
 
     /// Write a plan's version; its number.
@@ -137,58 +168,6 @@ impl Pieces<'_> {
         let _ = update::check(self.root, self.now, &*self.downloads.watch); // whoever comes next checks it then
     }
 
-    /// The merge, once it has the stocks' histories.
-    fn fed<'s>(&mut self, mut histories: Histories<'s>, stocks: &[Wanted]) -> Result<Histories<'s>> {
-        self.downloads.pace.costs(true);
-        for (done, stock) in stocks.iter().enumerate() {
-            self.downloads.go_on()?;
-            let part = part(done, stocks.len());
-            self.downloads.pace.at("build_merge", part, json!({}));
-            histories.stock(&stock.code, &self.history(stock)?)?;
-        }
-        Ok(histories)
-    }
-
-    /// Download each stock's history; the stocks with a row.
-    fn histories(&mut self, wanted: &[Wanted]) -> Result<Vec<Wanted>> {
-        let mut with_rows = Vec::new();
-        for (done, stock) in wanted.iter().enumerate() {
-            self.downloads.at_stock(&stock.code, (done, wanted.len()))?;
-            let sent = self.downloads.source.requests();
-            let rows = self.history(stock)?;
-            self.downloads.pace.costs(self.downloads.source.requests() > sent);
-            if !rows.is_empty() {
-                with_rows.push(stock.clone());
-            }
-        }
-        Ok(with_rows)
-    }
-
-    /// A stock's days. One the version does not have is asked for up to its last day; where an update has moved that
-    /// since, for the days from there on alone.
-    fn history(&mut self, stock: &Wanted) -> Result<Table> {
-        let (code, last) = (&stock.code, stock.last);
-        let of = |first: i32, last: i32| source::bars(code, &HISTORY_FIELDS, &iso(first), &iso(last));
-        let asked = self.downloads.source.asked_until(&of(stock.first, last));
-        let until = asked.unwrap_or(last);
-        let mut rows = self.downloads.history(code, of(stock.first, until))?;
-        if until < last && !self.is_gone(code, until) {
-            let since = self.downloads.history(code, of(until + 1, last))?;
-            match rows.is_empty() {
-                true => rows = since,
-                false => rows.rows.extend(since.rows),
-            }
-        }
-        Ok(rows)
-    }
-
-    /// Whether a stock was delisted by a day: it has no row after it.
-    fn is_gone(&self, code: &str, day: i32) -> bool {
-        let code = to_baostock(code);
-        let row = self.basic.rows.iter().find(|row| row[0] == code);
-        row.is_some_and(|row| !row[3].is_empty() && row[3] <= iso(day))
-    }
-
     /// What was begun for a piece, whose answers are asked for again the next time where one is of no use: not the
     /// stocks' own, which are refused one by one.
     pub fn begun<T>(&mut self, begin: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
@@ -199,4 +178,21 @@ impl Pieces<'_> {
         }
         begun
     }
+}
+
+/// A stock's days. One the version does not have is asked for up to its last day; where an update has moved that since,
+/// for the days from there on alone.
+fn history(job: &mut Downloads, listed: &Listed, stock: &Wanted) -> Result<Table> {
+    let (code, last) = (&stock.code, stock.last);
+    let of = |first: i32, last: i32| source::bars(code, &HISTORY_FIELDS, &iso(first), &iso(last));
+    let until = job.source.asked_until(&of(stock.first, last)).unwrap_or(last);
+    let mut rows = job.history(code, &of(stock.first, until))?;
+    if until < last && !listed.is_gone(code, until) {
+        let since = job.history(code, &of(until + 1, last))?;
+        match rows.is_empty() {
+            true => rows = since,
+            false => rows.rows.extend(since.rows),
+        }
+    }
+    Ok(rows)
 }

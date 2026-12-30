@@ -283,14 +283,15 @@ fn years_without_any_row_do_not_end_a_backfill() {
     let years: Vec<(i32, i32)> = pieces.iter().map(|p| (year_of(p.first), year_of(p.last))).collect();
     assert_eq!(years, [(2020, 2024), (2010, 2019), (2006, 2009)]);
 
-    // stopped after the hole and gone on with, it does not ask about the hole again
+    // stopped after the hole and gone on with, each run asks about the hole once more: BaoStock may have it by then
     let home = built(&exchange, &list(), DAYS - 1);
     let from = so_far(&exchange);
     let (_, done) = exchange.backfill_for(&home, (0, DAYS - 1), StopsAt::new("build_merge", 2010, 1));
     assert!(matches!(done, Err(Failure::Stopped)), "{done:?}");
     exchange.backfill(&home, DAYS - 1);
     let mut twice = sent(&exchange, from);
-    twice.retain(|key, n| *n > 1 && !key.starts_with(EVENTS));
+    let hole = |key: &str| key.contains("2015-") || key.contains("2010-");
+    twice.retain(|key, n| *n > if hole(key) { 3 } else { 1 } && !key.starts_with(EVENTS));
     assert!(twice.is_empty(), "{twice:?}");
 }
 

@@ -14,7 +14,7 @@ use crate::error::not_written;
 use crate::files::{self, NotWritten, failure};
 use crate::json::Object;
 use crate::lock::{Lock, NotLocked};
-use crate::models::{ErrorBody, JobState};
+use crate::models::{ErrorBody, JobState, Kept, SourceKind, SourceState};
 use crate::operations::Answer;
 use crate::pyjson;
 use crate::types::{Exit, Param, Params};
@@ -30,6 +30,9 @@ const GO_FIRST: [(&str, &str); 4] = [
     ("backtest_sweep", "试几组参数"),
     ("runs_rerun", "重新回测"),
 ];
+/// The kind that gives way as history does while it waits for BaoStock, and to these: they need nothing from there.
+const UPDATE: (&str, &str) = ("data_update", "更新");
+const WITHOUT_SOURCE: [&str; 3] = ["backtest", "backtest_sweep", "runs_rerun"];
 /// How often, and how long apart, the lock is tried.
 const TRIES: usize = 10;
 const PAUSE: Duration = Duration::from_millis(50);
@@ -51,6 +54,12 @@ pub struct Job {
     pub fraction: f64,
     pub params: Params,
     pub error: Option<ErrorBody>,
+    /// What is wrong with BaoStock while the job waits for it, and once it ended for that or was stopped meanwhile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SourceState>,
+    /// What is there for the next time, while it waits and where it ended without what it was to do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<Kept>,
     pub created_at: String,
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
@@ -99,9 +108,16 @@ impl Job {
 
     /// Stops for a job of kind first to go first.
     pub fn gives_way(&mut self, first: &str) {
-        let words = [("first", said(&GO_FIRST, first)), ("what", said(&GIVE_WAY, &self.kind))];
+        let what = said(&GIVE_WAY, &self.kind).or_else(|| said(&[UPDATE], &self.kind));
+        let words = [("first", said(&GO_FIRST, first)), ("what", what)];
         let params = words.map(|(name, word)| (name.to_string(), word.map(Param::from)));
         self.at("giving_way", self.fraction, params.into());
+    }
+
+    /// Whether it lets a job of another kind go first; an update only while it waits for BaoStock.
+    pub fn lets_pass(&self, kind: &str, waits: bool) -> bool {
+        self.adds_history() && said(&GO_FIRST, kind).is_some()
+            || waits && self.kind == UPDATE.0 && WITHOUT_SOURCE.contains(&kind)
     }
 
     /// Reaches a stage (a code of labels.job_stages), fraction of the whole done.
@@ -136,13 +152,14 @@ impl Job {
         self.position = None;
         self.error = error;
         self.ended_at = Some(utc_now());
+        match (&mut self.source, state) {
+            (_, JobState::Succeeded) => (self.source, self.kept) = (None, None),
+            // it is not tried again; from tomorrow on it may be
+            (Some(source), _) if source.kind != SourceKind::DayLimit => (source.next_at, source.until) = (None, None),
+            _ => {}
+        }
         self.at(stage, fraction, Params::new());
     }
-}
-
-/// Whether history gives way to a kind of job.
-pub(super) fn goes_first(kind: &str) -> bool {
-    said(&GO_FIRST, kind).is_some()
 }
 
 fn said(kinds: &[(&str, &'static str)], kind: &str) -> Option<&'static str> {

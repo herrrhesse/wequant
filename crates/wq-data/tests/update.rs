@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use market::server::{Exchange, Listener};
 use market::*;
-use serde_json::Value;
-use wq_data::merge::{MergeError, Stop, joining_since};
+use serde_json::{Value, json};
+use wq_data::merge::{MergeError, Stop, joining_since, lacking};
 use wq_data::update::{Failure, is_due};
 use wq_source::fake::{Action, Fault, Received};
 use wq_store::date::iso;
@@ -113,27 +113,30 @@ fn an_update_stopped_anywhere_leaves_whole_versions_and_the_next_one_goes_on() {
     assert_eq!(ends.len(), 3, "{ends:?}");
 }
 
-/// The connection breaks at the history of the new member, 600060.SH, four times: once more than it is tried again.
+/// The connection breaks at the history of the new member, 600060.SH, twice, and twice again after the rest. The update
+/// goes without it, and each later one asks for it.
 #[test]
-fn a_new_member_s_history_that_does_not_come_leaves_the_days_and_is_asked_for_by_the_next_update() {
+fn a_new_member_s_history_that_does_not_come_is_asked_for_by_the_next_update() {
     let exchange = Exchange::of(monthly());
     let whole = Home::built(&exchange.market, &index_and_list(), 0..DAYS).holds();
     let home = Home::built(&exchange.market, &index_and_list(), 0..13);
     let broken = Fault::new(HISTORIES, Action::Close).with_field("sh.600060");
     exchange.server.fault(broken.times(4));
-    let done = exchange.update_for(&home, DAYS - 1, Arc::default()).unwrap();
-    assert!(matches!(done.unfinished, Some(Failure::Source(_))), "{done:?}");
+    let done = exchange.update(&home, DAYS - 1);
     assert_eq!((home.span().1, done.joined), (DAYS - 1, 0));
-    assert!(joining_since(home.store().doc()).is_some());
+    let (first, last) = (day(&exchange, 0), day(&exchange, 12)); // the later days came with those of every stock
+    let owed = json!([{"code": "600060.SH", "name": "名600060", "first": first, "last": last}]);
+    assert_eq!(home.store().doc().source["lacking"], owed);
 
     let then = exchange.update(&home, DAYS - 1); // no new day has closed
-    assert_eq!((then.days.len(), then.joined), (0, 1));
+    assert_eq!((then.days.len(), then.recovered.len()), (0, 1), "{then:?}");
+    assert_eq!(home.store().doc().source.get("lacking"), None);
     assert_same(&home, &whole, "two updates");
 }
 
-/// BaoStock has no row of the new member 600060.SH, on any day.
+/// BaoStock has no row of the new member 600060.SH, on any day: it is asked for again at once and by each later update.
 #[test]
-fn a_new_member_without_a_row_is_done_once_it_was_asked_for() {
+fn a_new_member_without_a_row_does_not_keep_an_update_from_being_done() {
     let mut market = monthly();
     let member = market.stocks.iter_mut().find(|stock| stock.code == "600060.SH");
     member.unwrap().absent = (0..DAYS).collect();
@@ -147,9 +150,14 @@ fn a_new_member_without_a_row_is_done_once_it_was_asked_for() {
             .filter(|request| request.fields.iter().any(|f| f == "sh.600060"));
         of_it.count()
     };
-    assert_eq!((asked(), joining_since(home.store().doc())), (1, None));
+    assert_eq!((asked(), joining_since(home.store().doc())), (2, None));
+    let (version, lacking) = (home.store().id(), lacking(&home.store()).unwrap());
+    assert_eq!(
+        lacking.iter().map(|stock| &stock.code).collect::<Vec<_>>(),
+        ["600060.SH"]
+    );
     exchange.update(&home, DAYS - 1);
-    assert_eq!(asked(), 1);
+    assert_eq!((asked(), home.store().id()), (3, version));
 }
 
 #[test]
@@ -158,7 +166,7 @@ fn what_was_downloaded_is_not_asked_for_again() {
     let home = Home::built(&exchange.market, &index(), 0..5);
     let broken = Fault::new(SNAPSHOTS, Action::Close).with_field(&day(&exchange, 9));
     exchange.server.fault(broken.times(4));
-    let failed = exchange.update_for(&home, 11, Arc::default());
+    let failed = exchange.update_for(&home, 11, Listener::in_a_hurry());
     assert!(matches!(failed, Err(Failure::Source(_))), "{failed:?}");
     let asked = exchange.server.count(SNAPSHOTS);
     assert_eq!(asked, 4 + 4, "days 5 to 8, and day 9 four times");
@@ -583,7 +591,10 @@ fn each_stage_comes_with_what_its_sentence_names() {
     let (labels, _) = wq_service::call_body(&wq_service::Context::default(), "labels", b"{}");
     let labels: Value = serde_json::from_str(&labels).unwrap();
     let sentences = labels["job_stages"].as_array().unwrap();
-    let exchange = Exchange::of(monthly());
+    let exchange = Exchange::of(Market {
+        lists: monthly().lists,
+        ..market() // where two stocks lack a row, which is looked for
+    });
     let mut stages = BTreeSet::new();
     for scope in [index(), list()] {
         let home = Home::built(&exchange.market, &scope, 0..13);

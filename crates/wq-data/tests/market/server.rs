@@ -159,9 +159,18 @@ pub struct Listener {
     pub steps: Mutex<Vec<Step>>,
     asked: AtomicUsize,
     patience: Option<usize>,
+    /// Is told at once that BaoStock cannot be used, rather than have the job wait.
+    in_a_hurry: bool,
 }
 
 impl Listener {
+    pub fn in_a_hurry() -> Arc<Listener> {
+        Arc::new(Listener {
+            in_a_hurry: true,
+            ..Listener::default()
+        })
+    }
+
     pub fn stopping(patience: usize) -> Arc<Listener> {
         Arc::new(Listener {
             patience: Some(patience),
@@ -188,6 +197,10 @@ impl Watch for Listener {
             std::thread::sleep(time.min(Duration::from_millis(5)));
         }
         !self.was_stopped()
+    }
+
+    fn is_patient(&self) -> bool {
+        !self.in_a_hurry
     }
 
     fn commit(&self) -> Option<Box<dyn Any>> {

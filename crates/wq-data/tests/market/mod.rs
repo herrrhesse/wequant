@@ -642,8 +642,19 @@ pub fn over_years() -> Market {
     };
     Market {
         days: (0..DAYS).map(day).collect(),
-        ..market()
+        ..complete()
     }
+}
+
+/// The market with every row BaoStock should have and none on the day a stock is delisted: a stock that lacks one is
+/// asked for once more by each job.
+pub fn complete() -> Market {
+    let mut market = market();
+    market
+        .stocks
+        .iter_mut()
+        .for_each(|stock| stock.absent = stock.delisted.into_iter().collect());
+    market
 }
 
 /// The market with one change of the index's members before each day an update of any length, or a build, asks for its
@@ -657,7 +668,7 @@ pub fn monthly() -> Market {
             (9, list(&["600070.SH", "000010.SZ"])),
             (18, list(&["000010.SZ", "600050.SH", "600060.SH"])),
         ],
-        ..market()
+        ..complete()
     }
 }
 

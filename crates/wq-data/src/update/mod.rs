@@ -16,23 +16,25 @@ pub(crate) mod pace;
 pub(crate) mod source;
 
 use std::any::Any;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
 use wq_source::protocol::PACKAGE_VERSION;
-use wq_source::{Config, Pause, Query, Table};
-use wq_store::date::{iso, timestamp};
+use wq_source::{Again, Config, Query, Table, Trouble};
+use wq_store::date::timestamp;
 use wq_store::{Options, Store, TradingDays, Writer};
 
 use crate::derive::overrides::Loaded;
+use crate::downloads::Downloads;
 use crate::merge::own::Seam;
-use crate::merge::{self, Histories, MergeError, Plan, Stop};
+use crate::merge::{self, Histories, Lacking, MergeError, Plan, Stop, Wanted};
+use crate::stocks::{Days, Listed, enough, whole};
+use crate::waits::Wait;
 
 use pace::{Expected, Pace};
-use source::Source;
 
 pub use calendar::{is_due, today};
 pub use days::MOST_DAYS;
@@ -56,6 +58,22 @@ pub trait Watch: Send + Sync {
     /// Waits, but no longer than until the job is to stop: whether it goes on. Without a time it only asks.
     fn wait(&self, time: Duration) -> bool;
 
+    /// Whether whoever started the job has it wait for BaoStock while that cannot be used, for hours if need be.
+    fn is_patient(&self) -> bool {
+        true
+    }
+
+    /// BaoStock cannot be used: waits until it is asked again. How long that took; None where the job is to stop.
+    fn hold(&self, wait: &Wait) -> Option<Duration> {
+        self.wait(wait.time).then_some(wait.time)
+    }
+
+    /// So many of the stocks the job downloads now are there.
+    fn downloaded(&self, _done: usize, _total: usize) {}
+
+    /// A line for the log: what went wrong with BaoStock, and what came of it.
+    fn note(&self, _line: &str) {}
+
     /// The job writes its version until the answer is dropped, and is not to be stopped before; None where it is to
     /// stop already.
     fn commit(&self) -> Option<Box<dyn Any>>;
@@ -68,6 +86,11 @@ pub enum Failure {
     Stopped,
     /// BaoStock's answers are not usable, in words for the user: they are asked for again the next time.
     Rejected(String),
+    /// BaoStock gave no whole answer of these stocks, of so many: too few for a version to be of use.
+    Missing {
+        stocks: Vec<Lacking>,
+        of: usize,
+    },
     Source(wq_source::Error),
     Merge(MergeError),
 }
@@ -99,7 +122,45 @@ impl From<wq_store::Error> for Failure {
     }
 }
 
+impl Outcome {
+    /// What this update and the one before it did, which was stopped halfway.
+    pub fn after(mut self, earlier: Outcome) -> Outcome {
+        for (counts, before) in [
+            (&mut self.issues, &earlier.issues),
+            (&mut self.indexes, &earlier.indexes),
+        ] {
+            for (name, count) in before {
+                *counts.entry(name.clone()).or_default() += count;
+            }
+        }
+        for (day, codes) in earlier.filled {
+            self.filled.entry(day).or_default().extend(codes);
+        }
+        self.recovered.extend(earlier.recovered);
+        if self.days.is_empty() {
+            self.indexes_behind = earlier.indexes_behind;
+        }
+        Outcome {
+            base: earlier.base,
+            version: self.version.or(earlier.version),
+            days: [earlier.days, self.days].concat(),
+            requests: earlier.requests + self.requests,
+            joined: earlier.joined + self.joined,
+            recomputed: earlier.recomputed || self.recomputed,
+            ..self
+        }
+    }
+}
+
 pub(crate) type Result<T> = std::result::Result<T, Failure>;
+
+impl Failure {
+    /// Whether BaoStock may well answer other requests: this one it does not take, or it was not to be reached.
+    pub(crate) fn is_of_one_request(&self) -> bool {
+        let Failure::Source(error) = self else { return false };
+        error.again() != Again::Never || error.trouble() == Some(Trouble::BadRequest)
+    }
+}
 
 /// What an update did.
 #[derive(Debug, Default)]
@@ -110,8 +171,10 @@ pub struct Outcome {
     pub version: Option<u64>,
     /// The days it added.
     pub days: Vec<i32>,
-    /// The first closed trading day BaoStock has no row of yet.
+    /// The first closed trading day BaoStock has no row of yet, or too few.
     pub waiting: Option<i32>,
+    /// How many stocks BaoStock has a row of on that day, and how many were listed; None where it has none.
+    pub partly: Option<(usize, usize)>,
     /// The days' data_issues rows by kind.
     pub issues: BTreeMap<String, usize>,
     /// The index bars added, by index.
@@ -122,6 +185,8 @@ pub struct Outcome {
     pub joined: usize,
     /// The stocks whose rows came late and were filled in, by day.
     pub filled: BTreeMap<i32, Vec<String>>,
+    /// The stocks BaoStock gave no whole answer of before and now gave days of.
+    pub recovered: BTreeSet<String>,
     /// What kept such rows from being filled in: the next update tries again.
     pub unfilled: Option<Failure>,
     /// The derived fields were computed again, without a new day: the rules or the overrides file had changed.
@@ -149,17 +214,15 @@ pub fn update_by(most: usize, root: &Path, config: Config, now: i64, watch: Arc<
     if let Some(seam) = Seam::of(&store)? {
         seam.check()?;
     }
-    let config = told(config, &watch);
     let mut pace = Pace::new(Arc::clone(&watch));
     pace.at("update_calendar", 0.0, json!({}));
     let mut job = Update {
         root,
         now,
         most,
-        source: Source::open(root, config)?,
-        pace,
-        watch,
+        downloads: Downloads::open(root, config, pace, &watch)?,
         basic: None,
+        owed: merge::lacking(&store)?,
         outcome: Outcome {
             base: store.id(),
             ..Outcome::default()
@@ -167,24 +230,15 @@ pub fn update_by(most: usize, root: &Path, config: Config, now: i64, watch: Arc<
     };
     let done = job.run(store);
     let mut outcome = job.outcome;
-    outcome.requests = job.source.requests();
+    outcome.requests = job.downloads.source.requests();
     match done {
         Ok(()) => {}
         Err(failure) if outcome.version.is_some() => outcome.unfinished = Some(failure),
         Err(Failure::Rejected(problem)) => outcome.rejected = Some(problem),
         Err(failure) => return Err(failure),
     }
-    let _ = check(root, now, &*job.watch); // the update is done whatever comes of it: the next one checks it then
+    let _ = check(root, now, &*watch); // the update is done whatever comes of it: the next one checks it then
     Ok(outcome)
-}
-
-/// config for a session that waits as watch says.
-pub(crate) fn told(config: Config, watch: &Arc<dyn Watch>) -> Config {
-    let watch = Arc::clone(watch);
-    Config {
-        pause: Pause::new(move |time| watch.wait(time)),
-        ..config
-    }
 }
 
 /// A mistake in the overrides file would stop the merge, after everything is downloaded.
@@ -254,11 +308,11 @@ struct Update<'a> {
     now: i64,
     /// The most days a version adds.
     most: usize,
-    source: Source,
-    pace: Pace,
-    watch: Arc<dyn Watch>,
+    downloads: Downloads,
     /// The stocks' names and dates, once asked for.
-    basic: Option<Table>,
+    basic: Option<Arc<Table>>,
+    /// The stocks the data lacked days of before.
+    owed: Vec<Lacking>,
     outcome: Outcome,
 }
 
@@ -266,7 +320,7 @@ impl Update<'_> {
     fn run(&mut self, store: Store) -> Result<()> {
         let done = self.steps(store);
         if let Err(Failure::Rejected(_)) = done {
-            self.source.discard();
+            self.downloads.source.discard();
         }
         done
     }
@@ -288,11 +342,11 @@ impl Update<'_> {
     fn due(&mut self, store: &Store) -> Result<Vec<i32>> {
         let known = store.calendar();
         let last = known[known.len() - 1];
-        let answer = self.source.fresh(calendar::query(last, self.now))?;
+        let answer = self.downloads.fresh_rows(&calendar::query(last, self.now))?;
         let published = calendar::published(&answer)
             .ok_or_else(|| Failure::Rejected("BaoStock 给的交易日历是空的，或者格式不对；数据库没有改动".into()))?;
         let at = timestamp(self.now);
-        let calendar = patiently(&*self.watch, || {
+        let calendar = patiently(&*self.downloads.watch, || {
             TradingDays::publish(self.root, published.clone(), known, "baostock", &at)
         })?;
         let latest = calendar::latest(self.now);
@@ -307,27 +361,34 @@ impl Update<'_> {
             return Ok(());
         }
         let basic = self.basic()?;
-        let Some(mut histories) = Histories::joining(&store, (Some(basic), PACKAGE_VERSION))? else {
+        let begun = Histories::joining(&store, (Some(Table::clone(&basic)), PACKAGE_VERSION))?;
+        let Some(mut histories) = begun else {
             return Ok(());
         };
-        let last = store.calendar()[store.calendar().len() - 1];
+        let days = store.calendar().to_vec();
         let stocks = histories.stocks().to_vec();
-        self.pace.plan(&joining(stocks.len()));
-        let mut factors = BTreeMap::new();
-        for (done, stock) in stocks.iter().enumerate() {
+        let about = Days {
+            stages: ["update_join", "update_factors"],
+            days: &days,
+            listed: &Listed::of(&basic),
+            published: true,
+        };
+        let history = |job: &mut Downloads, stock: &Wanted| job.history(&stock.code, &whole(stock));
+        self.downloads.pace.plan(&joining(stocks.len()));
+        let mut came = self.downloads.histories(&stocks, &about, history, |_, _| {})?;
+        let last = days[days.len() - 1];
+        let factors = self
+            .downloads
+            .factors((&stocks, &mut came), &about, |_| last, history)?;
+        let asked = enough(&stocks, &came, &about)?;
+        for stock in stocks.iter().filter(|stock| factors.contains_key(&stock.code)) {
             self.go_on()?;
-            let progress = json!({"code": stock.code, "done": done, "total": stocks.len()});
-            self.pace.at("update_join", part(done, stocks.len()), progress);
-            let bars = source::bars(&stock.code, &merge::HISTORY_FIELDS, &iso(stock.first), &iso(stock.last));
-            let rows = self.source.get(bars)?;
-            histories.stock(&stock.code, &rows)?;
-            if !rows.is_empty() {
-                factors.insert(stock.code.clone(), self.factors(&stock.code, last)?);
-            }
+            histories.stock(&stock.code, &history(&mut self.downloads, stock)?)?;
         }
         self.go_on()?;
-        self.pace.at("update_merge", 0.0, json!({}));
-        let plan = histories.finish(&factors)?;
+        self.downloads.pace.at("update_merge", 0.0, json!({}));
+        let mut plan = histories.finish(&factors)?;
+        plan.lacks(&merge::lacking_after(merge::lacking(&store)?, &asked, &days));
         drop(store);
         let joined = plan.reason().params["count"].as_u64().unwrap_or(0) as usize;
         self.commit(plan)?;
@@ -345,8 +406,8 @@ impl Update<'_> {
         if merge::is_current(&store)? {
             return Ok(());
         }
-        self.pace.plan(&[MERGE, COMMIT]);
-        self.pace.at("update_merge", 0.0, json!({}));
+        self.downloads.pace.plan(&[MERGE, COMMIT]);
+        self.downloads.pace.at("update_merge", 0.0, json!({}));
         let plan = merge::rederive(&store)?;
         drop(store);
         self.commit(plan)?;
@@ -355,26 +416,22 @@ impl Update<'_> {
     }
 
     fn commit(&mut self, plan: Plan) -> Result<()> {
-        let version = commit(self.root, plan, (&mut self.pace, "update_commit"), &self.watch)?;
+        let Downloads { pace, watch, .. } = &mut self.downloads;
+        let version = commit(self.root, plan, (pace, "update_commit"), watch)?;
         self.outcome.version = Some(version);
         Ok(())
     }
 
     /// The stocks' names and dates, asked for once an update.
-    fn basic(&mut self) -> Result<Table> {
+    fn basic(&mut self) -> Result<Arc<Table>> {
         if self.basic.is_none() {
-            self.basic = Some(self.source.fresh(Query::stock_basic())?);
+            self.basic = Some(Arc::new(self.downloads.fresh_rows(&Query::stock_basic())?));
         }
         Ok(self.basic.clone().unwrap_or_default())
     }
 
-    fn factors(&mut self, code: &str, as_of: i32) -> Result<Table> {
-        self.go_on()?;
-        self.source.get(source::factors(code, &iso(as_of)))
-    }
-
     fn go_on(&self) -> Result<()> {
-        go_on(&*self.watch)
+        self.downloads.go_on()
     }
 }
 
@@ -396,8 +453,14 @@ fn rest(factors: f64, later: f64, joiners: usize) -> Vec<Expected> {
 }
 
 /// The stages of a join of some stocks.
-fn joining(stocks: usize) -> [Expected; 3] {
-    [("update_join", stocks as f64 * SECONDS_PER_STOCK), MERGE, COMMIT]
+fn joining(stocks: usize) -> [Expected; 4] {
+    let stocks = stocks as f64;
+    [
+        ("update_join", stocks * SECONDS_PER_STOCK),
+        ("update_factors", stocks * FACTOR_SECONDS),
+        MERGE,
+        COMMIT,
+    ]
 }
 
 pub(crate) fn part(done: usize, total: usize) -> f64 {

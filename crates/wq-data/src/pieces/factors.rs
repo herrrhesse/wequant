@@ -2,7 +2,7 @@
 //! as nothing was added to it: on each trading day since, BaoStock told of the events of that day, and the stock had
 //! none. A day whose answer is missing or does not read says nothing, never that there was no event.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use wq_source::{Query, Table};
 use wq_store::date::iso;
@@ -10,6 +10,7 @@ use wq_store::date::iso;
 use super::Pieces;
 use crate::downloads::FACTOR_SECONDS;
 use crate::merge::{Wanted, check_factors, to_baostock};
+use crate::stocks::Came;
 use crate::update::Result;
 use crate::update::source;
 
@@ -36,8 +37,14 @@ impl Events {
 }
 
 impl Pieces<'_> {
-    /// Each stock's factor table as of the last day of the version, which trades on the days of calendar.
-    pub(super) fn factors(&mut self, stocks: &[Wanted], calendar: &[i32]) -> Result<BTreeMap<String, Table>> {
+    /// The day each stock's factor table is to be of, for the stocks with a row and a version that trades on the days
+    /// of calendar: the day it was asked for before, unless it lacks something since, else the last one.
+    pub(super) fn factors_as_of(
+        &mut self,
+        stocks: &[Wanted],
+        came: &[Came],
+        calendar: &[i32],
+    ) -> Result<HashMap<String, i32>> {
         let last = calendar[calendar.len() - 1];
         let since = |as_of: i32| {
             calendar[calendar.partition_point(|&day| day <= as_of)..]
@@ -46,19 +53,20 @@ impl Pieces<'_> {
         };
         let source = &self.downloads.source;
         let asked = |stock: &Wanted| source.asked_until(&source::factors(&stock.code, &iso(last)));
-        let asked: Vec<(&str, Option<i32>)> = stocks.iter().map(|stock| (stock.code.as_str(), asked(stock))).collect();
+        let with_rows = stocks
+            .iter()
+            .zip(came)
+            .filter(|(_, came)| came.rows.is_some_and(|rows| rows > 0));
+        let asked: Vec<(String, Option<i32>)> =
+            with_rows.map(|(stock, _)| (stock.code.clone(), asked(stock))).collect();
         let older = asked.iter().filter_map(|(_, as_of)| as_of.filter(|&day| day < last));
         let days: BTreeSet<i32> = older.clone().flat_map(since).collect();
         self.learn(&days, older.count())?;
-        // the day each stock's table is to be of: the one it was asked for before, unless that lacks something
-        let as_of = |(code, asked): (&str, Option<i32>)| asked.filter(|&day| self.events.none_of(code, since(day)));
-        let tables: Vec<(&str, i32)> = asked.into_iter().map(|of| (of.0, as_of(of).unwrap_or(last))).collect();
-        let mut factors = BTreeMap::new();
-        for (done, (code, as_of)) in tables.iter().enumerate() {
-            let table = self.downloads.factors(code, *as_of, (done, tables.len()))?;
-            factors.insert(code.to_string(), table);
-        }
-        Ok(factors)
+        let of = |(code, asked): (String, Option<i32>)| {
+            let as_of = asked.filter(|&day| self.events.none_of(&code, since(day)));
+            (code, as_of.unwrap_or(last))
+        };
+        Ok(asked.into_iter().map(of).collect())
     }
 
     /// Learn the events of the days, of those not downloaded only where that costs less than so many tables.
@@ -77,7 +85,7 @@ impl Pieces<'_> {
             for day in unknown {
                 self.downloads.go_on()?;
                 let query = Query::daily_adjust_factor(&iso(day));
-                let answer = self.downloads.ask(|source| source.get(query.clone()))?; // none may still come
+                let answer = self.downloads.ask(|source, _| source.get(query.clone()))?; // none may still come
                 self.events.learn(day, &answer);
             }
         }

@@ -21,6 +21,12 @@ pub mod own;
 
 mod pieces;
 
+mod stocks;
+
 pub mod update;
+
+mod waits;
+
+pub use waits::Wait;
 
 pub use derive::{Breach, Derived, Inputs, Listed, derive};

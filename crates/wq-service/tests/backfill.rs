@@ -6,7 +6,6 @@ mod common;
 use common::market::{STOCKS, Setup, waited};
 use serde_json::{Value, json};
 use wq_source::Query;
-use wq_source::error::VERSION_EXPIRED;
 use wq_source::fake::{Action, Fault};
 
 const HISTORIES: &str = "query_history_k_data_plus";
@@ -271,7 +270,8 @@ fn a_backfill_does_not_log_in_again_after_an_update_whose_login_another_program_
         assert_eq!(update["state"], state, "{update}");
         assert_eq!(history["state"], "failed", "{history}");
         let why = &history["error"]["detail"][0];
-        assert_eq!(why["code"], "source_unreachable");
+        assert_eq!(why["code"], "source_taken_over");
+        assert_eq!(history["source"]["kind"], "taken_over");
         if state == "failed" {
             assert_eq!(history["error"], update["error"]);
         }
@@ -282,15 +282,15 @@ fn a_backfill_does_not_log_in_again_after_an_update_whose_login_another_program_
     }
 }
 
-/// The answer that is not asked for again, so that the backfill's own requests are answered.
+/// BaoStock does not take one request of the update's, and answers others.
 #[test]
 fn a_backfill_goes_on_after_an_update_that_failed_for_another_reason() {
     let mut setup = built("backfill-after-failure", json!({"stocks": ["600000.SH", "002001.SZ"]}));
-    let outdated = Action::Error {
-        code: VERSION_EXPIRED.into(),
-        message: "outdated".into(),
+    let not_taken = Action::Error {
+        code: "10004012".into(),
+        message: "日期格式不正确".into(),
     };
-    let [history, update] = giving_way(&mut setup, Some(Fault::new("query_trade_dates", outdated)));
+    let [history, update] = giving_way(&mut setup, Some(Fault::new("query_trade_dates", not_taken)));
     assert_eq!(setup.ask("jobs_show", update)["state"], "failed");
     assert_eq!(setup.ask("jobs_show", history)["state"], "succeeded");
 }

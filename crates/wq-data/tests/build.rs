@@ -379,41 +379,6 @@ fn a_plan_that_is_gone_or_damaged_begins_with_today_and_a_newer_one_is_left_alon
     assert_eq!(fs::read_dir(&home.root).unwrap().count(), 1);
 }
 
-/// Each query is tried four times, then again after a wait, five times: the sixth failure in a row ends the build, and
-/// an answer in between begins the count anew.
-#[test]
-fn a_build_waits_for_baostock_as_long_as_it_gets_on() {
-    let exchange = Exchange::of(monthly());
-    let broken = |code: &str, waits: usize| {
-        let fault = Fault::new(HISTORIES, Action::Close).with_field(&theirs(code));
-        exchange.server.fault(fault.times(4 * waits));
-    };
-    let waits = |listener: &Listener| {
-        let steps = listener.steps.lock().unwrap();
-        let waits = steps.iter().filter(|step| step.stage == "build_reconnect");
-        waits
-            .map(|step| step.params["attempt"].as_u64().unwrap())
-            .collect::<Vec<_>>()
-    };
-    let home = Home::empty(&exchange.market);
-    broken("300010.SZ", 5);
-    broken("300020.SZ", 6);
-    let listener = Arc::new(Listener::default());
-    let failed = exchange.build_for(&home, T, &list(), Arc::<Listener>::clone(&listener));
-    assert!(matches!(failed, Err(Failure::Source(_))), "{failed:?}");
-    assert_eq!(waits(&listener), [1, 2, 3, 4, 5, 1, 2, 3, 4, 5]);
-    exchange
-        .build_for(&home, T, &list(), Arc::<Listener>::default())
-        .unwrap();
-
-    let nobody = Home::empty(&exchange.market);
-    exchange.server.fault(Fault::new("login", Action::Close).times(4 * 6));
-    let listener = Arc::new(Listener::default());
-    let failed = exchange.build_for(&nobody, T, &list(), Arc::<Listener>::clone(&listener));
-    assert!(matches!(failed, Err(Failure::Source(_))), "{failed:?}");
-    assert_eq!(waits(&listener), [1, 2, 3, 4, 5]);
-}
-
 /// Does not wait a minute.
 struct Impatient;
 
@@ -548,9 +513,6 @@ fn the_share_done_never_goes_back_and_ends_at_the_whole() {
     let sentences = labels["job_stages"].as_array().unwrap();
     let exchange = Exchange::of(monthly());
     let home = Home::empty(&exchange.market);
-    exchange
-        .server
-        .fault(Fault::new("query_hs300_stocks", Action::Close).times(4));
     let listener = Arc::new(Listener::default());
     let evening = exchange.evening(T);
     let hears = Arc::<Listener>::clone(&listener);
@@ -568,15 +530,7 @@ fn the_share_done_never_goes_back_and_ends_at_the_whole() {
         }
         stages.insert(step.stage);
     }
-    let all = [
-        "calendar",
-        "commit",
-        "factors",
-        "indexes",
-        "merge",
-        "reconnect",
-        "stocks",
-    ];
+    let all = ["calendar", "commit", "factors", "indexes", "merge", "stocks"];
     assert!(
         stages.into_iter().eq(all.map(|stage| format!("build_{stage}"))),
         "{all:?}"
@@ -587,11 +541,11 @@ fn the_share_done_never_goes_back_and_ends_at_the_whole() {
 fn a_build_writes_down_its_days_before_it_asks_for_anything() {
     let exchange = Exchange::of(monthly());
     let home = Home::empty(&exchange.market);
-    exchange.server.fault(Fault::new("login", Action::Close).times(4 * 6));
+    exchange.server.fault(Fault::new("login", Action::Close).times(4));
     let mut wanted = asked(3, &index_and_list());
     wanted.pool_name = Some("我的".into());
     exchange
-        .build_at(&home, exchange.morning(T), &wanted, Arc::<Listener>::default())
+        .build_at(&home, exchange.morning(T), &wanted, Listener::in_a_hurry())
         .unwrap_err();
     let plan = BuildPlan::read(&home.root).unwrap().unwrap();
     assert_eq!(

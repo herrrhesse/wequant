@@ -54,6 +54,7 @@ enum Kind {
     First,
     Earlier,
     Joined,
+    Recovered,
     /// More stocks, of a scope the user gave this name.
     Widened(String),
 }
@@ -190,6 +191,25 @@ impl<'a> Histories<'a> {
         Ok(Some(new))
     }
 
+    /// The days before their first bar that stocks owe which BaoStock gave no whole answer of ([`lacking`]
+    /// (super::lacking)): asked for again, as they were not there before. None when it owes none of those.
+    pub fn recovering(
+        store: &'a Store,
+        codes: &HashSet<&str>,
+        (stock_basic, client): (Table, &str),
+    ) -> Result<Option<Histories<'a>>> {
+        check_fields(Some(&stock_basic), &BTreeMap::new(), std::iter::empty())?;
+        let days = store.calendar().to_vec();
+        let mut new = Histories::new((Kind::Recovered, Some(store)), store.root(), client, days)?;
+        let last = new.days[new.days.len() - 1];
+        let now = due(&layers_of(store)?, last, &stock_basic, &members::stored(store)?);
+        let before = now.iter().filter(|(code, _)| !codes.contains(code.as_str()));
+        let before = before.map(|(code, &since)| (code.clone(), since)).collect();
+        new.feed((&before, &now), &stock_basic)?;
+        new.stock_basic = Some(stock_basic);
+        Ok((!new.stocks.is_empty()).then_some(new))
+    }
+
     /// Without a stock yet; the version's days follow days, the merge's own.
     fn new(
         (kind, store): (Kind, Option<&'a Store>),
@@ -256,8 +276,13 @@ impl<'a> Histories<'a> {
     fn want(&mut self, (held, on): (&[Layer], i32), layers: &[Layer], spans: &[Span], basic: &Table) -> Result<()> {
         let last = self.days[self.days.len() - 1];
         let (before, now) = (due(held, on, basic, spans), due(layers, last, basic, spans));
+        self.feed((&before, &now), basic)
+    }
+
+    /// Set the stocks to feed: those owed since an earlier day now than before.
+    fn feed(&mut self, owe: (&HashMap<String, i32>, &HashMap<String, i32>), basic: &Table) -> Result<()> {
         let bars = self.store.map(first_bars).transpose()?.unwrap_or_default();
-        self.stocks = owed((&before, &now), |code| bars.get(code).copied(), &self.days, basic);
+        self.stocks = owed(owe, |code| bars.get(code).copied(), &self.days, basic);
         self.column = self
             .stocks
             .iter()
@@ -593,6 +618,7 @@ impl Kind {
                 ("history_backfill", params)
             }
             Kind::Joined => ("members_joined", json!({ "count": stocks })),
+            Kind::Recovered => ("late_rows", json!({ "count": stocks, "days": own.len() })),
             Kind::Widened(name) => {
                 let ((first, last), days) = (years(asked), if stocks == 0 { 0 } else { asked.len() });
                 let params = json!({ "name": name, "first_year": first, "last_year": last, "days": days });
