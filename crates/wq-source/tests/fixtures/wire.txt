@@ -1,5 +1,5 @@
 # The session of tests/wire.rs. Rewrite: WQ_SOURCE_BLESS=1 cargo test -p wq-source --test wire
-requests 38 6431925e4c5cce22
+requests 35 6e6501d43254f925
 1 query_trade_dates(start_date=2010-01-01, end_date=2021-03-24): rows 4101 fields 2 b9e26082781d3b40
 2 query_stock_basic(code=, code_name=): rows 4000 fields 6 e39439a233486d50
 3 query_stock_basic(code=sh.600000, code_name=): rows 1 fields 6 7022a29c34622f2d

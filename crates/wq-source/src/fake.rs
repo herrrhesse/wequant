@@ -9,7 +9,7 @@
 //! - replay: the replies of [`RawEntry`] recordings, served for the requests they were recorded for.
 //!
 //! Faults ([`Fault`]) make the next matching request fail: a lost session, a closed connection, a stall, a broken
-//! zlib stream, an error code, a rejected CRC.
+//! zlib stream, an error code, a rejected CRC. [`Unruly`] makes requests fail all along, from a seed.
 //!
 //! What the real server puts after the fields the Python client reads is unknown; the fake ends every reply body with
 //! \x01 and the CRC32 of the body, the way requests end.
@@ -20,19 +20,28 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
 
 use crate::cache::RawEntry;
-use crate::client::Config;
 use crate::clock::{civil, days_from_civil};
+use crate::config::{Config, Limits};
 use crate::protocol::{
     CLIENT_VERSION, COMPRESSED_TYPES, HEADER_LEN, LENGTH_DIGITS, NOT_LOGGED_IN, PAGE_ROWS, SPLIT, TRAILER, crc32,
     msg_type,
 };
 use crate::query::Query;
+
+mod unruly;
+
+pub use unruly::Unruly;
+use unruly::{Lack, Turn};
+
+/// How long a new connection waits for the ones before it to close, before it counts as open beside them: the client
+/// closed them, and their threads may not know yet.
+const CLOSING: Duration = Duration::from_millis(500);
 
 /// `BSERR_MESSAGE_ERROR` (消息格式不正确): the fake's answer to a request whose header, length or CRC is wrong.
 pub const MESSAGE_ERROR: &str = "10004019";
@@ -59,12 +68,14 @@ pub enum Action {
 }
 
 /// Makes the next `times` requests of `method` (and of `page`, and with a body field equal to `field`, if given)
-/// fail as `action` says.
+/// fail as `action` says; an empty `method` is every request, logins and logouts too.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fault {
     pub method: String,
     pub page: Option<u64>,
     pub field: Option<String>,
+    /// The first request it may be, counted from 1 over all that the server receives.
+    pub from: usize,
     pub action: Action,
     pub times: usize,
 }
@@ -75,9 +86,26 @@ impl Fault {
             method: method.into(),
             page: None,
             field: None,
+            from: 0,
             action,
             times: 1,
         }
+    }
+
+    /// Every request from the n-th on (counted from 1) for good, whatever it asks.
+    pub fn all_from(n: usize, action: Action) -> Fault {
+        Fault {
+            from: n,
+            times: usize::MAX,
+            ..Fault::new("", action)
+        }
+    }
+
+    fn hits(&self, n: usize, method: &str, page: u64, fields: &[String]) -> bool {
+        n >= self.from
+            && (self.method.is_empty() || self.method == method)
+            && self.page.is_none_or(|p| p == page)
+            && self.field.as_ref().is_none_or(|value| fields.contains(value))
     }
 
     /// Only requests with a body field equal to `value` (a code or a date, say).
@@ -443,10 +471,14 @@ enum Source {
 struct State {
     source: Source,
     faults: Vec<Fault>,
+    unruly: Option<Unruly>,
     log: Vec<Received>,
     /// Connections with a live login; a login elsewhere ends the others'.
     logged_in: BTreeSet<usize>,
     connections: usize,
+    /// The connections open now, and the most there were at once.
+    open: usize,
+    most_open: usize,
 }
 
 struct Shared {
@@ -457,6 +489,19 @@ struct Shared {
 impl Shared {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// A connection more is open: its number.
+    fn accepted(&self) -> usize {
+        let end = Instant::now() + CLOSING;
+        while self.state().open > 0 && Instant::now() < end && !self.stop.load(Ordering::SeqCst) {
+            thread::sleep(Duration::from_millis(1));
+        }
+        let mut state = self.state();
+        state.connections += 1;
+        state.open += 1;
+        state.most_open = state.most_open.max(state.open);
+        state.connections - 1
     }
 }
 
@@ -494,9 +539,12 @@ impl FakeServer {
         let state = State {
             source,
             faults: Vec::new(),
+            unruly: None,
             log: Vec::new(),
             logged_in: BTreeSet::new(),
             connections: 0,
+            open: 0,
+            most_open: 0,
         };
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
@@ -507,13 +555,12 @@ impl FakeServer {
             while !server.stop.load(Ordering::SeqCst) {
                 match listener.accept() {
                     Ok((stream, _)) => {
-                        let id = {
-                            let mut state = server.state();
-                            state.connections += 1;
-                            state.connections - 1
-                        };
+                        let id = server.accepted();
                         let shared = Arc::clone(&server);
-                        thread::spawn(move || serve(&shared, stream, id));
+                        thread::spawn(move || {
+                            serve(&shared, stream, id);
+                            shared.state().open -= 1;
+                        });
                     }
                     Err(e) if e.kind() == ErrorKind::WouldBlock => thread::sleep(Duration::from_millis(2)),
                     Err(_) => thread::sleep(Duration::from_millis(2)),
@@ -531,18 +578,24 @@ impl FakeServer {
         self.address.to_string()
     }
 
-    /// A client config for this server: a 2-second timeout and no wait between retries.
+    /// A client config for this server: a 2-second timeout, no wait between retries and nothing to spare it.
     pub fn config(&self) -> Config {
         Config {
             server: Some(self.address()),
             timeout: Duration::from_secs(2),
-            backoff: Duration::ZERO,
+            waits: vec![Duration::ZERO; 3],
+            limits: Limits::none(),
             ..Config::default()
         }
     }
 
     pub fn fault(&self, fault: Fault) {
         self.shared.state().faults.push(fault);
+    }
+
+    /// From now on requests go wrong as unruly says.
+    pub fn be_unruly(&self, unruly: Unruly) {
+        self.shared.state().unruly = Some(unruly);
     }
 
     /// Every request received so far, in order.
@@ -553,6 +606,11 @@ impl FakeServer {
     /// How many connections were made.
     pub fn connections(&self) -> usize {
         self.shared.state().connections
+    }
+
+    /// The most connections that were open at the same time.
+    pub fn most_open(&self) -> usize {
+        self.shared.state().most_open
     }
 
     /// How many requests of `method` arrived (pages count one each).
@@ -740,15 +798,28 @@ fn handle(shared: &Shared, id: usize, request: Vec<u8>) -> Reply {
         ));
     }
     let page = asked.as_ref().map_or(0, |(_, page)| *page);
-    let hit = state.faults.iter().position(|f| {
-        f.method == method && f.page.is_none_or(|p| p == page) && f.field.as_ref().is_none_or(|v| fields.contains(v))
-    });
-    if let Some(at) = hit {
-        let action = state.faults[at].action.clone();
+    let n = state.log.len();
+    let (mut action, mut lack) = (None, Lack::Nothing);
+    if let Some(at) = state
+        .faults
+        .iter()
+        .position(|fault| fault.hits(n, &method, page, &fields))
+    {
+        action = Some(state.faults[at].action.clone());
         state.faults[at].times -= 1;
         if state.faults[at].times == 0 {
             state.faults.remove(at);
         }
+    } else if let Some(turn) = state
+        .unruly
+        .and_then(|unruly| unruly.turn(n, asked.as_ref().map(|(query, _)| query)))
+    {
+        match turn {
+            Turn::Fails(how) => action = Some(how),
+            Turn::Lacks(rows) => lack = rows,
+        }
+    }
+    if let Some(action) = action {
         let error = |reply: &str, code: &str, message: &str| error_frame(reply, code, message, &[&method, &user]);
         return match action {
             Action::Kick => {
@@ -758,7 +829,9 @@ fn handle(shared: &Shared, id: usize, request: Vec<u8>) -> Reply {
             Action::Close => Reply::Close,
             Action::Stall => Reply::Stall,
             Action::CloseMidReply => match &asked {
-                Some((query, page)) => Reply::SendHalfAndClose(answer_frame(&state.source, query, *page, &user, reply)),
+                Some((query, page)) => {
+                    Reply::SendHalfAndClose(answer_frame(&state.source, (query, *page), &user, reply, lack))
+                }
                 None => Reply::SendHalfAndClose(error(reply, "0", "success")),
             },
             Action::CorruptZlib => {
@@ -791,10 +864,10 @@ fn handle(shared: &Shared, id: usize, request: Vec<u8>) -> Reply {
             &[&method, &user],
         ));
     }
-    Reply::Send(answer_frame(&state.source, &query, page, &user, reply))
+    Reply::Send(answer_frame(&state.source, (&query, page), &user, reply, lack))
 }
 
-fn answer_frame(source: &Source, query: &Query, page: u64, user: &str, reply: &str) -> Vec<u8> {
+fn answer_frame(source: &Source, (query, page): (&Query, u64), user: &str, reply: &str, lack: Lack) -> Vec<u8> {
     let method = query.method();
     match source {
         Source::Replay(entries) => {
@@ -810,6 +883,7 @@ fn answer_frame(source: &Source, query: &Query, page: u64, user: &str, reply: &s
                 rows,
                 blank_when_empty,
             } = answers(query);
+            let rows = lack.left(rows);
             let paged = query.layout().paged;
             let first = if paged { (page as usize - 1) * PAGE_ROWS } else { 0 };
             let last = if paged {
