@@ -10,12 +10,12 @@ export const isGroup = (f: Filter): f is GroupSpec => "conditions" in f;
 
 /** Field names the metric menu uses (interface wording for panel fields). */
 export const FIELD_NAMES: Record<string, string> = {
-  open: "开盘价", high: "最高价", low: "最低价", close: "收盘价", preclose: "前收盘价", volume: "成交量", amount: "成交额",
+  open: "开盘价", high: "最高价", low: "最低价", close: "收盘价", preclose: "前收盘价", volume: "成交量", amount: "成交额", turn: "换手率",
   adj_open: "后复权开盘价", adj_high: "后复权最高价", adj_low: "后复权最低价", adj_close: "后复权收盘价", adj_preclose: "后复权前收盘价",
   factor: "复权因子", limit_up_price: "涨停价", limit_down_price: "跌停价", list_days: "上市交易日数",
 };
 
-export const UNIT_TEXT: Record<Unit, string> = { yuan: "元", yi_yuan: "亿元", shares: "股", percent: "%", ratio: "", trading_days: "个交易日" };
+export const UNIT_TEXT: Record<Unit, string> = { yuan: "元", yi_yuan: "亿元", shares: "股", percent: "%", points: "%", ratio: "", trading_days: "个交易日" };
 
 /** A metric's name: "20 日涨跌幅", "20 日平均成交额", "收盘价". */
 export function metricName(m: Metric): string {
@@ -123,6 +123,9 @@ export function autoName(r: Row): string {
   const side = r.dir === "high" ? "最高" : "最低";
   return r.mode === "topn" ? `${m}${side}的前 ${r.value} 只` : `${m}${side}的前 ${r.value}%`;
 }
+
+/** Whether a name is the automatic one (or it with a number added to keep it unique). */
+export const isAuto = (name: string, auto: string) => name === auto || new RegExp(`^${auto.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\d+$`).test(name);
 
 /** A name not used by any other condition, group or factor (funnel steps and errors are keyed by name). */
 export function uniqueName(base: string, taken: Set<string>): string {

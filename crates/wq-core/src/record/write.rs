@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use wq_store::{Code, Error, Result, TableData, code_bytes};
 
-use super::{Decision, Exit, Frames, Sell};
+use super::{Decision, Exit, Frames, MarketDay, Sell};
 
 /// The parts of frames in a record file, by name: the codes and the texts that the tables count in, then the tables.
 /// Equal frames have equal parts, whatever the panel they were made on.
@@ -236,6 +236,7 @@ fn sheets(frames: &Frames) -> Vec<Sheet<'_>> {
         anomalies.sheet,
     ];
     sheets.extend(frames.exits.as_deref().map(exits));
+    sheets.extend(frames.market.as_deref().map(market));
     sheets
 }
 
@@ -257,6 +258,16 @@ fn detail(frames: &Frames) -> Sheet<'_> {
         .text("sell_step", |made| sell(made).and_then(|sell| sell.step.as_deref()))
         .count("sell_rank", |made| sell(made).and_then(|sell| sell.rank))
         .count("sell_limit", |made| sell(made).and_then(|sell| sell.limit))
+        .sheet
+}
+
+fn market(days: &[MarketDay]) -> Sheet<'_> {
+    Rows::of("market", days)
+        .day(|day| day.row)
+        .flag("holds", |day| day.holds)
+        .text("reason", |day| day.reason.as_deref())
+        .flag("looked", |day| Some(day.looked))
+        .text("action", |day| day.action.as_deref())
         .sheet
 }
 

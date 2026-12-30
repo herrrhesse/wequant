@@ -5,6 +5,7 @@
 mod anomalies;
 mod delistings;
 mod error;
+mod index;
 mod periods;
 mod reader;
 mod select;
@@ -25,8 +26,8 @@ pub(crate) use periods::starts;
 pub use periods::{Period, PeriodView, period_ends, weekday};
 pub use reader::Reader;
 
-/// The raw bar fields, in Python's RAW_FIELDS order.
-pub const RAW_FIELDS: [&str; 7] = ["open", "high", "low", "close", "preclose", "volume", "amount"];
+/// The raw bar fields: Python's RAW_FIELDS, then the turnover rate.
+pub const RAW_FIELDS: [&str; 8] = ["open", "high", "low", "close", "preclose", "volume", "amount", "turn"];
 /// The price fields, which also come back-adjusted (Python's PRICE_FIELDS).
 pub const PRICE_FIELDS: [&str; 5] = ["open", "high", "low", "close", "preclose"];
 /// The st grid's value where daily_status has no row (Python's NO_ROW).
@@ -59,7 +60,7 @@ pub struct Panel<'s> {
 /// The matrices loaded so far.
 #[derive(Default)]
 struct Grids {
-    raw: [OnceLock<Matrix<f64>>; 7],
+    raw: [OnceLock<Matrix<f64>>; RAW_FIELDS.len()],
     adjusted: [OnceLock<Matrix<f64>>; 5],
     factor: OnceLock<Matrix<f64>>,
     status: OnceLock<Matrix<i8>>,
@@ -185,7 +186,8 @@ impl<'s> Panel<'s> {
 
     // ------------------------------------------------------------ bars
 
-    /// An unadjusted field: prices and amount in yuan, volume in shares; NaN where the stock did not trade.
+    /// An unadjusted field: prices and amount in yuan, volume in shares, the turnover rate in percent of the tradable
+    /// shares; NaN where the stock did not trade or it is not known.
     pub fn raw(&self, field: &str) -> Result<&Matrix<f64>> {
         let Some(at) = RAW_FIELDS.iter().position(|&f| f == field) else {
             return Err(PanelError::Invalid(format!(
@@ -197,7 +199,7 @@ impl<'s> Panel<'s> {
         memo(&self.grids.raw[at], || {
             let grid = match field {
                 "volume" => views::shares(&self.matrix(field)?),
-                "amount" => self.matrix(field)?,
+                "amount" | "turn" => self.matrix(field)?,
                 _ => views::yuan(&self.matrix(field)?),
             };
             self.excluding(grid, f64::NAN)

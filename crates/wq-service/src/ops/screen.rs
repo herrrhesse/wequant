@@ -65,6 +65,7 @@ pub fn screen(request: ScreenRequest, context: &Context) -> Answer<ScreenResult>
             warnings,
             holdings: decision.held.map(|held| held.told(strategy, &names, &decision.choice)),
             periods: periods_of(decision),
+            market: decision.market(),
         })
     })
 }

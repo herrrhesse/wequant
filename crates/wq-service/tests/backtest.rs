@@ -4,7 +4,7 @@
 mod common;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -120,6 +120,200 @@ fn a_backtest_buys_the_day_after_what_it_chose_and_pays_the_fees_of_the_rules() 
         app.ask("runs_report", json!({"id": found["run_id"]}))["report"],
         found["report"]
     );
+}
+
+/// Of the same run: the first stock was bought for 99,641.00 and sold for 99,589.18, the second bought for 99,360.99
+/// and is worth 99,360.00 at the end.
+#[test]
+fn a_run_s_trades_say_what_each_stock_made() {
+    let app = App::on(&two(), "backtest-trades");
+    let run = app.ask(
+        "backtest",
+        json!({"strategy": best(), "cash": 100_000.0, "execution": free()}),
+    );
+    let ended = app.ask("runs_trades", json!({"id": run["run_id"]}));
+    let near = |value: &Value, expected: f64| assert!((number(value) - expected).abs() < 1e-9, "{value}: {expected}");
+    assert_eq!(ended["total"], 1);
+    let row = &ended["rows"][0];
+    assert_eq!(
+        json!([
+            row["code"],
+            row["name"],
+            row["bought"],
+            row["sold"],
+            row["days"],
+            row["value"]
+        ]),
+        json!(["000001.SZ", "甲", "2026-01-07", "2026-01-09", 2, null])
+    );
+    assert_eq!(
+        (&row["exit"], &row["cause"]),
+        (&json!("rebalance"), &json!("exit_rank"))
+    );
+    near(&row["invested"], 99_641.0);
+    near(&row["returned"], 99_589.18);
+    near(&row["profit"], -51.82);
+    near(&row["profit_rate"], -51.82 / 99_641.0);
+
+    let held = app.ask("runs_trades", json!({"id": run["run_id"], "held": true}));
+    let row = &held["rows"][0];
+    assert_eq!(
+        json!([
+            held["total"],
+            row["code"],
+            row["bought"],
+            row["sold"],
+            row["days"],
+            row["exit"],
+            row["cause"]
+        ]),
+        json!([1, "000002.SZ", "2026-01-09", null, 1, null, null])
+    );
+    near(&row["value"], 99_360.0);
+    near(&row["profit"], -0.99);
+    for page in [&ended, &held] {
+        assert_eq!(
+            (&page["closed"]["trades"], &page["held"]["count"]),
+            (&json!(1), &json!(1))
+        );
+        assert_eq!(
+            (&page["closed"]["losses"], &page["closed"]["mean_gain"]),
+            (&json!(1), &json!(null))
+        );
+        assert_eq!(page["by_exit"], json!([{"exit": "rebalance", "stats": page["closed"]}]));
+        near(&page["closed"]["profit"], -51.82);
+        near(&page["held"]["profit"], -0.99);
+    }
+}
+
+/// Bought on the second day and sold on the fifth, after three closes; bought again on the sixth.
+#[test]
+fn a_stock_sold_for_how_long_it_was_held_was_held_that_many_days() {
+    let close: Vec<f64> = (0..12).map(|day| 10.0 + f64::from(day) / 10.0).collect();
+    let home = Home::new(weekdays("2026-01-05", 12), vec![Stock::new("000001.SZ", "甲", &close)]);
+    let app = App::on(&home, "backtest-trades-days");
+    let strategy = json!({
+        "factors": [{"name": "price", "expr": "close"}],
+        "top_n": 1,
+        "period": "day",
+        "sell": {"max_hold_days": 3}
+    });
+    let run = app.ask("backtest", json!({"strategy": strategy}));
+    let ended = app.ask(
+        "runs_trades",
+        json!({"id": run["run_id"], "sort": "bought", "descending": false}),
+    );
+    let rows = list(&ended, "rows");
+    assert_eq!(
+        (&rows[0]["bought"], &rows[0]["sold"]),
+        (&json!("2026-01-06"), &json!("2026-01-09"))
+    );
+    assert!(rows.len() > 1);
+    for row in rows {
+        assert_eq!((&row["days"], &row["exit"]), (&json!(3), &json!("max_hold")), "{row}");
+    }
+}
+
+/// Bought on the second day, gone from the sixth on: a company that was forced to leave is worth nothing.
+#[test]
+fn a_stock_that_leaves_the_market_ends_its_trade() {
+    let close = [[10.0; 5], [f64::NAN; 5]].concat();
+    let gone = Stock {
+        left: Some(("forced", Some("2026-01-12"))),
+        ..Stock::new("000001.SZ", "甲", &close)
+    };
+    let stocks = vec![gone, Stock::new("000002.SZ", "乙", &[9.0; 10])];
+    let app = App::on(&Home::new(weekdays("2026-01-05", 10), stocks), "backtest-trades-gone");
+    let dearest = json!({"factors": [{"name": "price", "expr": "close"}], "top_n": 1, "period": "day"});
+    let run = app.ask("backtest", json!({"strategy": dearest}));
+    let ended = app.ask("runs_trades", json!({"id": run["run_id"]}));
+    let [row] = &list(&ended, "rows")[..] else {
+        panic!("{ended}");
+    };
+    assert_eq!(
+        json!([
+            row["code"],
+            row["bought"],
+            row["sold"],
+            row["days"],
+            row["exit"],
+            row["returned"]
+        ]),
+        json!(["000001.SZ", "2026-01-06", "2026-01-12", 4, "delisting", 0.0])
+    );
+    assert_eq!(number(&row["profit"]), -number(&row["invested"]));
+}
+
+/// On a made-up market: the summaries, the pages, the file and the run's equity agree.
+#[test]
+fn a_run_s_trades_add_up_to_what_it_made() {
+    let app = App::on(&market("2026-01-05", 80, 60, 7), "backtest-trades-sum");
+    let id = app.ask("backtest", json!({"strategy": ruled(), "start": "2026-02-02"}))["run_id"].clone();
+    let ask = |more: Value| {
+        let mut request = json!({"id": id, "limit": 500});
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        app.ask("runs_trades", request)
+    };
+    let (ended, held) = (ask(json!({})), ask(json!({"held": true})));
+    let profit = |rows: &[Value]| rows.iter().map(|row| number(&row["profit"])).sum::<f64>();
+    let made = profit(list(&ended, "rows")) + profit(list(&held, "rows"));
+    let shown = app.ask("runs_show", json!({"id": id}));
+    let days = list(&shown, "daily");
+    let gained = number(&days.last().unwrap()["equity"]) - number(&days[0]["cash"]);
+    assert!((made - gained).abs() < 1e-6, "{made} of {gained}");
+    let summed = number(&ended["closed"]["profit"]) + number(&ended["held"]["profit"]);
+    assert!((summed - gained).abs() < 1e-6, "{summed} of {gained}");
+
+    let exits = list(&ended, "by_exit");
+    assert!(exits.len() > 1, "{exits:?}");
+    for exit in exits {
+        let of = ask(json!({"exit": exit["exit"]}));
+        assert_eq!(
+            (&of["total"], &of["closed"]),
+            (&exit["stats"]["trades"], &ended["closed"])
+        );
+        assert!(list(&of, "rows").iter().all(|row| row["exit"] == exit["exit"]));
+    }
+    for sort in ["days", "invested", "profit", "profit_rate"] {
+        let sorted = ask(json!({"sort": sort}));
+        assert!(
+            list(&sorted, "rows").is_sorted_by(|a, b| number(&a[sort]) >= number(&b[sort])),
+            "{sort}"
+        );
+    }
+    let second = ask(json!({"offset": 3, "limit": 2}));
+    assert_eq!(list(&second, "rows")[..], list(&ended, "rows")[3..5]);
+
+    let file = app.ask("runs_table_export", json!({"id": id, "table": "trades"}));
+    let text = std::fs::read_to_string(file["path"].as_str().unwrap()).unwrap();
+    let lines: Vec<Vec<&str>> = text
+        .trim_end()
+        .lines()
+        .skip(1)
+        .map(|line| line.split(',').collect())
+        .collect();
+    let oldest = ask(json!({"descending": false}));
+    let rows = list(&oldest, "rows").iter().chain(list(&held, "rows"));
+    assert_eq!(lines.len(), list(&ended, "rows").len() + list(&held, "rows").len());
+    for (line, row) in lines.iter().zip(rows) {
+        assert_eq!(
+            line[0],
+            if row["sold"].is_null() {
+                "还持有"
+            } else {
+                "已清仓"
+            }
+        );
+        assert_eq!(
+            (line[1], line[3]),
+            (row["code"].as_str().unwrap(), row["bought"].as_str().unwrap())
+        );
+        assert_eq!(line[9].parse::<f64>().unwrap(), number(&row["profit"]));
+        assert_eq!(line[11].is_empty(), row["cause"].is_null(), "{line:?}");
+    }
 }
 
 /// Bought in halves by two factors, with sell rules: what must be of any run, and of the same one asked for again.
@@ -476,11 +670,11 @@ fn a_backtest_and_the_same_again_run_as_jobs() {
     let app = with_jobs(app, "backtest-job-queue");
     let unused = app.0.home.as_ref().unwrap().join(wq_store::relocate::MARK);
     std::fs::write(&unused, "{}").unwrap();
-    let (heard, cancels) = (Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicBool::new(false)));
+    let (heard, cancels) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new("")));
     let (hears, stops, context) = (heard.clone(), cancels.clone(), app.0.clone());
     events::listen(Box::new(move |job| {
         hears.lock().unwrap().push(job.clone());
-        if job.stage == "signals" && stops.load(Ordering::Relaxed) {
+        if job.stage == *stops.lock().unwrap() {
             call(&context, "jobs_cancel", &json!({"id": job.id}));
         }
     }));
@@ -495,17 +689,26 @@ fn a_backtest_and_the_same_again_run_as_jobs() {
         true,
         "{again}"
     );
-    for job in [&backtest, &again] {
+    for (job, last) in [(&backtest, "run_save"), (&again, "run_compare")] {
         let own = heard_to_the_end(&heard, &job["id"]);
         let mut stages: Vec<&str> = own.iter().map(|job| job.stage.as_str()).collect();
         stages.dedup();
-        assert_eq!(stages, ["queued", "start", "signals", "backtest", "done"]);
+        assert_eq!(stages, ["queued", "start", "signals", "backtest", last, "done"]);
         assert!(own.is_sorted_by_key(|job| job.fraction), "{own:?}");
     }
     let kept = std::fs::read(app.run_file(&run["id"])).unwrap();
-    cancels.store(true, Ordering::Relaxed);
+    *cancels.lock().unwrap() = "signals";
     assert_eq!(finished(&app, "runs_rerun", run.clone())["state"], "cancelled");
+    *cancels.lock().unwrap() = "run_save";
+    let other = json!({"strategy": ruled(), "cash": 50_000.0});
+    assert_eq!(finished(&app, "backtest", other)["state"], "cancelled");
     events::stop_listening();
+    let listed = app.ask("runs_list", json!({}));
+    let runs: Vec<_> = list(&listed, "rows")
+        .iter()
+        .map(|run| (&run["id"], &run["cash"]))
+        .collect();
+    assert_eq!(runs, [(&run["id"], &json!(1_000_000.0))]);
     assert_eq!(std::fs::read(app.run_file(&run["id"])).unwrap(), kept);
 }
 

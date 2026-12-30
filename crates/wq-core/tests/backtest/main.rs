@@ -7,6 +7,7 @@ mod common;
 mod choices;
 mod decisions;
 mod rules;
+mod timing;
 mod told;
 mod whole;
 
@@ -14,7 +15,9 @@ use wq_core::account::{Execution, Market};
 use wq_core::backtest::Backtest;
 use wq_core::backtest::engine::{Inputs, Outcome, RunError, run};
 use wq_core::expr::Expr;
-use wq_core::strategy::{Condition, Evaluated, Factor, Int, Section, Sourced, Strategy, cross_section};
+use wq_core::strategy::{
+    Condition, Evaluated, Factor, Int, MarketCondition, Section, Sourced, Strategy, Verdict, cross_section,
+};
 use wq_kernels::ndarray::Array2;
 use wq_store::date::{iso, parse_iso};
 
@@ -69,6 +72,16 @@ fn condition(name: &str) -> Option<Condition> {
     })
 }
 
+/// A market condition; what it says is given apart.
+fn market_condition(otherwise: &'static str) -> Option<MarketCondition> {
+    Some(MarketCondition {
+        index: "000300.SH",
+        expr: Sourced::plain(Expr::field("limit_up").unwrap()),
+        otherwise,
+        enabled: true,
+    })
+}
+
 /// The section of decision rows with the factor's value of each stock, NaN for one without a score.
 fn section<const N: usize>(strategy: &Strategy, traded: Array2<bool>, rows: &[(usize, [f64; N])]) -> Section {
     let shape = (rows.len(), N);
@@ -110,7 +123,19 @@ fn play<const N: usize>(
     strategy: &Strategy,
     cash: f64,
     rows: &[(usize, [f64; N])],
+    formulas: [Formula<'_, N>; 2],
+) -> Result<Outcome, RunError> {
+    play_when(grids, strategy, cash, rows, formulas, None)
+}
+
+/// [`play`] with what the market condition says at each close.
+fn play_when<const N: usize>(
+    grids: &Grids,
+    strategy: &Strategy,
+    cash: f64,
+    rows: &[(usize, [f64; N])],
     [sell, keep]: [Formula<'_, N>; 2],
+    verdicts: Option<&[Verdict]>,
 ) -> Result<Outcome, RunError> {
     let market = grids.market();
     let section = section(strategy, traded(&market, rows), rows);
@@ -124,6 +149,7 @@ fn play<const N: usize>(
         section: &section,
         sell: sell.as_ref(),
         keep: keep.as_ref(),
+        verdicts,
     };
     run(&inputs, &mut |_| true)
 }

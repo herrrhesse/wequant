@@ -45,6 +45,13 @@ pub const WARNINGS: &[Warning] = &[
         None,
     ),
     (
+        "turnover_unknown",
+        "换手率缺失",
+        "决策日有成交的股票里只有 {known_share:.1%} 有换手率。没有的不算 0：用到换手率的条件不成立，也不能按它打分",
+        &[],
+        None,
+    ),
+    (
         "st_band_fills",
         "按 ST 涨跌幅成交",
         "不知道是否 ST 的股票里，有 {buys} 笔买入按 ST 涨停价、{sells} 笔卖出按 ST 跌停价成交",
@@ -55,6 +62,55 @@ pub const WARNINGS: &[Warning] = &[
         "stale_holdings",
         "持有停牌过久的股票",
         "{codes} 只股票在最后一根 K 线之后又持有了 {stale_days} 个交易日以上，按最后收盘价估值：最多时占权益 {worst_share:.1%}（{worst_day}），最后一天 {day} 占 {share:.1%}",
+        &[],
+        None,
+    ),
+    (
+        "market_no_bar",
+        "大盘条件缺指数日线",
+        "大盘条件有 {days} 天算不出来（{first} 到 {last}）：{name}那天没有日线。算不出来的时候不买，也不因为它卖出",
+        &[],
+        None,
+    ),
+    (
+        "market_too_few_bars",
+        "大盘条件需要更早的日线",
+        "大盘条件有 {days} 天算不出来（{first} 到 {last}）：公式要用到更早的{name}日线，数据里还不够多。算不出来的时候不买，也不因为它卖出",
+        &[],
+        None,
+    ),
+    (
+        "market_no_value",
+        "大盘条件没有值",
+        "大盘条件有 {days} 天算不出来（{first} 到 {last}）：{name}有日线，但公式没有结果，例如除以了 0。算不出来的时候不买，也不因为它卖出",
+        &[],
+        None,
+    ),
+    (
+        "market_never_met",
+        "大盘条件从没满足",
+        "{days} 个调仓日的收盘，{name}都不满足大盘条件或者算不出来，所以一只股票也没有买",
+        &[],
+        None,
+    ),
+    (
+        "market_day_no_bar",
+        "大盘条件缺当天的指数日线",
+        "数据里没有{name} {day} 的日线，大盘条件算不出来，所以不买。指数的日线有时比个股晚到，再更新一次数据就会补上",
+        &[],
+        None,
+    ),
+    (
+        "market_day_too_few_bars",
+        "大盘条件需要更早的日线",
+        "大盘条件的公式要用到更早的{name}日线，到 {day} 为止数据里还不够多，算不出来，所以不买",
+        &[],
+        None,
+    ),
+    (
+        "market_day_no_value",
+        "大盘条件没有值",
+        "{name} {day} 有日线，但大盘条件的公式没有结果，例如除以了 0，所以不买",
         &[],
         None,
     ),
@@ -233,12 +289,12 @@ pub const ISSUE_KIND_TEXT: &[Entry] = &[
     (
         "own_row_dropped",
         "自备数据的行没有导入",
-        "自备数据里这一行的数字读不出来，或者和前面一行的代码、日期重复，没有导入",
+        "自备数据里这一行有数字读不出来，或者价格不大于 0，没有导入",
     ),
     (
         "own_price_order",
         "自备数据价格不合理",
-        "自备数据里这根 K 线的开高低收对不上（有价格不大于 0，或最高价低于其他价格、最低价高于其他价格），按原样导入",
+        "自备数据里这根 K 线的开高低收对不上（最高价低于其他价格，或者最低价高于其他价格），按原样导入",
     ),
     (
         "off_scale",
@@ -478,12 +534,17 @@ pub const APP_ISSUE_KIND_TEXT: &[Entry] = &[
         "换手率读不出来",
         "BaoStock 这一行的换手率读不出来，换手率留空，这根 K 线照常导入",
     ),
+    (
+        "own_not_joined",
+        "自备数据没有接上新数据",
+        "导入的这只股票没有接着更新，停在导入的最后一天：它没有复权因子，或者 BaoStock 没有它（比如北京的股票），或者 BaoStock 的前收盘价和导入的最后一个收盘价对不上。回测里按停牌算，不当成退市",
+    ),
 ];
 
 pub const ISSUE_ACTION_TEXT: &[Entry] = &[
     (
         "row_dropped",
-        "删除该行",
+        "没有采用这行",
         "这行数据没有进库；除非状态表说停牌，这天按缺数据处理",
     ),
     ("security_removed", "删除该代码", "这个代码从证券表删除"),
@@ -524,6 +585,11 @@ pub const ISSUE_ACTION_TEXT: &[Entry] = &[
 
 /// What the App's merge does.
 pub const APP_ISSUE_ACTION_TEXT: &[Entry] = &[
+    (
+        "not_joined",
+        "没有接着更新",
+        "这只股票已有的数据不变，以后的更新不再加它",
+    ),
     (
         "value_dropped",
         "该值留空",
@@ -672,7 +738,11 @@ pub const DELISTING_TREATMENTS: &[Entry] = &[
 pub const DELISTING_KINDS: &[Entry] = &[
     ("forced", "强制退市", "名称带“退”或最后收盘价低于 1 元"),
     ("merger", "吸收合并或私有化", "有官方退市日和名称，不是强制退市"),
-    ("suspension", "长期停牌", "官方日期显示仍然上市"),
+    (
+        "suspension",
+        "长期停牌",
+        "官方日期显示仍然上市，或者是导入以后没有接上新数据的股票",
+    ),
     ("unknown", "原因不明", "数据里看不出退市原因"),
 ];
 
@@ -702,6 +772,11 @@ pub const ERROR_CODES: &[Entry] = &[
         "这个文件不是 WeQuant 导出的回测、数据版本或策略文件，或者内容被改过",
     ),
     ("bad_ref", "引用无效", "引用的名称或编号不存在"),
+    (
+        "cannot_vary",
+        "不能试这个数字",
+        "这一项不能用来试几组：只能选策略和成交设置里直接填的数字，公式里面的数字不行",
+    ),
     (
         "code_has_errors",
         "策略代码有错",
@@ -760,6 +835,11 @@ pub const ERROR_CODES: &[Entry] = &[
         "这个地址上没有操作，操作是 POST /api/<操作名>",
     ),
     ("no_file", "没有这个文件", "要导入的文件不存在"),
+    (
+        "own_data",
+        "自己导入的数据做不了",
+        "数据是自己导入的，里面没有这一步要用的东西；数据没有改动",
+    ),
     (
         "no_stock_basic",
         "没有股票基础信息",
@@ -839,7 +919,6 @@ pub const ERROR_CODES: &[Entry] = &[
     ("not_a_decision_day", "不是决策日", "这一天不是这次运行的决策日或成交日"),
     ("not_a_form", "不是表达式", "不是合法的表达式写法"),
     ("not_a_trading_day", "不是交易日", "这一天不是交易日"),
-    ("not_available", "暂不可用", "这个指标暂时还没有数据"),
     ("not_json", "不是 JSON", "内容不是合法的 JSON"),
     ("not_utf8", "不是 UTF-8 文字", "文件不是 UTF-8 编码的文字"),
     ("out_of_range", "超出范围", "数值超出允许的范围"),
@@ -876,6 +955,11 @@ pub const ERROR_CODES: &[Entry] = &[
         "run_outdated",
         "计算规则改过了",
         "这次回测以后，计算规则改过了，重新计算会得到别的结果",
+    ),
+    (
+        "too_many_sets",
+        "组数太多",
+        "一次最多试 30 组，两个数字就是两两组合：请少填几个值",
     ),
     ("too_many_strategies", "策略太多", "一个文件最多 500 个策略，没有导入"),
     ("too_deep", "嵌套太深", "表达式嵌套层数太多"),
@@ -1005,7 +1089,20 @@ pub const ORDER_CAUSES: &[Entry] = &[
         "持满卖出：到 {first} 已持有 {days} 个交易日（上限 {limit} 天）",
     ),
     ("sell_formula", "卖出公式", "卖出公式：{name}（{period}，{first} 成立）"),
+    ("market", "大盘条件", "大盘条件：{index}在 {first} 收盘不满足，全部卖出"),
     ("unrecorded", "未记录", "这笔订单没有可对应的决策记录，原因未记录"),
+];
+
+pub const TRADE_EXITS: &[Entry] = &[
+    ("rebalance", "调仓", "调仓时不再入选，全部卖出"),
+    ("stop_loss", "止损", "止损规则卖出"),
+    ("take_profit", "止盈", "止盈规则卖出"),
+    ("trailing_stop", "移动止损", "移动止损规则卖出"),
+    ("max_hold", "持满卖出", "持有满最长天数卖出"),
+    ("sell_formula", "卖出公式", "卖出公式成立后卖出"),
+    ("market", "大盘条件", "大盘条件不满足，全部卖出"),
+    ("delisting", "退市处理", "按退市规则处理"),
+    ("unrecorded", "未记录", "没有可对应的决策记录，原因未记录"),
 ];
 
 pub const FORMULA_WARNINGS: &[Entry] = &[
@@ -1054,6 +1151,19 @@ pub const SELL_MODES: &[Entry] = &[
     ),
 ];
 
+pub const MARKET_ACTIONS: &[Entry] = &[
+    (
+        "no_buys",
+        "不买新的",
+        "调仓日收盘不满足就不买，手里的照常：该卖的卖，不加仓",
+    ),
+    (
+        "sell_all",
+        "全部卖出",
+        "每天收盘都看，不满足就在下一个交易日把手里的全部卖出；重新满足以后，到下一个调仓日再买",
+    ),
+];
+
 pub const SELL_RULES: &[Entry] = &[
     ("stop_loss", "止损", "收盘价（后复权）较持仓成本下跌到这个比例就卖"),
     ("take_profit", "止盈", "收盘价（后复权）较持仓成本上涨到这个比例就卖"),
@@ -1085,6 +1195,11 @@ pub const DAY_SOURCES: &[Entry] = &[
 
 pub const JOB_KINDS: &[Entry] = &[
     ("backtest", "回测", "按策略回测一段区间，结果存进运行记录"),
+    (
+        "backtest_sweep",
+        "试几组参数",
+        "把策略里的一两个数字换成几个值，各回测一次来比较；不会存成记录",
+    ),
     (
         "runs_rerun",
         "重跑核对",
@@ -1124,6 +1239,9 @@ pub const JOB_STAGES: &[Entry] = &[
         "回测中",
         "正在回测 {day}：第 {done}/{total} 个交易日，总资产 {equity:,.2f} 元",
     ),
+    ("sweep", "逐组回测", "正在回测第 {n} 组，共 {total} 组"),
+    ("run_save", "保存结果", "正在保存结果"),
+    ("run_compare", "比较结果", "正在和原来的结果比较"),
     ("giving_way", "先做别的任务", "先{first}，做完接着{what}"),
     ("cancelling", "取消中", "正在取消，没做完的部分不会保存"),
     ("done", "已完成", "已完成"),
@@ -1222,19 +1340,38 @@ pub const OWN_RULES: &[Entry] = &[
     (
         "missing_columns",
         "缺少必需的列",
-        "没有日线文件，或者缺少代码、日期、开高低收、成交量、成交额中的某一列",
+        "日线文件要有这几列：代码、日期、开高低收、成交量、成交额；缺了就不能导入",
     ),
-    ("unreadable", "读不出来的行", "代码、日期或数字读不出来，这些行不会导入"),
+    (
+        "unreadable",
+        "读不出来的行",
+        "代码、日期或数字读不出来，或者价格不大于 0，这些行不会导入",
+    ),
+    (
+        "not_a_stock",
+        "不是 A 股的行",
+        "这些代码是指数、基金或 B 股，不是 A 股股票，这些行不会导入",
+    ),
     ("duplicate", "重复的行", "和前面一行的代码、日期相同，只导入前一行"),
     (
         "price_order",
         "价格不合理",
-        "开高低收对不上（有价格不大于 0，或最高价低于其他价格、最低价高于其他价格），按原样导入并标记",
+        "开高低收对不上（最高价低于其他价格，或者最低价高于其他价格），按原样导入并标记",
     ),
     (
-        "no_list_date",
-        "缺上市日期",
-        "这些股票没有上市日期，上市天数会从它们的第一根 K 线算起",
+        "price_decimals",
+        "价格多于两位小数",
+        "A 股的价格最多两位小数，多出来的多半是复权价。导入要用不复权的价格，用复权价时涨跌停、手续费和股数都会算错；这些行会导入，价格保留到三位小数",
+    ),
+    (
+        "average_price",
+        "成交均价不对",
+        "成交额除以成交量，不在当天最低价和最高价之间：可能是单位不对（成交量用股，成交额用元），也可能用了复权价。按原样导入",
+    ),
+    (
+        "factor_gap",
+        "复权因子空着",
+        "这些行没有复权因子，按这只股票前一行的因子算；最前面的几行空着时，用它后面的第一个因子",
     ),
 ];
 
@@ -1508,6 +1645,19 @@ pub const STRATEGY_FIELDS: &[Entry] = &[
         "冷却期",
         "卖出后这么多个交易日内不再买回，0 就是不冷却",
     ),
+    ("market", "大盘条件", "看一个指数，满足才买；不写就是不看大盘"),
+    ("market.index", "指数", "看哪个指数，数据里要有它的日线"),
+    (
+        "market.expr",
+        "条件",
+        "写在这个指数的日线上的公式，C 是指数的收盘点位，结果要是成立或不成立",
+    ),
+    (
+        "market.otherwise",
+        "不满足时",
+        "no_buys：调仓日不买新的，手里的照常；sell_all：每天都看，不满足就在下一个交易日全部卖出",
+    ),
+    ("market.enabled", "启用", "false 时大盘条件保留，但不起作用"),
     ("<formula>.text", "公式文字", "通达信写法的公式，多行时换行写成 \\n"),
     (
         "<formula>.period",
@@ -1964,6 +2114,7 @@ pub fn labels(_: LabelsRequest, _: &Context) -> Answer<Labels> {
         job_stages: templates(JOB_STAGES),
         update_statuses: templates(UPDATE_STATUSES),
         order_causes: templates(ORDER_CAUSES),
+        trade_exits: labelled(TRADE_EXITS),
         day_sources: labelled(DAY_SOURCES),
         scopes,
         pool_items: labelled(POOL_ITEMS),
@@ -1976,6 +2127,7 @@ pub fn labels(_: LabelsRequest, _: &Context) -> Answer<Labels> {
         formula_categories: labelled(FORMULA_CATEGORIES),
         sell_modes: labelled(SELL_MODES),
         sell_rules: labelled(SELL_RULES),
+        market_actions: labelled(MARKET_ACTIONS),
         code_issues: templates(CODE_ISSUES),
         strategy_fields: labelled(STRATEGY_FIELDS),
         code_layers: labelled(CODE_LAYERS),

@@ -7,6 +7,7 @@ pub mod causes;
 pub mod engine;
 pub mod play;
 pub mod result;
+pub mod trades;
 pub mod versions;
 pub mod warnings;
 
@@ -25,6 +26,8 @@ use crate::strategy::{FormError, Strategy};
 
 pub const ANOMALY_MODES: &[&str] = &["flag", "exclude_day"];
 pub const BENCHMARK: &str = "000300.SH";
+/// The starting cash of a backtest that names none, in yuan.
+pub const CASH: f64 = 1_000_000.0;
 
 /// How a run reads anomalous data: flag uses every value and reports what it used; exclude_day reads the days of
 /// error-level anomalies, and of suspicious ones too when exclude_suspicious, as missing data.
@@ -141,10 +144,20 @@ impl Backtest {
             .map_err(|raised| raised.into_form_error())
     }
 
+    /// The starting cash of the backtest a record says was run, which leaves the default out.
+    pub fn cash_as_run(form: &Value) -> Option<f64> {
+        match form.get("cash") {
+            None => Some(CASH),
+            Some(Value::Float(cash)) => Some(*cash),
+            Some(Value::Int(cash)) => Some(*cash as f64),
+            Some(_) => None,
+        }
+    }
+
     /// Its canonical form: defaults left out, but execution, metrics and data always in full.
     pub fn form(&self) -> Value {
-        #[allow(clippy::float_cmp)] // the default is exactly 1e6
-        let cash = self.cash == 1_000_000.0;
+        #[allow(clippy::float_cmp)] // a default is the very number
+        let cash = self.cash == CASH;
         let day = |d: Option<Date>| option(d.map(|d| text(&d.iso())));
         Fields::default()
             .put("strategy", self.strategy.form())
@@ -241,7 +254,7 @@ impl BacktestForm {
             strategy: self.strategy.expect("a required field"),
             start: self.start.flatten(),
             end: self.end.flatten(),
-            cash: self.cash.unwrap_or(1_000_000.0),
+            cash: self.cash.unwrap_or(CASH),
             execution: self.execution.unwrap_or_default(),
             benchmark: self.benchmark.unwrap_or_else(|| Some(BENCHMARK.into())),
             metrics: self.metrics.unwrap_or_default(),

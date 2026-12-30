@@ -1,3 +1,5 @@
+import { cnDate, weekday } from "../../text";
+
 export const tt = {
   custom: "自定义",
   customLabel: "自定义今日页",
@@ -7,7 +9,7 @@ export const tt = {
   allHidden: "今日页的几块都已隐藏。点数据状态条右侧的“自定义”选择要显示的内容。",
   follow: {
     title: "我关注的策略",
-    lead: (d: string, wd: string) => `${d}（${wd}）收盘后的入选名单 · 在策略页打开“在今日显示”即可加到这里`,
+    lead: (d: string, wd: string) => `按${d}（${wd}）收盘算 · 在策略页打开“在今日显示”即可加到这里`,
     empty: "还没有关注的策略。在策略页把一个策略设为“在今日显示”，这里就会列出它每天选出的股票。",
     goStrategy: "去策略页",
     counts: (t: number, b: number) => `入选 ${t} · 备选 ${b}`,
@@ -16,6 +18,30 @@ export const tt = {
     score: "综合分",
     role: "角色",
     open: "看完整选股结果 ›",
+    picked: "入选名单",
+    nobody: "这天没有股票入选。",
+    forReference: "不是调仓日，这份名单只供参考",
+    old: (d: string, wd: string) => `本地数据只到${d}（${wd}），下面的清单和名单都按这天的收盘算，不是最新的。`,
+  },
+  plan: {
+    title: (next: string | null) => (next ? `${cnDate(next)}（${weekday(next)}）要做什么` : "下一个交易日要做什么"),
+    simulated: "按模拟持仓",
+    counting: "正在算要买卖哪些…",
+    day: "调仓日",
+    noDay: "不是调仓日",
+    dayTip: (d: string) => `${cnDate(d)}是调仓日：按这天收盘后的入选名单，下一个交易日买卖`,
+    noDayTip: (d: string) => `${cnDate(d)}不是调仓日：下一个交易日只卖触发了卖出规则的，不买`,
+    sum: (sells: number, buys: number) => [sells && `卖出 ${sells} 只`, buys && `买入 ${buys} 只`].filter(Boolean).join("，"),
+    nothing: "不用买卖",
+    empty: "，现在没有持仓",
+    sell: "卖出",
+    buy: "买入",
+    keep: "继续持有",
+    keeps: (n: number) => `继续持有 ${n} 只`,
+    weight: (w: string) => `目标仓位 ${w}`,
+    band: "继续持有的，仓位偏离目标超过阈值时会调回。",
+    more: (n: number) => `再看 ${n} 只`,
+    less: "收起",
   },
   runs: {
     title: "最近的回测",

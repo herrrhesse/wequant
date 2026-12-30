@@ -59,6 +59,7 @@ fn a_band_sells_down_to_the_goal_at_today_s_price() {
             weights: vec![weight],
             priority: vec![1.0],
             backups: vec![],
+            sells_only: false,
         };
         let calls = trade_target(&mut account, &target, Some(band)).unwrap();
         assert_eq!(
@@ -86,6 +87,7 @@ fn a_run_tells_how_far_it_is_and_stops_when_told_to() {
         section: &section,
         sell: None,
         keep: None,
+        verdicts: None,
     };
     let mut told: Vec<Progress> = Vec::new();
     let mut until = |days: usize| {

@@ -76,6 +76,11 @@ impl Plan {
         self.record[name] = value;
     }
 
+    /// How many data_issues rows the version has.
+    pub fn issues(&self) -> usize {
+        self.issues.len()
+    }
+
     /// How many bars of each index base has not.
     pub fn index_bars_added(&self, base: &Store) -> Result<BTreeMap<String, usize>> {
         let before = indexes::stored(base)?;

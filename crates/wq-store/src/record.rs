@@ -5,7 +5,7 @@
 //! ```text
 //! offset size  field
 //!  0      8    magic "WQRUN\0\0\0"
-//!  8      2    u16 record format (1)
+//!  8      2    u16 record format (record_format)
 //! 10      6    zero
 //! 16      8    u64 parts
 //! 24      8    u64 bytes of the file
@@ -26,13 +26,22 @@ use crate::header::{ColumnInfo, Header, align8, table_directory};
 
 /// The folder of a data directory that has the records.
 pub const RUNS: &str = "runs";
-/// The record format this version writes. It goes on reading every older one: a record is never made again.
-pub const RECORD_FORMAT: u16 = 1;
+/// The newest record format. This version goes on reading every older one: a record is never made again.
+pub const RECORD_FORMAT: u16 = 2;
+/// The parts that format 1 does not have, with the first format that does.
+const SINCE: [(&str, u16); 1] = [("market", 2)];
 
 const MAGIC: [u8; 8] = *b"WQRUN\0\0\0";
 /// The header, and each entry of the directory.
 const ENTRY: usize = 64;
 const NAME: usize = 16;
+
+/// The format of a record with these parts: the oldest that has them, so that older programs read what they can.
+pub fn record_format<'p>(parts: impl IntoIterator<Item = &'p str>) -> u16 {
+    let since = |part: &str| SINCE.iter().find(|(name, _)| *name == part);
+    let formats = parts.into_iter().filter_map(since).map(|(_, format)| *format);
+    formats.max().unwrap_or(1)
+}
 
 /// The bytes of a record file with these parts, in this order.
 pub fn record_bytes(parts: &[(&str, Vec<u8>)]) -> Result<Vec<u8>> {
@@ -53,7 +62,8 @@ pub fn record_bytes(parts: &[(&str, Vec<u8>)]) -> Result<Vec<u8>> {
     }
     let mut out = Vec::with_capacity(end as usize);
     out.extend_from_slice(&MAGIC);
-    out.extend_from_slice(&RECORD_FORMAT.to_le_bytes());
+    let format = record_format(parts.iter().map(|(name, _)| *name));
+    out.extend_from_slice(&format.to_le_bytes());
     out.extend_from_slice(&[0; 6]);
     out.extend_from_slice(&(parts.len() as u64).to_le_bytes());
     out.extend_from_slice(&end.to_le_bytes());
@@ -129,7 +139,7 @@ impl RecordFile {
             return Err(damaged("is no backtest record".into()));
         }
         let format = u16::from_le_bytes([head[8], head[9]]);
-        if format != RECORD_FORMAT {
+        if !(1..=RECORD_FORMAT).contains(&format) {
             return Err(Error::OtherFormat {
                 path: path.to_path_buf(),
                 what: "backtest record",
@@ -337,14 +347,20 @@ mod tests {
     #[test]
     fn a_record_of_a_newer_wequant_is_told_from_a_damaged_one() {
         let (dir, mut record) = (TempDir::new("record"), some_record());
-        record[8] = 2;
+        record[8..10].copy_from_slice(&(RECORD_FORMAT + 1).to_le_bytes());
         let path = dir.path().join("a.wqrun");
         fs::write(&path, record).unwrap();
         let found = RecordFile::open(&path).map(|file| file.bytes());
-        assert!(
-            matches!(found, Err(Error::OtherFormat { found: 2, reads: 1, .. })),
-            "{found:?}"
-        );
+        assert!(matches!(found, Err(Error::OtherFormat { .. })), "{found:?}");
+    }
+
+    /// The formats of docs/app-format.md: programs from before the market condition read every other record.
+    #[test]
+    fn a_record_is_of_the_oldest_format_that_has_its_parts() {
+        let format = |parts: &[(&str, Vec<u8>)]| record_bytes(parts).unwrap()[8];
+        let run = ("run.json", b"{}".to_vec());
+        assert_eq!(format(&[run.clone(), ("exits", vec![])]), 1);
+        assert_eq!(format(&[run, ("market", vec![])]), 2);
     }
 
     #[test]

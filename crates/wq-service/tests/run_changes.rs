@@ -147,7 +147,7 @@ fn a_file_that_is_no_whole_record_is_not_imported() {
     let last = table.len() - 100;
     table[last] ^= 1;
     let mut newer = record.clone();
-    newer[8] = 2;
+    newer[8] = u8::MAX;
     let of_another_id = with_part(&whole, "run.json", |run| run.replacen("\"top_n\":", "\"top_n\":1", 1));
     let without_days = with_tables(&whole, |found| {
         found.ledger.daily.clear();
@@ -393,7 +393,7 @@ fn an_import_never_replaces_a_run_that_is_here() {
     let (mut damaged, mut newer) = (there.clone(), there);
     let last = damaged.len() - 100;
     damaged[last] ^= 1; // in a table: the list does not know of it
-    newer[8] = 2;
+    newer[8] = u8::MAX;
     for (bytes, code) in [(damaged, "bad_file"), (newer, "saved_by_newer")] {
         fs::write(&known.path, &bytes).unwrap();
         let answer = import(&known.home, &file);
@@ -418,7 +418,7 @@ fn an_import_never_replaces_a_run_that_is_here() {
 fn a_run_that_does_not_read_is_pinned_and_deleted_as_any_other() {
     let known = known("runs-delete-unread");
     let whole = fs::read(&known.path).unwrap();
-    for (at, byte) in [(8, 2), (80, 0xff)] {
+    for (at, byte) in [(8, 0xff), (80, 0xff)] {
         let mut bytes = whole.clone();
         bytes[at] = byte;
         fs::write(&known.path, &bytes).unwrap();

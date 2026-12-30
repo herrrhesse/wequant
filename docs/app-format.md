@@ -46,7 +46,7 @@ strategies/ 和 pools/ 是用户文件，不属于任何版本，清理和校验
   - 更新版本的 WeQuant 保存的不算损坏，更新以后就能看，读它时报 saved_by_newer，不能覆盖它，也不能叫用户去删。有两种：
     - meta.json 的 format 是大于 1 的整数：整个策略都不打开，不出现在 saved_as 里，strategy_list 把它放进 unreadable；它的版本文件是什么意思也不知道，所以旧的版本也不打开。
     - 某一版的 strategy_version 比这个程序的 STRATEGY_VERSION 大，里面又有它不认识的内容（或者哈希对不上）：只拦这一版，其他版本照常打开。读策略时不带版本号就是读最新的一版，它打不开就拒绝，不改用旧的一版。保存会在它后面加一版，它的文件和它在 meta.json 里的那一项不变。一版都打不开时，和上一种一样处理。
-    - 旧程序只能靠号码认出来。所以策略能写的内容（字段、取值、默认值、表达式和公式的名字）一有变化，STRATEGY_VERSION 就要加 1；所有策略的文件排法都变了，就把 meta.json 的 format 加 1。不加的话，旧程序会说是用户写错了。`crates/wq-service/tests/strategy_words.txt` 是现在的清单，它变了而号码没有变，测试就失败。
+    - 旧程序只能靠号码认出来。所以策略能写的内容（字段、取值、默认值、表达式和公式的名字）一有变化，STRATEGY_VERSION 就要加 1，用到新内容的策略存这个新号（`Strategy::version`），没用到的照旧存原来的号，旧程序还能打开；已有内容的含义变了，才把 STRATEGY_MEANING 也加到同一个号，这时所有回测都算旧算法算的；所有策略的文件排法都变了，就把 meta.json 的 format 加 1。不加的话，旧程序会说是用户写错了。`crates/wq-service/tests/strategy_words.txt` 是现在的清单，它变了而号码没有变，测试就失败。
   - 读不出来的版本文件（不是 UTF-8 的 JSON、有 NaN 或孤立代理字符、超过 500 层、文件名里的数字超出 i64）：请求的正是这一版时报 hash_mismatch；meta.json 没列出的，这一版当作没有，saved_as 里也没有，读这个策略时给 version_unreadable 提示，列出读不出来的版本号。
   - 版本文件一个都读不出来的策略（按代码写的版本，原文读不出来也算），不管 meta.json 读不读得出来：strategy_list 把它放进 unreadable，不放进 rows，saved_as 里没有它，直接读它时报 hash_mismatch，列出读不出来的版本号。只要有一版读得出来，它就留在 rows 里。文件夹和文件都还在，所以不报“没有这个策略”。
   - 保存和归档时，读不出来的 meta.json 先改名成 meta.damaged-1.json（已有就用 2、3……），再写重建的；读不出来的版本文件内容不动，编号也不再用。
@@ -105,7 +105,7 @@ strategies/ 和 pools/ 是用户文件，不属于任何版本，清理和校验
 
 有行情的格子：close 有值，open、high、low、volume 也一定有值，status 为 1，limit_state 不为 0。没有行情的格子：这些价格和成交量都是无值，amount、turn 是 NaN，preclose 无值。preclose 有值的格子 preclose_source 是 0 到 3，无值的格子是 -1；推算的昨收（1 到 3）一定是整分。校验器逐格检查这几条。
 
-以上字段是 Python panel（`wequant/panel`）实际读到的全部逐格数据：`Panel.raw` 的 7 个字段、`status` 及其派生的掩码、`st` 和 `st_known`、`list_days`、`delisting`、涨跌停价（由 `load_limits` 得来），再加 panel 还没用但计划要求的 `turn` 和 `tradestatus`。bars 表里的 `source` 和 bars 自带的 `tradestatus`、`is_st` 不存：panel 不读它们，涨跌停在提交时已经用它们算完。`preclose_derived` 细化成 `preclose_source` 存下来：panel 不读它，但检查只看来源值，数据页要汇总哪些昨收是推算的。
+以上字段是 Python panel（`wequant/panel`）实际读到的全部逐格数据：`Panel.raw` 的 7 个字段、`status` 及其派生的掩码、`st` 和 `st_known`、`list_days`、`delisting`、涨跌停价（由 `load_limits` 得来），再加只有 App 的策略能用的 `turn` 和 panel 还没用的 `tradestatus`。bars 表里的 `source` 和 bars 自带的 `tradestatus`、`is_st` 不存：panel 不读它们，涨跌停在提交时已经用它们算完。`preclose_derived` 细化成 `preclose_source` 存下来：panel 不读它，但检查只看来源值，数据页要汇总哪些昨收是推算的。
 
 ### 昨收的来源
 
@@ -233,6 +233,24 @@ strategies/ 和 pools/ 是用户文件，不属于任何版本，清理和校验
 - **预计**用上次下载的股票名单（`raw/baostock/` 里的）算。没有名单或者读不出来时，指数的成分在版本里就有，名单里的就是那几只；沪深全部按实测的全市场只数减去库里已有的算，至少答 1 只：没有名单就说不准一只都不缺。
 - **途中的硬盘**：换版本时，上一版和新一版的数据同时在，最多会占到预计（`bytes`）的 1.4 到 1.7 倍，做完就降回来。
 
+### 导入自己的数据
+
+`data_own_import`（`wq_data::own`）把用户自己的 CSV 日线写成空文件夹的第一个版本。文件当成流来读，读三遍：认编码，检查（有哪些天、哪些股票，哪些行有问题），再把每一行放进自己的格子。
+
+- **版本的说明**：`reason.code` 是 `own_import`，`params` 是 `{"days": 天数}`；`source` 是 `{"kind": "own", "source": "own", "first": 第一天, "last": 最后一天, "own_until": 最后一天}`。`scope` 是导入的那些股票的名单。
+- **日历**是至少有一只股票有 bar 的那些天。一只股票在自己的第一根和最后一根 bar 之间缺的行，读成停牌。
+- **用户的股票**在 `meta/securities` 里 `source` 是 `own`，以后的更新不改它；`list_date`、`delist_date` 用户给了的也不改，没给的由更新补上。
+- **问题行**：没有导入的行记 `own_row_dropped`，高低价和开收价互相矛盾的记 `own_price_order`，`detail` 是 `{"file": 文件名, "line": 行号, "text": 哪里不对}`。
+- **`own_until`** 是自备数据的最后一天。以后的每个版本都带着它，不管是更新、补格、扩大范围还是重新计算。
+
+**接上 BaoStock 的新数据**（`wq_data::merge::own`）。更新时，每只自备的股票在自己的最后一根 bar 上接：
+
+- BaoStock 以后的因子都乘上同一个数：用户在那根 bar 上的因子除以 BaoStock 在同一天的因子。所以接缝前后的复权价涨跌幅，和一直用同一份因子的一样；用户那一段的 bar 和因子一个都不改。最后一根 bar 之后才有的除权（停牌期间的）记在复牌那天。
+- 不接的有四种：北京的股票（`beijing`），BaoStock 不认识的（`not_found`：股票名单里没有，新的日子里也没有行），没有复权因子的（`no_factor`），BaoStock 第一根新 bar 的昨收和用户最后的收盘价对不上的（`price`）。它们停在最后一根 bar，各记一行 `own_not_joined`，以后的更新也不再加它们。它们只是没有后面的数据，不是退市：没有退市日期的，`delisting` 的 `kind` 是 `suspension`，回测里照旧持有，按最后的收盘价算。
+- 一只都接不上时，更新停下，什么都不写：全都没有因子或者都是北京的，连接 BaoStock 之前就停。
+- 自备数据不能补历史（`data_backfill` 答 `own_data`），也不能按指数扩大范围，因为接缝以前没有成分名单；可以加沪深全部或一份名单，加进来的股票从版本第一天补起，自备的股票仍然不变。
+- 指数日线在第一次更新时补齐整段；成分名单从接缝以后才有。
+
 ### 每日更新
 
 每日更新（`wq_data::update`，操作 `data_update`）把数据补到最近一个已收盘的交易日。上海时间 18:00 以后，当天才算已收盘。次序是固定的：
@@ -333,6 +351,9 @@ strategies/ 和 pools/ 是用户文件，不属于任何版本，清理和校验
 - list_days：由上市日（list_date，未知时用 first_date）和日历决定；上市早于日历时加上下界估计（`earlier_days`）。
 - delisting：由名称里的“退”、退市日期和 `delisting.toml` 的整理期天数决定。
 - limit_state、limit_up、limit_down：由规则书（`rules.toml`）的涨跌幅、最小价位、新股规则，板块、ST、上市第几天、昨收，以及 limit_breach 作废记录决定。计划原文把“涨跌停价”列为按需计算，但它需要规则书和四张表，按计划自己的分界标准属于存盘一类，所以存厘价；按需的只是换成元以及无涨跌幅时的 ±inf。
+  - **上市第几天**从上市日期（list_date）数起，那天算第 1 天。上市日期早于日历的，中间的日子按周一到周五数；里面有假日就多数了几天，新股没有涨跌停限制的那几天会早一点结束，宁可少成交，不多成交。
+  - 没有上市日期的，或者在上市日期之前就有 bar 的，从第一根 bar 数起；它的第一根 bar 是同一交易所里最早的，就当成数据开始以前早已上市。
+  - `limits_format` 是这套算法的编号，同样的数据算出来会不一样时加 1；编号不同的版本照样能用，下一次更新时重新计算。现在是 2：1 是 Python 的算法，一律从第一根 bar 数起。
 - 每只股票的退市整理期天数（delisting_days），以及 list_days 是否只是下界（list_days_bound：上市日未知或早于算 list_days 时的日历首日），存进 `meta/securities`。list_days_bound 和 list_days 一起算：日历向前延长后两者都要重算。
 - 每只股票的退市类型（delisting），存进 `meta/securities`，见“退市类型和覆盖文件”。
 
@@ -412,7 +433,7 @@ strategies/ 和 pools/ 是用户文件，不属于任何版本，清理和校验
 `meta/securities` 每项的 `delisting`：这只股票还没离开市场时（没有退市日期，数据也一直到日历最后一天）是 null；离开了是 `{"kind", "by", "evidence", "source"}`：
 
 - `kind` 是 `forced`、`merger`、`suspension`、`unknown` 之一，`by` 是 `rule`（按规则）或 `override`（按覆盖文件）。`evidence`（依据）和 `source`（依据从哪来）只在 `by` 为 `override` 时有值。
-- 规则和 Python 的 `wequant.data.delistings.classify` 相同：覆盖文件里有这只股票就用它的类型；否则正式日期显示仍在上市的是 `suspension`；名称里有“退”或最后收盘低于面值的是 `forced`；有名称的正式退市是 `merger`；其余是 `unknown`。导出器用 Python 的 classify 算，两边逐只相同。
+- 规则和 Python 的 `wequant.data.delistings.classify` 相同：覆盖文件里有这只股票就用它的类型；否则正式日期显示仍在上市的是 `suspension`，没有退市日期、又没有接上 BaoStock 新数据的自备股票（`own_not_joined`）也是；名称里有“退”或最后收盘低于面值的是 `forced`；有名称的正式退市是 `merger`；其余是 `unknown`。导出器用 Python 的 classify 算，两边逐只相同。
 
 覆盖文件是数据目录下的 `overrides/delisting.toml`，格式和 Python 版的相同：每只股票一节，写 `kind`（`forced`、`merger`、`suspension` 之一）、`evidence` 和 `source`。它由用户维护，不属于任何版本；导出器把 Python 数据目录里的这个文件一起复制过来。
 
@@ -601,7 +622,8 @@ Python 版更新一次提交两个版本（合并，再查一遍涨跌停价）�
 | `basic_malformed` | notice | 无 | 保留已存的值，什么都没算错 |
 | `factor_unusable` | notice | adjustment | 保留已存的值，什么都没算错；如果因此漏了除权，`event_missing` 会另外记下 |
 | `code_malformed` | none | 无 | 不是沪深股票的行（代码读不出，或是 B 股、基金），不碰任何股票的格子，同 `invalid_member_code` |
-| `turn_malformed` | none | 无 | 换手率还不是回测会读的字段 |
+| `turn_malformed` | none | 无 | 换手率留空，读成没有这项数据：用到它的条件不成立，不会算错 |
+| `own_not_joined` | none | 无 | 自备的股票没有接上 BaoStock 的新数据，停在自备数据的最后一天；存下的格子都没有错。`detail` 的 `reason` 是 `beijing`、`not_found`、`no_factor` 或 `price` |
 
 wq-data 的测试保证合并能记的每一种都有级别；wq-store 的测试把这张表和 `issue_kinds::APP_ISSUE_KINDS` 逐项核对，改级别或类别要两边一起改。不认识的 kind 级别未知，按 error 级算（比如更新的 WeQuant 写的种类）。
 
@@ -758,7 +780,7 @@ wq-data 的测试保证合并能记的每一种都有级别；wq-store 的测试
 | 偏移 | 长度 | 类型 | 内容 |
 | ---: | ---: | --- | --- |
 | 0 | 8 | 字节 | 魔数 `WQRUN\0\0\0` |
-| 8 | 2 | u16 | 回测记录格式，现在是 1 |
+| 8 | 2 | u16 | 回测记录格式：有 `market` 这一部分的是 2，别的都是 1 |
 | 10 | 6 | | 0 |
 | 16 | 8 | u64 | 有几个部分 |
 | 24 | 8 | u64 | 整个文件的字节数 |
@@ -785,7 +807,8 @@ wq-data 的测试保证合并能记的每一种都有级别；wq-store 的测试
 | `verdicts` | `detail` 里 `v0`、`v1`…… 依次是什么条件：股票池、股票池的各项、每一步 |
 | `detail` | 每个决策日，持有的和选中（含候补）的股票为什么买、卖、留：`date`、`code`、`v0`……、`scored`、`rank`、`held`、`action`、`sell_kind`、`sell_step`、`sell_rank`、`sell_limit` |
 | `anomalies` | 用到了哪些异常数据：`date`、`code`、`channel`、`anomaly_date`、`kind`、`class`、`level`、`root`、`full_history`、`decision`、`order_status`、`value`、`share`、`seq` |
-| `exits` | 卖出规则的标记，只有带卖出规则的策略才有：`date`、`code`、`rule`、`first`、`value`、`cost`、`close`、`peak`、`days`、`limit`、`name`、`period` |
+| `exits` | 要卖出的标记，只有带卖出规则、或者大盘条件不满足就全部卖出的策略才有；`rule` 是哪条规则，`market` 是大盘条件：`date`、`code`、`rule`、`first`、`value`、`cost`、`close`、`peak`、`days`、`limit`、`name`、`period` |
+| `market` | 大盘条件，只有写了它又没有停用的策略才有，每天一行，第一行是起始日：`date`、`holds`（是否满足，-1 是算不出来）、`reason`（为什么算不出来：`no_bar` 指数那天没有日线，`too_few_bars` 公式要用更早的日线，`no_value` 公式没有结果）、`looked`（这天看不看：只是不买的看决策日，全部卖出的每天都看）、`action`（当天收盘因此做了什么：`no_buys` 决策日不买，`sell_all` 有持仓因此标记卖出，没有就是什么都没做） |
 
 表是上面的“表文件”，每列的类型：
 
@@ -814,8 +837,8 @@ wq-data 的测试保证合并能记的每一种都有级别；wq-store 的测试
 | `data_key` | 数据版本文件的 sha256 |
 | `rules_key` | 内置规则的 sha256 |
 | `panel` | `{"first", "last", "codes"}`：面板的第一天、最后一天，和按顺序一行一个的股票代码的 sha256 |
-| `versions` | 用到的各部分算法的版本号 |
-| `next_open` | 下一个交易日。只在它会影响结果时才有：卖出或保留公式按周或按月算，而且回测跑到数据的最后一天 |
+| `versions` | 用到的各部分算法的版本号；`strategy` 是这份策略自己的号（`Strategy::version`），`market` 只有大盘条件起作用的回测才有 |
+| `next_open` | 下一个交易日。只在它会影响结果时才有：卖出公式、保留公式或者大盘条件按周或按月算，而且回测跑到数据的最后一天 |
 
 ### 两条记录算不算相同
 
@@ -841,7 +864,7 @@ wq-data 的测试保证合并能记的每一种都有级别；wq-store 的测试
 - **读**：开头和目录每次都核对，各部分读到时才核对。列出全部记录时只读三个 JSON，所以表坏了要到打开时才知道。
 - **读不出来的**不影响别的。`runs_list` 另外列出它们（`unreadable`），`runs_show` 等用同一个代号拒绝：
   - `bad_file`：内容坏了。只有这一种可以让用户从页面上删掉。
-  - `saved_by_newer`：更新版本的 WeQuant 存的，没有坏，更新以后就能看。
+  - `saved_by_newer`：更新版本的 WeQuant 存的，没有坏，更新以后就能看：格式号比这个程序认识的大，或者里面的策略有它不认识的内容。
   - `bad_name`：文件名和里面的 id 不同，比如系统复制出来的副本。
   - `no_access`、`file_in_use`、`hash_mismatch`：没有权限、被别的程序占用、磁盘读不出来。记录可能是好的。
 - **列表记住读过的摘要**，只在内存里：文件名、大小、修改时间都没变就不再读。所以列过以后才读不了的记录（被占用、没有权限），列表里照旧有它，打开时才说原因。其他操作和清理都从文件读。
@@ -864,7 +887,7 @@ wq-data 的测试保证合并能记的每一种都有级别；wq-store 的测试
 
 `manifest.json` 或那个版本文件读不出来时，不知道数据还在不在，不能当成没有了：`rerunnable` 照样是 true，重跑时再说是哪个文件读不出来。
 
-`outdated` 看 `inputs` 的 `versions`：有一个号比现在的小，就是。记录里只写它用到的引擎，`rebalance` 或 `holding`，所以没有卖出规则的策略，不会因为 `holding` 的号变了就算过时。别的号变了，只看号分不出某一条记录有没有受影响，都算过时；改算法的时候如果能分出来，就在那次改动里加上判断。
+`outdated` 看 `inputs` 的 `versions`：有一个号比现在的小，就是；`strategy` 的号和 STRATEGY_MEANING 比，所以策略能写的东西多了，原来的记录不过时，编号也不变。记录里只写它用到的引擎，`rebalance` 或 `holding`，所以没有卖出规则的策略，不会因为 `holding` 的号变了就算过时。别的号变了，只看号分不出某一条记录有没有受影响，都算过时；改算法的时候如果能分出来，就在那次改动里加上判断。
 
 两个引擎现在都是 3。以前的号有两处不同：总分相同的股票，先后可能被小数误差颠倒；持有的股票第二天退市时，前一天的决策已经当它不在了。更早 `rebalance` 有 1 和 2 两个号（2 是设了偏离阈值的），`holding` 的 1 是 Python 版的算法。
 
@@ -885,6 +908,9 @@ wq-data 的测试保证合并能记的每一种都有级别；wq-store 的测试
 ### 格式变了怎么办
 
 记录不会重新生成，所以每一种旧格式以后都要能读。改了排法、加了部分或列、多了一种文字的取值（`status`、`reason`、`action`、`rule` 等），格式号都取下一个：旧程序就会说这条是更新版本存的，不会当成坏的。
+
+- 号是每条记录自己的：写它用到的最低的那个号（`wq_store::record_format`）。没用到新东西的记录照旧写旧号，内容和 id 一个字节都不变，旧程序也还能读。`inputs` 的 `format` 是同一个号。
+- 策略里多了新内容、记录的排法却没变时（比如公式能用换手率了），格式号不动。旧程序打不开里面的策略，但是 `versions` 里有比它大的号，所以照样答 `saved_by_newer`，不说它坏了。它在列表里照常显示，打开时才说。
 
 ## 校验
 

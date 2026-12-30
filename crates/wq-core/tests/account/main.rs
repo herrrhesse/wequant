@@ -9,6 +9,7 @@ mod metrics;
 mod orders;
 mod runs;
 mod targets;
+mod trades;
 
 use wq_core::account::Order;
 

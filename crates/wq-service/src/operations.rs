@@ -118,6 +118,8 @@ operations! {
     data_backfill: BackfillRequest => BackfillResult = ops::backfill::data_backfill;
     data_extend_estimate: ExtendEstimateRequest => ExtendEstimate = ops::extend::data_extend_estimate;
     data_extend: ExtendRequest => ExtendResult = ops::extend::data_extend;
+    data_own_check: OwnRequest => OwnCheck = ops::own::data_own_check;
+    data_own_import: OwnRequest => OwnImported = ops::own::data_own_import;
     data_resolve_list: ResolveListRequest => ResolvePage = ops::resolutions::data_resolve_list;
     expr_check: ExprRequest => ExprCheck = ops::expr::expr_check;
     expr_eval: EvalRequest => EvalResult = ops::expr::expr_eval;
@@ -180,6 +182,8 @@ operations! {
     data_version_change: VersionChangeRequest => VersionChanged = ops::versions::data_version_change;
     data_rebuild_manifest: RebuildRequest => Rebuild = ops::rebuild::data_rebuild_manifest;
     runs_table_export: RunTableRequest => RunTableWritten = ops::runs::runs_table_export;
+    runs_trades: TradesRequest => TradesPage = ops::runs::runs_trades;
+    backtest_sweep: SweepRequest => SweepResult = ops::backtest::backtest_sweep;
 }
 
 /// Every operation of the contract, the App's own included, by name, with whether the Rust version computes it.
@@ -214,8 +218,6 @@ pub const UNTYPED: &[&str] = &[
     "fs_places",
     "fs_list",
     "fs_mkdir",
-    "data_own_check",
-    "data_own_import",
     "data_verify_submit",
     "data_verify_list",
     "data_resolve_approve",

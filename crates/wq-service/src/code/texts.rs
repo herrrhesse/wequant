@@ -3,8 +3,8 @@
 
 use crate::json::{JsonValue, Object};
 use crate::ops::labels::{
-    BOARDS, GROUP_MODES, LEGACY_SCOPES, PERIOD_TEXT, PREFERS, REBALANCE_PERIODS, SCOPES, SELL_MODES, STRATEGY_FIELDS,
-    WEIGHTINGS,
+    BOARDS, GROUP_MODES, LEGACY_SCOPES, MARKET_ACTIONS, PERIOD_TEXT, PREFERS, REBALANCE_PERIODS, SCOPES, SELL_MODES,
+    STRATEGY_FIELDS, WEIGHTINGS,
 };
 use crate::pyfmt::repr_float;
 use crate::pyjson::{PyValue, dumps_scalar};
@@ -20,6 +20,7 @@ const EXPRESSIONS: &[(&str, Option<&str>)] = &[
     ("formula", None),
     ("sell.sell_when.expr", Some("sell")),
     ("sell.keep_when.expr", Some("keep")),
+    ("market.expr", Some("market")),
 ];
 
 /// How STRATEGY_FIELDS names the place of any formula object.
@@ -98,6 +99,7 @@ fn models_at(place: &str) -> &'static [&'static str] {
         "pool" => &["PoolSpec"],
         "pool.stocks" => &["StocksSpec"],
         "sell" => &["SellSpec"],
+        "market" => &["MarketSpec"],
         place if place == FORMULA || expression_role(place).is_some() => &["FormulaSpec"],
         _ => &[],
     }
@@ -154,8 +156,9 @@ pub fn choices_at(place: &str) -> Vec<(&'static str, &'static str)> {
         "weighting" => WEIGHTINGS,
         "pool.boards[]" => BOARDS,
         "sell.mode" => SELL_MODES,
+        "market.otherwise" => MARKET_ACTIONS,
         "<formula>.period" => PERIOD_TEXT,
-        "pool.index" => {
+        "pool.index" | "market.index" => {
             let offered = SCOPES.iter().map(|&(code, name, ..)| (code, name));
             let all = offered.chain(LEGACY_SCOPES.iter().map(|&(code, name, _)| (code, name)));
             return all.filter(|(code, _)| code.contains('.')).collect();

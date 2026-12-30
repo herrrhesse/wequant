@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::folder_check::shown;
-use super::{homes, relocate, runs};
+use super::{backtest, homes, relocate, runs};
 use crate::error::{Closed, closed, usage};
 use crate::jobs::{self, Queue, job_info};
 use crate::json::{JsonValue, Object};
@@ -28,13 +28,17 @@ pub fn jobs_start(request: JobStartRequest, context: &Context) -> Answer<JobInfo
         relocate::not_given(context)?;
     }
     let asked = checked(operation, request.request)?;
+    let under = |mut refusal: ErrorBody| {
+        under_request(&mut refusal.detail);
+        refusal
+    };
     let (home, _) = homes::home(context)?;
     if let (JobKind::RunsRerun, Some(JsonValue::String(id))) = (request.kind, asked.get("id")) {
         // rather than once the job has waited
-        runs::again(&home, id).map_err(|mut refusal| {
-            under_request(&mut refusal.detail);
-            refusal
-        })?;
+        runs::again(&home, id).map_err(under)?;
+    }
+    if request.kind == JobKind::BacktestSweep {
+        backtest::check(&asked, &home).map_err(under)?;
     }
     let named = shown(&home);
     let context = Context {

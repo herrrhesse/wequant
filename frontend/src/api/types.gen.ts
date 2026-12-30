@@ -114,6 +114,7 @@ export interface ServiceModels {
   FoundVersion?: FoundVersion;
   FunnelStep?: FunnelStep;
   GroupSpec?: GroupSpec;
+  HeldTrades?: HeldTrades;
   HoldingRow?: HoldingRow;
   Holdings?: Holdings;
   HomeSwitched?: HomeSwitched;
@@ -156,6 +157,11 @@ export interface ServiceModels {
   LevelCounts?: LevelCounts;
   Listing?: Listing;
   Made?: Made;
+  MarketReading?: MarketReading;
+  MarketSpan?: MarketSpan;
+  MarketSpec?: MarketSpec;
+  MarketSummary?: MarketSummary;
+  MarketUnknownDays?: MarketUnknownDays;
   MemberResult?: MemberResult;
   MetricDiff?: MetricDiff;
   MetricOut?: MetricOut;
@@ -169,7 +175,10 @@ export interface ServiceModels {
   OrdersPage?: OrdersPage;
   OrdersRequest?: OrdersRequest;
   OverridesPending?: OverridesPending;
+  OwnCaveat?: OwnCaveat;
   OwnCheck?: OwnCheck;
+  OwnExample?: OwnExample;
+  OwnFile?: OwnFile;
   OwnImported?: OwnImported;
   OwnProblem?: OwnProblem;
   OwnRequest?: OwnRequest;
@@ -279,6 +288,9 @@ export interface ServiceModels {
   StrategySummary?: StrategySummary;
   StrategyVersions?: StrategyVersions;
   SummaryPart?: SummaryPart;
+  SweepRequest?: SweepRequest;
+  SweepResult?: SweepResult;
+  SweepRow?: SweepRow;
   TableStatus?: TableStatus;
   TdxPrices?: TdxPrices;
   Template?: Template;
@@ -286,6 +298,11 @@ export interface ServiceModels {
   Templates?: Templates;
   TemplatesRequest?: TemplatesRequest;
   TextPosition?: TextPosition;
+  TradeRow?: TradeRow;
+  TradeStats?: TradeStats;
+  TradesOfExit?: TradesOfExit;
+  TradesPage?: TradesPage;
+  TradesRequest?: TradesRequest;
   Trial?: Trial;
   TrialColumn?: TrialColumn;
   TrialRequest?: TrialRequest;
@@ -303,6 +320,7 @@ export interface ServiceModels {
   UsageRequest?: UsageRequest;
   UseHomeRequest?: UseHomeRequest;
   UseVersionRequest?: UseVersionRequest;
+  Varied?: Varied;
   VerificationIn?: VerificationIn;
   VerificationOut?: VerificationOut;
   VerifiedCell?: VerifiedCell;
@@ -570,6 +588,10 @@ export interface StrategySpec {
   max_weight?: number | null;
   pool?: PoolSpec;
   sell?: SellSpec;
+  /**
+   * A condition on an index that has to be met for it to buy; null: it buys whatever the market does.
+   */
+  market?: MarketSpec | null;
 }
 /**
  * A TDX-style formula (S4.1): the text the user wrote, kept as written, and the period its bars are; the backend
@@ -735,6 +757,27 @@ export interface SellSpec {
   cooldown_days?: number;
 }
 /**
+ * A condition on an index that has to be met for a strategy to buy, looked at at the close.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "MarketSpec".
+ */
+export interface MarketSpec {
+  index: "000300.SH" | "000905.SH" | "000906.SH" | "000852.SH" | "000985.SH";
+  /**
+   * A condition (bool) on the index's own bars, in points and unadjusted: C O H L V AMOUNT, and nothing that only
+   * stocks have.
+   */
+  expr: string | JsonValue[] | FormulaSpec;
+  /**
+   * While it is not met: no_buys: nothing is bought on a rebalance day, and what is held goes on as always;
+   * sell_all: that, and all that is held is sold the next day, looked at every day. It buys again on the first
+   * rebalance day that finds it met.
+   */
+  otherwise?: "no_buys" | "sell_all";
+  enabled?: boolean;
+}
+/**
  * A saved strategy version.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
@@ -842,6 +885,10 @@ export interface BacktestResult {
    * Markdown; null unless asked for.
    */
   report: string | null;
+  /**
+   * What its market condition said over the run's days; null: it has none.
+   */
+  market: MarketSummary | null;
 }
 /**
  * A saved strategy version, for display.
@@ -990,6 +1037,69 @@ export interface Warning {
   params: {
     [k: string]: number | string | null;
   };
+}
+/**
+ * What a run's market condition said over its days.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "MarketSummary".
+ */
+export interface MarketSummary {
+  index: "000300.SH" | "000905.SH" | "000906.SH" | "000852.SH" | "000985.SH";
+  /**
+   * The index's Chinese name.
+   */
+  name: string;
+  /**
+   * The condition as WeQuant writes it, CLOSE for C: a record keeps no formula's text.
+   */
+  text: string;
+  /**
+   * The bars its formula is on.
+   */
+  period: "day" | "week" | "month";
+  /**
+   * What a market condition does while it is not met.
+   */
+  otherwise: "no_buys" | "sell_all";
+  /**
+   * The days it was looked at: the rebalance days for no_buys, every trading day for sell_all.
+   */
+  days: number;
+  /**
+   * On how many of them it was not met.
+   */
+  not_met: number;
+  /**
+   * The spans in which it was not met, those that touch as one: from a day that found it so to the day before the
+   * next that was looked at. A day without a value is in none.
+   */
+  periods: MarketSpan[];
+  /**
+   * The days looked at on which it had no value; null: none.
+   */
+  unknown: MarketUnknownDays | null;
+}
+/**
+ * From one day to another, both included.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "MarketSpan".
+ */
+export interface MarketSpan {
+  start: string;
+  end: string;
+}
+/**
+ * How many days, the first and the last of them.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "MarketUnknownDays".
+ */
+export interface MarketUnknownDays {
+  days: number;
+  start: string;
+  end: string;
 }
 /**
  * Each cell's values: prices and amount in yuan, volume in shares, adj_* back-adjusted, masks 1.0/0.0.
@@ -2450,6 +2560,10 @@ export interface Explain {
    * null otherwise.
    */
   rules?: RuleCheck[] | null;
+  /**
+   * What the strategy's market condition said at the decision day's close; null: it has none.
+   */
+  market: MarketReading | null;
 }
 /**
  * One pool step: bar, universe, then the set pool items.
@@ -2684,6 +2798,7 @@ export interface OrderRow {
     | "trailing_stop"
     | "max_hold"
     | "sell_formula"
+    | "market"
     | "unrecorded";
   /**
    * The params the cause's sentence reads: rank, limit, step, weight or drift.
@@ -2716,6 +2831,44 @@ export interface RuleCheck {
    * The keep formula holds this rule back today.
    */
   blocked_by: "keep" | null;
+}
+/**
+ * What the strategy's market condition said at a day's close.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "MarketReading".
+ */
+export interface MarketReading {
+  index: "000300.SH" | "000905.SH" | "000906.SH" | "000852.SH" | "000985.SH";
+  /**
+   * The index's Chinese name.
+   */
+  name: string;
+  /**
+   * The condition as it was written; of a run as WeQuant writes it, CLOSE for C: a record keeps no formula's text.
+   */
+  text: string;
+  /**
+   * The bars its formula is on.
+   */
+  period: "day" | "week" | "month";
+  /**
+   * What a market condition does while it is not met.
+   */
+  otherwise: "no_buys" | "sell_all";
+  /**
+   * null: it has no value, which is neither: nothing is bought then, and nothing sold because of it.
+   */
+  holds: boolean | null;
+  /**
+   * Why it has no value; null with one.
+   */
+  reason: ("no_bar" | "too_few_bars" | "no_value") | null;
+  /**
+   * What it did at this close: sell_all: marked holdings to be sold; no_buys: a rebalance day buys nothing (a screen
+   * without holdings counts as one); null: nothing.
+   */
+  action: ("no_buys" | "sell_all") | null;
 }
 /**
  * A stock and a day, for a strategy (inline or saved) or an archived run: exactly one of the three.
@@ -3268,7 +3421,7 @@ export interface FormulaExample {
   /**
    * What it is an example of; a role's first example that is not complete is the default text for it.
    */
-  role: "condition" | "factor" | "universe" | "formula" | "sell" | "keep";
+  role: "condition" | "factor" | "universe" | "formula" | "sell" | "keep" | "market";
   /**
    * A whole formula to show in the help, not a default.
    */
@@ -3287,7 +3440,7 @@ export interface FormulaField {
   form: {
     [k: string]: unknown;
   };
-  unit: "yuan" | "lots" | "shares" | "ratio" | "bool" | "trading_days";
+  unit: "yuan" | "lots" | "shares" | "percent" | "ratio" | "bool" | "trading_days";
   category:
     | "price"
     | "volume"
@@ -3366,7 +3519,7 @@ export interface FormulaRequest {
    * condition, universe, sell and keep need a condition as output; factor and formula a number (a condition
    * counts 1/0); null: either.
    */
-  role?: ("condition" | "factor" | "universe" | "formula" | "sell" | "keep") | null;
+  role?: ("condition" | "factor" | "universe" | "formula" | "sell" | "keep" | "market") | null;
 }
 /**
  * One version file.
@@ -3401,6 +3554,19 @@ export interface FoundVersion {
   file: string | null;
 }
 /**
+ * The trades still held at the run's last close.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "HeldTrades".
+ */
+export interface HeldTrades {
+  count: number;
+  /**
+   * Yuan, of what they are worth at the last close.
+   */
+  profit: number;
+}
+/**
  * A simulated holding at the screen day's close.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
@@ -3429,11 +3595,11 @@ export interface HoldingRow {
    */
   peak_close: number | null;
   /**
-   * sell: a rule marked it at this close, or the day is a rebalance day and leaves it out.
+   * sell: a rule or the market condition marked it at this close, or the day is a rebalance day and leaves it out.
    */
   action: "sell" | "keep";
   /**
-   * A rule (labels.sell_rules) or rebalance; null when kept.
+   * A rule (labels.sell_rules), market or rebalance; null when kept.
    */
   cause: string | null;
   rules: RuleCheck[];
@@ -3763,7 +3929,7 @@ export interface Indicator {
   /**
    * yuan, shares, fraction (0.05 is 5%), ratio, trading_days or bool.
    */
-  unit: "yuan" | "shares" | "fraction" | "ratio" | "trading_days" | "bool";
+  unit: "yuan" | "shares" | "fraction" | "percent" | "ratio" | "trading_days" | "bool";
   /**
    * labels.indicator_categories gives the Chinese.
    */
@@ -4138,10 +4304,89 @@ export interface OwnImported {
   version_name: string;
   days: number;
   codes: number;
+  first: string;
+  last: string;
   /**
    * data_issues rows: rows not imported and bars flagged.
    */
   issues: number;
+  /**
+   * As data_own_check has them.
+   */
+  problems: OwnProblem[];
+  caveats: OwnCaveat[];
+}
+/**
+ * A rule that some rows break.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "OwnProblem".
+ */
+export interface OwnProblem {
+  /**
+   * labels.own_rules has the words for each.
+   */
+  rule:
+    | "missing_columns"
+    | "unreadable"
+    | "not_a_stock"
+    | "duplicate"
+    | "price_order"
+    | "price_decimals"
+    | "average_price"
+    | "factor_gap";
+  /**
+   * Whether these rows are imported all the same, as they are.
+   */
+  kept: boolean;
+  /**
+   * How many rows break it (missing_columns: columns, of all files).
+   */
+  rows: number;
+  /**
+   * The first five.
+   */
+  examples: OwnExample[];
+}
+/**
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "OwnExample".
+ */
+export interface OwnExample {
+  file: string;
+  /**
+   * As an editor counts the file's lines, the header the first; null for missing_columns.
+   */
+  line: number | null;
+  /**
+   * The part of the row that breaks the rule, as the file has it ("close=abc"); missing_columns: the column.
+   */
+  text: string;
+}
+/**
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "OwnCaveat".
+ */
+export interface OwnCaveat {
+  /**
+   * What the files lack or the import does another way.
+   */
+  what:
+    | "factor"
+    | "st"
+    | "turn"
+    | "name"
+    | "list_date"
+    | "members"
+    | "index_bars"
+    | "beijing"
+    | "new_stocks"
+    | "missing_rows"
+    | "gap";
+  /**
+   * What does not work because of it, or works differently, for the user.
+   */
+  text: string;
 }
 /**
  * One job.
@@ -4161,6 +4406,7 @@ export interface JobRef {
 export interface JobStartRequest {
   kind:
     | "backtest"
+    | "backtest_sweep"
     | "runs_rerun"
     | "data_update"
     | "data_relocate"
@@ -4328,6 +4574,10 @@ export interface Labels {
    */
   order_causes: TemplateLabel[];
   /**
+   * What ended a trade (TradeRow.exit).
+   */
+  trade_exits: Label[];
+  /**
    * Where a scheduled rebalance day comes from (ScheduledDay.source).
    */
   day_sources: Label[];
@@ -4377,6 +4627,10 @@ export interface Labels {
    * of their sales), keep_formula, min_hold, cooldown.
    */
   sell_rules: Label[];
+  /**
+   * strategy market.otherwise.
+   */
+  market_actions: Label[];
   /**
    * strategy code-check's own codes (CodeIssue.code, syntax, sanity and trial); the structure, rules and formulas
    * layers use error_codes and formula_warnings (S4.9).
@@ -4648,54 +4902,67 @@ export interface OrdersRequest {
   end?: string | null;
 }
 /**
- * What the folder holds and which rows break which rule; ok False when it cannot be imported at all.
+ * What the files hold, which rows break which rule, and what will be different with this data. Nothing is written.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
  * via the `definition` "OwnCheck".
  */
 export interface OwnCheck {
   /**
-   * True when the check found nothing to act on.
+   * Whether the files can be imported.
    */
   ok: boolean;
-  bars_file: string | null;
-  securities_file: string | null;
+  /**
+   * Why not, and what to do, for the user; null when ok.
+   */
+  reason: string | null;
+  files: OwnFile[];
+  /**
+   * The rows of daily bars, those not imported among them.
+   */
   rows: number;
+  /**
+   * The rows of a day without trading (tradestatus 0, or no volume): they give no bar.
+   */
+  suspended: number;
   codes: number;
+  days: number;
   first: string | null;
   last: string | null;
   /**
-   * Optional columns found: preclose, factor, st, tradestatus.
+   * The optional columns found: preclose, factor, st, tradestatus, turn, name, list_date, delist_date.
    */
   optional: string[];
   problems: OwnProblem[];
+  caveats: OwnCaveat[];
 }
 /**
- * A rule some rows break (labels.own_rules): unreadable and duplicate rows are not imported, the others are,
- * flagged in data_issues.
- *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
- * via the `definition` "OwnProblem".
+ * via the `definition` "OwnFile".
  */
-export interface OwnProblem {
-  rule: "missing_columns" | "unreadable" | "duplicate" | "price_order" | "no_list_date";
+export interface OwnFile {
   /**
-   * Rows (missing_columns: columns) that break it.
+   * Without its folder.
+   */
+  name: string;
+  kind: "bars" | "securities" | "other";
+  /**
+   * Without the header; 0 for a file not read.
    */
   rows: number;
-  /**
-   * The first few as [code, date] (missing_columns: [column, ""]).
-   */
-  examples: string[][];
 }
 /**
- * A folder with bars.parquet or bars.csv, and optionally securities.parquet or securities.csv.
+ * The user's CSV files: some files, or a folder, whose CSV files are read and whose subfolders are not. A file with a
+ * column name, list_date or delist_date and no prices is the list of stocks; every other one has daily bars.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
  * via the `definition` "OwnRequest".
  */
 export interface OwnRequest {
-  path: string;
+  /**
+   * @minItems 1
+   */
+  paths: [string, ...string[]];
 }
 /**
  * A pasted list, or the text of an uploaded CSV or TXT file (first column codes, second names).
@@ -5342,6 +5609,10 @@ export interface RunDay {
    * Filled, rejected and forced, in archive order.
    */
   orders: OrderRow[];
+  /**
+   * What the run's market condition said at the day's close; null: it has none.
+   */
+  market: MarketReading | null;
 }
 /**
  * One day of a run.
@@ -5425,6 +5696,10 @@ export interface RunDetail {
   fees: FeeRule[];
   daily: DailyRow[];
   periods: Periods;
+  /**
+   * What its market condition said over its days; null: it has none.
+   */
+  market: MarketSummary | null;
 }
 /**
  * How two runs' inputs and metrics differ.
@@ -5508,6 +5783,10 @@ export interface RunRow {
   end: string;
   strategy_hash: string;
   saved_as: SavedRef[];
+  /**
+   * What it began with, in yuan.
+   */
+  cash: number;
   total_return: number | null;
   annual_return: number | null;
   sharpe: number | null;
@@ -5539,9 +5818,10 @@ export interface RunRow {
 export interface RunTableRequest {
   id: string;
   /**
-   * A table of a run that a CSV file can have: every order, or what was held at each day's close.
+   * A table of a run that a CSV file can have: every order, what was held at each day's close, or every trade, those
+   * still held last.
    */
-  table: "orders" | "positions";
+  table: "orders" | "positions" | "trades";
   /**
    * Only the orders of this status; null: all. For table orders alone.
    */
@@ -5932,6 +6212,11 @@ export interface ScreenResult {
   periods?: {
     [k: string]: PeriodValue[];
   };
+  /**
+   * What the strategy's market condition said at the day's close; null: it has none. While that is not met or has no
+   * value, no stock that is not held is a target or a backup.
+   */
+  market: MarketReading | null;
 }
 /**
  * A scored stock, by rank.
@@ -6363,6 +6648,10 @@ export interface StrategySpec1 {
   max_weight?: number | null;
   pool?: PoolSpec;
   sell?: SellSpec;
+  /**
+   * A condition on an index that has to be met for it to buy; null: it buys whatever the market does.
+   */
+  market?: MarketSpec | null;
 }
 /**
  * A strategy file's text, as the file has it.
@@ -6560,7 +6849,7 @@ export interface VersionInfo1 {
   strategy_hash: string;
   saved_at: string;
   /**
-   * STRATEGY_VERSION when saved; null: unknown (a version rebuilt from its file).
+   * The number of what the strategy uses when saved; null: unknown (a version rebuilt from its file).
    */
   strategy_version: number | null;
   note: string | null;
@@ -6579,6 +6868,199 @@ export interface UnreadableVersion {
    * Why, in one Chinese sentence for the user.
    */
   hint: string;
+}
+/**
+ * A backtest (the fields of a BacktestRequest) with one or two of its numbers varied: played once with each value, or
+ * with each pair of values of two, at most 30 times. No run is archived.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "SweepRequest".
+ */
+export interface SweepRequest {
+  /**
+   * Store version to read (default: the current one).
+   */
+  data_version?: number | null;
+  strategy?: StrategySpec | null;
+  saved?: StrategyRef | null;
+  /**
+   * Base day: the first trading day on or after it; null: the panel's first day.
+   */
+  start?: string | null;
+  /**
+   * Last day: the last trading day on or before it; null: the panel's last day.
+   */
+  end?: string | null;
+  /**
+   * Yuan, a whole number of fen.
+   */
+  cash?: number;
+  execution?: ExecutionSpec4;
+  data?: DataSpec3;
+  /**
+   * An index_bars code; null: no benchmark.
+   */
+  benchmark?: string | null;
+  metrics?: MetricSpecModel2;
+  /**
+   * The second changes fastest from row to row.
+   *
+   * @minItems 1
+   * @maxItems 2
+   */
+  vary: [Varied] | [Varied, Varied];
+}
+/**
+ * How orders fill and what a run pays; outside the strategy, part of the run's inputs.
+ */
+export interface ExecutionSpec4 {
+  /**
+   * The fill day's raw open (or close).
+   */
+  price?: "open" | "close";
+  commission_rate?: number;
+  /**
+   * Yuan per order, a whole number of fen.
+   */
+  min_commission?: number;
+  /**
+   * Per side, a cost on the trade value; never moves the fill price or the limit checks.
+   */
+  slippage_bps?: number;
+  /**
+   * auto: write down forced delistings, cash mergers at the last close, hold long suspensions; hold: as before.
+   */
+  delisting?: "auto" | "write_down" | "sell_at_last_close" | "hold";
+  /**
+   * Share of its last close a written-down holding returns as cash, for sensitivity checks.
+   */
+  failure_recovery?: number;
+}
+/**
+ * How a run treats anomalous data; outside the strategy, part of the run's inputs.
+ *
+ * Excluding is a robustness check, not a point-in-time rule: anomaly labels may rest on the next day's data.
+ */
+export interface DataSpec3 {
+  /**
+   * flag: use and report; exclude_day: read error-level anomalous stock-days as missing.
+   */
+  anomalies?: "flag" | "exclude_day";
+  /**
+   * Also exclude suspicious-level days (exclude_day only).
+   */
+  exclude_suspicious?: boolean;
+}
+/**
+ * The metric conventions of a run.
+ */
+export interface MetricSpecModel2 {
+  periods_per_year?: number;
+  risk_free_rate?: number;
+  tail_fraction?: number;
+}
+/**
+ * A number of the strategy or its execution, and the values to play the backtest with.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "Varied".
+ */
+export interface Varied {
+  /**
+   * Where the request has it, as ErrorDetail.loc says it: from "strategy" on, of a saved strategy too, or from
+   * "execution". It may be left out there.
+   */
+  at: (string | number)[];
+  /**
+   * Each once, in the request's units; null: not set, for a number that may be left out.
+   *
+   * @minItems 1
+   */
+  values: [number | null, ...(number | null)[]];
+}
+/**
+ * What a backtest came to with each of some values.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "SweepResult".
+ */
+export interface SweepResult {
+  data_version: number;
+  /**
+   * The version's display name, YYYYMMDD.N: its last trade date, then which version of that day.
+   */
+  data_version_name: string;
+  start: string;
+  end: string;
+  /**
+   * Trading days after the base day.
+   */
+  run_days: number;
+  /**
+   * As asked.
+   */
+  vary: Varied[];
+  rows: SweepRow[];
+}
+/**
+ * The backtest with some values: what a backtest of request alone comes to, or error.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "SweepRow".
+ */
+export interface SweepRow {
+  /**
+   * One of each varied number, in vary's order.
+   */
+  values: (number | null)[];
+  /**
+   * In compute_metrics' order; null: it has no result.
+   */
+  metrics: {
+    [k: string]: MetricOut;
+  } | null;
+  /**
+   * Of the trades that have ended, as runs_trades has them; null: it has no result.
+   */
+  trades: TradeStats | null;
+  yearly: PeriodRow[];
+  warnings: Warning[];
+  /**
+   * The backtest that comes to this row, on the data version read here; null: its values are not valid.
+   */
+  request: BacktestRequest | null;
+  /**
+   * Why it has no result, located in request.
+   */
+  error: ErrorBody | null;
+}
+/**
+ * What some trades that have ended came to. One that neither gained nor lost counts as neither; null: no trade to take
+ * a mean of.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "TradeStats".
+ */
+export interface TradeStats {
+  trades: number;
+  wins: number;
+  losses: number;
+  win_rate: number | null;
+  /**
+   * Yuan.
+   */
+  mean_gain: number | null;
+  mean_gain_rate: number | null;
+  /**
+   * Yuan, below 0.
+   */
+  mean_loss: number | null;
+  mean_loss_rate: number | null;
+  mean_days: number | null;
+  /**
+   * Yuan.
+   */
+  profit: number;
 }
 /**
  * Forward-adjusted prices to the store's last day (raw × factor ÷ that day's factor): only for comparing price
@@ -6661,6 +7143,10 @@ export interface StrategySpec2 {
   max_weight?: number | null;
   pool?: PoolSpec;
   sell?: SellSpec;
+  /**
+   * A condition on an index that has to be met for it to buy; null: it buys whatever the market does.
+   */
+  market?: MarketSpec | null;
 }
 /**
  * The strategy templates, in the order to show.
@@ -6678,6 +7164,175 @@ export interface Templates {
  * via the `definition` "TemplatesRequest".
  */
 export interface TemplatesRequest {}
+/**
+ * A trade. Its money is what moved, costs and slippage included; dividends are in the profit, as the run turns them
+ * into shares.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "TradeRow".
+ */
+export interface TradeRow {
+  code: string;
+  /**
+   * The stock's name today (newest store version); null when no source gave one.
+   */
+  name: string | null;
+  /**
+   * The day of its first purchase.
+   */
+  bought: string;
+  /**
+   * The day the last of it was sold; null: still held.
+   */
+  sold: string | null;
+  /**
+   * How many closes it was held at.
+   */
+  days: number;
+  /**
+   * Yuan: the most of one's own money that was in it, purchases less sales so far. Not all purchases added up.
+   */
+  invested: number;
+  /**
+   * Yuan the sales returned.
+   */
+  returned: number;
+  /**
+   * Yuan it is worth at the run's last close; null: sold.
+   */
+  value: number | null;
+  /**
+   * Yuan.
+   */
+  profit: number;
+  /**
+   * profit over invested.
+   */
+  profit_rate: number;
+  /**
+   * What ended it (labels.trade_exits); null: still held.
+   */
+  exit:
+    | (
+        | "rebalance"
+        | "stop_loss"
+        | "take_profit"
+        | "trailing_stop"
+        | "max_hold"
+        | "sell_formula"
+        | "market"
+        | "delisting"
+        | "unrecorded"
+      )
+    | null;
+  /**
+   * Why its last sale was placed, as OrderRow has it; null: still held.
+   */
+  cause:
+    | (
+        | "enter"
+        | "backup"
+        | "rebalance"
+        | "exit_pool"
+        | "exit_filter"
+        | "exit_no_score"
+        | "exit_rank"
+        | "exit_slots"
+        | "delisting"
+        | "stop_loss"
+        | "take_profit"
+        | "trailing_stop"
+        | "max_hold"
+        | "sell_formula"
+        | "market"
+        | "unrecorded"
+      )
+    | null;
+  cause_params: {
+    [k: string]: number | string | null;
+  };
+}
+/**
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "TradesOfExit".
+ */
+export interface TradesOfExit {
+  /**
+   * What ended a trade: a rebalance that no longer chose the stock, the sell rule that hit, the market condition that
+   * was not met, the rule for delistings, or unrecorded where the run has no decision that explains the sale.
+   */
+  exit:
+    | "rebalance"
+    | "stop_loss"
+    | "take_profit"
+    | "trailing_stop"
+    | "max_hold"
+    | "sell_formula"
+    | "market"
+    | "delisting"
+    | "unrecorded";
+  stats: TradeStats;
+}
+/**
+ * A page of trades, and what all of the run's trades came to, whatever page or filter is asked for: the profits of
+ * closed and held are together the run's last equity less its cash at the start.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "TradesPage".
+ */
+export interface TradesPage {
+  total: number;
+  offset: number;
+  limit: number;
+  rows: TradeRow[];
+  closed: TradeStats;
+  /**
+   * By what ended them, each with a trade.
+   */
+  by_exit: TradesOfExit[];
+  held: HeldTrades;
+}
+/**
+ * The trades of a run, filtered, sorted and paged. A trade is a stock from its first purchase, with none of it held,
+ * until all of it is sold.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "TradesRequest".
+ */
+export interface TradesRequest {
+  limit?: number;
+  offset?: number;
+  id: string;
+  /**
+   * The trades still held at the end instead of those that have ended.
+   */
+  held?: boolean;
+  /**
+   * Only those that ended this way; null: all. Of no effect on those still held.
+   */
+  exit?:
+    | (
+        | "rebalance"
+        | "stop_loss"
+        | "take_profit"
+        | "trailing_stop"
+        | "max_hold"
+        | "sell_formula"
+        | "market"
+        | "delisting"
+        | "unrecorded"
+      )
+    | null;
+  code?: string | null;
+  /**
+   * What the trades are sorted by.
+   */
+  sort?: "bought" | "sold" | "days" | "invested" | "profit" | "profit_rate";
+  /**
+   * The largest or latest first; equal ones stay in the order they ended.
+   */
+  descending?: boolean;
+}
 /**
  * The formula's lines on one stock's bars.
  *

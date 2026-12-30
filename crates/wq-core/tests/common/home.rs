@@ -20,6 +20,8 @@ pub struct Stock {
     pub factors: Vec<(usize, f64)>,
     /// Shares on every day with a bar.
     pub volume: i64,
+    /// Percent, one per day of the home; NaN on a day without a bar or where it is not known.
+    pub turn: Vec<f64>,
     pub st: bool,
     /// Listed this many days before the home's first; a stock without one is known to be listed on its first bar.
     pub listed_before: i16,
@@ -37,6 +39,7 @@ impl Stock {
             board: "main",
             factors: vec![(0, 1.0)],
             volume: 1_000_000,
+            turn: vec![f64::NAN; close.len()],
             st: false,
             listed_before: 0,
             left: None,
@@ -50,6 +53,8 @@ pub struct Home {
     pub issues: Vec<Issue>,
     /// (index, stock, its first and last row as a member); an index is a member list's code in the store.
     pub members: Vec<(&'static str, &'static str, usize, usize)>,
+    /// The points of 沪深300, one per day; NaN on a day without a bar.
+    pub index: Vec<f64>,
 }
 
 /// count weekdays from first on, as days since 1970-01-01.
@@ -70,6 +75,7 @@ impl Home {
         assert!(stocks.iter().all(|stock| stock.close.len() == days.len()));
         Home {
             members: vec![("399300.SZ", stocks[0].code, 0, days.len() - 1)], // 沪深300, as the store keeps it
+            index: (0..days.len()).map(|day| 3000.0 + day as f64).collect(),
             days,
             stocks,
             issues: Vec::new(),
@@ -185,7 +191,7 @@ impl Home {
         });
         writer.put_field("amount", &amount).unwrap();
         writer
-            .put_field("turn", &self.grid(f64::NAN, |_, _, _, _| f64::NAN))
+            .put_field("turn", &self.grid(f64::NAN, |stock, row, _, _| stock.turn[row]))
             .unwrap();
         let trades = |yes: i8, no: i8| self.grid(0i8, move |_, _, close, _| if close.is_some() { yes } else { no });
         writer.put_field("status", &trades(1, 2)).unwrap();
@@ -217,7 +223,7 @@ impl Home {
         writer.put_field("delisting", &self.grid(0i16, |_, _, _, _| 0)).unwrap();
     }
 
-    /// The factors, the index members, and one index that rises a point a day.
+    /// The factors, the index members, and the bars of one index.
     fn put_tables(&self, writer: &mut Writer) {
         let stocks = self.stocks.iter().enumerate();
         let events: Vec<(u32, i32, f64)> = stocks
@@ -241,16 +247,17 @@ impl Home {
             .and_then(|table| table.column("start", &of.iter().map(|m| self.days[m.2]).collect::<Vec<_>>()))
             .and_then(|table| table.column("end", &of.iter().map(|m| self.days[m.3]).collect::<Vec<_>>()));
         writer.put_table(fields::MEMBERS.role, &members.unwrap()).unwrap();
-        let points: Vec<i32> = (0..self.days.len() as i32).map(|day| 3_000_000 + day * 1000).collect();
-        let bars = TableData::new(self.days.len())
-            .column("code", &vec![code("000300.SH"); self.days.len()])
-            .and_then(|table| table.column("date", &self.days))
+        let bars = self.days.iter().zip(&self.index).filter(|(_, points)| !points.is_nan());
+        let (days, points): (Vec<i32>, Vec<i32>) = bars.map(|(&day, points)| (day, (points * 1000.0) as i32)).unzip();
+        let bars = TableData::new(days.len())
+            .column("code", &vec![code("000300.SH"); days.len()])
+            .and_then(|table| table.column("date", &days))
             .and_then(|table| table.column("open", &points))
             .and_then(|table| table.column("high", &points))
             .and_then(|table| table.column("low", &points))
             .and_then(|table| table.column("close", &points))
-            .and_then(|table| table.column("volume", &vec![1i64; self.days.len()]))
-            .and_then(|table| table.column("amount", &vec![1.0f64; self.days.len()]));
+            .and_then(|table| table.column("volume", &vec![1i64; days.len()]))
+            .and_then(|table| table.column("amount", &vec![1.0f64; days.len()]));
         writer.put_table(fields::INDEX_BARS.role, &bars.unwrap()).unwrap();
     }
 }

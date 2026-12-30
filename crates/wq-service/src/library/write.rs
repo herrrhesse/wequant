@@ -7,7 +7,7 @@
 use std::fs;
 use std::path::Path;
 
-use wq_core::strategy::{STRATEGY_VERSION, SpecError, Strategy};
+use wq_core::strategy::{SpecError, Strategy};
 
 use super::{Entry, FORMAT, Folder, Library, Meta, NotRead, Version, check_id, read_code, read_meta, version_files};
 use crate::error::Closed;
@@ -87,7 +87,7 @@ impl Library {
             n,
             strategy_hash: content.strategy.hash(),
             saved_at: now.to_string(),
-            strategy_version: Some(STRATEGY_VERSION),
+            strategy_version: Some(content.strategy.version()),
             note: content.note.map(str::to_string),
         });
         self.add(&entry, n, content)?;

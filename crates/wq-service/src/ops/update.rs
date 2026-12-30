@@ -18,6 +18,7 @@ use wq_store::delistings::{OVERRIDES, overrides_bytes};
 use super::data::{damaged, day_of, open};
 use super::homes::home;
 use super::labels::{SCOPES, update_text};
+use super::own::OWN_DATA;
 use crate::Context;
 use crate::error::{Closed, closed, usage};
 use crate::files::{Why, failure};
@@ -157,6 +158,11 @@ pub(super) fn more(home: &Path, outcome: Outcome) -> Vec<String> {
     if outcome.recomputed {
         more.push("涨跌停规则或退市类型的覆盖文件改过，已经按新的重新计算，存成了新版本".to_string());
     }
+    if let Some(stocks) = outcome.issues.get("own_not_joined") {
+        more.push(format!(
+            "你导入的股票里有 {stocks} 只没有接上 BaoStock 的新数据，停在导入的最后一天：每只的原因记在数据页的“导入时的改动”里"
+        ));
+    }
     if outcome.joined > 0 {
         more.push(format!("另外补上了 {} 只新调入成分股的历史", outcome.joined));
     }
@@ -222,6 +228,9 @@ pub(super) fn failed(home: &Path, failure: Failure, again: &str) -> ErrorBody {
             Stop::OtherFormat { .. } | Stop::NoManifest { .. } => {
                 damaged(home, &wq_store::Error::Invalid(stop.to_string()))
             }
+            Stop::NoFactors | Stop::NotJoined { .. } => {
+                refused(Exit::Usage, OWN_DATA, stop.to_string(), stop.to_string())
+            }
             stop => ErrorBody::new(Exit::Internal, stop.to_string(), vec![], true),
         },
         Failure::Merge(MergeError::Store(error)) => match error {
@@ -256,7 +265,7 @@ fn source_failed(error: wq_source::Error) -> ErrorBody {
 }
 
 /// The system did not read or write a file.
-fn disk_failed(path: &Path, error: io::Error) -> ErrorBody {
+pub(super) fn disk_failed(path: &Path, error: io::Error) -> ErrorBody {
     let message = format!("{}: {error}", path.display());
     let what = if path.is_dir() { Closed::folder } else { Closed::file };
     match failure(io::Error::new(error.kind(), error.to_string())) {

@@ -11,10 +11,11 @@ import type { ErrorBody } from "./types.gen";
 export const EXPORTED = IPC ? "已导出" : "已导出，浏览器开始下载";
 
 /** Run an export and hand the file to the browser as a download; in the desktop app, write it where the save dialog
- * says, name (what is exported) suggested. Rejects with Cancelled when the dialog is closed. */
-export async function exportFile<O extends ExportOp>(op: O, request: Operations[O]["request"], name?: string): Promise<void> {
+ * says, name (what is exported) suggested. Answers what the export says; rejects with Cancelled when the dialog is
+ * closed. */
+export async function exportFile<O extends ExportOp>(op: O, request: Operations[O]["request"], name?: string): Promise<Operations[O]["result"]> {
   if (IPC) return (await ipc()).exportFile(op, request, name);
-  const out = (await call(op, request)) as { path: string };
+  const out = await call(op, request);
   const file = out.path.split(/[\\/]/).pop() ?? "";
   const a = document.createElement("a");
   a.href = await withToken(`api/exports/${encodeURIComponent(file)}`); // the token current now: call read it
@@ -22,6 +23,7 @@ export async function exportFile<O extends ExportOp>(op: O, request: Operations[
   document.body.appendChild(a);
   a.click();
   a.remove();
+  return out;
 }
 
 /** Upload a chosen file and import it with op; in the desktop app (no file: see ImportButton), the file the open dialog
@@ -29,15 +31,20 @@ export async function exportFile<O extends ExportOp>(op: O, request: Operations[
 export async function importFile<O extends ImportOp>(op: O, file?: File): Promise<Operations[O]["result"]> {
   if (IPC) return (await ipc()).importFile(op, file);
   if (!file) throw new Error(`${op}: no file`);
+  return call(op, { path: await uploaded(file, op) } as Operations[O]["request"]);
+}
+
+/** Upload a chosen file for op (over HTTP alone): the path op reads it from. */
+export async function uploaded(file: File, op: Operation): Promise<string> {
   let r: Response;
   try {
     r = await authorized(`api/imports/${encodeURIComponent(file.name)}`, { method: "PUT", body: file });
   } catch (e) {
-    throw noBackend(e, op as Operation);
+    throw noBackend(e, op);
   }
   const body = (await r.json().catch(() => null)) as { path?: string } | ErrorBody | null;
-  if (!r.ok || !body || !("path" in body) || !body.path) throw new ApiError(r.status, body as ErrorBody, op as Operation);
-  return call(op, { path: body.path } as Operations[O]["request"]);
+  if (!r.ok || !body || !("path" in body) || !body.path) throw new ApiError(r.status, body as ErrorBody, op);
+  return body.path;
 }
 
 /** Bytes as KB / MB / GB: nothing is 0 KB, a few bytes are 1 KB (not shown as empty), unknown is "—". */

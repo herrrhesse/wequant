@@ -15,7 +15,7 @@ import type { JobInfo } from "./types.gen";
 
 type Request<O extends Operation> = Operations[O]["request"];
 type Result<O extends Operation> = Operations[O]["result"];
-export type ExportOp = "data_export" | "runs_export" | "strategy_export";
+export type ExportOp = "data_export" | "runs_export" | "runs_table_export" | "strategy_export";
 export type ImportOp = "data_import" | "runs_import";
 
 export interface Transport {
@@ -24,9 +24,9 @@ export interface Transport {
   /** Follow a job: on() gets its JobInfo as it is and again at each change, until it has finished; returns stop. */
   follow(id: number, on: (job: JobInfo) => void): () => void;
   /** Run an export and put the file where the user wants it: HTTP downloads it; IPC asks where with the save dialog
-   * and the op writes it there. name: what is exported, for the file name IPC suggests. Rejects with Cancelled when the
-   * dialog is closed. */
-  exportFile<O extends ExportOp>(op: O, request: Request<O>, name?: string): Promise<void>;
+   * and the op writes it there. name: what is exported, for the file name IPC suggests; a table's whole file name.
+   * Rejects with Cancelled when the dialog is closed. */
+  exportFile<O extends ExportOp>(op: O, request: Request<O>, name?: string): Promise<Result<O>>;
   /** Import a file with op: HTTP uploads the file the page chose; IPC asks for it with the open dialog (the page
    * chooses none) and the op reads it from its path. Rejects with Cancelled when the dialog is closed. */
   importFile<O extends ImportOp>(op: O, file?: File): Promise<Result<O>>;
@@ -36,6 +36,8 @@ export interface Transport {
 export interface Dialogs {
   /** The folder dialog: the chosen folder, null when closed. */
   pickFolder(options: { title: string; start: string }): Promise<string | null>;
+  /** The file dialog for one or more files. Rejects with Cancelled when the dialog is closed. */
+  pickFiles(options: { title: string; filter: { name: string; extensions: string[] } }): Promise<string[]>;
   /** A text the page made, saved where the save dialog the app opens says (fileName suggested); the page names no
    * path. Rejects with Cancelled when the dialog is closed, with Failed when the file could not be written. */
   saveText(fileName: string, text: string): Promise<void>;

@@ -42,7 +42,7 @@ pub fn earlier_days(listed: i32, start: i32) -> i64 {
 }
 
 /// Monday to Friday days in [begin, end), begin <= end (numpy busday_count with its default week).
-fn weekdays(begin: i32, end: i32) -> i64 {
+pub fn weekdays(begin: i32, end: i32) -> i64 {
     let span = i64::from(end - begin);
     let whole = span / 7 * 5;
     let rest = (0..span % 7).filter(|k| weekday(begin + *k as i32) < 5).count() as i64;

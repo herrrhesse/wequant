@@ -47,6 +47,8 @@ pub struct Labels {
     pub update_statuses: Vec<TemplateLabel>,
     /// Why an order was placed (OrderRow.cause), filled from its cause_params.
     pub order_causes: Vec<TemplateLabel>,
+    /// What ended a trade (TradeRow.exit).
+    pub trade_exits: Vec<Label>,
     /// Where a scheduled rebalance day comes from (ScheduledDay.source).
     pub day_sources: Vec<Label>,
     /// The scopes a strategy may have, the offered ones first in the order to show; legacy ones last.
@@ -73,6 +75,8 @@ pub struct Labels {
     /// The sell rules (S4.2): stop_loss, take_profit, trailing_stop, max_hold, sell_formula (also the order causes
     /// of their sales), keep_formula, min_hold, cooldown.
     pub sell_rules: Vec<Label>,
+    /// strategy market.otherwise.
+    pub market_actions: Vec<Label>,
     /// strategy code-check's own codes (CodeIssue.code, syntax, sanity and trial); the structure, rules and formulas
     /// layers use error_codes and formula_warnings (S4.9).
     pub code_issues: Vec<TemplateLabel>,

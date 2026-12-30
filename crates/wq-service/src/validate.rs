@@ -304,12 +304,14 @@ impl<'a> Validator<'a> {
                 .iter()
                 .filter(|b| b.get("type") != Some(&"null".into()))
                 .collect();
-            assert_eq!(
-                others.len(),
-                1,
-                "a request's union is a nullable, an ExprForm or a Filter"
-            );
-            return self.checked(others[0], check, input, strict, loc);
+            let one = match (&others[..], input) {
+                ([one], _) => one,
+                // a step of a place: a field's name or an index
+                ([_, index], PyValue::Int(_)) => index,
+                ([name, _], _) => name,
+                _ => unreachable!("a request's union is a nullable, an ExprForm, a Filter or a Loc"),
+            };
+            return self.checked(one, check, input, strict, loc);
         }
         self.checked(schema, check, input, strict, loc)
     }

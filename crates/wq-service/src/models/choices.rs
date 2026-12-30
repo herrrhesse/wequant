@@ -524,6 +524,7 @@ pub enum FieldUnit {
     Yuan,
     Lots,
     Shares,
+    Percent,
     Ratio,
     Bool,
     TradingDays,
@@ -536,6 +537,7 @@ impl FieldUnit {
             FieldUnit::Yuan => "yuan",
             FieldUnit::Lots => "lots",
             FieldUnit::Shares => "shares",
+            FieldUnit::Percent => "percent",
             FieldUnit::Ratio => "ratio",
             FieldUnit::Bool => "bool",
             FieldUnit::TradingDays => "trading_days",
@@ -627,6 +629,7 @@ pub enum FormulaRole {
     Formula,
     Sell,
     Keep,
+    Market,
 }
 
 impl FormulaRole {
@@ -639,6 +642,7 @@ impl FormulaRole {
             FormulaRole::Formula => "formula",
             FormulaRole::Sell => "sell",
             FormulaRole::Keep => "keep",
+            FormulaRole::Market => "market",
         }
     }
 }
@@ -754,6 +758,7 @@ pub enum IndicatorUnit {
     Yuan,
     Shares,
     Fraction,
+    Percent,
     Ratio,
     TradingDays,
     Bool,
@@ -766,6 +771,7 @@ impl IndicatorUnit {
             IndicatorUnit::Yuan => "yuan",
             IndicatorUnit::Shares => "shares",
             IndicatorUnit::Fraction => "fraction",
+            IndicatorUnit::Percent => "percent",
             IndicatorUnit::Ratio => "ratio",
             IndicatorUnit::TradingDays => "trading_days",
             IndicatorUnit::Bool => "bool",
@@ -796,6 +802,7 @@ impl IssueLevel {
 #[schemars(inline)]
 pub enum JobKind {
     Backtest,
+    BacktestSweep,
     RunsRerun,
     DataUpdate,
     DataRelocate,
@@ -810,6 +817,7 @@ impl JobKind {
     pub fn as_str(self) -> &'static str {
         match self {
             JobKind::Backtest => "backtest",
+            JobKind::BacktestSweep => "backtest_sweep",
             JobKind::RunsRerun => "runs_rerun",
             JobKind::DataUpdate => "data_update",
             JobKind::DataRelocate => "data_relocate",
@@ -971,6 +979,7 @@ pub enum OrderCause {
     TrailingStop,
     MaxHold,
     SellFormula,
+    Market,
     Unrecorded,
 }
 
@@ -992,6 +1001,7 @@ impl OrderCause {
             OrderCause::TrailingStop => "trailing_stop",
             OrderCause::MaxHold => "max_hold",
             OrderCause::SellFormula => "sell_formula",
+            OrderCause::Market => "market",
             OrderCause::Unrecorded => "unrecorded",
         }
     }
@@ -1539,4 +1549,24 @@ impl JsonSchema for Years {
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
         schemars::json_schema!({"enum": [1, 3, 5], "type": "integer"})
     }
+}
+
+/// What a market condition does while it is not met.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+pub enum MarketAction {
+    NoBuys,
+    SellAll,
+}
+
+/// Why a market condition has no value: the index has no bar that day, too few before it, or the formula has none, as a
+/// division by 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+pub enum MarketUnknown {
+    NoBar,
+    TooFewBars,
+    NoValue,
 }

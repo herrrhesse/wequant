@@ -17,6 +17,7 @@ use crate::ops::backtest::Play;
 use crate::ops::data::{day_of, epoch_days, names_of};
 use crate::ops::decision::{Asked, on_day};
 use crate::ops::holdings::Simulation;
+use crate::ops::market;
 use crate::ops::runs::opened::Opened;
 use crate::ops::runs::{data_of, located, opened_at};
 use crate::runs::NotRead;
@@ -62,6 +63,7 @@ pub fn explain_run(home: &Path, id: &str, request: &ExplainRequest, way: Way) ->
         execution: Some(execution),
         anomalies: anomalies.map_err(refused)?,
         rules: rules((home, &store), &run, row, code, way)?,
+        market: market::of_day(&run, row).map_err(refused)?,
         ..found
     })
 }

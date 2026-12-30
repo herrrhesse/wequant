@@ -49,6 +49,7 @@ function fake(answer: (command: string, args: Record<string, unknown>) => unknow
       };
     },
     open: async (o) => (dialogs.push(["open", o]), chosen),
+    openMany: async (o) => (dialogs.push(["openMany", o]), chosen === null ? null : chosen.split("|")),
     save: async (o) => (dialogs.push(["save", o]), chosen),
   };
   const emit = (payload: unknown) => [...handlers].forEach((h) => h({ payload }));
@@ -248,6 +249,17 @@ test("an import asks for the file with the open dialog and the op reads its path
   assert.equal(f.invoked.length, 1);
 });
 
+test("the file dialog for several files gives their paths; a closed one is Cancelled", async () => {
+  const f = fake(() => ({}));
+  const t = ipcTransport(f.tauri);
+  const asked = { title: "选择", filter: { name: "CSV 表格", extensions: ["csv"] } };
+  f.choose("/d/a.csv|/d/b.csv");
+  assert.deepEqual(await t.pickFiles(asked), ["/d/a.csv", "/d/b.csv"]);
+  assert.deepEqual(f.dialogs, [["openMany", { title: "选择", filters: [asked.filter] }]]);
+  f.choose(null);
+  await assert.rejects(t.pickFiles(asked), (e) => e instanceof Cancelled);
+});
+
 test("the folder dialog opens in the folder the page starts from", async () => {
   const f = fake(() => ({}));
   const t = ipcTransport(f.tauri);
@@ -282,6 +294,7 @@ test("the save dialog suggests the backend's own file names, as far as the reque
   assert.equal(suggestedName("data_export", { data_version: 12 }), "v12.wqver");
   assert.equal(suggestedName("data_export", {}), "数据版本.wqver");
   const day = new Date(2026, 0, 5);
+  assert.equal(suggestedName("runs_table_export", { id: "r1", table: "orders" }, "动量-订单.csv"), "动量-订单.csv");
   assert.equal(suggestedName("strategy_export", { ids: ["a", "b"] }, undefined, day), "策略-2026-01-05.json");
   assert.equal(suggestedName("strategy_export", { ids: ["a"] }, "20 日动量", day), "20 日动量.json");
   assert.equal(suggestedName("strategy_export", { ids: ["a"] }, "???", day), "策略-2026-01-05.json");

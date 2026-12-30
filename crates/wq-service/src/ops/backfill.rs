@@ -9,6 +9,7 @@ use wq_store::scope;
 
 use super::data::{epoch_days, open, reading};
 use super::homes::home;
+use super::own::not_with_own;
 use super::scopes::latest_floor;
 use super::segments::Segments;
 use super::update::{self, Job, failed};
@@ -19,12 +20,16 @@ use crate::types::Param;
 
 /// The last year a day may be of.
 const LAST_YEAR: i64 = 9999;
+/// What a user is told whose data is their own.
+const OWN: &str =
+    "数据是你自己导入的，更早的历史 BaoStock 不能替你补：请把更早的行加进你的文件，再导入到一个空的文件夹";
 
 /// Add the years before the data's first day, the newest first, back to the start of oldest or to the first member list
 /// of an index the data is of.
 pub fn data_backfill(request: BackfillRequest, context: &Context) -> Answer<BackfillResult> {
     let (home, _) = home(context)?;
     let store = open(&home, None)?;
+    not_with_own(&store, OWN)?;
     let oldest = days_from_civil(request.oldest.min(LAST_YEAR) as i32, 1, 1);
     let floor = reading(&home, &store, first_list)?.filter(|floor| epoch_days(floor.date) >= oldest);
     drop(store);

@@ -16,6 +16,7 @@ use super::factors::Span;
 use super::pace::{Expected, Pace};
 use super::source::{self, INDEXES};
 use super::{COMMIT, FACTOR_SECONDS, INDEXES_SECONDS, MERGE, Outcome, Result, SECONDS_PER_STOCK, Update, part, rest};
+use crate::merge::own::Seam;
 use crate::merge::{self, Day, MergeError, Params, RawInput};
 
 /// The most days a version adds: those of a whole market take some 0.7 GB.
@@ -94,6 +95,11 @@ impl Update<'_> {
             None => self.published(due)?,
             Some(histories) => reached(histories, due),
         };
+        if there == 0
+            && let Some(mut seam) = Seam::of(&store)?
+        {
+            seam.look_up(&self.basic()?, &[])?; // waiting for stocks BaoStock does not know has no end
+        }
         self.outcome.waiting = due.get(there).copied();
         costs.days = there;
         let rows = Rows {
@@ -305,7 +311,10 @@ fn listed_alone(store: &Store, days: usize) -> Result<Option<Vec<String>>> {
     let lists = layers
         .iter()
         .all(|layer| !layer.scope.all && layer.scope.indexes.is_empty());
-    let stocks: BTreeSet<String> = layers.into_iter().flat_map(|layer| layer.scope.stocks).collect();
+    let mut stocks: BTreeSet<String> = layers.into_iter().flat_map(|layer| layer.scope.stocks).collect();
+    if let Some(seam) = Seam::of(store)? {
+        stocks.retain(|code| !seam.leaves_out(code));
+    }
     let cheaper = stocks.len() as f64 * SECONDS_PER_STOCK < days as f64 * SECONDS_PER_DAY;
     Ok((lists && cheaper).then(|| stocks.into_iter().collect()))
 }

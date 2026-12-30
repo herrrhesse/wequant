@@ -8,8 +8,8 @@ use wq_store::pytext::{quoted, repr_float, repr_str};
 
 use super::value::Value;
 use super::vocab::{
-    CROSS_SECTIONAL, DESCRIPTIVE, FAMILIES, FIELDS, FUTURE, Kind, PERIOD_FIELDS, PLANNED, Returns, Role, field_kind,
-    period_of, signature,
+    CROSS_SECTIONAL, DESCRIPTIVE, FAMILIES, FIELDS, FUTURE, Kind, PERIOD_FIELDS, Returns, Role, field_kind, period_of,
+    signature,
 };
 
 /// Nodes of the expanded tree: keeps keys and archived forms small.
@@ -398,12 +398,6 @@ fn checked_field(name: &str) -> Result<Kind, ExprError> {
     }
     if FUTURE.contains(&name) {
         return Err(future(name));
-    }
-    if let Some((_, why)) = PLANNED.iter().find(|(planned, _)| *planned == name) {
-        return Err(ExprError::new(
-            "not_available",
-            format!("{name} is not available yet: {why}"),
-        ));
     }
     field_kind(name).ok_or_else(|| {
         let fields: Vec<&str> = FIELDS.iter().map(|(field, _)| *field).collect();

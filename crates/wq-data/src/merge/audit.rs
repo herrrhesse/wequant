@@ -60,8 +60,8 @@ pub fn adjustment(version: &Version, source: &str) -> Vec<Issue> {
     let mut issues = Vec::new();
     let mut closes = Closes::default();
     for (col, rows) in version.bar_rows.iter().enumerate() {
-        if is_beijing(&version.axis[col]) {
-            continue;
+        if is_beijing(&version.axis[col]) || version.factors[col].is_empty() {
+            continue; // the user's own data may have no factors, and says so
         }
         for pair in rows.windows(2) {
             let (prev, row) = (pair[0], pair[1]);
@@ -91,16 +91,20 @@ fn check(version: &Version, col: usize, prev: usize, row: usize) -> Checked {
     }
 }
 
+/// Whether a preclose is the close before it over the step of the factors between them, as exactly as prices tell.
+pub fn is_step(prev_close: i32, preclose: i32, step: f64) -> bool {
+    let (close, preclose) = (f64::from(prev_close), f64::from(preclose));
+    let by_ratio = (step * preclose / close - 1.0).abs() <= STEP_RTOL;
+    by_ratio || ((close / step).round_ties_even() - preclose).abs() <= PRICE_ATOL
+}
+
 /// The checked bar's issue when its preclose implies another step than the factors'.
 fn flagged(version: &Version, c: &Checked, source: &str) -> Option<Issue> {
     let preclose = c.preclose?;
-    let implied = f64::from(c.prev_close) / f64::from(preclose);
-    let by_ratio = (c.factor_step / implied - 1.0).abs() <= STEP_RTOL;
-    let by_price =
-        ((f64::from(c.prev_close) / c.factor_step).round_ties_even() - f64::from(preclose)).abs() <= PRICE_ATOL;
-    if by_ratio || by_price {
+    if is_step(c.prev_close, preclose, c.factor_step) {
         return None;
     }
+    let implied = f64::from(c.prev_close) / f64::from(preclose);
     let kind = if (c.factor_step - 1.0).abs() <= STEP_RTOL {
         "event_missing"
     } else if preclose == c.prev_close {
@@ -262,7 +266,7 @@ mod tests {
             calendar: &[1, 2],
             axis: &axis,
             grids: &grids,
-            factors: &vec![Vec::new(); stocks],
+            factors: &vec![vec![(1, 1.0)]; stocks],
             bar_rows: &(0..stocks).map(|col| grids.bar_rows(col).collect()).collect::<Vec<_>>(),
         };
         let issues = adjustment(&version, "").into_iter();

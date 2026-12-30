@@ -1,6 +1,6 @@
 //! The inputs of the derivations as a version of a data directory holds them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use wq_rules::Board;
@@ -14,10 +14,12 @@ use super::{Cell, Inputs, Listed};
 /// data_issues rows that drop a bar, and those that void a day's limits (wequant.rules.check).
 const DROPPED: (&str, &str) = ("bars", "row_dropped");
 const VOIDED: (&str, &str) = ("limit_breach", "limits_voided");
+/// The kind of the row that says one of the user's own stocks does not go on with BaoStock's days.
+pub(crate) const NOT_JOINED: &str = "own_not_joined";
 
 impl Inputs {
     /// The raw parts of an open version: its calendar, securities, the six raw grids it derives from, from
-    /// data_issues the dropped bars and the voided limits of the codes it holds, and the overrides of its codes.
+    /// data_issues the dropped bars, the voided limits and the stocks not joined, and the overrides of its codes.
     pub fn read(store: &Store, overrides: &Loaded) -> Result<Inputs> {
         let calendar = store.calendar().to_vec();
         let securities: Vec<Option<Listed>> = store
@@ -25,10 +27,12 @@ impl Inputs {
             .iter()
             .map(|s| s.as_ref().map(listed).transpose())
             .collect::<Result<_>>()?;
-        let (dropped, voided) = issue_cells(&calendar, store.codes(), &securities, &store.issues()?)?;
+        let issues = store.issues()?;
+        let (dropped, voided) = issue_cells(&calendar, store.codes(), &securities, &issues)?;
         Ok(Inputs {
             dropped,
             voided,
+            not_joined: not_joined(store.codes(), &issues),
             close: grid(store, "close")?,
             high: grid(store, "high")?,
             low: grid(store, "low")?,
@@ -58,6 +62,17 @@ pub(crate) fn issue_cells(
         cells.of(issues, |i| (i.table.as_str(), i.action.as_str()) == DROPPED, true)?,
         cells.of(issues, |i| (i.kind.as_str(), i.action.as_str()) == VOIDED, false)?,
     ))
+}
+
+/// The columns of the stocks that issues say were not joined.
+pub(crate) fn not_joined(codes: &[String], issues: &[Issue]) -> HashSet<usize> {
+    let rows = issues.iter().filter(|issue| issue.kind == NOT_JOINED);
+    let stocks: HashSet<&str> = rows.map(|issue| issue.code.as_str()).collect();
+    let columns = codes.iter().enumerate();
+    columns
+        .filter(|(_, code)| stocks.contains(code.as_str()))
+        .map(|(col, _)| col)
+        .collect()
 }
 
 /// What the derivations read of a security.

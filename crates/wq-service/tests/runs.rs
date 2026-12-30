@@ -96,7 +96,7 @@ fn runs_are_listed_oldest_first_and_each_other_file_with_why_it_does_not_read() 
     let file = |name: &str| home.join("runs").join(name);
     let whole = fs::read(path_of(&home, &ids[0])).unwrap();
     let mut newer = whole.clone();
-    newer[8] = 2;
+    newer[8] = u8::MAX;
     let mut older = whole.clone();
     older[8] = 0; // no WeQuant wrote this format
     let with = |name: &str, bytes: &[u8]| {

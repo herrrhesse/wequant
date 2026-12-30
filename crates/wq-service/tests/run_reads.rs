@@ -91,7 +91,7 @@ fn a_file_that_does_not_read_is_named_by_the_list_as_the_others_refuse_it() {
         panic!("{all:?}")
     };
     with_byte(&path_of(&home, damaged), 80, 0xff);
-    with_byte(&path_of(&home, newer), 8, 2);
+    with_byte(&path_of(&home, newer), 8, 0xff);
     let copy = home.join("runs").join("a copy.wqrun");
     fs::copy(path_of(&home, copied), &copy).unwrap();
     for file in [path_of(&home, damaged), path_of(&home, newer), copy] {
@@ -128,7 +128,13 @@ fn a_file_that_does_not_read_is_named_by_the_list_as_the_others_refuse_it() {
     }
     let hint = |id: &str| unreadable.iter().find(|found| found["id"] == id).unwrap()["hint"].clone();
     for (id, code) in [(damaged, "bad_file"), (newer, "saved_by_newer")] {
-        for operation in ["runs_show", "runs_report", "runs_orders", "runs_anomalies"] {
+        for operation in [
+            "runs_show",
+            "runs_report",
+            "runs_orders",
+            "runs_anomalies",
+            "runs_trades",
+        ] {
             let answer = call(&context(&home), operation, &json!({"id": id}));
             assert_eq!(
                 detail(&answer),
@@ -139,6 +145,25 @@ fn a_file_that_does_not_read_is_named_by_the_list_as_the_others_refuse_it() {
         let answer = call(&context(&home), "runs_diff", &json!({"a": copied, "b": id}));
         assert_eq!(detail(&answer), (code, &json!(["b"]), hint(id).as_str().unwrap()));
     }
+}
+
+/// Its strategy has a field this program does not know. Beside an algorithm of a newer version it is a newer program's;
+/// without one no program wrote it.
+#[test]
+fn a_run_of_a_strategy_only_a_newer_program_opens_is_no_damaged_one() {
+    let home = homes::demo("runs-newer-strategy");
+    let with = |versions: fn(&mut Value)| {
+        saved(&home, |run, _| {
+            run["inputs"]["description"]["strategy"]["mood"] = json!("calm");
+            versions(&mut run["inputs"]["versions"]);
+        })
+    };
+    assert_eq!(detail(&show(&home, &with(|_| ()))).0, "bad_file");
+    let newer = with(|versions| versions["strategy"] = json!(1000));
+    let hint = "这条回测记录是用更新版本的 WeQuant 保存的，它没有坏：把 WeQuant 更新到最新版就能看";
+    let answer = show(&home, &newer);
+    assert_eq!(detail(&answer), ("saved_by_newer", &json!(["id"]), hint));
+    assert_eq!(row(&home, &newer)["rerunnable"], false);
 }
 
 /// The system does not let it be read now: it is there, and neither damaged nor unknown. The list has not shown it
@@ -472,6 +497,7 @@ fn runs_are_read_without_their_data() {
         ("runs_orders", json!({"id": id, "limit": 500})),
         ("runs_day", json!({"id": id, "date": day})),
         ("runs_anomalies", json!({"id": id})),
+        ("runs_trades", json!({"id": id, "limit": 500})),
     ];
     let answers = || {
         asked

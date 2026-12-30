@@ -408,8 +408,13 @@ pub(crate) fn read_list<T>(value: &Value, mut read: impl FnMut(&Value) -> Read<T
 /// The expression of a form, or of a formula object compiled from its text; an ExprError becomes a SpecError with the
 /// same code and path.
 pub(crate) fn read_expr(value: &Value) -> Read<Sourced> {
+    read_expr_as(value, None)
+}
+
+/// The same, a formula's text compiled for a role.
+pub(crate) fn read_expr_as(value: &Value, role: Option<&str>) -> Read<Sourced> {
     if let Value::Dict(pairs) = value {
-        return formula(pairs);
+        return formula(pairs, role);
     }
     match from_form(value) {
         Ok(expr) => Ok(Sourced::plain(expr)),
@@ -424,7 +429,7 @@ pub(crate) fn read_expr(value: &Value) -> Read<Sourced> {
 /// A formula object's expression: its text compiled on its period (a tree given with it is ignored: the text is the
 /// source), remembering the text; a FormulaError becomes a SpecError located in the text. Of several unknown keys
 /// Python names the first its set gives, an order that changes with the hash seed; this names the first in the form.
-fn formula(pairs: &[(String, Value)]) -> Read<Sourced> {
+fn formula(pairs: &[(String, Value)], role: Option<&str>) -> Read<Sourced> {
     if let Some((key, _)) = pairs.iter().find(|(key, _)| !FORMULA.contains(&key.as_str())) {
         let message = format!(
             "a formula has no field {}; it has {}",
@@ -448,7 +453,7 @@ fn formula(pairs: &[(String, Value)]) -> Read<Sourced> {
             SpecError::at("not_a_choice", "period", message)
         })?,
     };
-    match compile_formula(text, period, None) {
+    match compile_formula(text, period, role) {
         Ok(compiled) => Ok(Sourced {
             expr: compiled.expr,
             source: Some(Source {

@@ -101,6 +101,8 @@ pub struct RunRow {
     #[schemars(regex(pattern = r"^[0-9a-f]{16}$"))]
     pub strategy_hash: String,
     pub saved_as: Vec<SavedRef>,
+    /// What it began with, in yuan.
+    pub cash: f64,
     pub total_return: Option<f64>,
     pub annual_return: Option<f64>,
     pub sharpe: Option<f64>,
@@ -180,6 +182,8 @@ pub struct RunDetail {
     pub fees: Vec<FeeRule>,
     pub daily: Vec<DailyRow>,
     pub periods: Periods,
+    /// What its market condition said over its days; null: it has none.
+    pub market: Option<MarketSummary>,
 }
 
 /// A stamp-tax or transfer-fee rule in force during the run, for display.
@@ -385,6 +389,8 @@ pub struct RunDay {
     pub decisions: Vec<DecisionRow>,
     /// Filled, rejected and forced, in archive order.
     pub orders: Vec<OrderRow>,
+    /// What the run's market condition said at the day's close; null: it has none.
+    pub market: Option<MarketReading>,
 }
 
 /// A holding at a day's close.

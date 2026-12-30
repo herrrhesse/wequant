@@ -15,7 +15,7 @@ export function listKinds(counts: readonly IssueCount[], errors: ReadonlyMap<str
   return found;
 }
 
-function detailOf(row: IssueRow): Record<string, unknown> {
+export function detailOf(row: IssueRow): Record<string, unknown> {
   try {
     const detail: unknown = JSON.parse(row.detail ?? "");
     return detail !== null && typeof detail === "object" ? (detail as Record<string, unknown>) : {};

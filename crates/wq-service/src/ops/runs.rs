@@ -1,5 +1,5 @@
-//! runs list | show | report | diff | orders | day | anomalies (wequant/service/runs.py): what the run archive has. And
-//! pin | delete | export | import (changes), and rerun.
+//! runs list | show | report | diff | orders | day | anomalies (wequant/service/runs.py) | trades: what the run archive
+//! has. And pin | delete | export | import (changes), and rerun.
 //!
 //! A run converted from the Python version answers as it does there, except that it cannot be run again: the App does
 //! not have the data it read.
@@ -12,6 +12,7 @@ pub(super) mod orders;
 pub(super) mod report;
 mod rerun;
 mod table;
+pub mod trades;
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -33,6 +34,7 @@ use self::opened::{Opened, order_counts};
 use self::orders::{Names, positions};
 pub use self::rerun::{again, data_of, runs_rerun};
 pub use self::table::runs_table_export;
+pub use self::trades::runs_trades;
 use crate::Context;
 use crate::error::{closed, usage};
 use crate::library::{self, Library, warning};
@@ -44,6 +46,7 @@ use crate::models::{
 use crate::operations::Answer;
 use crate::ops::data::{epoch_days, names_of};
 use crate::ops::homes::home;
+use crate::ops::market;
 use crate::ops::strategies;
 use crate::root_settings;
 use crate::runs::{Archive, NotRead, Origin, Seen, Summary, Unread};
@@ -129,6 +132,7 @@ pub fn runs_show(request: RunRequest, context: &Context) -> Answer<RunDetail> {
             year: run.periods(Span::Year).map_err(refused)?,
             month: run.periods(Span::Month).map_err(refused)?,
         },
+        market: market::of_run(&run).map_err(refused)?,
     })
 }
 
@@ -236,6 +240,7 @@ pub fn runs_day(request: RunDayRequest, context: &Context) -> Answer<RunDay> {
             .orders(&run, &orders, &names)
             .collect::<Result<_, _>>()
             .map_err(refused)?,
+        market: market::of_day(&run, day.row).map_err(refused)?,
         id: request.id,
         date: request.date,
     })
@@ -352,6 +357,7 @@ impl Around {
             end: about.end,
             strategy_hash: run.strategy_hash.clone(),
             saved_as: self.saved.saved_as(&run.strategy_hash),
+            cash: run.cash,
             total_return: headline("total_return"),
             annual_return: headline("annual_return"),
             sharpe: headline("sharpe"),
@@ -404,8 +410,8 @@ pub(super) fn located(why: NotRead, loc: Vec<Loc>) -> ErrorBody {
             );
             refused("bad_file", &path, &why, hint)
         }
-        NotRead::Newer(path, format) => {
-            let why = format!("saved by a newer WeQuant: a run of format {format}");
+        NotRead::Newer(path, why) => {
+            let why = format!("saved by a newer WeQuant: {why}");
             let hint = "这条回测记录是用更新版本的 WeQuant 保存的，它没有坏：把 WeQuant 更新到最新版就能看";
             refused("saved_by_newer", &path, &why, hint.into())
         }

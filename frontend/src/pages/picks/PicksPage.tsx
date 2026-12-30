@@ -11,6 +11,7 @@ import { fromPool, PoolPicker } from "../strategy/PoolPicker";
 import type { ScreenResult, ScreenRow, StrategySpec } from "../../api/types.gen";
 import { Command } from "../../components/Command";
 import { ExportTable } from "../../components/ExportTable";
+import { MarketNote, ofMarketDay } from "../../components/MarketNote";
 import { TooFew } from "../../components/TooFew";
 import { VirtualTable } from "../../components/VirtualTable";
 import { Problem, ReadFailed } from "../../components/Problem";
@@ -26,7 +27,7 @@ import { tx } from "../../text";
 import { useUi } from "../../ui";
 import { stepName } from "../strategy/Preview";
 import { st } from "../strategy/text";
-import { sellIsDefault, sellOf } from "../../strategy/formula";
+import { picksByHoldings } from "../../strategy/held";
 import { Holdings } from "./Holdings";
 import { PeriodTag } from "../../components/PeriodTag";
 import { MiniK } from "./MiniK";
@@ -73,20 +74,28 @@ export function PicksPage({ route }: { route: PicksRoute }) {
   const [tweak, setTweak] = useState(false);
   const [custom, setCustom] = useState(false);
   const [date, setDate] = useState(route.date ?? "");
+  // Back or forward to another strategy or day: the form says that one, without what was changed for the last.
+  const at = [route.id, route.draft, route.n, route.date].join();
+  const [shown, setShown] = useState(at);
+  if (shown !== at) {
+    setShown(at);
+    setDate(route.date ?? "");
+    setVariant(null);
+  }
   const [step, setStep] = useKept<string | null>("step", null);
   const [code, setCode] = useKept<string | null>("code", null);
   const spec = variant ?? base;
   // A draft not complete yet is not sent (the backend would refuse it): the page says what is missing instead.
   const gap = d ? draftGap(variant ? { ...d, spec: variant, errors: undefined } : d) : null;
   const subject = gap ? null : variant || d ? (spec ? { strategy: spec } : null) : id ? { saved: { id, n: route.n } } : null;
-  // A strategy with sell rules needs holdings to say what to sell today: the backend simulates them (S4.2).
-  const simulate = !!spec && !sellIsDefault(sellOf(spec));
+  // Where the picks depend on what is held, the backend simulates the holdings (S4.2), which also says what to sell.
+  const simulate = !!spec && picksByHoldings(spec);
   const request = subject ? { ...subject, date: route.date, ...(simulate ? { simulate: { start: null } } : {}) } : null;
   const screen = useCall("screen", request, { placeholderData: keepPreviousData });
   const save = useCallMutation("strategy_save", ["strategy_list"]);
   const r = screen.data;
   // That nothing was picked is said where the picks would be, with what to do.
-  const warnings = (r?.warnings ?? []).filter((w) => w.code !== "no_picks");
+  const warnings = (r?.warnings ?? []).filter((w) => w.code !== "no_picks" && !ofMarketDay(w));
   const name = variant ? `${baseName}（变体）` : baseName;
 
   const go = (opts: { id?: string | null; draft?: boolean; date?: string | null }) => {
@@ -246,6 +255,7 @@ export function PicksPage({ route }: { route: PicksRoute }) {
           ))}
         </div>
       )}
+      <MarketNote of={r} />
       {r?.holdings && <Holdings h={r.holdings} date={r.date} pick={setCode} name={name} />}
       {r && (
         <div className={`picks-layout ${screen.isFetching ? "pending" : ""}`}>

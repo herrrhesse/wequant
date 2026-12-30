@@ -179,10 +179,17 @@ mod tests {
     }
 
     /// What saves with the write lock, which nobody gets while the data goes to its new place.
-    const WITH_THE_LOCK: [&str; 4] = ["data_update", "data_build", "data_backfill", "data_extend"];
+    const WITH_THE_LOCK: [&str; 5] = [
+        "data_update",
+        "data_build",
+        "data_backfill",
+        "data_extend",
+        "data_own_import",
+    ];
     /// What saves nothing in the data root, or a new file no copy goes over (strategy_export, runs_export,
     /// runs_table_export).
-    const READS: [&str; 54] = [
+    const READS: [&str; 57] = [
+        "data_own_check",
         "data_status",
         "data_calendar",
         "data_securities",
@@ -216,6 +223,7 @@ mod tests {
         "strategy_code_reference",
         "screen",
         "explain",
+        "backtest_sweep",
         "pools_list",
         "pools_show",
         "pools_parse",
@@ -229,6 +237,7 @@ mod tests {
         "runs_orders",
         "runs_day",
         "runs_anomalies",
+        "runs_trades",
         "runs_export",
         "runs_table_export",
         "storage_usage",

@@ -1,14 +1,14 @@
 // Net value, benchmark, excess and drawdown of a run, operated like the stock K-line: wheel to zoom, drag to pan,
 // range buttons, a crosshair with axis labels and no floating tooltip; the hovered day's values show in the legend
 // row above. A click without dragging picks the day. Every value is the backend's daily row.
-import { AxisPointerComponent } from "echarts/components";
+import { AxisPointerComponent, MarkAreaComponent } from "echarts/components";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { DailyRow } from "../../api/types.gen";
 import { cssVar, echarts } from "../../components/EChart";
 import { pct, tone } from "../../format";
 import { weekday } from "../../text";
 
-echarts.use([AxisPointerComponent]);
+echarts.use([AxisPointerComponent, MarkAreaComponent]);
 
 const RANGES: [string, number][] = [
   ["3 个月", 60],
@@ -23,11 +23,13 @@ interface Props {
   look: string;
   selected: string | null;
   onPick: (date: string) => void;
+  /** Spans of days shaded behind the net value, as places among the days, and what they are. */
+  shade?: { bands: [number, number][]; name: string } | null;
   /** At the right of the heading. */
   extra?: ReactNode;
 }
 
-export function NavChart({ daily, look, selected, onPick, extra }: Props) {
+export function NavChart({ daily, look, selected, onPick, shade, extra }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const chart = useRef<echarts.ECharts | null>(null);
   const [hover, setHover] = useState<number | null>(null);
@@ -80,13 +82,13 @@ export function NavChart({ daily, look, selected, onPick, extra }: Props) {
       dataZoom: [{ type: "inside", xAxisIndex: [0, 1, 2], zoomOnMouseWheel: true, moveOnMouseMove: true, moveOnMouseWheel: false, minValueSpan: 20 }],
       series: [
         { id: "bench", name: "基准", type: "line", data: daily.map((d) => d.benchmark_nav), showSymbol: false, lineStyle: { width: 1.3, color: ink, type: "dashed" }, itemStyle: { color: ink } },
-        { id: "nav", name: "净值", type: "line", data: daily.map((d) => d.nav), showSymbol: false, lineStyle: { width: 2, color: acc }, itemStyle: { color: acc } },
+        { id: "nav", name: "净值", type: "line", data: daily.map((d) => d.nav), showSymbol: false, lineStyle: { width: 2, color: acc }, itemStyle: { color: acc }, markArea: { silent: true, itemStyle: { color: ink, opacity: 0.14 }, data: (shade?.bands ?? []).map(([a, b]) => [{ xAxis: a }, { xAxis: b }]) } },
         { id: "excess", name: "超额", type: "line", xAxisIndex: 1, yAxisIndex: 1, data: daily.map((d) => d.excess), showSymbol: false, lineStyle: { width: 1.5, color: cssVar("--sub") }, itemStyle: { color: cssVar("--sub") } },
         { id: "dd", name: "回撤", type: "line", xAxisIndex: 2, yAxisIndex: 2, data: daily.map((d) => d.drawdown), showSymbol: false, lineStyle: { width: 1, color: acc }, areaStyle: { color: acc, opacity: 0.15 }, itemStyle: { color: acc } },
       ],
     };
     // look: re-read the theme colours.
-  }, [daily, dates, look]);
+  }, [daily, dates, look, shade]);
 
   useEffect(() => {
     if (!ref.current) return;
@@ -149,8 +151,8 @@ export function NavChart({ daily, look, selected, onPick, extra }: Props) {
         <span className="small muted">滚轮缩放 · 拖动平移 · 点一下看当天的持仓、决策和成交</span>
         <div className="seg push" role="group" aria-label="区间">
           {RANGES.map(([label, days]) => {
-            const span = days ? Math.min(n, days) : n;
-            const on = win[1] === n - 1 && win[1] - win[0] + 1 === span;
+            // One longer than the run shows all of it, which is what 全部 stands for.
+            const on = win[1] === n - 1 && win[1] - win[0] + 1 === (days || n) && (!days || days < n);
             return (
               <button key={label} type="button" aria-pressed={on} onClick={() => zoomTo(days)}>
                 {label}
@@ -179,6 +181,12 @@ export function NavChart({ daily, look, selected, onPick, extra }: Props) {
           <span>
             回撤 <b className="num">{pct(d.drawdown, 1)}</b>
           </span>
+          {shade && shade.bands.length > 0 && (
+            <span className="lg push">
+              <i className="lg-shade" />
+              {shade.name}
+            </span>
+          )}
         </div>
       )}
       <div ref={ref} className="nav-chart" role="img" aria-label="净值曲线" />

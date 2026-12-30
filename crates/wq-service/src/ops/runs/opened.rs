@@ -4,12 +4,13 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 use wq_core::account::{Ledger, Order, Status};
-use wq_core::analytics::{BadRecords, Records, Span, daily_view, period_view};
+use wq_core::analytics::{BadRecords, PeriodView, Records, Span, daily_view, period_view};
 use wq_core::backtest::Backtest;
 use wq_core::backtest::anomalies::counted;
 use wq_core::record::{Tables, Use};
 
 use super::orders::Decided;
+use super::trades::Traded;
 use crate::models::{AnomalyUse, Channel, DailyRow, DataAnomaly, DelistedRow, OrderCounts, PeriodRow, Warning};
 use crate::ops::anomalies::{self, Axes, anomaly_use, data_anomaly};
 use crate::ops::strategies;
@@ -34,6 +35,7 @@ pub struct Opened {
     benchmark: Option<Vec<f64>>,
     uses: Vec<Use>,
     decided: OnceLock<Decided>,
+    traded: OnceLock<Traded>,
 }
 
 impl Opened {
@@ -41,7 +43,7 @@ impl Opened {
         let summary = record.summary.clone();
         let description = record.inputs.get("description");
         let backtest = Backtest::as_run(description.expect("a run's strategy is in it"));
-        let backtest = backtest.map_err(|error| record.damaged(strategies::refused(error, &[]).message))?;
+        let backtest = backtest.map_err(|error| record.not_opened(strategies::refused(error, &[]).message))?;
         let mut warnings = record.warnings()?;
         warnings.extend(summary.made.warnings.iter().cloned());
         let tables = record.tables()?;
@@ -60,6 +62,7 @@ impl Opened {
             warnings,
             record,
             decided: OnceLock::new(),
+            traded: OnceLock::new(),
         };
         match run.records().check() {
             Ok(()) => Ok(run),
@@ -74,6 +77,15 @@ impl Opened {
         }
         let decided = Decided::of(self)?;
         Ok(self.decided.get_or_init(|| decided))
+    }
+
+    /// Its trades, computed the first time they are asked for.
+    pub fn traded(&self) -> Result<&Traded, NotRead> {
+        if let Some(traded) = self.traded.get() {
+            return Ok(traded);
+        }
+        let traded = Traded::of(self)?;
+        Ok(self.traded.get_or_init(|| traded))
     }
 
     pub fn delisted(&self) -> Result<Vec<DelistedRow>, NotRead> {
@@ -131,14 +143,7 @@ impl Opened {
 
     pub fn periods(&self, span: Span) -> Result<Vec<PeriodRow>, NotRead> {
         let periods = period_view(&self.records(), span).map_err(|why| self.record.damaged(why))?;
-        let row = |period: wq_core::analytics::PeriodView| PeriodRow {
-            period: period.period,
-            return_: period.growth,
-            benchmark_return: period.benchmark_growth,
-            excess: period.excess,
-            max_drawdown: period.max_drawdown,
-        };
-        Ok(periods.into_iter().map(row).collect())
+        Ok(periods.into_iter().map(period_row).collect())
     }
 
     /// The uses of anomalous data the filters let through, in the record's order.
@@ -204,5 +209,15 @@ pub fn order_counts(orders: &[Order]) -> OrderCounts {
         rejected: of(Status::Rejected).count() as i64,
         rejected_by_reason: reasons(&mut of(Status::Rejected)),
         forced: reasons(&mut forced.iter()),
+    }
+}
+
+pub fn period_row(period: PeriodView) -> PeriodRow {
+    PeriodRow {
+        period: period.period,
+        return_: period.growth,
+        benchmark_return: period.benchmark_growth,
+        excess: period.excess,
+        max_drawdown: period.max_drawdown,
     }
 }

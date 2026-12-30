@@ -8,7 +8,7 @@ import { hundred } from "../../table/csv";
 import { href } from "../../router";
 import { pct } from "../../format";
 import { useLabels } from "../../labels";
-import { ruleWords } from "../../strategy/formula";
+import { heldWhy, nextRebalance } from "../../strategy/held";
 
 const ACTIONS = { sell: "卖出", keep: "继续持有" };
 
@@ -16,17 +16,7 @@ export function Holdings({ h, date, pick, name }: { h: Simulated; date: string; 
   const L = useLabels();
   const rows = [...h.rows].sort((a, b) => (a.action === b.action ? 0 : a.action === "sell" ? -1 : 1));
   const sells = rows.filter((x) => x.action === "sell").length;
-  // Why it is sold: the rule that marked it (its value against its setting), or the rebalance leaving it out; why a
-  // kept one is not sold when a rule fired: the keep formula holding it back.
-  const why = (x: HoldingRow) => {
-    if (x.action === "sell") {
-      if (x.cause === "rebalance") return L.of("sell_modes", "rebalance") || "调仓时不再入选";
-      const r = x.rules.find((c) => c.rule === x.cause);
-      return [L.of("sell_rules", x.cause), r ? ruleWords(r) : ""].filter(Boolean).join("：");
-    }
-    const held = x.rules.find((c) => c.blocked_by === "keep");
-    return held ? `${L.of("sell_rules", held.rule)}：${ruleWords(held)}，被${L.of("sell_rules", "keep_formula") || "不卖公式"}挡住` : "";
-  };
+  const why = (x: HoldingRow) => heldWhy(L, x);
   return (
     <section className="card" aria-label="模拟持仓">
       <div className="card-head">
@@ -45,6 +35,13 @@ export function Holdings({ h, date, pick, name }: { h: Simulated; date: string; 
       <span className="note" role="note" aria-label="持仓来源">
         {h.note}
       </span>
+      {/* The Python version does not say whether it is one. */}
+      {h.rebalance_day !== undefined && (
+        <span className="note" role="note" aria-label="调仓日">
+          {h.rebalance_day ? "这天是调仓日，不再入选的股票也会卖出。" : "这天不是调仓日，只按卖出规则卖。"}
+          {nextRebalance(h.next_rebalance)}
+        </span>
+      )}
       {rows.length > 0 && (
         <div className="tbl-wrap">
           <table className="tbl" aria-label="模拟持仓">

@@ -80,6 +80,12 @@ pub const HINTS: &[(&str, Option<&str>, &str, &str)] = &[
         "缺少 BaoStock 组件（Python 包 baostock），没法下载数据，数据库没有改动：请在 wequant 目录里运行 uv sync --extra server 装上它，再重新启动 wequant",
     ),
     (
+        "duplicate_value",
+        Some("at"),
+        "varied twice",
+        "两项选了同一个数字：请换一个，或者只试一项",
+    ),
+    (
         "requires",
         Some("scope"),
         r#"names no index"#,
@@ -370,12 +376,6 @@ pub const HINTS: &[(&str, Option<&str>, &str, &str)] = &[
     ),
     ("not_a_trading_day", None, r#"^no trading day in"#, NO_DAYS),
     (
-        "not_available",
-        None,
-        r#"^turn is not available"#,
-        "换手率还不能用在条件和公式里，以后的版本会加上",
-    ),
-    (
         "no_data",
         Some("index"),
         r#""#,
@@ -578,6 +578,31 @@ pub const FORMATS: &[(&str, &str, &str)] = &[
         "formula_not_constant",
         r#"^(?P<name>\S+)'s period"#,
         "{name} 的周期参数要是常数，例如先写 N:=9; 再写 {name}(CLOSE, N)",
+    ),
+    (
+        "formula_no_data",
+        r#"^(?P<name>\S+) needs share capital, which"#,
+        "{name} 要用股本数据，这份数据里没有。要用换手率，直接写 HSL（百分数），不用除以股本",
+    ),
+    (
+        "formula_no_data",
+        r#"^(?P<name>INDEX[COHLVA]) needs"#,
+        "{name} 不能写在公式里。要看大盘，请用策略里的「大盘条件」：选好指数，公式里的 C 就是这个指数的收盘",
+    ),
+    (
+        "not_on_index",
+        r#"^(?P<name>\S+) is of stocks"#,
+        "{name} 是个股才有的，指数没有：大盘条件里只能用指数自己的开高低收、成交量和成交额",
+    ),
+    (
+        "no_index_bars",
+        r#"^the data has no daily bars of the index (?P<index>\S+)$"#,
+        "这份数据里没有 {index} 的日线，大盘条件没法判断：请换成沪深300 或中证500，再在数据页点“更新到今天”，更新会带上这两个指数的日线",
+    ),
+    (
+        "market_unknown",
+        r#""#,
+        "这段日子里，大盘条件没有一天算得出来：指数的日线不够长，或者这段日子没有日线。请把开始日期往后改，或者把公式里的天数改小",
     ),
     (
         "formula_no_data",

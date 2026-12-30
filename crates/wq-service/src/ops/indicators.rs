@@ -1,9 +1,9 @@
 //! expr indicators (wequant/service/indicators.py): every indicator a condition or a factor can use, in Chinese, with
-//! the days the data has for it: the panel fields of the expressions' vocabulary, the planned ones, and the common
-//! indicators built from them.
+//! the days the data has for it: the panel fields of the expressions' vocabulary, and the common indicators built from
+//! them.
 
-use wq_core::expr::vocab::{self, FAMILIES, FIELDS, PLANNED, stored_as};
-use wq_core::expr::{Expr, Kind, lookback};
+use wq_core::expr::vocab::{self, FAMILIES, FIELDS, stored_as};
+use wq_core::expr::{Expr, Kind, fields, lookback};
 use wq_store::scope::LEGACY;
 use wq_store::{Store, views};
 
@@ -225,17 +225,17 @@ const TEXTS: [(&str, &str, Unit, Category, &str); 36] = [
     (
         "turn",
         "换手率",
-        Unit::Fraction,
+        Unit::Percent,
         Category::Volume,
-        "当天成交量占流通股本的比例",
+        "当天的换手率，按流通股本算，单位是 %，5 就是 5%，和公式里的 HSL 一样。没有数据的日子不算 0，条件不成立",
     ),
 ];
 
-/// Why each planned field is unavailable.
-const PLANNED_TEXT: [(&str, &str); 1] = [("turn", "换手率还不能用在条件和公式里，以后的版本会加上")];
+/// Why a version without any turnover rate does not offer it.
+const NO_TURNOVER: &str = "这份数据没有换手率：自己的数据要有 turn 这一列；从 BaoStock 更新的日子会有";
 
 /// Empty until the BaoStock merge (S2.4b) fills daily_status.
-const NEEDS_MERGE: [&str; 3] = ["st", "st_known", "turn"];
+const NEEDS_MERGE: [&str; 2] = ["st", "st_known"];
 
 /// An indicator built from the fields: id, Chinese name, unit, category, one sentence and its form in JSON.
 type Derived = (String, String, Unit, Category, String, String);
@@ -273,6 +273,14 @@ fn derived() -> Vec<Derived> {
             format!(r#"["MA","amount",{n}]"#),
         ));
     }
+    found.push((
+        "avg_turn_20".into(),
+        "20 日平均换手率".into(),
+        Unit::Percent,
+        Category::Volume,
+        "最近 20 个交易日换手率的平均值；有一天没有换手率就没有值".into(),
+        r#"["MA","turn",20]"#.into(),
+    ));
     for n in [20, 60, 120] {
         found.push((
             format!("vs_ma_{n}"),
@@ -299,13 +307,22 @@ fn derived() -> Vec<Derived> {
 /// The first and the last day of something, if it has any.
 type Span = Option<(i32, i32)>;
 
-/// The days a version has: of its bars, its daily_status rows and each index's members, and its trading days.
+/// The days a version has: of its bars, its turnover rates, its daily_status rows and each index's members, and its
+/// trading days.
 #[derive(Default)]
 struct Spans {
     bars: Span,
+    turnover: Span,
     daily_status: Span,
     members: Vec<(&'static str, Span)>,
     calendar: Vec<i32>,
+}
+
+impl Spans {
+    /// Whether the data has bars and no turnover rate: files of one's own may.
+    fn lack_turnover(&self) -> bool {
+        self.bars.is_some() && self.turnover.is_none()
+    }
 }
 
 /// Every indicator a condition or a factor can use, with the days the data has for it: none without data, and for a
@@ -332,6 +349,7 @@ fn spans(store: &Store) -> wq_store::Result<Spans> {
     let members = vocab::INDEXES.iter();
     Ok(Spans {
         bars: views::field_span::<i32>(store, "close")?,
+        turnover: views::field_span::<f64>(store, "turn")?,
         daily_status: views::field_span::<i8>(store, "tradestatus")?,
         members: members
             .map(|&index| Ok((index, views::index_span(store, stored_as(index))?)))
@@ -342,8 +360,8 @@ fn spans(store: &Store) -> wq_store::Result<Spans> {
 
 fn field(&(name, label, unit, category, help): &(&str, &str, Unit, Category, &str), spans: &Spans) -> Indicator {
     let member = name.strip_prefix("member@");
-    let available = PLANNED.iter().all(|(planned, _)| *planned != name);
-    let (first, last) = days(if available { span_of(name, member, spans) } else { None });
+    let missing = name == "turn" && spans.lack_turnover();
+    let (first, last) = days(span_of(name, member, spans));
     Indicator {
         id: name.to_string(),
         form: IndicatorForm::Name(name.to_string()),
@@ -352,11 +370,8 @@ fn field(&(name, label, unit, category, help): &(&str, &str, Unit, Category, &st
         category,
         help: help.to_string(),
         kind: kind_of(name),
-        available,
-        reason: PLANNED_TEXT
-            .iter()
-            .find(|(planned, _)| *planned == name)
-            .map(|(_, why)| why.to_string()),
+        available: !missing,
+        reason: missing.then(|| NO_TURNOVER.to_string()),
         needs_merge: NEEDS_MERGE.contains(&name),
         legacy: member.is_some_and(|index| LEGACY.contains(&index)),
         first,
@@ -377,7 +392,10 @@ fn kind_of(name: &str) -> ExprKind {
 
 fn built((id, label, unit, category, help, form): Derived, spans: &Spans) -> Answer<Indicator> {
     let expr = parse(&form)?;
-    let (first, last) = shifted(spans, &expr);
+    let of_turnover = fields(&expr).contains("turn");
+    let missing = of_turnover && spans.lack_turnover();
+    let span = if of_turnover { spans.turnover } else { spans.bars };
+    let (first, last) = shifted(span, &spans.calendar, &expr);
     Ok(Indicator {
         id,
         form: serde_json::from_str(&expr.key()).expect("a key is JSON"),
@@ -386,8 +404,8 @@ fn built((id, label, unit, category, help, form): Derived, spans: &Spans) -> Ans
         category,
         help,
         kind: kind(expr.kind()),
-        available: true,
-        reason: None,
+        available: !missing,
+        reason: missing.then(|| NO_TURNOVER.to_string()),
         needs_merge: false,
         legacy: false,
         first,
@@ -402,6 +420,7 @@ fn span_of(name: &str, member: Option<&str>, spans: &Spans) -> Span {
     }
     match name {
         "st" | "st_known" => spans.daily_status,
+        "turn" => spans.turnover,
         _ => spans.bars,
     }
 }
@@ -410,14 +429,14 @@ fn days(span: Span) -> (Option<Date>, Option<Date>) {
     (span.map(|(first, _)| day_of(first)), span.map(|(_, last)| day_of(last)))
 }
 
-/// The bars' days for expr, their first moved on by the trading days it looks back: its first day with a value, None
+/// The days of span for expr, their first moved on by the trading days it looks back: its first day with a value, None
 /// where the data ends before it.
-fn shifted(spans: &Spans, expr: &Expr) -> (Option<Date>, Option<Date>) {
-    let Some((first, last)) = spans.bars else {
+fn shifted(span: Span, calendar: &[i32], expr: &Expr) -> (Option<Date>, Option<Date>) {
+    let Some((first, last)) = span else {
         return (None, None);
     };
-    let from = spans.calendar.partition_point(|&day| day < first);
+    let from = calendar.partition_point(|&day| day < first);
     let reach = usize::try_from(lookback(expr).unwrap_or(0)).unwrap_or(usize::MAX);
-    let first = spans.calendar.get(from.saturating_add(reach)).copied();
+    let first = calendar.get(from.saturating_add(reach)).copied();
     (first.map(day_of), Some(day_of(last)))
 }

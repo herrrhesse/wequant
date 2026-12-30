@@ -98,6 +98,7 @@ fn explained(
         anomalies: own.collect(),
         warnings: decision.warnings(asked)?,
         rules: None,
+        market: decision.market(),
     }))
 }
 

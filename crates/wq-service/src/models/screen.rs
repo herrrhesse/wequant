@@ -92,6 +92,9 @@ pub struct ScreenResult {
     /// has the page's words); only the ones that read any.
     #[serde(default)]
     pub periods: IndexMap<String, Vec<PeriodValue>>,
+    /// What the strategy's market condition said at the day's close; null: it has none. While that is not met or has no
+    /// value, no stock that is not held is a target or a backup.
+    pub market: Option<MarketReading>,
 }
 
 /// A scored stock, by rank.

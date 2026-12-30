@@ -6,12 +6,15 @@ import { Stock } from "../../components/Stock";
 import { useState } from "react";
 import { useAppBackend } from "../../api/app";
 import { useCall } from "../../api/client";
+import { QUOTED, useIndexQuotes } from "../../api/indexQuotes";
 import type { ScreenRow, StrategyInfo } from "../../api/types.gen";
 import { StatusBar } from "../../components/StatusBar";
 import { Problem, ReadFailed } from "../../components/Problem";
 import { useLabels } from "../../labels";
 import { follows, todayShow, type TodayShow } from "../../local";
 import { href } from "../../router";
+import { MarketNote } from "../../components/MarketNote";
+import { stopsBuying } from "../../strategy/market";
 import { cnDate, tx, weekday } from "../../text";
 import { pct, tone } from "../../format";
 import { st } from "../strategy/text";
@@ -19,6 +22,7 @@ import { runName } from "../../runs/compare";
 import { unreadableRuns } from "../../runs/records";
 import { activeOf, EVERY } from "../../strategy/archived";
 import { byNewer, strategyNames, unreadableName, unreadableOf } from "../../strategy/unreadable";
+import { Plan } from "./Plan";
 import { tt } from "./text";
 
 export function TodayPage() {
@@ -129,6 +133,8 @@ function Followed() {
   // Followed, but its files do not read: said here, as it would else be missing without a word.
   const unreadable = unreadableOf(list.data).filter((u) => ids.includes(u.id));
   const day = status.data?.last_trade_date;
+  // Not the latest close: a trading day to fetch, or an older version in use.
+  const old = !!status.data && (status.data.update_due === true || status.data.using_old_version);
   return (
     <section className="card" aria-label={tt.follow.title}>
       <div className="card-head">
@@ -146,10 +152,15 @@ function Followed() {
           </a>
         </div>
       )}
+      {day && old && shown.length > 0 && (
+        <span className="small warn-text" role="note" aria-label={tt.follow.title}>
+          {tt.follow.old(cnDate(day), weekday(day))}
+        </span>
+      )}
       {shown.length > 0 && (
         <div className="cards">
           {shown.map((s) => (
-            <FollowCard key={s.id} s={s} />
+            <FollowCard key={s.id} s={s} next={status.data?.next_trading_day ?? null} />
           ))}
         </div>
       )}
@@ -163,33 +174,49 @@ function Followed() {
   );
 }
 
-/** A followed strategy's picks for the latest day. Its name and the link under it open the picks page; each picked
- * stock is its own link to the stock page (with that day, and back to 今日). */
-function FollowCard({ s }: { s: StrategyInfo }) {
+/** A followed strategy on the latest day: what it does on the next trading day (the App only: the Python version does
+ * not say whether the day is a rebalance day), then its picks. The picks come first, alone; the plan needs a year's
+ * backtest and is filled in when it is ready, and with it the picks that count what is held. Its name and the link under
+ * it open the picks page; each stock is its own link to the stock page (with that day, and back to 今日). */
+function FollowCard({ s, next }: { s: StrategyInfo; next: string | null }) {
   const L = useLabels();
-  const screen = useCall("screen", { saved: { id: s.id } });
-  const rows = screen.data?.rows ?? [];
+  const app = useAppBackend();
+  const picks = useCall("screen", { saved: { id: s.id } });
+  const plan = useCall("screen", app ? { saved: { id: s.id }, simulate: { start: null } } : null);
+  const screen = plan.data ?? picks.data;
+  const rows = screen?.rows ?? [];
   const picked = [...rows.filter((r) => r.role === "target"), ...rows.filter((r) => r.role === "backup")].slice(0, 10);
   const n = (role: ScreenRow["role"]) => rows.filter((r) => r.role === role).length;
-  const picks = href.picks({ id: s.id });
+  const to = href.picks({ id: s.id });
   return (
     <section className="inner follow-card" aria-label={s.name}>
-      <div className="row">
-        <a className="b big follow-name" href={picks}>
-          {s.name}
-        </a>
-        {screen.data && <span className="push small muted">{tt.follow.counts(n("target"), n("backup"))}</span>}
-      </div>
-      {screen.isError && <Problem error={screen.error} />}
-      {screen.isPending && <span className="note">{tx.app.loading}</span>}
-      {screen.data && (
-        <div className="rows" style={{ gridTemplateColumns: "30px minmax(0, 1fr) 60px 52px" }}>
+      <a className="b big follow-name" href={to}>
+        {s.name}
+      </a>
+      <MarketNote of={plan.data ?? (plan.isPending && app ? null : picks.data)} next={next ? cnDate(next) : undefined} />
+      {plan.data && <Plan id={s.id} screen={plan.data} next={next} />}
+      {plan.isPending && app && !picks.isError && <span className="note">{tt.plan.counting}</span>}
+      {/* What fails for both is said once, in the picks' place. */}
+      {plan.isError && !picks.isError && <Problem error={plan.error} />}
+      {picks.isError && !screen && <Problem error={picks.error} />}
+      {!screen && !picks.isError && <span className="note">{tx.app.loading}</span>}
+      {screen && (
+        <div className="row">
+          <span className="b">{tt.follow.picked}</span>
+          {/* Nothing of it is bought on the next day. */}
+          {plan.data?.holdings?.rebalance_day === false && picked.length > 0 && <span className="small sub">{tt.follow.forReference}</span>}
+          <span className="push small muted">{tt.follow.counts(n("target"), n("backup"))}</span>
+        </div>
+      )}
+      {screen && picked.length === 0 && !stopsBuying(screen) && <span className="note">{tt.follow.nobody}</span>}
+      {screen && picked.length > 0 && (
+        <div className="rows" role="group" aria-label={tt.follow.picked} style={{ gridTemplateColumns: "30px minmax(0, 1fr) 60px 52px" }}>
           <span className="head">{tt.follow.rank}</span>
           <span className="head">{tt.follow.stock}</span>
           <span className="head r">{tt.follow.score}</span>
           <span className="head r">{tt.follow.role}</span>
           {picked.map((r) => (
-            <a key={r.code} className="line compact" href={href.stock(r.code, { date: screen.data.date, from: "today" })}>
+            <a key={r.code} className="line compact" href={href.stock(r.code, { date: screen.date, from: "today" })}>
               <span className="num muted">{r.rank}</span>
               <span className="ellipsis">
                 <Stock code={r.code} name={r.name} />
@@ -202,7 +229,7 @@ function FollowCard({ s }: { s: StrategyInfo }) {
           ))}
         </div>
       )}
-      <a className="link small" href={picks}>
+      <a className="link small" href={to}>
         {tt.follow.open}
       </a>
     </section>
@@ -257,26 +284,20 @@ function RecentRuns() {
   );
 }
 
-const INDEXES: [string, ...string[]] = ["000300.SH", "000905.SH"];
-
 function Indexes() {
-  const status = useCall("data_status", {});
-  const last = status.data?.last_trade_date ?? null;
-  const start = last ? new Date(Date.parse(`${last}T00:00:00Z`) - 100 * 864e5).toISOString().slice(0, 10) : null;
-  const bars = useCall("data_index_bars", start ? { codes: INDEXES, start, end: last } : null);
-  // Indexes the data has no quotes for are named in one sentence (all of them, on data without index quotes).
-  const missing = bars.data ? INDEXES.filter((c) => !bars.data.rows.some((r) => r.code === c)) : [];
+  const { status, last, bars, waiting, missing } = useIndexQuotes();
   return (
     <section className="card" aria-label={tt.index.title}>
       <div className="card-head">
         <h2>{tt.index.title}</h2>
         {last && <span className="push small muted">{tt.index.lead(cnDate(last))}</span>}
       </div>
-      {(status.isPending || (start !== null && bars.isPending)) && !status.isError && <span className="note">{tx.app.loading}</span>}
+      {(status.isPending || waiting) && !status.isError && <span className="note">{tx.app.loading}</span>}
       <ReadFailed of={[status, bars]} />
-      {missing.length > 0 && <span className="note">{tt.index.missing(missing.map((c) => st.scope.indexNames[c] ?? c).join("、"))}</span>}
+      {/* All in one sentence, on data without index quotes. */}
+      {missing && missing.length > 0 && <span className="note">{tt.index.missing(missing.map((c) => st.scope.indexNames[c] ?? c).join("、"))}</span>}
       {bars.data &&
-        INDEXES.map((code) => {
+        QUOTED.map((code) => {
           const rows = bars.data.rows.filter((r) => r.code === code).slice(-60);
           const lastRow = rows[rows.length - 1];
           if (!lastRow) return null;

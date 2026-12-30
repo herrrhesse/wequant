@@ -75,9 +75,9 @@ pub struct HoldingRow {
     pub hold_days: i64,
     /// Highest close since bought, in that day's unadjusted yuan.
     pub peak_close: Option<f64>,
-    /// sell: a rule marked it at this close, or the day is a rebalance day and leaves it out.
+    /// sell: a rule or the market condition marked it at this close, or the day is a rebalance day and leaves it out.
     pub action: HoldingAction,
-    /// A rule (labels.sell_rules) or rebalance; null when kept.
+    /// A rule (labels.sell_rules), market or rebalance; null when kept.
     pub cause: Option<String>,
     pub rules: Vec<RuleCheck>,
 }

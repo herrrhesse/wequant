@@ -162,6 +162,7 @@ pub const APP_ISSUE_KINDS: &[IssueKind] = &[
     kind("factor_unusable", "adj_factor", false, Some(A::Adjustment), L::Notice),
     kind("code_malformed", "bars", false, None, L::None),
     kind("turn_malformed", "bars", false, None, L::None),
+    kind("own_not_joined", "bars", false, None, L::None),
 ];
 
 /// A kind, wequant's or the App's; None for one this WeQuant does not know.

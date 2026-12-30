@@ -58,7 +58,7 @@ pub use read::{
     Block, Field, Matrix, SecuritiesDoc, Security, Store, Table, read_manifest, read_version, version_digest,
 };
 pub use rebuild::{Found, Rebuilt, rebuild_manifest};
-pub use record::{Part, PartTable, RECORD_FORMAT, RUNS, RecordFile, record_bytes};
+pub use record::{Part, PartTable, RECORD_FORMAT, RUNS, RecordFile, record_bytes, record_format};
 pub use roles::{Advanced, Changed, advance};
 pub use trading_days::{Published, TRADING_DAYS, TradingDays};
 pub use validate::{Level, Options, Problem, Report, trouble, validate, validate_version, validate_with};

@@ -8,13 +8,16 @@ import { useAppBackend } from "../../api/app";
 import { current, newest, useJobs, useJustEnded, useOwnJob } from "../../api/jobs";
 import { jobView } from "../../api/jobstate";
 import type { OrderRow, PeriodRow, RunDetail } from "../../api/types.gen";
+import { MarketNote } from "../../components/MarketNote";
 import { Problem, ReadFailed } from "../../components/Problem";
 import { Card } from "../../components/Card";
 import { Command } from "../../components/Command";
 import { JobBar } from "../../components/JobBar";
 import { StopJob } from "../../components/StopJob";
 import { cssVar, EChart, type ChartOption } from "../../components/EChart";
+import { exportFile } from "../../api/files";
 import { ExportTable } from "../../components/ExportTable";
+import { Help } from "../../components/Help";
 import { VirtualTable } from "../../components/VirtualTable";
 import { hundred, type Table } from "../../table/csv";
 import { useKept } from "../../kept";
@@ -45,6 +48,7 @@ export const FEES_UNKNOWN = "fees_unknown";
 
 /** The KPIs F6 requires, in display order; others follow under 其他指标. */
 const KPIS = [
+  "total_return",
   "annual_return",
   "annual_return_ex_best",
   "max_drawdown",
@@ -263,7 +267,7 @@ type OrderFilter = { status: "all" | "rejected"; reason: string };
 /** Rows per page of runs orders (its limit is at most 500). */
 const ORDERS_PAGE = 500;
 
-export function Orders({ run }: { run: RunDetail }) {
+export function Orders({ run, name }: { run: RunDetail; name: string }) {
   const counts = run.orders;
   const [filter, setFilter] = useKept<OrderFilter>("orders", { status: "all", reason: "" });
   const [offset, setOffset] = useKept("orders/offset", 0);
@@ -284,7 +288,7 @@ export function Orders({ run }: { run: RunDetail }) {
       },
       { header: r.ocols.side, id: "side", cell: (c) => named(r.sides, c.row.original.side) },
       { header: r.ocols.status, id: "status", cell: (c) => <span className={c.row.original.status === "rejected" ? "badge warn" : "badge"}>{lb().name("order_statuses", c.row.original.status)}</span> },
-      { header: r.ocols.requested, id: "requested", meta: { className: "r num" }, cell: (c) => (c.row.original.requested === null ? r.wholeHolding : c.row.original.requested.toLocaleString("zh-CN")) },
+      { header: () => <>{r.ocols.requested} <Help text={r.requestedHelp} /></>, id: "requested", meta: { className: "r num" }, cell: (c) => (c.row.original.requested === null ? r.wholeHolding : c.row.original.requested.toLocaleString("zh-CN")) },
       { header: r.ocols.shares, id: "shares", meta: { className: "r num" }, cell: (c) => c.row.original.shares.toLocaleString("zh-CN") },
       { header: r.ocols.price, id: "price", meta: { className: "r num" }, cell: (c) => yuan(c.row.original.price) },
       { header: r.ocols.value, id: "value", meta: { className: "r num" }, cell: (c) => yuan(c.row.original.value) },
@@ -352,6 +356,10 @@ export function Orders({ run }: { run: RunDetail }) {
             ))}
           </select>
         </label>
+        <ExportTable
+          name={[name, filter.reason ? `订单（${lb().name("order_reasons", filter.reason)}）` : filter.status === "rejected" ? "没成交的订单" : "订单", run.start, run.end]}
+          write={(file) => exportFile("runs_table_export", { id: run.id, table: "orders", status: request.status, reason: (filter.reason || null) as Request<"runs_table_export">["reason"] }, file)}
+        />
       </div>
       {page.error && <Problem error={page.error} />}
       {/* A page that did not read shows none of its own, only the way back to the one before. */}
@@ -514,6 +522,7 @@ export function Day({ run, day, onPick }: { run: RunDetail; day: string | null; 
             {r.dayEquity(yuan(q.data.equity), yuan(q.data.cash))}
             {!q.data.decision_day && ` · ${r.dayNotDecision}`}
           </span>
+          <MarketNote of={q.data} />
           <div className="row2">
             <div>
               <h3 className="sub-h">{r.dayPositions}</h3>

@@ -13,6 +13,7 @@ use wq_store::{Security, Store};
 
 use super::codes::is_beijing;
 use super::error::Result;
+use super::own::{Seam, own_until};
 use super::refill::Refill;
 use super::snapshot::Row;
 use super::{Plan, history, snapshot};
@@ -24,8 +25,12 @@ const SUSPENDED: i8 = 0;
 pub type Gaps = BTreeMap<String, Vec<i32>>;
 
 /// The cells that lack their row on some days of store's version, one after the other: from the stock's first bar on and
-/// before it is delisted. A stock with no row on any of the days nor on the one before them is taken for gone.
+/// before it is delisted. A stock with no row on any of the days nor on the one before them is taken for gone. The
+/// user's own days are as the user gave them.
 pub fn gaps(store: &Store, days: &[i32]) -> Result<Gaps> {
+    let seam = Seam::of(store)?;
+    let own = own_until(store.doc()).map_or(0, |until| days.partition_point(|&day| day <= until));
+    let days = &days[own..];
     let (close, tradestatus) = (store.field::<i32>("close")?, store.field::<i8>("tradestatus")?);
     let row = |day: &i32| store.calendar().binary_search(day).expect("a day of the version");
     let (Some(first), Some(last)) = (days.first().map(row), days.last().map(row)) else {
@@ -34,7 +39,8 @@ pub fn gaps(store: &Store, days: &[i32]) -> Result<Gaps> {
     let lacks = |row, col| close.get(row, col) == NA_I32 && tradestatus.get(row, col) != SUSPENDED;
     let mut gaps = Gaps::new();
     for (col, security) in store.securities()?.iter().enumerate() {
-        let Some(security) = security.as_ref().filter(|s| !is_beijing(&s.code)) else {
+        let ended = |s: &Security| is_beijing(&s.code) || seam.as_ref().is_some_and(|seam| seam.leaves_out(&s.code));
+        let Some(security) = security.as_ref().filter(|s| !ended(s)) else {
             continue;
         };
         if (first.saturating_sub(1)..=last).all(|row| lacks(row, col)) {

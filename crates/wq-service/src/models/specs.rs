@@ -125,6 +125,9 @@ pub struct StrategySpec {
     /// When holdings are sold (S4.2); all defaults sell at rebalances, as before.
     #[serde(default)]
     pub sell: SellSpec,
+    /// A condition on an index that has to be met for it to buy; null: it buys whatever the market does.
+    #[serde(default)]
+    pub market: Option<MarketSpec>,
 }
 
 impl StrategySpec {
@@ -163,6 +166,7 @@ impl Default for StrategySpec {
             max_weight: Default::default(),
             pool: Default::default(),
             sell: Default::default(),
+            market: Default::default(),
         }
     }
 }

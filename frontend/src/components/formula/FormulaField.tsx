@@ -30,10 +30,12 @@ export function FormulaField({ label, text, period, role, onCommit, periods = tr
   const f = useFormula(text, period, role);
   const [open, setOpen] = useState(false);
   const commit = (p: FormulaPeriod = period) => (f.draft !== text || p !== period) && onCommit(f.draft, p);
+  // The trial is on a stock, which a formula on an index is not for.
+  const tried = role !== "market";
   const setPeriod = periods ? (p: Period) => commit(p) : undefined;
   const tools = (
     <button type="button" className="btn sm soft" onClick={() => setOpen(true)}>
-      展开编辑、帮助和试算
+      {tried ? "展开编辑、帮助和试算" : "展开编辑和帮助"}
     </button>
   );
   return (
@@ -47,6 +49,7 @@ export function FormulaField({ label, text, period, role, onCommit, periods = tr
           status={f.status}
           period={period}
           onPeriod={setPeriod}
+          tried={tried}
           onClose={() => {
             setOpen(false);
             commit();
@@ -57,7 +60,7 @@ export function FormulaField({ label, text, period, role, onCommit, periods = tr
   );
 }
 
-function Large({ label, draft, setDraft, status, period, onPeriod, onClose }: { label: string; draft: string; setDraft: (t: string) => void; status: ReturnType<typeof useFormula>["status"]; period: FormulaPeriod; onPeriod?: (p: Period) => void; onClose: () => void }) {
+function Large({ label, draft, setDraft, status, period, onPeriod, tried, onClose }: { label: string; draft: string; setDraft: (t: string) => void; status: ReturnType<typeof useFormula>["status"]; period: FormulaPeriod; onPeriod?: (p: Period) => void; tried: boolean; onClose: () => void }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const { vocab, items } = useVocabItems();
   const insert = (piece: string) => {
@@ -81,7 +84,7 @@ function Large({ label, draft, setDraft, status, period, onPeriod, onClose }: { 
           <HelpList items={items} examples={(vocab.data?.examples ?? []).filter((x) => x.complete).map((x) => ({ title: x.title, desc: x.description, text: x.text }))} onInsert={insert} onUse={(t) => setDraft(t)} />
         )
       }
-      trial={<Trial text={draft} period={period} />}
+      trial={tried && <Trial text={draft} period={period} />}
     />
   );
 }
@@ -107,7 +110,7 @@ function Trial({ text, period }: { text: string; period: FormulaPeriod }) {
     : [];
   const columns: TrialColumn[] = [
     { key: "$close", label: "C（后复权）" },
-    ...(r?.rows.some((x) => x.tdx) ? [{ key: "$tdx", label: "收盘（前复权，对通达信）" }] : []),
+    ...(r?.rows.some((x) => x.tdx) ? [{ key: "$tdx", label: "收盘（前复权）" }] : []),
     { key: "$raw", label: "收盘（不复权）" },
     ...(r?.columns ?? []).map((c) => ({ key: c.name, label: c.name, output: c.output })),
   ];

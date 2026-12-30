@@ -460,8 +460,8 @@ test("empty pages say what to do next, and their buttons go there", async ({ pag
 test("help: each strategy section explains itself in a small popover from its ?, closed by a click elsewhere or Escape; no one-line summary, no how-to hints; backtest metrics explain themselves on hover", async ({ page }) => {
   await page.goto(`#/strategy?id=${preset}`);
   const buttons = page.locator(".strat-main").getByRole("button", { name: "这是什么" });
-  // 范围, 筛选条件, 排名打分, 交易与仓位, 卖出规则.
-  await expect(buttons).toHaveCount(5);
+  // 范围, 筛选条件, 排名打分, 交易与仓位, 卖出规则, 大盘条件.
+  await expect(buttons).toHaveCount(6);
   await expect(buttons.first()).toHaveText("?");
   const pop = page.getByRole("tooltip");
   await buttons.nth(1).click();
@@ -1274,7 +1274,7 @@ test("the history backfill shows in the status bar and on the data page, waits f
   await expect(page).toHaveURL(/#\/setup$/);
   await expect(page.getByText("现在的数据文件夹里已经有数据，重新运行向导不会删除它")).toBeVisible();
   await page.getByRole("button", { name: /用 BaoStock 新建/ }).click();
-  await expect(page.getByText(`这个文件夹里已经有数据；新建需要一个空的文件夹`)).toBeVisible();
+  await expect(page.getByText(/这个文件夹里已经有数据；新建(或导入)?需要一个空的文件夹/)).toBeVisible();
   await expect(page.getByRole("button", { name: "下一步" })).toBeDisabled();
 });
 
@@ -2175,8 +2175,9 @@ test("today: each picked stock of a followed strategy opens its stock page for t
   await expect(page.getByRole("switch", { name: "在今日显示" })).toBeChecked();
   await page.goto("#/");
   const card = page.getByRole("region", { name: `e2e-preset-${STAMP}` });
-  const rows = card.locator("a.line");
+  const rows = card.getByRole("group", { name: "入选名单" }).locator("a.line");
   await expect(rows.first()).toBeVisible();
+  await expect(card.getByText("要做什么")).toBeVisible(); // over the list, so that the list no longer moves
   const first = (await rows.first().getAttribute("href"))!;
   expect(first).toMatch(/^#\/stock\/[0-9A-Z.]+\?date=\d{4}-\d{2}-\d{2}&from=today$/);
   const code = decodeURIComponent(first.match(/#\/stock\/([^?]+)/)![1]!);
@@ -2187,10 +2188,8 @@ test("today: each picked stock of a followed strategy opens its stock page for t
   await back.getByRole("link", { name: "返回" }).click();
   await expect(page).toHaveURL(/#\/$/);
   await expect(rows.first()).toBeVisible();
-  // Keyboard: from the strategy's name, Tab reaches the first stock; Enter opens it.
-  await card.getByRole("link", { name: `e2e-preset-${STAMP}` }).focus();
-  await page.keyboard.press("Tab");
-  await expect(rows.first()).toBeFocused();
+  // Keyboard: Tab goes from stock to stock; Enter opens one.
+  await rows.first().focus();
   await page.keyboard.press("Tab");
   await expect(rows.nth(1)).toBeFocused();
   await page.keyboard.press("Shift+Tab");

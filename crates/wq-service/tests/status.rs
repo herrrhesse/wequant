@@ -50,10 +50,26 @@ fn a_version_says_what_it_was_made_from_and_no_table() {
     let meta = found["meta"].as_object().unwrap();
     assert_eq!(meta.keys().collect::<Vec<_>>(), ["derived", "source"]);
     assert_eq!(found["meta"]["source"]["kind"], "baostock");
-    assert_eq!(found["meta"]["derived"]["limits_format"], 1);
+    assert_eq!(found["meta"]["derived"]["limits_format"], 2);
     assert_eq!(found["tables"], json!([]));
     assert_eq!(found["limit_check_current"], true);
     assert!(found.get("unreadable_versions").is_none());
+}
+
+/// The next update computes them again; until then the version serves as it is.
+#[test]
+fn a_version_with_the_price_limits_of_an_older_program_still_opens_and_is_backtested() {
+    let home = homes::demo("status-older-limits");
+    let version = status(&home, json!({}))["data_version"].as_u64().unwrap();
+    let path = home.join(format!("versions/{version}.json"));
+    let mut doc: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    doc["derived"]["limits_format"] = 1.into();
+    fs::write(&path, doc.to_string()).unwrap();
+    assert_eq!(status(&home, json!({}))["limit_check_current"], false);
+    let strategy = json!({"factors": [{"name": "close", "expr": {"text": "C"}}], "top_n": 5});
+    let request = json!({"strategy": strategy, "start": "2025-06-02", "end": "2025-11-28"});
+    let run = ask(&home, "backtest", &request);
+    assert!(run["orders"]["filled"].as_i64() > Some(0), "{run}");
 }
 
 #[test]

@@ -107,6 +107,7 @@ fn that_open_it() -> Vec<(&'static str, Value)> {
     let ported = OPERATIONS.iter().filter(|o| o.ported && takes_saved(&(o.request)()));
     let asked = |operation: &str| match operation {
         "explain" => json!({"saved": {"id": "s1"}, "code": "600000.SH", "date": "2024-01-02"}),
+        "backtest_sweep" => json!({"saved": {"id": "s1"}, "vary": [{"at": ["strategy", "top_n"], "values": [1]}]}),
         _ => json!({"saved": {"id": "s1"}}),
     };
     let mut found: Vec<_> = ported.map(|o| (o.name, asked(o.name))).collect();

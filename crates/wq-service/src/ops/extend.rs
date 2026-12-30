@@ -3,8 +3,8 @@
 //! that are there, and the same request again goes on with it.
 
 use wq_data::extend::{Work, ahead, extend};
-use wq_store::Error;
-use wq_store::scope::held;
+use wq_store::scope::{Scope, held};
+use wq_store::{Error, Store};
 
 use super::build::{
     BYTES_PER_REPLY_ROW, BYTES_PER_STOCK, bytes_per_cell, listed_by, listed_since, missing, not_only_without_data,
@@ -12,6 +12,7 @@ use super::build::{
 };
 use super::data::{day_of, open, reading};
 use super::homes::home;
+use super::own::not_with_own;
 use super::scopes::{Data, scope_label, scope_out};
 use super::segments::Segments;
 use super::status::layer_out;
@@ -24,6 +25,8 @@ use crate::operations::Answer;
 const POOL_NAME: &str = "扩大范围名单";
 /// What a user whose list has only stocks of the Beijing exchange is told.
 const NO_DATA: &str = "名单里都是北京的股票，BaoStock 没有它们的数据，补不进来：请换成沪深的股票，或者选一个指数";
+/// What a user is told who adds an index to their own data.
+const OWN: &str = "数据是你自己导入的，里面没有指数以前的成分，不能按指数扩大范围：请选“沪深全部”，或者填自己的名单";
 /// What is said of versions that only made the scope wider.
 const NOTHING_NEW: &str = "现在没有要补的行情，数据范围已经记下；这个范围里以后新上市的股票，更新时会收进来";
 
@@ -32,7 +35,7 @@ pub fn data_extend_estimate(request: ExtendEstimateRequest, context: &Context) -
     let (home, _) = home(context)?;
     let store = open(&home, None)?;
     let added = scope_of(&request.scope);
-    not_only_without_data(&added, NO_DATA)?;
+    can_add(&store, &added)?;
     let (work, layers) = reading(&home, &store, |store| {
         let (first, last) = (store.calendar()[0], store.calendar()[store.calendar().len() - 1]);
         let listed = |day| listed_by(day).min(listed_since(first, last)) as usize;
@@ -56,9 +59,8 @@ pub fn data_extend_estimate(request: ExtendEstimateRequest, context: &Context) -
 /// Add a scope's stocks, the newest years first, until the data has them from its first day on.
 pub fn data_extend(request: ExtendRequest, context: &Context) -> Answer<ExtendResult> {
     let (home, _) = home(context)?;
-    open(&home, None)?;
     let added = scope_of(&request.scope);
-    not_only_without_data(&added, NO_DATA)?;
+    can_add(&open(&home, None)?, &added)?;
     let mut segments = Segments::begin(context);
     let (source, _alone) = update::source(context)?;
     let (now, job) = (update::now(context), Job::of(context));
@@ -98,6 +100,14 @@ pub fn data_extend(request: ExtendRequest, context: &Context) -> Answer<ExtendRe
         pool_id: pool.ok().flatten(),
         text: text.into_iter().flatten().collect::<Vec<_>>().join("。"),
     })
+}
+
+/// Refuses stocks BaoStock has none of, and an index for the user's own data, whose days have no member lists.
+fn can_add(store: &Store, added: &Scope) -> Answer<()> {
+    if !added.all && !added.indexes.is_empty() {
+        not_with_own(store, OWN)?;
+    }
+    not_only_without_data(added, NO_DATA)
 }
 
 /// How much more of the disk an extension takes, by what a build does: the grids hold every stock on each of the

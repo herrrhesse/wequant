@@ -88,7 +88,7 @@ pub(super) struct Frame {
     ends: Vec<bool>,
     end_rows: Vec<usize>,
     dates: Vec<i32>,
-    raw: [OnceLock<Matrix<f64>>; 7],
+    raw: [OnceLock<Matrix<f64>>; RAW_FIELDS.len()],
     adjusted: [OnceLock<Matrix<f64>>; 5],
     sources: OnceLock<Matrix<i32>>,
 }

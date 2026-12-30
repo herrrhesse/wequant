@@ -18,6 +18,8 @@ use std::time::{Duration, SystemTime};
 use indexmap::IndexMap;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use wq_core::backtest::Backtest;
+use wq_core::backtest::versions::newer;
 use wq_core::canonical::{canonical, digest};
 use wq_core::expr::Value;
 use wq_core::record::Tables;
@@ -110,12 +112,21 @@ struct Metrics {
     metrics: IndexMap<String, MetricOut>,
 }
 
+/// The metrics of metrics.json, as the answers take them.
+pub fn metrics_out(json: &str) -> IndexMap<String, MetricOut> {
+    let form = pyjson::form(&pyjson::loads(json).expect("the metrics are JSON"));
+    let read: Result<Metrics, serde::de::value::Error> = Metrics::deserialize(of_form(&form));
+    read.expect("each metric has a value, or why it has none").metrics
+}
+
 /// What a list shows of a run.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Summary {
     pub about: About,
     pub ran: Ran,
     pub strategy_hash: String,
+    /// What it began with, in yuan.
+    pub cash: f64,
     pub made: Made,
     /// In the order they were computed in.
     pub metrics: IndexMap<String, MetricOut>,
@@ -139,8 +150,8 @@ pub enum NotRead {
     Unknown(String),
     /// Its file is not as WeQuant writes it: in what.
     Damaged(PathBuf, String),
-    /// A newer WeQuant wrote its file, in this format.
-    Newer(PathBuf, u64),
+    /// A newer WeQuant wrote its file: what of it this program does not read.
+    Newer(PathBuf, String),
     /// A record under another name than its id.
     Misnamed(PathBuf),
     /// The system does not let the App read its file, or the folder: what it holds is not known.
@@ -270,11 +281,12 @@ impl Record {
             return Err(damaged(&file, why.into()));
         }
         let ran = typed(&file, "run.json: inputs", inputs)?;
-        let strategy = inputs
-            .get("description")
-            .and_then(|description| description.get("strategy"));
+        let description = inputs.get("description");
+        let strategy = description.and_then(|description| description.get("strategy"));
+        let cash = description.and_then(Backtest::cash_as_run);
         let summary = Summary {
             strategy_hash: digest(strategy.ok_or_else(|| without("a strategy"))?),
+            cash: cash.ok_or_else(|| without("its cash"))?,
             about,
             ran,
             made,
@@ -329,6 +341,16 @@ impl Record {
     /// That the record is not as WeQuant writes one: in what.
     pub fn damaged(&self, why: impl Display) -> NotRead {
         damaged(&self.file, why.to_string())
+    }
+
+    /// Why its strategy does not open. A record is found by the digest of its inputs, so they are as they were written:
+    /// a newer program's, when one of the algorithms they name is.
+    pub fn not_opened(&self, why: String) -> NotRead {
+        let used = &self.summary.ran.versions;
+        match newer(used.iter().map(|(name, version)| (name.as_str(), *version))) {
+            true => NotRead::Newer(self.path().to_path_buf(), why),
+            false => self.damaged(why),
+        }
     }
 
     /// What the account did, what was decided and why.
@@ -538,7 +560,7 @@ fn not_read(path: &Path, error: Error) -> NotRead {
         Error::Io { source, .. } if is_absent(&source) => NotRead::Unknown(format!("no {}", path.display())),
         Error::Io { source, .. } => NotRead::Closed(Closed::file(path, source)),
         Error::OtherFormat { found, .. } if found > u64::from(RECORD_FORMAT) => {
-            NotRead::Newer(path.to_path_buf(), found)
+            NotRead::Newer(path.to_path_buf(), format!("a run of format {found}"))
         }
         error => NotRead::Damaged(path.to_path_buf(), error.to_string()),
     }

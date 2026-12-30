@@ -28,6 +28,7 @@ use wq_store::date::{iso, timestamp};
 use wq_store::{Options, Store, TradingDays, Writer};
 
 use crate::derive::overrides::Loaded;
+use crate::merge::own::Seam;
 use crate::merge::{self, Histories, MergeError, Plan, Stop};
 
 use pace::{Expected, Pace};
@@ -145,6 +146,9 @@ pub fn update(root: &Path, config: Config, now: i64, watch: Arc<dyn Watch>) -> R
 pub fn update_by(most: usize, root: &Path, config: Config, now: i64, watch: Arc<dyn Watch>) -> Result<Outcome> {
     let store = Store::open(root)?;
     usable_overrides(root)?;
+    if let Some(seam) = Seam::of(&store)? {
+        seam.check()?;
+    }
     let config = told(config, &watch);
     let mut pace = Pace::new(Arc::clone(&watch));
     pace.at("update_calendar", 0.0, json!({}));

@@ -6,6 +6,7 @@ use crate::li;
 use crate::market::Grids;
 use wq_core::account::execution::{DELISTING, Execution};
 use wq_core::account::{Account, AccountError, Ledger, Market, Order, Reason, Target, trade_target};
+use wq_core::backtest::trades::trades;
 use wq_store::date::iso;
 use wq_store::delistings::KINDS;
 
@@ -166,6 +167,7 @@ fn target(random: &mut Random, stocks: usize) -> Target {
             .collect(),
         priority: (0..stocks).map(|_| random.pick(&[0.1, 0.5, 0.9, -1.0, NAN])).collect(),
         backups: (0..stocks).filter(|_| random.chance(0.3)).collect(),
+        sells_only: false,
     }
 }
 
@@ -311,6 +313,25 @@ fn check_ledger(ledger: &Ledger) {
     assert_eq!(forced.count(), ledger.delisted.len());
 }
 
+/// What the trades made is what the account did, and those not ended are of what it holds.
+fn check_trades(ledger: &Ledger) {
+    let found = trades(ledger).unwrap();
+    let (first, last) = (&ledger.daily[0], ledger.daily.last().unwrap());
+    let made: f64 = found.iter().map(|trade| trade.profit).sum();
+    let gained = last.equity - first.cash;
+    assert!(
+        (made - gained).abs() < 1e-9 * first.cash.max(last.equity),
+        "{made} of {gained}"
+    );
+    let held = ledger.positions.iter().filter(|held| held.row == last.row);
+    let open = found.iter().filter(|trade| trade.sale.is_none());
+    assert_eq!(
+        open.map(|trade| trade.col).collect::<BTreeSet<_>>(),
+        held.map(|held| held.col).collect::<BTreeSet<_>>()
+    );
+    assert!(found.iter().all(|trade| trade.invested > 0.0));
+}
+
 /// 600 runs: each open, call and close is checked, then the ledger; between them they meet every reason an order may
 /// have.
 #[test]
@@ -354,6 +375,7 @@ fn what_must_hold_of_any_account_holds() {
         }
         let ledger = account.ledger().unwrap();
         check_ledger(ledger);
+        check_trades(ledger);
         reasons.extend(ledger.orders.iter().filter_map(|order| order.reason).map(Reason::name));
         statuses.extend(ledger.orders.iter().map(|order| order.status.name()));
     }

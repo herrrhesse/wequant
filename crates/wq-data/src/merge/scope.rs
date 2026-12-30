@@ -13,27 +13,33 @@ use wq_store::scope::{Layer, Scope, held};
 use super::codes::{board, from_baostock, is_beijing, to_baostock};
 use super::flags;
 use super::members::{self, Span};
+use super::own::Seam;
 use super::snapshot::Day;
 
-/// The stocks an update keeps: every one, or those a narrower scope holds.
-pub struct Kept(Option<HashSet<String>>);
+/// The stocks an update keeps: every one, or those a narrower scope holds; none that the user's own data ends with.
+pub struct Kept<'a> {
+    only: Option<HashSet<String>>,
+    seam: Option<&'a Seam>,
+}
 
-impl Kept {
+impl<'a> Kept<'a> {
     /// The stocks store has and those its layers owe up to last, the last new day (spans after the merge). One without
     /// a bar yet is among them however long ago it was a member: its first may come now.
-    pub fn of(store: &Store, spans: &[Span], last: i32) -> wq_store::Result<Kept> {
+    pub fn of(store: &Store, spans: &[Span], last: i32, seam: Option<&'a Seam>) -> wq_store::Result<Kept<'a>> {
         let layers = held(store.doc()).map_err(wq_store::Error::Invalid)?;
         if layers.iter().any(|layer| layer.scope.all) {
-            return Ok(Kept(None));
+            return Ok(Kept { only: None, seam });
         }
         let stored = store.codes().iter().zip(store.securities()?);
         let mut codes: HashSet<String> = stored.filter(|(_, s)| s.is_some()).map(|(c, _)| c.clone()).collect();
         codes.extend(due(&layers, last, &Table::default(), spans).into_keys());
-        Ok(Kept(Some(codes)))
+        let only = Some(codes);
+        Ok(Kept { only, seam })
     }
 
     pub fn has(&self, code: &str) -> bool {
-        self.0.as_ref().is_none_or(|codes| codes.contains(code))
+        let left_out = self.seam.is_some_and(|seam| seam.leaves_out(code));
+        !left_out && self.only.as_ref().is_none_or(|codes| codes.contains(code))
     }
 
     /// Leave a snapshot's rows of other stocks out, with what they raised. A row whose code names no stock may be one

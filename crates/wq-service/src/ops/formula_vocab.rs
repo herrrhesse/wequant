@@ -97,7 +97,7 @@ pub const FUNCTION_TEXT: &[(&str, FormulaCategory, &str, Returns, &str, &str)] =
         C::Statistics,
         "X, N",
         Returns::Num,
-        "最近 N 根里的最高值；不够 N 根时为空（通达信用已有的几根算，只差在上市后头几根）",
+        "最近 N 根里的最高值；不够 N 根时为空，所以选不出 K 线不满 N 根的股票",
         "HHV(HIGH, 20)",
     ),
     (
@@ -105,7 +105,7 @@ pub const FUNCTION_TEXT: &[(&str, FormulaCategory, &str, Returns, &str, &str)] =
         C::Statistics,
         "X, N",
         Returns::Num,
-        "最近 N 根里的最低值；不够 N 根时为空（通达信用已有的几根算，只差在上市后头几根）",
+        "最近 N 根里的最低值；不够 N 根时为空，所以选不出 K 线不满 N 根的股票",
         "LLV(LOW, 20)",
     ),
     (
@@ -161,7 +161,7 @@ pub const FUNCTION_TEXT: &[(&str, FormulaCategory, &str, Returns, &str, &str)] =
         C::Statistics,
         "X, N",
         Returns::Num,
-        "最新一根在最近 N 根里的排名，最高为 1（通达信没有）",
+        "最新一根在最近 N 根里的排名，最高为 1（WeQuant 自己的函数）",
         "TS_RANK(VOL, 20)",
     ),
     (
@@ -169,7 +169,7 @@ pub const FUNCTION_TEXT: &[(&str, FormulaCategory, &str, Returns, &str, &str)] =
         C::Statistics,
         "A, B, N",
         Returns::Num,
-        "A 和 B 最近 N 根的相关系数（通达信没有）",
+        "A 和 B 最近 N 根的相关系数（WeQuant 自己的函数）",
         "CORR(CLOSE, VOL, 20)",
     ),
     (
@@ -251,7 +251,7 @@ pub const FUNCTION_TEXT: &[(&str, FormulaCategory, &str, Returns, &str, &str)] =
         C::CrossSection,
         "X",
         Returns::Num,
-        "当天在股票池里的排名，最高为 1（通达信没有）",
+        "当天在股票池里的排名，最高为 1（WeQuant 自己的函数）",
         "CS_RANK(CLOSE / REF(CLOSE,20))",
     ),
     (
@@ -259,7 +259,7 @@ pub const FUNCTION_TEXT: &[(&str, FormulaCategory, &str, Returns, &str, &str)] =
         C::CrossSection,
         "X",
         Returns::Num,
-        "当天在股票池里的百分位（通达信没有）",
+        "当天在股票池里的百分位（WeQuant 自己的函数）",
         "CS_PCT(AMOUNT)",
     ),
     (
@@ -267,7 +267,7 @@ pub const FUNCTION_TEXT: &[(&str, FormulaCategory, &str, Returns, &str, &str)] =
         C::CrossSection,
         "X",
         Returns::Num,
-        "当天在股票池里的标准分（通达信没有）",
+        "当天在股票池里的标准分（WeQuant 自己的函数）",
         "CS_ZSCORE(CLOSE / REF(CLOSE,20))",
     ),
     (
@@ -275,7 +275,7 @@ pub const FUNCTION_TEXT: &[(&str, FormulaCategory, &str, Returns, &str, &str)] =
         C::CrossSection,
         "X",
         Returns::Num,
-        "减去当天股票池的平均值（通达信没有）",
+        "减去当天股票池的平均值（WeQuant 自己的函数）",
         "CS_DEMEAN(CLOSE / REF(CLOSE,20))",
     ),
     (
@@ -283,7 +283,7 @@ pub const FUNCTION_TEXT: &[(&str, FormulaCategory, &str, Returns, &str, &str)] =
         C::Period,
         "X",
         Returns::Same,
-        "在周线上算 X，周中沿用上一周的值（通达信没有；整条公式在周线上算时直接选周期）",
+        "在周线上算 X，周中沿用上一周的值（WeQuant 自己的函数；整条公式在周线上算时直接选周期）",
         "WEEK(CLOSE > MA(CLOSE,10))",
     ),
     (
@@ -291,7 +291,7 @@ pub const FUNCTION_TEXT: &[(&str, FormulaCategory, &str, Returns, &str, &str)] =
         C::Period,
         "X",
         Returns::Same,
-        "在月线上算 X，月中沿用上个月的值（通达信没有）",
+        "在月线上算 X，月中沿用上个月的值（WeQuant 自己的函数）",
         "MONTH(CLOSE > MA(CLOSE,12))",
     ),
     (
@@ -299,7 +299,7 @@ pub const FUNCTION_TEXT: &[(&str, FormulaCategory, &str, Returns, &str, &str)] =
         C::Membership,
         "'代码'",
         Returns::Bool,
-        "当天是这个指数的成分股（通达信没有）",
+        "当天是这个指数的成分股（WeQuant 自己的函数）",
         "MEMBER('000300.SH')",
     ),
     (
@@ -307,7 +307,7 @@ pub const FUNCTION_TEXT: &[(&str, FormulaCategory, &str, Returns, &str, &str)] =
         C::Membership,
         "'板块'",
         Returns::Bool,
-        "在这个板块：main 主板、chinext 创业板、star 科创板（通达信没有）",
+        "在这个板块：main 主板、chinext 创业板、star 科创板（WeQuant 自己的函数）",
         "BOARD('chinext')",
     ),
     (
@@ -315,7 +315,7 @@ pub const FUNCTION_TEXT: &[(&str, FormulaCategory, &str, Returns, &str, &str)] =
         C::Membership,
         "'交易所'",
         Returns::Bool,
-        "在这个交易所：SH、SZ、BJ（通达信没有）",
+        "在这个交易所：SH、SZ、BJ（WeQuant 自己的函数）",
         "NOT EXCHANGE('BJ')",
     ),
     (
@@ -323,7 +323,7 @@ pub const FUNCTION_TEXT: &[(&str, FormulaCategory, &str, Returns, &str, &str)] =
         C::Membership,
         "'代码', …",
         Returns::Bool,
-        "在这份名单里（通达信没有）",
+        "在这份名单里（WeQuant 自己的函数）",
         "CODES('600000.SH', '000001.SZ')",
     ),
 ];
@@ -337,7 +337,7 @@ pub const FIELD_TEXT: &[(&str, FieldUnit, FormulaCategory, &str)] = &[
         "CLOSE",
         FieldUnit::Yuan,
         C::Price,
-        "收盘价，后复权：均线、涨幅、KDJ 这类指标用它，和通达信前复权算出的一样",
+        "收盘价，后复权：均线、涨幅、KDJ 这类指标用它，除权日不会跳空",
     ),
     ("PRECLOSE", FieldUnit::Yuan, C::Price, "前收盘价，后复权"),
     ("RAW_OPEN", FieldUnit::Yuan, C::Price, "开盘价，不复权"),
@@ -363,6 +363,12 @@ pub const FIELD_TEXT: &[(&str, FieldUnit, FormulaCategory, &str)] = &[
     ),
     ("RAW_VOLUME", FieldUnit::Shares, C::Volume, "成交量，单位股"),
     ("AMOUNT", FieldUnit::Yuan, C::Volume, "成交额，单位元；个别日子可能没有"),
+    (
+        "HSL",
+        FieldUnit::Percent,
+        C::Volume,
+        "换手率，按流通股本算，单位是 %，5 就是 5%；周线、月线是这段时间加起来的。HSL 是 WeQuant 自己定的名字，通达信没有自带这个函数，那边要写 VOL/CAPITAL*100",
+    ),
     (
         "FACTOR",
         FieldUnit::Ratio,
