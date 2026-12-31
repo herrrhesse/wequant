@@ -1,11 +1,12 @@
 // What the desktop app does for the page besides the operations, the dialogs and the updates (src-tauri/src/log.rs):
-// its log, and opening the log's folder or the page for reports in the system's own programs. null in a browser.
+// its log, and opening the log's folder, the page for reports or BaoStock's about blocked addresses in the system's own
+// programs. null in a browser.
 import { IN_APP } from "./update";
 
 export interface Shell {
   /** Where the log is; null when the app has none. */
   logPath(): Promise<string | null>;
-  show(what: "log" | "issues"): Promise<void>;
+  show(what: "log" | "issues" | "blocked"): Promise<void>;
 }
 
 async function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {

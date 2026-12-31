@@ -14,13 +14,14 @@ use crate::log;
 /// The event's name; the capability lets the page listen to it and nothing else.
 pub const JOB_EVENT: &str = "wq:job";
 
-/// Tells the page of every change of a job from now on, and the log of a failure.
+/// Tells the page of every change of a job from now on, and the log of a failure and of what a download says of BaoStock.
 pub fn listen<R: Runtime>(app: &AppHandle<R>) {
     let app = app.clone();
     events::listen(Box::new(move |job| {
         let _ = emit_job(&app, job); // no window is left to tell
         log::job(job);
     }));
+    events::listen_log(Box::new(log::download));
 }
 
 /// Tell the page a job changed: its whole JobInfo, as the stream's `data:` line holds it.

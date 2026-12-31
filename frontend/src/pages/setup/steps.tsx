@@ -7,6 +7,7 @@ import { buildSpace, useFolderCheck } from "../../api/folders";
 import { FolderPicker, FolderProblem } from "../../components/FolderPicker";
 import { about, fillYears, JobBar } from "../../components/JobBar";
 import { Problem, ReadFailed } from "../../components/Problem";
+import { BeforeDownload, MissingStocks, StoppedCard } from "../../components/SourceTrouble";
 import { UnreadableFiles } from "../../components/UnreadableFiles";
 import { useLabels } from "../../labels";
 import { href } from "../../router";
@@ -16,7 +17,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { askAgain } from "../../api/again";
 import {
   type Ctx,
-  JobFailure,
   type Source,
   SOURCE_NAMES,
   type Years,
@@ -25,6 +25,7 @@ import { behind, downloaded, leaving, paused } from "./carryOn";
 import { folderView, switchFirst } from "./folder";
 import { type Pick, ScopeChoice, scopeOf, useEstimate } from "./Scope";
 import { show } from "../../format";
+import { stoppedBy } from "../../source/trouble";
 import { historyStop, stopNote, stopYear } from "../../components/history";
 
 const SOURCES: { source: Source; desc: string }[] = [
@@ -193,16 +194,14 @@ export function SourceStep(props: {
               checked={backfill}
               onChange={(e) => props.setBackfill(e.target.checked)}
             />
-            建好后在后台补齐到 {stopYear(buildStop)} 年（{estimate.data?.history_seconds != null && `${about(estimate.data.history_seconds)}，`}可以随时暂停）
+            建好后在后台补齐到 {stopYear(buildStop)} 年（{estimate.data?.history_seconds != null && `${about(estimate.data.history_seconds)}，${(estimate.data.history_calendar_days ?? 1) > 1 ? `要分 ${estimate.data.history_calendar_days} 天，` : ""}`}可以随时暂停）
           </label>
           {backfill && buildStop && (
             <span className="tiny muted" role="note" aria-label="补齐能补到哪天">
               {stopNote(buildStop)}
             </span>
           )}
-          <span className="tiny muted">
-            BaoStock 一次只允许一个连接，建库期间别在别处登录 BaoStock。
-          </span>
+          <BeforeDownload days={estimate.data?.calendar_days} />
         </div>
       )}
       {!view.blocked && unnamed && <span className="small warn-text">给名单起个名字，建好后存成股票池。</span>}
@@ -288,7 +287,7 @@ export function BuildStep({
               {paused(job)}
             </span>
           )}
-          {job?.state === "failed" && <JobFailure job={job} />}
+          {job?.state === "failed" && <StoppedCard job={job} head="没有完成" />}
           {job?.state === "succeeded" && result && <Built result={result} />}
           {there && job?.state !== "succeeded" && <span className="small ok b">数据已经建好。</span>}
           <div className="row">
@@ -302,7 +301,7 @@ export function BuildStep({
                 (lost || result?.status === "not_published"))) &&
               !there && (
                 <button type="button" className="btn acc" onClick={resume}>
-                  {job?.state === "cancelled"
+                  {job?.state === "cancelled" || stoppedBy(job)
                     ? "继续"
                     : job
                       ? "再试一次"
@@ -336,6 +335,7 @@ function Built({ result }: { result: BuildResult }) {
           {result.text}
         </span>
       )}
+      <MissingStocks of={result.missing} />
     </>
   );
 }
@@ -384,7 +384,7 @@ export function HistoryStep({ ctx, back }: { ctx: Ctx; back: () => void }) {
                 : "更早的历史现在没有在补，已经补上的部分保留。"}
         </span>
       )}
-      {job?.state === "failed" && <JobFailure job={job} />}
+      {job?.state === "failed" && <StoppedCard job={job} head="补全没有做完" />}
       <div className="row">
         <button type="button" className="btn soft" onClick={back}>
           ‹ 上一步

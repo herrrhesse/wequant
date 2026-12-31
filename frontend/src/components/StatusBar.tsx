@@ -24,6 +24,8 @@ import { LabelsFailed, Problem, ReadFailed, ReadFailedLine } from "./Problem";
 import { shortPath } from "./paths";
 import { OldFiles } from "./OldFiles";
 import { Damaged, OtherVersions, RolledBack } from "./RolledBack";
+import { stoppedBy } from "../source/trouble";
+import { MissingStocks, StoppedCard, stoppedAt, TryNow, Waits } from "./SourceTrouble";
 import { StopJob } from "./StopJob";
 import { useLabels, type LabelBook } from "../labels";
 import { href } from "../router";
@@ -95,6 +97,17 @@ export function StatusBar({ right }: { right?: ReactNode }) {
   // What an update stops, or is stopping: here or in another folder.
   const inTheWay = (fill ? [fill, ...elsewhere] : elsewhere).find((j) => givesWay(j) && j.state === "running");
   const back = useCallMutation("data_use_version", []);
+  const update = () => {
+    setAsking(true);
+    begin
+      .mutateAsync({ kind: "data_update", request: {} })
+      .then(setStarted, () => undefined)
+      .finally(() => setAsking(false));
+  };
+  // An update that BaoStock stopped, before anything was saved or after a part of it: a card of its own, which has the
+  // button to go on. History or a widening that it stopped is said on the data page; here only that it was.
+  const trouble = active || shut || job?.kind !== "data_update" ? null : (stoppedBy(job) ?? out?.stopped ?? null);
+  const halted = mine.filter((j) => j.kind in FILLS && j.state === "failed" && stoppedBy(j) && justEnded(j) && newest(mine, j.kind)?.id === j.id && !left?.stopped.includes(j));
   return (
     <>
     {s?.using_old_version && (
@@ -161,13 +174,22 @@ export function StatusBar({ right }: { right?: ReactNode }) {
         {active && job && (
           <>
             <span className="small sub" role="status" aria-label="正在更新">
-              {job.state === "queued" && inTheWay ? <Stopping job={inTheWay} /> : `正在更新 · ${L.stage(job.stage, job.params) || job.text}`}
-              {job.eta_seconds != null && job.eta_seconds > 0 ? `，预计还要${about(job.eta_seconds)}` : ""}
+              {job.source ? (
+                <>
+                  更新在等 · <Waits job={job} short />
+                </>
+              ) : job.state === "queued" && inTheWay ? (
+                <Stopping job={inTheWay} />
+              ) : (
+                `正在更新 · ${L.stage(job.stage, job.params) || job.text}`
+              )}
+              {!job.source && job.eta_seconds != null && job.eta_seconds > 0 ? `，预计还要${about(job.eta_seconds)}` : ""}
             </span>
             <span className="progress status-progress">
               <span style={{ width: `${Math.round(job.fraction * 100)}%` }} />
             </span>
             <span className="num small b">{Math.round(job.fraction * 100)}%</span>
+            <TryNow key={`try ${job.id}`} job={job} className="btn sm" />
             <StopJob key={job.id} job={job} label="取消" className="btn sm ghost" />
           </>
         )}
@@ -176,18 +198,21 @@ export function StatusBar({ right }: { right?: ReactNode }) {
             <span className="small sub">
               {FILLS[fill.kind]}
               {fill.kind === "data_extend" && fill.params.name ? ` ${fill.params.name}` : ""}
-              {fillYears(fill) ? ` ${fillYears(fill)}` : ""} · {L.stage(fill.stage, fill.stage === "queued" ? { position: fill.position ?? "" } : fill.params) || fill.text}
+              {fillYears(fill) ? ` ${fillYears(fill)}` : ""} ·{" "}
+              {fill.source ? <Waits job={fill} short /> : L.stage(fill.stage, fill.stage === "queued" ? { position: fill.position ?? "" } : fill.params) || fill.text}
             </span>
             <span className="progress status-progress">
               <span style={{ width: `${Math.round(fill.fraction * 100)}%` }} />
             </span>
             <span className="num small b">{Math.round(fill.fraction * 100)}%</span>
+            <TryNow key={`try ${fill.id}`} job={fill} className="btn sm" />
             <StopJob key={fill.id} job={fill} label="暂停" className="btn sm ghost" />
           </span>
         )}
-        {!active && out && (out.status === "rejected" ? !shut && <Rejected out={out} onClose={() => close(job!)} /> : <span className={out.ok ? "small ok" : "small warn-text"}>{out.text}</span>)}
+        {!active && out && (out.status === "rejected" ? !shut && <Rejected out={out} onClose={() => close(job!)} /> : !trouble && <span className={out.ok ? "small ok" : "small warn-text"}>{out.text}</span>)}
+        {!active && !trouble && out && <MissingStocks of={out.missing} />}
         {!active && result.isError && <Problem error={result.error} />}
-        {!active && job && job.kind === "data_update" && job.state === "failed" && !shut && <UpdateFailed job={job} L={L} onClose={() => close(job)} />}
+        {!active && job && job.kind === "data_update" && job.state === "failed" && !shut && !trouble && <UpdateFailed job={job} L={L} onClose={() => close(job)} />}
         {!active &&
           job?.id === left?.update.id &&
           left?.stopped
@@ -197,19 +222,18 @@ export function StatusBar({ right }: { right?: ReactNode }) {
                 {brief(j)}也停下了，去数据页继续 ›
               </a>
             ))}
-        {canUpdate && (
+        {halted.map((j) => (
+          <a key={j.id} className="link small" href={href.dataScope()}>
+            {FILLS[j.kind]}停下了，去数据页看原因 ›
+          </a>
+        ))}
+        {canUpdate && !trouble && (
           <button
             type="button"
             className="btn acc"
             disabled={asking || held !== ""}
             title={held || (inTheWay && `${brief(inTheWay)}会先停下，更新完自动接着${inTheWay.kind === "data_extend" ? "做" : "补"}`)}
-            onClick={() => {
-              setAsking(true);
-              begin
-                .mutateAsync({ kind: "data_update", request: {} })
-                .then(setStarted, () => undefined)
-                .finally(() => setAsking(false));
-            }}
+            onClick={update}
           >
             更新到今天
           </button>
@@ -218,6 +242,16 @@ export function StatusBar({ right }: { right?: ReactNode }) {
         {canUpdate && begin.isError && <Problem error={begin.error} />}
         {right}
       </div>
+      {trouble && job && (
+        <StoppedCard
+          key={job.id}
+          job={job}
+          head={stoppedAt(job, job.state === "failed" ? "更新没有做完" : (out?.text ?? ""))}
+          by={trouble}
+          again={{ start: update, busy: asking, held }}
+          onClose={() => close(job)}
+        />
+      )}
       <Elsewhere jobs={elsewhere} halted={active ? undefined : left?.stopped.find((j) => elsewhere.includes(j))} />
     </section>
     </>
@@ -257,7 +291,7 @@ function Elsewhere({ jobs, halted }: { jobs: JobInfo[]; halted: JobInfo | undefi
       {job && !finished(job) && (
         <span className="row small sub status-elsewhere" role="status" aria-label="另一个数据文件夹的任务">
           <span>
-            {job.stage === "queued"
+            {job.source ? `另一个数据文件夹的${name(job)}在等 BaoStock · ${Math.round(job.fraction * 100)}%` : job.stage === "queued"
               ? `另一个数据文件夹的${name(job)}在排队`
               : job.state === "queued"
                 ? `另一个数据文件夹的${name(job)} · ${L.stage(job.stage, job.params) || job.text}`
