@@ -13,7 +13,6 @@ import type { FolderCheck } from "../../api/folderCheck";
 import { finished, useOwnJob } from "../../api/jobs";
 import type { BuildResult, JobInfo, OwnImported, SetupSaveRequest, SetupStatus } from "../../api/types.gen";
 import { LabelsFailed, Problem } from "../../components/Problem";
-import { useLabels } from "../../labels";
 import { href } from "../../router";
 import { tx } from "../../text";
 import { DEFAULT_PICK, type Pick, pickOf, scopeOf } from "./Scope";
@@ -283,13 +282,3 @@ function Wizard({ status, named, imports }: { status: SetupStatus; named: string
   );
 }
 
-/** A job's failure in the backend's Chinese words. */
-export function JobFailure({ job }: { job: JobInfo }) {
-  const L = useLabels();
-  return (
-    <div className="problem" role="alert">
-      <strong>没有完成</strong>
-      <ul className="serrors">{job.error?.detail?.length ? job.error.detail.map((d, i) => <li key={i}>{L.detail(d)}</li>) : <li>{L.stage(job.stage, job.params) || job.text}</li>}</ul>
-    </div>
-  );
-}

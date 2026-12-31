@@ -38,7 +38,7 @@ const waits = (jobs: Job[]) => {
   Object.assign(jobs[0]!, { state: "running", stage: "start", position: null, fraction: 0.1 });
 };
 const TAKEN = "BaoStock 的登录被别的程序挤掉了，请关掉那个程序再继续。〔后端〕";
-const error = { exit: 4, name: "UNREACHABLE", message: "x", detail: [{ code: "source_unreachable", message: "x", loc: [], path: [], position: null, hint: TAKEN }], complete: true };
+const error = { exit: 4, name: "UNREACHABLE", message: "x", detail: [{ code: "source_taken_over", message: "x", loc: [], path: [], position: null, hint: TAKEN }], complete: true };
 const failed = (ended_at: string) => ({ state: "failed" as const, stage: "failed", params: { reason: TAKEN }, position: null, ended_at, error });
 
 for (const [kind, name, what, title, stopping] of [

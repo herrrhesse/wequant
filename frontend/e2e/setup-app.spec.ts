@@ -434,7 +434,7 @@ test.describe("App 自定义名单", () => {
     const refuse = (status: number, exit: number, name: string, code: string, hint: string) => ({ status, json: { exit, name, message: "x", detail: [{ code, message: "x", loc: [], path: [], position: null, hint }], complete: true } });
     await text.fill("600519 平安银行");
     for (const [answer, head] of [
-      [refuse(503, 4, "UNREACHABLE", "source_unreachable", "连不上 BaoStock，请检查网络。〔后端〕"), "外部数据源暂时连不上"],
+      [refuse(503, 4, "UNREACHABLE", "source_no_connection", "连不上 BaoStock 的服务器。〔后端〕"), "外部数据源暂时连不上"],
       [refuse(409, 5, "LOCKED", "store_busy", "正在下载数据，等它做完，再来加名单。〔后端〕"), "名单没有加入"],
     ] as const) {
       await page.route("**/api/pools_parse", (route) => route.fulfill(answer));

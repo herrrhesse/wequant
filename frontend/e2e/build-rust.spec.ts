@@ -100,6 +100,30 @@ test("the App closed during a build: opened again, the setup is where it was, sa
   for (const [index, nominal] of [["000300.SH", 300], ["000905.SH", 500]]) await expect(changes.getByRole("row", { name: `${index}` }).first()).toContainText(`成分名单只数不对 · 实际 266 只，应有 ${nominal} 只`);
 });
 
+test("BaoStock goes away halfway: the setup says why the build waits and when it asks again; asked for at once, it goes on with what it had and is built", async ({ page, apps: { fresh, open, breakable } }) => {
+  const line = await breakable();
+  const { url } = await open();
+  await halfway(page, url, fresh);
+  line.cut();
+  await expect(building(page)).toContainText(/BaoStock.*\d\d:\d\d 再试.*最晚试到/, { timeout: 90_000 });
+  await expect(building(page)).toContainText("已经下载的都在。");
+  line.mend();
+  await building(page).getByRole("button", { name: "现在就试" }).click();
+  await expect(page.getByRole("heading", { name: "准备好了" })).toBeVisible(DONE);
+  await expect(page.getByRole("note", { name: "没有取全的股票" })).toHaveCount(0);
+});
+
+test("BaoStock blocks the address halfway: the build stops at once, and its card says so, how many stocks are there, and leads to BaoStock's own page", async ({ page, apps: { fresh, open, refusing } }) => {
+  await refusing("10001011", 300);
+  const { url } = await open();
+  await start(page, url, fresh);
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("BaoStock 把你的网络地址拉黑了（10001011）。", DONE);
+  await expect(alert).toContainText(/已经下载好 \d+ 只股票（一共 800 只），接着下载时不用重下。/);
+  await expect(alert).toContainText("https://www.baostock.com/blacklist");
+  await expect(page.getByRole("button", { name: "继续", exact: true })).toBeEnabled();
+});
+
 test("the user's own list where there is no data at all: read against BaoStock's list, with nothing in the folder before the build; the data then holds those stocks alone, and the list is a stock pool", async ({ page, apps: { fresh, open } }) => {
   mkdirSync(fresh);
   const { url } = await open(fresh);

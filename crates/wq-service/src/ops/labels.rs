@@ -846,11 +846,6 @@ pub const ERROR_CODES: &[Entry] = &[
         "还没有从 BaoStock 取过股票基础信息（stock_basic）",
     ),
     (
-        "source_unreachable",
-        "连不上 BaoStock",
-        "BaoStock 无法访问或登录失败，数据库没有改动",
-    ),
-    (
         "source_no_network",
         "没有联网",
         "查不到 BaoStock 的地址，多半是这台电脑没有联网；已经下载的都还在",
@@ -1372,11 +1367,6 @@ pub const JOB_STAGES: &[Entry] = &[
     ("build_indexes", "下载指数", "正在下载沪深300和中证500的行情和成分"),
     ("build_merge", "检查合并", "正在检查数据、整理成表"),
     ("build_commit", "写入版本", "正在写入数据版本"),
-    (
-        "build_reconnect",
-        "等待重连",
-        "BaoStock 连接中断，{seconds} 秒后重新连接（第 {attempt}/{of} 次），已下载的部分不会重下",
-    ),
     (
         "backfill_floor",
         "成分名单最早到这里",

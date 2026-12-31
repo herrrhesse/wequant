@@ -13,9 +13,11 @@ import { historyStop, stopNote, stopYear } from "../../components/history";
 import { useScopes } from "../../components/IndexSeg";
 import { about, fillYears, JobBar } from "../../components/JobBar";
 import { Problem } from "../../components/Problem";
+import { BeforeDownload, MissingStocks, StoppedCard, stoppedAt } from "../../components/SourceTrouble";
 import { StopJob } from "../../components/StopJob";
-import { localTime, show } from "../../format";
+import { show } from "../../format";
 import { useLabels } from "../../labels";
+import { stoppedBy } from "../../source/trouble";
 import { DEFAULT_PICK, OwnList, type Pick, SCOPE_INDEXES, scopeOf } from "../setup/Scope";
 
 /** The label of a running data_extend or data_backfill job: what it fills in and the years it is at now. */
@@ -71,6 +73,8 @@ export function ScopeCard({ first, open, show: shown }: { first: string | null; 
     setStarted(j);
   };
 
+  const goOn = () => resume && void start(resume, wider ? null : ((job?.request.pool_name as string | null | undefined) ?? null)).catch(() => undefined);
+
   return (
     <section className="card" aria-label="数据范围" ref={ref}>
       <div className="card-head wrap">
@@ -100,6 +104,7 @@ export function ScopeCard({ first, open, show: shown }: { first: string | null; 
         </div>
       )}
       {status.isError && <Problem error={status.error} />}
+      <MissingStocks of={status.data?.missing} />
       {choosing && scope && !whole && <Extend own={isOwn(status.data)} home={status.data?.home ?? null} since={scope.first_date} busy={begin.isPending} error={begin.error} onStart={start} onCancel={() => { setChoosing(false); begin.reset(); }} />}
       {job && active && (
         <JobBar job={job} label={fillLabel(job)}>
@@ -113,13 +118,15 @@ export function ScopeCard({ first, open, show: shown }: { first: string | null; 
             {paused ? "扩大数据范围已暂停，已经补上的部分保留。" : ""}
             {wider ? `${wider.label}已补到 ${wider.since}，更早的部分还没补。` : ""}
           </span>
-          <button type="button" className="btn sm soft" disabled={begin.isPending} onClick={() => void start(resume, wider ? null : ((job?.request.pool_name as string | null | undefined) ?? null)).catch(() => undefined)}>
-            继续扩大{firstDay ? `（补到 ${firstDay}）` : ""}
-          </button>
+          {!stoppedBy(job) && (
+            <button type="button" className="btn sm soft" disabled={begin.isPending} onClick={goOn}>
+              继续扩大{firstDay ? `（补到 ${firstDay}）` : ""}
+            </button>
+          )}
         </div>
       )}
       {job?.state === "succeeded" && !choosing && <Widened id={job.id} whole={!wider} />}
-      {job?.state === "failed" && !whole && <JobProblem job={job} />}
+      {job?.state === "failed" && !whole && <StoppedCard job={job} head={stoppedAt(job, KEPT)} again={stoppedBy(job) && resume && !choosing ? { start: goOn, busy: begin.isPending } : undefined} />}
       <History first={scope?.first_date ?? first} floor={scope?.backfill_floor ?? null} floors={scope?.member_floors ?? []} done={!!scope?.no_earlier} own={isOwn(status.data)} />
     </section>
   );
@@ -150,15 +157,7 @@ function Widened({ id, whole }: { id: number; whole: boolean }) {
   );
 }
 
-function JobProblem({ job }: { job: JobInfo }) {
-  const L = useLabels();
-  return (
-    <div className="problem" role="alert">
-      <strong>{localTime(job.ended_at ?? job.created_at).slice(5)} 没有完成，已经补上的部分保留</strong>
-      <ul className="serrors">{job.error?.detail?.length ? job.error.detail.map((d, i) => <li key={i}>{L.detail(d)}</li>) : <li>{L.stage(job.stage, job.params) || job.text}</li>}</ul>
-    </div>
-  );
-}
+const KEPT = "没有完成，已经补上的部分保留";
 
 /** Choosing what to add: each choice with the backend's count of new stocks and time, or 已在数据里. own: the data began
  * with the user's own files, which say nothing of who was in an index: no index to choose. */
@@ -224,6 +223,7 @@ function Extend({ own, home, since, busy, error, onStart, onCancel }: { own: boo
           所在磁盘只剩 {size(free)}，空间可能不够：扩大的时候新旧两份数据会同时在，最好留出约 {size(spare)}。可以先腾出一些空间，或者少选一些股票。
         </span>
       )}
+      {total.data && total.data.requests > 0 && <BeforeDownload days={total.data.calendar_days} />}
       {error !== null && error !== undefined && <Problem error={error} />}
       <div className="row">
         <button type="button" className="btn soft" onClick={onCancel}>
@@ -252,6 +252,8 @@ function History({ first, floor, floors, done, own }: { first: string | null; fl
   const job = useOwnJob(started, goingOrStopped(mine, "data_backfill"), here);
   const begin = useCallMutation("jobs_start", ["jobs_list"]);
   const active = !!job && !finished(job);
+  const start = () =>
+    void begin.mutateAsync({ kind: "data_backfill", request: {} }).then(setStarted, () => undefined);
   if (own && !active)
     return (
       <span className="small sub" role="note" aria-label="补齐历史停在这里">
@@ -286,18 +288,8 @@ function History({ first, floor, floors, done, own }: { first: string | null; fl
                 : "更早的历史已经补齐。"
               : `数据从 ${first} 开始。${job?.state === "cancelled" ? "补齐已暂停，已经补上的部分保留。" : ""}`}
           </span>
-          {missing && (
-            <button
-              type="button"
-              className="btn sm soft"
-              disabled={begin.isPending}
-              onClick={() =>
-                begin.mutateAsync({ kind: "data_backfill", request: {} }).then(
-                  setStarted,
-                  () => undefined,
-                )
-              }
-            >
+          {missing && !stoppedBy(job) && (
+            <button type="button" className="btn sm soft" disabled={begin.isPending} onClick={start}>
               {job?.state === "cancelled" || job?.state === "failed" ? "继续补齐" : `补齐更早的历史（到 ${back} 年）`}
             </button>
           )}
@@ -308,7 +300,7 @@ function History({ first, floor, floors, done, own }: { first: string | null; fl
           )}
         </div>
       )}
-      {job?.state === "failed" && missing && <JobProblem job={job} />}
+      {job?.state === "failed" && missing && <StoppedCard job={job} head={stoppedAt(job, KEPT)} again={stoppedBy(job) ? { start, busy: begin.isPending } : undefined} />}
       {begin.isError && <Problem error={begin.error} />}
     </div>
   );

@@ -30,6 +30,8 @@ const FULL: u64 = 1 << 20;
 const ENTRY: usize = 4000;
 /// Where faults are reported.
 const ISSUES: &str = "https://github.com/herrrhesse/wequant/issues";
+/// Where BaoStock says which addresses it blocks and why.
+const BLOCKED: &str = "https://www.baostock.com/blacklist";
 
 /// This process's log; none before the app knows its folders.
 static LOG: OnceLock<Log> = OnceLock::new();
@@ -152,6 +154,11 @@ pub fn job(job: &JobInfo) {
     }
 }
 
+/// Writes what a download says of BaoStock: a request that failed, a new connection, a stock put off, a stop.
+pub fn download(line: &str) {
+    write(&format!("下载 {line}"));
+}
+
 /// Why it failed; None where the user stopped it. The words only of a failure that is not about what the user wrote.
 fn why(error: &ErrorBody) -> Option<String> {
     let codes: Vec<&str> = error.detail.iter().map(|detail| detail.code.as_str()).collect();
@@ -187,6 +194,8 @@ pub enum What {
     Log,
     /// The page where faults are reported, in the browser.
     Issues,
+    /// BaoStock's page about the addresses it blocks, in the browser.
+    Blocked,
 }
 
 /// `invoke("show", {what})`: opens it in the system's own program. Fails when the system could not; the page shows the
@@ -196,6 +205,7 @@ pub async fn show(what: What) -> Result<(), String> {
     let target = match what {
         What::Log => LOG.get().map(|log| log.folder.clone()).ok_or("no log")?,
         What::Issues => PathBuf::from(ISSUES),
+        What::Blocked => PathBuf::from(BLOCKED),
     };
     tauri::async_runtime::spawn_blocking(move || open(&target))
         .await
@@ -341,6 +351,7 @@ mod tests {
         let read = |what: &str| serde_json::from_value::<What>(json!(what));
         assert_eq!(read("log").unwrap(), What::Log);
         assert_eq!(read("issues").unwrap(), What::Issues);
+        assert_eq!(read("blocked").unwrap(), What::Blocked);
         assert!(read("https://example.com").is_err());
     }
 }

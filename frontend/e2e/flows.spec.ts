@@ -1023,8 +1023,8 @@ async function replayBuilds(page: Page, jobs = new Map<number, FakeJob>(), home:
   return { jobs, starts };
 }
 
-const RECONNECT = { stage: "build_reconnect", params: { seconds: 30, attempt: 2, of: 5 } };
-const RECONNECT_TEXT = "BaoStock 连接中断，30 秒后重新连接（第 2/5 次），已下载的部分不会重下";
+const RECONNECT = { stage: "source_wait", params: {}, source: { kind: "no_answer", number: null, next_at: "2099-12-14T10:30:00Z", until: "2099-12-14T22:00:00Z", tries: 2 } };
+const RECONNECT_TEXT = /BaoStock 没有回答。12-1\d \d\d:\d\d 再试（已经试了 2 次）/;
 
 test.describe("first-run setup", () => {
   test.use({ baseURL: EMPTY, allowConsole: [/status of 4(04|09|22)/] });
