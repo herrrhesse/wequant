@@ -25,7 +25,7 @@ const NEW: usize = DAYS - 1 - BASE;
 
 /// The index's lists change on five days in the middle of a month, and name a stock there is not.
 fn changing() -> Market {
-    let mut market = market();
+    let mut market = complete();
     market.lists.iter_mut().for_each(|(_, list)| list.push("999999.SH"));
     market
 }
@@ -177,7 +177,9 @@ fn a_day_refused_leaves_the_versions_before_it_and_is_asked_for_again() {
     market.mixed = Some((12, 11));
     let exchange = Exchange::of(market);
     let home = before(&exchange, &index());
-    let done = exchange.update_by(&home, (5, DAYS - 1), quiet()).unwrap();
+    let done = exchange
+        .update_by(&home, (5, DAYS - 1), Listener::in_a_hurry())
+        .unwrap();
     assert!(matches!(done.unfinished, Some(Failure::Rejected(_))), "{done:?}");
     assert_eq!((home.span().1, done.left, done.rejected), (BASE + 5, NEW - 5, None));
     let lists = exchange.server.count(MEMBER_LISTS);
@@ -254,7 +256,10 @@ fn what_a_version_was_made_of_stays_where_a_later_one_is_refused() {
 /// version's, the last day's another's, and each records it.
 #[test]
 fn an_update_counts_the_problems_of_all_its_versions() {
-    let exchange = Exchange::of(changing());
+    let mut market = changing();
+    let with_a_hole = market.stocks.iter_mut().find(|stock| stock.code == "300010.SZ");
+    with_a_hole.unwrap().absent = vec![11];
+    let exchange = Exchange::of(market);
     let once = updated(&exchange, &before(&exchange, &index_and_list()), NEW);
     let home = before(&exchange, &index_and_list());
     let done = updated(&exchange, &home, 5);
@@ -318,7 +323,6 @@ fn an_index_is_behind_by_the_last_day_of_the_update_alone() {
 fn the_progress_is_of_all_the_days_and_names_the_last_one_stored() {
     let exchange = Exchange::of(market());
     let (home, listener) = (before(&exchange, &index()), quiet());
-    let codes = home.store().codes().len();
     exchange.publish(DAYS - 3);
     exchange.update_by(&home, (6, DAYS - 1), Arc::clone(&listener)).unwrap();
     let steps = listener.steps.lock().unwrap();
@@ -339,7 +343,8 @@ fn the_progress_is_of_all_the_days_and_names_the_last_one_stored() {
         .iter()
         .map(|step| (number(step, "rows"), number(step, "rows_total")))
         .collect();
-    assert_eq!((rows[0], rows[rows.len() - 1]), ((0, codes * new), (all, all)));
+    let listed = exchange.market.stocks.len(); // before the first day there is only the list of stocks to go by
+    assert_eq!((rows[0], rows[rows.len() - 1]), ((0, listed * new), (all, all)));
     let mut expected = rows[1..].iter().map(|(_, total)| *total as f64 / all as f64);
     assert!(expected.all(|share| (0.8..1.2).contains(&share)), "{rows:?}");
     assert!(days[days.len() - 1].fraction > 0.95, "{shares:?}");
@@ -359,7 +364,9 @@ fn every_version_of_an_update_is_checked() {
     let home = before(&exchange, &index());
     let broken = Fault::new(SNAPSHOTS, Action::Close).with_field(&iso(exchange.market.days[15]));
     exchange.server.fault(broken.times(4));
-    let done = exchange.update_by(&home, (5, DAYS - 1), quiet()).unwrap();
+    let done = exchange
+        .update_by(&home, (5, DAYS - 1), Listener::in_a_hurry())
+        .unwrap();
     assert!(matches!(done.unfinished, Some(Failure::Source(_))), "{done:?}");
     assert_eq!(home.store().id(), 3);
     for version in [2, 3] {
@@ -377,7 +384,7 @@ fn the_factor_tables_of_an_update_that_stopped_serve_the_next_one() {
     let broken = Fault::new(SNAPSHOTS, Action::Close).with_field(&iso(exchange.market.days[15]));
     exchange.server.fault(broken.times(4));
     exchange.publish(19);
-    let done = exchange.update_by(&home, (5, 19), quiet()).unwrap();
+    let done = exchange.update_by(&home, (5, 19), Listener::in_a_hurry()).unwrap();
     assert_eq!((home.span().1, done.left), (14, 5));
 
     exchange.publish(DAYS - 1);

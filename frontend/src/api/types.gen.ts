@@ -146,6 +146,7 @@ export interface ServiceModels {
   JobStartRequest?: JobStartRequest;
   JobsListRequest?: JobsListRequest;
   JsonValue?: JsonValue;
+  Kept?: Kept;
   KeptVersion?: KeptVersion;
   KeptVersions?: KeptVersions;
   KeptVersionsRequest?: KeptVersionsRequest;
@@ -166,6 +167,8 @@ export interface ServiceModels {
   MetricDiff?: MetricDiff;
   MetricOut?: MetricOut;
   MetricSpecModel?: MetricSpecModel1;
+  Missing?: Missing;
+  MissingStock?: MissingStock;
   MkdirRequest?: MkdirRequest;
   NamesReport?: NamesReport;
   NamesRequest?: NamesRequest;
@@ -269,11 +272,13 @@ export interface ServiceModels {
   ShowRequest?: ShowRequest;
   SimulateSpec?: SimulateSpec;
   SourceRef?: SourceRef;
+  SourceState?: SourceState;
   Stage?: Stage;
   StatusCount?: StatusCount;
   StatusRequest?: StatusRequest;
   StepCheck?: StepCheck;
   StocksSpec?: StocksSpec;
+  StoppedShort?: StoppedShort;
   StorageUsage?: StorageUsage;
   StrategiesImported?: StrategiesImported;
   StrategyCheck?: StrategyCheck;
@@ -468,6 +473,10 @@ export interface BackfillResult {
    * Set when the history stops at the first member list of an index of the oldest layer (S2.11).
    */
   floor?: BackfillFloor | null;
+  /**
+   * The stocks whose data is not all there; left out when it is.
+   */
+  missing?: Missing | null;
 }
 /**
  * What a build or one backfill segment did.
@@ -501,6 +510,124 @@ export interface BuildResult {
    * and why, a build before that was completed instead or whose downloads were not used; left out without any.
    */
   text?: string;
+  /**
+   * The stocks whose data is not all there; left out when it is.
+   */
+  missing?: Missing | null;
+  /**
+   * Why BaoStock kept it from doing all of it; left out when it did, and when something else was in the way.
+   */
+  stopped?: StoppedShort | null;
+}
+/**
+ * Stocks whose data BaoStock did not give, or not all of it. Each update asks for them again.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "Missing".
+ */
+export interface Missing {
+  /**
+   * At most 50 of them, by code.
+   */
+  stocks: MissingStock[];
+  /**
+   * How many there are.
+   */
+  count: number;
+}
+/**
+ * A stock without the data of some days.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "MissingStock".
+ */
+export interface MissingStock {
+  code: string;
+  /**
+   * Null for one the data does not have at all.
+   */
+  name: string | null;
+  /**
+   * The first and last of the days; there may be some in between.
+   */
+  first: string;
+  last: string;
+}
+/**
+ * What stopped a job that has done its main part: the rest is left to the next one.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "StoppedShort".
+ */
+export interface StoppedShort {
+  source: SourceState;
+  kept: Kept;
+}
+/**
+ * Why a job waits for BaoStock, or stopped.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "SourceState".
+ */
+export interface SourceState {
+  /**
+   * What is wrong with BaoStock.
+   */
+  kind:
+    | "no_network"
+    | "no_connection"
+    | "no_answer"
+    | "garbled"
+    | "server_error"
+    | "blocked"
+    | "login_full"
+    | "login_refused"
+    | "outdated"
+    | "taken_over"
+    | "many_logins"
+    | "day_limit"
+    | "too_many_missing"
+    | "bad_request";
+  /**
+   * BaoStock's own error code, such as 10001011; null when it gave none.
+   */
+  number: string | null;
+  /**
+   * When it is tried next, while the job waits; when it may be tried again, for one that day_limit stopped; null
+   * otherwise.
+   */
+  next_at: string | null;
+  /**
+   * Until when the job goes on trying; null once it stopped.
+   */
+  until: string | null;
+  /**
+   * How often it waited so far.
+   */
+  tries: number;
+  /**
+   * The stocks missing, for too_many_missing alone; kept says of how many.
+   */
+  missing?: Missing | null;
+}
+/**
+ * What a job that waits, failed or was cancelled leaves for the next time.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "Kept".
+ */
+export interface Kept {
+  /**
+   * The stocks downloaded, of those the job downloads now; both null for one that asks for whole days, and before
+   * the first.
+   */
+  stocks: number | null;
+  of: number | null;
+  /**
+   * The first and last day of the data as it is; null without data.
+   */
+  first_day: string | null;
+  last_day: string | null;
 }
 /**
  * A strategy (inline or saved) over a date range.
@@ -1299,9 +1426,17 @@ export interface BuildEstimate {
    */
   history_bytes?: number | null;
   /**
+   * The days it takes at as many requests a day as BaoStock allows, today's so far taken off: mostly 1.
+   */
+  calendar_days: number;
+  /**
    * About how long that data_backfill takes, in seconds. Only where there are earlier years.
    */
   history_seconds?: number | null;
+  /**
+   * The days it takes, as calendar_days, without the requests of the build; null where there are no earlier years.
+   */
+  history_calendar_days: number | null;
 }
 /**
  * What a data root holds bars for: every SH/SZ stock (all), or the stocks that were members of some offered
@@ -1991,6 +2126,10 @@ export interface DataStatus {
    */
   home: string;
   scope: ScopeStatus;
+  /**
+   * The stocks whose data is not all there; left out when it is.
+   */
+  missing?: Missing | null;
 }
 /**
  * One version the store keeps.
@@ -3017,6 +3156,10 @@ export interface ExtendEstimate {
   requests: number;
   seconds: number;
   /**
+   * The days it takes at as many requests a day as BaoStock allows, today's so far taken off: mostly 1.
+   */
+  calendar_days: number;
+  /**
    * The day the added stocks reach back to: the data's first day.
    */
   since: string;
@@ -3101,6 +3244,10 @@ export interface ExtendResult {
    * saved, versions that brought no stock and only made the scope wider; left out without any.
    */
   text?: string;
+  /**
+   * The stocks whose data is not all there; left out when it is.
+   */
+  missing?: Missing | null;
 }
 /**
  * One enabled factor of a scored stock.
@@ -4179,6 +4326,14 @@ export interface JobInfo {
    * Why a failed or cancelled job has no result; null otherwise.
    */
   error: ErrorBody | null;
+  /**
+   * What is wrong with BaoStock, while the job waits for it, and once that ended it or it was cancelled waiting.
+   */
+  source?: SourceState | null;
+  /**
+   * What there is already: while a job that adds data waits, and once it failed or was cancelled.
+   */
+  kept?: Kept | null;
   created_at: string;
   started_at: string | null;
   ended_at: string | null;
@@ -4264,6 +4419,14 @@ export interface UpdateResult {
    * version of their own; only those it filled in.
    */
   filled?: FilledDay[];
+  /**
+   * The stocks whose data is not all there; left out when it is.
+   */
+  missing?: Missing | null;
+  /**
+   * Why BaoStock kept it from doing all of it; left out when it did, and when something else was in the way.
+   */
+  stopped?: StoppedShort | null;
 }
 /**
  * A data root moved or copied and in use.

@@ -61,6 +61,12 @@ pub(crate) fn utc_now() -> String {
     format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}Z")
 }
 
+/// Today in Shanghai, `2026-12-12`.
+pub(crate) fn shanghai_day() -> String {
+    let (y, mo, d, ..) = parts(8 * 3600);
+    format!("{y:04}-{mo:02}-{d:02}")
+}
+
 /// Now in Shanghai (UTC+8, no daylight saving), `20261212160000`, as logout's timestamp.
 pub(crate) fn shanghai_stamp() -> String {
     let (y, mo, d, h, mi, s) = parts(8 * 3600);

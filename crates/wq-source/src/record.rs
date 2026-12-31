@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::cache::{RawEntry, write_atomic};
-use crate::client::{Config, Connection, Session};
+use crate::client::Session;
+use crate::config::Config;
+use crate::connection::Connection;
 use crate::error::Result;
 use crate::protocol::{SPLIT, encode_request, msg_type};
 use crate::query::{HISTORY_FIELDS, INDEX_FIELDS, Query};
@@ -51,7 +53,7 @@ pub struct Recorded {
 pub fn record(config: &Config, dir: &Path, day: &str) -> Result<Recorded> {
     let started = Instant::now();
     let config = Config {
-        retries: 0,
+        waits: Vec::new(),
         ..config.clone()
     };
     let mut done = Recorded::default();

@@ -328,10 +328,10 @@ mod tests {
         assert_eq!(why(&refused).unwrap(), "USAGE [syntax, unknown_name]");
         let missing = body(Exit::NotFound, "no strategy my-secret", &[]);
         assert_eq!(why(&missing).unwrap(), "NOT_FOUND");
-        let down = body(Exit::Unreachable, "connection refused", &["source_unreachable"]);
+        let down = body(Exit::Unreachable, "connection refused", &["source_no_connection"]);
         assert_eq!(
             why(&down).unwrap(),
-            "UNREACHABLE [source_unreachable]：connection refused"
+            "UNREACHABLE [source_no_connection]：connection refused"
         );
         assert_eq!(why(&body(Exit::Interrupted, "cancelled", &[])), None);
     }

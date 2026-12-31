@@ -11,7 +11,8 @@ use wq_store::Store;
 use super::data::{day_of, open};
 use super::folder_check::unreadable;
 use super::homes::{home, refusal};
-use super::update::{self, Job, disk_failed, failed, refused};
+use super::source::Job;
+use super::update::{self, disk_failed, failed, refused};
 use crate::Context;
 use crate::folders::{self, Holds};
 use crate::jobs::interrupted;
@@ -51,7 +52,7 @@ pub fn data_own_check(request: OwnRequest, context: &Context) -> Answer<OwnCheck
 pub fn data_own_import(request: OwnRequest, context: &Context) -> Answer<OwnImported> {
     let (home, _) = home(context)?;
     without_data(&home)?;
-    let imported = own::import(&home, &paths(&request), update::now(context), Job::of(context));
+    let imported = own::import(&home, &paths(&request), update::now(context), Job::of(&home, context));
     let imported = imported.map_err(|failure| match failure {
         Failure::Version(failure) => not_written(&home, failure),
         failure => not_read(failure),

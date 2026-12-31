@@ -4,18 +4,18 @@
 use std::fmt;
 use std::io::{self, ErrorKind};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use crate::protocol::NOT_LOGGED_IN;
-
-/// BaoStock's error code for a client version it no longer serves (10001004, 客户端版本号过期).
-pub const VERSION_EXPIRED: &str = "10001004";
 
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// Why a network exchange failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NetworkKind {
-    /// The server could not be reached (name lookup or TCP connect).
+    /// The server's name was not found, or there is no way out of this computer: most likely it is not online.
+    Offline,
+    /// The server took no connection.
     Connect,
     /// A read or write waited longer than the configured timeout (60 seconds by default).
     Timeout,
@@ -25,28 +25,119 @@ pub enum NetworkKind {
     Io,
 }
 
+/// What is wrong with BaoStock, as far as it makes a difference to whoever waits for its answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trouble {
+    NoNetwork,
+    NoConnection,
+    /// It took the connection and gave no answer, or half of one.
+    NoAnswer,
+    /// An answer that does not read, or a request that did not arrive as it was sent.
+    Garbled,
+    ServerError,
+    /// This computer's address is on its blacklist.
+    Blocked,
+    /// It has as many logins as it takes.
+    LoginFull,
+    LoginRefused,
+    /// It no longer serves this version of the client.
+    Outdated,
+    TakenOver,
+    ManyLogins,
+    DayLimit,
+    /// It does not take the request, whoever sends it.
+    BadRequest,
+}
+
+/// When a request that failed may be sent again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Again {
+    /// After some seconds: it may well pass.
+    Soon,
+    /// After minutes.
+    Later,
+    /// Not by itself: it would change nothing, or make it worse.
+    Never,
+}
+
+impl Trouble {
+    /// What an error code of BaoStock's stands for (its page of error codes, 2026-12-30).
+    fn of_code(code: &str) -> Trouble {
+        match code {
+            "10001011" => Trouble::Blocked,
+            "10001005" => Trouble::LoginFull,
+            "10001004" => Trouble::Outdated,
+            "10001002" | "10001003" | "10001006" | "10001007" | "10001008" | "10001009" | "10001012" => {
+                Trouble::LoginRefused
+            }
+            "10004019" | "10004020" => Trouble::Garbled, // the message's own form, not what it asks for
+            code if code.starts_with("10004") => Trouble::BadRequest,
+            _ => Trouble::ServerError,
+        }
+    }
+
+    fn again(self) -> Again {
+        match self {
+            Trouble::NoNetwork
+            | Trouble::NoConnection
+            | Trouble::NoAnswer
+            | Trouble::Garbled
+            | Trouble::ServerError => Again::Soon,
+            Trouble::LoginFull | Trouble::ManyLogins => Again::Later,
+            Trouble::Blocked
+            | Trouble::LoginRefused
+            | Trouble::Outdated
+            | Trouble::TakenOver
+            | Trouble::DayLimit
+            | Trouble::BadRequest => Again::Never,
+        }
+    }
+
+    /// Its name in the App's answers and in the log.
+    pub fn name(self) -> &'static str {
+        match self {
+            Trouble::NoNetwork => "no_network",
+            Trouble::NoConnection => "no_connection",
+            Trouble::NoAnswer => "no_answer",
+            Trouble::Garbled => "garbled",
+            Trouble::ServerError => "server_error",
+            Trouble::Blocked => "blocked",
+            Trouble::LoginFull => "login_full",
+            Trouble::LoginRefused => "login_refused",
+            Trouble::Outdated => "outdated",
+            Trouble::TakenOver => "taken_over",
+            Trouble::ManyLogins => "many_logins",
+            Trouble::DayLimit => "day_limit",
+            Trouble::BadRequest => "bad_request",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
-    /// The connection failed: see `kind`. Retried after a reconnect and a new login.
+    /// The connection failed: see `kind`.
     Network { kind: NetworkKind, detail: String },
     /// This program may not connect to the server at `address`: a test or a development build, which never talk to
     /// BaoStock (guard.rs). Nothing was sent; trying again changes nothing.
     Refused { address: String },
-    /// A reply that does not follow BaoStock's format (bad header, zlib stream, UTF-8, JSON or field count).
-    /// Retried after a reconnect, since the stream may be out of step.
+    /// A reply that does not follow BaoStock's format (bad header, zlib stream, UTF-8, JSON or field count): the
+    /// stream may be out of step.
     Protocol(String),
-    /// The server answered `method` with an error code other than 0 and other than 10001001. Retried, unless it says
-    /// that this client is outdated.
+    /// The server answered `method` with an error code other than 0 and other than 10001001.
     Server {
         method: String,
         code: String,
         message: String,
     },
-    /// The server answered 10001001 (用户未登陆): another login took the session over. Retried after a new login.
+    /// The server answered 10001001 (用户未登陆): another login took the session over.
     NotLoggedIn { method: String, message: String },
     /// Another login took the session over again soon after this one logged in anew: another program uses BaoStock.
     TakenOver,
-    /// The caller wants the session to stop (client::Pause).
+    /// As many requests as may be sent a day were sent today (config::Limits); this one was not.
+    DayLimit,
+    /// There were as many logins as may be within some time (config::Limits): the next may come after so long.
+    ManyLogins { wait: Duration },
+    /// The caller wants the session to stop (config::Pause).
     Stopped,
     /// The request itself is malformed (a code, date or parameter the client refuses to send).
     InvalidRequest(String),
@@ -115,24 +206,34 @@ impl Error {
         }
     }
 
-    /// The server refused this client's version (10001004): BaoStock changed its protocol and wq-source needs an
-    /// update.
-    pub fn is_version_expired(&self) -> bool {
-        self.code() == Some(VERSION_EXPIRED)
-    }
-
-    /// The same request may be answered another time.
-    pub fn may_pass(&self) -> bool {
-        match self {
-            Error::Network { .. } | Error::Protocol(_) | Error::NotLoggedIn { .. } => true,
-            Error::Server { .. } => !self.is_version_expired(),
+    /// What is wrong with BaoStock; None where it is something else.
+    pub fn trouble(&self) -> Option<Trouble> {
+        Some(match self {
+            Error::Network { kind, .. } => match kind {
+                NetworkKind::Offline => Trouble::NoNetwork,
+                NetworkKind::Connect => Trouble::NoConnection,
+                NetworkKind::Timeout | NetworkKind::Disconnected | NetworkKind::Io => Trouble::NoAnswer,
+            },
+            Error::Protocol(_) => Trouble::Garbled,
+            Error::Server { code, .. } => Trouble::of_code(code),
+            Error::NotLoggedIn { .. } | Error::TakenOver => Trouble::TakenOver,
+            Error::DayLimit => Trouble::DayLimit,
+            Error::ManyLogins { .. } => Trouble::ManyLogins,
             Error::Refused { .. }
-            | Error::TakenOver
             | Error::Stopped
             | Error::InvalidRequest(_)
             | Error::InvalidApiKey(_)
             | Error::Busy
-            | Error::Cache { .. } => false,
+            | Error::Cache { .. } => return None,
+        })
+    }
+
+    /// When the same request may be sent again. A session taken over once is one to log in to again.
+    pub fn again(&self) -> Again {
+        match (self, self.trouble()) {
+            (Error::NotLoggedIn { .. }, _) => Again::Soon,
+            (_, Some(trouble)) => trouble.again(),
+            (_, None) => Again::Never,
         }
     }
 }
@@ -142,6 +243,7 @@ impl fmt::Display for Error {
         match self {
             Error::Network { kind, detail } => {
                 let what = match kind {
+                    NetworkKind::Offline => "cannot find BaoStock's server",
                     NetworkKind::Connect => "cannot connect to BaoStock",
                     NetworkKind::Timeout => "BaoStock did not answer in time",
                     NetworkKind::Disconnected => "BaoStock closed the connection",
@@ -155,6 +257,8 @@ impl fmt::Display for Error {
             Error::Server { method, code, message } => write!(f, "{method}: {code} {message}"),
             Error::NotLoggedIn { method, message } => write!(f, "{method}: {NOT_LOGGED_IN} {message}"),
             Error::TakenOver => write!(f, "another program logs in to BaoStock again and again"),
+            Error::DayLimit => write!(f, "as many requests as BaoStock takes a day were sent today"),
+            Error::ManyLogins { wait } => write!(f, "too many logins, the next may come in {} s", wait.as_secs()),
             Error::Stopped => write!(f, "the session was stopped"),
             Error::InvalidRequest(detail) => write!(f, "invalid BaoStock request: {detail}"),
             Error::InvalidApiKey(detail) => write!(f, "invalid BaoStock API key: {detail}"),

@@ -1,7 +1,7 @@
 //! The App's job queue (wequant/service/queue.py): a long operation started with jobs start runs here, on a thread of
 //! its own, one at a time in the order they came. A data update or a backtest takes minutes and history hours, so these
-//! go first: history that is being added is stopped, waits as a queued job again and then goes on by itself, unless
-//! another program's login ended an update.
+//! go first: history that is being added is stopped, waits as a queued job again and then goes on by itself, unless an
+//! update ended because BaoStock cannot be used. An update that waits for BaoStock lets a backtest go first alike.
 //!
 //! A job works on the data root that was in use when it was started, also once another one is chosen; where the data
 //! itself gets another place, its jobs go along ([`Queue::go_on_at`]). Each change goes to the listener of
@@ -32,20 +32,21 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use wq_data::update::Outcome;
 use wq_store::relocate;
 
 pub use info::job_info;
 pub(crate) use progress::interrupted;
 pub use progress::{Committing, Progress};
 pub use record::{End, Job};
-use record::{KEPT, Records, goes_first};
+use record::{KEPT, Records};
 
 use crate::error::not_written;
 use crate::files::{NotWritten, failure};
 use crate::folders::same;
 use crate::json::{JsonValue, Object};
 use crate::lock::Lock;
-use crate::models::{ErrorBody, JobInfo, JobState};
+use crate::models::{ErrorBody, JobInfo, JobState, Kept, SourceKind, SourceState};
 use crate::operations::{self, Answer, Operation};
 use crate::ops::listing::Listing;
 use crate::ops::relocate::cut_here;
@@ -104,8 +105,26 @@ struct Entry {
     /// How much was done, and the versions added, when it last gave way.
     before: f64,
     added: Vec<Segment>,
-    /// Why the jobs that gave way to it do not go on after it.
-    bars: Option<ErrorBody>,
+    /// Why the jobs that gave way to it do not go on after it, and what is wrong with BaoStock then.
+    bars: Option<(ErrorBody, SourceState)>,
+    /// It waits for BaoStock.
+    waits: Option<Waiting>,
+    /// What an update had done when it last gave way.
+    earlier: Option<Outcome>,
+}
+
+/// A job's wait for BaoStock.
+struct Waiting {
+    /// Whether the user may end it.
+    may_hurry: bool,
+    /// They did.
+    hurried: bool,
+}
+
+impl Entry {
+    fn lets_pass(&self, kind: &str) -> bool {
+        self.job.lets_pass(kind, self.waits.is_some())
+    }
 }
 
 struct Finished {
@@ -206,6 +225,8 @@ impl Queue {
                 before: 0.0,
                 added: Vec::new(),
                 bars: None,
+                waits: None,
+                earlier: None,
             };
             live.jobs.insert(place, entry);
             let behind = live.jobs.get(place + 1).map(|entry| &entry.job);
@@ -497,6 +518,8 @@ impl Queue {
             fraction: 0.0,
             params: Params::new(),
             error: None,
+            source: None,
+            kept: None,
             created_at: wq_store::date::utc_now(),
             started_at: None,
             ended_at: None,
@@ -574,6 +597,7 @@ impl Queue {
         entry.stop = None;
         entry.before = entry.job.fraction;
         entry.job.state = JobState::Queued;
+        (entry.job.source, entry.job.kept) = (None, None);
         let _ = self.records.save(&entry.job);
     }
 
@@ -609,8 +633,11 @@ impl Queue {
         live.finished.push(Finished { job, result });
         let beyond = live.finished.len().saturating_sub(KEPT);
         live.finished.drain(..beyond);
-        if let Some(why) = bars {
+        if let Some((why, source)) = bars {
             for id in live.waiting() {
+                if let Some(entry) = live.entry(id) {
+                    entry.job.source = Some(source.clone());
+                }
                 self.end(live, id, End::Failed(why.clone()), None);
             }
         }
@@ -624,6 +651,7 @@ impl Queue {
         self.change(|live| {
             if let Some(entry) = live.entry(id).filter(|entry| entry.stop.is_none()) {
                 let done = entry.before + (1.0 - entry.before) * fraction;
+                (entry.job.source, entry.job.kept) = (None, None);
                 entry.job.at(stage, done, params);
                 let info = job_info(&entry.job);
                 live.news.push(info);
@@ -637,6 +665,47 @@ impl Queue {
         let waited = self.changed.wait_timeout_while(self.live(), time, goes_on);
         let (mut live, _) = waited.unwrap_or_else(PoisonError::into_inner);
         !goes_on(&mut live)
+    }
+
+    /// Job id waits for BaoStock, as it shows, for so long or until the user has it tried now, or it is to stop: how
+    /// long it waited, None where it is to stop. An update lets the jobs behind it go first that ask BaoStock nothing.
+    fn hold(&self, id: i64, time: Duration, (source, kept): (SourceState, Kept), params: Params) -> Option<Duration> {
+        let began = Instant::now();
+        self.change(|live| {
+            let entry = live.entry(id).filter(|entry| entry.stop.is_none())?;
+            entry.waits = Some(Waiting {
+                may_hurry: source.kind != SourceKind::ManyLogins,
+                hurried: false,
+            });
+            (entry.job.source, entry.job.kept) = (Some(source), Some(kept));
+            entry.job.at("source_wait", entry.job.fraction, params);
+            let info = job_info(&entry.job);
+            live.news.push(info);
+            if live.let_pass(id) {
+                self.stop(live, id, Stop::GivesWay);
+            }
+            Some(())
+        })?;
+        let goes_on = |live: &mut Live| {
+            let entry = live.entry(id);
+            entry.is_some_and(|entry| entry.stop.is_none() && entry.waits.as_ref().is_some_and(|waits| !waits.hurried))
+        };
+        let waited = self.changed.wait_timeout_while(self.live(), time, goes_on);
+        let (mut live, _) = waited.unwrap_or_else(PoisonError::into_inner);
+        let entry = live.entry(id)?;
+        entry.waits = None;
+        entry.stop.is_none().then(|| began.elapsed())
+    }
+
+    /// Ends the wait of a job of this process for BaoStock, unless that rests from too many logins: the job as it is.
+    pub(crate) fn try_now(&self, id: i64) -> Option<Job> {
+        self.change(|live| {
+            let waits = live.entry(id).and_then(|entry| entry.waits.as_mut());
+            if let Some(waits) = waits.filter(|waits| waits.may_hurry) {
+                waits.hurried = true;
+            }
+            self.job(live, id)
+        })
     }
 
     /// Job id writes a version from now on, unless it is to stop: whether it may.
@@ -725,8 +794,22 @@ impl Live {
 
     /// Where a new job goes: before the first job that gives way to its kind, else last.
     fn place(&self, kind: &str) -> usize {
-        let first = self.jobs.iter().position(|entry| entry.job.adds_history());
-        first.filter(|_| goes_first(kind)).unwrap_or(self.jobs.len())
+        let first = self.jobs.iter().position(|entry| entry.lets_pass(kind));
+        first.unwrap_or(self.jobs.len())
+    }
+
+    /// Puts the jobs behind job id that it lets pass before it: whether there are any.
+    fn let_pass(&mut self, id: i64) -> bool {
+        let Some(at) = self.jobs.iter().position(|entry| entry.job.id == id) else {
+            return false;
+        };
+        let behind = self.jobs.split_off(at + 1);
+        let waiting = &self.jobs[at];
+        let (first, last): (Vec<_>, Vec<_>) = behind.into_iter().partition(|entry| waiting.lets_pass(&entry.job.kind));
+        let any = !first.is_empty();
+        self.jobs.splice(at..at, first);
+        self.jobs.extend(last);
+        any
     }
 
     /// The queued jobs that give way.

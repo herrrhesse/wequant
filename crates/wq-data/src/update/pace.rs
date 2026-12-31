@@ -2,7 +2,7 @@
 //! seconds, spread anew as the work ahead becomes known, and the seconds left at the pace so far.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
@@ -37,6 +37,8 @@ pub struct Pace {
     parts: Vec<(&'static str, f64, f64)>,
     /// What every stage's params say too.
     about: Map<String, Value>,
+    /// The step reported last.
+    last: Option<Step>,
 }
 
 impl Pace {
@@ -49,6 +51,7 @@ impl Pace {
             costs: true,
             parts: Vec::new(),
             about: Map::new(),
+            last: None,
         }
     }
 
@@ -85,11 +88,25 @@ impl Pace {
         let left = seconds_left(self.done, self.kept, self.began.elapsed().as_secs_f64());
         params.extend(self.about.clone());
         params.insert("eta_seconds".into(), json!(left));
-        self.watch.report(Step {
+        let step = Step {
             stage,
             fraction: self.done,
             params,
-        });
+        };
+        self.last = Some(step.clone());
+        self.watch.report(step);
+    }
+
+    /// So long nothing could be done: it says nothing of the pace.
+    pub fn waited(&mut self, time: Duration) {
+        self.began += time;
+    }
+
+    /// The job goes on where it was when it began to wait.
+    pub fn again(&self) {
+        if let Some(step) = &self.last {
+            self.watch.report(step.clone());
+        }
     }
 }
 

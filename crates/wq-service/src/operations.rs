@@ -172,6 +172,7 @@ operations! {
     jobs_list: JobsListRequest => JobList = ops::jobs::jobs_list;
     jobs_show: JobRef => JobInfo = ops::jobs::jobs_show;
     jobs_cancel: JobRef => JobInfo = ops::jobs::jobs_cancel;
+    jobs_try_now: JobRef => JobInfo = ops::jobs::jobs_try_now;
     jobs_result: JobRef => JobOutput = ops::jobs::jobs_result as text;
     storage_usage: UsageRequest => StorageUsage = ops::storage::storage_usage;
     storage_cleanup: CleanupRequest => Cleanup = ops::storage::storage_cleanup;

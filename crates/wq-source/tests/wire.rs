@@ -33,7 +33,7 @@ fn scenario() -> Vec<Query> {
         Query::adjust_factor("sh.600000", "1990-12-19", "2026-12-11"), // an error code once
         Query::adjust_factor("sh.688001", "1990-12-19", "2026-12-11"), // no events: {"record": []}
         Query::daily_adjust_factor("2024-03-01"),
-        Query::daily_adjust_factor("2024-03-04"), // a compressed error reply, every try
+        Query::daily_adjust_factor("2024-03-04"), // a compressed error reply, final
         Query::hs300_stocks("2024-03-01"),
         Query::zz500_stocks("2024-03-01"), // the session is lost once
         Query::hs300_stocks(""),
@@ -49,7 +49,7 @@ fn faults() -> Vec<Fault> {
     vec![
         Fault::new("query_trade_dates", Action::Kick).on_page(2),
         Fault::new("query_stock_basic", Action::RejectCrc).with_field("sh.600000"),
-        Fault::new("query_adjust_factor", error("10004011", "无效的证券代码")).with_field("sh.600000"),
+        Fault::new("query_adjust_factor", error("10005001", "系统级别错误")).with_field("sh.600000"),
         Fault::new(
             "query_daily_adjust_factor",
             Action::ErrorInReplyType {
@@ -57,8 +57,7 @@ fn faults() -> Vec<Fault> {
                 message: "超出日期支持范围".into(),
             },
         )
-        .with_field("2024-03-04")
-        .times(4),
+        .with_field("2024-03-04"),
         Fault::new("query_zz500_stocks", Action::Kick),
         Fault::new("query_trade_dates", error("10005001", "系统级别错误"))
             .with_field("2024-01-31")

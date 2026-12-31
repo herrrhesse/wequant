@@ -1,185 +1,20 @@
-//! The TCP client: one BaoStock session per process, with timeouts, retries and a new login when the session is lost.
+//! A session with BaoStock: one per process, with retries and a new login when it is lost, within what BaoStock is to
+//! be spared (config::Limits).
 
-use std::fmt;
-use std::io::{self, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
-use std::sync::mpsc::{self, TryRecvError};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::thread;
+use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use crate::clock::shanghai_stamp;
-use crate::error::{Error, NetworkKind, Result};
-use crate::guard;
-use crate::protocol::{
-    Cut, PORT, PUBLIC_HOST, SPLIT, SUCCESS, VIP_HOST, encode_request, is_complete, msg_type, reply_body,
-};
+use crate::config::{Config, Event};
+use crate::connection::Connection;
+use crate::error::{Again, Error, NetworkKind, Result, Trouble};
+use crate::protocol::{Cut, SPLIT, SUCCESS, encode_request, msg_type, reply_body};
 use crate::query::Query;
 use crate::reply::{next_page, parse_page};
 use crate::table::Table;
 
-/// A reply larger than this is not BaoStock's (a whole-market day is a few hundred kilobytes compressed).
-const MAX_REPLY: usize = 1 << 30;
-/// The longest a session's drop waits for its logout reply.
-const DROP_LOGOUT_TIMEOUT: Duration = Duration::from_secs(5);
-/// The longest a connection may take to come about.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-/// How long apart a reply is looked for: soon at first, then no longer than a tenth of a quick answer takes.
-const FIRST_NAP: Duration = Duration::from_millis(1);
-const LONGEST_NAP: Duration = Duration::from_millis(10);
-/// `ALPHABET` of login.loginout: the Base62 digits of an API key.
-const BASE62: &str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-
-/// How to reach BaoStock and how patient to be.
-#[derive(Clone)]
-pub struct Config {
-    /// baostock.login's user_id; `anonymous` by default.
-    pub user_id: String,
-    /// baostock.login's password; `123456` by default.
-    pub password: String,
-    /// A BaoStock API key (baostock.set_API_key). A key sends the login to vip-api.baostock.com with the key as its
-    /// options; without one the client talks to public-api.baostock.com with options `0`.
-    pub api_key: Option<String>,
-    /// `host:port` to use instead of BaoStock's servers (the tests' fake server).
-    pub server: Option<String>,
-    /// How long one connect, read or write may wait.
-    pub timeout: Duration,
-    /// How many times a failed query is tried again.
-    pub retries: u32,
-    /// The wait before the first retry; it doubles before each next one.
-    pub backoff: Duration,
-    /// Another login that takes the session over twice within this time is of a program in use: the query ends
-    /// (TakenOver), since to log in once more would only end that program's session again.
-    pub truce: Duration,
-    /// How the session waits, for a reply, a connection or the next try.
-    pub pause: Pause,
-}
-
-/// Waits for some time, or no longer than until the caller wants the session to stop: whether it goes on.
-#[derive(Clone)]
-pub struct Pause(Arc<dyn Fn(Duration) -> bool + Send + Sync>);
-
-impl Pause {
-    pub fn new(wait: impl Fn(Duration) -> bool + Send + Sync + 'static) -> Pause {
-        Pause(Arc::new(wait))
-    }
-
-    fn wait(&self, time: Duration) -> Result<()> {
-        if (self.0)(time) { Ok(()) } else { Err(Error::Stopped) }
-    }
-
-    /// What `once` gives, asked again until it is there, less and less often: Stopped, or a Timeout after `timeout`.
-    fn until<T>(&self, timeout: Duration, mut once: impl FnMut() -> Result<Option<T>>) -> Result<T> {
-        let end = Instant::now() + timeout;
-        let mut nap = FIRST_NAP;
-        loop {
-            if let Some(found) = once()? {
-                return Ok(found);
-            }
-            let left = end.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(Error::network(NetworkKind::Timeout, format!("after {timeout:?}")));
-            }
-            self.wait(nap.min(left))?;
-            nap = (nap * 2).min(LONGEST_NAP);
-        }
-    }
-}
-
-impl fmt::Debug for Pause {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Pause")
-    }
-}
-
-impl Default for Pause {
-    fn default() -> Pause {
-        Pause::new(|time| {
-            thread::sleep(time);
-            true
-        })
-    }
-}
-
-impl Default for Config {
-    fn default() -> Config {
-        Config {
-            user_id: "anonymous".into(),
-            password: "123456".into(),
-            api_key: None,
-            server: None,
-            timeout: Duration::from_secs(60),
-            retries: 3,
-            backoff: Duration::from_secs(1),
-            truce: Duration::from_secs(600),
-            pause: Pause::default(),
-        }
-    }
-}
-
-impl fmt::Debug for Config {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Config")
-            .field("user_id", &self.user_id)
-            .field("password", &"***")
-            .field("api_key", &self.api_key.as_ref().map(|_| "***"))
-            .field("server", &self.server)
-            .field("timeout", &self.timeout)
-            .field("retries", &self.retries)
-            .field("backoff", &self.backoff)
-            .field("truce", &self.truce)
-            .finish_non_exhaustive()
-    }
-}
-
-impl Config {
-    /// The API key, if one is set ("0", baostock's placeholder, counts as none); an error if it is malformed.
-    fn key(&self) -> Result<Option<&str>> {
-        match self.api_key.as_deref() {
-            None | Some("") | Some("0") => Ok(None),
-            Some(key) => check_api_key(key).map(|()| Some(key)),
-        }
-    }
-
-    /// `host:port` of the server to use: the override, else vip-api for a key starting with `bs-`, else public-api.
-    pub fn address(&self) -> Result<String> {
-        if let Some(server) = &self.server {
-            return Ok(server.clone());
-        }
-        let host = match self.key()? {
-            Some(key) if key.starts_with("bs-") => VIP_HOST,
-            _ => PUBLIC_HOST,
-        };
-        Ok(format!("{host}:{PORT}"))
-    }
-
-    /// The login message's options field: the API key, or `0`.
-    fn login_options(&self) -> Result<String> {
-        Ok(self.key()?.unwrap_or("0").to_string())
-    }
-}
-
-/// login.loginout.valid_API_key: `bs-`, a 2-character role, a 27-character payload and a checksum character, all
-/// Base62; the checksum is the sum of the role's and payload's digit values mod 62.
-pub fn check_api_key(key: &str) -> Result<()> {
-    let bad = |why: &str| Err(Error::InvalidApiKey(why.to_string()));
-    let chars: Vec<char> = key.chars().collect();
-    if chars.len() != 33 {
-        return bad("length must be 33");
-    }
-    if !key.starts_with("bs-") {
-        return bad("prefix must be bs-");
-    }
-    let digit = |c: &char| BASE62.find(*c);
-    if chars[3..].iter().any(|c| digit(c).is_none()) {
-        return bad("contains non-Base62 characters");
-    }
-    let sum: usize = chars[3..32].iter().filter_map(digit).sum();
-    if BASE62.as_bytes()[sum % 62] as char != chars[32] {
-        return bad("checksum mismatch");
-    }
-    Ok(())
-}
+/// The longest a logout is waited for: the connection closes either way.
+const LOGOUT_TIMEOUT: Duration = Duration::from_secs(3);
 
 static OPEN: Mutex<bool> = Mutex::new(false);
 static CLOSED: Condvar = Condvar::new();
@@ -222,110 +57,6 @@ impl Drop for SessionLock {
     }
 }
 
-/// One TCP connection to a BaoStock server: requests out, replies in.
-#[derive(Debug)]
-pub struct Connection {
-    /// Does not block: whoever waits for it can stop.
-    stream: TcpStream,
-    timeout: Duration,
-    pause: Pause,
-}
-
-impl Connection {
-    /// Connects to `address` (`host:port`), every read and write limited to `timeout`, the connecting to 15 seconds of
-    /// it. Error::Refused, before anything is sent or looked up, for a server this program may not connect to
-    /// (guard.rs).
-    pub fn open(address: &str, timeout: Duration, pause: &Pause) -> Result<Connection> {
-        guard::check(address)?;
-        let limit = timeout.min(CONNECT_TIMEOUT);
-        let (sender, found) = mpsc::channel();
-        let target = address.to_string();
-        // nothing ends a name lookup or a connect halfway: they have a thread, left alone if the caller stops waiting
-        thread::spawn(move || sender.send(Connection::connect(&target, limit)));
-        let stream = pause.until(limit + CONNECT_TIMEOUT, || match found.try_recv() {
-            Ok(stream) => stream.map(Some),
-            Err(TryRecvError::Empty) => Ok(None),
-            Err(TryRecvError::Disconnected) => Err(Error::network(NetworkKind::Connect, "the connecting stopped")),
-        })?;
-        let pause = pause.clone();
-        Ok(Connection { stream, timeout, pause })
-    }
-
-    #[allow(clippy::disallowed_methods)] // the one place that connects, behind the guard
-    fn connect(address: &str, timeout: Duration) -> Result<TcpStream> {
-        guard::check(address)?;
-        let targets = address
-            .to_socket_addrs()
-            .map_err(|e| Error::network(NetworkKind::Connect, format!("{address}: {e}")))?;
-        let mut last = format!("{address}: no address");
-        for target in targets {
-            match TcpStream::connect_timeout(&target, timeout) {
-                Ok(stream) => {
-                    let setup = stream.set_nonblocking(true).and_then(|()| stream.set_nodelay(true));
-                    setup.map_err(|e| Error::network(NetworkKind::Connect, e.to_string()))?;
-                    return Ok(stream);
-                }
-                Err(e) => last = format!("{address}: {e}"),
-            }
-        }
-        Err(Error::network(NetworkKind::Connect, last))
-    }
-
-    /// Sends one request (already encoded) and reads its reply up to and including the trailer. A read that waits
-    /// past the timeout, or a connection that closes first, is an error at once.
-    pub fn exchange(&mut self, request: &[u8]) -> Result<Vec<u8>> {
-        let mut sent = 0;
-        while sent < request.len() {
-            sent += self.waited("sending", |stream| stream.write(&request[sent..]))?;
-        }
-        let mut received = Vec::new();
-        let mut chunk = vec![0u8; 64 * 1024];
-        loop {
-            let during = format!("after {} bytes of the reply", received.len());
-            let n = self.waited(&during, |stream| stream.read(&mut chunk))?;
-            if n == 0 {
-                return Err(Error::network(
-                    NetworkKind::Disconnected,
-                    format!("after {} bytes of the reply", received.len()),
-                ));
-            }
-            received.extend_from_slice(&chunk[..n]);
-            if is_complete(&received) {
-                return Ok(received);
-            }
-            if received.len() > MAX_REPLY {
-                return Err(Error::protocol(format!("no end marker in {} bytes", received.len())));
-            }
-        }
-    }
-
-    /// A read or a write of the stream, waited for.
-    fn waited(&mut self, during: &str, mut once: impl FnMut(&mut TcpStream) -> io::Result<usize>) -> Result<usize> {
-        let stream = &mut self.stream;
-        let found = self.pause.until(self.timeout, || match once(stream) {
-            Ok(n) => Ok(Some(n)),
-            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => Ok(None),
-            Err(e) => Err(network_error(&e)),
-        });
-        found.map_err(|error| match error {
-            Error::Network { kind, detail } => Error::network(kind, format!("{during}: {detail}")),
-            error => error,
-        })
-    }
-}
-
-fn network_error(error: &io::Error) -> Error {
-    let kind = match error.kind() {
-        io::ErrorKind::TimedOut => NetworkKind::Timeout,
-        io::ErrorKind::ConnectionReset
-        | io::ErrorKind::ConnectionAborted
-        | io::ErrorKind::BrokenPipe
-        | io::ErrorKind::UnexpectedEof => NetworkKind::Disconnected,
-        _ => NetworkKind::Io,
-    };
-    Error::network(kind, error.to_string())
-}
-
 /// What a session has done so far.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Stats {
@@ -359,6 +90,10 @@ pub struct Session {
     options: String,
     /// None: the connection broke or the session was lost; the next query connects and logs in first.
     connection: Option<Connection>,
+    /// How often a query that failed is tried again, up to all of the config's waits.
+    patience: usize,
+    /// The last login did not come about.
+    outside: bool,
     /// When another login last took the session over.
     taken: Option<Instant>,
     stats: Stats,
@@ -369,32 +104,41 @@ impl Session {
     /// Logs in, first waiting until no other session of this process is open. A login that fails is tried again as a
     /// query is.
     pub fn open(config: Config) -> Result<Session> {
+        let mut session = Session::closed(config)?;
+        let mut tries = 0;
+        while let Err(error) = session.login() {
+            session.failed("login", error, &mut tries)?;
+        }
+        Ok(session)
+    }
+
+    /// One that logs in for its first query, once no other session of this process is open.
+    pub fn closed(config: Config) -> Result<Session> {
         let (address, options) = prepare(&config)?;
-        Session::start(config, address, options, SessionLock::acquire())
+        Ok(Session::with(config, address, options, SessionLock::acquire()))
     }
 
     /// Logs in, or Busy if another session of this process is open.
     pub fn try_open(config: Config) -> Result<Session> {
         let (address, options) = prepare(&config)?;
         let lock = SessionLock::try_acquire().ok_or(Error::Busy)?;
-        Session::start(config, address, options, lock)
+        let mut session = Session::with(config, address, options, lock);
+        session.login()?;
+        Ok(session)
     }
 
-    fn start(config: Config, address: String, options: String, lock: SessionLock) -> Result<Session> {
-        let mut session = Session {
+    fn with(config: Config, address: String, options: String, lock: SessionLock) -> Session {
+        Session {
+            patience: config.waits.len(),
             config,
             address,
             options,
             connection: None,
+            outside: false,
             taken: None,
             stats: Stats::default(),
             _lock: lock,
-        };
-        let mut tries = 0;
-        while let Err(error) = session.login() {
-            session.failed(error, &mut tries)?;
         }
-        Ok(session)
     }
 
     pub fn config(&self) -> &Config {
@@ -405,6 +149,16 @@ impl Session {
         &self.stats
     }
 
+    /// From now on a query that fails is tried again so often at most.
+    pub fn be_patient(&mut self, times: usize) {
+        self.patience = times;
+    }
+
+    /// Whether the last query failed before it was sent: BaoStock was not reached, or did not let this program in.
+    pub fn is_outside(&self) -> bool {
+        self.outside
+    }
+
     /// A query's rows, every page read, retried as `config` says.
     pub fn query(&mut self, query: &Query) -> Result<Table> {
         self.fetch(query, &mut |_| {}).map(|fetched| fetched.table)
@@ -413,13 +167,13 @@ impl Session {
     /// A query's rows and the replies they came in. `on_page` hears the number of rows read so far after each page
     /// with rows (from 0 again when a retry starts over).
     ///
-    /// A failure is tried again up to `retries` times, after `backoff`, then twice that, and so on, starting over
-    /// from the first page:
-    /// - a network or protocol error drops the connection; the retry connects and logs in again;
-    /// - 10001001 (another login took the session) logs in again on a new connection, but not a second time within
-    ///   `truce`: TakenOver;
-    /// - other error codes are retried on the same connection, as the Python version does;
-    /// - an outdated client, an invalid request or key, and an exhausted retry budget end the query.
+    /// A failure that may pass within seconds is tried again after each of the config's waits, from the first page on:
+    /// - after a network or protocol error on a new connection, the old one logged out and closed before the wait;
+    /// - after 10001001 (another login took the session) on a new one too, but not a second time within `truce`:
+    ///   TakenOver;
+    /// - after a server error on the same one: it works, and logins are what BaoStock takes amiss.
+    ///
+    /// Every other one ends the query (Error::again); after Trouble::Blocked not even a logout is sent.
     pub fn fetch(&mut self, query: &Query, on_page: &mut dyn FnMut(usize)) -> Result<Fetched> {
         query.check()?;
         let mut tries = 0;
@@ -428,31 +182,57 @@ impl Session {
             let result = self.ready().and_then(|()| self.try_query(query, on_page, &mut frames));
             match result {
                 Ok(table) => return Ok(Fetched { table, frames }),
-                Err(error) => self.failed(error, &mut tries)?,
+                Err(error) => self.failed(&query.label(), error, &mut tries)?,
             }
         }
     }
 
     /// Takes a failed try down and waits before the next one; the error where there is none.
-    fn failed(&mut self, error: Error, tries: &mut u32) -> Result<()> {
+    fn failed(&mut self, asked: &str, error: Error, tries: &mut usize) -> Result<()> {
         self.stats.errors.push(error.to_string());
-        if !matches!(error, Error::Server { .. }) {
-            self.connection = None;
+        self.part(&error);
+        let error = self.unless_taken_again(error);
+        let waits = &self.config.waits[..self.patience.min(self.config.waits.len())];
+        let again = waits.get(*tries).copied().filter(|_| error.again() == Again::Soon);
+        if error.trouble().is_some() {
+            self.config.listener.hear(&Event::Failed {
+                asked: if self.outside { "login" } else { asked },
+                error: &error,
+                again,
+            });
         }
-        if matches!(error, Error::NotLoggedIn { .. }) {
-            let before = self.taken.replace(Instant::now());
-            if before.is_some_and(|before| before.elapsed() < self.config.truce) {
-                return Err(Error::TakenOver);
-            }
-        }
-        if !error.may_pass() || *tries >= self.config.retries {
-            return Err(error);
-        }
-        let backoff = self.config.backoff.saturating_mul(1 << (*tries).min(16));
-        self.config.pause.wait(backoff)?;
+        let Some(wait) = again else { return Err(error) };
+        self.config.pause.wait(wait)?;
         *tries += 1;
         self.stats.retries += 1;
         Ok(())
+    }
+
+    /// A session lost again soon after the last time is lost to a program in use.
+    fn unless_taken_again(&mut self, error: Error) -> Error {
+        if !matches!(error, Error::NotLoggedIn { .. }) {
+            return error;
+        }
+        let before = self.taken.replace(Instant::now());
+        match before.is_some_and(|before| before.elapsed() < self.config.truce) {
+            true => Error::TakenOver,
+            false => error,
+        }
+    }
+
+    /// What an error leaves of the connection: one that BaoStock answers on stays, one that may be half open is
+    /// logged out, and to a server that blocked this computer nothing more is sent.
+    fn part(&mut self, error: &Error) {
+        match error {
+            Error::Server { .. } if error.trouble() != Some(Trouble::Blocked) => {}
+            Error::Network {
+                kind: NetworkKind::Timeout,
+                ..
+            }
+            | Error::Protocol(_)
+            | Error::DayLimit => self.leave(),
+            _ => self.connection = None,
+        }
     }
 
     /// One try at a query, without retries, keeping whatever replies came back (for recording BaoStock's answers,
@@ -463,11 +243,8 @@ impl Session {
             .check()
             .and_then(|()| self.ready())
             .and_then(|()| self.try_query(query, &mut |_| {}, &mut frames));
-        if matches!(
-            result,
-            Err(Error::Network { .. } | Error::Protocol(_) | Error::NotLoggedIn { .. })
-        ) {
-            self.connection = None;
+        if let Err(error) = &result {
+            self.part(error);
         }
         Attempt { frames, result }
     }
@@ -475,6 +252,14 @@ impl Session {
     /// Logs out and closes the connection.
     pub fn logout(mut self) -> Result<()> {
         self.close()
+    }
+
+    /// Logs out, if the connection still answers, and closes it; the next query logs in again.
+    pub fn leave(&mut self) {
+        if let Some(connection) = &mut self.connection {
+            connection.timeout = self.config.timeout.min(LOGOUT_TIMEOUT);
+            let _ = self.close();
+        }
     }
 
     fn ready(&mut self) -> Result<()> {
@@ -487,14 +272,48 @@ impl Session {
     /// login.loginout.login on a new connection: `login`, user, password and options joined with \x01.
     fn login(&mut self) -> Result<()> {
         self.connection = None;
+        self.outside = true;
+        self.may_send()?;
+        self.may_log_in()?;
         let mut connection = Connection::open(&self.address, self.config.timeout, &self.config.pause)?;
         let body = ["login", &self.config.user_id, &self.config.password, &self.options].join(&SPLIT.to_string());
-        self.stats.requests += 1;
+        self.sent();
         self.stats.logins += 1;
+        self.config.ledger.logged_in();
         let reply = connection.exchange(&encode_request(msg_type::LOGIN_REQUEST, &body))?;
         check_reply("login", &reply)?;
         self.connection = Some(connection);
+        self.outside = false;
+        if self.stats.logins > 1 {
+            self.config.listener.hear(&Event::LoggedInAgain);
+        }
         Ok(())
+    }
+
+    /// DayLimit once as many requests were sent today as may be.
+    fn may_send(&self) -> Result<()> {
+        match self.config.ledger.today() < self.config.limits.requests {
+            true => Ok(()),
+            false => Err(Error::DayLimit),
+        }
+    }
+
+    /// Waits until the last login is long enough ago; ManyLogins where that takes longer than between two.
+    fn may_log_in(&self) -> Result<()> {
+        let limits = &self.config.limits;
+        let wait = self.config.ledger.until_login(limits);
+        if wait > limits.between_logins {
+            return Err(Error::ManyLogins { wait });
+        }
+        match wait.is_zero() {
+            true => Ok(()),
+            false => self.config.pause.wait(wait),
+        }
+    }
+
+    fn sent(&mut self) {
+        self.stats.requests += 1;
+        self.config.ledger.sent();
     }
 
     /// login.loginout.logout: `logout`, user and the time in Shanghai; then the connection closes.
@@ -503,7 +322,7 @@ impl Session {
             return Ok(());
         };
         let body = ["logout", &self.config.user_id, &shanghai_stamp()].join(&SPLIT.to_string());
-        self.stats.requests += 1;
+        self.sent();
         let reply = connection.exchange(&encode_request(msg_type::LOGOUT_REQUEST, &body))?;
         check_reply("logout", &reply)
     }
@@ -516,11 +335,12 @@ impl Session {
         let mut number = 1;
         loop {
             let body = query.body(&self.config.user_id, number);
+            self.may_send()?;
+            self.sent();
             let connection = self
                 .connection
                 .as_mut()
                 .ok_or_else(|| Error::network(NetworkKind::Io, "not connected"))?;
-            self.stats.requests += 1;
             let frame = connection.exchange(&encode_request(layout.request_type, &body))?;
             frames.push(frame);
             let page = parse_page(query, frames.last().map(Vec::as_slice).unwrap_or_default(), number == 1)?;
@@ -542,10 +362,7 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        if let Some(connection) = &mut self.connection {
-            connection.timeout = self.config.timeout.min(DROP_LOGOUT_TIMEOUT);
-            let _ = self.close();
-        }
+        self.leave();
     }
 }
 
@@ -585,72 +402,20 @@ fn prepare(config: &Config) -> Result<(String, String)> {
 mod tests {
     use super::*;
 
-    /// A synthetic key with a valid checksum.
-    fn key() -> String {
-        let body = "Ab".to_string() + &"x".repeat(27);
-        let sum: usize = body.chars().map(|c| BASE62.find(c).unwrap()).sum();
-        format!("bs-{body}{}", BASE62.as_bytes()[sum % 62] as char)
-    }
-
-    #[test]
-    fn api_keys() {
-        check_api_key(&key()).unwrap();
-        let mut wrong = key();
-        wrong.pop();
-        wrong.push('!');
-        assert!(check_api_key(&wrong).is_err());
-        assert!(check_api_key("bs-short").is_err());
-        assert!(check_api_key(&key().replacen("bs-", "xx-", 1)).is_err());
-        let mut checksum = key().into_bytes();
-        checksum[32] = if checksum[32] == b'0' { b'1' } else { b'0' };
-        assert!(check_api_key(&String::from_utf8(checksum).unwrap()).is_err());
-    }
-
     /// As of a session whose connection broke: the query connects first.
     #[test]
     fn a_refused_server_ends_the_query_at_once() {
         let address = "192.0.2.1:10030"; // of the block kept for documentation
-        let mut session = Session {
-            config: Config {
-                backoff: Duration::ZERO,
-                ..Config::default()
-            },
-            address: address.into(),
-            options: "0".into(),
-            connection: None,
-            taken: None,
-            stats: Stats::default(),
-            _lock: SessionLock::acquire(),
+        let config = Config {
+            server: Some(address.into()),
+            ..Config::default()
         };
+        let mut session = Session::closed(config).unwrap();
         let query = Query::trade_dates("2026-12-01", "2026-12-23");
         let refused = Error::Refused {
             address: address.into(),
         };
         assert_eq!(session.query(&query).unwrap_err(), refused);
         assert_eq!(session.stats().errors, [refused.to_string()], "tried again");
-    }
-
-    #[test]
-    fn the_key_picks_the_server_and_the_login_options() {
-        let public = Config::default();
-        assert_eq!(public.address().unwrap(), "public-api.baostock.com:10030");
-        assert_eq!(public.login_options().unwrap(), "0");
-        let vip = Config {
-            api_key: Some(key()),
-            ..Config::default()
-        };
-        assert_eq!(vip.address().unwrap(), "vip-api.baostock.com:10030");
-        assert_eq!(vip.login_options().unwrap(), key());
-        let bad = Config {
-            api_key: Some("not-a-key".into()),
-            ..Config::default()
-        };
-        assert!(matches!(bad.address(), Err(Error::InvalidApiKey(_))));
-        let test = Config {
-            server: Some("127.0.0.1:1".into()),
-            ..Config::default()
-        };
-        assert_eq!(test.address().unwrap(), "127.0.0.1:1");
-        assert!(!format!("{vip:?}").contains(&key()));
     }
 }

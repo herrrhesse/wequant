@@ -14,7 +14,7 @@ use super::record::KEPT;
 use super::*;
 use crate::call_in;
 use crate::files::tests::{Folder, folder};
-use crate::models::SetupSaveRequest;
+use crate::models::{SetupSaveRequest, SourceKind};
 
 type Run = fn(JsonValue, &Context) -> Result<String, ErrorBody>;
 
@@ -1153,7 +1153,9 @@ fn closing_interrupts_history_that_gives_way_and_it_can_go_on() {
 #[test]
 fn history_does_not_go_on_after_an_update_that_bars_it() {
     static BARS: Operation = operation("data_update", |_, context| {
-        context.progress.bar(failure_of_a_backtest());
+        context
+            .progress
+            .bar(failure_of_a_backtest(), wrong_with_baostock(SourceKind::Blocked).0);
         Ok("{}".into())
     });
     let (base, app, id) = adding_history("jobs-barred");
@@ -1163,6 +1165,7 @@ fn history_does_not_go_on_after_an_update_that_bars_it() {
         let job = ended(&app, history);
         assert_eq!(outcome(&job), ("failed", "failed"));
         assert_eq!(job["error"], serde_json::to_value(failure_of_a_backtest()).unwrap());
+        assert_eq!(job["source"]["kind"], "blocked");
     }
     assert_eq!(show(&app, update)["state"], "succeeded");
     at(&app, last, "build_stocks");
@@ -1183,5 +1186,120 @@ fn history_that_is_all_there_before_it_could_stop_is_done() {
     let update = start(&app, "data_update");
     for job in [id, update] {
         assert_eq!(ended(&app, job)["state"], "succeeded");
+    }
+}
+
+/// As a job shows it while it waits, and what is there by then.
+fn wrong_with_baostock(kind: SourceKind) -> (SourceState, Kept) {
+    let at = |time: &str| Some(format!("2026-01-12T{time}+00:00"));
+    let source = SourceState {
+        kind,
+        number: None,
+        next_at: at("11:01:00"),
+        until: at("23:00:00"),
+        tries: 1,
+        missing: None,
+    };
+    let kept = Kept {
+        stocks: Some(3),
+        of: Some(5),
+        first_day: None,
+        last_day: None,
+    };
+    (source, kept)
+}
+
+/// Waits a minute for BaoStock in its first run, and answers how many it had.
+fn waits_for_baostock(kind: SourceKind, context: &Context) -> Result<String, ErrorBody> {
+    let root = context.home.as_ref().unwrap();
+    fs::create_dir_all(root).unwrap();
+    let runs = runs_of(root) + 1;
+    fs::write(root.join(runs.to_string()), "").unwrap();
+    let progress = &context.progress;
+    progress.report("update_join", 0.5, Params::new());
+    if runs == 1 {
+        let words = [("why", "BaoStock 没有回答"), ("wait", "1 分钟")];
+        let waited = progress.hold(Duration::from_secs(60), wrong_with_baostock(kind), &words);
+        waited.ok_or_else(interrupted)?;
+    }
+    progress.report("update_join", 0.7, Params::new());
+    Ok(json!({"runs": runs}).to_string())
+}
+
+static NO_ANSWER: Operation = operation("data_update", |_, context| {
+    waits_for_baostock(SourceKind::NoAnswer, context)
+});
+static MANY_LOGINS: Operation = operation("data_update", |_, context| {
+    waits_for_baostock(SourceKind::ManyLogins, context)
+});
+
+fn try_now(app: &Context, id: i64) -> Value {
+    call_in(app, "jobs_try_now", json!({"id": id})).unwrap()
+}
+
+#[test]
+fn a_job_that_waits_for_baostock_says_why_until_the_user_has_it_tried_now() {
+    let (_base, app) = fresh("jobs-tried-now");
+    let id = submit(&app, &NO_ANSWER);
+    let job = at(&app, id, "source_wait");
+    assert_eq!((&job["state"], &job["fraction"]), (&json!("running"), &json!(0.5)));
+    assert_eq!(job["text"], "BaoStock 没有回答，1 分钟后再试；已经下载的不会丢");
+    let (source, kept) = wrong_with_baostock(SourceKind::NoAnswer);
+    assert_eq!(job["source"], serde_json::to_value(source).unwrap());
+    assert_eq!(job["kept"], serde_json::to_value(kept).unwrap());
+    try_now(&app, id);
+    let job = ended(&app, id);
+    assert_eq!(job["state"], "succeeded");
+    assert_eq!((job.get("source"), job.get("kept")), (None, None));
+    assert_eq!(try_now(&app, id), job, "no more than asked for how it is");
+}
+
+/// The rest between the logins protects the computer from the blacklist. A job cancelled meanwhile shows what is wrong,
+/// and is not tried again.
+#[test]
+fn a_job_that_rests_from_too_many_logins_is_not_hurried_but_can_be_cancelled() {
+    let (_base, app) = fresh("jobs-not-hurried");
+    let id = submit(&app, &MANY_LOGINS);
+    at(&app, id, "source_wait");
+    try_now(&app, id);
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(show(&app, id)["stage"], "source_wait");
+    cancel(&app, id);
+    let job = ended(&app, id);
+    assert_eq!(outcome(&job), ("cancelled", "cancelled"));
+    assert_eq!(job["source"]["kind"], "many_logins");
+    assert_eq!(
+        (&job["source"]["next_at"], &job["source"]["until"]),
+        (&Value::Null, &Value::Null)
+    );
+    assert_eq!(job["kept"]["stocks"], 3);
+}
+
+/// Of a backtest asked for before the wait and one after it. The build behind the update needs BaoStock too and stays
+/// there.
+#[test]
+fn an_update_that_waits_for_baostock_lets_backtests_go_first_and_goes_on_after_them() {
+    for asked_before in [true, false] {
+        let (_base, app) = fresh(&format!("jobs-update-way-{asked_before}"));
+        let first = submit(&app, &UPDATES);
+        let update = submit(&app, &NO_ANSWER);
+        let build = start(&app, "data_build");
+        let early = asked_before.then(|| submit(&app, &BACKTESTS));
+        cancel(&app, first);
+        let backtest = early.unwrap_or_else(|| {
+            at(&app, update, "source_wait");
+            submit(&app, &BACKTESTS)
+        });
+        until(&app, backtest, |job| job["state"] == "running");
+        let waiting = show(&app, update);
+        assert_eq!((&waiting["state"], waiting.get("source")), (&json!("queued"), None));
+        assert_eq!(waiting["text"], "先回测，做完接着更新");
+        let jobs: Vec<i64> = listed(&app).into_iter().map(|(id, ..)| id).collect();
+        assert_eq!(jobs[..3], [backtest, update, build]);
+        cancel(&app, backtest);
+        assert_eq!(ended(&app, update)["state"], "succeeded");
+        assert_eq!(call_in(&app, "jobs_result", json!({"id": update})).unwrap()["runs"], 2);
+        at(&app, build, "build_stocks");
+        queue(&app).stop_all();
     }
 }

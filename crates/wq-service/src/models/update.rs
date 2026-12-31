@@ -53,6 +53,14 @@ pub struct UpdateResult {
     /// version of their own; only those it filled in.
     #[serde(default)]
     pub filled: Vec<FilledDay>,
+    /// The stocks whose data is not all there; left out when it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub missing: Option<Missing>,
+    /// Why BaoStock kept it from doing all of it; left out when it did, and when something else was in the way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub stopped: Option<StoppedShort>,
 }
 
 /// The stocks whose missing rows of a day an update filled in.

@@ -16,8 +16,10 @@ use super::factors::Span;
 use super::pace::{Expected, Pace};
 use super::source::{self, INDEXES};
 use super::{COMMIT, FACTOR_SECONDS, INDEXES_SECONDS, MERGE, Outcome, Result, SECONDS_PER_STOCK, Update, part, rest};
+use crate::downloads::Downloads;
 use crate::merge::own::Seam;
-use crate::merge::{self, Day, MergeError, Params, RawInput};
+use crate::merge::{self, Day, MergeError, Params, RawInput, Wanted};
+use crate::stocks::{Asked, Days, Listed, enough, whole};
 
 /// The most days a version adds: those of a whole market take some 0.7 GB.
 pub const MOST_DAYS: usize = 250;
@@ -30,6 +32,8 @@ const EVENTS_PER_DAY: usize = 20;
 struct Due {
     /// Each stock's rows of the days not added yet, of a data scope that is lists alone.
     histories: Option<BTreeMap<String, Table>>,
+    /// What was asked for of those stocks, and did not come.
+    asked: Asked,
     rows: Rows,
     costs: Costs,
 }
@@ -87,9 +91,12 @@ impl Update<'_> {
             of_a_day: if listed.is_some() { 0.0 } else { SECONDS_PER_DAY },
             stocks: listed.as_ref().map_or(store.codes().len(), Vec::len),
         };
-        let histories = match listed {
-            None => None,
-            Some(stocks) => Some(self.histories(&stocks, due, &costs)?),
+        let (histories, asked) = match listed {
+            None => (None, Asked::new()),
+            Some(stocks) => {
+                let (histories, asked) = self.histories(stocks, due, &costs)?;
+                (Some(histories), asked)
+            }
         };
         let there = match &histories {
             None => self.published(due)?,
@@ -98,7 +105,7 @@ impl Update<'_> {
         if there == 0
             && let Some(mut seam) = Seam::of(&store)?
         {
-            seam.look_up(&self.basic()?, &[])?; // waiting for stocks BaoStock does not know has no end
+            seam.look_up(&*self.basic()?, &[])?; // waiting for stocks BaoStock does not know has no end
         }
         self.outcome.waiting = due.get(there).copied();
         costs.days = there;
@@ -108,7 +115,13 @@ impl Update<'_> {
             expected: self.usual_rows(&store),
             fetched: 0,
         };
-        let (mut due, mut known) = (&due[..there], Due { histories, rows, costs });
+        let mut known = Due {
+            histories,
+            asked,
+            rows,
+            costs,
+        };
+        let mut due = &due[..there];
         drop(store);
         while !due.is_empty() {
             let (days, later) = due.split_at(due.len().min(self.most));
@@ -119,7 +132,8 @@ impl Update<'_> {
                 break;
             }
             if !later.is_empty() {
-                let _ = super::check(self.root, self.now, &*self.watch); // the last version is checked for sure
+                // the last version is checked for sure
+                let _ = super::check(self.root, self.now, &*self.downloads.watch);
             }
             due = later;
         }
@@ -132,13 +146,20 @@ impl Update<'_> {
         let mut there = due.len();
         while there > self.most {
             self.go_on()?;
-            let last = Query::daily_snapshot(&iso(due[there - 1]));
-            if !self.source.get(last)?.is_empty() {
+            if self.snapshot(due[there - 1], |_, _| {})?.is_some() {
                 break;
             }
             there -= 1;
         }
         Ok(there)
+    }
+
+    /// A day's rows; None where BaoStock has none or too few yet. on_page hears how many have come so far.
+    fn snapshot(&mut self, day: i32, mut on_page: impl FnMut(&mut Pace, usize)) -> Result<Option<Table>> {
+        let listed = Listed::of(&*self.basic()?).count(day);
+        let (rows, is_whole) = self.downloads.snapshot(day, listed, &mut on_page)?;
+        self.outcome.partly = (!is_whole && !rows.is_empty()).then_some((rows.len(), listed));
+        Ok(is_whole.then_some(rows))
     }
 
     /// The first of the days that BaoStock has, up to all of them, as one version; how many. Later ones come after it.
@@ -165,32 +186,35 @@ impl Update<'_> {
         let Some(&last) = days.last() else {
             return Ok(0);
         };
-        raw.stock_basic = Some(self.basic()?);
+        raw.stock_basic = Some(Table::clone(&*self.basic()?));
         raw.members = self.members(&store, days, later)?;
         let found = merge::ahead(&store, &raw, days)?;
         let factors = found.factors.len() as f64 * FACTOR_SECONDS;
-        self.pace.plan(&rest(factors, ahead, found.joining));
+        self.downloads.pace.plan(&rest(factors, ahead, found.joining));
         let span = Span {
             before: store.calendar().last().copied().unwrap_or(0),
             last,
             end: later.last().copied().unwrap_or(last),
             events: &raw.daily_factors,
         };
-        raw.factors = self.factor_tables(&found.factors, &span)?;
+        raw.factors = self.factor_tables(&store, &found.factors, &span)?;
         raw.index_bars = self.index_bars(&store, days)?;
         self.go_on()?;
-        self.pace.at("update_merge", 0.0, json!({}));
+        self.downloads.pace.at("update_merge", 0.0, json!({}));
         let params = Params {
             factor_codes: found.factors,
             days: days.to_vec(),
         };
-        let plan = merge::plan(&store, raw, &params)?;
+        let mut plan = merge::plan(&store, raw, &params)?;
+        let calendar = [store.calendar(), days].concat();
+        let asked = up_to_day(&known.asked, (days[0], last));
+        plan.lacks(&merge::lacking_after(merge::lacking(&store)?, &asked, &calendar));
         let counts = (plan.added.clone(), plan.index_bars_added(&store)?);
         let behind = plan.indexes_behind();
         drop(store);
         self.commit(plan)?;
-        self.source.trust();
-        self.pace.about(json!({"last_day": iso(last)}));
+        self.downloads.source.trust();
+        self.downloads.pace.about(json!({"last_day": iso(last)}));
         self.outcome.add(days, counts);
         self.outcome.indexes_behind = behind;
         Ok(there)
@@ -201,21 +225,20 @@ impl Update<'_> {
     fn by_day(&mut self, days: &[i32], after: &[Expected], rows: &mut Rows, raw: &mut RawInput) -> Result<usize> {
         let all = days.len();
         let seconds = all as f64 * SECONDS_PER_DAY;
-        self.pace.plan(&[&[("update_snapshot", seconds)], after].concat());
+        self.downloads
+            .pace
+            .plan(&[&[("update_snapshot", seconds)], after].concat());
         for (n, &day) in days.iter().enumerate() {
             self.go_on()?;
-            let (text, pace) = (iso(day), &mut self.pace);
-            rows.say(pace, (n, all, &text), 0, false);
-            let on_page = &mut |found| rows.say(pace, (n, all, &text), found, false);
-            let snapshot = self.source.paged(Query::daily_snapshot(&text), on_page)?;
-            if snapshot.is_empty() {
-                return Ok(n);
-            }
+            let text = iso(day);
+            rows.say(&mut self.downloads.pace, (n, all, &text), 0, false);
+            let found = self.snapshot(day, |pace, found| rows.say(pace, (n, all, &text), found, false))?;
+            let Some(snapshot) = found else { return Ok(n) };
             let read = Day::read(day, &snapshot, PACKAGE_VERSION).map_err(|stop| {
-                self.source.refuse(&Query::daily_snapshot(&text));
+                self.downloads.source.refuse(&Query::daily_snapshot(&text));
                 MergeError::Stop(stop)
             })?;
-            rows.say(&mut self.pace, (n, all, &text), snapshot.len(), true);
+            rows.say(&mut self.downloads.pace, (n, all, &text), snapshot.len(), true);
             raw.snapshots.insert(day, read);
             self.events(&[day], raw)?;
         }
@@ -225,12 +248,14 @@ impl Update<'_> {
 
     /// The indexes' bars from the first day each lacks to the last of the days.
     fn index_bars(&mut self, store: &Store, days: &[i32]) -> Result<BTreeMap<String, Table>> {
-        self.pace.at("update_indexes", 0.0, json!({}));
+        self.downloads.pace.at("update_indexes", 0.0, json!({}));
         let mut found = BTreeMap::new();
         for (index, _) in INDEXES {
             let first = merge::index_lacks(store, index)?.first().copied().unwrap_or(days[0]);
             let bars = source::bars(index, &merge::INDEX_FIELDS, &iso(first), &iso(days[days.len() - 1]));
-            found.insert(index.into(), self.source.get(bars)?);
+            let since = store.calendar().partition_point(|&day| day < first);
+            let wanted = [&store.calendar()[since..], days].concat();
+            found.insert(index.into(), self.downloads.index_bars(&bars, &wanted)?);
         }
         Ok(found)
     }
@@ -238,7 +263,7 @@ impl Update<'_> {
     /// The adjustment events of some days.
     fn events(&mut self, days: &[i32], raw: &mut RawInput) -> Result<()> {
         for &day in days {
-            let events = self.source.get(Query::daily_adjust_factor(&iso(day)))?;
+            let events = self.downloads.get(Query::daily_adjust_factor(&iso(day)))?;
             raw.daily_factors.insert(day, events);
         }
         Ok(())
@@ -248,24 +273,35 @@ impl Update<'_> {
     fn usual_rows(&self, store: &Store) -> usize {
         let last = store.calendar()[store.calendar().len() - 1];
         let kept = [Query::daily_snapshot(&iso(last)), Query::stock_basic()];
-        let found = kept.iter().find_map(|query| self.source.kept(query));
+        let found = kept.iter().find_map(|query| self.downloads.source.kept(query));
         found.map_or(store.codes().len(), |table| table.len())
     }
 
-    /// Each stock's rows over the due days.
-    fn histories(&mut self, stocks: &[String], due: &[i32], costs: &Costs) -> Result<BTreeMap<String, Table>> {
+    /// Each stock's rows over the due days, and what of them did not come.
+    fn histories(
+        &mut self,
+        stocks: Vec<String>,
+        due: &[i32],
+        costs: &Costs,
+    ) -> Result<(BTreeMap<String, Table>, Asked)> {
         let seconds = stocks.len() as f64 * SECONDS_PER_STOCK;
-        self.pace.plan(&[("update_stocks", seconds), ("later", costs.after(0))]);
-        let (first, last) = (iso(due[0]), iso(due[due.len() - 1]));
+        self.downloads
+            .pace
+            .plan(&[("update_stocks", seconds), ("later", costs.after(0))]);
+        let (first, last) = (due[0], due[due.len() - 1]);
+        let stocks: Vec<Wanted> = stocks.into_iter().map(|code| Wanted { code, first, last }).collect();
+        let basic = self.basic()?;
+        let about = Days {
+            stages: ["update_stocks", "update_factors"],
+            days: due,
+            listed: &Listed::of(&basic),
+            published: false,
+        };
         let mut histories = BTreeMap::new();
-        for (done, code) in stocks.iter().enumerate() {
-            self.go_on()?;
-            let progress = json!({"code": code, "done": done, "total": stocks.len()});
-            self.pace.at("update_stocks", part(done, stocks.len()), progress);
-            let bars = source::bars(code, &merge::HISTORY_FIELDS, &first, &last);
-            histories.insert(code.clone(), self.source.get(bars)?);
-        }
-        Ok(histories)
+        let read = |job: &mut Downloads, stock: &Wanted| job.history(&stock.code, &whole(stock));
+        let hear = |code: &str, table| drop(histories.insert(code.to_string(), table));
+        let came = self.downloads.histories(&stocks, &about, read, hear)?;
+        Ok((histories, enough(&stocks, &came, &about)?))
     }
 
     /// Each index's member lists that say who was one on the days: those a merge of them and the later ones would ask
@@ -275,7 +311,7 @@ impl Update<'_> {
         asked.truncate(asked.partition_point(|day| *day <= days[days.len() - 1]) + 1);
         let mut members = Members::new();
         for (index, list) in INDEXES {
-            let lists = asked.iter().map(|&day| Ok((day, self.source.get(list(&iso(day)))?)));
+            let lists = asked.iter().map(|&day| Ok((day, self.downloads.get(list(&iso(day)))?)));
             members.insert(index.into(), lists.collect::<Result<_>>()?);
         }
         Ok(members)
@@ -302,6 +338,20 @@ fn up_to(histories: &mut BTreeMap<String, Table>, last: i32, all: bool) -> BTree
         (code.clone(), Table { fields, rows })
     };
     histories.iter_mut().map(take).collect()
+}
+
+/// What was asked for of some days, of what was asked for of more.
+fn up_to_day(asked: &Asked, (first, last): (i32, i32)) -> Asked {
+    let part = |(wanted, name, missing): &(Wanted, Option<String>, Vec<i32>)| {
+        let code = wanted.code.clone();
+        let missing = missing
+            .iter()
+            .copied()
+            .filter(|day| (first..=last).contains(day))
+            .collect();
+        (Wanted { code, first, last }, name.clone(), missing)
+    };
+    asked.iter().map(part).collect()
 }
 
 /// The stocks of a data scope that is lists alone, where to ask for each one's days costs less than for every stock's

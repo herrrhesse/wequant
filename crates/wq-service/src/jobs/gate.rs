@@ -38,7 +38,14 @@ const CHANGES: [&str; 4] = [
     "jobs_start",
 ];
 /// What opens nothing in the data root: a page follows the job with it, and cancels it. And what changes the place.
-const FREE: [&str; 5] = ["jobs_list", "jobs_show", "jobs_cancel", "jobs_result", "data_relocate"];
+const FREE: [&str; 6] = [
+    "jobs_list",
+    "jobs_show",
+    "jobs_cancel",
+    "jobs_try_now",
+    "jobs_result",
+    "data_relocate",
+];
 
 /// Whether the operation called name saves in the data root without its write lock.
 pub(crate) fn saves_unlocked(name: &str) -> bool {

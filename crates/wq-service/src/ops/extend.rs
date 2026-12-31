@@ -15,8 +15,9 @@ use super::homes::home;
 use super::own::not_with_own;
 use super::scopes::{Data, scope_label, scope_out};
 use super::segments::Segments;
+use super::source::{Job, calendar_days, missing_of, source};
 use super::status::layer_out;
-use super::update::{self, Job, failed};
+use super::update;
 use crate::Context;
 use crate::models::{ExtendEstimate, ExtendEstimateRequest, ExtendRequest, ExtendResult, ExtendStatus};
 use crate::operations::Answer;
@@ -45,12 +46,14 @@ pub fn data_extend_estimate(request: ExtendEstimateRequest, context: &Context) -
         ))
     })?;
     let of = |count: fn(&Work) -> usize| work.as_ref().map_or(0, |work| count(work) as i64);
+    let requests = of(|work| work.histories + work.new + 2); // the login and the list of stocks too
     Ok(ExtendEstimate {
         scope: scope_out(&layers[0].scope.union(&added)),
         covered: work.is_none(),
         stocks: of(|work| work.stocks),
-        requests: of(|work| work.histories + work.new + 2), // the login and the list of stocks too
+        requests,
         seconds: of(|work| work.seconds.round_ties_even() as usize),
+        calendar_days: calendar_days(requests, context),
         since: day_of(store.calendar()[0]),
         bytes: Some(work.as_ref().map_or(0, |work| bytes(work, store.calendar().len()))),
     })
@@ -62,11 +65,13 @@ pub fn data_extend(request: ExtendRequest, context: &Context) -> Answer<ExtendRe
     let added = scope_of(&request.scope);
     can_add(&open(&home, None)?, &added)?;
     let mut segments = Segments::begin(context);
-    let (source, _alone) = update::source(context)?;
-    let (now, job) = (update::now(context), Job::of(context));
+    let (source, _alone) = source(context)?;
+    let (now, job) = (update::now(context), Job::of(&home, context));
     let name = scope_label(&added);
-    extend(&home, source, (&added, &name), now, job, |piece| segments.add(piece))
-        .map_err(|failure| failed(&home, failure, "扩大范围"))?;
+    extend(&home, source, (&added, &name), now, job.clone(), |piece| {
+        segments.add(piece)
+    })
+    .map_err(|failure| job.failed(failure, "扩大范围"))?;
 
     let store = open(&home, None)?;
     let (data, layers) = reading(&home, &store, |store| {
@@ -99,6 +104,7 @@ pub fn data_extend(request: ExtendRequest, context: &Context) -> Answer<ExtendRe
         added: new,
         pool_id: pool.ok().flatten(),
         text: text.into_iter().flatten().collect::<Vec<_>>().join("。"),
+        missing: missing_of(&store),
     })
 }
 

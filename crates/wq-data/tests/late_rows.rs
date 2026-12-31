@@ -122,7 +122,7 @@ impl Watch for StopsThere {
     }
 }
 
-/// The connection breaks at the stock's history, four times: once more than it is tried again. Or the update is stopped.
+/// The connection breaks at the stock's history, and once more. Or the update is stopped.
 #[test]
 fn an_update_that_cannot_fill_a_row_in_succeeds_and_the_next_one_fills_it() {
     let right = Exchange::of(monthly());
@@ -140,7 +140,7 @@ fn an_update_that_cannot_fill_a_row_in_succeeds_and_the_next_one_fills_it() {
             .unwrap()
         } else {
             let broken = Fault::new(HISTORIES, Action::Close).with_field("sh.600010");
-            right.server.fault(broken.times(4));
+            right.server.fault(broken.times(2));
             right.update(&home, 11)
         };
         match done.unfilled {

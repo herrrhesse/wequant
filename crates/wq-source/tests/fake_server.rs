@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 use wq_source::fake::{Action, FakeServer, Fault, MESSAGE_ERROR, STOCKS, Synthetic};
 use wq_source::protocol::{Cut, PAGE_ROWS, encode_request, msg_type, reply_body};
 use wq_source::query::HISTORY_FIELDS;
-use wq_source::{Config, Connection, Error, FetchOptions, NetworkKind, Pause, Query, RawCache, Session};
+use wq_source::{
+    Config, Connection, Error, FetchOptions, Ledger, Limits, NetworkKind, Pause, Query, RawCache, Session, Trouble,
+};
 
 fn session(server: &FakeServer) -> Session {
     Session::open(server.config()).expect("login to the fake server")
@@ -174,7 +176,7 @@ fn retries_run_out() {
     let server = FakeServer::start();
     server.fault(Fault::new("query_history_k_data_plus", Action::CorruptZlib).times(4));
     let config = Config {
-        backoff: Duration::from_millis(20),
+        waits: [20, 40, 80].map(Duration::from_millis).to_vec(),
         ..server.config()
     };
     let mut s = Session::open(config).unwrap();
@@ -310,19 +312,21 @@ fn a_lost_page_starts_the_query_over() {
 }
 
 #[test]
-fn error_codes_are_retried_on_the_same_connection() {
+fn a_server_error_is_retried_on_the_same_connection() {
     let server = FakeServer::start();
-    let invalid = Action::Error {
-        code: "10004011".into(),
-        message: "无效的证券代码".into(),
-    };
-    server.fault(Fault::new("query_adjust_factor", invalid.clone()));
+    server.fault(Fault::new("query_adjust_factor", error("10005001", "系统级别错误")).times(3));
     let mut s = session(&server);
     let query = Query::adjust_factor("sh.600000", "1990-12-19", "2026-12-11");
     assert!(!s.query(&query).unwrap().is_empty());
-    assert_eq!(s.stats().logins, 1);
+    assert_eq!((s.stats().retries, s.stats().logins), (3, 1));
+}
 
-    server.fault(Fault::new("query_adjust_factor", invalid).times(4));
+#[test]
+fn a_request_baostock_does_not_take_is_not_sent_again() {
+    let server = FakeServer::start();
+    server.fault(Fault::new("query_adjust_factor", error("10004011", "无效的证券代码")));
+    let mut s = session(&server);
+    let query = Query::adjust_factor("sh.600000", "1990-12-19", "2026-12-11");
     let error = s.query(&query).unwrap_err();
     assert_eq!(
         error,
@@ -339,9 +343,10 @@ fn error_codes_are_retried_on_the_same_connection() {
         code: "10004012".into(),
         message: "无效的指标".into(),
     };
-    server.fault(Fault::new("query_daily_history_k_AStock", packed).times(4));
+    server.fault(Fault::new("query_daily_history_k_AStock", packed));
     let error = s.query(&Query::daily_snapshot("2024-03-01")).unwrap_err();
     assert_eq!(error.code(), Some("10004012"));
+    assert_eq!((s.stats().retries, s.stats().logins), (0, 1));
 }
 
 #[test]
@@ -356,7 +361,7 @@ fn crc32() {
     let body = reply_body(&reply, Cut::DropLast).unwrap();
     assert!(body.starts_with(&format!("{MESSAGE_ERROR}\x01")), "{body:?}");
 
-    // A refused CRC is an error code like any other: retried, then the query succeeds.
+    // A refused CRC says that the request did not arrive as it was sent: sent again, it does.
     server.fault(Fault::new("query_trade_dates", Action::RejectCrc));
     let mut s = session(&server);
     s.query(&Query::trade_dates("2024-01-01", "2024-01-31")).unwrap();
@@ -370,8 +375,7 @@ fn crc32() {
     );
 }
 
-/// What a refused login answers.
-fn refused(code: &str, message: &str) -> Action {
+fn error(code: &str, message: &str) -> Action {
     Action::Error {
         code: code.into(),
         message: message.into(),
@@ -381,23 +385,107 @@ fn refused(code: &str, message: &str) -> Action {
 #[test]
 fn a_refused_login_is_tried_again() {
     let server = FakeServer::start();
-    server.fault(Fault::new("login", refused("10002001", "网络接收错误")).times(3));
+    server.fault(Fault::new("login", error("10002001", "网络接收错误")).times(3));
     let s = session(&server);
     assert_eq!((server.count("login"), s.stats().retries), (4, 3));
-    drop(s);
-    server.fault(Fault::new("login", refused("10001011", "黑名单用户")).times(4));
-    let error = Session::open(server.config()).unwrap_err();
-    assert_eq!(error.code(), Some("10001011"));
-    assert_eq!(server.count("login"), 8);
 }
 
 #[test]
-fn a_login_refused_as_outdated_is_final() {
+fn a_login_refused_for_good_is_the_only_one() {
+    for (code, trouble) in [
+        ("10001011", Trouble::Blocked),
+        ("10001004", Trouble::Outdated),
+        ("10001002", Trouble::LoginRefused),
+        ("10001005", Trouble::LoginFull),
+    ] {
+        let server = FakeServer::start();
+        server.fault(Fault::all_from(1, error(code, "")));
+        let error = Session::open(server.config()).unwrap_err();
+        assert_eq!((error.trouble(), error.code()), (Some(trouble), Some(code)));
+        assert_eq!(server.requests().len(), 1, "{code}");
+    }
+}
+
+#[test]
+fn a_server_that_blocked_this_computer_hears_nothing_more() {
     let server = FakeServer::start();
-    server.fault(Fault::new("login", refused("10001004", "客户端版本号过期")));
-    let error = Session::open(server.config()).unwrap_err();
-    assert!(error.is_version_expired(), "{error}");
-    assert_eq!(server.count("login"), 1);
+    let mut s = session(&server);
+    server.fault(Fault::all_from(3, error("10001011", "黑名单用户")));
+    s.query(&Query::hs300_stocks("2024-03-01")).unwrap();
+    let error = s.query(&Query::zz500_stocks("2024-03-01")).unwrap_err();
+    assert_eq!(error.trouble(), Some(Trouble::Blocked));
+    drop(s);
+    assert_eq!(server.requests().len(), 3, "a login and two queries, no logout");
+}
+
+/// After a timeout or a reply that does not read the connection may still be open at the other end.
+#[test]
+fn a_new_connection_comes_after_the_old_one_was_logged_out_and_closed() {
+    let server = FakeServer::start();
+    server.fault(Fault::new("query_trade_dates", Action::CorruptZlib));
+    server.fault(Fault::new("query_hs300_stocks", Action::Stall));
+    let config = Config {
+        timeout: Duration::from_millis(300),
+        ..server.config()
+    };
+    let mut s = Session::open(config).unwrap();
+    s.query(&Query::trade_dates("2024-01-01", "2024-01-31")).unwrap();
+    s.query(&Query::hs300_stocks("2024-03-01")).unwrap();
+    assert_eq!((server.connections(), server.most_open()), (3, 1));
+    let methods: Vec<String> = server.requests().iter().map(|r| r.method().to_string()).collect();
+    let days = "query_trade_dates";
+    let expected = [
+        "login",
+        days,
+        "logout",
+        "login",
+        days,
+        "query_hs300_stocks",
+        "login",
+        "query_hs300_stocks",
+    ];
+    assert_eq!(methods, expected, "a logout after the stall was not read");
+}
+
+#[test]
+fn no_more_requests_are_sent_a_day_than_the_limit() {
+    let server = FakeServer::start();
+    let config = Config {
+        limits: Limits {
+            requests: 3,
+            ..Limits::none()
+        },
+        ledger: Ledger::default(),
+        ..server.config()
+    };
+    let mut s = Session::open(config.clone()).unwrap();
+    let members = Query::hs300_stocks("2024-03-01");
+    (0..2).for_each(|_| drop(s.query(&members).unwrap()));
+    assert_eq!(s.query(&members).unwrap_err(), Error::DayLimit);
+    drop(s);
+    assert_eq!(config.ledger.today(), 4, "a login, two queries and the logout");
+    assert_eq!(Session::open(config).unwrap_err(), Error::DayLimit);
+    assert_eq!(server.connections(), 1);
+}
+
+#[test]
+fn logins_keep_apart_and_are_not_too_many() {
+    let server = FakeServer::start();
+    let config = Config {
+        limits: Limits {
+            between_logins: Duration::from_millis(200),
+            logins: (3, Duration::from_secs(60)),
+            ..Limits::none()
+        },
+        ledger: Ledger::default(),
+        ..server.config()
+    };
+    let started = Instant::now();
+    (0..3).for_each(|_| drop(Session::open(config.clone()).unwrap()));
+    assert!(started.elapsed() >= Duration::from_millis(400));
+    let error = Session::open(config).unwrap_err();
+    assert_eq!(error.trouble(), Some(Trouble::ManyLogins), "{error}");
+    assert_eq!(server.count("login"), 3);
 }
 
 /// Another program that logs in whenever its session is over, as Python's update does; it ends with the server.
@@ -442,7 +530,7 @@ fn stoppable(server: &FakeServer) -> (Config, mpsc::Sender<()>) {
     let stopped = Mutex::new(stopped);
     let config = Config {
         timeout: Duration::from_secs(60),
-        backoff: Duration::from_secs(60),
+        waits: vec![Duration::from_secs(60)],
         pause: Pause::new(move |time| stopped.lock().unwrap().recv_timeout(time) == Err(RecvTimeoutError::Timeout)),
         ..server.config()
     };

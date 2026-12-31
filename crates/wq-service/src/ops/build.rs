@@ -19,7 +19,8 @@ use super::folder_check::{target, unreadable};
 use super::homes::{home, refusal};
 use super::pools;
 use super::scopes::{Data, SHOWN_MISSING, latest_floor, member_floors, scope_label};
-use super::update::{self, Job, failed, more, why};
+use super::source::{Job, calendar_days, days_of, missing_of, source};
+use super::update::{self, more, why};
 use crate::folders::{self, Holds};
 use crate::models::{
     BuildEstimate, BuildEstimateRequest, BuildRequest, BuildResult, BuildStatus, DataScope, ErrorBody, ErrorDetail,
@@ -92,17 +93,21 @@ pub fn data_build_estimate(request: BuildEstimateRequest, context: &Context) -> 
         Some(left) if left.written => bytes(stocks, days) - BYTES_FIXED,
         _ => already * days * BYTES_PER_REPLY_ROW + (stocks - factors) * BYTES_PER_STOCK,
     };
+    let requests = histories + factors + index_requests + 10;
+    let history = backfill(&picked, years, &now);
     Ok(BuildEstimate {
         years: years.count(),
         stocks,
         days,
-        requests: histories + factors + index_requests + 10,
+        requests,
         seconds: seconds.round_ties_even() as i64,
         already,
         member_floors: member_floors(&picked),
         bytes: Some(bytes(stocks, days) - there),
         history_bytes: Some(history_bytes(&picked, years, &now)),
-        history_seconds: backfill_seconds(&picked, years, &now),
+        calendar_days: calendar_days(requests, context),
+        history_seconds: history.map(|(seconds, _)| seconds),
+        history_calendar_days: history.map(|(_, requests)| days_of(requests)),
         scope,
     })
 }
@@ -135,10 +140,18 @@ pub fn data_build(request: BuildRequest, context: &Context) -> Answer<BuildResul
                     context,
                 );
             };
-            let (source, _alone) = update::source(context)?;
-            let outcome = build(&home, source, &asked, clock, Job::of(context), save);
-            let outcome = outcome.map_err(|failure| failed(&home, failure, "建库"))?;
-            made(&home, &asked, outcome, pool)?
+            let (source, _alone) = source(context)?;
+            let job = Job::of(&home, context);
+            let outcome = build(&home, source, &asked, clock, job.clone(), save);
+            let outcome = outcome.map_err(|failure| job.failed(failure, "建库"))?;
+            let since = outcome.since.as_ref();
+            let unfinished =
+                since.and_then(|since| since.as_ref().map_or_else(Some, |since| since.unfinished.as_ref()));
+            let stopped = job.stopped(unfinished);
+            BuildResult {
+                stopped,
+                ..made(&home, &asked, outcome, pool)?
+            }
         }
         Err(why) => return Err(unlocated(unreadable(&home, why))),
     };
@@ -196,6 +209,8 @@ pub(super) fn nothing(status: BuildStatus) -> BuildResult {
         stocks: 0,
         pool_id: None,
         text: String::new(),
+        missing: None,
+        stopped: None,
     }
 }
 
@@ -230,6 +245,7 @@ fn made(home: &Path, asked: &Asked, outcome: Outcome, pool: Result<Option<String
         stocks: data.stocks.len() as i64,
         pool_id: pool.ok().flatten(),
         text: text.join("。"),
+        missing: missing_of(&store),
         ..result
     })
 }
@@ -369,10 +385,11 @@ fn history_bytes(scope: &Scope, years: Years, now: &str) -> i64 {
     bytes(stocks, earlier * TRADING_DAYS / 365) + new * (bytes_per_cell() + row)
 }
 
-/// How long a backfill of these years takes, asking as a real one does (backfill::ahead); None where there are none.
+/// The seconds and requests of a backfill of these years, asking as a real one does (backfill::ahead); None where there
+/// are none.
 /// Members are taken to have come in evenly from the first list to five years ago, and of the stocks of a piece those
 /// listed by its middle are counted: BaoStock has fewer days to send of the others.
-fn backfill_seconds(scope: &Scope, years: Years, now: &str) -> Option<i64> {
+fn backfill(scope: &Scope, years: Years, now: &str) -> Option<(i64, i64)> {
     let (since, first) = history_days(scope, years, now);
     let ago = |day: i32| f64::from(first - day) / 365.0 + years.count() as f64;
     let (picked, [.., five, ever]) = (scope.stocks.len() as f64, counts(scope).map(|count| count as f64));
@@ -390,11 +407,11 @@ fn backfill_seconds(scope: &Scope, years: Years, now: &str) -> Option<i64> {
         (listed as usize, new.min(listed) as usize)
     };
     let days = (years.count() * TRADING_DAYS) as usize;
-    let seconds = ahead(since, first - 1, days, asks)
-        .iter()
-        .map(Size::seconds)
-        .sum::<f64>();
-    (seconds > 0.0).then_some(seconds as i64)
+    let pieces = ahead(since, first - 1, days, asks);
+    let seconds: f64 = pieces.iter().map(Size::seconds).sum();
+    let stocks: usize = pieces.iter().map(|piece| piece.stocks + piece.new).sum();
+    let lists = 2 * 12 * i64::from(first - since) / 365; // of the members, month by month
+    (seconds > 0.0).then_some((seconds as i64, stocks as i64 + lists))
 }
 
 /// The days a backfill after the build adds: from the first one to the build's own first.

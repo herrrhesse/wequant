@@ -4,8 +4,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{Entry, Queue};
-use crate::models::ErrorBody;
+use wq_data::update::Outcome;
+
+use super::{Entry, Queue, Stop};
+use crate::events;
+use crate::models::{ErrorBody, Kept, SourceState};
+use crate::ops::labels;
 use crate::ops::segments::Segment;
 use crate::types::{Exit, Params};
 
@@ -72,8 +76,52 @@ impl Progress {
     }
 
     /// The history that gave way to this job does not go on after it, for this reason.
-    pub(crate) fn bar(&self, why: ErrorBody) {
-        self.keep(|entry| entry.bars = Some(why));
+    pub(crate) fn bar(&self, why: ErrorBody, source: SourceState) {
+        self.keep(|entry| entry.bars = Some((why, source)));
+    }
+
+    /// The job waits for BaoStock for so long, unless the user has it tried now: how long it did, None where it is to
+    /// stop. words are those of the stage's sentence.
+    pub(crate) fn hold(&self, time: Duration, state: (SourceState, Kept), words: &[(&str, &str)]) -> Option<Duration> {
+        let (queue, id) = self.0.as_ref()?;
+        let words = words.iter().map(|&(name, word)| (name.to_string(), Some(word.into())));
+        queue.hold(*id, time, state, words.collect())
+    }
+
+    /// The job ends without what it was to do: what is wrong with BaoStock, where that is why, and what is there.
+    pub(crate) fn ends(&self, source: Option<SourceState>, kept: Kept) {
+        self.keep(|entry| {
+            let tries = entry.job.source.as_ref().map_or(0, |source| source.tries);
+            if let Some(source) = source {
+                entry.job.source = Some(SourceState { tries, ..source });
+            }
+            entry.job.kept = Some(kept);
+        });
+    }
+
+    /// Whether the job stops for another to go first, and is run again after that.
+    pub(crate) fn gives_way(&self) -> bool {
+        let mut gives_way = false;
+        self.keep(|entry| gives_way = entry.stop == Some(Stop::GivesWay));
+        gives_way
+    }
+
+    /// What an update did before it gave way, for the run after that.
+    pub(crate) fn did(&self, outcome: Outcome) {
+        self.keep(|entry| entry.earlier = Some(outcome));
+    }
+
+    pub(crate) fn earlier(&self) -> Option<Outcome> {
+        let mut earlier = None;
+        self.keep(|entry| earlier = entry.earlier.take());
+        earlier
+    }
+
+    /// A line for the log, with what the job is and where it is.
+    pub(crate) fn log(&self, line: &str) {
+        let mut job = String::new();
+        self.keep(|entry| job = labels::job_place(&entry.job.kind, &entry.job.stage));
+        events::log(&format!("{job}{line}"));
     }
 
     fn keep(&self, keep: impl FnOnce(&mut Entry)) {

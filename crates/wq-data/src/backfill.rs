@@ -4,8 +4,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use wq_source::Config;
 use wq_source::protocol::PACKAGE_VERSION;
+use wq_source::{Config, Table};
 use wq_store::date::timestamp;
 use wq_store::{Store, TradingDays};
 
@@ -53,8 +53,7 @@ pub fn backfill(
 /// The trading days to add, from since on. The data directory gets the calendar.
 fn days(pieces: &mut Pieces, since: i32) -> Result<Vec<i32>> {
     let known = Store::open(pieces.root)?.calendar().to_vec();
-    let query = calendar::query(since, pieces.now);
-    let answer = pieces.downloads.ask(|source| source.fresh(query.clone()))?;
+    let answer = pieces.downloads.fresh_rows(&calendar::query(since, pieces.now))?;
     let published = calendar::published(&answer)
         .ok_or_else(|| Failure::Rejected("BaoStock 给的交易日历是空的，或者格式不对".into()))?;
     let at = timestamp(pieces.now);
@@ -70,7 +69,9 @@ fn days(pieces: &mut Pieces, since: i32) -> Result<Vec<i32>> {
 fn piece(pieces: &mut Pieces, store: Store, days: &[i32], left: usize) -> Result<Option<Added>> {
     pieces.downloads.pace.about(years_of(days));
     let (input, wanted) = begin(pieces, &store, days, left)?;
-    let plan = match pieces.plan(&store, &wanted, |_| Ok(Histories::earlier(&store, days, input)?))? {
+    let plan = match pieces.plan((&store, days), &wanted, |_| {
+        Ok(Histories::earlier(&store, days, input)?)
+    })? {
         Err(MergeError::Stop(Stop::NoBars)) => return Ok(None),
         plan => plan?,
     };
@@ -108,12 +109,12 @@ fn begin(pieces: &mut Pieces, store: &Store, days: &[i32], left: usize) -> Resul
 fn input(pieces: &mut Pieces, days: &[i32], until: i32) -> Result<HistoryInput> {
     let mut input = HistoryInput {
         client: PACKAGE_VERSION.into(),
-        stock_basic: pieces.basic.clone(),
+        stock_basic: Table::clone(&pieces.basic),
         ..HistoryInput::default()
     };
     // as a build of all the days would: never as of the piece's own last day
     let asked = merge::days_to_ask(None, &[days, &[until]].concat());
     let range = (days[0], days[days.len() - 1]);
-    pieces.downloads.indexes(range, &asked, &mut input)?;
+    pieces.downloads.indexes(range, (days, &asked), &mut input)?;
     Ok(input)
 }

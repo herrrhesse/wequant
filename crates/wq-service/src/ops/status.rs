@@ -19,6 +19,7 @@ use super::folder_check::shown;
 use super::homes::home;
 use super::labels::reason_text;
 use super::scopes::{latest_floor, member_floors, scope_label, scope_out};
+use super::source::missing_of;
 use super::versions::rolled_back_from;
 use crate::Context;
 use crate::json::JsonValue;
@@ -76,6 +77,7 @@ pub fn data_status(request: StatusRequest, context: &Context) -> Answer<DataStat
         ]),
         home: shown(&home),
         scope: reading(&home, &store, scope_status)?,
+        missing: missing_of(&store),
     })
 }
 

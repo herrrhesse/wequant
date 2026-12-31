@@ -221,8 +221,8 @@ fn of_tuesday(requests: &[Received]) -> bool {
     requests.iter().filter(day).any(|request| request.method() == BARS)
 }
 
-/// The job once it has ended, and the text of its result.
-fn built_all_the_same(setup: &Setup, id: &Value) {
+/// The result of the job once it has ended.
+fn built_all_the_same(setup: &Setup, id: &Value) -> Value {
     waited(|| !setup.ask("jobs_show", id.clone())["ended_at"].is_null());
     let job = setup.ask("jobs_show", id.clone());
     assert_eq!((&job["state"], &job["fraction"]), (&json!("succeeded"), &json!(1.0)));
@@ -234,6 +234,7 @@ fn built_all_the_same(setup: &Setup, id: &Value) {
     let text = result["text"].as_str().unwrap();
     assert!(text.contains("没有补上") && text.contains("下次更新"), "{text}");
     assert!(result["pool_id"].is_string(), "{result}");
+    result
 }
 
 /// Closing the window waits seconds for a job, and the days since may take minutes.
@@ -279,16 +280,20 @@ fn a_build_stopped_with_the_window_once_its_version_is_there_has_succeeded() {
 
 #[test]
 fn a_build_that_loses_baostock_once_its_version_is_there_has_succeeded() {
-    for (test, action, times) in [
-        ("build-lost-late", Action::Close, 4),
-        ("build-kicked-late", Action::Kick, 2),
+    for (test, action, times, kind) in [
+        ("build-blocked-late", blocked(), 1, "blocked"),
+        ("build-kicked-late", Action::Kick, 2, "taken_over"),
     ] {
         let mut setup = Setup::new(test);
         setup.context.fresh.now = || "2026-01-06T11:00:00+00:00".into();
         let fault = Fault::new("query_history_k_data_plus", action).with_field("2026-01-06");
         setup.server.fault(fault.times(times));
         let id = setup.start(listed(&["600000.SH", "002001.SZ"]));
-        built_all_the_same(&setup, &id);
+        let stopped = built_all_the_same(&setup, &id)["stopped"].take();
+        assert_eq!(
+            (&stopped["source"]["kind"], &stopped["kept"]["last_day"]),
+            (&json!(kind), &json!("2026-01-05"))
+        );
         assert_eq!(setup.ask("data_status", json!({}))["update_due"], true);
     }
 }
@@ -390,19 +395,126 @@ fn plan() -> BuildPlan {
     }
 }
 
-/// BaoStock cannot be reached at the second stock; the user cancels while the build waits to ask again.
+/// The connection breaks at a stock's days, and five logins after that: so many as a job tries before it waits.
+fn down_at(server: &FakeServer, stock: &str) {
+    server.fault(Fault::new(BARS, Action::Close).with_field(stock));
+    let logins = Fault::new("login", Action::Close).times(5);
+    server.fault(Fault { from: 2, ..logins });
+}
+
+/// The user has it tried now instead of in a minute.
+#[test]
+fn a_build_goes_on_once_baostock_answers_again() {
+    let setup = Setup::new("build-tried-now");
+    down_at(&setup.server, "sz.002001");
+    let id = setup.start(listed(&["002001.SZ", "600000.SH"]));
+    let job = || setup.ask("jobs_show", id.clone());
+    waited(|| job()["stage"] == "source_wait");
+    setup.ask("jobs_try_now", id.clone());
+    waited(|| !job()["ended_at"].is_null());
+    let done = job();
+    assert_eq!(
+        (&done["state"], done.get("source")),
+        (&json!("succeeded"), None),
+        "{done}"
+    );
+    let result = setup.ask("jobs_result", id.clone());
+    assert_eq!((&result["stocks"], &result["missing"]), (&json!(2), &Value::Null));
+}
+
+fn blocked() -> Action {
+    Action::Error {
+        code: "10001011".into(),
+        message: "黑名单用户".into(),
+    }
+}
+
+/// BaoStock says at the second stock that this computer is on its blacklist.
+#[test]
+fn a_build_that_baostock_blocks_ends_and_says_so_with_its_code() {
+    static LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    events::listen_log(Box::new(|line| LINES.lock().unwrap().push(line.into())));
+    let setup = Setup::new("build-blocked");
+    setup.server.fault(Fault::new(BARS, blocked()).with_field("sz.002001"));
+    let id = setup.start(listed(&["002001.SZ", "600000.SH"]));
+    waited(|| !setup.ask("jobs_show", id.clone())["ended_at"].is_null());
+    let job = setup.ask("jobs_show", id);
+    assert_eq!(job["state"], "failed", "{job}");
+    assert_eq!(job["error"]["detail"][0]["code"], "source_blocked");
+    let source = json!({"kind": "blocked", "number": "10001011", "next_at": null, "until": null, "tries": 0});
+    assert_eq!(job["source"], source);
+    assert_eq!((&job["kept"]["stocks"], &job["kept"]["of"]), (&json!(1), &json!(2)));
+    let last = setup.server.requests().pop().unwrap();
+    assert!(
+        last.method() == BARS && last.fields.contains(&"sz.002001".into()),
+        "{last:?}"
+    );
+    let lines = LINES.lock().unwrap();
+    assert!(lines.iter().any(|line| line.contains("10001011")), "{lines:?}");
+}
+
+/// The stock's days do not come, twice and twice again after the other's.
+#[test]
+fn a_stock_that_data_go_without_is_named_until_an_update_brings_it() {
+    let setup = Setup::new("build-without-one");
+    let broken = Fault::new(BARS, Action::Close).with_field("sh.600000");
+    setup.server.fault(broken.times(4));
+    let built = setup.build();
+    let named = &built["missing"]["stocks"][0];
+    assert_eq!(
+        (&built["status"], &built["missing"]["count"]),
+        (&json!("built"), &json!(1))
+    );
+    assert_eq!(
+        (&named["code"], &named["name"]),
+        (&json!("600000.SH"), &json!("股票1")),
+        "{built}"
+    );
+    assert_eq!(setup.ask("data_status", json!({}))["missing"], built["missing"]);
+
+    let updated = setup.ask("data_update", json!({}));
+    assert!(updated["text"].as_str().unwrap().contains("600000.SH"), "{updated}");
+    assert_eq!((updated.get("missing"), &updated["filled"]), (None, &json!([])));
+    assert_eq!(setup.ask("data_status", json!({})).get("missing"), None);
+}
+
+#[test]
+fn a_build_without_too_many_stocks_ends_and_names_them() {
+    let setup = Setup::new("build-without-many");
+    for stock in ["sh.600000", "sh.600001"] {
+        let broken = Fault::new(BARS, Action::Close).with_field(stock);
+        setup.server.fault(broken.times(4));
+    }
+    let id = setup.start(listed(&["002001.SZ", "600000.SH", "600001.SH"]));
+    waited(|| !setup.ask("jobs_show", id.clone())["ended_at"].is_null());
+    let job = setup.ask("jobs_show", id);
+    assert_eq!(job["error"]["detail"][0]["code"], "source_too_many_missing", "{job}");
+    let missing = &job["source"]["missing"];
+    assert_eq!(
+        (&job["source"]["kind"], &missing["count"]),
+        (&json!("too_many_missing"), &json!(2))
+    );
+    assert_eq!((&job["kept"]["stocks"], &job["kept"]["of"]), (&json!(1), &json!(3)));
+}
+
+/// BaoStock is down from the second stock on; the user cancels while the build waits to ask again.
 #[test]
 fn a_build_cancelled_while_it_waits_leaves_a_folder_that_says_what_it_was_asked_for_and_is_built_on() {
     let setup = Setup::new("build-cancelled");
     let codes = ["002001.SZ", "600000.SH"];
     let mut request = listed(&codes);
     request["pool_name"] = json!("我的股票");
-    let fault = Fault::new("query_history_k_data_plus", Action::Close).with_field("sh.600000");
-    setup.server.fault(fault.times(4));
+    down_at(&setup.server, "sz.002001");
 
     let id = setup.start(request.clone());
     let job = || setup.ask("jobs_show", id.clone());
-    waited(|| job()["stage"] == "build_reconnect");
+    waited(|| job()["stage"] == "source_wait");
+    let waiting = job();
+    assert_eq!(waiting["source"]["kind"], "no_answer", "{waiting}");
+    assert_eq!(
+        waiting["kept"],
+        json!({"stocks": 1, "of": 2, "first_day": null, "last_day": null})
+    );
     setup.ask("jobs_cancel", id.clone());
     waited(|| job()["state"] == "cancelled");
 
@@ -652,15 +764,14 @@ fn a_data_root_that_holds_the_user_s_own_files_is_built_in() {
 fn the_days_since_that_do_not_come_are_told_and_fail_no_build() {
     let mut setup = Setup::new("build-since");
     setup.context.fresh.now = || "2026-01-06T11:00:00+00:00".into();
-    let fault = Fault::new("query_history_k_data_plus", Action::Close).with_field("2026-01-06");
-    setup.server.fault(fault.times(4));
+    setup.server.fault(Fault::new(BARS, blocked()).with_field("2026-01-06"));
     let done = setup.build();
     assert_eq!(
         (&done["status"], &done["last"]),
         (&json!("built"), &json!("2026-01-05"))
     );
     let text = done["text"].as_str().unwrap();
-    assert!(text.contains("连不上 BaoStock") && text.contains("下次更新"), "{text}");
+    assert!(text.contains("黑名单") && text.contains("下次更新"), "{text}");
     assert_eq!(setup.ask("data_status", json!({}))["update_due"], true);
 }
 

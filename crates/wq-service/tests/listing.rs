@@ -214,11 +214,11 @@ fn of_baostock_s_list_the_stocks_of_shanghai_and_shenzhen_count_under_their_last
 #[test]
 fn a_list_is_refused_at_once_while_a_job_downloads() {
     let setup = Setup::new("listing-busy");
-    setup.server.fault(Fault::new("query_trade_dates", Action::Stall));
+    setup.server.fault(Fault::new(LIST, Action::Stall));
     let request = json!({"years": 1, "scope": {"stocks": ["600000.SH"]}});
     let job = setup.ask("jobs_start", json!({"kind": "data_build", "request": request}));
     let job = json!({"id": job["id"]});
-    waited(|| setup.server.count("query_trade_dates") == 1);
+    waited(|| setup.server.count(LIST) == 1);
     let (began, connections) = (Instant::now(), setup.server.connections());
     let refused = setup.parse("600000");
     assert!(began.elapsed() < Duration::from_secs(5));
@@ -254,21 +254,21 @@ fn a_list_that_does_not_come_is_refused_with_why_and_asked_for_again_the_next_ti
         "source_missing",
         "a development build asks no real server"
     );
-    assert_eq!(code(of(Some(closed.to_string()))), "source_unreachable");
+    assert_eq!(code(of(Some(closed.to_string()))), "source_no_connection");
     assert_eq!(setup.server.connections(), 0);
     let says = |message: &str| Action::Error {
-        code: "10002007".into(),
+        code: "10005001".into(),
         message: message.into(),
     };
     let faults = [
-        (Action::Kick, "别的程序"),
-        (Action::Close, "网络"),
-        (says("服务器忙"), "服务器忙"),
+        (Action::Kick, "source_taken_over", "别的程序"),
+        (Action::Close, "source_no_answer", "没有回答"),
+        (says("服务器忙"), "source_server_error", "服务器忙"),
     ];
-    for (asked, (action, words)) in (1..).zip(faults) {
+    for (asked, (action, kind, words)) in (1..).zip(faults) {
         setup.server.fault(Fault::new(LIST, action.clone()));
         let (code, hint) = refused(&setup.context);
-        assert_eq!(code, "source_unreachable", "{action:?}");
+        assert_eq!(code, kind, "{action:?}");
         assert!(hint.contains(words), "{hint}");
         assert_eq!(setup.server.connections(), asked, "one try each: {action:?}");
     }
@@ -295,7 +295,7 @@ fn an_answer_that_lists_no_stock_is_none() {
         };
         let server = FakeServer::answering(Box::new(move |_| answer.clone()));
         let refused = Setup::of(&format!("listing-none-{n}"), server).parse("600000");
-        assert_eq!(detail(&refused).0, "source_unreachable", "{n}: {refused}");
+        assert_eq!(detail(&refused).0, "source_garbled", "{n}: {refused}");
     }
 }
 

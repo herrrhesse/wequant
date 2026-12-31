@@ -1,18 +1,20 @@
-//! What a build and a backfill do alike: ask for each stock's days and factors, the indexes' bars and member lists, go
-//! on once BaoStock can be reached again, and say how far they are.
+//! What every job that downloads does alike: ask BaoStock and wait for it while it cannot be used, ask for each stock's
+//! days and factors ([`stocks`](crate::stocks)), the indexes' bars and member lists, and say how far it is.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 use serde_json::json;
-use wq_source::{Config, Query, Table};
-use wq_store::date::iso;
+use wq_source::{Config, Event, Listener, Pause, Query, Table};
+use wq_store::date::{iso, parse_iso};
 
-use crate::merge::{self, HistoryInput, INDEX_FIELDS, MergeError, Stop};
+use crate::merge::{HistoryInput, INDEX_FIELDS, MergeError, Stop};
+use crate::stocks::is_whole;
 use crate::update::pace::Pace;
 use crate::update::source::{self, INDEXES, Source};
 use crate::update::{self, Failure, Result, Watch, part};
+use crate::waits::Waits;
 
 /// One stock's factor table (measured 2026-11-14).
 pub const FACTOR_SECONDS: f64 = 0.51;
@@ -20,9 +22,6 @@ pub const FACTOR_SECONDS: f64 = 0.51;
 pub const INDEX_SECONDS: f64 = 180.0;
 /// Merging and writing a stock's day.
 pub(crate) const MERGE_SECONDS: f64 = 5e-6;
-/// How often in a row, and after how long a wait, BaoStock is asked again while it cannot be reached.
-const RECONNECTS: u32 = 5;
-const RECONNECT_AFTER: Duration = Duration::from_secs(60);
 
 /// One stock's history over some years, in seconds: 2.0 for one and 0.95 for each more (measured 2026-11-14).
 pub fn history_seconds(years: f64) -> f64 {
@@ -38,85 +37,134 @@ pub(crate) struct Downloads {
 }
 
 impl Downloads {
-    /// Logs in, for the data directory root.
-    pub fn open(root: &Path, config: Config, mut pace: Pace, watch: &Arc<dyn Watch>) -> Result<Downloads> {
-        let config = update::told(config, watch);
-        let source = asking(&mut pace, &**watch, || Source::open(root, config.clone()))?;
+    /// For the data directory root; BaoStock is not asked yet.
+    pub fn open(root: &Path, config: Config, pace: Pace, watch: &Arc<dyn Watch>) -> Result<Downloads> {
         Ok(Downloads {
-            source,
+            source: Source::open(root, told(config, watch))?,
             pace,
             watch: Arc::clone(watch),
             settled: false,
         })
     }
 
-    /// What BaoStock answers, asked again while it cannot be reached.
-    pub fn ask(&mut self, mut ask: impl FnMut(&mut Source) -> Result<Table>) -> Result<Table> {
-        let source = &mut self.source;
-        asking(&mut self.pace, &*self.watch, || ask(source))
+    /// What BaoStock answers, waited for while it cannot be used.
+    pub fn ask<T>(&mut self, mut ask: impl FnMut(&mut Source, &mut Pace) -> Result<T>) -> Result<T> {
+        let mut waits = Waits::default();
+        let mut waiting = false;
+        self.source.be_patient();
+        loop {
+            match ask(&mut self.source, &mut self.pace) {
+                Err(Failure::Source(error)) if self.watch.is_patient() => {
+                    self.source.leave();
+                    let waited = waits.after(error, &*self.watch)?;
+                    self.pace.waited(waited);
+                    self.source.try_once();
+                    waiting = true;
+                }
+                answer => {
+                    if waiting {
+                        self.watch.note("BaoStock 又能用了，接着下载");
+                        self.pace.again();
+                    }
+                    self.source.be_patient();
+                    return answer;
+                }
+            }
+        }
     }
 
     pub fn get(&mut self, query: Query) -> Result<Table> {
         let settled = self.settled;
-        self.ask(|source| match settled {
-            true => source.settled(query.clone()),
-            false => source.get(query.clone()),
-        })
+        self.ask(|source, _| source.got(&query, settled))
     }
 
-    /// The indexes' bars from a day to another, and their member lists as of the days asked for.
-    pub fn indexes(&mut self, (first, last): (i32, i32), asked: &[i32], input: &mut HistoryInput) -> Result<()> {
+    /// The answer BaoStock gives now, whatever is kept.
+    pub fn fresh(&mut self, query: &Query) -> Result<Table> {
+        self.ask(|source, _| source.fresh(query.clone()))
+    }
+
+    /// The answer now to a query that always has rows: asked twice where it has none.
+    pub fn fresh_rows(&mut self, query: &Query) -> Result<Table> {
+        let answer = self.fresh(query)?;
+        match answer.is_empty() {
+            true => self.fresh(query),
+            false => Ok(answer),
+        }
+    }
+
+    /// The rows of a day's stocks, of which so many are listed, and whether they are all. Where they are not, they are
+    /// asked for once more, and not kept: BaoStock may still be loading them. on_page hears how many have come so far.
+    pub fn snapshot(
+        &mut self,
+        day: i32,
+        listed: usize,
+        on_page: &mut dyn FnMut(&mut Pace, usize),
+    ) -> Result<(Table, bool)> {
+        let query = Query::daily_snapshot(&iso(day));
+        let whole = |rows: &Table| !rows.is_empty() && is_whole(rows.len(), listed);
+        let mut rows = self.ask(|source, pace| source.paged(query.clone(), &mut |found| on_page(pace, found)))?;
+        if !whole(&rows) {
+            let fuller = self.ask(|source, _| source.if_fuller(&query, rows.len()))?;
+            rows = fuller.unwrap_or(rows);
+        }
+        let is_whole = whole(&rows);
+        if !is_whole {
+            self.source.forget(&query);
+        }
+        Ok((rows, is_whole))
+    }
+
+    /// The indexes' bars on the trading days from the first of a range to its last, and their member lists as of the
+    /// days asked for.
+    pub fn indexes(
+        &mut self,
+        (first, last): (i32, i32),
+        (days, asked): (&[i32], &[i32]),
+        input: &mut HistoryInput,
+    ) -> Result<()> {
         let requests = INDEXES.len() * (asked.len() + 1);
         let mut done = 0;
-        let mut one = |job: &mut Self, query: Query| {
+        let mut next = |job: &mut Self, query: &Query| {
             job.go_on()?;
             job.pace.at("build_indexes", part(done, requests), json!({}));
-            job.pace.costs(!job.source.has(&query));
+            job.pace.costs(!job.source.has(query));
             done += 1;
-            job.get(query)
+            Ok::<_, Failure>(())
         };
         for (index, list) in INDEXES {
             let bars = source::bars(index, &INDEX_FIELDS, &iso(first), &iso(last));
-            input.index_bars.insert(index.into(), one(self, bars)?);
-            let lists = asked.iter().map(|&day| Ok((day, one(self, list(&iso(day)))?)));
-            input.members.insert(index.into(), lists.collect::<Result<_>>()?);
+            next(self, &bars)?;
+            input.index_bars.insert(index.into(), self.index_bars(&bars, days)?);
+            let mut lists = BTreeMap::new();
+            for &day in asked {
+                let query = list(&iso(day));
+                next(self, &query)?;
+                lists.insert(day, self.get(query)?);
+            }
+            input.members.insert(index.into(), lists);
         }
         Ok(())
     }
 
-    /// The done-th of so many stocks is next.
-    pub fn at_stock(&mut self, code: &str, (done, total): (usize, usize)) -> Result<()> {
-        self.go_on()?;
-        let progress = json!({"code": code, "done": done, "total": total});
-        self.pace.at("build_stocks", part(done, total), progress);
-        Ok(())
-    }
-
-    /// The answer to a stock's history query.
-    pub fn history(&mut self, code: &str, query: Query) -> Result<Table> {
-        let rows = self.get(query.clone())?;
-        self.checked(&query, merge::check_history(code, &rows))?;
-        Ok(rows)
+    /// An index's bars on some trading days. From its first one on it has one on each: where some are missing they are
+    /// asked for once more.
+    pub fn index_bars(&mut self, query: &Query, days: &[i32]) -> Result<Table> {
+        let bars = self.get(query.clone())?;
+        let first = bars.rows.first().and_then(|row| parse_iso(row.first()?)).unwrap_or(0);
+        let expected = days.iter().filter(|&&day| day >= first).count();
+        if bars.len() >= expected {
+            return Ok(bars);
+        }
+        let fuller = self.ask(|source, _| source.if_fuller(query, bars.len()))?;
+        Ok(fuller.unwrap_or(bars))
     }
 
     /// An answer that no merge can read is not kept.
-    fn checked(&mut self, query: &Query, checked: std::result::Result<(), Stop>) -> Result<()> {
+    pub fn checked(&mut self, query: &Query, checked: std::result::Result<(), Stop>) -> Result<()> {
         checked.map_err(|stop| {
             self.source.refuse(query);
             MergeError::Stop(stop).into()
         })
-    }
-
-    /// A stock's factor table as of a day, after the done-th of so many. One without events is kept too.
-    pub fn factors(&mut self, code: &str, as_of: i32, (done, total): (usize, usize)) -> Result<Table> {
-        self.go_on()?;
-        let progress = json!({"done": done, "total": total});
-        self.pace.at("build_factors", part(done, total), progress);
-        let query = source::factors(code, &iso(as_of));
-        self.pace.costs(!self.source.has(&query));
-        let table = self.ask(|source| source.settled(query.clone()))?;
-        self.checked(&query, merge::check_factors(code, &table))?;
-        Ok(table)
     }
 
     pub fn go_on(&self) -> Result<()> {
@@ -124,20 +172,27 @@ impl Downloads {
     }
 }
 
-/// What BaoStock answers: while it cannot be reached, it is asked again after a minute, [`RECONNECTS`] times.
-fn asking<T>(pace: &mut Pace, watch: &dyn Watch, mut ask: impl FnMut() -> Result<T>) -> Result<T> {
-    let mut attempt = 0;
-    loop {
-        match ask() {
-            Err(Failure::Source(error)) if error.may_pass() && attempt < RECONNECTS => {
-                attempt += 1;
-                let params = json!({"seconds": RECONNECT_AFTER.as_secs(), "attempt": attempt, "of": RECONNECTS});
-                pace.at("build_reconnect", 0.0, params);
-                if !watch.wait(RECONNECT_AFTER) {
-                    return Err(Failure::Stopped);
-                }
-            }
-            answer => return answer,
+/// config for a session that waits as watch says and tells it what goes wrong.
+pub(crate) fn told(config: Config, watch: &Arc<dyn Watch>) -> Config {
+    let (waits, hears) = (Arc::clone(watch), Arc::clone(watch));
+    Config {
+        pause: Pause::new(move |time| waits.wait(time)),
+        listener: Listener::new(move |event| hears.note(&line(event))),
+        ..config
+    }
+}
+
+/// An event as a line of the log.
+fn line(event: &Event<'_>) -> String {
+    match event {
+        Event::LoggedInAgain => "重新登录了 BaoStock".into(),
+        Event::Failed { asked, error, again } => {
+            let trouble = error.trouble().map_or("other", |trouble| trouble.name());
+            let then = match again {
+                Some(wait) => format!("{} 秒后再试", wait.as_secs()),
+                None => "这次不再试".into(),
+            };
+            format!("{asked} 没有成功（{trouble}）：{error}；{then}")
         }
     }
 }
