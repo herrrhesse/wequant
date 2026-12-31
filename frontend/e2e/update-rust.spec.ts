@@ -71,6 +71,24 @@ test("the days BaoStock has after the data's last one: the page says how many ca
   await expect(button(page)).toHaveCount(0);
 });
 
+test("打开时自动更新: WeQuant opened with it on and days to update brings them without a click; opened again with none, it starts nothing", async ({ page }) => {
+  const before = await statusOf(page);
+  await page.request.post("api/settings_update", { data: { auto_update: true } });
+  await page.goto("#/strategy?view=list");
+  // Not that it says 正在自动更新行情 meanwhile: with this little market it is over within half a second.
+  await expect(bar(page)).toContainText(/更新完成：新增 2 个交易日，数据到 \d{4}-\d\d-\d\d/);
+  const now = await statusOf(page);
+  expect(now.last_trade_date > before.last_trade_date).toBe(true);
+  // Nothing is due any more: opened again, it starts nothing.
+  await page.goto("#/data");
+  await page.reload();
+  await expect(page.getByRole("switch", { name: "打开时自动更新" })).toBeChecked();
+  await expect(bar(page)).toContainText(`版本 ${now.data_version_name}`);
+  await page.waitForLoadState("networkidle");
+  const { jobs } = (await (await page.request.post("api/jobs_list", { data: {} })).json()) as { jobs: { kind: string; auto?: boolean }[] };
+  expect(jobs.map((j) => [j.kind, j.auto])).toEqual([["data_update", true]]);
+});
+
 test("BaoStock cannot be reached: the update waits, says why and when it tries again, and can be cancelled; the data stays and it can be started again", async ({ page, app }) => {
   const before = await statusOf(page);
   await app.cutOff();

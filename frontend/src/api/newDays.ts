@@ -39,7 +39,9 @@ export function useNewDays(busy: boolean) {
       const shown = client.getQueryData<DataStatus>(["data_status", {}]);
       if (gone || !now || !shown) return;
       if (now.data_version !== shown.data_version || now.home !== shown.home) readAgain(client);
-      else if (now.update_due !== shown.update_due) void askAgain(client, { queryKey: ["data_status"] });
+      // One that is to start by itself is read again though it was so before: it was refused then (autoUpdate.ts).
+      else if (now.update_due !== shown.update_due || now.auto_update?.start || JSON.stringify(now.auto_update) !== JSON.stringify(shown.auto_update))
+        void askAgain(client, { queryKey: ["data_status"] });
     };
     const back = () => void look(BACK);
     const staying = () => void look(STAYING);

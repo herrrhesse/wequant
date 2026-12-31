@@ -1,6 +1,7 @@
 //! Closing the window while background jobs go on: the app ends with its window, and a download of hours with it, so
 //! the user is asked first. Without a job the window closes at once, and neither a dialog nor the page is asked: a
-//! page that hangs does not keep its window open.
+//! page that hangs does not keep its window open. Nor is the user asked for an update that started by itself and only
+//! waits for BaoStock: nothing is lost with it, and without a network it would be asked on every day.
 //!
 //! After the user's yes the window stays, its title saying why, until the jobs have stopped or the queue has waited
 //! long enough (Queue::stop_all; the next start then finds the job interrupted). A second request to close changes
@@ -16,6 +17,7 @@ use std::time::Duration;
 use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
 use serde_json::json;
 use tauri::{Manager, Runtime, Window, WindowEvent};
+use wq_service::models::JobInfo;
 
 use crate::jobs::Jobs;
 
@@ -59,6 +61,8 @@ pub(crate) enum Phase {
 enum Request {
     /// No job is in the way.
     Close,
+    /// Stop the jobs without asking.
+    Stop,
     /// Ask the user, with these words.
     Ask(String),
     /// The user is being asked, or has said yes.
@@ -97,9 +101,18 @@ impl Closing {
         if *phase != Phase::Open {
             return Request::Wait;
         }
-        let kinds: Vec<String> = self.jobs.unfinished().into_iter().map(|job| job.kind).collect();
-        if kinds.is_empty() {
+        let jobs = self.jobs.unfinished();
+        if jobs.is_empty() {
             return Request::Close;
+        }
+        let kinds: Vec<String> = jobs
+            .into_iter()
+            .filter(|job| !only_waits(job))
+            .map(|job| job.kind)
+            .collect();
+        if kinds.is_empty() {
+            *phase = Phase::Stopping;
+            return Request::Stop;
         }
         *phase = Phase::Asking;
         Request::Ask(words(&kinds))
@@ -113,10 +126,20 @@ impl Closing {
             return;
         }
         *self.lock() = Phase::Stopping;
+        self.stop(window);
+    }
+
+    fn stop(&self, window: &impl Shown) {
         window.say_stopping();
         self.jobs.stop_all();
         window.close();
     }
+}
+
+/// An update that started by itself and waits until it may ask BaoStock again: it has nothing to save, and starts again
+/// when WeQuant is opened.
+fn only_waits(job: &JobInfo) -> bool {
+    job.auto == Some(true) && job.stage == "source_wait"
 }
 
 /// The window's events: a request to close is held back while there are jobs.
@@ -130,6 +153,11 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     match closing.requested() {
         Request::Close => {}
         Request::Wait => api.prevent_close(),
+        Request::Stop => {
+            api.prevent_close();
+            let window = window.clone();
+            thread::spawn(move || window.state::<Closing>().stop(&window));
+        }
         Request::Ask(words) => {
             api.prevent_close();
             let window = window.clone();
@@ -286,6 +314,33 @@ mod tests {
         let (closing, desk) = desk(true, Fake::of(&["data_update"]));
         ask(&closing, &desk);
         assert_eq!(desk.queue.done(), ["title", "stop_all", "close"]);
+    }
+
+    #[test]
+    fn an_update_that_started_by_itself_and_only_waits_is_stopped_without_a_word() {
+        let waits = |auto: bool, stage: &str| {
+            let queue = Fake::of(&["data_update"]);
+            let mut jobs = queue.jobs.lock().unwrap();
+            jobs[0].auto = auto.then_some(true);
+            jobs[0].stage = stage.into();
+            drop(jobs);
+            queue
+        };
+        let (closing, desk) = desk(true, waits(true, "source_wait"));
+        assert_eq!(closing.requested(), Request::Stop);
+        assert_eq!(closing.requested(), Request::Wait);
+        closing.stop(&desk);
+        assert_eq!(desk.queue.done(), ["title", "stop_all", "close"]);
+        // While it downloads, or where the user started it, they are asked; so they are for a job beside it, by its name alone.
+        for queue in [waits(true, "update_snapshot"), waits(false, "source_wait")] {
+            assert!(matches!(Closing::of(Arc::new(queue)).requested(), Request::Ask(_)));
+        }
+        let both = waits(true, "source_wait");
+        both.jobs.lock().unwrap().push(crate::jobs::sample("backtest"));
+        assert_eq!(
+            Closing::of(Arc::new(both)).requested(),
+            Request::Ask(said(&["backtest"]))
+        );
     }
 
     #[test]

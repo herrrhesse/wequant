@@ -1,6 +1,6 @@
 // The data status strip under the top bar, on every page: the local latest trading day, the data version's display
 // name, how many data problems wait for a decision (none ever in the desktop app: not asked, not said) and "更新到今天"
-// (a background job with progress and cancel).
+// (a background job with progress and cancel). In the desktop app it can start by itself (api/autoUpdate.ts).
 // The button shows only when the backend says an update is due (data status update_due). In the desktop app the update
 // goes before history that is filling in, which stops for it and goes on by itself. While an older data
 // version is in use, a notice above the strip says so and goes back to the newest in one click (in the desktop app:
@@ -15,6 +15,7 @@ import { unread, useCall, useCallMutation } from "../api/client";
 import { current, finished, newest, useClosed, useJob, useJobs, useJustEnded, useMoved, useOver, useOwnJob, useReadAgain, useReadEachPiece, useStoppedFor } from "../api/jobs";
 import { about, fillYears } from "./JobBar";
 import { useNewDays } from "../api/newDays";
+import { useAutoSwitch, useAutoUpdate } from "../api/autoUpdate";
 import { useUnopened } from "../api/unopened";
 import type { JobInfo, UpdateResult } from "../api/types.gen";
 import { localTime } from "../format";
@@ -24,6 +25,7 @@ import { LabelsFailed, Problem, ReadFailed, ReadFailedLine } from "./Problem";
 import { shortPath } from "./paths";
 import { OldFiles } from "./OldFiles";
 import { Damaged, OtherVersions, RolledBack } from "./RolledBack";
+import { isToldEverywhere } from "../source/auto";
 import { stoppedBy } from "../source/trouble";
 import { MissingStocks, StoppedCard, stoppedAt, TryNow, useWaiting, Waits } from "./SourceTrouble";
 import { StopJob } from "./StopJob";
@@ -48,7 +50,8 @@ function heldBy(own: JobInfo | null, elsewhere: JobInfo[]): string {
   return "";
 }
 
-export function StatusBar({ right }: { right?: ReactNode }) {
+/** onData: on the data page, which has the automatic update's switch and says why it rests. */
+export function StatusBar({ right, onData }: { right?: ReactNode; onData?: boolean }) {
   const L = useLabels();
   const client = useQueryClient();
   const status = useCall("data_status", {});
@@ -101,6 +104,9 @@ export function StatusBar({ right }: { right?: ReactNode }) {
   // What an update stops, or is stopping: here or in another folder.
   const inTheWay = (fill ? [fill, ...elsewhere] : elsewhere).find((j) => givesWay(j) && j.state === "running");
   const back = useCallMutation("data_use_version", []);
+  const auto = s?.auto_update;
+  useAutoUpdate(auto, status.dataUpdatedAt, !active && !asking, setStarted);
+  const turnOn = useAutoSwitch();
   const update = () => {
     setAsking(true);
     begin
@@ -180,12 +186,12 @@ export function StatusBar({ right }: { right?: ReactNode }) {
             <span className="small sub" role="status" aria-label="正在更新">
               {waits ? (
                 <>
-                  更新在等 · <Waits job={job} short />
+                  {job.auto ? "自动更新" : "更新"}在等 · <Waits job={job} short />
                 </>
               ) : job.state === "queued" && inTheWay ? (
                 <Stopping job={inTheWay} />
               ) : (
-                `正在更新 · ${L.stage(job.stage, job.params) || job.text}`
+                `${job.auto ? "正在自动更新行情" : "正在更新"} · ${L.stage(job.stage, job.params) || job.text}`
               )}
               {!waits && job.eta_seconds != null && job.eta_seconds > 0 ? `，预计还要${about(job.eta_seconds)}` : ""}
             </span>
@@ -242,6 +248,18 @@ export function StatusBar({ right }: { right?: ReactNode }) {
             更新到今天
           </button>
         )}
+        {!onData && canUpdate && !trouble && auto?.on === false && (
+          <button type="button" className="btn sm soft" disabled={turnOn.isPending} title="打开 WeQuant 时，有新的交易日就自动更新行情；现在就开始。在数据页可以关掉" onClick={() => turnOn.mutate({ auto_update: true })}>
+            以后自动更新
+          </button>
+        )}
+        {turnOn.isError && <Problem error={turnOn.error} />}
+        {/* Not beside an update that is just said to have failed. */}
+        {!onData && !active && !(job?.state === "failed" && !shut) && auto?.rests && isToldEverywhere(auto.rests) && (
+          <a className="link small" href={href.data()}>
+            自动更新停着，看原因 ›
+          </a>
+        )}
         {/* An update that could not start (another job holds the data, say) is said beside its button. */}
         {canUpdate && begin.isError && <Problem error={begin.error} />}
         {right}
@@ -250,7 +268,7 @@ export function StatusBar({ right }: { right?: ReactNode }) {
         <StoppedCard
           key={job.id}
           job={job}
-          head={stoppedAt(job, job.state === "failed" ? "更新没有做完" : (out?.text ?? ""))}
+          head={stoppedAt(job, job.state === "failed" ? `${job.auto ? "自动更新" : "更新"}没有做完` : (out?.text ?? ""))}
           by={trouble}
           again={{ start: update, busy: asking, held }}
           onClose={() => close(job)}
@@ -357,7 +375,7 @@ function UpdateFailed({ job, L, onClose }: { job: JobInfo; L: LabelBook; onClose
   return (
     <span className="row nowrap" role="status" aria-label="上次更新">
       <span className="small warn-text">
-        {localTime(job.ended_at ?? job.created_at).slice(5)} 更新失败：{short}
+        {localTime(job.ended_at ?? job.created_at).slice(5)} {job.auto ? "自动更新" : "更新"}失败：{short}
       </span>
       {(all.length > 1 || all[0] !== short) && (
         <Help
