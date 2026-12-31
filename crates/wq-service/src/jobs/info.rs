@@ -6,7 +6,7 @@ use crate::ops::labels;
 use crate::types::{Param, Params};
 
 /// The kinds that go on where they were stopped, when they are started again.
-const GO_ON: [&str; 5] = [
+pub(super) const GO_ON: [&str; 5] = [
     "data_build",
     "data_backfill",
     "data_extend",
@@ -48,7 +48,7 @@ pub fn job_info(job: &Job) -> JobInfo {
 fn params(job: &Job) -> Params {
     let (name, value) = match job.stage.as_str() {
         "queued" => ("position", job.position.map(Param::Int)),
-        "failed" => ("reason", job.error.as_ref().map(reason)),
+        "failed" => ("reason", job.error.as_ref().map(|error| Param::Str(reason(error)))),
         "interrupted" => {
             let goes_on = GO_ON.contains(&job.kind.as_str());
             ("more", Some(Param::Str(if goes_on { "，可以继续" } else { "" }.into())))
@@ -59,7 +59,7 @@ fn params(job: &Job) -> Params {
 }
 
 /// Why a job failed, in Chinese: its first hint, else its exit's sentence.
-fn reason(error: &ErrorBody) -> Param {
+pub(super) fn reason(error: &ErrorBody) -> String {
     let hint = error.detail.iter().find_map(|detail| detail.hint.clone());
-    Param::Str(hint.unwrap_or_else(|| labels::exit_text(error.exit).to_string()))
+    hint.unwrap_or_else(|| labels::exit_text(error.exit).to_string())
 }

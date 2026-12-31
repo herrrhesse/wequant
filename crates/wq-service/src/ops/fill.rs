@@ -42,7 +42,7 @@ pub fn data_fill(_: FillRequest, context: &Context) -> Answer<FillResult> {
     let (home, _) = home(context)?;
     not_with_own(&open(&home, None)?, OWN)?;
     let (source, _alone) = source(context)?;
-    let job = Job::of(&home, context);
+    let job = Job::asks(&home, context, &source, None);
     let done = fill(&home, source, now(context), job.clone()).map_err(|failure| job.failed(failure, "补一次"))?;
     result(&home, &done)
 }

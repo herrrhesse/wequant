@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -19,6 +20,7 @@ const REMEMBERED: usize = 32;
 pub struct Ledger {
     path: Option<PathBuf>,
     count: Arc<Mutex<Count>>,
+    asked: Arc<AtomicU64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -39,6 +41,7 @@ impl Ledger {
         Ledger {
             path: Some(path),
             count: Arc::new(Mutex::new(count)),
+            asked: Arc::default(),
         }
     }
 
@@ -47,8 +50,14 @@ impl Ledger {
         self.now().requests
     }
 
+    /// The requests this one and its clones have counted, on whatever day.
+    pub fn asked(&self) -> u64 {
+        self.asked.load(Ordering::Relaxed)
+    }
+
     /// One request more is sent.
     pub(crate) fn sent(&self) {
+        self.asked.fetch_add(1, Ordering::Relaxed);
         let mut count = self.now();
         count.requests += 1;
         self.write(&count);
@@ -130,6 +139,7 @@ mod tests {
         let ledger = Ledger::at(&path);
         (0..3).for_each(|_| ledger.sent());
         assert_eq!((ledger.today(), Ledger::at(&path).today()), (3, 3));
+        assert_eq!((ledger.clone().asked(), Ledger::at(&path).asked()), (3, 0));
         let mut yesterday = Count::read(&path).unwrap();
         yesterday.day = "2000-01-01".into();
         yesterday.write(&path).unwrap();

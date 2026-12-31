@@ -141,7 +141,8 @@ pub fn data_build(request: BuildRequest, context: &Context) -> Answer<BuildResul
                 );
             };
             let (source, _alone) = source(context)?;
-            let job = Job::of(&home, context);
+            let what = format!("{}，最近 {} 年", scope_label(&asked.scope), asked.years);
+            let job = Job::asks(&home, context, &source, Some(what));
             let outcome = build(&home, source, &asked, clock, job.clone(), save);
             let outcome = outcome.map_err(|failure| job.failed(failure, "建库"))?;
             let since = outcome.since.as_ref();
