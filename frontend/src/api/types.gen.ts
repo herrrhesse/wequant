@@ -20,7 +20,15 @@ export type Exit = 0 | 1 | 2 | 3 | 4 | 5 | 70 | 130;
  * via the `definition` "JobOutput".
  */
 export type JobOutput =
-  BacktestResult | UpdateResult | Relocated | BuildResult | BackfillResult | ExtendResult | OwnImported;
+  | BacktestResult
+  | UpdateResult
+  | Relocated
+  | BuildResult
+  | BackfillResult
+  | ExtendResult
+  | FillResult
+  | RefetchResult
+  | OwnImported;
 
 export interface ServiceModels {
   AnomaliesPage?: AnomaliesPage;
@@ -92,6 +100,10 @@ export interface ServiceModels {
   FactorScore?: FactorScore;
   FactorSpec?: FactorSpec;
   FeeRule?: FeeRule;
+  FillEstimate?: FillEstimate;
+  FillEstimateRequest?: FillEstimateRequest;
+  FillRequest?: FillRequest;
+  FillResult?: FillResult;
   FilledDay?: FilledDay;
   FolderCheck?: FolderCheck;
   FolderCheckRequest?: FolderCheckRequest;
@@ -147,6 +159,7 @@ export interface ServiceModels {
   JobsListRequest?: JobsListRequest;
   JsonValue?: JsonValue;
   Kept?: Kept;
+  KeptDays?: KeptDays;
   KeptVersion?: KeptVersion;
   KeptVersions?: KeptVersions;
   KeptVersionsRequest?: KeptVersionsRequest;
@@ -213,6 +226,9 @@ export interface ServiceModels {
   ProfileReport?: ProfileReport;
   Rebuild?: Rebuild;
   RebuildRequest?: RebuildRequest;
+  RefetchDays?: RefetchDays;
+  RefetchRequest?: RefetchRequest;
+  RefetchResult?: RefetchResult;
   RefusedName?: RefusedName;
   Reject?: Reject;
   RelocateRequest?: RelocateRequest;
@@ -271,8 +287,11 @@ export interface ServiceModels {
   SetupStatusRequest?: SetupStatusRequest;
   ShowRequest?: ShowRequest;
   SimulateSpec?: SimulateSpec;
+  SourceCheck?: SourceCheck;
+  SourceCheckRequest?: SourceCheckRequest;
   SourceRef?: SourceRef;
   SourceState?: SourceState;
+  SourceStep?: SourceStep;
   Stage?: Stage;
   StatusCount?: StatusCount;
   StatusRequest?: StatusRequest;
@@ -520,7 +539,7 @@ export interface BuildResult {
   stopped?: StoppedShort | null;
 }
 /**
- * Stocks whose data BaoStock did not give, or not all of it. Each update asks for them again.
+ * Stocks, each with the days that are meant: those that are missing, or that came.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
  * via the `definition` "Missing".
@@ -536,7 +555,7 @@ export interface Missing {
   count: number;
 }
 /**
- * A stock without the data of some days.
+ * A stock and its days.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
  * via the `definition` "MissingStock".
@@ -564,7 +583,7 @@ export interface StoppedShort {
   kept: Kept;
 }
 /**
- * Why a job waits for BaoStock, or stopped.
+ * Why a job waits for BaoStock, or stopped. For some seconds it waits at the stage it is at, longer at source_wait.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
  * via the `definition` "SourceState".
@@ -593,16 +612,16 @@ export interface SourceState {
    */
   number: string | null;
   /**
-   * When it is tried next, while the job waits; when it may be tried again, for one that day_limit stopped; null
-   * otherwise.
+   * When it is tried next, while the job waits, or was tried again without an answer yet; when it may be tried
+   * again, for one that day_limit stopped; null otherwise.
    */
   next_at: string | null;
   /**
-   * Until when the job goes on trying; null once it stopped.
+   * Until when the job goes on trying; null before the stage source_wait, and once it stopped.
    */
   until: string | null;
   /**
-   * How often it waited so far.
+   * How often in a row it failed so far.
    */
   tries: number;
   /**
@@ -2127,9 +2146,14 @@ export interface DataStatus {
   home: string;
   scope: ScopeStatus;
   /**
-   * The stocks whose data is not all there; left out when it is.
+   * The stocks whose data is not all there, which each update asks for again; left out when it is.
    */
   missing?: Missing | null;
+  /**
+   * The stocks of which BaoStock does not have some days either, as data_fill found: no update asks for them; left
+   * out when there is none.
+   */
+  absent?: Missing | null;
 }
 /**
  * One version the store keeps.
@@ -3302,6 +3326,88 @@ export interface FeeRule {
   note: string | null;
 }
 /**
+ * What data_fill would ask for, by the list of stocks downloaded last.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "FillEstimate".
+ */
+export interface FillEstimate {
+  /**
+   * The stocks that lack days BaoStock may have; left out when there is none.
+   */
+  missing?: Missing | null;
+  /**
+   * How many days they lack, all stocks' together.
+   */
+  days: number;
+  /**
+   * The stocks that lack days BaoStock did not have when data_fill last asked; left out when there is none.
+   */
+  absent?: Missing | null;
+  /**
+   * What it takes to ask for both.
+   */
+  requests: number;
+  seconds: number;
+  /**
+   * The days it takes at as many requests a day as BaoStock allows, today's so far taken off: mostly 1.
+   */
+  calendar_days: number;
+}
+/**
+ * Look for the days on which the data lacks the bar of a listed stock; asks BaoStock for nothing.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "FillEstimateRequest".
+ */
+export interface FillEstimateRequest {}
+/**
+ * Look for the days on which the data lacks the bar of a listed stock, ask BaoStock for those, and save what comes as
+ * a new version.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "FillRequest".
+ */
+export interface FillRequest {}
+/**
+ * What was missing, and what came of it.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "FillResult".
+ */
+export interface FillResult {
+  status: "filled" | "whole" | "nothing_came";
+  /**
+   * The outcome in Chinese.
+   */
+  text: string;
+  /**
+   * The current version afterwards: the new one when filled.
+   */
+  data_version: number;
+  data_version_name: string;
+  /**
+   * The stocks that got days, with the first and last of those; left out when none did.
+   */
+  filled?: Missing | null;
+  /**
+   * How many days they got, all stocks' together.
+   */
+  days: number;
+  /**
+   * The stocks BaoStock gave no answer about, for a fill later on; left out when there is none.
+   */
+  missing?: Missing | null;
+  /**
+   * The stocks BaoStock does not have the days of: no update asks for them again; left out when there is none.
+   */
+  absent?: Missing | null;
+  /**
+   * Requests to BaoStock, the login included.
+   */
+  requests: number;
+}
+/**
  * The stocks whose missing rows of a day an update filled in.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
@@ -4470,6 +4576,82 @@ export interface LeftFile {
   why: "same" | "not_copied" | "changed" | "half_written";
 }
 /**
+ * What is different now.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "RefetchResult".
+ */
+export interface RefetchResult {
+  status: "changed" | "same";
+  /**
+   * The outcome in Chinese.
+   */
+  text: string;
+  code: string;
+  /**
+   * null where the data has no name of it.
+   */
+  name: string | null;
+  /**
+   * The current version afterwards: the new one when changed.
+   */
+  data_version: number;
+  data_version_name: string;
+  days: RefetchDays;
+  /**
+   * Its adjustment factors are different.
+   */
+  factors: boolean;
+  /**
+   * The first and the last of the days that are different; null when none is.
+   */
+  first: string | null;
+  last: string | null;
+  /**
+   * The days that keep the row they had, for BaoStock gave none this time; left out when there is none.
+   */
+  kept?: KeptDays | null;
+  /**
+   * The factors are the ones it had, for BaoStock's lacked an event this time that the prices show.
+   */
+  factors_kept: boolean;
+  /**
+   * Requests to BaoStock, the login included.
+   */
+  requests: number;
+}
+/**
+ * On how many days the stock is different now.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "RefetchDays".
+ */
+export interface RefetchDays {
+  /**
+   * Open, high, low, close or previous close.
+   */
+  price: number;
+  /**
+   * Volume, amount or turnover rate.
+   */
+  volume: number;
+  /**
+   * Suspended or not, ST or not.
+   */
+  status: number;
+}
+/**
+ * The days BaoStock gave no row of this time.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "KeptDays".
+ */
+export interface KeptDays {
+  days: number;
+  first: string;
+  last: string;
+}
+/**
  * The version made from the user's files.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
@@ -4589,7 +4771,9 @@ export interface JobStartRequest {
     | "data_build"
     | "data_backfill"
     | "data_own_import"
-    | "data_extend";
+    | "data_extend"
+    | "data_fill"
+    | "data_refetch";
   /**
    * The request the operation takes (backtest: a BacktestRequest, runs_rerun: a RunRequest, data_update: {}); a null
    * data_version is pinned to the version current now, so a version committed while the job waits or runs changes
@@ -5588,6 +5772,19 @@ export interface RebuildRequest {
    * nothing is changed where another version is found (versions_changed). Null: nothing is changed.
    */
   version?: number | null;
+}
+/**
+ * Ask BaoStock for all days and the factors of one stock of the data again, whatever was downloaded before, and save
+ * what is different as a new version. No other stock changes.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "RefetchRequest".
+ */
+export interface RefetchRequest {
+  /**
+   * A stock of the data that the user did not import, such as 600000.SH.
+   */
+  code: string;
 }
 /**
  * A TDX name a formula cannot use, and the error code it gets.
@@ -6743,6 +6940,69 @@ export interface ShowRequest {
    */
   n?: number | null;
 }
+/**
+ * How far the way to BaoStock leads.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "SourceCheck".
+ */
+export interface SourceCheck {
+  /**
+   * Up to the first that fails, all four where BaoStock can be used; empty while a job is there.
+   */
+  steps: SourceStep[];
+  /**
+   * The job that runs or is the next to, because of which nothing was asked; null otherwise.
+   */
+  busy: JobInfo | null;
+}
+/**
+ * What came of a part of the way.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "SourceStep".
+ */
+export interface SourceStep {
+  /**
+   * A part of the way to BaoStock.
+   */
+  step: "name" | "port" | "login" | "request";
+  ok: boolean;
+  /**
+   * How long it took.
+   */
+  seconds: number;
+  /**
+   * What is wrong, BaoStock's own error code if it gave one, and a sentence on what the user does; null where ok.
+   */
+  kind:
+    | (
+        | "no_network"
+        | "no_connection"
+        | "no_answer"
+        | "garbled"
+        | "server_error"
+        | "blocked"
+        | "login_full"
+        | "login_refused"
+        | "outdated"
+        | "taken_over"
+        | "many_logins"
+        | "day_limit"
+        | "too_many_missing"
+        | "bad_request"
+      )
+    | null;
+  number: string | null;
+  hint: string | null;
+}
+/**
+ * Look whether BaoStock can be used from this computer.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "SourceCheckRequest".
+ */
+export interface SourceCheckRequest {}
 /**
  * Where values came from.
  *

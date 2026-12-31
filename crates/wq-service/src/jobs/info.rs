@@ -6,7 +6,13 @@ use crate::ops::labels;
 use crate::types::{Param, Params};
 
 /// The kinds that go on where they were stopped, when they are started again.
-const GO_ON: [&str; 4] = ["data_build", "data_backfill", "data_extend", "data_relocate"];
+const GO_ON: [&str; 5] = [
+    "data_build",
+    "data_backfill",
+    "data_extend",
+    "data_fill",
+    "data_relocate",
+];
 
 /// The JobInfo of job.
 pub fn job_info(job: &Job) -> JobInfo {

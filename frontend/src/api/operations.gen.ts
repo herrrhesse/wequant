@@ -34,6 +34,9 @@ export interface Operations {
   data_backfill: { request: M.BackfillRequest; result: M.BackfillResult };
   data_extend_estimate: { request: M.ExtendEstimateRequest; result: M.ExtendEstimate };
   data_extend: { request: M.ExtendRequest; result: M.ExtendResult };
+  data_fill_estimate: { request: M.FillEstimateRequest; result: M.FillEstimate };
+  data_fill: { request: M.FillRequest; result: M.FillResult };
+  data_refetch: { request: M.RefetchRequest; result: M.RefetchResult };
   data_own_check: { request: M.OwnRequest; result: M.OwnCheck };
   data_own_import: { request: M.OwnRequest; result: M.OwnImported };
   data_resolve_list: { request: M.ResolveListRequest; result: M.ResolvePage };
@@ -103,6 +106,7 @@ export interface Operations {
   runs_table_export: { request: M.RunTableRequest; result: M.RunTableWritten };
   runs_trades: { request: M.TradesRequest; result: M.TradesPage };
   backtest_sweep: { request: M.SweepRequest; result: M.SweepResult };
+  source_check: { request: M.SourceCheckRequest; result: M.SourceCheck };
 }
 
 export type Operation = keyof Operations;
@@ -140,6 +144,9 @@ export const ROUTES: Record<Operation, { method: string; path: string }> = {
   data_backfill: { method: "POST", path: "/api/data_backfill" },
   data_extend_estimate: { method: "POST", path: "/api/data_extend_estimate" },
   data_extend: { method: "POST", path: "/api/data_extend" },
+  data_fill_estimate: { method: "POST", path: "/api/data_fill_estimate" },
+  data_fill: { method: "POST", path: "/api/data_fill" },
+  data_refetch: { method: "POST", path: "/api/data_refetch" },
   data_own_check: { method: "POST", path: "/api/data_own_check" },
   data_own_import: { method: "POST", path: "/api/data_own_import" },
   data_resolve_list: { method: "POST", path: "/api/data_resolve_list" },
@@ -209,4 +216,5 @@ export const ROUTES: Record<Operation, { method: string; path: string }> = {
   runs_table_export: { method: "POST", path: "/api/runs_table_export" },
   runs_trades: { method: "POST", path: "/api/runs_trades" },
   backtest_sweep: { method: "POST", path: "/api/backtest_sweep" },
+  source_check: { method: "POST", path: "/api/source_check" },
 };

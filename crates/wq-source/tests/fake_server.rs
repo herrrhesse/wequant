@@ -10,7 +10,8 @@ use wq_source::fake::{Action, FakeServer, Fault, MESSAGE_ERROR, STOCKS, Syntheti
 use wq_source::protocol::{Cut, PAGE_ROWS, encode_request, msg_type, reply_body};
 use wq_source::query::HISTORY_FIELDS;
 use wq_source::{
-    Config, Connection, Error, FetchOptions, Ledger, Limits, NetworkKind, Pause, Query, RawCache, Session, Trouble,
+    Config, Connection, Error, FetchOptions, Ledger, Limits, NetworkKind, Part, Pause, Query, RawCache, Session,
+    Trouble, check,
 };
 
 fn session(server: &FakeServer) -> Session {
@@ -705,4 +706,62 @@ fn the_cache_answers_a_request_it_has() {
     std::fs::copy(cache.path(&later), cache.path(&other)).unwrap();
     assert!(matches!(cache.get(&other), Err(Error::Cache { .. })));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The parts of the way gone, and what is wrong with the last one.
+fn way(config: Config) -> (Vec<Part>, Option<Trouble>) {
+    let steps = check(config, "2026-01-05").unwrap();
+    let (last, before) = steps.split_last().unwrap();
+    assert!(before.iter().all(|step| step.error.is_none()), "{steps:?}");
+    let trouble = last.error.as_ref().map(|error| error.trouble().unwrap());
+    (steps.iter().map(|step| step.part).collect(), trouble)
+}
+
+#[test]
+fn the_way_to_baostock_is_gone_once_as_far_as_it_leads() {
+    let all = [Part::Name, Part::Port, Part::Login, Part::Request];
+    let days = "query_trade_dates";
+    for (method, action, parts, trouble, sent) in [
+        ("login", None, 4, None, 3),
+        (
+            "login",
+            Some(error("10001011", "黑名单用户")),
+            3,
+            Some(Trouble::Blocked),
+            1,
+        ),
+        ("login", Some(error("10001005", "")), 3, Some(Trouble::LoginFull), 1),
+        ("login", Some(Action::Close), 3, Some(Trouble::NoAnswer), 1),
+        (days, Some(error("10005001", "")), 4, Some(Trouble::ServerError), 3),
+        (days, Some(Action::CorruptZlib), 4, Some(Trouble::Garbled), 3),
+        (days, Some(Action::Kick), 4, Some(Trouble::TakenOver), 2),
+    ] {
+        let server = FakeServer::start();
+        if let Some(action) = action {
+            server.fault(Fault::new(method, action));
+        }
+        assert_eq!(way(server.config()), (all[..parts].to_vec(), trouble));
+        assert_eq!(
+            (server.requests().len(), server.connections()),
+            (sent, 1),
+            "{trouble:?}"
+        );
+    }
+}
+
+#[test]
+fn the_way_ends_where_no_one_takes_the_connection_and_where_no_login_may_be_sent() {
+    let closed = FakeServer::start().config(); // the server is gone by now
+    assert_eq!(way(closed), (vec![Part::Name, Part::Port], Some(Trouble::NoConnection)));
+    let server = FakeServer::start();
+    let config = Config {
+        limits: Limits {
+            requests: 0,
+            ..Limits::none()
+        },
+        ..server.config()
+    };
+    let to_login = vec![Part::Name, Part::Port, Part::Login];
+    assert_eq!(way(config), (to_login, Some(Trouble::DayLimit)));
+    assert_eq!(server.requests().len(), 0);
 }

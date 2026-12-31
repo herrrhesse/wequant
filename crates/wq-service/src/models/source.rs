@@ -1,8 +1,10 @@
-//! What a job says of BaoStock while it waits for it or once it stopped, and which stocks it did not get.
+//! What a job says of BaoStock while it waits for it or once it stopped, which stocks it did not get, and whether
+//! BaoStock can be used now.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use super::JobInfo;
 use crate::types::Date;
 
 /// What is wrong with BaoStock.
@@ -40,7 +42,7 @@ pub enum SourceKind {
     BadRequest,
 }
 
-/// Why a job waits for BaoStock, or stopped.
+/// Why a job waits for BaoStock, or stopped. For some seconds it waits at the stage it is at, longer at source_wait.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(transform = crate::schema::ordered::<Self>)]
@@ -48,12 +50,12 @@ pub struct SourceState {
     pub kind: SourceKind,
     /// BaoStock's own error code, such as 10001011; null when it gave none.
     pub number: Option<String>,
-    /// When it is tried next, while the job waits; when it may be tried again, for one that day_limit stopped; null
-    /// otherwise.
+    /// When it is tried next, while the job waits, or was tried again without an answer yet; when it may be tried
+    /// again, for one that day_limit stopped; null otherwise.
     pub next_at: Option<String>,
-    /// Until when the job goes on trying; null once it stopped.
+    /// Until when the job goes on trying; null before the stage source_wait, and once it stopped.
     pub until: Option<String>,
-    /// How often it waited so far.
+    /// How often in a row it failed so far.
     pub tries: i64,
     /// The stocks missing, for too_many_missing alone; kept says of how many.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -75,7 +77,7 @@ pub struct Kept {
     pub last_day: Option<Date>,
 }
 
-/// Stocks whose data BaoStock did not give, or not all of it. Each update asks for them again.
+/// Stocks, each with the days that are meant: those that are missing, or that came.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(transform = crate::schema::ordered::<Self>)]
@@ -86,7 +88,7 @@ pub struct Missing {
     pub count: i64,
 }
 
-/// A stock without the data of some days.
+/// A stock and its days.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(transform = crate::schema::ordered::<Self>)]
@@ -106,4 +108,50 @@ pub struct MissingStock {
 pub struct StoppedShort {
     pub source: SourceState,
     pub kept: Kept,
+}
+
+/// Look whether BaoStock can be used from this computer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct SourceCheckRequest {}
+
+/// How far the way to BaoStock leads.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct SourceCheck {
+    /// Up to the first that fails, all four where BaoStock can be used; empty while a job is there.
+    pub steps: Vec<SourceStep>,
+    /// The job that runs or is the next to, because of which nothing was asked; null otherwise.
+    pub busy: Option<JobInfo>,
+}
+
+/// A part of the way to BaoStock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+pub enum SourcePart {
+    // The server's name is looked up.
+    Name,
+    // It takes a connection.
+    Port,
+    Login,
+    // It answers a small request.
+    Request,
+}
+
+/// What came of a part of the way.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct SourceStep {
+    pub step: SourcePart,
+    pub ok: bool,
+    /// How long it took.
+    pub seconds: f64,
+    /// What is wrong, BaoStock's own error code if it gave one, and a sentence on what the user does; null where ok.
+    pub kind: Option<SourceKind>,
+    pub number: Option<String>,
+    pub hint: Option<String>,
 }

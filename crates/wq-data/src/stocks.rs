@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use serde_json::json;
-use wq_source::{Query, Table, Trouble};
+use wq_source::{Error, Query, Table, Trouble};
 use wq_store::date::{iso, parse_iso};
 
 use crate::downloads::Downloads;
@@ -58,7 +58,7 @@ impl<'a> Listed<'a> {
             .is_some_and(|row| !row[3].is_empty() && row[3] <= iso(day))
     }
 
-    fn name(&self, code: &str) -> Option<String> {
+    pub fn name(&self, code: &str) -> Option<String> {
         self.row(code).map(|row| row[1].clone()).filter(|name| !name.is_empty())
     }
 
@@ -136,6 +136,11 @@ impl Downloads {
                         if self.source.requests() > sent {
                             row.clear();
                         }
+                        continue;
+                    }
+                    Err(Failure::Source(error @ Error::TakenOver)) if self.watch.is_patient() => {
+                        self.rest(error)?;
+                        ahead.push_front(n);
                         continue;
                     }
                     Err(failure) if !failure.is_of_one_request() => return Err(failure),

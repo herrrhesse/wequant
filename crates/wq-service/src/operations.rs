@@ -118,6 +118,9 @@ operations! {
     data_backfill: BackfillRequest => BackfillResult = ops::backfill::data_backfill;
     data_extend_estimate: ExtendEstimateRequest => ExtendEstimate = ops::extend::data_extend_estimate;
     data_extend: ExtendRequest => ExtendResult = ops::extend::data_extend;
+    data_fill_estimate: FillEstimateRequest => FillEstimate = ops::fill::data_fill_estimate;
+    data_fill: FillRequest => FillResult = ops::fill::data_fill;
+    data_refetch: RefetchRequest => RefetchResult = ops::refetch::data_refetch;
     data_own_check: OwnRequest => OwnCheck = ops::own::data_own_check;
     data_own_import: OwnRequest => OwnImported = ops::own::data_own_import;
     data_resolve_list: ResolveListRequest => ResolvePage = ops::resolutions::data_resolve_list;
@@ -187,6 +190,7 @@ operations! {
     runs_table_export: RunTableRequest => RunTableWritten = ops::runs::runs_table_export;
     runs_trades: TradesRequest => TradesPage = ops::runs::runs_trades;
     backtest_sweep: SweepRequest => SweepResult = ops::backtest::backtest_sweep;
+    source_check: SourceCheckRequest => SourceCheck = ops::source_check::source_check;
 }
 
 /// Every operation of the contract, the App's own included, by name, with whether the Rust version computes it.

@@ -83,13 +83,10 @@ impl Trouble {
             | Trouble::NoAnswer
             | Trouble::Garbled
             | Trouble::ServerError => Again::Soon,
-            Trouble::LoginFull | Trouble::ManyLogins => Again::Later,
-            Trouble::Blocked
-            | Trouble::LoginRefused
-            | Trouble::Outdated
-            | Trouble::TakenOver
-            | Trouble::DayLimit
-            | Trouble::BadRequest => Again::Never,
+            Trouble::LoginFull | Trouble::ManyLogins | Trouble::TakenOver => Again::Later,
+            Trouble::Blocked | Trouble::LoginRefused | Trouble::Outdated | Trouble::DayLimit | Trouble::BadRequest => {
+                Again::Never
+            }
         }
     }
 

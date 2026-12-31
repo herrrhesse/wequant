@@ -248,6 +248,54 @@ fn events(rows: &[(i32, f64)], bar_dates: &[i32]) -> Vec<Event> {
         .collect()
 }
 
+/// What a factor table of today lacks of the version's events.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Loss {
+    Nothing,
+    /// Events that never were, by the bars: the previous close is the close of the bar before.
+    Disproved,
+    /// An event the bars do not disprove, or the table cannot be used.
+    Unexplained,
+}
+
+/// A bar of a stock.
+pub struct Traded {
+    pub day: i32,
+    pub close: i32,
+    /// The previous close, where the source gave it.
+    pub preclose: Option<i32>,
+}
+
+/// What a code's table lacks of old, the version's rows of it.
+pub fn loss(code: &str, old: &[(i32, f64)], table: &Table, bars: &[Traded]) -> Loss {
+    let (own, daily) = (BTreeMap::from([(code.to_string(), table.clone())]), BTreeMap::new());
+    let published = published(
+        code,
+        Published {
+            own: &own,
+            daily: &daily,
+        },
+    );
+    let (Ok(rows), Some(first)) = (published, bars.first()) else {
+        return Loss::Unexplained;
+    };
+    let dates: Vec<i32> = bars.iter().map(|bar| bar.day).collect();
+    let new = events(&normalized(&rows, first.day), &dates);
+    let old = events(old, &dates);
+    let mut lost = old.iter().filter(|e| !new.iter().any(|n| n.day == e.day)).peekable();
+    if lost.peek().is_none() {
+        return Loss::Nothing;
+    }
+    let is_disproved = |e: &Event| {
+        let at = dates.partition_point(|&day| day < e.day);
+        at > 0 && bars[at].preclose == Some(bars[at - 1].close)
+    };
+    match lost.all(is_disproved) {
+        true => Loss::Disproved,
+        false => Loss::Unexplained,
+    }
+}
+
 /// event_unconfirmed for the version's events BaoStock lacks, event_added for BaoStock's new ones, step_mismatch
 /// where both have one and the steps part by more than STEP_RTOL.
 fn audit(code: &str, new: &[Event], old: &[Event], source: &str) -> Vec<Issue> {

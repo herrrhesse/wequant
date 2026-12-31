@@ -119,7 +119,7 @@ fn of_day(FilledDay { date, codes }: &FilledDay) -> String {
 }
 
 /// The first stocks, with how many there are where that is not all.
-fn some_of(codes: &[&str]) -> String {
+pub(super) fn some_of(codes: &[&str]) -> String {
     let named = codes[..codes.len().min(NAMED)].join("、");
     match codes.len() {
         ..=NAMED => named,

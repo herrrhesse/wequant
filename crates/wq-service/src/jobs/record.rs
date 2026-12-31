@@ -22,7 +22,7 @@ use crate::types::{Exit, Param, Params};
 /// How many finished jobs are kept; the oldest go first.
 pub(super) const KEPT: usize = 50;
 /// The kinds that give way, with what they do in the sentence of the stage giving_way.
-const GIVE_WAY: [(&str, &str); 2] = [("data_backfill", "补"), ("data_extend", "扩大")];
+const GIVE_WAY: [(&str, &str); 3] = [("data_backfill", "补"), ("data_extend", "扩大"), ("data_fill", "补")];
 /// The kinds they give way to: each takes minutes at most, and history hours.
 const GO_FIRST: [(&str, &str); 4] = [
     ("data_update", "更新到今天"),
@@ -30,8 +30,8 @@ const GO_FIRST: [(&str, &str); 4] = [
     ("backtest_sweep", "试几组参数"),
     ("runs_rerun", "重新回测"),
 ];
-/// The kind that gives way as history does while it waits for BaoStock, and to these: they need nothing from there.
-const UPDATE: (&str, &str) = ("data_update", "更新");
+/// The kinds that give way as history does while they wait for BaoStock, and to what: that needs nothing from there.
+const WAIT: [(&str, &str); 2] = [("data_update", "更新"), ("data_refetch", "重新下载")];
 const WITHOUT_SOURCE: [&str; 3] = ["backtest", "backtest_sweep", "runs_rerun"];
 /// How often, and how long apart, the lock is tried.
 const TRIES: usize = 10;
@@ -108,16 +108,17 @@ impl Job {
 
     /// Stops for a job of kind first to go first.
     pub fn gives_way(&mut self, first: &str) {
-        let what = said(&GIVE_WAY, &self.kind).or_else(|| said(&[UPDATE], &self.kind));
+        let what = said(&GIVE_WAY, &self.kind).or_else(|| said(&WAIT, &self.kind));
         let words = [("first", said(&GO_FIRST, first)), ("what", what)];
         let params = words.map(|(name, word)| (name.to_string(), word.map(Param::from)));
         self.at("giving_way", self.fraction, params.into());
     }
 
-    /// Whether it lets a job of another kind go first; an update only while it waits for BaoStock.
+    /// Whether it lets a job of another kind go first; an update or one stock's download only while it waits for
+    /// BaoStock.
     pub fn lets_pass(&self, kind: &str, waits: bool) -> bool {
         self.adds_history() && said(&GO_FIRST, kind).is_some()
-            || waits && self.kind == UPDATE.0 && WITHOUT_SOURCE.contains(&kind)
+            || waits && said(&WAIT, &self.kind).is_some() && WITHOUT_SOURCE.contains(&kind)
     }
 
     /// Reaches a stage (a code of labels.job_stages), fraction of the whole done.

@@ -395,6 +395,44 @@ fn plan() -> BuildPlan {
     }
 }
 
+/// The calendar fails once and is answered, a stock's days fail once and are not answered in time: the page shows the
+/// second failure alone, at the stage the build is at.
+#[test]
+fn a_build_that_asks_again_after_a_failure_shows_it_until_it_is_answered() {
+    let setup = Setup::new("build-short-retry");
+    let days = |action| Fault::new(BARS, action).with_field("sh.600000");
+    for fault in [
+        Fault::new("query_trade_dates", Action::Close),
+        days(Action::Close),
+        days(Action::Stall),
+    ] {
+        setup.server.fault(fault);
+    }
+    let id = setup.start(listed(&["600000.SH"]));
+    let asked = || {
+        setup
+            .server
+            .requests()
+            .iter()
+            .filter(|request| request.fields.iter().any(|field| field == "sh.600000"))
+            .count()
+    };
+    waited(|| asked() == 2);
+    let job = setup.ask("jobs_show", id.clone());
+    assert_eq!(
+        (&job["state"], &job["stage"]),
+        (&json!("running"), &json!("build_stocks"))
+    );
+    let source = &job["source"];
+    assert_eq!(
+        (&source["kind"], &source["tries"], &source["until"]),
+        (&json!("no_answer"), &json!(1), &Value::Null)
+    );
+    assert!(source["next_at"].is_string());
+    setup.ask("jobs_cancel", id.clone());
+    setup.hurried(&id);
+}
+
 /// The connection breaks at a stock's days, and five logins after that: so many as a job tries before it waits.
 fn down_at(server: &FakeServer, stock: &str) {
     server.fault(Fault::new(BARS, Action::Close).with_field(stock));
@@ -441,7 +479,7 @@ fn a_build_that_baostock_blocks_ends_and_says_so_with_its_code() {
     let job = setup.ask("jobs_show", id);
     assert_eq!(job["state"], "failed", "{job}");
     assert_eq!(job["error"]["detail"][0]["code"], "source_blocked");
-    let source = json!({"kind": "blocked", "number": "10001011", "next_at": null, "until": null, "tries": 0});
+    let source = json!({"kind": "blocked", "number": "10001011", "next_at": null, "until": null, "tries": 1});
     assert_eq!(job["source"], source);
     assert_eq!((&job["kept"]["stocks"], &job["kept"]["of"]), (&json!(1), &json!(2)));
     let last = setup.server.requests().pop().unwrap();

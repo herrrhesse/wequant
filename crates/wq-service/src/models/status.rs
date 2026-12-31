@@ -67,10 +67,15 @@ pub struct DataStatus {
     pub home: String,
     /// The stocks the version holds bars for, in layers by first day, and the strategy scopes they cover (S2.11).
     pub scope: ScopeStatus,
-    /// The stocks whose data is not all there; left out when it is.
+    /// The stocks whose data is not all there, which each update asks for again; left out when it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-optional" = true))]
     pub missing: Option<Missing>,
+    /// The stocks of which BaoStock does not have some days either, as data_fill found: no update asks for them; left
+    /// out when there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub absent: Option<Missing>,
 }
 
 /// A kept version whose record does not read (the App's own model).

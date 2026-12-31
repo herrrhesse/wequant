@@ -33,7 +33,14 @@ const SAVED: [&str; 5] = ["strategies", "pools", "overrides", "settings.json", R
 /// Of [`SAVED`], what may be gigabytes: it is copied with the data, and while nothing is saved only what came since.
 const LARGE: [&str; 1] = [RUNS];
 /// Beside [`DATA_DIRS`] and [`SAVED`], what WeQuant writes.
-const WRITTEN: [&str; 5] = [VERSIONS, "checks", "raw", "build.json", "trading_days.json"];
+const WRITTEN: [&str; 6] = [
+    VERSIONS,
+    "checks",
+    "raw",
+    "build.json",
+    "trading_days.json",
+    "absent_rows.json",
+];
 /// What a data directory has that is written with the lock, the most telling first: what is saved without it can be at
 /// a place that the data has left.
 const TELLING: [&str; 7] = [MANIFEST, VERSIONS, "build.json", "axis", "grid", "meta", "issues"];

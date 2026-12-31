@@ -115,11 +115,14 @@ fn own_files_are_checked_imported_used_and_brought_up_to_date() {
     let index = json!({"scope": {"all": false, "indexes": ["000300.SH"], "stocks": []}});
     for (operation, request) in [
         ("data_backfill", json!({"oldest": 2020})),
+        ("data_fill", json!({})),
         ("data_extend", index.clone()),
         ("data_extend_estimate", index),
     ] {
         assert_eq!(detail(&setup.ask(operation, request)).0, "own_data", "{operation}");
     }
+    let again = setup.ask("data_refetch", json!({"code": "600000.SH"}));
+    assert_eq!(detail(&again).0, "own_stock");
     assert_eq!(setup.server.connections(), 0);
 
     let before = closes(&setup, "600000.SH", "2025-12-01");

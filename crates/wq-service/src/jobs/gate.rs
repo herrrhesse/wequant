@@ -37,14 +37,16 @@ const CHANGES: [&str; 4] = [
     "data_use_home",
     "jobs_start",
 ];
-/// What opens nothing in the data root: a page follows the job with it, and cancels it. And what changes the place.
-const FREE: [&str; 6] = [
+/// What opens nothing in the data root: a page follows the job with it, and cancels it. And what changes the place, or
+/// is about BaoStock alone.
+const FREE: [&str; 7] = [
     "jobs_list",
     "jobs_show",
     "jobs_cancel",
     "jobs_try_now",
     "jobs_result",
     "data_relocate",
+    "source_check",
 ];
 
 /// Whether the operation called name saves in the data root without its write lock.
@@ -187,16 +189,18 @@ mod tests {
     }
 
     /// What saves with the write lock, which nobody gets while the data goes to its new place.
-    const WITH_THE_LOCK: [&str; 5] = [
+    const WITH_THE_LOCK: [&str; 7] = [
         "data_update",
         "data_build",
         "data_backfill",
         "data_extend",
+        "data_fill",
+        "data_refetch",
         "data_own_import",
     ];
     /// What saves nothing in the data root, or a new file no copy goes over (strategy_export, runs_export,
     /// runs_table_export).
-    const READS: [&str; 58] = [
+    const READS: [&str; 59] = [
         "data_own_check",
         "data_status",
         "data_calendar",
@@ -209,6 +213,7 @@ mod tests {
         "setup_save",
         "data_build_estimate",
         "data_extend_estimate",
+        "data_fill_estimate",
         "data_resolve_list",
         "expr_check",
         "expr_eval",

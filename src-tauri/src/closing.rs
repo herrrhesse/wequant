@@ -30,7 +30,7 @@ const STOPPING: &str = "WeQuant 正在停下后台任务…";
 const SETTLE_MAX: Duration = Duration::from_secs(5);
 
 /// The kinds of job that keep what they downloaded; data_relocate keeps what it copied, and the others start again.
-const PAUSED: [&str; 3] = ["data_build", "data_backfill", "data_extend"];
+const PAUSED: [&str; 4] = ["data_build", "data_backfill", "data_extend", "data_fill"];
 /// What closing does to the jobs of each sort, and what comes of it.
 const SAID: [(&str, &str); 3] = [
     ("暂停", "已经下载的部分保留，下次打开后可以继续"),

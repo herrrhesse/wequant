@@ -9,7 +9,9 @@
 //! Every stock with a row brings its whole factor table. wequant reads it only for stocks the data has no factors of,
 //! and so loses the events of the days added to the others.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+mod again;
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::path::Path;
 
@@ -27,14 +29,18 @@ use crate::derive::overrides::Loaded;
 use super::error::{Result, Stop};
 use super::factors::{Around, Published};
 use super::grid::{Grids, Onto, Pieces, Place};
+use super::late::SUSPENDED;
 use super::members::Span;
 use super::own::first_bars;
 use super::scope::{Wanted, due, owed};
+use super::snapshot::Row;
 use super::{
     Base, Merged, Plan, Written, before_first_bar, check_fields, clear_early, conclude, layers_of, lists, spans,
     stored_factors,
 };
 use super::{detect, factors, history, indexes, issues, joining, members, names, preclose, securities};
+
+pub use again::Changes;
 
 /// The raw answers over some days besides the stocks' histories and factors, as wq-source gives them.
 #[derive(Debug, Clone, Default)]
@@ -54,7 +60,10 @@ enum Kind {
     First,
     Earlier,
     Joined,
-    Recovered,
+    /// Rows the version lacks, and those alone.
+    Filled,
+    /// All rows of one stock, asked for again.
+    Again,
     /// More stocks, of a scope the user gave this name.
     Widened(String),
 }
@@ -74,6 +83,10 @@ pub struct Histories<'a> {
     days: Vec<i32>,
     own: usize,
     stocks: Vec<Wanted>,
+    /// Of each stock the only days whose rows are put into the version; None: of all.
+    only: Option<Vec<Vec<i32>>>,
+    /// The cells put, by day and stock, where only is some.
+    put: HashSet<(usize, usize)>,
     column: HashMap<String, usize>,
     stock_basic: Option<Table>,
     index_bars: BTreeMap<String, Table>,
@@ -102,6 +115,13 @@ impl Places {
     /// The version's cell of one of the merge's.
     fn of(&self, (day, at): (usize, usize)) -> Option<(usize, usize)> {
         self.rows[day].zip(self.cols[at])
+    }
+
+    /// The version's rows from the first it has of some of the merge's days to the last.
+    fn rows_of(&self, days: Range<usize>) -> Option<Range<usize>> {
+        let mut rows = self.rows[days].iter().flatten().copied();
+        let first = rows.next()?;
+        Some(first..rows.next_back().unwrap_or(first) + 1)
     }
 }
 
@@ -191,23 +211,30 @@ impl<'a> Histories<'a> {
         Ok(Some(new))
     }
 
-    /// The days before their first bar that stocks owe which BaoStock gave no whole answer of ([`lacking`]
-    /// (super::lacking)): asked for again, as they were not there before. None when it owes none of those.
-    pub fn recovering(
-        store: &'a Store,
-        codes: &HashSet<&str>,
+    /// Days that stocks have no row of in the version, each in order: their rows go there once they are fed, and no
+    /// other cell is touched, whatever BaoStock says of it now.
+    pub fn filling(store: &'a Store, gaps: Vec<(String, Vec<i32>)>, basic: (Table, &str)) -> Result<Histories<'a>> {
+        Histories::putting((Kind::Filled, store), gaps, basic)
+    }
+
+    /// Of some stocks the days whose rows go into the version, once they are fed.
+    fn putting(
+        (kind, store): (Kind, &'a Store),
+        gaps: Vec<(String, Vec<i32>)>,
         (stock_basic, client): (Table, &str),
-    ) -> Result<Option<Histories<'a>>> {
+    ) -> Result<Histories<'a>> {
         check_fields(Some(&stock_basic), &BTreeMap::new(), std::iter::empty())?;
         let days = store.calendar().to_vec();
-        let mut new = Histories::new((Kind::Recovered, Some(store)), store.root(), client, days)?;
-        let last = new.days[new.days.len() - 1];
-        let now = due(&layers_of(store)?, last, &stock_basic, &members::stored(store)?);
-        let before = now.iter().filter(|(code, _)| !codes.contains(code.as_str()));
-        let before = before.map(|(code, &since)| (code.clone(), since)).collect();
-        new.feed((&before, &now), &stock_basic)?;
+        let mut new = Histories::new((kind, Some(store)), store.root(), client, days)?;
+        let wanted = |(code, days): &(String, Vec<i32>)| Wanted {
+            code: code.clone(),
+            first: days[0],
+            last: days[days.len() - 1],
+        };
+        new.of(gaps.iter().map(wanted).collect());
+        new.only = Some(gaps.into_iter().map(|(_, days)| days).collect());
         new.stock_basic = Some(stock_basic);
-        Ok((!new.stocks.is_empty()).then_some(new))
+        Ok(new)
     }
 
     /// Without a stock yet; the version's days follow days, the merge's own.
@@ -237,6 +264,8 @@ impl<'a> Histories<'a> {
             days,
             own,
             stocks: Vec::new(),
+            only: None,
+            put: HashSet::new(),
             column: HashMap::new(),
             stock_basic: None,
             index_bars: BTreeMap::new(),
@@ -282,7 +311,13 @@ impl<'a> Histories<'a> {
     /// Set the stocks to feed: those owed since an earlier day now than before.
     fn feed(&mut self, owe: (&HashMap<String, i32>, &HashMap<String, i32>), basic: &Table) -> Result<()> {
         let bars = self.store.map(first_bars).transpose()?.unwrap_or_default();
-        self.stocks = owed(owe, |code| bars.get(code).copied(), &self.days, basic);
+        self.of(owed(owe, |code| bars.get(code).copied(), &self.days, basic));
+        Ok(())
+    }
+
+    /// Set the stocks to feed.
+    fn of(&mut self, stocks: Vec<Wanted>) {
+        self.stocks = stocks;
         self.column = self
             .stocks
             .iter()
@@ -296,7 +331,6 @@ impl<'a> Histories<'a> {
             cells += self.window(at).len();
         }
         self.cells = Grids::empty(cells, 1);
-        Ok(())
     }
 
     /// The trading days the merge is about, in order.
@@ -319,17 +353,25 @@ impl<'a> Histories<'a> {
         let at = *self.column.get(code).expect("a stock to feed");
         let (days, start) = (self.window(at), self.starts[at]);
         let from = days.start;
-        let found = history::read(code, &self.days[days], table, &self.source)?;
-        self.record.extend(found.issues);
-        if found.days.is_empty() {
-            return Ok(());
+        let mut found = history::read(code, &self.days[days], table, &self.source)?;
+        let puts = self.puts(at, from, &found.days);
+        if let Some(puts) = &puts {
+            let put: HashSet<String> = puts.iter().map(|&day| iso(self.days[day])).collect();
+            found.issues.retain(|issue| put.contains(&issue.date));
         }
+        self.record.extend(found.issues);
         let mut prior = None;
         for (row, r) in found.days {
-            self.given[from + row] = true;
+            let is_put = puts.as_ref().is_none_or(|puts| puts.contains(&(from + row)));
+            self.given[from + row] |= is_put;
+            self.fed[at] |= is_put;
             let Some(r) = r else { continue };
             if r.dropped {
                 self.dropped.insert((from + row, at));
+            }
+            if !is_put {
+                prior = r.bar.map(|bar| (bar.volume, bar.amount)).or(prior);
+                continue;
             }
             if let Some(status) = r.status {
                 self.cells.put_status(start + row, 0, status);
@@ -345,8 +387,62 @@ impl<'a> Histories<'a> {
             self.record.extend(detect::flag(&merged, prior, &self.source));
             prior = Some((bar.volume, bar.amount));
         }
-        self.fed[at] = true;
+        self.put.extend(puts.into_iter().flatten().map(|day| (day, at)));
         Ok(())
+    }
+
+    /// The days of a stock's rows that go into the version, where not all do: those asked for whose row is of use, a
+    /// bar or a suspension. The first day of the rows is the merge's from-th.
+    fn puts(&self, at: usize, from: usize, rows: &[(usize, Option<Row>)]) -> Option<BTreeSet<usize>> {
+        let only = &self.only.as_ref()?[at];
+        let is_of_use = |row: &Row| row.bar.is_some() || row.status.is_some_and(|s| s.tradestatus == SUSPENDED);
+        let rows = rows.iter().filter(|(_, row)| row.as_ref().is_some_and(is_of_use));
+        let days = rows.map(|(row, _)| from + row);
+        Some(
+            days.filter(|&day| only.binary_search(&self.days[day]).is_ok())
+                .collect(),
+        )
+    }
+
+    /// The days so far that get their row in the version, by stock: none before its first bar, where a suspension is
+    /// recorded as an issue.
+    pub fn filled(&self) -> Result<BTreeMap<String, Vec<i32>>> {
+        let bars = self.store.map(first_bars).transpose()?.unwrap_or_default();
+        let mut filled = BTreeMap::new();
+        for (at, stock) in self.stocks.iter().enumerate() {
+            let start = self.window(at).start;
+            let is_bar = |day: &usize| self.cells.bar(self.starts[at] + day - start, 0);
+            let put: Vec<usize> = self.runs(at).into_iter().flatten().collect();
+            let new = put.iter().copied().find(is_bar).map(|day| self.days[day]);
+            let Some(first) = new.into_iter().chain(bars.get(&stock.code).copied()).min() else {
+                continue;
+            };
+            let days: Vec<i32> = put
+                .iter()
+                .map(|&day| self.days[day])
+                .filter(|&day| day >= first)
+                .collect();
+            if !days.is_empty() {
+                filled.insert(stock.code.clone(), days);
+            }
+        }
+        Ok(filled)
+    }
+
+    /// The runs of a stock's days whose cells go into the version: its window, or what was put of it.
+    fn runs(&self, at: usize) -> Vec<Range<usize>> {
+        let window = self.window(at);
+        if self.only.is_none() {
+            return vec![window];
+        }
+        let mut runs: Vec<Range<usize>> = Vec::new();
+        for day in window.filter(|&day| self.put.contains(&(day, at))) {
+            match runs.last_mut() {
+                Some(run) if run.end == day => run.end += 1,
+                _ => runs.push(day..day + 1),
+            }
+        }
+        runs
     }
 
     /// Where a stock's days are among the merge's.
@@ -406,14 +502,24 @@ impl<'a> Histories<'a> {
         record.extend(found);
         let members = self.members(&own)?;
 
-        let after = renewed(&mut grids, &bar_rows, &ranges);
+        let runs = self.with_rows().filter_map(|at| {
+            let runs = self.runs(at).into_iter().filter_map(|run| places.rows_of(run));
+            Some((places.cols[at]?, runs.collect()))
+        });
+        let after = renewed(&mut grids, &bar_rows, runs);
         let wanted = |row, col: usize| ranges[col].contains(&row) || after.contains(&(row, col));
         let listed = vec![Vec::new(); axis.len()];
         preclose::derive(&mut grids, &wanted, &bar_rows, &factors, &listed, &calendar);
 
-        let mut about = (self.kind.reason(&own, codes.len(), self.days()), self.meta(&own));
+        let given = self.given[..self.own].iter().filter(|given| **given).count();
+        let reason = self.kind.reason(&own, (&codes, given), self.days());
+        let mut about = (reason, self.meta(&own));
         let scope = self.scope(&own);
-        if let Some(since) = self.store.and_then(|store| joining::joining_since(store.doc()))
+        let since = self.store.and_then(|store| joining::joining_since(store.doc()));
+        if matches!(self.kind, Kind::Filled | Kind::Again) {
+            joining::carry(&mut about.1, since);
+        }
+        if let Some(since) = since
             && let Some(layers) = &self.layers
         {
             let held = joining::Held {
@@ -428,7 +534,7 @@ impl<'a> Histories<'a> {
         }
         let mut base = self.store.map(Base::of).transpose()?.unwrap_or_else(Base::none);
         base.issues
-            .retain(|i| !put_back(i, &grids, &calendar, &column) && !self.gone.contains(i));
+            .retain(|i| !put_back(i, &grids, &calendar, &column) && !self.gone.contains(i) && !self.is_replaced(i));
         let written = Written {
             rows: &(0..calendar.len()).collect::<Vec<_>>(),
             ranges: Some(&ranges),
@@ -464,9 +570,8 @@ impl<'a> Histories<'a> {
     fn ranges(&self, places: &Places, cols: usize) -> Vec<Range<usize>> {
         let mut ranges = vec![0..0; cols];
         for at in self.with_rows() {
-            let mut rows = places.rows[self.window(at)].iter().flatten().copied();
-            if let (Some(col), Some(first)) = (places.cols[at], rows.next()) {
-                ranges[col] = first..rows.next_back().unwrap_or(first) + 1;
+            if let (Some(col), Some(rows)) = (places.cols[at], places.rows_of(self.window(at))) {
+                ranges[col] = rows;
             }
         }
         ranges
@@ -474,15 +579,18 @@ impl<'a> Histories<'a> {
 
     /// The version's grids with the cells fed.
     fn grids(&mut self, places: &Places, calendar: &[i32], cols: usize) -> Result<Grids> {
-        let place = |at: usize| {
-            Some(Place {
-                col: places.cols[at]?,
-                days: self.window(at),
-                cells: self.cells_of(at),
-            })
-        };
+        let mut stocks = Vec::new();
+        for at in self.with_rows() {
+            let (first, start) = (self.window(at).start, self.starts[at]);
+            let Some(col) = places.cols[at] else { continue };
+            stocks.extend(self.runs(at).into_iter().map(|days| Place {
+                col,
+                cells: start + days.start - first..start + days.end - first,
+                days,
+            }));
+        }
         let pieces = Pieces {
-            places: self.with_rows().filter_map(place).collect(),
+            places: stocks,
             days: &places.rows,
             cells: std::mem::replace(&mut self.cells, Grids::empty(0, 1)),
         };
@@ -606,9 +714,10 @@ impl<'a> Histories<'a> {
 }
 
 impl Kind {
-    /// Why the version is made, as wequant gives it: own are the merge's days with a row, of the ones asked for, and
-    /// stocks how many have one.
-    fn reason(&self, own: &[i32], stocks: usize, asked: &[i32]) -> Reason {
+    /// Why the version is made, as wequant gives it: own are the merge's days from the first with a row to the last, of
+    /// the ones asked for; these stocks have one, on so many days.
+    fn reason(&self, own: &[i32], (codes, given): (&[String], usize), asked: &[i32]) -> Reason {
+        let stocks = codes.len();
         let years = |days: &[i32]| (year_of(days[0]), year_of(days[days.len() - 1]));
         let (code, params) = match self {
             Kind::First => ("first_build", json!({ "days": own.len() })),
@@ -618,7 +727,8 @@ impl Kind {
                 ("history_backfill", params)
             }
             Kind::Joined => ("members_joined", json!({ "count": stocks })),
-            Kind::Recovered => ("late_rows", json!({ "count": stocks, "days": own.len() })),
+            Kind::Filled => ("late_rows", json!({ "count": stocks, "days": given })),
+            Kind::Again => ("stock_again", json!({ "code": codes[0] })),
             Kind::Widened(name) => {
                 let ((first, last), days) = (years(asked), if stocks == 0 { 0 } else { asked.len() });
                 let params = json!({ "name": name, "first_year": first, "last_year": last, "days": days });
@@ -632,12 +742,17 @@ impl Kind {
     }
 }
 
-/// Each stock's first bar after its merged rows, which no stored one comes before, where its preclose was derived or
-/// missing: cleared to be derived again, now that the bar before it is known.
-fn renewed(grids: &mut Grids, bar_rows: &[Vec<usize>], ranges: &[Range<usize>]) -> HashSet<(usize, usize)> {
+/// The first bar after each run of merged rows, by column, where its preclose was derived or missing: cleared to be
+/// derived again, now that the bar before it is known.
+fn renewed(
+    grids: &mut Grids,
+    bar_rows: &[Vec<usize>],
+    runs: impl Iterator<Item = (usize, Vec<Range<usize>>)>,
+) -> HashSet<(usize, usize)> {
     let mut after = HashSet::new();
-    for (col, (bars, range)) in bar_rows.iter().zip(ranges).enumerate() {
-        let at = bars.partition_point(|&row| row < range.end);
+    for (col, run) in runs.flat_map(|(col, runs)| runs.into_iter().map(move |run| (col, run))) {
+        let bars = &bar_rows[col];
+        let at = bars.partition_point(|&row| row < run.end);
         let Some(&row) = bars.get(at).filter(|_| at > 0) else {
             continue;
         };

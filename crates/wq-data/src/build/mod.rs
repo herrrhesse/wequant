@@ -211,6 +211,14 @@ impl Watch for After {
         false
     }
 
+    fn failed(&self, error: &wq_source::Error, again: Option<Duration>) {
+        self.watch.failed(error, again);
+    }
+
+    fn answered(&self) {
+        self.watch.answered();
+    }
+
     fn note(&self, line: &str) {
         self.watch.note(line);
     }

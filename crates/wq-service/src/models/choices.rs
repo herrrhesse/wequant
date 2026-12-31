@@ -810,6 +810,8 @@ pub enum JobKind {
     DataBackfill,
     DataOwnImport,
     DataExtend,
+    DataFill,
+    DataRefetch,
 }
 
 impl JobKind {
@@ -825,6 +827,8 @@ impl JobKind {
             JobKind::DataBackfill => "data_backfill",
             JobKind::DataOwnImport => "data_own_import",
             JobKind::DataExtend => "data_extend",
+            JobKind::DataFill => "data_fill",
+            JobKind::DataRefetch => "data_refetch",
         }
     }
 }
@@ -1415,6 +1419,28 @@ impl StrategyMode {
             StrategyMode::Code => "code",
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+pub enum FillStatus {
+    // some days came
+    Filled,
+    // nothing was missing
+    Whole,
+    // days are missing, and none of them came
+    NothingCame,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+pub enum RefetchStatus {
+    // something is different, and saved as a new version
+    Changed,
+    // BaoStock gives what the data has, or less
+    Same,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
