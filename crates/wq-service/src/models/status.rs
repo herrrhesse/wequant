@@ -36,6 +36,8 @@ pub struct DataStatus {
     pub version_in_use: i64,
     /// A version other than the current one is in use; data_use_version with null goes back.
     pub using_old_version: bool,
+    /// The updates WeQuant starts by itself: whether one is to start now.
+    pub auto_update: AutoUpdate,
     /// The first trading day after the current version's last, by BaoStock's calendar in the raw layer; null without
     /// that calendar or a day after it.
     pub next_trading_day: Option<Date>,
@@ -86,6 +88,55 @@ pub struct UnreadableDataVersion {
     pub id: i64,
     /// What it means, in one Chinese sentence for the user.
     pub hint: String,
+}
+
+/// The updates WeQuant starts by itself (settings_update's auto_update has them on).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct AutoUpdate {
+    pub on: bool,
+    /// One is to start now: jobs_start with auto, which looks again.
+    pub start: bool,
+    /// Why none starts, though they are on; left out while nothing is in the way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub rests: Option<AutoUpdateRests>,
+}
+
+/// Why no update starts by itself, and until when, where that is known.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = crate::schema::ordered::<Self>)]
+pub struct AutoUpdateRests {
+    pub why: RestsWhy,
+    /// How BaoStock turned WeQuant away, for source alone, with BaoStock's own number where it gave one.
+    pub kind: Option<SourceKind>,
+    pub number: Option<String>,
+    pub next_at: Option<String>,
+}
+
+/// What keeps an update from starting by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+pub enum RestsWhy {
+    // BaoStock turned WeQuant away: until next_at, or a download the user started or source_check goes well.
+    Source,
+    // BaoStock had not published the last day yet.
+    NotPublished,
+    // The user cancelled the update of these days.
+    Cancelled,
+    // The update of these days ended without all of them.
+    Unfinished,
+    // So many were started today that no other is.
+    Often,
+    // The user went back to an older version.
+    RolledBack,
+    // A version does not read.
+    Damaged,
+    // Another job asks BaoStock and does not give way.
+    Busy,
 }
 
 /// One version the store keeps.

@@ -398,7 +398,7 @@ fn a_job_can_be_cancelled_until_it_writes_a_version_or_is_to_stop() {
     }));
     let (_base, app) = fresh("jobs-cancellable");
     let waits = start(&app, "data_build");
-    let writes = queue(&app).submit(&COMMITS, Object::new(), app.clone(), "cancellable".into());
+    let writes = queue(&app).submit(&COMMITS, Object::new(), app.clone(), "cancellable".into(), None);
     let writes = writes.unwrap().id;
     assert_eq!(at(&app, waits, "build_stocks")["cancellable"], json!(true));
     assert_eq!(cancel(&app, waits)["cancellable"], json!(false));
@@ -493,7 +493,7 @@ fn a_job_that_is_to_stop_writes_no_version() {
     let (sender, receiver) = mpsc::channel();
     *STARTED.lock().unwrap() = Some(sender);
     let job = queue(&app)
-        .submit(&LATE, Object::new(), app.clone(), "data".into())
+        .submit(&LATE, Object::new(), app.clone(), "data".into(), None)
         .unwrap();
     cancel_running(&app, job.id);
     assert_eq!(receiver.recv_timeout(Duration::from_secs(10)), Ok(true));
@@ -530,7 +530,7 @@ fn left_running(base: &Path, id: i64) {
         state: JobState::Running,
         position: None,
         ..queue(&app)
-            .first_record(&Live::default(), "data_build", "data".into(), Object::new())
+            .first_record(&Live::default(), "data_build", "data".into(), Object::new(), false)
             .unwrap()
     };
     fs::write(
@@ -868,6 +868,21 @@ fn closing_waits_for_the_operation_that_has_the_queue_and_that_hears_it() {
     }
 }
 
+#[test]
+fn an_update_that_starts_by_itself_waits_for_a_build_and_not_for_history_or_a_backtest() {
+    let (_base, app) = fresh("jobs-ahead");
+    let ahead = || queue(&app).ahead_of_update("data");
+    assert!(ahead() == Ahead::Nothing);
+    let build = start(&app, "data_build");
+    assert!(ahead() == Ahead::Busy);
+    cancel(&app, build);
+    ended(&app, build);
+    let history = start(&app, "data_backfill");
+    start(&app, "backtest");
+    assert!(ahead() == Ahead::Nothing);
+    ended(&app, history);
+}
+
 /// Both start a job at the same moment, time and again.
 #[test]
 fn of_two_wequants_that_start_a_job_at_once_one_does() {
@@ -953,7 +968,7 @@ fn runs_of(root: &Path) -> usize {
 }
 
 fn submit(app: &Context, operation: &'static Operation) -> i64 {
-    let job = queue(app).submit(operation, Object::new(), app.clone(), "data".into());
+    let job = queue(app).submit(operation, Object::new(), app.clone(), "data".into(), None);
     job.unwrap().id
 }
 
@@ -977,7 +992,7 @@ fn history_gives_way_to_an_update_and_goes_on_after_it_where_it_was() {
         }
     }));
     let (_base, app) = fresh("jobs-gives-way");
-    let history = queue(&app).submit(&EXTENDS, Object::new(), app.clone(), "told".into());
+    let history = queue(&app).submit(&EXTENDS, Object::new(), app.clone(), "told".into(), None);
     let id = history.unwrap().id;
     until(&app, id, |job| job["fraction"] == 0.5);
     let update = start(&app, "data_update");
@@ -1036,7 +1051,7 @@ fn history_gives_way_to_a_backtest_as_to_an_update() {
 fn a_job_that_goes_on_started_when_it_first_did() {
     let (_base, app) = fresh("jobs-first-start");
     let live = Live::default();
-    let job = queue(&app).first_record(&live, "data_extend", "data".into(), Object::new());
+    let job = queue(&app).first_record(&live, "data_extend", "data".into(), Object::new(), false);
     let first = Some("2026-01-12T01:00:00+00:00".to_string());
     let mut job = Job {
         started_at: first.clone(),

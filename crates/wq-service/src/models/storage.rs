@@ -61,6 +61,8 @@ pub struct SettingsOut {
     pub version_in_use: Option<i64>,
     pub pinned_versions: Vec<i64>,
     pub pinned_runs: Vec<String>,
+    /// WeQuant updates the data by itself once there are new trading days.
+    pub auto_update: bool,
     /// Why a value of settings.json reads as its default.
     pub problems: Vec<String>,
     /// Each of problems in Chinese: which setting, and how it reads now. Left out without any.
@@ -165,7 +167,7 @@ pub struct Cleanup {
 #[schemars(transform = crate::schema::ordered::<Self>)]
 pub struct SettingsRequest {}
 
-/// New limits; a null field keeps its setting.
+/// New settings; a null field keeps its own.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(transform = crate::schema::ordered::<Self>)]
@@ -176,4 +178,6 @@ pub struct SettingsUpdate {
     #[serde(default)]
     #[schemars(range(min = 1))]
     pub keep_versions: Option<i64>,
+    #[serde(default)]
+    pub auto_update: Option<bool>,
 }

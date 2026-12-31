@@ -66,12 +66,14 @@ impl Run {
         }
     }
 
-    /// The line it begins with; asked is what the user wants, where that is not the whole data.
-    pub fn first_line(&self, asked: Option<String>) -> String {
+    /// The line it begins with. auto: WeQuant started it by itself; asked is what the user wants, where that is not the
+    /// whole data.
+    pub fn first_line(&self, auto: bool, asked: Option<String>) -> String {
         let there = self.before.what.as_ref().map(|what| format!("现有数据 {what}"));
         let today = format!("今天已经问了 {} 次", self.ledger.today());
         let parts: Vec<String> = asked.into_iter().chain(there).chain([today]).collect();
-        format!("开始：{}", parts.join("；"))
+        let how = if auto { "自动开始" } else { "开始" };
+        format!("{how}：{}", parts.join("；"))
     }
 
     /// The lines it ends with.

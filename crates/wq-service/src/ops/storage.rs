@@ -12,6 +12,7 @@ use wq_store::Error;
 use wq_store::relocate::size;
 
 use super::data::{damaged, incomplete};
+use super::folder_check::shown;
 use super::homes::home;
 use super::runs::{located, not_saved};
 use crate::error::{Closed, closed, not_deleted, not_written, usage};
@@ -24,7 +25,7 @@ use crate::models::{
 use crate::operations::Answer;
 use crate::root_settings::{self, Loaded, NotChanged};
 use crate::runs::Archive;
-use crate::{Context, Exit};
+use crate::{Context, Exit, auto_update};
 
 const NOT_CLEANED: &str = "没有清理";
 
@@ -40,12 +41,14 @@ pub fn settings_show(_: SettingsRequest, context: &Context) -> Answer<SettingsOu
         version_in_use: None,
         pinned_versions: Vec::new(),
         pinned_runs: found.settings.pinned_runs(),
+        auto_update: found.settings.auto_update(),
         problems,
         problem_hints,
     })
 }
 
-/// Set the run archive's limit. Runs beyond a lower one go when the next is saved, or at a clean-up.
+/// Set the run archive's limit, where runs beyond a lower one go when the next is saved or at a clean-up; and whether
+/// WeQuant updates the data by itself.
 pub fn settings_update(request: SettingsUpdate, context: &Context) -> Answer<SettingsOut> {
     if request.keep_versions.is_some() {
         let detail = ErrorDetail {
@@ -59,9 +62,15 @@ pub fn settings_update(request: SettingsUpdate, context: &Context) -> Answer<Set
         return Err(usage(vec![detail], true));
     }
     let (home, _) = home(context)?;
+    if request.auto_update == Some(true) && !settings(&home)?.settings.auto_update() {
+        auto_update::turned_on(&shown(&home), context).map_err(|why| not_written(&why, vec![]))?;
+    }
     root_settings::change(&home, &(context.fresh.now)(), |settings| {
         if let Some(limit) = request.runs_limit_gb {
             settings.set_runs_limit_gb(limit);
+        }
+        if let Some(on) = request.auto_update {
+            settings.set_auto_update(on);
         }
         Ok(())
     })

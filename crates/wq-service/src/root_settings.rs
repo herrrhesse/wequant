@@ -1,7 +1,8 @@
 //! The data root's settings, <home>/settings.json (wequant/storage/settings.py), in the file and under the lock the
-//! Python version has them. Two of them are the App's: the run archive's limit and the pinned runs. The App keeps
+//! Python version has them. Two of them are the App's too: the run archive's limit and the pinned runs. The App keeps
 //! versions by their roles (wq_store::roles), so Python's others mean nothing to it: they stay in the file as they are,
-//! and so does what neither knows, such as a setting of a newer WeQuant.
+//! and so does what neither knows, such as a setting of a newer WeQuant. One is the App's alone (auto_update): the file
+//! has it once the user chose.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -21,8 +22,16 @@ const LIMIT: &str = "runs_limit_gb";
 const PINNED_RUNS: &str = "pinned_runs";
 const KEEP_VERSIONS: &str = "keep_versions";
 const VERSION_IN_USE: &str = "version_in_use";
+const AUTO_UPDATE: &str = "auto_update";
 /// Every setting, in the order they are written.
-const NAMES: [&str; 5] = [LIMIT, KEEP_VERSIONS, VERSION_IN_USE, "pinned_versions", PINNED_RUNS];
+const NAMES: [&str; 6] = [
+    LIMIT,
+    KEEP_VERSIONS,
+    VERSION_IN_USE,
+    "pinned_versions",
+    PINNED_RUNS,
+    AUTO_UPDATE,
+];
 const DEFAULT_LIMIT: f64 = 2.0;
 const GB: f64 = (1u64 << 30) as f64;
 const TOO_LARGE: &str = "too large";
@@ -136,6 +145,15 @@ impl Settings {
         self.set(PINNED_RUNS, PyValue::List(runs));
     }
 
+    /// Whether WeQuant updates the data by itself.
+    pub fn auto_update(&self) -> bool {
+        matches!(self.get(AUTO_UPDATE), Some(PyValue::Bool(true)))
+    }
+
+    pub fn set_auto_update(&mut self, on: bool) {
+        self.set(AUTO_UPDATE, PyValue::Bool(on));
+    }
+
     fn get(&self, name: &str) -> Option<&PyValue> {
         self.values.iter().find(|(key, _)| key == name).map(|(_, value)| value)
     }
@@ -145,10 +163,13 @@ impl Settings {
         self.values.push((name.to_string(), value));
     }
 
-    /// The file's text: every setting as Python writes them, then the others as they were.
+    /// The file's text: every setting of Python's as that writes them, then the App's own and the others as they were.
     fn text(&self) -> String {
         let value = |name: &str| self.get(name).cloned().unwrap_or_else(|| default(name));
-        let settings = NAMES.iter().map(|name| (name.to_string(), value(name))).collect();
+        let names = NAMES
+            .iter()
+            .filter(|&&name| name != AUTO_UPDATE || self.get(name).is_some());
+        let settings = names.map(|name| (name.to_string(), value(name))).collect();
         let settings = pyjson::dumps(&PyValue::Dict(settings), 1);
         let others: String = self.others.iter().map(|other| format!(",\n {other}")).collect();
         format!("{}{others}\n}}\n", settings.trim_end_matches("\n}"))
@@ -267,6 +288,11 @@ fn problem(key: &str, value: &PyValue) -> Option<Problem> {
             "not a list of run ids",
             "()",
             "保留的回测记录（pinned_runs）写得不对，现在当作一个都没有保留，也不清理回测记录；原来写的内容还在 settings.json 里",
+        ),
+        AUTO_UPDATE if !matches!(value, PyValue::Bool(_)) => (
+            "not true or false",
+            "False",
+            "自动更新的开关（auto_update）写得不对，现在当作关着：要自动更新的话，请重新打开",
         ),
         _ if NAMES.contains(&key) => return None,
         _ => {

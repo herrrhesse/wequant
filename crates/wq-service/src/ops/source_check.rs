@@ -10,12 +10,12 @@ use wq_store::date::iso;
 
 use super::source::{source, wrong};
 use super::update::{DEVELOPMENT, now, refused};
-use crate::Context;
 use crate::events;
 use crate::jobs::{closing, job_info};
 use crate::models::{ErrorBody, SourceCheck, SourceCheckRequest, SourcePart, SourceStep};
 use crate::operations::Answer;
 use crate::types::Exit;
+use crate::{Context, auto_update};
 
 /// How long each part may take: a download waits longer, but an answer that slow is of no use.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -53,6 +53,9 @@ fn looked(context: &Context, closes: impl Fn() -> bool + Send + Sync + 'static) 
     };
     let steps = check(config, &iso(today(now(context)))).map_err(refusal)?;
     let wrong = steps.iter().find_map(|step| step.error.as_ref());
+    if wrong.is_none() {
+        auto_update::answered(context);
+    }
     events::log(&match wrong {
         Some(error) => format!("检查连接：{error}"),
         None => "检查连接：BaoStock 能用".into(),

@@ -133,13 +133,13 @@ impl Progress {
             return;
         }
         let run = Run::begin(home, ledger.clone());
-        let line = run.first_line(asked);
-        let mut kind = String::new();
+        let mut line = String::new();
         self.keep(|entry| {
-            kind.clone_from(&entry.job.kind);
+            let name = labels::job_name(&entry.job.kind);
+            line = format!("{name} {}", run.first_line(entry.job.auto, asked));
             entry.run = Some(run);
         });
-        events::log(&format!("{} {line}", labels::job_name(&kind)));
+        events::log(&line);
     }
 
     /// A line for the log, with what the job is and where it is.

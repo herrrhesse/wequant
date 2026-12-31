@@ -3,12 +3,15 @@
 use std::sync::Arc;
 
 use super::folder_check::shown;
+use super::status::data_status;
 use super::{backtest, homes, relocate, runs};
+use crate::auto_update::{self, Facts};
 use crate::error::{Closed, closed, usage};
 use crate::jobs::{self, Queue, job_info};
 use crate::json::{JsonValue, Object};
 use crate::models::{
-    ErrorBody, ErrorDetail, JobInfo, JobKind, JobList, JobRef, JobStartRequest, JobState, JobsListRequest,
+    ErrorBody, ErrorDetail, JobInfo, JobKind, JobList, JobRef, JobStartRequest, JobState, JobsListRequest, RestsWhy,
+    StatusRequest,
 };
 use crate::operations::{self, Answer, Operation, not_ported};
 use crate::types::Exit;
@@ -40,13 +43,29 @@ pub fn jobs_start(request: JobStartRequest, context: &Context) -> Answer<JobInfo
     if request.kind == JobKind::BacktestSweep {
         backtest::check(&asked, &home).map_err(under)?;
     }
+    let auto = request.auto.then(|| facts(request.kind, context)).transpose()?;
     let named = shown(&home);
     let context = Context {
         home: Some(home),
         home_from_environment: false,
         ..context.clone()
     };
-    queue.submit(operation, asked, context, named)
+    queue.submit(operation, asked, context, named, auto.as_ref())
+}
+
+/// What an update that WeQuant starts by itself goes by; refused for another job, and for data that does not read.
+fn facts(kind: JobKind, context: &Context) -> Answer<Facts> {
+    if kind != JobKind::DataUpdate {
+        let message = format!("{} is never started by WeQuant itself", kind.as_str());
+        let detail = ErrorDetail {
+            hint: Some("只有“更新到今天”能自动开始，别的任务请自己点".into()),
+            ..ErrorDetail::new("not_automatic", message, vec!["auto".into()])
+        };
+        return Err(usage(vec![detail], true));
+    }
+    let status = data_status(StatusRequest::default(), context);
+    let status = status.map_err(|_| auto_update::refusal(Some(RestsWhy::Damaged)))?;
+    Ok(Facts::of(&status, context))
 }
 
 /// The unfinished jobs first, in queue order, then the finished ones of the data root in use, newest first. Without a
