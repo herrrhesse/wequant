@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use wq_data::Wait;
 use wq_data::merge::{self, Lacking};
-use wq_data::update::{Failure, Step, Watch};
+use wq_data::update::{Failure, Step, Watch, midnight, today};
 use wq_source::{Again, Config, Error, Ledger, Limits, Trouble};
 use wq_store::Store;
 use wq_store::date::{now_seconds, timestamp};
@@ -27,9 +27,6 @@ use crate::types::{Exit, Param};
 const LEDGER: &str = "baostock.json";
 /// How many stocks an answer names.
 const NAMED: usize = 50;
-const DAY: i64 = 86_400;
-/// Beijing's clock is ahead of UTC.
-const BEIJING: i64 = 8 * 3_600;
 
 /// Where BaoStock is asked, and the right to ask it, to keep until it was.
 pub(super) fn source(context: &Context) -> Answer<(Config, Option<Lock>)> {
@@ -285,7 +282,7 @@ fn state_of(failure: &Failure) -> Option<SourceState> {
         Failure::Missing { stocks, .. } => (SourceKind::TooManyMissing, None, missing(stocks)),
         _ => return None,
     };
-    let tomorrow = || timestamp(((now_seconds() + BEIJING) / DAY + 1) * DAY - BEIJING);
+    let tomorrow = || timestamp(midnight(today(now_seconds()) + 1));
     Some(SourceState {
         kind,
         number: number.map(String::from),

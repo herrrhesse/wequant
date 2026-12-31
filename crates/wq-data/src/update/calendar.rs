@@ -35,6 +35,23 @@ pub fn closed_since(calendar: Option<&TradingDays>, last: i32, now: i64) -> usiz
     known.partition_point(|&day| day <= latest) + beyond
 }
 
+/// The last trading day that has closed by now, estimated as [`is_due`] does; the latest day where nothing is known.
+pub fn last_closed(calendar: Option<&TradingDays>, now: i64) -> i32 {
+    let latest = latest(now);
+    let covered = calendar.map_or(i32::MIN, |calendar| calendar.until);
+    let beyond = (latest - 6..=latest)
+        .rev()
+        .find(|&day| day > covered && is_weekday(day));
+    let known = calendar.map_or(&[][..], |calendar| calendar.after(i32::MIN));
+    let last = known[..known.partition_point(|&day| day <= latest)].last();
+    beyond.or(last.copied()).unwrap_or(latest)
+}
+
+/// When a day begins in Shanghai, in seconds since 1970.
+pub fn midnight(day: i32) -> i64 {
+    i64::from(day) * DAY - SHANGHAI
+}
+
 /// Monday to Friday: 1970-01-01 was a Thursday.
 fn is_weekday(day: i32) -> bool {
     (day + 3).rem_euclid(7) < 5
@@ -122,6 +139,12 @@ mod tests {
         assert!(due(None, "2024-03-07", friday));
         assert!(!due(None, "2024-03-07", "2024-03-08T09:00:00+00:00"));
         assert!(!due(None, "2024-03-08", "2024-03-10T10:00:00+00:00"));
+
+        let closed = |calendar: Option<&TradingDays>, now: &str| iso(last_closed(calendar, at(now)));
+        assert_eq!(closed(Some(&holiday), monday), "2024-03-07");
+        assert_eq!(closed(Some(&ended), "2024-03-10T10:00:00+00:00"), "2024-03-07");
+        assert_eq!(closed(Some(&ended), monday), "2024-03-11");
+        assert_eq!(closed(None, "2024-03-11T09:00:00+00:00"), "2024-03-08", "before 18:00");
     }
 
     #[test]

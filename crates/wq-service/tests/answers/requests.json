@@ -212,7 +212,7 @@
 {"ask": ["data_version_change","{\"action\": \"use\"}"],
  "answer": {"complete":false,"detail":[{"code":"missing_key","hint":null,"loc":["version"],"message":"Field required","path":[],"position":null},{"code":"missing_key","hint":null,"loc":["state"],"message":"Field required","path":[],"position":null}],"exit":2,"message":"version: Field required (and 1 more)","name":"USAGE"}},
 {"ask": ["settings_update","{\"runs_limit_gb\": \"4\"}"],
- "answer": {"keep_versions":null,"pinned_runs":[],"pinned_versions":[],"problems":[],"runs_limit_gb":4.0,"version_in_use":null}},
+ "answer": {"auto_update":false,"keep_versions":null,"pinned_runs":[],"pinned_versions":[],"problems":[],"runs_limit_gb":4.0,"version_in_use":null}},
 {"ask": ["settings_update","{\"runs_limit_gb\": true}"],
- "answer": {"keep_versions":null,"pinned_runs":[],"pinned_versions":[],"problems":[],"runs_limit_gb":1.0,"version_in_use":null}}
+ "answer": {"auto_update":false,"keep_versions":null,"pinned_runs":[],"pinned_versions":[],"problems":[],"runs_limit_gb":1.0,"version_in_use":null}}
 ]

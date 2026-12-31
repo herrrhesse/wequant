@@ -21,6 +21,7 @@ pub fn job_info(job: &Job) -> JobInfo {
     JobInfo {
         id: job.id,
         kind: job.kind.clone(),
+        auto: job.auto.then_some(true),
         state: job.state,
         home: Some(job.home.clone()),
         request: job.request.clone(),

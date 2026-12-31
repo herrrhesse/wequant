@@ -35,6 +35,8 @@ export interface ServiceModels {
   AnomaliesRequest?: AnomaliesRequest;
   AnomalyUse?: AnomalyUse;
   ArchiveRequest?: ArchiveRequest;
+  AutoUpdate?: AutoUpdate;
+  AutoUpdateRests?: AutoUpdateRests;
   BackfillFloor?: BackfillFloor;
   BackfillRequest?: BackfillRequest;
   BackfillResult?: BackfillResult;
@@ -458,6 +460,58 @@ export interface AnomaliesRequest {
 export interface ArchiveRequest {
   id: string;
   restore?: boolean;
+}
+/**
+ * The updates WeQuant starts by itself (settings_update's auto_update has them on).
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "AutoUpdate".
+ */
+export interface AutoUpdate {
+  on: boolean;
+  /**
+   * One is to start now: jobs_start with auto, which looks again.
+   */
+  start: boolean;
+  /**
+   * Why none starts, though they are on; left out while nothing is in the way.
+   */
+  rests?: AutoUpdateRests | null;
+}
+/**
+ * Why no update starts by itself, and until when, where that is known.
+ *
+ * This interface was referenced by `ServiceModels`'s JSON-Schema
+ * via the `definition` "AutoUpdateRests".
+ */
+export interface AutoUpdateRests {
+  /**
+   * What keeps an update from starting by itself.
+   */
+  why: "source" | "not_published" | "cancelled" | "unfinished" | "often" | "rolled_back" | "damaged" | "busy";
+  /**
+   * How BaoStock turned WeQuant away, for source alone, with BaoStock's own number where it gave one.
+   */
+  kind:
+    | (
+        | "no_network"
+        | "no_connection"
+        | "no_answer"
+        | "garbled"
+        | "server_error"
+        | "blocked"
+        | "login_full"
+        | "login_refused"
+        | "outdated"
+        | "taken_over"
+        | "many_logins"
+        | "day_limit"
+        | "too_many_missing"
+        | "bad_request"
+      )
+    | null;
+  number: string | null;
+  next_at: string | null;
 }
 /**
  * Where earlier history stops: the first member list of an index of the oldest layer's scope.
@@ -2099,6 +2153,7 @@ export interface DataStatus {
    * A version other than the current one is in use; data_use_version with null goes back.
    */
   using_old_version: boolean;
+  auto_update: AutoUpdate1;
   /**
    * The first trading day after the current version's last, by BaoStock's calendar in the raw layer; null without
    * that calendar or a day after it.
@@ -2154,6 +2209,20 @@ export interface DataStatus {
    * out when there is none.
    */
   absent?: Missing | null;
+}
+/**
+ * The updates WeQuant starts by itself (settings_update's auto_update has them on).
+ */
+export interface AutoUpdate1 {
+  on: boolean;
+  /**
+   * One is to start now: jobs_start with auto, which looks again.
+   */
+  start: boolean;
+  /**
+   * Why none starts, though they are on; left out while nothing is in the way.
+   */
+  rests?: AutoUpdateRests | null;
 }
 /**
  * One version the store keeps.
@@ -4382,6 +4451,10 @@ export interface JobInfo {
    * A code of labels.job_kinds.
    */
   kind: string;
+  /**
+   * WeQuant started it by itself; left out for a job of the user's.
+   */
+  auto?: boolean | null;
   state: "queued" | "running" | "succeeded" | "failed" | "cancelled";
   /**
    * The data root it works on, as setup_status writes it; it stays there when another one is chosen, and goes along
@@ -4783,6 +4856,11 @@ export interface JobStartRequest {
   request?: {
     [k: string]: JsonValue;
   };
+  /**
+   * WeQuant starts it by itself: data_update alone, refused with auto_update_rests unless data_status's
+   * auto_update.start is true.
+   */
+  auto?: boolean;
 }
 /**
  * Every job kept.
@@ -6807,6 +6885,10 @@ export interface SettingsOut {
   pinned_versions: number[];
   pinned_runs: string[];
   /**
+   * WeQuant updates the data by itself once there are new trading days.
+   */
+  auto_update: boolean;
+  /**
    * Why a value of settings.json reads as its default.
    */
   problems: string[];
@@ -6823,7 +6905,7 @@ export interface SettingsOut {
  */
 export interface SettingsRequest {}
 /**
- * New limits; a null field keeps its setting.
+ * New settings; a null field keeps its own.
  *
  * This interface was referenced by `ServiceModels`'s JSON-Schema
  * via the `definition` "SettingsUpdate".
@@ -6831,6 +6913,7 @@ export interface SettingsRequest {}
 export interface SettingsUpdate {
   runs_limit_gb?: number | null;
   keep_versions?: number | null;
+  auto_update?: boolean | null;
 }
 /**
  * The setup's progress to keep (each field given replaces the saved one); clear forgets all of it.

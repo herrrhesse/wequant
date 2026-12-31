@@ -23,6 +23,10 @@ pub struct JobStartRequest {
     /// meanwhile.
     #[serde(default)]
     pub request: IndexMap<String, JsonValue>,
+    /// WeQuant starts it by itself: data_update alone, refused with auto_update_rests unless data_status's
+    /// auto_update.start is true.
+    #[serde(default)]
+    pub auto: bool,
 }
 
 /// Where one job is.
@@ -33,6 +37,10 @@ pub struct JobInfo {
     pub id: i64,
     /// A code of labels.job_kinds.
     pub kind: String,
+    /// WeQuant started it by itself; left out for a job of the user's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-optional" = true))]
+    pub auto: Option<bool>,
     pub state: JobState,
     /// The data root it works on, as setup_status writes it; it stays there when another one is chosen, and goes along
     /// when data_relocate puts that one somewhere else.

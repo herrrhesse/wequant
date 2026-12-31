@@ -7,6 +7,7 @@
 //! their strings. The models' JSON Schema is frontend/contract/app-models.schema.json (tests/schema.rs). A request is
 //! checked as pydantic checks it, with the same error details (validate.rs).
 
+mod auto_update;
 mod code;
 mod csv;
 mod disk;

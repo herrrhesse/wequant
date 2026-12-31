@@ -22,10 +22,11 @@ use super::scopes::{latest_floor, member_floors, scope_label, scope_out};
 use super::source::{absent_of, missing_of};
 use super::versions::rolled_back_from;
 use crate::Context;
+use crate::auto_update::{self, Facts};
 use crate::json::JsonValue;
 use crate::models::{
-    BackfillRequest, DataScope, DataStatus, ScopeCover, ScopeLayer, ScopeStatus, StatusRequest, StatusVersionInfo,
-    UnreadableDataVersion,
+    AutoUpdate, BackfillRequest, DataScope, DataStatus, ScopeCover, ScopeLayer, ScopeStatus, StatusRequest,
+    StatusVersionInfo, UnreadableDataVersion,
 };
 use crate::operations::Answer;
 use crate::types::{Date, Param};
@@ -55,7 +56,7 @@ pub fn data_status(request: StatusRequest, context: &Context) -> Answer<DataStat
         }
     }
     let doc = store.doc();
-    Ok(DataStatus {
+    let mut status = DataStatus {
         data_version: doc.id as i64,
         data_version_name: doc.name.clone(),
         current_version: current as i64,
@@ -63,6 +64,7 @@ pub fn data_status(request: StatusRequest, context: &Context) -> Answer<DataStat
         using_old_version: false,
         next_trading_day: last.and_then(|last| next_trading_day(&home, last)),
         update_due: last.map(|last| update_due(&home, last, joining, &(context.fresh.now)())),
+        auto_update: AutoUpdate::default(),
         versions: kept.iter().map(|doc| doc.id as i64).collect(),
         version_list: kept.iter().rev().map(version_info).collect(),
         unreadable_versions,
@@ -79,7 +81,9 @@ pub fn data_status(request: StatusRequest, context: &Context) -> Answer<DataStat
         scope: reading(&home, &store, scope_status)?,
         missing: missing_of(&store),
         absent: absent_of(&store),
-    })
+    };
+    status.auto_update = auto_update::judge(&Facts::of(&status, context), context);
+    Ok(status)
 }
 
 /// The published trading day after last; None where the calendar has none, is not there or does not read.

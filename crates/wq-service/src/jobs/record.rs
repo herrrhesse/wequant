@@ -44,6 +44,9 @@ const DIGITS: usize = 15;
 pub struct Job {
     pub id: i64,
     pub kind: String,
+    /// WeQuant started it by itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
     /// The data root it works on, as setup status writes it.
     pub home: String,
     pub request: Object,
@@ -98,6 +101,11 @@ impl Job {
     /// Whether it gives way to the kinds that go first.
     pub fn adds_history(&self) -> bool {
         said(&GIVE_WAY, &self.kind).is_some()
+    }
+
+    /// Whether it asks BaoStock, or no job is to beside it.
+    pub fn asks_source(&self) -> bool {
+        !WITHOUT_SOURCE.contains(&self.kind.as_str())
     }
 
     /// It is past the point where it can be stopped, or before it again.

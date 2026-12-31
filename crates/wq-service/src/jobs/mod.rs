@@ -43,6 +43,7 @@ pub use record::{End, Job};
 use record::{KEPT, Records};
 use run::Run;
 
+use crate::auto_update::{Ahead, Facts};
 use crate::error::not_written;
 use crate::files::{NotWritten, failure};
 use crate::folders::same;
@@ -56,7 +57,7 @@ use crate::ops::relocate::cut_here;
 use crate::ops::segments::Segment;
 use crate::settings::{self, Moving};
 use crate::types::{Exit, Params};
-use crate::{Context, events};
+use crate::{Context, auto_update, events};
 
 /// How long stop_all waits for a job to stop.
 const STOP: Duration = Duration::from_secs(5);
@@ -116,6 +117,8 @@ struct Entry {
     earlier: Option<Outcome>,
     /// What it asks BaoStock, for the log.
     run: Option<Run>,
+    /// When it started.
+    began: Option<String>,
 }
 
 /// A job's wait for BaoStock.
@@ -197,13 +200,15 @@ impl Queue {
         }
     }
 
-    /// Queues a job of operation on a checked request; context names the data root it works on.
+    /// Queues a job of operation on a checked request; context names the data root it works on. auto is what an update
+    /// goes by that WeQuant starts by itself: looked at here, where no other can start meanwhile.
     pub(crate) fn submit(
         self: &Arc<Self>,
         operation: &'static Operation,
         request: Object,
         context: Context,
         home: String,
+        auto: Option<&Facts>,
     ) -> Answer<JobInfo> {
         self.change(|live| {
             if live.closed {
@@ -211,7 +216,10 @@ impl Queue {
             }
             self.own(live, another)?;
             let place = live.place(operation.name);
-            let job = self.first_record(live, operation.name, home, request);
+            let may = auto.map_or(Ok(()), |facts| {
+                auto_update::begin(facts, live.ahead_of_update(&home), &context)
+            });
+            let job = may.and_then(|()| self.first_record(live, operation.name, home, request, auto.is_some()));
             if job.is_err() {
                 live.unlock();
             }
@@ -233,6 +241,7 @@ impl Queue {
                 waits: None,
                 earlier: None,
                 run: None,
+                began: None,
             };
             live.jobs.insert(place, entry);
             let behind = live.jobs.get(place + 1).map(|entry| &entry.job);
@@ -371,6 +380,11 @@ impl Queue {
         self.live().closed
     }
 
+    /// What there is before an update of home's data, were it started now.
+    pub(crate) fn ahead_of_update(&self, home: &str) -> Ahead {
+        self.live().ahead_of_update(home)
+    }
+
     /// The jobs this process has not finished, in queue order.
     pub fn unfinished(&self) -> Vec<JobInfo> {
         self.live().in_order().into_iter().map(job_info).collect()
@@ -506,7 +520,7 @@ impl Queue {
     }
 
     /// The record of a new job, on the disk before the job is known.
-    fn first_record(&self, live: &Live, kind: &str, home: String, request: Object) -> Answer<Job> {
+    fn first_record(&self, live: &Live, kind: &str, home: String, request: Object, auto: bool) -> Answer<Job> {
         let ids = self.records.ids().map_err(|error| {
             let path = self.records.0.clone();
             let why = failure(error);
@@ -516,6 +530,7 @@ impl Queue {
         let job = Job {
             id: ids.last().copied().max(live.last()).unwrap_or(0) + 1,
             kind: kind.to_string(),
+            auto,
             home,
             request,
             state: JobState::Queued,
@@ -577,6 +592,7 @@ impl Queue {
             return None;
         };
         entry.job.start();
+        entry.began.get_or_insert_with(entry.context.fresh.now);
         let _ = self.records.save(&entry.job); // the record still says it is queued: as unfinished as running
         live.news.push(job_info(&entry.job));
         let started = (
@@ -633,12 +649,15 @@ impl Queue {
             context,
             stop,
             bars,
+            began,
             ..
         } = live.jobs.remove(at);
-        job.end(match end {
+        let end = match end {
             End::Cancelled if stop == Some(Stop::Closing) => End::Interrupted,
             end => end,
-        });
+        };
+        auto_update::ended(&job, &end, result.as_deref(), began.as_deref(), &context);
+        job.end(end);
         live.news.push(job_info(&job));
         // What the disk does not take is known as long as WeQuant is open. The record says how the job ended even where
         // its result was not taken: reopened, WeQuant answers that this does not read, not that the job was cut short.
@@ -833,6 +852,17 @@ impl Live {
     fn place(&self, kind: &str) -> usize {
         let first = self.jobs.iter().position(|entry| entry.lets_pass(kind));
         first.unwrap_or(self.jobs.len())
+    }
+
+    fn ahead_of_update(&self, home: &str) -> Ahead {
+        const UPDATE: &str = "data_update";
+        let updates = |entry: &Entry| entry.job.kind == UPDATE && same(&entry.job.home, home);
+        let in_the_way = |entry: &Entry| entry.job.asks_source() && !entry.lets_pass(UPDATE);
+        match &self.jobs {
+            jobs if jobs.iter().any(updates) => Ahead::Update,
+            jobs if self.between || jobs.iter().any(in_the_way) => Ahead::Busy,
+            _ => Ahead::Nothing,
+        }
     }
 
     /// Puts the jobs behind job id that it lets pass before it: whether there are any.

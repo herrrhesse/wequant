@@ -36,7 +36,7 @@ use crate::waits::Wait;
 
 use pace::{Expected, Pace};
 
-pub use calendar::{is_due, today};
+pub use calendar::{is_due, last_closed, midnight, today};
 pub use days::MOST_DAYS;
 pub use pace::Step;
 
