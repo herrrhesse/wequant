@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::thread;
 
 use common::market::waited;
-use common::{call, detail, homes};
+use common::{call, detail, homes, stop_jobs};
 use serde_json::{Value, json};
 use wq_service::jobs::Queue;
 use wq_service::{Context, events};
@@ -56,6 +56,12 @@ impl App {
         let show = || self.ask("jobs_show", json!({"id": job["id"]}));
         waited(|| !show()["ended_at"].is_null());
         show()
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        stop_jobs(&self.context);
     }
 }
 

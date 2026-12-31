@@ -8,7 +8,7 @@ use std::net::TcpListener;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use common::{call, detail, files, folder, while_closed, write};
+use common::{call, detail, files, folder, stop_jobs, while_closed, write};
 use serde_json::{Value, json};
 use wq_service::Context;
 use wq_service::jobs::Queue;
@@ -68,6 +68,12 @@ impl Setup {
         let found = RawCache::in_data_dir(&self.home).path(&Query::stock_basic());
         assert!(found.is_file());
         found
+    }
+}
+
+impl Drop for Setup {
+    fn drop(&mut self) {
+        stop_jobs(&self.context);
     }
 }
 

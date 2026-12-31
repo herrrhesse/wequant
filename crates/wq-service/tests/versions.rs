@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use common::market::waited;
-use common::{broken_in_use, call, detail, files, folder, homes};
+use common::{broken_in_use, call, detail, files, folder, homes, stop_jobs};
 use serde_json::{Value, json};
 use wq_service::Context;
 use wq_service::jobs::Queue;
@@ -108,6 +108,12 @@ impl Demo {
 
     fn read(&self, path: &str) -> Value {
         serde_json::from_slice(&fs::read(self.file(path)).unwrap()).unwrap()
+    }
+}
+
+impl Drop for Demo {
+    fn drop(&mut self) {
+        stop_jobs(&self.context);
     }
 }
 
