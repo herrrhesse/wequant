@@ -7,6 +7,7 @@ import { buildSpace, useFolderCheck } from "../../api/folders";
 import { FolderPicker, FolderProblem } from "../../components/FolderPicker";
 import { about, fillYears, JobBar } from "../../components/JobBar";
 import { Problem, ReadFailed } from "../../components/Problem";
+import { SourceCheck } from "../../components/SourceCheck";
 import { BeforeDownload, MissingStocks, StoppedCard } from "../../components/SourceTrouble";
 import { UnreadableFiles } from "../../components/UnreadableFiles";
 import { useLabels } from "../../labels";
@@ -202,6 +203,11 @@ export function SourceStep(props: {
             </span>
           )}
           <BeforeDownload days={estimate.data?.calendar_days} />
+          {here.app && (
+            <div className="row">
+              <SourceCheck />
+            </div>
+          )}
         </div>
       )}
       {!view.blocked && unnamed && <span className="small warn-text">给名单起个名字，建好后存成股票池。</span>}

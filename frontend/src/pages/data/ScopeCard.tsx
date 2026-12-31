@@ -13,7 +13,7 @@ import { historyStop, stopNote, stopYear } from "../../components/history";
 import { useScopes } from "../../components/IndexSeg";
 import { about, fillYears, JobBar } from "../../components/JobBar";
 import { Problem } from "../../components/Problem";
-import { BeforeDownload, MissingStocks, StoppedCard, stoppedAt } from "../../components/SourceTrouble";
+import { BeforeDownload, StoppedCard, stoppedAt } from "../../components/SourceTrouble";
 import { StopJob } from "../../components/StopJob";
 import { show } from "../../format";
 import { useLabels } from "../../labels";
@@ -104,7 +104,6 @@ export function ScopeCard({ first, open, show: shown }: { first: string | null; 
         </div>
       )}
       {status.isError && <Problem error={status.error} />}
-      <MissingStocks of={status.data?.missing} />
       {choosing && scope && !whole && <Extend own={isOwn(status.data)} home={status.data?.home ?? null} since={scope.first_date} busy={begin.isPending} error={begin.error} onStart={start} onCancel={() => { setChoosing(false); begin.reset(); }} />}
       {job && active && (
         <JobBar job={job} label={fillLabel(job)}>
@@ -133,7 +132,7 @@ export function ScopeCard({ first, open, show: shown }: { first: string | null; 
 }
 
 /** The data began with the user's own files; every later version says so too. */
-const isOwn = (status?: DataStatus) => typeof (status?.meta.source as { own_until?: unknown } | null | undefined)?.own_until === "string";
+export const isOwn = (status?: DataStatus) => typeof (status?.meta.source as { own_until?: unknown } | null | undefined)?.own_until === "string";
 
 /** What a widening that is done came to, with the backend's words for what it has to say besides (stocks it has no data
  * of, say). One that brought no days is not said to have changed the data: there was nothing to fetch, or the data only took

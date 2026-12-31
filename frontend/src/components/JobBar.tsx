@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import type { JobInfo } from "../api/types.gen";
 import { useLabels } from "../labels";
-import { TryNow, Waits } from "./SourceTrouble";
+import { TryNow, useWaiting, Waits } from "./SourceTrouble";
 
 /** A duration as people say it: 不到 1 分钟, 约 40 分钟, 约 2.5 小时. */
 export function about(seconds: number): string {
@@ -20,6 +20,7 @@ export function fillYears(job: JobInfo): string {
 
 export function JobBar({ job, label, children }: { job: JobInfo; label: string; children?: ReactNode }) {
   const L = useLabels();
+  const waiting = useWaiting(job);
   const pct = Math.round(job.fraction * 100);
   return (
     <div className="inner job-bar" role="status" aria-label={label}>
@@ -31,8 +32,8 @@ export function JobBar({ job, label, children }: { job: JobInfo; label: string; 
         <span style={{ width: `${pct}%` }} />
       </span>
       <span className="small sub">
-        {job.source ? <Waits job={job} /> : L.stage(job.stage, job.params) || job.text}
-        {!job.source && job.eta_seconds != null && job.eta_seconds > 0 ? `，预计还要${about(job.eta_seconds)}` : ""}
+        {waiting ? <Waits job={job} /> : L.stage(job.stage, job.params) || job.text}
+        {!waiting && job.eta_seconds != null && job.eta_seconds > 0 ? `，预计还要${about(job.eta_seconds)}` : ""}
       </span>
       {(children || job.source) && (
         <div className="row">
