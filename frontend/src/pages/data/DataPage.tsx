@@ -1,6 +1,6 @@
 // 数据: data problems with their proposed handling (approve or reject, view on the K-line; not in the desktop app),
 // version history and storage, what to do about a download or bars that are missing (the desktop app), what the imports changed, delisting handling (folded), and where the data is kept
-// (存储位置, with the trading calendar's span). Above them, under 更新到今天, which may put it right: a file of the data folder that does not read.
+// (存储位置, with the trading calendar's span). Above them 打开时自动更新 (the desktop app) and, under 更新到今天, which may put it right: a file of the data folder that does not read.
 // Where the data do not open (the desktop app), the status bar says why and the way out follows it: 重建 manifest.json, the
 // versions kept where those read, another place. The rest could only say the same once more, and is left out.
 // The first-run setup is round 3 phase E.
@@ -22,6 +22,7 @@ import { useLabels } from "../../labels";
 import { href, type Route } from "../../router";
 import { useUi } from "../../ui";
 import { show } from "../../format";
+import { AutoUpdate } from "./AutoUpdate";
 import { DelistingsSection } from "./DelistingsSection";
 import { ImportChanges } from "./ImportChanges";
 import { Location } from "./Location";
@@ -58,7 +59,8 @@ export function DataPage({ route }: { route: DataRoute }) {
   }, [rebuildable, unopened, client]);
   return (
     <main className="page">
-      <StatusBar />
+      <StatusBar onData />
+      {app && !unopened && <AutoUpdate />}
       {app && <Rebuild possible={rebuildable} busy={moving} />}
       <UnreadableFiles check={folder.check} className="data-notice" />
       {app !== true && <DataProblems route={route} known={app !== null} />}

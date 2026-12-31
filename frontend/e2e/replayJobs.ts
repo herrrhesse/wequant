@@ -18,10 +18,14 @@ export interface Job {
   source?: { kind: string; number: string | null; next_at: string | null; until: string | null; tries: number; missing?: object };
   kept?: { stocks: number | null; of: number | null; first_day: string | null; last_day: string | null };
   ended_at?: string | null;
+  /** Started by itself: the desktop app's. */
+  auto?: boolean;
 }
+/** The App passes over news no newer than what it has. */
+let seq = 0;
 const info = (j?: Job) => ({
   state: "running", request: {}, data_version: null, data_version_name: null, position: null, fraction: 0.4, stage: j?.state === "queued" ? "queued" : "start", params: {}, text: "", error: null,
-  created_at: "2026-12-14T10:00:00", started_at: "2026-12-14T10:00:01", ended_at: null, seq: 1, ...j,
+  created_at: "2026-12-14T10:00:00", started_at: "2026-12-14T10:00:01", ended_at: null, seq: ++seq, ...j,
 });
 export const refusal = (exit: number, name: string, code: string, hint: string) => ({ exit, name, message: code, detail: [{ code, message: code, loc: [], path: [], position: null, hint }], complete: true });
 /** A history or widening that stops for an update or a backtest, or waits for it: the stage, as the backend says it. */

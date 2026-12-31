@@ -14,12 +14,13 @@ const MARK = { ok: "✓", failed: "✗", skipped: "–" };
 /** The jobs that use BaoStock. */
 const DOWNLOADS: string[] = ["data_update", "data_refetch", ...CARRIES_ON];
 
-/** The button, and what came of it on a line of its own below: for a .row. */
-export function SourceCheck() {
-  const check = useCallMutation("source_check");
+/** The button, and what came of it on a line of its own below: for a .row. The automatic update rests until a check gets
+ * through, so the data status is read again. onDone: there is something to show. */
+export function SourceCheck({ onDone }: { onDone?: () => void }) {
+  const check = useCallMutation("source_check", ["data_status"]);
   return (
     <>
-      <button type="button" className="btn sm soft" disabled={check.isPending} onClick={() => check.mutate({})}>
+      <button type="button" className="btn sm soft" disabled={check.isPending} onClick={() => check.mutate({}, { onSuccess: onDone })}>
         {check.isPending ? "正在检查…" : "检查连接"}
       </button>
       {check.isError && <Problem error={check.error} />}
