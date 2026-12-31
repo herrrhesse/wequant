@@ -124,7 +124,7 @@ test("BaoStock blocks the address halfway: the build stops at once, and its card
   await expect(page.getByRole("button", { name: "继续", exact: true })).toBeEnabled();
 });
 
-test("the user's own list where there is no data at all: read against BaoStock's list, with nothing in the folder before the build; the data then holds those stocks alone, and the list is a stock pool", async ({ page, apps: { fresh, open } }) => {
+test("the user's own list where there is no data at all: read against BaoStock's list, with nothing in the folder before the build; the data then holds those stocks alone, and the list is a stock pool; one of them downloaded again is the same", async ({ page, apps: { fresh, open } }) => {
   mkdirSync(fresh);
   const { url } = await open(fresh);
   const ask = async (op: string, data: object) => (await page.request.post(`${url}api/${op}`, { data })).json();
@@ -152,6 +152,11 @@ test("the user's own list where there is no data at all: read against BaoStock's
   const { rows: pools } = (await ask("pools_list", {})) as { rows: { id: string; name: string }[] };
   expect(pools.map((pool) => pool.name)).toEqual(["我的名单"]);
   expect(codes((await ask("pools_show", { id: pools[0]!.id })).stocks)).toEqual([...listed].sort());
+  // One of them downloaded again: BaoStock gives what it gave before.
+  await page.goto(`${url}#/data?repair=1&stock=600000.SH`);
+  const again = page.getByRole("group", { name: "重新下载一只股票" });
+  await again.getByRole("button", { name: "重新下载" }).click();
+  await expect(again.getByRole("status", { name: "重新下载的结果" })).toHaveText(/^BaoStock 现在给的 600000\.SH .*和已有的一样，数据没有改动。$/, { timeout: 60_000 });
 });
 
 test("the data in use does not open: a list is read all the same for a build in an empty folder, and neither folder is written to", async ({ page, apps: { data, fresh, open } }) => {

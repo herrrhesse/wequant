@@ -84,6 +84,27 @@ test("BaoStock cannot be reached: the update waits, says why and when it tries a
   expect(await statusOf(page)).toEqual(before);
 });
 
+test("检查连接 gets through to BaoStock; the one day the data lacks is asked for, and said to be one it does not have; without BaoStock the check says where it ends", async ({ page, app }) => {
+  const before = await statusOf(page);
+  await page.goto("#/data");
+  const card = page.getByRole("region", { name: "下载和修补" });
+  const checked = card.getByRole("status", { name: "检查连接的结果" });
+  await card.getByRole("button", { name: "检查连接" }).click();
+  await expect(checked).toContainText("BaoStock 现在能用，可以下载。");
+  const fill = card.getByRole("group", { name: "补齐缺的行情" });
+  await fill.getByRole("button", { name: "查一查缺哪些" }).click();
+  await expect(fill).toContainText("有 1 只股票一共缺 1 天的行情：演示26（000081.SZ）。");
+  await fill.getByRole("button", { name: "补齐", exact: true }).click();
+  await expect(fill.getByRole("status", { name: "这次补了什么" })).toHaveText("这次一天都没有补上，数据没有改动。", { timeout: 60_000 });
+  await expect(fill).toContainText("有 1 只股票缺了几天，那几天 BaoStock 自己也没有：演示26（000081.SZ）。");
+  await expect(fill.getByRole("button", { name: "再问一次 BaoStock" })).toBeEnabled();
+  expect((await statusOf(page)).data_version_name).toBe(before.data_version_name);
+  await app.cutOff();
+  await card.getByRole("button", { name: "检查连接" }).click();
+  await expect(checked).toContainText("找得到 BaoStock 的服务器，但是连不上。");
+  await expect(checked.getByRole("listitem").nth(1)).toHaveText("✗ 连上服务器（端口 10030）：没有通过");
+});
+
 test("the App opened a second time: no update starts there while the first one's goes on, and it says who has it", async ({ page, context, app }) => {
   const other = await context.newPage();
   await other.goto(await app.second());

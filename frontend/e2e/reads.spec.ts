@@ -92,7 +92,8 @@ const PAGES: Read[] = [
     name: "数据 in the App",
     app: true,
     at: () => "#/data",
-    says: { data_versions: part("版本历史") },
+    says: { data_versions: part("版本历史"), data_fill_estimate: part("下载和修补") },
+    act: (page) => page.getByRole("button", { name: "查一查缺哪些" }).click(),
     silent: Object.fromEntries(["storage_usage", "storage_cleanup", "data_issues", "data_calendar", "data_delistings", "formula_vocab", "fs_list", "folder_check"].map((op) => [op, "said as in the Python version, above"])),
   },
   {

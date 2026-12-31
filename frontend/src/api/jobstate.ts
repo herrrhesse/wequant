@@ -15,16 +15,16 @@ export interface JobView {
 export const finished = (j: JobInfo | null | undefined) => !!j && (j.state === "succeeded" || j.state === "failed" || j.state === "cancelled");
 
 /** The kinds that keep what was fetched when they are stopped, and carry on from there. */
-export const CARRIES_ON = ["data_build", "data_backfill", "data_extend"];
+export const CARRIES_ON = ["data_build", "data_backfill", "data_extend", "data_fill"];
 
 /** The job of these that is at work, else the one whose turn is next; null when all have ended. By their places in the
  * queue: an update goes before jobs started earlier, so neither the numbers nor the list's order says it. */
 export const current = (jobs: JobInfo[]): JobInfo | null =>
   jobs.filter((j) => !finished(j)).reduce<JobInfo | null>((a, j) => (!a || (j.position ?? 0) < (a.position ?? 0) ? j : a), null);
 
-/** Whether a data update goes before the job, which stops for it and goes on by itself once it is done: the history and
- * the widening of the App, whose jobs name their data folder. In the Python version the update cannot start meanwhile. */
-export const givesWay = (j: Pick<JobInfo, "kind" | "home">) => j.home != null && (j.kind === "data_backfill" || j.kind === "data_extend");
+/** Whether a data update goes before the job, which stops for it and goes on by itself once it is done: the history, the
+ * widening and the filling of gaps of the App, whose jobs name their data folder. In the Python version the update cannot start meanwhile. */
+export const givesWay = (j: Pick<JobInfo, "kind" | "home">) => j.home != null && ["data_backfill", "data_extend", "data_fill"].includes(j.kind);
 
 /** Whether the job works on the data folder in use (setup_status' home). A job stays with its folder when another one is
  * chosen. One that names none (the Python version's) is of the folder in use; one that names one is not while the
