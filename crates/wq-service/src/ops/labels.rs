@@ -2100,11 +2100,18 @@ pub fn warning_text(code: &str, params: &Params) -> String {
 
 /// What a job does and where it is, for the log.
 pub fn job_place(kind: &str, stage: &str) -> String {
-    let name = |table: &'static [Entry], code: &str| {
-        let found = table.iter().find(|(known, ..)| *known == code);
-        found.map_or_else(|| code.to_string(), |(_, name, _)| name.to_string())
-    };
-    format!("{}（{}）：", name(JOB_KINDS, kind), name(JOB_STAGES, stage))
+    format!("{}（{}）：", job_name(kind), name_in(JOB_STAGES, stage))
+}
+
+/// What a kind of job is called.
+pub fn job_name(kind: &str) -> String {
+    name_in(JOB_KINDS, kind)
+}
+
+/// The name a table has for a code; the code where it has none.
+fn name_in(table: &'static [Entry], code: &str) -> String {
+    let found = table.iter().find(|(known, ..)| *known == code);
+    found.map_or_else(|| code.to_string(), |(_, name, _)| name.to_string())
 }
 
 /// The Chinese sentence of a job's stage (labels.job_text); its name where params lack one the sentence needs, the code

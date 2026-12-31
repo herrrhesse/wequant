@@ -35,7 +35,7 @@ pub fn data_update(_: UpdateRequest, context: &Context) -> Answer<UpdateResult> 
     let (home, _) = home(context)?;
     open(&home, None)?;
     let (source, _alone) = source(context)?;
-    let job = Job::of(&home, context);
+    let job = Job::asks(&home, context, &source, None);
     let outcome = update(&home, source, now(context), job.clone());
     let outcome = match (outcome, context.progress.earlier()) {
         (Ok(outcome), None) => outcome,
@@ -119,7 +119,7 @@ fn of_day(FilledDay { date, codes }: &FilledDay) -> String {
 }
 
 /// The first stocks, with how many there are where that is not all.
-pub(super) fn some_of(codes: &[&str]) -> String {
+pub(crate) fn some_of(codes: &[&str]) -> String {
     let named = codes[..codes.len().min(NAMED)].join("、");
     match codes.len() {
         ..=NAMED => named,

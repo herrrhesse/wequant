@@ -25,7 +25,7 @@ pub fn data_refetch(request: RefetchRequest, context: &Context) -> Answer<Refetc
     let code = request.code.as_str();
     is_baostocks(&open(&home, None)?, code)?;
     let (source, _alone) = source(context)?;
-    let job = Job::of(&home, context);
+    let job = Job::asks(&home, context, &source, Some(code.into()));
     let done = refetch(&home, code, source, now(context), job.clone());
     let done = done.map_err(|failure| job.failed(failure, "再下载一次"))?;
     result(&home, code, &done)

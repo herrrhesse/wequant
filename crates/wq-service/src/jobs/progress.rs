@@ -1,11 +1,14 @@
 //! What a running operation tells the queue and hears from it: how far it is, whether to stop, and that it writes a
 //! version now, which is not to be stopped halfway.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use wq_data::update::Outcome;
+use wq_source::Ledger;
 
+use super::run::Run;
 use super::{Entry, Queue, Stop};
 use crate::events;
 use crate::models::{ErrorBody, Kept, SourceState};
@@ -121,6 +124,22 @@ impl Progress {
         let mut earlier = None;
         self.keep(|entry| earlier = entry.earlier.take());
         earlier
+    }
+
+    /// The job begins to ask BaoStock, counted by a ledger, for the data at home: the log says so, and what came of it
+    /// once it ends. asked is what the user wants, where that is not the whole data.
+    pub(crate) fn begins(&self, home: &Path, ledger: &Ledger, asked: Option<String>) {
+        if !self.is_job() {
+            return;
+        }
+        let run = Run::begin(home, ledger.clone());
+        let line = run.first_line(asked);
+        let mut kind = String::new();
+        self.keep(|entry| {
+            kind.clone_from(&entry.job.kind);
+            entry.run = Some(run);
+        });
+        events::log(&format!("{} {line}", labels::job_name(&kind)));
     }
 
     /// A line for the log, with what the job is and where it is.

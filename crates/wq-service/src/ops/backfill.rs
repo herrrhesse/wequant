@@ -7,7 +7,7 @@ use wq_store::Store;
 use wq_store::date::days_from_civil;
 use wq_store::scope;
 
-use super::data::{epoch_days, open, reading};
+use super::data::{day_of, epoch_days, open, reading};
 use super::homes::home;
 use super::own::not_with_own;
 use super::scopes::latest_floor;
@@ -37,7 +37,8 @@ pub fn data_backfill(request: BackfillRequest, context: &Context) -> Answer<Back
     let since = floor.as_ref().map_or(oldest, |floor| epoch_days(floor.date));
     let mut segments = Segments::begin(context);
     let (source, _alone) = source(context)?;
-    let (now, job) = (update::now(context), Job::of(&home, context));
+    let what = format!("补到 {} 为止", day_of(since));
+    let (now, job) = (update::now(context), Job::asks(&home, context, &source, Some(what)));
     backfill(&home, source, since, now, job.clone(), |piece| segments.add(piece))
         .map_err(|failure| job.failed(failure, "补历史"))?;
     if let Some(floor) = &floor {

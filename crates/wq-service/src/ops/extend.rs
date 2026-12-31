@@ -66,8 +66,9 @@ pub fn data_extend(request: ExtendRequest, context: &Context) -> Answer<ExtendRe
     can_add(&open(&home, None)?, &added)?;
     let mut segments = Segments::begin(context);
     let (source, _alone) = source(context)?;
-    let (now, job) = (update::now(context), Job::of(&home, context));
     let name = scope_label(&added);
+    let job = Job::asks(&home, context, &source, Some(format!("加上 {name}")));
+    let now = update::now(context);
     extend(&home, source, (&added, &name), now, job.clone(), |piece| {
         segments.add(piece)
     })

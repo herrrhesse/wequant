@@ -20,6 +20,7 @@ pub(crate) mod gate;
 mod info;
 mod progress;
 mod record;
+mod run;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -40,6 +41,7 @@ pub(crate) use progress::interrupted;
 pub use progress::{Committing, Progress};
 pub use record::{End, Job};
 use record::{KEPT, Records};
+use run::Run;
 
 use crate::error::not_written;
 use crate::files::{NotWritten, failure};
@@ -48,6 +50,7 @@ use crate::json::{JsonValue, Object};
 use crate::lock::Lock;
 use crate::models::{ErrorBody, JobInfo, JobState, Kept, SourceKind, SourceState};
 use crate::operations::{self, Answer, Operation};
+use crate::ops::labels;
 use crate::ops::listing::Listing;
 use crate::ops::relocate::cut_here;
 use crate::ops::segments::Segment;
@@ -111,6 +114,8 @@ struct Entry {
     waits: Option<Waiting>,
     /// What an update had done when it last gave way.
     earlier: Option<Outcome>,
+    /// What it asks BaoStock, for the log.
+    run: Option<Run>,
 }
 
 /// A job's wait for BaoStock.
@@ -227,6 +232,7 @@ impl Queue {
                 bars: None,
                 waits: None,
                 earlier: None,
+                run: None,
             };
             live.jobs.insert(place, entry);
             let behind = live.jobs.get(place + 1).map(|entry| &entry.job);
@@ -540,7 +546,21 @@ impl Queue {
                 Ok(Err(error)) => (End::Failed(error), None),
                 Err(panic) => (End::Crashed(words(&*panic)), None),
             };
+            self.tell(id, &end);
             self.change(|live| self.end(live, id, end, result));
+        }
+    }
+
+    /// Tells the log what came of a job that asked BaoStock, before anyone else hears that it ended.
+    fn tell(&self, id: i64, end: &End) {
+        let mut told = None;
+        self.keep(id, |entry| {
+            told = entry.run.take().map(|run| (run, entry.job.clone(), entry.stop));
+        });
+        if let Some((run, job, stop)) = told {
+            let lines = run.last_lines(&job, stop, end);
+            let kind = labels::job_name(&job.kind);
+            lines.iter().for_each(|line| events::log(&format!("{kind} {line}")));
         }
     }
 

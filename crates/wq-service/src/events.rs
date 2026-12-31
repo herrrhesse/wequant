@@ -21,7 +21,8 @@ pub fn listen(listener: JobListener) {
     *LISTENER.write().unwrap_or_else(PoisonError::into_inner) = Some(listener);
 }
 
-/// What receives each line about BaoStock for the log: a failure, a new login, a stock put aside, a stop.
+/// What receives each line about BaoStock for the log: a job that begins to ask it and what came of that, a failure, a
+/// new login, a stock put aside, a stop.
 pub type LogListener = Box<dyn Fn(&str) + Send + Sync>;
 
 static LOG: RwLock<Option<LogListener>> = RwLock::new(None);

@@ -96,10 +96,17 @@ impl Job {
         })
     }
 
+    /// The job an operation runs as that asks BaoStock at source; the log says so. asked is what the user wants, where
+    /// that is not the whole data.
+    pub fn asks(home: &Path, context: &Context, source: &Config, asked: Option<String>) -> Arc<Job> {
+        context.progress.begins(home, &source.ledger, asked);
+        Job::of(home, context)
+    }
+
     /// The refusal of a job that ended without what it was to do; again is what the user does then. The job shows what
     /// is wrong with BaoStock, if that is why, and what is there for the next time.
     pub fn failed(&self, failure: Failure, again: &str) -> ErrorBody {
-        let state = self.bars(&failure);
+        let state = self.barred(&failure);
         let mut kept = self.kept();
         if let Failure::Missing { stocks, of } = &failure {
             (kept.stocks, kept.of) = (Some((of - stocks.len()) as i64), Some(*of as i64));
@@ -117,15 +124,21 @@ impl Job {
         })
     }
 
+    /// BaoStock kept a job from a part of what it was to do. What is wrong with it; None for a failure that is not of
+    /// BaoStock.
+    pub fn bars(&self, failure: &Failure) -> Option<SourceState> {
+        self.progress.log(&format!("停下了：{}", trouble(failure)?.message));
+        self.barred(failure)
+    }
+
     /// The history that gave way to this job does not go on after it where BaoStock cannot be used: that would ask it
     /// once more. What is wrong with it; None for a failure that is not of BaoStock.
-    pub fn bars(&self, failure: &Failure) -> Option<SourceState> {
+    fn barred(&self, failure: &Failure) -> Option<SourceState> {
         let (state, refusal) = (state_of(failure)?, trouble(failure)?);
         let state = SourceState {
             tries: self.failures.load(Ordering::Relaxed).into(),
             ..state
         };
-        self.progress.log(&format!("停下了：{}", refusal.message));
         let answers_others = matches!(state.kind, SourceKind::TooManyMissing | SourceKind::BadRequest);
         if !answers_others {
             self.progress.bar(refusal, state.clone());
