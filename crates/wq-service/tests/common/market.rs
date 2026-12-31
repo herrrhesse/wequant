@@ -9,7 +9,7 @@ use wq_service::Context;
 use wq_service::jobs::Queue;
 use wq_source::fake::{Answers, FakeServer};
 
-use super::{call, folder};
+use super::{call, folder, stop_jobs};
 
 /// The market's stocks are 600000.SH to 600005.SH and 002000.SZ to 002005.SZ, the first four of CSI 300.
 pub const STOCKS: usize = 12;
@@ -61,6 +61,12 @@ impl Setup {
             }
             !job["ended_at"].is_null()
         });
+    }
+}
+
+impl Drop for Setup {
+    fn drop(&mut self) {
+        stop_jobs(&self.context);
     }
 }
 

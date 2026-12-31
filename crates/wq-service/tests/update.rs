@@ -7,10 +7,9 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 use common::market::{STOCKS, Setup, waited};
-use common::{call, detail, homes};
+use common::{call, detail, homes, stop_jobs};
 use serde_json::{Value, json};
 use wq_service::Context;
 use wq_service::jobs::Queue;
@@ -58,6 +57,12 @@ impl Demo {
 
     fn pending(&self) -> Value {
         self.ask("data_delistings")["overrides_pending"].take()
+    }
+}
+
+impl Drop for Demo {
+    fn drop(&mut self) {
+        stop_jobs(&self.context);
     }
 }
 
@@ -188,11 +193,7 @@ fn an_update_given_rows_of_another_day_ends_with_a_result_that_is_not_ok() {
     let started = call(&demo.context, "jobs_start", &json!({"kind": "data_update"}));
     let id = json!({"id": started["id"]});
     let job = || call(&demo.context, "jobs_show", &id);
-    let running = |job: &Value| job["state"] == "queued" || job["state"] == "running";
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while running(&job()) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    waited(|| !job()["ended_at"].is_null());
     assert_eq!(job()["state"], "succeeded");
     let result = call(&demo.context, "jobs_result", &id);
     assert_eq!((&result["ok"], &result["status"]), (&json!(false), &json!("rejected")));

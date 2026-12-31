@@ -108,6 +108,14 @@ pub fn call(context: &Context, operation: &str, body: &Value) -> Value {
     serde_json::from_str(&answer).unwrap()
 }
 
+/// Stops the jobs of a test that ends, as closing WeQuant does. One that a failed test left would wait up to 12 hours
+/// for its server, which is gone, and hold the one login of the process, which the file's other tests wait for.
+pub fn stop_jobs(context: &Context) {
+    if let Some(jobs) = &context.jobs {
+        jobs.stop_all();
+    }
+}
+
 /// What the user reads of the version in use whose file, its record or one of its data files, is broken.
 pub fn broken_in_use(path: &str, gone: bool, another_can_be_used: bool) -> String {
     let what = match path.starts_with("versions/") {
