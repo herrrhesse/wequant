@@ -75,7 +75,7 @@ test("打开时自动更新: WeQuant opened with it on and days to update brings
   const before = await statusOf(page);
   await page.request.post("api/settings_update", { data: { auto_update: true } });
   await page.goto("#/strategy?view=list");
-  await expect(going(page)).toContainText("正在自动更新行情");
+  // Not that it says 正在自动更新行情 meanwhile: with this little market it is over within half a second.
   await expect(bar(page)).toContainText(/更新完成：新增 2 个交易日，数据到 \d{4}-\d\d-\d\d/);
   const now = await statusOf(page);
   expect(now.last_trade_date > before.last_trade_date).toBe(true);
