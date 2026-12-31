@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SourceState } from "../api/types.gen";
-import { clock, daysText, keptText, missingText, stops, waits } from "./trouble.ts";
+import { clock, daysText, heardAt, keptText, missingText, stops, waits } from "./trouble.ts";
 
 /** Local times, as the page shows them. */
 const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute);
@@ -23,6 +23,14 @@ test("a job that waits: why, when it asks again and until when; WeQuant's own pa
   assert.equal(waits(waiting, at(30, 10, 36))!.when, "正在再试一次…");
   assert.equal(waits(trouble("many_logins", { next_at: at(30, 10, 40).toISOString(), until: at(30, 22).toISOString(), tries: 4 }), NOW)!.when, "10:40 接着连");
   assert.equal(waits(trouble("of_a_newer_version"), NOW), null);
+});
+
+test("a pause of some seconds names no time; the first one is not said before its try is late", () => {
+  const source = trouble("no_answer", { next_at: at(30, 10, 31).toISOString() });
+  assert.equal(heardAt({ stage: "start", source }), at(30, 10, 31).getTime() + 3000);
+  assert.equal(heardAt({ stage: "start", source: { ...source, tries: 2 } }), null);
+  assert.equal(heardAt({ stage: "source_wait", source }), null);
+  assert.deepEqual(waits({ ...source, tries: 2 }, NOW, true), { why: "BaoStock 没有回答", when: "马上再试（已经试了 2 次）", meanwhile: "" });
 });
 
 test("each kind has words of its own once it has stopped, with BaoStock's number only where there is one", () => {

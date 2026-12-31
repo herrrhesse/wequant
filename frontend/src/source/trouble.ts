@@ -64,6 +64,7 @@ const WORDS: Record<SourceState["kind"], Words> = {
     todo: "把 WeQuant 更新到最新版，再点“继续”。",
   },
   taken_over: {
+    waits: ["别的程序也在用 BaoStock，WeQuant 的登录被它挤掉了", "把那个程序关掉，再点“现在就试”"],
     happened: "别的程序也在用 BaoStock，WeQuant 的登录被它挤掉了。",
     todo: `把那个程序停掉，再点“继续”。BaoStock 一次只让一个程序用，${SOMEONE}。`,
   },
@@ -90,23 +91,36 @@ export function clock(iso: string, now: Date): string {
   return day === on(0) ? time : day === on(1) ? `明天 ${time}` : `${day.slice(5)} ${time}`;
 }
 
-/** Why a job waits, when it asks again, and what the user can do meanwhile; null: the backend's words. */
-export function waits({ kind, number, next_at, until, tries }: SourceState, now: Date): { why: string; when: string; meanwhile: string } | null {
+type Waiting = Pick<JobInfo, "stage" | "source">;
+
+/** Whether a job only pauses for some seconds between two tries, and stays at the stage it is at: too short for a time of
+ * day, or for the user to do something about it. */
+export const isBrief = (job: Waiting) => !!job.source && job.stage !== "source_wait";
+
+/** How long after its time a first try that is still going on is said, in milliseconds. */
+const LATE = 3000;
+/** When a job that has just begun to wait is said to, unless it goes on before: at once, but for a first pause of some
+ * seconds. Most often the next try does it, and the page would only flicker. null: at once. */
+export const heardAt = (job: Waiting) => (isBrief(job) && job.source!.tries <= 1 && job.source!.next_at ? Date.parse(job.source!.next_at) + LATE : null);
+
+/** Why a job waits, when it asks again, and what the user can do meanwhile; null: the backend's words. brief: for some
+ * seconds only. */
+export function waits({ kind, number, next_at, until, tries }: SourceState, now: Date, brief = false): { why: string; when: string; meanwhile: string } | null {
   const words = (WORDS[kind] as Words | undefined)?.waits;
   if (!words) return null;
   const next = next_at && Date.parse(next_at) > now.getTime() ? clock(next_at, now) : null;
   const tried = tries > 1 ? `（已经试了 ${tries} 次）` : "";
   return {
     why: numbered(words[0], number),
-    when: !next ? "正在再试一次…" : triesNow(kind) ? `${next} 再试${tried}${until ? `，最晚试到${clock(until, now).replace(/^\d/, " $&")}` : ""}` : `${next} 接着连`,
-    meanwhile: words[1],
+    when: !next ? "正在再试一次…" : brief ? `马上再试${tried}` : triesNow(kind) ? `${next} 再试${tried}${until ? `，最晚试到${clock(until, now).replace(/^\d/, " $&")}` : ""}` : `${next} 接着连`,
+    meanwhile: brief ? "" : words[1],
   };
 }
 
 /** Whether a newer WeQuant may be the way out: 检查更新 is offered. */
 export const wantsUpdate = (kind: string) => ["outdated", "login_refused", "bad_request"].includes(kind);
 
-/** Whether 现在就试 is offered: not while WeQuant itself holds back. */
+/** Whether trying at once helps: not while WeQuant itself holds back. */
 export const triesNow = (kind: string) => kind !== "many_logins";
 
 /** What happened and what the user can do, once BaoStock has stopped a job; null: a kind that is not known here. */
@@ -132,7 +146,7 @@ export const stoppedBy = (job: JobInfo | null | undefined): Stop | null => (job?
 export function keptText(kind: JobInfo["kind"], kept: Kept | null | undefined): string {
   const { stocks, of, first_day, last_day } = kept ?? {};
   const data = first_day && last_day ? `数据从 ${first_day} 到 ${last_day} 都在，照常能用` : "";
-  if (kind === "data_update" && data) return `${data}。`;
+  if (data && (kind === "data_update" || kind === "data_refetch")) return `${data}。`;
   const stock = !stocks ? "" : stocks === of ? `${show(of)} 只股票的行情都已经下载好` : `已经下载好 ${show(stocks)} 只股票${of ? `（一共 ${show(of)} 只）` : ""}`;
   if (!data && stocks === 0) return "还没有下载好的股票。";
   return `${[data, stock || "已经下载的"].filter(Boolean).join("；")}${stock ? "，" : "都在，"}接着下载时不用重下。`;
@@ -141,12 +155,15 @@ export function keptText(kind: JobInfo["kind"], kept: Kept | null | undefined): 
 /** How many stocks a sentence names. */
 const NAMED = 5;
 
-/** The stocks whose bars could not be had, in one sentence; "" without any. */
-export function missingText(missing: Missing | null | undefined): string {
-  if (!missing?.count) return "";
+/** 甲（600001.SH）、乙（600002.SH） 等: the first of them. */
+export function namesOf(missing: Missing): string {
   const named = missing.stocks.slice(0, NAMED).map(({ code, name }) => (name ? `${name}（${code}）` : code));
-  return `有 ${show(missing.count)} 只股票的行情没有取全：${named.join("、")}${missing.count > named.length ? " 等" : ""}。以后每次更新都会自动再取。`;
+  return `${named.join("、")}${missing.count > named.length ? " 等" : ""}`;
 }
+
+/** The stocks whose bars could not be had, in one sentence; "" without any. */
+export const missingText = (missing: Missing | null | undefined) =>
+  missing?.count ? `有 ${show(missing.count)} 只股票的行情没有取全：${namesOf(missing)}。以后每次更新都会自动再取。` : "";
 
 /** Under an estimate, where BaoStock's daily limit makes it take days; "" where it does not. */
 export const daysText = (days: number | null | undefined) =>

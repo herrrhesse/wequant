@@ -1,5 +1,5 @@
 // 数据: data problems with their proposed handling (approve or reject, view on the K-line; not in the desktop app),
-// version history and storage, what the imports changed, delisting handling (folded), and where the data is kept
+// version history and storage, what to do about a download or bars that are missing (the desktop app), what the imports changed, delisting handling (folded), and where the data is kept
 // (存储位置, with the trading calendar's span). Above them, under 更新到今天, which may put it right: a file of the data folder that does not read.
 // Where the data do not open (the desktop app), the status bar says why and the way out follows it: 重建 manifest.json, the
 // versions kept where those read, another place. The rest could only say the same once more, and is left out.
@@ -27,6 +27,7 @@ import { ImportChanges } from "./ImportChanges";
 import { Location } from "./Location";
 import { Only } from "./Only";
 import { Rebuild } from "./Rebuild";
+import { RepairCard } from "./RepairCard";
 import { ScopeCard } from "./ScopeCard";
 import { fieldNames, suggestion } from "./resolution";
 import { Storage, VersionHistory } from "./Versions";
@@ -76,6 +77,7 @@ export function DataPage({ route }: { route: DataRoute }) {
       )}
       {!unopened && (
         <>
+          {app && <RepairCard show={route.repair} stock={route.stock} />}
           <ImportChanges route={route} />
           <details className="card fold-card">
             <summary className="card-head">

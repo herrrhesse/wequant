@@ -81,8 +81,7 @@ test("history that BaoStock stopped: the bar leads to the data page, whose card 
   const home = await homeOf(page);
   const jobs: Job[] = [{ id: 71, kind: "data_backfill", home, ...waits("no_network") }];
   const { started, tried } = await replay(page, jobs, ({ kind }) => ({ id: 90, kind, home }));
-  let missing: object | undefined;
-  await status(page, () => (missing ? { missing } : {}));
+  await status(page);
   await page.goto("#/data");
   await expect(card(page).locator(".job-bar")).toContainText("找不到 BaoStock 的服务器，这台电脑多半没有联网。");
   await expect(card(page).locator(".job-bar")).toContainText("连上网以后，可以点“现在就试”。已经下载的都在。");
@@ -91,13 +90,11 @@ test("history that BaoStock stopped: the bar leads to the data page, whose card 
   await page.goto("#/picks");
   await expect(bar(page).getByRole("status", { name: "后台补齐历史" })).toContainText("这台电脑多半没有联网");
   Object.assign(jobs[0]!, failed("day_limit", { next_at: new Date(Date.now() + 24 * 3600_000).toISOString() }), { kept: { ...KEPT, stocks: 30, of: 800 } });
-  missing = { stocks: [{ code: "600000.SH", name: "浦发银行", first: "2026-12-01", last: "2026-12-11" }], count: 1 };
   await bar(page).getByRole("link", { name: "后台补齐历史停下了，去数据页看原因 ›" }).click();
   const alert = card(page).getByRole("alert");
   await expect(alert).toContainText("次数快到上限了");
   await expect(alert).toContainText("已经下载好 30 只股票（一共 800 只）");
   await expect(alert).toContainText(/明天 \d\d:\d\d 以后再点“继续”/);
-  await expect(card(page).getByRole("note", { name: "没有取全的股票" })).toHaveText("有 1 只股票的行情没有取全：浦发银行（600000.SH）。以后每次更新都会自动再取。");
   await alert.getByRole("button", { name: "继续", exact: true }).click();
   await expect(card(page).locator(".job-bar")).toContainText("40%");
   expect(started).toEqual([{ kind: "data_backfill", request: {} }]);

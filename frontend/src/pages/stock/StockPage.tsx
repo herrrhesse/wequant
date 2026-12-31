@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
+import { useAppBackend } from "../../api/app";
 import { BAR_FIELDS, commandOf, MA_WINDOWS, useCall, type PriceMode, type Request } from "../../api/client";
 import { ApiError } from "../../api/http";
 import type { Bars, EvalResult, IssueRow, Row } from "../../api/types.gen";
@@ -171,6 +172,7 @@ interface ViewProps {
 
 function StockView({ code, bars, barsCmd, ma, maPending, maFailed, maCmds, issues, issuesRead, issuesCmd, issuesVersion, trades, orders, run, mode, setMode, focus, early, look }: ViewProps) {
   const { dev } = useUi();
+  const app = useAppBackend();
   const rows = bars.rows;
   const focusIndex = focus ? rows.findIndex((r) => r.date === focus) : -1;
   const [hovered, setHovered] = useState(focusIndex >= 0 ? focusIndex : rows.length - 1);
@@ -199,6 +201,12 @@ function StockView({ code, bars, barsCmd, ma, maPending, maFailed, maCmds, issue
           )}
         </h1>
         {last && <span className="note">{(early ? t.stock.rangeEnd : t.stock.latest)(last.date)} · {t.stock.day.close} {show(last.values.close)} · {STATUS[last.status]}</span>}
+        {/* The desktop app's: it only leads there, with this stock filled in. */}
+        {app && (
+          <a className="link small push" href={href.dataRepair(code)}>
+            {t.stock.wrong}
+          </a>
+        )}
       </div>
       <div className="row2 stock-row">
         <Card
