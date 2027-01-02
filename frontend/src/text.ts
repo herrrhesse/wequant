@@ -41,7 +41,8 @@ export const tx = {
       `新版本已经下载好。有 ${count} 个后台任务在运行${kinds ? `（${kinds}）` : ""}，等它们结束后再安装，安装前会先问你。`,
     stopWaiting: "不等了",
     asking: "请在弹出的窗口里确认是否安装。",
-    downloading: (version: string, pct: number | null) => `正在下载 WeQuant ${version}${pct === null ? "…" : `：${pct}%`}`,
+    downloading: (version: string, pct: number | null, again: boolean) =>
+      `${again ? "刚才的下载地址出了问题，正在换一个地址重新下载" : "正在下载"} WeQuant ${version}${pct === null ? "…" : `：${pct}%`}`,
     asksLater: "下载时可以照常使用；下载好后会先问你，再安装。",
     installing: (version: string) => `正在安装 WeQuant ${version}，装好后会自动重新打开。`,
     failed: (why: string) => `没有装上：${why}`,

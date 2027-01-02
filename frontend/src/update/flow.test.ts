@@ -168,8 +168,9 @@ test("安装 downloads first, showing how far it is, and asks only once the pack
   await settle();
   assert.deepEqual(world.downloads, ["0.2.0"]);
   assert.deepEqual(updates.get().install, { kind: "downloading", progress: null });
-  world.progress!({ downloaded: 512, total: 2048 });
-  assert.deepEqual(updates.get().install, { kind: "downloading", progress: { downloaded: 512, total: 2048 } });
+  const progress = { downloaded: 512, total: 2048, again: false };
+  world.progress!(progress);
+  assert.deepEqual(updates.get().install, { kind: "downloading", progress });
   assert.deepEqual([world.questions, world.installs], [[], []], "neither asked nor installed while it downloads");
   end();
   await settle();

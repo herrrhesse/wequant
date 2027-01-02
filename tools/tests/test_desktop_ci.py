@@ -74,9 +74,9 @@ def test_without_a_mirror_the_app_looks_for_updates_on_github_only():
     assert ci.endpoints({"WQ_UPDATE_MIRROR": "  "}) == ci.endpoints({})
 
 
-def test_a_mirror_is_asked_after_github():
+def test_a_mirror_comes_before_github():
     mirror = "https://mirror.example/wequant/latest.json"
-    assert ci.endpoints({"WQ_UPDATE_MIRROR": mirror}) == [ci.LATEST, mirror]
+    assert ci.endpoints({"WQ_UPDATE_MIRROR": mirror}) == [mirror, ci.LATEST]
 
 
 @pytest.mark.parametrize(
