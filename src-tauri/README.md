@@ -27,6 +27,10 @@
 
 发布：先在仓库根目录的 `CHANGELOG.md` 里写好这一版的更新内容，它会出现在下载页和 App 的更新提示里，没有写就打不出发布包。然后推一个和 `Cargo.toml` 版本一致的 tag（如 `v0.2.0`），`.github/workflows/release.yml` 会用发布密钥签名，建一个草稿 release，检查后手动发布。发布密钥的公钥在 `tauri.conf.json` 的 `plugins.updater.pubkey`，私钥放在仓库的 secrets 里；缺任何一个，发布都会失败。
 
+国内镜像：发布以后，`.github/workflows/mirror.yml` 把安装包、`SHA256SUMS.txt` 和 `latest.json` 复制到 CNB（cnb.cool）上一个公开仓库的 Releases。全部传完、不登录也能下载到一模一样的文件以后，这一版才成为镜像上的“最新版本”。中途断了，在 GitHub 的 Actions 页面用 tag 再运行一次就行，已经传好的不会重传。设置三样东西：CNB 上的仓库要公开，`main` 分支上至少有一次提交；GitHub 仓库的变量 `CNB_REPO`，写 `组织名/仓库名`；secret `CNB_TOKEN`，是 CNB 的访问令牌，只给这个仓库的 `repo-release:rw` 权限。没有设置就不复制，发布照常。
+
+`CNB_REPO` 要在打第一个发布包之前设好：它会写进安装包，App 检查更新时先问镜像，再问 GitHub，哪边连不上、版本旧或者文件不对，都用另一边的。
+
 ## 日志
 
 程序崩溃、页面出错和操作失败的原因写在日志里：Windows 是 `%LOCALAPPDATA%\io.github.herrrhesse.wequant\logs\wequant.log`，Linux 是 `~/.local/share/io.github.herrrhesse.wequant/logs/wequant.log`。满 1 MB 换新，只留一份旧的（`wequant.old.log`）。日志不写策略内容，也不会上传；“关于”里能打开它所在的文件夹。

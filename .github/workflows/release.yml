@@ -4,8 +4,8 @@
 #
 # Needs the release key: the public half committed in src-tauri/tauri.conf.json (plugins.updater.pubkey), the private
 # half in the secrets TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD. Without both, the build stops
-# before compiling anything (tools/desktop/ci.py build --release). The repository variable WQ_UPDATE_MIRROR, when set,
-# is the latest.json the app looks for updates at before GitHub's.
+# before compiling anything (tools/desktop/ci.py build --release). With the repository variable CNB_REPO the app looks for
+# updates at the mirror in China first, to which mirror.yml copies the release once it is published.
 name: Release
 
 on:
@@ -72,7 +72,7 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          WQ_UPDATE_MIRROR: ${{ vars.WQ_UPDATE_MIRROR }}
+          CNB_REPO: ${{ vars.CNB_REPO }}
         run: python tools/desktop/ci.py build --release --version "${GITHUB_REF_NAME#v}" --bundles ${{ matrix.bundle }} --out "${{ runner.temp }}/installers"
       - name: The newest glibc the deb needs, at most Ubuntu 22.04's 2.35
         if: runner.os == 'Linux'

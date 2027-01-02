@@ -71,12 +71,14 @@ def test_an_update_must_be_signed_for_the_version_it_is_announced_as():
 
 def test_without_a_mirror_the_app_looks_for_updates_on_github_only():
     assert ci.endpoints({}) == ["https://github.com/herrrhesse/wequant/releases/latest/download/latest.json"]
-    assert ci.endpoints({"WQ_UPDATE_MIRROR": "  "}) == ci.endpoints({})
+    assert ci.endpoints({"CNB_REPO": "  "}) == ci.endpoints({})
 
 
-def test_a_mirror_comes_before_github():
-    mirror = "https://mirror.example/wequant/latest.json"
-    assert ci.endpoints({"WQ_UPDATE_MIRROR": mirror}) == [mirror, ci.LATEST]
+def test_the_mirror_comes_before_github():
+    mirror = "https://cnb.cool/some-org/wequant/-/releases/latest/download/latest.json"
+    assert ci.endpoints({"CNB_REPO": "some-org/wequant"}) == [mirror, ci.LATEST]
+    with pytest.raises(SystemExit, match="not organisation/repository"):
+        ci.endpoints({"CNB_REPO": "https://cnb.cool/some-org/wequant"})
 
 
 @pytest.mark.parametrize(
