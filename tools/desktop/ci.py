@@ -5,10 +5,11 @@ deb on Linux, an NSIS installer on Windows.
       A throwaway updater signing key in DIR (test.key, test.key.pub), for one CI run's installers.
   python tools/desktop/ci.py build (--key DIR | --release) --version V --bundles B [--real-server | --update-test]
                                    --out DIR
-      cargo tauri build, then the installers and their .sig files copied to --out. The updater looks for updates at
-      GitHub's latest.json, then at $WQ_UPDATE_MIRROR when it is set.
+      cargo tauri build, then the installers and their .sig files copied to --out. The app looks for updates at the
+      latest.json $WQ_UPDATE_MIRROR names, when it is set, and at GitHub's (src-tauri/src/sources.rs).
       --key: signed with that throwaway key, whose public half goes into the build. --update-test adds the
-      update-test feature and points the updater at http://127.0.0.1:PORT/latest.json instead.
+      update-test feature and points the updater at http://127.0.0.1:PORT/latest.json instead, after a mirror that
+      is down.
       --release: the public key committed in src-tauri/tauri.conf.json and the private key in
       TAURI_SIGNING_PRIVATE_KEY (with _PASSWORD). Refuses to build if either is missing or CHANGELOG.md says
       nothing of the version, and fails if a signature was made by a key other than the committed one.
@@ -79,6 +80,7 @@ BUNDLES = ROOT / "target" / "release" / "bundle"
 # Where cargo tauri writes the NSIS script it compiles, with its includes and language files.
 NSIS_SCRIPT = ROOT / "target" / "release" / "nsis" / "x64"
 PORT = 18765
+DOWN = 18766  # nothing listens here: the mirror of an update-test build
 WINDOWS = sys.platform == "win32"
 REPO = "herrrhesse/wequant"
 LATEST = f"https://github.com/{REPO}/releases/latest/download/latest.json"
@@ -97,9 +99,9 @@ OFFLINE = {
 
 
 def endpoints(env: Mapping[str, str]) -> list[str]:
-    """Where the app looks for updates: GitHub, then the mirror $WQ_UPDATE_MIRROR names, if any."""
+    """Where the app looks for updates: the mirror $WQ_UPDATE_MIRROR names, if any, then GitHub."""
     mirror = env.get("WQ_UPDATE_MIRROR", "").strip()
-    return [LATEST, mirror] if mirror else [LATEST]
+    return [mirror, LATEST] if mirror else [LATEST]
 
 
 def minisign(text: str, kind: str) -> tuple[bytes, str]:
@@ -184,7 +186,7 @@ def build(args: argparse.Namespace) -> None:
         env |= {"TAURI_SIGNING_PRIVATE_KEY": str(args.key / "test.key"), "TAURI_SIGNING_PRIVATE_KEY_PASSWORD": ""}
         if args.update_test:
             updater |= {
-                "endpoints": [f"http://127.0.0.1:{PORT}/latest.json"],
+                "endpoints": [f"http://127.0.0.1:{port}/latest.json" for port in (DOWN, PORT)],
                 "dangerousInsecureTransportProtocol": True,
             }
     config = {"version": args.version, "bundle": {"createUpdaterArtifacts": True}, "plugins": {"updater": updater}}

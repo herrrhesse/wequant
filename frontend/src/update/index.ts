@@ -19,7 +19,7 @@ async function download(version: string, progress: (p: Progress) => void): Promi
   type Payload = Progress & { version: string };
   // Without the event the download goes on, only without a percentage.
   const unlisten = await listen<Payload>(PROGRESS_EVENT, ({ payload }) => {
-    if (payload.version === version) progress({ downloaded: payload.downloaded, total: payload.total });
+    if (payload.version === version) progress({ downloaded: payload.downloaded, total: payload.total, again: payload.again });
   }).catch(() => () => undefined);
   try {
     await invoke("update_download", { version });

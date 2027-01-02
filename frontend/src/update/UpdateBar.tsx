@@ -63,7 +63,7 @@ export function UpdateBar({ updates }: { updates: Updates }) {
           )}
           {i.kind === "downloading" && (
             <div className="update-progress" role="status">
-              <span className="small">{tu.downloading(release.version, pct)}</span>
+              <span className="small">{tu.downloading(release.version, pct, i.progress?.again ?? false)}</span>
               <span className="bar" aria-hidden="true">
                 <span style={{ width: `${pct ?? 0}%` }} />
               </span>

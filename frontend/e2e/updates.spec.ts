@@ -22,6 +22,8 @@ interface Fake {
   installs: string[];
   /** The download goes on until the test clears this. */
   slow: boolean;
+  /** Sends the download's progress to the page. */
+  progress(payload: object): void;
 }
 
 /** The fake app, before the page's scripts; its first answer to update_check. */
@@ -31,7 +33,7 @@ async function fakeApp(page: Page, answer: Answer) {
     const callbacks = new Map<number, Callback>();
     const listeners: { event: string; handler: number; id: number }[] = [];
     let next = 1;
-    const fake = { answer: first as { ok?: unknown; fail?: unknown }, checks: 0, downloads: [] as string[], installs: [] as string[], slow: false };
+    const fake = { answer: first as { ok?: unknown; fail?: unknown }, checks: 0, downloads: [] as string[], installs: [] as string[], slow: false, progress: (_: object) => undefined as void };
     const w = window as unknown as Record<string, unknown>;
     w.__wqFake = fake;
     w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => undefined };
@@ -51,9 +53,12 @@ async function fakeApp(page: Page, answer: Answer) {
         if (command === "update_download") {
           const version = args.version as string;
           fake.downloads.push(version);
-          for (const l of listeners.filter((x) => x.event === "wq:update")) {
-            callbacks.get(l.handler)?.({ event: l.event, id: l.id, payload: { version, downloaded: 1024, total: 2048 } });
-          }
+          fake.progress = (payload) => {
+            for (const l of listeners.filter((x) => x.event === "wq:update")) {
+              callbacks.get(l.handler)?.({ event: l.event, id: l.id, payload: { version, ...payload } });
+            }
+          };
+          fake.progress({ downloaded: 1024, total: 2048, again: false });
           while (fake.slow) await new Promise((ok) => setTimeout(ok, 50));
           return null;
         }
@@ -73,7 +78,13 @@ async function fakeApp(page: Page, answer: Answer) {
   }, answer);
 }
 
-const fake = (page: Page) => page.evaluate(() => (window as unknown as { __wqFake: Fake }).__wqFake);
+const fake = (page: Page) =>
+  page.evaluate(() => {
+    const { progress: _, ...said } = (window as unknown as { __wqFake: Fake }).__wqFake;
+    return said;
+  });
+const progressNow = (page: Page, payload: { downloaded: number; total: number | null; again: boolean }) =>
+  page.evaluate((p) => (window as unknown as { __wqFake: Fake }).__wqFake.progress(p), payload);
 const answerNext = (page: Page, answer: Answer) =>
   page.evaluate((a) => {
     (window as unknown as { __wqFake: Fake }).__wqFake.answer = a;
@@ -157,6 +168,10 @@ test("新版本: 安装 downloads first, showing how far it is; it asks once tha
   await slowDownload(page, true);
   await bar(page).getByRole("button", { name: "安装新版本…" }).click();
   await expect(bar(page).getByRole("status")).toHaveText("正在下载 WeQuant 0.2.0：50%下载时可以照常使用；下载好后会先问你，再安装。");
+  await progressNow(page, { downloaded: 0, total: null, again: true });
+  await expect(bar(page).getByRole("status")).toContainText("刚才的下载地址出了问题，正在换一个地址重新下载 WeQuant 0.2.0…");
+  await progressNow(page, { downloaded: 512, total: 2048, again: true });
+  await expect(bar(page).getByRole("status")).toContainText("正在换一个地址重新下载 WeQuant 0.2.0：25%");
   expect(asked.said).toEqual([]);
   expect((await fake(page)).installs).toEqual([]);
   await slowDownload(page, false);

@@ -5,7 +5,7 @@
 # Needs the release key: the public half committed in src-tauri/tauri.conf.json (plugins.updater.pubkey), the private
 # half in the secrets TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD. Without both, the build stops
 # before compiling anything (tools/desktop/ci.py build --release). The repository variable WQ_UPDATE_MIRROR, when set,
-# is the second address the app looks for updates at.
+# is the latest.json the app looks for updates at before GitHub's.
 name: Release
 
 on:
