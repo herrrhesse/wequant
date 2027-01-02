@@ -1,0 +1,47 @@
+# A published release, copied to the mirror in China (tools/desktop/ci.py mirror): the releases of a repository on CNB
+# (cnb.cool), where installed apps look for updates before GitHub and users in China download. It starts when the user
+# publishes a release, and by hand with a tag, as often as needed: what is there already is not sent again.
+#
+# Needs the repository variable CNB_REPO (organisation/repository on cnb.cool; public, with a commit on its branch main)
+# and the secret CNB_TOKEN (a CNB access token for that repository with the right repo-release:rw). Without them it says
+# so and ends well. No pull request starts it, so none sees the token.
+name: Mirror
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The published release to copy, such as v0.2.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: The release's files, as GitHub has them
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --dir "${RUNNER_TEMP}/release"
+      - name: Copied to the mirror, latest.json last, and read back without the token
+        env:
+          CNB_REPO: ${{ vars.CNB_REPO }}
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+        run: python tools/desktop/ci.py mirror "${RUNNER_TEMP}/release" --tag "${TAG}"

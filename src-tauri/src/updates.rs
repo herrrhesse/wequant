@@ -1,30 +1,23 @@
-//! Updates for the page (plan P6, decided 2026-12-13): `update_check` asks the updater's endpoints whether there is a
-//! newer version and keeps what it found; `update_download` downloads exactly that version and keeps the package,
-//! its progress as the `wq:update` event; `update_install` installs the package kept, after the page has asked the
-//! user, unless a background job is running. The download comes before the question and the look at the jobs, since it
-//! may take half an hour: the app then closes right after the user's yes, and no job started meanwhile is cut off.
+//! Updates for the page (plan P6, decided 2026-12-13): `update_check` asks the updater's sources (src/sources.rs: the
+//! mirror, if the build has one, and GitHub) whether there is a newer version and keeps what it found;
+//! `update_download` downloads exactly that version and keeps the package, its progress as the `wq:update` event;
+//! `update_install` installs the package kept, after the page has asked the user, unless a background job is running.
+//! The download comes before the question and the look at the jobs, since it may take half an hour: the app then closes
+//! right after the user's yes, and no job started meanwhile is cut off.
 //! When to check and what to tell the user is the page's (frontend/src/update/): at start, once a day while the app
 //! stays open, and from 关于.
 //!
 //! Errors are a code the page words in Chinese and the updater's own message, for the details.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, Runtime, State};
-use tauri_plugin_updater::{Error, Update, UpdaterExt};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State, Url};
+use tauri_plugin_updater::{Error, Update};
 use wq_service::jobs::Queue;
 
 use crate::jobs::Jobs;
-
-/// How long a check waits for an endpoint before trying the next one (GitHub may not answer at all where users
-/// are, and the mirror comes after it).
-pub const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// The download's own limit: the updater would otherwise apply the check's timeout to the whole download, which a
-/// slow connection cannot finish in 10 seconds.
-pub const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+use crate::sources::{Offer, Received, Sources};
 
 /// The event the download's progress comes as; the capability lets the page listen to any event.
 pub const PROGRESS_EVENT: &str = "wq:update";
@@ -35,8 +28,10 @@ pub struct Found(Mutex<Kept>);
 
 #[derive(Default)]
 struct Kept {
-    update: Option<Update>,
+    offer: Option<Offer>,
     package: Option<Package>,
+    /// The sources whose download failed since the app started.
+    failed: Vec<Url>,
 }
 
 impl Found {
@@ -63,8 +58,8 @@ impl Package {
 
 impl Kept {
     /// The update found, when it is version; else `not_found`.
-    fn update(&self, version: &str) -> Result<Update, Failure> {
-        let found = self.update.as_ref().filter(|u| u.version == version);
+    fn offer(&self, version: &str) -> Result<Offer, Failure> {
+        let found = self.offer.as_ref().filter(|o| o.update.version == version);
         found
             .cloned()
             .ok_or_else(|| Failure::new("not_found", format!("the last check did not find version {version}")))
@@ -96,23 +91,25 @@ pub struct Release {
     date: Option<String>,
 }
 
-/// The download so far: bytes received, of the total when the server says it.
+/// The download so far: bytes received, of the total when the server says it, and whether it began anew because an
+/// earlier source failed.
 #[derive(Serialize, Clone)]
 struct Progress {
     version: String,
     downloaded: u64,
     total: Option<u64>,
+    again: bool,
 }
 
 /// Why the app could not check or install: a code (see [`code`] and [`without_jobs`]) and the message behind it.
 #[derive(Serialize, Debug, PartialEq, Eq)]
 pub struct Failure {
-    code: &'static str,
-    message: String,
+    pub(crate) code: &'static str,
+    pub(crate) message: String,
 }
 
 impl Failure {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Self {
         Failure {
             code,
             message: message.into(),
@@ -135,9 +132,9 @@ impl From<Error> for Failure {
 /// The page's code for an updater error.
 pub fn code(error: &Error) -> &'static str {
     match error {
-        // No endpoint answered at all (offline, a proxy, a timeout).
+        // The source did not answer at all (offline, a proxy, a timeout).
         Error::Reqwest(_) | Error::Network(_) => "network",
-        // The endpoints answered without a release: none published yet (GitHub's 404), or not found there.
+        // It answered without a release: none published yet (GitHub's 404), or not found there.
         Error::ReleaseNotFound | Error::EmptyEndpoints => "no_release",
         // latest.json has no package for this install format.
         Error::TargetNotFound(_) | Error::TargetsNotFound(_) => "no_package",
@@ -158,42 +155,20 @@ pub fn code(error: &Error) -> &'static str {
     }
 }
 
-/// Ask the endpoints for a newer version, waiting at most CHECK_TIMEOUT for each.
-async fn check<R: Runtime>(app: &AppHandle<R>) -> Result<Option<Update>, Error> {
-    app.updater_builder().timeout(CHECK_TIMEOUT).build()?.check().await
-}
-
-/// Download the update's package and check its signature, giving the bytes received and the total as they come.
-/// Update::install then installs the package; Windows exits inside it once the installer has started, which starts the
-/// new version when it is done.
-async fn download(update: &mut Update, on_chunk: impl FnMut(u64, Option<u64>)) -> Result<Vec<u8>, Error> {
-    let mut on_chunk = on_chunk;
-    let mut downloaded = 0u64;
-    update.timeout = Some(DOWNLOAD_TIMEOUT);
-    update
-        .download(
-            |chunk, total| {
-                downloaded += chunk as u64;
-                on_chunk(downloaded, total);
-            },
-            || {},
-        )
-        .await
-}
-
 /// `invoke("update_check")`: this version and the newer one found, if any; the update is kept for update_install.
 #[tauri::command]
 pub async fn update_check<R: Runtime>(app: AppHandle<R>, found: State<'_, Found>) -> Result<Checked, Failure> {
-    let update = check(&app).await?;
-    let release = update.as_ref().map(|u| Release {
-        version: u.version.clone(),
-        notes: u.body.clone().unwrap_or_default(),
-        date: u.raw_json["pub_date"].as_str().map(str::to_owned),
+    let failed = found.lock().failed.clone();
+    let offer = Sources::of(&app, &failed).check().await?;
+    let release = offer.as_ref().map(|Offer { update, .. }| Release {
+        version: update.version.clone(),
+        notes: update.body.clone().unwrap_or_default(),
+        date: update.raw_json["pub_date"].as_str().map(str::to_owned),
     });
     let mut kept = found.lock();
-    kept.update = update;
+    kept.offer = offer;
     // A package of another version than the one found now is not installed any more.
-    kept.package = kept.update.as_ref().and_then(|update| kept.package(update));
+    kept.package = kept.offer.as_ref().and_then(|offer| kept.package(&offer.update));
     drop(kept);
     Ok(Checked {
         current: app.package_info().version.to_string(),
@@ -202,38 +177,48 @@ pub async fn update_check<R: Runtime>(app: AppHandle<R>, found: State<'_, Found>
     })
 }
 
-/// `invoke("update_download", {version})`: download the version the last check found and keep its package for
-/// update_install, the progress as `wq:update`; at once when the package is kept already (the user said no before, or
-/// waited for a job). `not_found` when the last check did not find this version (check again).
+/// `invoke("update_download", {version})`: download the version the last check found, from another source if the one it
+/// was found at fails, and keep its package for update_install, the progress as `wq:update`; at once when the package
+/// is kept already (the user said no before, or waited for a job). `not_found` when the last check did not find this
+/// version (check again).
 #[tauri::command]
 pub async fn update_download<R: Runtime>(
     app: AppHandle<R>,
     found: State<'_, Found>,
     version: String,
 ) -> Result<(), Failure> {
-    let (mut update, package) = {
+    let (offer, package, mut failed) = {
         let kept = found.lock();
-        let update = kept.update(&version)?;
-        let package = kept.package(&update);
-        (update, package)
+        let offer = kept.offer(&version)?;
+        let package = kept.package(&offer.update);
+        (offer, package, kept.failed.clone())
     };
     if package.is_some() {
         return Ok(());
     }
-    let bytes = download(&mut update, |downloaded, total| {
+    let sources = Sources::of(&app, &failed);
+    let on_bytes = |received: Received| {
         let progress = Progress {
             version: version.clone(),
-            downloaded,
-            total,
+            downloaded: received.bytes,
+            total: received.total,
+            again: received.again,
         };
         let _ = app.emit(PROGRESS_EVENT, progress);
-    })
-    .await?;
-    found.lock().package = Some(Package {
-        version: update.version,
-        signature: update.signature,
+    };
+    let downloaded = sources.download(offer, &mut failed, on_bytes).await;
+    let mut kept = found.lock();
+    kept.failed = failed;
+    let (offer, bytes) = downloaded?;
+    kept.package = Some(Package {
+        version: offer.update.version.clone(),
+        signature: offer.update.signature.clone(),
         bytes: Arc::new(bytes),
     });
+    // It may come from another source than the one found, and is installed as that one's.
+    if kept.offer(&version).is_ok() {
+        kept.offer = Some(offer);
+    }
     Ok(())
 }
 
@@ -254,7 +239,7 @@ pub async fn update_install<R: Runtime>(
 pub fn install<R: Runtime>(app: &AppHandle<R>, found: &Found, version: &str) -> Result<(), Failure> {
     let (update, package) = {
         let kept = found.lock();
-        let update = kept.update(version)?;
+        let update = kept.offer(version)?.update;
         let package = kept.package(&update);
         (update, package)
     };

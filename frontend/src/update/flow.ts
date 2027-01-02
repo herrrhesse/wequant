@@ -31,10 +31,12 @@ export interface Failure {
   message: string;
 }
 
-/** Bytes downloaded so far, of the total when the server says it. */
+/** Bytes downloaded so far, of the total when the server says it; again: one address failed, and the download began anew
+ * at another. */
 export interface Progress {
   downloaded: number;
   total: number | null;
+  again: boolean;
 }
 
 /** The background jobs queued or running, and their kinds (labels.job_kinds codes). */

@@ -13,6 +13,7 @@ pub mod log;
 pub mod ops;
 #[cfg(feature = "screens")]
 mod screens;
+pub mod sources;
 #[cfg(feature = "update-test")]
 mod update_test;
 pub mod updates;
